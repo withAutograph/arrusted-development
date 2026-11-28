@@ -1,8 +1,17 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { authClient } from "@autograph/auth/client";
-export function SignIn({ redirectTo, oauth }: { redirectTo: string; oauth: boolean }) {
+export function SignIn({
+  redirectTo,
+  oauth,
+  allowSignUp,
+}: {
+  redirectTo: string;
+  oauth: boolean;
+  allowSignUp: boolean;
+}) {
   const [creating, setCreating] = useState(false);
+  const isCreating = allowSignUp && creating;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -21,7 +30,7 @@ export function SignIn({ redirectTo, oauth }: { redirectTo: string; oauth: boole
         password: String(data.get("password")),
         callbackURL,
       };
-      const result = creating
+      const result = isCreating
         ? await authClient.signUp.email({ ...credentials, name: String(data.get("name")) })
         : await authClient.signIn.email(credentials);
       if (result.error) {
@@ -45,9 +54,9 @@ export function SignIn({ redirectTo, oauth }: { redirectTo: string; oauth: boole
   }
   return (
     <main className="auth-card">
-      <h1>{creating ? "Create your account" : "Welcome back"}</h1>
+      <h1>{isCreating ? "Create your account" : "Welcome back"}</h1>
       <form onSubmit={(event) => void submit(event)}>
-        {creating && (
+        {isCreating && (
           <label>
             Name
             <input name="name" autoComplete="name" required />
@@ -63,12 +72,12 @@ export function SignIn({ redirectTo, oauth }: { redirectTo: string; oauth: boole
             name="password"
             type="password"
             minLength={8}
-            autoComplete={creating ? "new-password" : "current-password"}
+            autoComplete={isCreating ? "new-password" : "current-password"}
             required
           />
         </label>
         <button className="primary" disabled={busy}>
-          {busy ? "Please wait…" : creating ? "Create account" : "Sign in"}
+          {busy ? "Please wait…" : isCreating ? "Create account" : "Sign in"}
         </button>
       </form>
       {error && (
@@ -76,9 +85,11 @@ export function SignIn({ redirectTo, oauth }: { redirectTo: string; oauth: boole
           {error}
         </p>
       )}
-      <button style={{ marginTop: 20 }} onClick={() => setCreating(!creating)}>
-        {creating ? "Already have an account? Sign in" : "Create an account"}
-      </button>
+      {allowSignUp && (
+        <button style={{ marginTop: 20 }} onClick={() => setCreating(!creating)}>
+          {isCreating ? "Already have an account? Sign in" : "Create an account"}
+        </button>
+      )}
     </main>
   );
 }

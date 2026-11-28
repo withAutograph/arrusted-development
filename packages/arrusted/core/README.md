@@ -11,14 +11,31 @@ bunx arrusted compile
 # Apply additive schema & per-app auth_* / role migrations
 bunx arrusted migrate
 
-# Restore public schema to the prior restore point (preserving marked auth_* schemas)
-bunx arrusted migrate:undo
+# Restore the shared public schema to the prior restore point (preserving marked auth_* schemas)
+# Pass --force when multiple app auth schemas share the database
+bunx arrusted migrate:undo [--force]
 ```
+
+> **Shared-database warning (`migrate:undo`):** `migrate:undo` restores the **entire shared `public` schema** to the local restore point captured before the last migration. In a multi-app shared database, this rolls back app-table writes across **all** sibling apps since that migration (while preserving `auth_*` accounts, memberships, and sessions). When more than one marked app auth schema exists in the database, `migrate:undo` refuses unless `--force` is explicitly passed.
 
 Native `schema-compiler` and `cue` binaries are resolved automatically from `@arrusted/cli-darwin-arm64` or `@arrusted/cli-linux-x64` (`optionalDependencies`).
 
-## `0.1.0-alpha.1` Scope Notes
+## Environment Variables (`migrate` & Runtime)
 
-- **Mainline human CRUD:** `createAppRoutes` and `createDataClient` target human-authenticated mainline reads and writes.
-- **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` field values, and mainline `apply` are active in `0.1.0-alpha.1`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, actor/notes disclosure in `history`, and Canvas work sessions are deferred to `0.2`.
+| Variable                      | Required                                        | Description                                                                                                                                                                               |
+| :---------------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MIGRATION_DATABASE_URL`      | `migrate` / `migrate:undo` / `migrate:rehearse` | Direct (non-`-pooler`) PostgreSQL owner connection URL. Remote hosts require `?sslmode=verify-full` (on Neon, replace `?sslmode=require` with `?sslmode=verify-full`).                    |
+| `APP_DATABASE_URL`            | `migrate` / App runtime                         | Restricted per-app PostgreSQL runtime login URL (supports Neon `-pooler` endpoints; remote hosts require `?sslmode=verify-full`). `migrate` provisions the role automatically if missing. |
+| `AUTH_DATABASE_URL`           | Optional (`migrate` / Auth runtime)             | Dedicated Better Auth PostgreSQL login URL; defaults to `APP_DATABASE_URL` when omitted.                                                                                                  |
+| `AUTH_SCHEMA`                 | Multi-app deployments                           | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`).                                                                                         |
+| `APP_KERNEL_ROLE`             | Policy-enabled schemas                          | CUE `authorization.roles` identifier granted to human members of this app (for example `crm_user`).                                                                                       |
+| `PRODUCTION_APP_DATABASE_URL` | `migrate:rehearse` only                         | Production database URL used as a safety guard so rehearsal never runs against production.                                                                                                |
+| `BETTER_AUTH_URL`             | Behind a reverse proxy                          | Canonical public app origin (e.g. `https://crm.example.com`) used as fallback for `/api/apply` CSRF checks when `createAppRoutes({ origin })` is not passed explicitly.                   |
+
+Local `pg_dump` restore points default to `./.local/restore-points`, automatically creating `./.local/.gitignore` (`*`) when missing and refusing to write inside a git repository if the target restore-point path is not git-ignored.
+
+## `0.1.0-alpha.2` Scope Notes
+
+- **Mainline human CRUD & CSRF origin:** `createAppRoutes({ runtime, definition, session, origin })` targets human-authenticated mainline reads and writes. Pass `origin` (or set `BETTER_AUTH_URL`) when running behind a reverse proxy so same-origin browser saves to `/api/apply` match the public origin. Non-mainline `mode` and `dry_run` requests are rejected with `400 unsupported_capability`.
+- **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` field values, and mainline `apply` are active in `0.1.0-alpha.2`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, actor/notes disclosure in `history`, and Canvas work sessions are deferred to `0.2`.
 - **Additive-by-default migrations:** Retiring existing models, fields, enum options, or change types requires explicit `--allow-retire`.

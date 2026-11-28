@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { isSignUpAllowed } from "../../data/auth";
 import { SignIn } from "./sign-in";
 type Query = Promise<Record<string, string | string[] | undefined>>;
 async function SignInForm({ searchParams }: { searchParams: Query }) {
@@ -7,6 +8,7 @@ async function SignInForm({ searchParams }: { searchParams: Query }) {
     <SignIn
       redirectTo={typeof query.redirectTo === "string" ? query.redirectTo : "/"}
       oauth={typeof query.sig === "string"}
+      allowSignUp={isSignUpAllowed()}
     />
   );
 }
