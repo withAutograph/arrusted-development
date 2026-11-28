@@ -231,15 +231,25 @@ function runCompiler(
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
+    const platformKey = `${process.platform}-${process.arch}`;
+    const supportedPrebuilt = platformKey === "darwin-arm64" || platformKey === "linux-x64";
     if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
       throw new Error(
-        `No prebuilt @arrusted/cli-${process.platform}-${process.arch} binary is available for ${process.platform}-${process.arch} (supported in 0.1: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN to local binary paths, or install schema-compiler and cue on PATH.`,
+        supportedPrebuilt
+          ? `Could not find the prebuilt @arrusted/cli-${platformKey} binary (check that optional dependencies were installed, or set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN / install schema-compiler and cue on PATH).`
+          : `No prebuilt @arrusted/cli-${platformKey} binary is available for ${platformKey} (supported in 0.1: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN to local binary paths, or install schema-compiler and cue on PATH.`,
       );
     }
     const details = [result.stderr?.trim(), result.stdout?.trim()].filter(Boolean).join("\n");
-    if (/failed to run `cue export`.*No such file or directory/iu.test(details)) {
+    if (
+      /failed to run `cue(?: export)?`.*(?:No such file or directory|not found|ENOENT)/iu.test(
+        details,
+      )
+    ) {
       throw new Error(
-        `Could not locate 'cue' for ${process.platform}-${process.arch} (prebuilt packages in 0.1 cover darwin-arm64 and linux-x64). Set ARRUSTED_CUE_BIN to a local cue binary or install cue on PATH.`,
+        supportedPrebuilt
+          ? `Could not locate 'cue' from @arrusted/cli-${platformKey} or PATH (check that optional dependencies were installed, set ARRUSTED_CUE_BIN, or install cue on PATH).`
+          : `Could not locate 'cue' for ${platformKey} (prebuilt packages in 0.1 cover darwin-arm64 and linux-x64). Set ARRUSTED_CUE_BIN to a local cue binary or install cue on PATH.`,
       );
     }
     throw new Error(

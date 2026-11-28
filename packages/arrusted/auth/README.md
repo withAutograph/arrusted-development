@@ -9,11 +9,14 @@ Single-organization Better Auth integration with isolated `auth_<app>` PostgreSQ
 # at .local/credentials/<auth_schema>--<email>.txt (prints only the file path to stdout)
 bunx arrusted-auth people add alice@example.com --name "Alice" --org my-org --schema auth_crm
 
+# Rotate an existing active member's password (revokes active sessions and writes a new 0600 file)
+bunx arrusted-auth people reset-password alice@example.com --org my-org --schema auth_crm
+
 # Revoke active membership and sessions in auth_<app>
 bunx arrusted-auth people remove alice@example.com --org my-org --schema auth_crm
 ```
 
-Generated temporary passwords are never accepted via CLI flags or printed to `stdout`. `.local/.gitignore` (`*`) is created automatically so `.local/credentials/` is excluded from git.
+Re-running `people add` for an already-active member leaves their password unchanged; use `people reset-password` to generate a new temporary password and revoke active sessions. Generated temporary passwords are never accepted via CLI flags or printed to `stdout`. `.local/.gitignore` (`*`) is created automatically when missing, and credential writes refuse if inside a git repository where `.local/credentials/` is not git-ignored.
 
 ## Environment Variables
 

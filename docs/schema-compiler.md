@@ -94,12 +94,13 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   `@arrusted/core/routes` (`createAppRoutes`) exposes `/api/schema/active`,
   `/api/records`, and `/api/apply` over policy-enforced `createDataClient` and
   human mainline change-sets (`/api/apply` requires a matching `Origin` header
-  against the request origin, `BETTER_AUTH_URL`, or `AUTH_ORIGIN` when cookies
-  or `Origin` are sent — returning `403` `forbidden` otherwise — and accepts
-  only `mode: "mainline"`, rejecting other modes with `400`
-  `unsupported_capability`); `@arrusted/core/next` (`nextAppConfig`) configures
-  Next.js 16 tracing and external packages; and `@arrusted/auth` (`createAppAuth`
-  with `allowSignUp: false` by default, plus `arrusted-auth people add|remove`)
+  against `createAppRoutes({ origin })`, `BETTER_AUTH_URL`, or the request
+  origin when cookies or `Origin` are sent — returning `403` `forbidden`
+  otherwise — and accepts only `mode: "mainline"` without `dry_run`, rejecting
+  other modes or `dry_run` requests with `400` `unsupported_capability`);
+  `@arrusted/core/next` (`nextAppConfig`) configures Next.js 16 tracing and
+  external packages; and `@arrusted/auth` (`createAppAuth` with
+  `allowSignUp: false` by default, plus `arrusted-auth people add|reset-password|remove`)
   provisions isolated per-app Better Auth memberships without OAuth/infra/email
   provider bloat.
 

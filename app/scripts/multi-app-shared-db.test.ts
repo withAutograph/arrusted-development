@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -144,7 +145,7 @@ beforeAll(async () => {
   await admin.query(`create database "${rehearsalDatabase}"`);
   createdRehearsalDb = true;
   // Simulate Neon / PG14+ non-superuser cluster observer & provider admin logins:
-  // migrate & --rebind-runtime-login must never false-positive on elevated cluster roles!
+  // migrate must never false-positive on elevated cluster roles!
   await admin.query(
     `create role "${database}_observer" login password '${rolePassword}' nosuperuser nocreatedb nocreaterole`,
   );
@@ -247,13 +248,36 @@ suite(
 
     const customIgnoreProj = path.join(scratchDir, "custom-ignore-proj");
     mkdirSync(path.join(customIgnoreProj, ".local"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: customIgnoreProj });
     writeFileSync(path.join(customIgnoreProj, ".local/.gitignore"), "# existing\ncredentials/\n");
+    await expect(
+      new PgDumpRestorePoints({
+        directory: path.join(customIgnoreProj, ".local/restore-points"),
+      }).create({ databaseUrl: ownerConnectionString, id: "rp-gitignore-uncovered" }),
+    ).rejects.toThrow(/not ignored by git/);
+
+    const freshIgnoreProj = path.join(scratchDir, "fresh-ignore-proj");
+    mkdirSync(freshIgnoreProj, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: freshIgnoreProj });
     await new PgDumpRestorePoints({
-      directory: path.join(customIgnoreProj, ".local/restore-points"),
-    }).create({ databaseUrl: ownerConnectionString, id: "rp-gitignore-append" });
-    expect(readFileSync(path.join(customIgnoreProj, ".local/.gitignore"), "utf8")).toBe(
-      "# existing\ncredentials/\nrestore-points/\n",
+      directory: path.join(freshIgnoreProj, ".local/restore-points"),
+    }).create({ databaseUrl: ownerConnectionString, id: "rp-gitignore-created" });
+    expect(readFileSync(path.join(freshIgnoreProj, ".local/.gitignore"), "utf8")).toBe("*\n");
+
+    // Verify compileSchema missing-cue error matches schema-compiler's `failed to run \`cue\`` stderr
+    const fakeCueMissingCompiler = path.join(scratchDir, "fake-cue-missing.sh");
+    writeFileSync(
+      fakeCueMissingCompiler,
+      '#!/bin/sh\necho "schema-compiler: failed to run \\`cue\\`: No such file or directory (os error 2)" >&2\nexit 1\n',
+      { mode: 0o755 },
     );
+    expect(() =>
+      compileSchema({
+        schemaPath: v1SchemaDir,
+        outDir: path.join(scratchDir, "cue-missing-out"),
+        compilerBinary: fakeCueMissingCompiler,
+      }),
+    ).toThrow(/Could not locate 'cue'/);
     const crlfSchemaDir = path.join(scratchDir, "schema-crlf");
     mkdirSync(crlfSchemaDir, { recursive: true });
     writeFileSync(path.join(crlfSchemaDir, "app.cue"), sharedCueSchema().replace(/\n/gu, "\r\n"));
@@ -345,6 +369,22 @@ suite(
     rehearsalRuntimeUrl.username = `${database}_reh_crm`;
     rehearsalRuntimeUrl.password = rolePassword;
     const rehearsalSeparateAuthRole = `${database}_reh_crm_auth`;
+    await expect(
+      rehearse({
+        databaseUrl: rehearsalOwnerUrl.toString(),
+        runtimeDatabaseUrl: rehearsalRuntimeUrl.toString(),
+        productionDatabaseUrl: "not-a-postgres-url",
+        releaseDirectory: crmV1Out,
+        restorePoints: new PgDumpRestorePoints({
+          directory: path.join(scratchDir, "rehearsal-bad-prod-url"),
+        }),
+        sourceCommit: "commit-v1",
+        sourceDirty: false,
+        authSchema: "auth_crm",
+        kernelRole: "crm_user",
+      }),
+    ).rejects.toThrow(/PRODUCTION_APP_DATABASE_URL is not a valid PostgreSQL URL/);
+
     await rehearse({
       databaseUrl: rehearsalOwnerUrl.toString(),
       runtimeDatabaseUrl: rehearsalRuntimeUrl.toString(),
@@ -1218,8 +1258,39 @@ suite(
         fencedSignup.user.id,
       ]);
 
+      // Group-inherited Auth privileges on auth_ops must also be detected and refused by findAuthorizedAuthLogins
+      const inheritedGroupRole = `${database}_auth_group`;
+      const inheritedMemberLogin = `${database}_group_member`;
+      await admin.query(`create role "${inheritedGroupRole}" nologin`);
+      await admin.query(
+        `create role "${inheritedMemberLogin}" login password '${rolePassword}' nosuperuser nocreatedb nocreaterole`,
+      );
+      await admin.query(`grant "${inheritedGroupRole}" to "${inheritedMemberLogin}"`);
+      await ownerPool.query(`grant usage on schema auth_ops to "${inheritedGroupRole}"`);
+      try {
+        await expect(
+          migrate({
+            databaseUrl: ownerConnectionString,
+            releaseDirectory: crmV2CommentOut,
+            restorePoints,
+            sourceCommit: "commit-v2-comment",
+            sourceDirty: false,
+            runtimeRole: opsRole,
+            authRole: opsRole,
+            authSchema: "auth_ops",
+            kernelRole: "company_data_user",
+            runtimeLogins: [{ role: opsRole, password: rolePassword }],
+          }),
+        ).rejects.toThrow(
+          new RegExp(`already grants Auth access to login '${inheritedMemberLogin}'`),
+        );
+      } finally {
+        await ownerPool.query(`revoke usage on schema auth_ops from "${inheritedGroupRole}"`);
+      }
+
       // 6. Post-restore-point sign-up (Carol) AND post-restore-point membership revocation (Alice) in auth_crm:
-      // migrate:undo preserves auth_crm, auth_company_data & auth_ops, activates Carol & Erin, and keeps revoked Alice & fenced member inactive!
+      // migrate:undo refuses without force: true when multiple app auth schemas exist, then succeeds with force: true,
+      // preserving auth_crm, auth_company_data & auth_ops, activating Carol & Erin, and keeping revoked Alice & fenced member inactive!
       const carolSignup = await crmAuth.auth.api.signUpEmail({
         body: { email: "carol@crm.test", password: "Password1234!", name: "Carol After Backup" },
         returnHeaders: true,
@@ -1227,10 +1298,19 @@ suite(
       const carolId = carolSignup.response.user.id;
       await crmAuthPool.query('delete from "member" where "userId" = $1', [aliceId]);
 
+      await expect(
+        undo({
+          databaseUrl: ownerConnectionString,
+          releaseDirectory: crmV2Out,
+          restorePoints,
+        }),
+      ).rejects.toThrow(/multiple app auth schemas.*--force/iu);
+
       const undone = await undo({
         databaseUrl: ownerConnectionString,
         releaseDirectory: crmV2Out,
         restorePoints,
+        force: true,
       });
       expect(undone.sourceCommit).toBe("commit-v1");
       expect(

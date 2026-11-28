@@ -158,6 +158,7 @@ export type AddPersonResult = {
   userId: string;
   email: string;
   organizationId: string;
+  createdMembership: boolean;
   generatedPassword?: string;
 };
 
@@ -235,7 +236,8 @@ export async function addPerson(input: AddPersonInput): Promise<AddPersonResult>
       `select "id" from "member" where "organizationId" = $1 and "userId" = $2 limit 1`,
       [organizationId, userId],
     );
-    if (existingMember.rows.length === 0) {
+    const createdMembership = existingMember.rows.length === 0;
+    if (createdMembership) {
       await client.query(
         `insert into "member" ("id", "organizationId", "userId", "role", "createdAt")
          values ($1, $2, $3, 'member', now())`,
@@ -252,7 +254,96 @@ export async function addPerson(input: AddPersonInput): Promise<AddPersonResult>
       userId,
       email,
       organizationId,
+      createdMembership,
       ...(generatedPassword ? { generatedPassword } : {}),
+    };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export type ResetPersonPasswordInput = {
+  database: Pool;
+  authSchema?: string;
+  organizationId: string;
+  email: string;
+  onGeneratedPassword?: (password: string, email: string) => void | Promise<void>;
+};
+
+export type ResetPersonPasswordResult = {
+  userId: string;
+  email: string;
+  organizationId: string;
+  generatedPassword: string;
+};
+
+export async function resetPersonPassword(
+  input: ResetPersonPasswordInput,
+): Promise<ResetPersonPasswordResult> {
+  if (input.authSchema !== undefined && !validSearchPath.test(input.authSchema)) {
+    throw new Error(
+      "Auth schema must be 'public' or an 'auth_<app>' identifier (lowercase alphanumeric/underscore).",
+    );
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+    throw new Error(`Invalid email address: ${input.email}`);
+  }
+  const organizationId = input.organizationId.trim();
+  if (!organizationId) {
+    throw new Error("organizationId is required.");
+  }
+
+  const database = bindPoolToSearchPath(input.database, input.authSchema);
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const userRes = await client.query<{ id: string }>(
+      `select "id" from "user" where lower("email") = $1 limit 1`,
+      [email],
+    );
+    const userId = userRes.rows[0]?.id;
+    if (!userId) {
+      throw new Error(`No active member found for ${email} in ${organizationId}.`);
+    }
+    const existingMember = await client.query<{ id: string }>(
+      `select "id" from "member" where "organizationId" = $1 and "userId" = $2 limit 1`,
+      [organizationId, userId],
+    );
+    if (existingMember.rows.length === 0) {
+      throw new Error(`No active member found for ${email} in ${organizationId}.`);
+    }
+
+    const generatedPassword = randomBytes(18).toString("base64url");
+    const passwordHash = await hashPassword(generatedPassword);
+    const existingAccount = await client.query<{ id: string }>(
+      `select "id" from "account" where "userId" = $1 and "providerId" = 'credential' limit 1`,
+      [userId],
+    );
+    if (existingAccount.rows.length > 0) {
+      await client.query(
+        `update "account" set "password" = $1, "updatedAt" = now() where "id" = $2`,
+        [passwordHash, existingAccount.rows[0]!.id],
+      );
+    } else {
+      await client.query(
+        `insert into "account" ("id", "accountId", "providerId", "userId", "password", "createdAt", "updatedAt")
+         values ($1, $2, 'credential', $2, $3, now(), now())`,
+        [randomUUID(), userId, passwordHash],
+      );
+    }
+    await client.query(`delete from "session" where "userId" = $1`, [userId]);
+    await input.onGeneratedPassword?.(generatedPassword, email);
+
+    await client.query("COMMIT");
+    return {
+      userId,
+      email,
+      organizationId,
+      generatedPassword,
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
