@@ -6,14 +6,21 @@ Single-organization Better Auth integration with isolated `auth_<app>` PostgreSQ
 
 ```bash
 # Provision a member and write a generated temporary password to a 0600 file
-# (defaults to .local/credentials/<email>.txt; prints only the file path to stdout)
+# at .local/credentials/<auth_schema>--<email>.txt (prints only the file path to stdout)
 bunx arrusted-auth people add alice@example.com --name "Alice" --org my-org --schema auth_crm
 
-# Or write the generated temporary password to an explicit 0600 file path
-bunx arrusted-auth people add alice@example.com --password-file ./.local/alice.pwd --org my-org --schema auth_crm
+# Rotate an existing active member's password (revokes active sessions and writes a new 0600 file)
+bunx arrusted-auth people reset-password alice@example.com --org my-org --schema auth_crm
 
 # Revoke active membership and sessions in auth_<app>
 bunx arrusted-auth people remove alice@example.com --org my-org --schema auth_crm
 ```
 
-Generated temporary passwords are never printed to `stdout`; ensure `.local/` is listed in `.gitignore`.
+Re-running `people add` for an already-active member leaves their password unchanged; use `people reset-password` to generate a new temporary password and revoke active sessions. Generated temporary passwords are never accepted via CLI flags or printed to `stdout`. `.local/.gitignore` (`*`) is created automatically when missing, and credential writes refuse if inside a git repository where `.local/credentials/` is not git-ignored.
+
+## Environment Variables
+
+- `AUTH_DATABASE_URL` (or `APP_DATABASE_URL`): PostgreSQL connection URL for the app's Auth login.
+- `AUTH_SCHEMA`: Better Auth PostgreSQL schema (`public` default, or `auth_<app>` such as `auth_crm`).
+- `AUTH_ORGANIZATION_ID` (or `CUSTOMER_ID`): Default organization identifier when `--org` is omitted.
+- `BETTER_AUTH_SECRET` & `BETTER_AUTH_URL`: Better Auth signing secret (>=32 characters) and canonical app origin.

@@ -143,6 +143,11 @@ jobs:
             exit 1
           fi
           ls -lh dist-npm/release/*.tgz
+      - name: Run @arrusted/{core,auth,ui} unit tests
+        run: |
+          mise exec -- vp test --config packages/arrusted/core/vite.config.ts --run
+          mise exec -- vp test --config packages/arrusted/auth/vite.config.ts --run
+          mise exec -- vp test --config packages/arrusted/ui/vite.config.ts --run
       - name: Verify prebuilt tarballs in clean-machine consumer test
         env:
           ARRUSTED_PREBUILT_TARBALL_DIR: ${{ github.workspace }}/dist-npm/release
@@ -163,6 +168,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [pack-and-verify]
     permissions:
+      checks: read
       contents: read
       id-token: write
     steps:
@@ -174,6 +180,38 @@ jobs:
         with:
           install_args: node
           install_dependencies: 'false'
+      - name: Verify Check suite succeeded on commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${TARGET_REPO}/commits/${TARGET_SHA}/check-runs?per_page=100" \
+            --jq '.check_runs[] | [(.id | tostring), (.name // ""), (.status // ""), (.conclusion // "")] | @tsv' \
+            | mise exec --no-deps -- node -e '
+              const fs = require("node:fs");
+              const lines = fs.readFileSync(0, "utf8").trim().split("\n").filter(Boolean);
+              const latestByName = new Map();
+              for (const line of lines) {
+                const [idStr, name, status, conclusion] = line.split("\t");
+                if (name !== "Check" && name !== "check / Check") continue;
+                const id = Number(idStr);
+                const prev = latestByName.get(name);
+                if (!prev || id > prev.id) {
+                  latestByName.set(name, { id, name, status, conclusion });
+                }
+              }
+              const latest = [...latestByName.values()];
+              if (
+                latest.length === 0 ||
+                !latest.every((run) => run.status === "completed" && run.conclusion === "success")
+              ) {
+                console.error("Refusing publish: latest Check run(s) on commit are not completed+success. Observed:", latest);
+                process.exit(1);
+              }
+              console.log("Verified latest Check run(s) on commit:", latest);
+            '
       - name: Download verified npm release tarballs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -203,7 +241,7 @@ jobs:
               ls -la dist-npm/release >&2
               exit 1
             fi
-            pkg_meta="$(tar -xOf "${matches[0]}" package/package.json | mise exec --no-deps -- node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);process.stdout.write(`${m.name}\t${m.version}`)})')"
+            pkg_meta="$(tar -xOf "${matches[0]}" package/package.json | mise exec --no-deps -- node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);process.stdout.write(m.name+"\t"+m.version)})')"
             pkg_name="${pkg_meta%%$'\t'*}"
             pkg_version="${pkg_meta#*$'\t'}"
             if [[ "${DIST_TAG}" == "latest" && "${pkg_version}" == *-* ]]; then

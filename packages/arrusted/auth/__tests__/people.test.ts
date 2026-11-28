@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -16,9 +17,14 @@ import {
   runAuthCli,
   writeGeneratedPasswordFile,
 } from "../src/cli";
-import { addPerson, createAppAuth, removePerson } from "../src/server";
+import { addPerson, createAppAuth, removePerson, resetPersonPassword } from "../src/server";
 
-function createFakePool(options?: { existingAccountId?: string; deleteMemberCount?: number }) {
+function createFakePool(options?: {
+  existingAccountId?: string;
+  existingMemberId?: string;
+  existingUser?: boolean;
+  deleteMemberCount?: number;
+}) {
   const queries: Array<{ sql: string; values?: unknown[] }> = [];
   const client = {
     query: async (sql: string, values?: unknown[]) => {
@@ -29,7 +35,11 @@ function createFakePool(options?: { existingAccountId?: string; deleteMemberCoun
       if (sql.includes('select "id" from "account"') && options?.existingAccountId) {
         return { rows: [{ id: options.existingAccountId }], rowCount: 1 };
       }
+      if (sql.includes('select "id" from "member"') && options?.existingMemberId) {
+        return { rows: [{ id: options.existingMemberId }], rowCount: 1 };
+      }
       if (sql.includes('select "id" from "user"')) {
+        if (options?.existingUser === false) return { rows: [], rowCount: 0 };
         return { rows: [{ id: "user-123" }], rowCount: 1 };
       }
       if (sql.includes('delete from "member"')) {
@@ -87,6 +97,7 @@ describe("@arrusted/auth server & people helpers", () => {
 
     expect(result.email).toBe("alice@acme.test");
     expect(result.userId).toBe("user-123");
+    expect(result.createdMembership).toBe(true);
     expect(result.generatedPassword).toBeTruthy();
     expect(queries.some((q) => q.sql.includes("set_config('search_path'"))).toBe(true);
     const userUpsert = queries.find((q) => q.sql.includes('insert into "user"'));
@@ -96,6 +107,7 @@ describe("@arrusted/auth server & people helpers", () => {
 
     const { pool: poolNoName, queries: queriesNoName } = createFakePool({
       existingAccountId: "acct-existing",
+      existingMemberId: "member-existing",
     });
     const reAdded = await addPerson({
       database: poolNoName,
@@ -105,6 +117,7 @@ describe("@arrusted/auth server & people helpers", () => {
     });
     const noNameUpsert = queriesNoName.find((q) => q.sql.includes('insert into "user"'));
     expect(noNameUpsert?.values?.[3]).toBe(false);
+    expect(reAdded.createdMembership).toBe(false);
     expect(reAdded.generatedPassword).toBeUndefined();
     expect(queriesNoName.some((q) => q.sql.includes('update "account"'))).toBe(false);
     expect(queriesNoName.some((q) => q.sql.includes('insert into "account"'))).toBe(false);
@@ -160,36 +173,210 @@ describe("@arrusted/auth server & people helpers", () => {
     expect(nonMemberQueries.some((q) => q.sql.includes('delete from "session"'))).toBe(false);
   });
 
-  test("writeGeneratedPasswordFile writes 0600 credential files, refuses symlinks, and CLI rejects conflicting flags", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "arrusted-auth-cred-"));
+  test("resetPersonPassword rotates credentials and revokes sessions only for active members", async () => {
+    const { pool: activePool, queries: activeQueries } = createFakePool({
+      existingAccountId: "acct-existing",
+      existingMemberId: "member-existing",
+    });
+    let callbackSecret: string | undefined;
+    const reset = await resetPersonPassword({
+      database: activePool,
+      authSchema: "auth_crm",
+      organizationId: "acme",
+      email: "Alice@Acme.test",
+      onGeneratedPassword: (secret) => {
+        callbackSecret = secret;
+      },
+    });
+    expect(reset.email).toBe("alice@acme.test");
+    expect(reset.userId).toBe("user-123");
+    expect(reset.generatedPassword).toBeTruthy();
+    expect(callbackSecret).toBe(reset.generatedPassword);
+    expect(activeQueries.some((q) => q.sql.includes('update "account"'))).toBe(true);
+    expect(activeQueries.some((q) => q.sql.includes('delete from "session"'))).toBe(true);
+    expect(activeQueries.some((q) => q.sql === "COMMIT")).toBe(true);
+
+    // Non-member or unknown user is refused without creating user/member/account
+    const { pool: removedPool, queries: removedQueries } = createFakePool({
+      existingAccountId: "acct-existing",
+    });
+    await expect(
+      resetPersonPassword({
+        database: removedPool,
+        authSchema: "auth_crm",
+        organizationId: "acme",
+        email: "removed@acme.test",
+      }),
+    ).rejects.toThrow(/No active member found/);
+    expect(removedQueries.some((q) => q.sql.includes('update "account"'))).toBe(false);
+    expect(removedQueries.some((q) => q.sql === "ROLLBACK")).toBe(true);
+
+    const { pool: missingUserPool, queries: missingUserQueries } = createFakePool({
+      existingUser: false,
+    });
+    await expect(
+      resetPersonPassword({
+        database: missingUserPool,
+        authSchema: "auth_crm",
+        organizationId: "acme",
+        email: "nobody@acme.test",
+      }),
+    ).rejects.toThrow(/No active member found/);
+    expect(missingUserQueries.some((q) => q.sql.includes('insert into "user"'))).toBe(false);
+
+    // File write failure rolls back the password update and session deletion
+    const { pool: rollbackPool, queries: rollbackQueries } = createFakePool({
+      existingAccountId: "acct-existing",
+      existingMemberId: "member-existing",
+    });
+    await expect(
+      resetPersonPassword({
+        database: rollbackPool,
+        authSchema: "auth_crm",
+        organizationId: "acme",
+        email: "alice@acme.test",
+        onGeneratedPassword: () => {
+          throw new Error("disk full");
+        },
+      }),
+    ).rejects.toThrow(/disk full/);
+    expect(rollbackQueries.some((q) => q.sql === "COMMIT")).toBe(false);
+    expect(rollbackQueries.some((q) => q.sql === "ROLLBACK")).toBe(true);
+
+    await expect(
+      runAuthCli(["people", "reset-password", "alice@acme.test", "--name", "Alice"]),
+    ).rejects.toThrow(/--name is only valid with 'people add'/);
+    await expect(
+      runAuthCli(["people", "reset-password", "alice@acme.test", "--password", "Secret1234!"]),
+    ).rejects.toThrow(/Unknown option: --password/);
+  });
+
+  test("writeGeneratedPasswordFile scopes filenames by authSchema, writes .local/.gitignore, allows symlinked cwd parents, refuses symlinks inside .local, and CLI rejects --password/--password-file", async () => {
+    const outer = mkdtempSync(path.join(tmpdir(), "arrusted-auth-cred-"));
     try {
+      const realProjectRoot = path.join(outer, "real-project");
+      mkdirSync(realProjectRoot, { recursive: true });
+      const symlinkedCwd = path.join(outer, "linked-project");
+      symlinkSync(realProjectRoot, symlinkedCwd);
+
+      // Default schema ('public') writes public--<email>.txt and creates .local/.gitignore
       const defaultPath = writeGeneratedPasswordFile(
         "Alice@Acme.test",
         "SecretPass123!",
         undefined,
-        dir,
+        symlinkedCwd,
       );
-      expect(defaultPath).toBe(path.join(dir, ".local/credentials/alice@acme.test.txt"));
+      expect(defaultPath).toBe(
+        path.join(symlinkedCwd, ".local/credentials/public--alice@acme.test.txt"),
+      );
       expect(readFileSync(defaultPath, "utf8")).toBe("SecretPass123!\n");
       expect(statSync(defaultPath).mode & 0o777).toBe(0o600);
       expect(statSync(path.dirname(defaultPath)).mode & 0o777).toBe(0o700);
+      expect(readFileSync(path.join(symlinkedCwd, ".local/.gitignore"), "utf8")).toBe("*\n");
 
-      const customPath = writeGeneratedPasswordFile(
-        "bob@acme.test",
-        "CustomSecret456!",
-        "secrets/bob.pwd",
-        dir,
+      // Multi-app provisioning from the same directory keeps distinct credential files per authSchema
+      const crmPath = writeGeneratedPasswordFile(
+        "alice@acme.test",
+        "CrmSecret111!",
+        "auth_crm",
+        symlinkedCwd,
       );
-      expect(customPath).toBe(path.join(dir, "secrets/bob.pwd"));
-      expect(readFileSync(customPath, "utf8")).toBe("CustomSecret456!\n");
-      expect(statSync(customPath).mode & 0o777).toBe(0o600);
+      const companyDataPath = writeGeneratedPasswordFile(
+        "alice@acme.test",
+        "CompanyDataSecret222!",
+        "auth_company_data",
+        symlinkedCwd,
+      );
+      expect(crmPath).toBe(
+        path.join(symlinkedCwd, ".local/credentials/auth_crm--alice@acme.test.txt"),
+      );
+      expect(companyDataPath).toBe(
+        path.join(symlinkedCwd, ".local/credentials/auth_company_data--alice@acme.test.txt"),
+      );
+      expect(readFileSync(crmPath, "utf8")).toBe("CrmSecret111!\n");
+      expect(readFileSync(companyDataPath, "utf8")).toBe("CompanyDataSecret222!\n");
+      expect(readFileSync(defaultPath, "utf8")).toBe("SecretPass123!\n");
 
-      const victimFile = path.join(dir, "victim.txt");
+      // Symlinked target file inside .local/credentials is refused without touching victim
+      const victimFile = path.join(outer, "victim.txt");
       writeFileSync(victimFile, "preserve-me");
-      const linkTarget = path.join(dir, "secrets/link.pwd");
+      const linkTarget = path.join(
+        symlinkedCwd,
+        ".local/credentials/auth_crm--eve@acme.test.txt",
+      );
       symlinkSync(victimFile, linkTarget);
       expect(() =>
-        writeGeneratedPasswordFile("eve@acme.test", "ShouldNotWrite", "secrets/link.pwd", dir),
+        writeGeneratedPasswordFile("eve@acme.test", "ShouldNotWrite", "auth_crm", symlinkedCwd),
+      ).toThrow(/symbolic link/);
+      expect(readFileSync(victimFile, "utf8")).toBe("preserve-me");
+
+      // Symlinked .local directory beneath cwd is also refused
+      const symlinkLocalProject = path.join(outer, "bad-local-project");
+      mkdirSync(symlinkLocalProject, { recursive: true });
+      const outsideDir = path.join(outer, "outside-local");
+      mkdirSync(outsideDir, { recursive: true });
+      symlinkSync(outsideDir, path.join(symlinkLocalProject, ".local"));
+      expect(() =>
+        writeGeneratedPasswordFile(
+          "mallory@acme.test",
+          "ShouldNotEscape",
+          "auth_crm",
+          symlinkLocalProject,
+        ),
+      ).toThrow(/symbolic link/);
+
+      // Inside a git repo (including through a symlinked project root), an existing .local/.gitignore
+      // that does NOT ignore credentials/ is refused via git check-ignore
+      const customGitignoreProject = path.join(outer, "custom-gitignore-project");
+      mkdirSync(path.join(customGitignoreProject, ".local"), { recursive: true });
+      execFileSync("git", ["init", "-q"], { cwd: customGitignoreProject });
+      writeFileSync(
+        path.join(customGitignoreProject, ".local/.gitignore"),
+        "# custom rules\nrestore-points/\n",
+      );
+      expect(() =>
+        writeGeneratedPasswordFile(
+          "alice@acme.test",
+          "UncoveredPass1!",
+          "auth_crm",
+          customGitignoreProject,
+        ),
+      ).toThrow(/not ignored by git/);
+      const linkedCustomGitignoreProject = path.join(outer, "linked-custom-gitignore-project");
+      symlinkSync(customGitignoreProject, linkedCustomGitignoreProject);
+      expect(() =>
+        writeGeneratedPasswordFile(
+          "alice@acme.test",
+          "UncoveredLinkedPass1!",
+          "auth_crm",
+          linkedCustomGitignoreProject,
+        ),
+      ).toThrow(/not ignored by git/);
+
+      // When .local/.gitignore is missing inside a git repo, '*' is created and credential write succeeds
+      const freshGitProject = path.join(outer, "fresh-git-project");
+      mkdirSync(freshGitProject, { recursive: true });
+      execFileSync("git", ["init", "-q"], { cwd: freshGitProject });
+      const freshPath = writeGeneratedPasswordFile(
+        "alice@acme.test",
+        "FreshGitPass1!",
+        "auth_crm",
+        freshGitProject,
+      );
+      expect(readFileSync(path.join(freshGitProject, ".local/.gitignore"), "utf8")).toBe("*\n");
+      expect(readFileSync(freshPath, "utf8")).toBe("FreshGitPass1!\n");
+
+      // Symlinked .local/.gitignore is refused without modifying victim
+      const symlinkGitignoreProject = path.join(outer, "bad-gitignore-project");
+      mkdirSync(path.join(symlinkGitignoreProject, ".local"), { recursive: true });
+      symlinkSync(victimFile, path.join(symlinkGitignoreProject, ".local/.gitignore"));
+      expect(() =>
+        writeGeneratedPasswordFile(
+          "mallory@acme.test",
+          "ShouldNotTouchGitignoreTarget",
+          "auth_crm",
+          symlinkGitignoreProject,
+        ),
       ).toThrow(/symbolic link/);
       expect(readFileSync(victimFile, "utf8")).toBe("preserve-me");
 
@@ -197,38 +384,19 @@ describe("@arrusted/auth server & people helpers", () => {
       const plusPath = writeGeneratedPasswordFile(
         "a+b@acme.test",
         "PlusPass123!",
-        undefined,
-        dir,
+        "auth_crm",
+        symlinkedCwd,
       );
       const underscorePath = writeGeneratedPasswordFile(
         "a_b@acme.test",
         "UnderscorePass456!",
-        undefined,
-        dir,
+        "auth_crm",
+        symlinkedCwd,
       );
       expect(encodeEmailForCredentialFilename("a+b@acme.test")).toBe("a%2bb@acme.test");
       expect(plusPath).not.toBe(underscorePath);
       expect(readFileSync(plusPath, "utf8")).toBe("PlusPass123!\n");
       expect(readFileSync(underscorePath, "utf8")).toBe("UnderscorePass456!\n");
-
-      // Symlinked ancestor outside cwd is also refused
-      const outsideRoot = mkdtempSync(path.join(tmpdir(), "arrusted-auth-outside-"));
-      try {
-        const realOutside = path.join(outsideRoot, "real");
-        mkdirSync(path.join(realOutside, "nested"), { recursive: true });
-        const symlinkAncestor = path.join(outsideRoot, "link");
-        symlinkSync(realOutside, symlinkAncestor);
-        expect(() =>
-          writeGeneratedPasswordFile(
-            "mallory@acme.test",
-            "ShouldNotEscape",
-            path.join(symlinkAncestor, "nested/mallory.pwd"),
-            dir,
-          ),
-        ).toThrow(/symbolic link/);
-      } finally {
-        rmSync(outsideRoot, { recursive: true, force: true });
-      }
 
       // Failed onGeneratedPassword rolls back addPerson before COMMIT so a retry succeeds cleanly
       const { pool: rollbackPool, queries: rollbackQueries } = createFakePool();
@@ -247,20 +415,13 @@ describe("@arrusted/auth server & people helpers", () => {
       expect(rollbackQueries.some((q) => q.sql === "ROLLBACK")).toBe(true);
 
       await expect(
-        runAuthCli([
-          "people",
-          "add",
-          "alice@acme.test",
-          "--password",
-          "Password1234!",
-          "--password-file",
-          "out.txt",
-          "--org",
-          "acme",
-        ]),
-      ).rejects.toThrow(/--password and --password-file cannot be combined/);
+        runAuthCli(["people", "add", "alice@acme.test", "--password", "Password1234!"]),
+      ).rejects.toThrow(/Unknown option: --password/);
+      await expect(
+        runAuthCli(["people", "add", "alice@acme.test", "--password-file", "out.txt"]),
+      ).rejects.toThrow(/Unknown option: --password-file/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(outer, { recursive: true, force: true });
     }
   });
 });

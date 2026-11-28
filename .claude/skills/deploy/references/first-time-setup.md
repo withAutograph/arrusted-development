@@ -24,5 +24,6 @@ its pinned Bun/Rust/CUE toolchain; verify the build can compile the schema.
 
 Follow the deploy skill: compile/check, owner `migrate`, then
 `vercel deploy --prod`. Sign up as the builder first, then admit the comparison
-team. The first member is the terminal CSV import actor. Set
-`APP_ALLOW_SIGN_UP=false` after onboarding if no more signups are needed.
+team. The first member is the terminal CSV import actor. Immediately after
+registering the first builder account, set `APP_ALLOW_SIGN_UP=false` and
+redeploy so public sign-up is closed.

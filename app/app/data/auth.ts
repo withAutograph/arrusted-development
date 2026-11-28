@@ -5,6 +5,9 @@ import { canvasFrameOrigins, readCanvasFrameOrigins } from "@autograph/auth/canv
 
 export const appId = "starter";
 export const organizationId = "starter";
+export function isSignUpAllowed(): boolean {
+  return process.env.APP_ALLOW_SIGN_UP === "true";
+}
 export function requiredEnv(name: string, fallback?: string) {
   const value = process.env[name] ?? (fallback ? process.env[fallback] : undefined);
   if (!value) throw new Error(`Configure ${name} before starting the app.`);
@@ -25,7 +28,7 @@ export function getIdentity() {
     appId,
     organizationId,
     name: "Starter",
-    allowSignUp: process.env.APP_ALLOW_SIGN_UP !== "false",
+    allowSignUp: isSignUpAllowed(),
   }));
 }
 export function frameOrigins() {

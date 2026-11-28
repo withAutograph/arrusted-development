@@ -277,12 +277,36 @@ export type AppRoutesConfig = {
   runtime: GeneratedAppRuntime;
   definition: DataDefinition;
   session: (headers: Headers) => Promise<{ actorId: string; customerId: string }>;
+  /** Canonical public app origin (e.g. https://crm.example.com) allowed on /api/apply CSRF checks; falls back to BETTER_AUTH_URL and request.url origin. */
+  origin?: string;
   releaseDirectory?: string;
   role?: string;
   grants?: readonly SchemaAuthorizationGrant[];
 };
 
 export function createAppRoutes(config: AppRoutesConfig) {
+  let configuredOrigin: string | undefined;
+  if (config.origin !== undefined) {
+    const trimmedOrigin = config.origin.trim();
+    if (!trimmedOrigin) {
+      throw new Error("App routes origin must be a valid HTTP(S) origin.");
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmedOrigin);
+    } catch {
+      throw new Error("App routes origin must be a valid HTTP(S) origin.");
+    }
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      parsed.origin !== trimmedOrigin
+    ) {
+      throw new Error(
+        "App routes origin must be an exact HTTP(S) origin without path, query, or hash.",
+      );
+    }
+    configuredOrigin = parsed.origin;
+  }
   const policyEnabled = config.definition.capabilities?.authorization === true;
   const role = config.role?.trim() || process.env.APP_KERNEL_ROLE?.trim() || undefined;
   const artifactMeta = loadArtifactMetadata(config.releaseDirectory);
@@ -436,6 +460,43 @@ export function createAppRoutes(config: AppRoutesConfig) {
 
     async applyPOST(request: Request): Promise<Response> {
       try {
+        const originHeader = request.headers.get("origin");
+        if (originHeader !== null || request.headers.has("cookie")) {
+          if (!originHeader) {
+            return Response.json(
+              {
+                code: "forbidden",
+                message: "Origin header is required for cookie-authenticated mutations.",
+                details: [],
+              },
+              { status: 403 },
+            );
+          }
+          const allowedOrigins = new Set<string>([new URL(request.url).origin]);
+          if (configuredOrigin) {
+            allowedOrigins.add(configuredOrigin);
+          }
+          const envOrigin = process.env.BETTER_AUTH_URL?.trim();
+          if (envOrigin) {
+            try {
+              allowedOrigins.add(new URL(envOrigin).origin);
+            } catch {
+              // Ignore malformed optional env origin; request.url and configured origin still apply.
+            }
+          }
+          let parsedOrigin: string | undefined;
+          try {
+            parsedOrigin = new URL(originHeader).origin;
+          } catch {
+            parsedOrigin = undefined;
+          }
+          if (!parsedOrigin || !allowedOrigins.has(parsedOrigin)) {
+            return Response.json(
+              { code: "forbidden", message: "Cross-origin mutation rejected.", details: [] },
+              { status: 403 },
+            );
+          }
+        }
         const { actorId, customerId } = await config.session(request.headers);
         if (customerId !== config.runtime.customerId) {
           return Response.json(
@@ -445,11 +506,42 @@ export function createAppRoutes(config: AppRoutesConfig) {
         }
         const body = (await request.json()) as {
           idempotency_key?: unknown;
+          mode?: unknown;
+          dry_run?: unknown;
           schema_revision_id?: unknown;
           change_type_id?: unknown;
           notes?: unknown;
           writes?: unknown;
         };
+        const dryRunParam = new URL(request.url).searchParams.get("dry_run");
+        if (
+          (dryRunParam !== null && dryRunParam !== "false" && dryRunParam !== "0") ||
+          (body && typeof body === "object" && body.dry_run !== undefined && body.dry_run !== false)
+        ) {
+          return Response.json(
+            {
+              code: "unsupported_capability",
+              message: "dry_run is not supported on /api/apply in @arrusted/core 0.1.",
+              details: [],
+            },
+            { status: 400 },
+          );
+        }
+        if (
+          body &&
+          typeof body === "object" &&
+          body.mode !== undefined &&
+          body.mode !== "mainline"
+        ) {
+          return Response.json(
+            {
+              code: "unsupported_capability",
+              message: "Only mode='mainline' is supported in @arrusted/core 0.1.",
+              details: [],
+            },
+            { status: 400 },
+          );
+        }
         if (
           !body ||
           typeof body !== "object" ||

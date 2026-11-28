@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Pool } from "pg";
@@ -144,7 +145,7 @@ beforeAll(async () => {
   await admin.query(`create database "${rehearsalDatabase}"`);
   createdRehearsalDb = true;
   // Simulate Neon / PG14+ non-superuser cluster observer & provider admin logins:
-  // migrate & --rebind-runtime-login must never false-positive on elevated cluster roles!
+  // migrate must never false-positive on elevated cluster roles!
   await admin.query(
     `create role "${database}_observer" login password '${rolePassword}' nosuperuser nocreatedb nocreaterole`,
   );
@@ -217,7 +218,14 @@ suite(
       sourceDirty: false,
     });
 
-    // Output safety, CRLF line-ending normalization, sibling release metadata isolation, and missing provenance check
+    // Output safety, reserved build- prefix, CRLF line-ending normalization, sibling release metadata isolation, and missing provenance check
+    expect(() =>
+      compileSchema({
+        schemaPath: v1SchemaDir,
+        outDir: path.join(scratchDir, "bad-prefix-out"),
+        schemaVersion: "build-manual",
+      }),
+    ).toThrow(/reserved 'build-' prefix/);
     expect(() =>
       compileSchema({
         schemaPath: v1SchemaDir,
@@ -225,6 +233,51 @@ suite(
         packageVersion: "0.1.0-alpha.1",
       }),
     ).toThrow(/Refusing to overwrite non-empty directory/);
+
+    // PgDumpRestorePoints refuses symlinked .local parent and appends restore-points/ when .local/.gitignore lacks coverage
+    const symlinkedLocalRoot = path.join(scratchDir, "symlink-local-proj");
+    const outsideTarget = path.join(scratchDir, "outside-restore-target");
+    mkdirSync(symlinkedLocalRoot, { recursive: true });
+    mkdirSync(outsideTarget, { recursive: true });
+    symlinkSync(outsideTarget, path.join(symlinkedLocalRoot, ".local"));
+    await expect(
+      new PgDumpRestorePoints({
+        directory: path.join(symlinkedLocalRoot, ".local/restore-points"),
+      }).create({ databaseUrl: ownerConnectionString, id: "rp-symlink-refused" }),
+    ).rejects.toThrow(/symbolic link/);
+
+    const customIgnoreProj = path.join(scratchDir, "custom-ignore-proj");
+    mkdirSync(path.join(customIgnoreProj, ".local"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: customIgnoreProj });
+    writeFileSync(path.join(customIgnoreProj, ".local/.gitignore"), "# existing\ncredentials/\n");
+    await expect(
+      new PgDumpRestorePoints({
+        directory: path.join(customIgnoreProj, ".local/restore-points"),
+      }).create({ databaseUrl: ownerConnectionString, id: "rp-gitignore-uncovered" }),
+    ).rejects.toThrow(/not ignored by git/);
+
+    const freshIgnoreProj = path.join(scratchDir, "fresh-ignore-proj");
+    mkdirSync(freshIgnoreProj, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: freshIgnoreProj });
+    await new PgDumpRestorePoints({
+      directory: path.join(freshIgnoreProj, ".local/restore-points"),
+    }).create({ databaseUrl: ownerConnectionString, id: "rp-gitignore-created" });
+    expect(readFileSync(path.join(freshIgnoreProj, ".local/.gitignore"), "utf8")).toBe("*\n");
+
+    // Verify compileSchema missing-cue error matches schema-compiler's `failed to run \`cue\`` stderr
+    const fakeCueMissingCompiler = path.join(scratchDir, "fake-cue-missing.sh");
+    writeFileSync(
+      fakeCueMissingCompiler,
+      '#!/bin/sh\necho "schema-compiler: failed to run \\`cue\\`: No such file or directory (os error 2)" >&2\nexit 1\n',
+      { mode: 0o755 },
+    );
+    expect(() =>
+      compileSchema({
+        schemaPath: v1SchemaDir,
+        outDir: path.join(scratchDir, "cue-missing-out"),
+        compilerBinary: fakeCueMissingCompiler,
+      }),
+    ).toThrow(/Could not locate 'cue'/);
     const crlfSchemaDir = path.join(scratchDir, "schema-crlf");
     mkdirSync(crlfSchemaDir, { recursive: true });
     writeFileSync(path.join(crlfSchemaDir, "app.cue"), sharedCueSchema().replace(/\n/gu, "\r\n"));
@@ -232,7 +285,7 @@ suite(
     const siblingCrmCompiled = compileSchema({
       schemaPath: crlfSchemaDir,
       outDir: path.join(siblingDirRoot, "crm"),
-      packageVersion: "0.1.0-alpha.1",
+      packageVersion: "0.1.0-alpha.2",
       sourceCommit: "commit-sibling-crm",
       sourceDirty: false,
     });
@@ -316,6 +369,22 @@ suite(
     rehearsalRuntimeUrl.username = `${database}_reh_crm`;
     rehearsalRuntimeUrl.password = rolePassword;
     const rehearsalSeparateAuthRole = `${database}_reh_crm_auth`;
+    await expect(
+      rehearse({
+        databaseUrl: rehearsalOwnerUrl.toString(),
+        runtimeDatabaseUrl: rehearsalRuntimeUrl.toString(),
+        productionDatabaseUrl: "not-a-postgres-url",
+        releaseDirectory: crmV1Out,
+        restorePoints: new PgDumpRestorePoints({
+          directory: path.join(scratchDir, "rehearsal-bad-prod-url"),
+        }),
+        sourceCommit: "commit-v1",
+        sourceDirty: false,
+        authSchema: "auth_crm",
+        kernelRole: "crm_user",
+      }),
+    ).rejects.toThrow(/PRODUCTION_APP_DATABASE_URL is not a valid PostgreSQL URL/);
+
     await rehearse({
       databaseUrl: rehearsalOwnerUrl.toString(),
       runtimeDatabaseUrl: rehearsalRuntimeUrl.toString(),
@@ -352,7 +421,21 @@ suite(
         "postgres://neondb_owner:ownerpass@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=verify-full",
         `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=verify-full`,
       ),
-    ).toThrow(/protected_installer_identity_mismatch/);
+    ).toThrow(/MIGRATION_DATABASE_URL must use a direct PostgreSQL host \(without '-pooler'\)/);
+    expect(() =>
+      runtimeRoles(
+        "postgres://neondb_owner:ownerpass@ep-acme-123.us-east-2.aws.neon.tech/acme?sslmode=require",
+        `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=verify-full`,
+      ),
+    ).toThrow(/uses sslmode=require; remote connections require sslmode=verify-full/);
+    expect(() =>
+      runtimeRoles(
+        "postgres://neondb_owner:ownerpass@ep-acme-123.us-east-2.aws.neon.tech/acme?sslmode=verify-full",
+        `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=require`,
+      ),
+    ).toThrow(
+      /APP_DATABASE_URL.*uses sslmode=require; remote connections require sslmode=verify-full/,
+    );
     await expect(
       rehearse({
         databaseUrl:
@@ -1016,22 +1099,38 @@ suite(
         if (muxErrs.length > 0) throw muxErrs[0];
       }
 
-      // Bind a third app (auth_ops) AFTER RP2 was captured, and rotate its login with --rebind-runtime-login!
-      const opsInitialRole = `${database}_ops_init`;
+      // Bind a third app (auth_ops) AFTER RP2 was captured, and verify login rotation is refused fail-closed in 0.1!
       const opsRole = `${database}_ops_app`;
+      const opsOtherRole = `${database}_ops_other`;
       await migrate({
         databaseUrl: ownerConnectionString,
         releaseDirectory: crmV2Out,
         restorePoints,
         sourceCommit: "commit-v2",
         sourceDirty: false,
-        runtimeRole: opsInitialRole,
-        authRole: opsInitialRole,
+        runtimeRole: opsRole,
+        authRole: opsRole,
         authSchema: "auth_ops",
         kernelRole: "company_data_user",
-        runtimeLogins: [{ role: opsInitialRole, password: rolePassword }],
+        runtimeLogins: [{ role: opsRole, password: rolePassword }],
       });
-      // Cross-app kernelRole hijack is STILL refused even with rebindRuntimeLogin: true (both when changing runtimeRole AND when rotating authRole only)!
+      // Explicit ACLs to elevated cluster observer roles never false-positive on repeat migrations
+      await ownerPool.query(`grant select on auth_ops."user" to "${database}_observer"`);
+      const idempotentOps = await migrate({
+        databaseUrl: ownerConnectionString,
+        releaseDirectory: crmV2Out,
+        restorePoints,
+        sourceCommit: "commit-v2",
+        sourceDirty: false,
+        runtimeRole: opsRole,
+        authRole: opsRole,
+        authSchema: "auth_ops",
+        kernelRole: "company_data_user",
+        runtimeLogins: [{ role: opsRole, password: rolePassword }],
+      });
+      expect(idempotentOps.applied).toBe(false);
+
+      // Rebinding auth_ops to a different runtimeRole or authRole is refused even for the same app and kernelRole!
       await expect(
         migrate({
           databaseUrl: ownerConnectionString,
@@ -1039,12 +1138,11 @@ suite(
           restorePoints,
           sourceCommit: "commit-v2",
           sourceDirty: false,
-          runtimeRole: opsRole,
-          authRole: opsRole,
+          runtimeRole: opsOtherRole,
+          authRole: opsOtherRole,
           authSchema: "auth_ops",
-          kernelRole: "crm_user",
-          rebindRuntimeLogin: true,
-          runtimeLogins: [{ role: opsRole, password: rolePassword }],
+          kernelRole: "company_data_user",
+          runtimeLogins: [{ role: opsOtherRole, password: rolePassword }],
         }),
       ).rejects.toThrow(/Auth schema 'auth_ops' is already bound to runtime login/);
       await expect(
@@ -1054,41 +1152,50 @@ suite(
           restorePoints,
           sourceCommit: "commit-v2",
           sourceDirty: false,
-          authRole: opsRole,
-          authSchema: "auth_ops",
-          kernelRole: "crm_user",
-          rebindRuntimeLogin: true,
-          runtimeLogins: [{ role: opsRole, password: rolePassword }],
-        }),
-      ).rejects.toThrow(/Auth schema 'auth_ops' already grants Auth access to login/);
-      // Group-inherited Auth grant on auth_ops."user" blocks rotation until the group grant is revoked,
-      // while explicit ACLs to elevated cluster observer roles never false-positive!
-      await ownerPool.query(`grant select on auth_ops."user" to "${database}_observer"`);
-      const opsGroupRole = `${database}_ops_grp`;
-      await admin.query(`create role "${opsGroupRole}" nologin`);
-      await ownerPool.query(`grant select on auth_ops."user" to "${opsGroupRole}"`);
-      await admin.query(`grant "${opsGroupRole}" to "${opsInitialRole}"`);
-      await expect(
-        migrate({
-          databaseUrl: ownerConnectionString,
-          releaseDirectory: crmV2Out,
-          restorePoints,
-          sourceCommit: "commit-v2",
-          sourceDirty: false,
-          runtimeRole: opsRole,
-          authRole: opsRole,
+          authRole: opsOtherRole,
           authSchema: "auth_ops",
           kernelRole: "company_data_user",
-          rebindRuntimeLogin: true,
-          runtimeLogins: [{ role: opsRole, password: rolePassword }],
+          runtimeLogins: [{ role: opsOtherRole, password: rolePassword }],
         }),
-      ).rejects.toThrow(
-        /still grants inherited Auth access to login .* via role membership\. Revoke that group grant before rotating logins\./,
-      );
-      await ownerPool.query(`revoke select on auth_ops."user" from "${opsGroupRole}"`);
+      ).rejects.toThrow(/Auth schema 'auth_ops' already grants Auth access to login/);
 
-      // Seed a fenced-revoked member + fenced actor_access on opsInitialRole BEFORE rotating logins:
-      // --rebind-runtime-login must carry fenced state forward to opsRole and revoke runtime capability from opsInitialRole!
+      // Comment-only CUE edits preserve buildHash & version and are a no-op in migrate()!
+      const v2CommentSchemaDir = path.join(scratchDir, "schema-v2-comment");
+      mkdirSync(v2CommentSchemaDir, { recursive: true });
+      writeFileSync(
+        path.join(v2CommentSchemaDir, "app.cue"),
+        `${readFileSync(path.join(v2SchemaDir, "app.cue"), "utf8")}\n// Non-semantic comment edit\n`,
+      );
+      const crmV2CommentOut = path.join(scratchDir, "crm-v2-comment", "release");
+      const crmV2CommentCompiled = compileSchema({
+        schemaPath: v2CommentSchemaDir,
+        outDir: crmV2CommentOut,
+        packageVersion: "0.1.0-alpha.2",
+        sourceCommit: "commit-v2-comment",
+        sourceDirty: false,
+      });
+      expect(crmV2CommentCompiled.version).toBe(
+        (
+          JSON.parse(readFileSync(path.join(crmV2Out, "app-artifact.json"), "utf8")) as {
+            schema: { version: string };
+          }
+        ).schema.version,
+      );
+      const commentMigrate = await migrate({
+        databaseUrl: ownerConnectionString,
+        releaseDirectory: crmV2CommentOut,
+        restorePoints,
+        sourceCommit: "commit-v2-comment",
+        sourceDirty: false,
+        runtimeRole: opsRole,
+        authRole: opsRole,
+        authSchema: "auth_ops",
+        kernelRole: "company_data_user",
+        runtimeLogins: [{ role: opsRole, password: rolePassword }],
+      });
+      expect(commentMigrate.applied).toBe(false);
+
+      // Seed a fenced-revoked member + fenced actor_access + service actor on opsRole to prove undo() preserves them!
       await ownerPool.query(`
         insert into auth_ops."user" (id, name, email, "emailVerified")
           values ('ops-fenced', 'Ops Fenced', 'ops-fenced@ops.test', true);
@@ -1101,75 +1208,20 @@ suite(
       await ownerPool.query(
         `update public.kernel_actor_membership set active = false, fence_generation = 2
           where principal_name = $1::name and actor_id = 'ops-fenced'`,
-        [opsInitialRole],
+        [opsRole],
       );
       await ownerPool.query(
         `insert into public.kernel_actor_access
            (principal_name, app_id, customer_id, actor_id, active, actor_kind, fence_generation)
          values ($1::name, 'acme', 'acme', 'ops-fenced', false, 'human', 2)`,
-        [opsInitialRole],
+        [opsRole],
       );
       await ownerPool.query(
         `insert into public.kernel_actor_membership
            (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
          values ($1::name, 'acme', 'acme', 'ops-sync-worker', 'company_data_user', 'service', true, 0)`,
-        [opsInitialRole],
+        [opsRole],
       );
-
-      // Same-app credential rotation succeeds with rebindRuntimeLogin: true, revokes the old login's Auth + runtime access, and preserves fenced revocations!
-      await migrate({
-        databaseUrl: ownerConnectionString,
-        releaseDirectory: crmV2Out,
-        restorePoints,
-        sourceCommit: "commit-v2",
-        sourceDirty: false,
-        runtimeRole: opsRole,
-        authRole: opsRole,
-        authSchema: "auth_ops",
-        kernelRole: "company_data_user",
-        rebindRuntimeLogin: true,
-        runtimeLogins: [{ role: opsRole, password: rolePassword }],
-      });
-      expect(
-        (
-          await ownerPool.query<{ active: boolean; fence_generation: string }>(
-            "select active, fence_generation::text from public.kernel_actor_membership where principal_name = $1::name and actor_id = 'ops-fenced'",
-            [opsRole],
-          )
-        ).rows,
-      ).toEqual([{ active: false, fence_generation: "2" }]);
-      expect(
-        (
-          await ownerPool.query<{ active: boolean; fence_generation: string }>(
-            "select active, fence_generation::text from public.kernel_actor_access where principal_name = $1::name and actor_id = 'ops-fenced'",
-            [opsRole],
-          )
-        ).rows,
-      ).toEqual([{ active: false, fence_generation: "2" }]);
-      expect(
-        (
-          await ownerPool.query<{ active: boolean; actor_kind: string; fence_generation: string }>(
-            "select active, actor_kind, fence_generation::text from public.kernel_actor_membership where principal_name = $1::name and actor_id = 'ops-sync-worker'",
-            [opsRole],
-          )
-        ).rows,
-      ).toEqual([{ active: true, actor_kind: "service", fence_generation: "0" }]);
-      expect(
-        (
-          await ownerPool.query<{ active: boolean }>(
-            "select active from public.kernel_actor_membership where principal_name = $1::name and actor_id = 'ops-sync-worker'",
-            [opsInitialRole],
-          )
-        ).rows,
-      ).toEqual([{ active: false }]);
-      expect(
-        (
-          await ownerPool.query<{ has_cap: boolean }>(
-            "select pg_has_role($1, kernel_installer_capability_role('runtime'), 'MEMBER') as has_cap",
-            [opsInitialRole],
-          )
-        ).rows[0]?.has_cap,
-      ).toBe(false);
       const opsDatabaseUrl = (() => {
         const u = new URL(ownerConnectionString);
         u.username = opsRole;
@@ -1206,8 +1258,39 @@ suite(
         fencedSignup.user.id,
       ]);
 
+      // Group-inherited Auth privileges on auth_ops must also be detected and refused by findAuthorizedAuthLogins
+      const inheritedGroupRole = `${database}_auth_group`;
+      const inheritedMemberLogin = `${database}_group_member`;
+      await admin.query(`create role "${inheritedGroupRole}" nologin`);
+      await admin.query(
+        `create role "${inheritedMemberLogin}" login password '${rolePassword}' nosuperuser nocreatedb nocreaterole`,
+      );
+      await admin.query(`grant "${inheritedGroupRole}" to "${inheritedMemberLogin}"`);
+      await ownerPool.query(`grant usage on schema auth_ops to "${inheritedGroupRole}"`);
+      try {
+        await expect(
+          migrate({
+            databaseUrl: ownerConnectionString,
+            releaseDirectory: crmV2CommentOut,
+            restorePoints,
+            sourceCommit: "commit-v2-comment",
+            sourceDirty: false,
+            runtimeRole: opsRole,
+            authRole: opsRole,
+            authSchema: "auth_ops",
+            kernelRole: "company_data_user",
+            runtimeLogins: [{ role: opsRole, password: rolePassword }],
+          }),
+        ).rejects.toThrow(
+          new RegExp(`already grants Auth access to login '${inheritedMemberLogin}'`),
+        );
+      } finally {
+        await ownerPool.query(`revoke usage on schema auth_ops from "${inheritedGroupRole}"`);
+      }
+
       // 6. Post-restore-point sign-up (Carol) AND post-restore-point membership revocation (Alice) in auth_crm:
-      // migrate:undo preserves auth_crm, auth_company_data & auth_ops, activates Carol & Erin, and keeps revoked Alice & fenced member inactive!
+      // migrate:undo refuses without force: true when multiple app auth schemas exist, then succeeds with force: true,
+      // preserving auth_crm, auth_company_data & auth_ops, activating Carol & Erin, and keeping revoked Alice & fenced member inactive!
       const carolSignup = await crmAuth.auth.api.signUpEmail({
         body: { email: "carol@crm.test", password: "Password1234!", name: "Carol After Backup" },
         returnHeaders: true,
@@ -1215,10 +1298,19 @@ suite(
       const carolId = carolSignup.response.user.id;
       await crmAuthPool.query('delete from "member" where "userId" = $1', [aliceId]);
 
+      await expect(
+        undo({
+          databaseUrl: ownerConnectionString,
+          releaseDirectory: crmV2Out,
+          restorePoints,
+        }),
+      ).rejects.toThrow(/multiple app auth schemas.*--force/iu);
+
       const undone = await undo({
         databaseUrl: ownerConnectionString,
         releaseDirectory: crmV2Out,
         restorePoints,
+        force: true,
       });
       expect(undone.sourceCommit).toBe("commit-v1");
       expect(
