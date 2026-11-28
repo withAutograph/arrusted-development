@@ -445,11 +445,11 @@ describe("grid unit", () => {
   it("shows money as people read it, and a staged cell's value it replaced", async () => {
     const memory = await withStagedValues(gridMemory());
     mount(memory);
-    await waitFor(() => expect(cell(1, "f_budget")).toHaveTextContent(/^\$\d{2,3},000$/u));
+    await waitFor(() => expect(cell(1, "f_budget")?.textContent).toMatch(/^\$\d{2,3},000$/u));
     // Monthly money keeps its cents and period.
-    expect(cell(6, "f_budget")).toHaveTextContent(/^€[\d,]+\.00\/mo$/u);
+    expect(cell(6, "f_budget")?.textContent).toMatch(/^€[\d,]+\.00\/mo$/u);
     await waitFor(() =>
-      expect(cell(2, "f_budget")).toHaveTextContent(/^\$95,000agent was \$[\d,]+$/u),
+      expect(cell(2, "f_budget")?.textContent).toMatch(/^\$95,000agent was \$[\d,]+$/u),
     );
     expect(cell(2, "f_budget")).not.toHaveTextContent("USD");
   });
@@ -458,7 +458,7 @@ describe("grid unit", () => {
     const memory = await withStagedValues(gridMemory());
     mount(memory);
     await waitFor(() => expect(cell(2, "f_budget")).toHaveTextContent("95,000"));
-    expect(cell(2, "f_budget")).toHaveTextContent(/agent.*was/u);
+    expect(cell(2, "f_budget")?.textContent).toMatch(/agent.*was/u);
     expect(cell(2, "f_budget")!.querySelector("[data-agent-marker]")).not.toBeNull();
     // The user's own edit: "was …" without the agent marker.
     expect(cell(1, "f_status")).toHaveTextContent("Activewas Planned");
@@ -490,7 +490,7 @@ describe("grid unit", () => {
       within(cell(1, "f_client")!).getByRole("button", { name: "Revert", hidden: true }),
     );
     await waitFor(async () => expect(await entries(memory)).toEqual([]));
-    await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent(/^Northwind$/u));
+    await waitFor(() => expect(cell(1, "f_client")?.textContent).toMatch(/^Northwind$/u));
   });
 
   /** Grid reads (over pending drafts when `drafts`), held from `hold()` until `release()`. */
@@ -569,7 +569,7 @@ describe("grid unit", () => {
       expect(settling()).toBe(true);
       await reads.release();
       await waitFor(() =>
-        expect(cell(1, "f_client")).toHaveTextContent(new RegExp(`^${beneath}$`, "u")),
+        expect(cell(1, "f_client")?.textContent).toMatch(new RegExp(`^${beneath}$`, "u")),
       );
       expect(settling()).toBe(false);
       watch.stop();
@@ -589,7 +589,7 @@ describe("grid unit", () => {
       return await request(input);
     }) as typeof request;
     mount(memory);
-    await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent(/^Northwind$/u));
+    await waitFor(() => expect(cell(1, "f_client")?.textContent).toMatch(/^Northwind$/u));
     const user = userEvent.setup();
     await user.dblClick(cell(1, "f_client")!);
     const input = await waitFor(() => within(cell(1, "f_client")!).getByRole("textbox"));
@@ -630,7 +630,7 @@ describe("grid unit", () => {
     await waitFor(() => expect(settling()).toBe(true));
     await reads.release();
     // Shown over pending drafts, the saved value is the draft's, with its quiet mark.
-    await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent(/^Acmedraft$/u));
+    await waitFor(() => expect(cell(1, "f_client")?.textContent).toMatch(/^Acmedraft$/u));
     watch.stop();
     expect(
       watch.shown.filter((text) => text.includes("Northwind") && !text.includes("Acme")),
@@ -641,7 +641,7 @@ describe("grid unit", () => {
     const memory = gridMemory();
     const reads = heldReads(memory, true);
     mount({ ...memory, client: reads.reads });
-    await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent(/^Northwind$/u));
+    await waitFor(() => expect(cell(1, "f_client")?.textContent).toMatch(/^Northwind$/u));
     reads.hold();
     const user = userEvent.setup();
     await user.dblClick(cell(1, "f_client")!);
@@ -669,7 +669,7 @@ describe("grid unit", () => {
     expect(cell(1, "f_client")).toHaveTextContent("Acmewas Northwind");
     await reads.release();
     // Now the saved draft's value, with its quiet mark.
-    await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent(/^Acmedraft$/u));
+    await waitFor(() => expect(cell(1, "f_client")?.textContent).toMatch(/^Acmedraft$/u));
     watch.stop();
     expect(watch.shown.filter((text) => !text.startsWith("Acme"))).toEqual([]);
   });
@@ -855,8 +855,8 @@ describe("grid unit", () => {
       },
     ]);
     mount(memory);
-    await waitFor(() => expect(cell(1, "f_owner")).toHaveTextContent(/^Associate 150$/u));
-    await waitFor(() => expect(cell(2, "f_owner")).toHaveTextContent(/^Tomás Lindqvist$/u));
+    await waitFor(() => expect(cell(1, "f_owner")?.textContent).toMatch(/^Associate 150$/u));
+    await waitFor(() => expect(cell(2, "f_owner")?.textContent).toMatch(/^Tomás Lindqvist$/u));
     await waitFor(() =>
       expect(cell(3, "f_owner")).toHaveTextContent("Associate 140was Priya Natarajan"),
     );
@@ -867,7 +867,7 @@ describe("grid unit", () => {
     memory.writeCanonical("m_project", projectId(2), { f_budget: money("70000") });
     mount(memory);
     await waitFor(() =>
-      expect(cell(2, "f_budget")!.querySelector("[data-cell-note]")).toHaveTextContent(
+      expect(cell(2, "f_budget")!.querySelector("[data-cell-note]")?.textContent).toMatch(
         /Changed to \$70,000/u,
       ),
     );
@@ -968,7 +968,7 @@ describe("grid unit", () => {
         ],
       });
     });
-    await waitFor(() => expect(cell(1, "f_estimate")).toHaveTextContent(/99.*agent/u));
+    await waitFor(() => expect(cell(1, "f_estimate")?.textContent).toMatch(/99.*agent/u));
     expect(screen.getByRole("status")).toHaveTextContent("200 of 250");
   });
 
@@ -1104,7 +1104,7 @@ describe("grid unit", () => {
       return await list(modelId, query);
     };
     mount(memory);
-    await waitFor(() => expect(cell(3, "f_client")).toHaveTextContent(/\S/u));
+    await waitFor(() => expect(cell(3, "f_client")?.textContent).toMatch(/\S/u));
     holding = true;
     // Two changes in a row: each starts a re-read of the shown rows.
     act(() =>
@@ -1151,7 +1151,7 @@ describe("grid unit", () => {
         ],
       });
     });
-    await waitFor(() => expect(cell(3, "f_estimate")).toHaveTextContent(/99.*agent/u));
+    await waitFor(() => expect(cell(3, "f_estimate")?.textContent).toMatch(/99.*agent/u));
     const still = within(cell(1, "f_client")!).getByRole("textbox");
     expect(still).toHaveValue("Acm");
   });
@@ -1179,11 +1179,11 @@ describe("grid unit", () => {
     const budget = await waitFor(() =>
       panel.querySelector<HTMLElement>("[data-field-id='f_budget']")!,
     );
-    expect(budget).toHaveTextContent(/\$82,500/u);
-    expect(budget).toHaveTextContent(/was/u);
+    expect(budget?.textContent).toMatch(/\$82,500/u);
+    expect(budget?.textContent).toMatch(/was/u);
     expect(budget.querySelector("[data-agent-marker]")).not.toBeNull();
     await waitFor(() =>
-      expect(panel.querySelector("[data-field-id='f_owner']")).toHaveTextContent(
+      expect(panel.querySelector("[data-field-id='f_owner']")?.textContent).toMatch(
         /Priya Natarajan.*was Hannah Weiss/u,
       ),
     );
@@ -1220,7 +1220,7 @@ describe("grid unit", () => {
         ),
       );
       await waitFor(() =>
-        expect(panel.querySelector("[data-field-id='f_owner']")).toHaveTextContent(
+        expect(panel.querySelector("[data-field-id='f_owner']")?.textContent).toMatch(
           linksFail ? /Unknown record/u : /Priya Natarajan/u,
         ),
       );
@@ -1267,7 +1267,7 @@ describe("grid unit", () => {
     act(() => gates.m_project!());
     // The record shows at once; only its link waits for its name.
     await waitFor(() =>
-      expect(panel.querySelector("[data-field-id='f_budget']")).toHaveTextContent(/\$[\d,]+/u),
+      expect(panel.querySelector("[data-field-id='f_budget']")?.textContent).toMatch(/\$[\d,]+/u),
     );
     expect(panel.querySelector("[data-field-id='f_budget'] [data-skeleton]")).toBeNull();
     expect(panel.querySelector("[data-field-id='f_owner'] [data-skeleton]")).not.toBeNull();

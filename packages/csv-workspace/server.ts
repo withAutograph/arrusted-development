@@ -14,6 +14,7 @@ export type { CsvWorkspaceService, CsvWorkspaceServiceOptions } from "./service"
 export type * from "./types";
 export type { WorkspaceDraft, WorkspaceRow, WorkspaceIssue } from "./draft";
 export { buildWorkspaceWrites } from "./draft";
+export { mapImportCsv, maxImportRows, readImportCsv, type MappedImportRow } from "./mapping";
 export type { ImportIdentityPolicy } from "../engines/import-classification/index";
 export type { AgentIdentity, AgentExecutionProfile } from "../agent-foundation/index";
 export { WORKSPACE_TOOL_GROUP } from "./agent";

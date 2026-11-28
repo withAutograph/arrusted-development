@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
-import { buildWorkspaceWrites, type WorkspaceDraft } from "@autograph/csv-workspace/draft";
-import { maxImportRows, type MappedImportRow } from "@autograph/csv-workspace/mapping";
+import {
+  buildWorkspaceWrites,
+  maxImportRows,
+  type MappedImportRow,
+  type WorkspaceDraft,
+} from "@autograph/csv-workspace/server";
 import { createLabelIndex, encodeCell } from "./labels";
 
 export type RecordImport = {

@@ -3,7 +3,6 @@ import { builtinModules, createRequire } from "node:module";
 import path from "node:path";
 import { parseSync } from "oxc-parser";
 
-
 type Manifest = {
   autograph?: { testTask?: unknown };
   bin?: unknown;
@@ -115,7 +114,7 @@ function packageScriptErrors(
   if (
     domainLibrary &&
     typeof scripts.test === "string" &&
-    scripts.test.includes("--config ../vite.config.ts") &&
+    (scripts.test.includes("--config ../vite.config.ts") || scripts.test.includes("--root ..")) &&
     !scripts.test.includes(`${domainLibrary[1]}/__tests__`)
   ) {
     errors.push(`${relative} shared test config must select only its own __tests__ directory`);
