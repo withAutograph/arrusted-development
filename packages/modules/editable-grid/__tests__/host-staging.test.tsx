@@ -229,7 +229,7 @@ describe("host-owned staging", () => {
     expect(cell("w-1", "label")).toHaveTextContent("Gamma");
     // The host refuses it: its pending set and rows stay as they were.
     await act(async () => refuse());
-    await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent(/^Alpha$/u));
+    await waitFor(() => expect(cell("w-1", "label").textContent).toMatch(/^Alpha$/u));
   });
 
   it("keeps a settling cell's staged value with a spinner instead of its revert button", async () => {
@@ -261,7 +261,7 @@ describe("host-owned staging", () => {
     ).toBeNull();
 
     grid.setPending([]);
-    await waitFor(() => expect(cell("w-2", "label")).toHaveTextContent(/^Beta$/u));
+    await waitFor(() => expect(cell("w-2", "label").textContent).toMatch(/^Beta$/u));
   });
 
   it("stages an edit back to the host's prior: the host decides, only Restore unstages", async () => {
@@ -347,7 +347,9 @@ describe("host-owned staging", () => {
     ]);
     expect(grid.columnDefs()).toBe(before);
     await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent("Omegawas Alpha"));
-    await waitFor(() => expect(cell("w-2", "label")).toHaveTextContent(/Delta.*agent.*was Beta/u));
+    await waitFor(() =>
+      expect(cell("w-2", "label").textContent).toMatch(/Delta.*agent.*was Beta/u),
+    );
   });
 
   it("shows a host note under a clean cell, as an alert when it is an error", async () => {
@@ -369,7 +371,7 @@ describe("host-owned staging", () => {
   it("repaints a new host note without rebuilding the columns", async () => {
     const sinks = { onStage: vi.fn(), onRevert: vi.fn() };
     const grid = mount({ pending: [], sinks, cellNote: () => undefined });
-    await waitFor(() => expect(cell("w-1", "label")).toHaveTextContent(/^Alpha$/u));
+    await waitFor(() => expect(cell("w-1", "label").textContent).toMatch(/^Alpha$/u));
     const before = grid.columnDefs();
     grid.setCellNote((rowKey, fieldId) =>
       rowKey === "w-1" && fieldId === "label" ? { text: "in draft #4" } : undefined,

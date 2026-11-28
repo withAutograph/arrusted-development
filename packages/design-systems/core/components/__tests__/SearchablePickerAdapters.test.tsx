@@ -107,7 +107,7 @@ describe.each([
       />,
     );
     await user.keyboard("{Enter}");
-    expect(screen.getByRole("alert")).toHaveTextContent(/select/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/select/i);
   });
 
   it("commits a query match that arrives asynchronously on Tab", async () => {
