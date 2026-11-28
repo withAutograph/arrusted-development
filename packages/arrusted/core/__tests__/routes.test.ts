@@ -730,7 +730,115 @@ describe("createAppRoutes & gridSchema", () => {
     expect(rewritten).toContain('mentioning "@autograph/generated-app-runtime/data"');
   });
 
-  test("runCoreCli migrate:undo rejects explicit --release while allowing plain undo invocation", async () => {
+  test("applyPOST validates explicit origin config, ignores AUTH_ORIGIN, and rejects dry_run", async () => {
+    const makeRuntime = (): GeneratedAppRuntime => ({
+      appId: "sunlight",
+      customerId: "sunlight",
+      operations: {} as GeneratedAppRuntime["operations"],
+      verifyRelease: () => {},
+      close: async () => {},
+      dataContext: ({ actorId, sourceKind }) => ({
+        scope: { appId: "sunlight", customerId: "sunlight" },
+        authorize: async () => {},
+        requestTransaction: async (run) => run(),
+        transaction: async (run) =>
+          run({
+            actorId,
+            sourceKind,
+            lockSchemaActivation: async () => {},
+            call: async () => ({
+              change_set_id: 1,
+              mode: "mainline",
+              status: "applied",
+              replayed: false,
+              applied_version_ids: [],
+            }),
+          }),
+      }),
+    });
+
+    expect(() =>
+      createAppRoutes({
+        runtime: makeRuntime(),
+        definition: sampleDefinition,
+        origin: "https://crm.example.com/with-path",
+        session: async () => ({ actorId: "actor-1", customerId: "sunlight" }),
+      }),
+    ).toThrow(/exact HTTP\(S\) origin/);
+
+    const prevAuthOrigin = process.env.AUTH_ORIGIN;
+    const prevBetterAuthUrl = process.env.BETTER_AUTH_URL;
+    process.env.AUTH_ORIGIN = "https://legacy-env.example.com";
+    delete process.env.BETTER_AUTH_URL;
+    try {
+      const routes = createAppRoutes({
+        runtime: makeRuntime(),
+        definition: sampleDefinition,
+        origin: "https://crm.example.com",
+        session: async () => ({ actorId: "actor-1", customerId: "sunlight" }),
+      });
+      const validBody = JSON.stringify({
+        idempotency_key: "origin-check-1",
+        writes: [{ model_id: "company", effective_start: "2026-11-28", values: {} }],
+      });
+
+      // Proxied request (internal request.url) succeeds when Origin matches explicit createAppRoutes({ origin })
+      const okRes = await routes.applyPOST(
+        new Request("http://127.0.0.1:3000/api/apply", {
+          method: "POST",
+          headers: {
+            cookie: "better-auth.session_token=tok",
+            origin: "https://crm.example.com",
+          },
+          body: validBody,
+        }),
+      );
+      expect(okRes.status).toBe(200);
+
+      // AUTH_ORIGIN is no longer accepted as a CSRF allowlist fallback
+      const envRejectedRes = await routes.applyPOST(
+        new Request("http://127.0.0.1:3000/api/apply", {
+          method: "POST",
+          headers: {
+            cookie: "better-auth.session_token=tok",
+            origin: "https://legacy-env.example.com",
+          },
+          body: validBody,
+        }),
+      );
+      expect(envRejectedRes.status).toBe(403);
+
+      // Query ?dry_run=true and body dry_run: true are rejected with 400 unsupported_capability
+      const queryDryRun = await routes.applyPOST(
+        new Request("http://127.0.0.1:3000/api/apply?dry_run=true", {
+          method: "POST",
+          body: validBody,
+        }),
+      );
+      expect(queryDryRun.status).toBe(400);
+      expect(await queryDryRun.json()).toMatchObject({ code: "unsupported_capability" });
+
+      const bodyDryRun = await routes.applyPOST(
+        new Request("http://127.0.0.1:3000/api/apply", {
+          method: "POST",
+          body: JSON.stringify({
+            idempotency_key: "dry-run-body",
+            dry_run: true,
+            writes: [{ model_id: "company", effective_start: "2026-11-28", values: {} }],
+          }),
+        }),
+      );
+      expect(bodyDryRun.status).toBe(400);
+      expect(await bodyDryRun.json()).toMatchObject({ code: "unsupported_capability" });
+    } finally {
+      if (prevAuthOrigin === undefined) delete process.env.AUTH_ORIGIN;
+      else process.env.AUTH_ORIGIN = prevAuthOrigin;
+      if (prevBetterAuthUrl === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = prevBetterAuthUrl;
+    }
+  });
+
+  test("runCoreCli migrate:undo rejects explicit --release, allows --force on undo, and rejects --force on apply", async () => {
     const prevDbUrl = process.env.MIGRATION_DATABASE_URL;
     process.env.MIGRATION_DATABASE_URL = "not-a-postgres-url";
     try {
@@ -739,6 +847,12 @@ describe("createAppRoutes & gridSchema", () => {
       );
       await expect(runCoreCli(["migrate:undo"])).rejects.not.toThrow(
         "--release is not valid with undo.",
+      );
+      await expect(runCoreCli(["migrate:undo", "--force"])).rejects.not.toThrow(
+        "Unknown migration option",
+      );
+      await expect(runCoreCli(["migrate", "--force"])).rejects.toThrow(
+        "--force is only valid with undo.",
       );
       await expect(runCoreCli(["migrate", "--rebind-runtime-login"])).rejects.toThrow(
         "Unknown migration option: --rebind-runtime-login",

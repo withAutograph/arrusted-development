@@ -110,6 +110,8 @@ export type MigrationInput = {
   compilerBinary?: string;
   /** Explicit opt-in required before archiving/retiring existing models, fields, enum options, custom fields, or change types. */
   allowRetire?: boolean;
+  /** Required on undo() when multiple app auth schemas share the database. */
+  force?: boolean;
   runtimeLogins?: { role: string; password: string }[];
 };
 
@@ -212,8 +214,12 @@ function resolveMigrationCompiler(
     emittedChecksum = (JSON.parse(sqlManifestOut) as { checksum?: string }).checksum;
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      const platformKey = `${process.platform}-${process.arch}`;
+      const supportedPrebuilt = platformKey === "darwin-arm64" || platformKey === "linux-x64";
       throw new Error(
-        `No prebuilt @arrusted/cli-${process.platform}-${process.arch} binary is available for ${process.platform}-${process.arch} (supported in 0.1: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN to a local schema-compiler binary or install schema-compiler on PATH.`,
+        supportedPrebuilt
+          ? `Could not find the prebuilt @arrusted/cli-${platformKey} binary (check that optional dependencies were installed, or set ARRUSTED_SCHEMA_COMPILER_BIN / install schema-compiler on PATH).`
+          : `No prebuilt @arrusted/cli-${platformKey} binary is available for ${platformKey} (supported in 0.1: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN to a local schema-compiler binary or install schema-compiler on PATH.`,
         { cause: error },
       );
     }
@@ -1147,6 +1153,43 @@ export async function undo(
         "The Auth package differs from the installed version. Use the matching Auth package before undo so all Auth tables are preserved.",
       );
     await validateApplied(client, current);
+    const markedAuthSchemas = (
+      await client.query<{ schema_name: string }>(
+        `select distinct n.nspname as schema_name
+           from pg_namespace n
+          where (
+            n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
+            and (
+              coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+              or exists (
+                select 1
+                  from pg_class u
+                 where u.relnamespace = n.oid
+                   and u.relname = 'user'
+                   and u.relkind = 'r'
+                   and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+              )
+            )
+          )
+          or (
+            n.nspname = 'public'
+            and exists (
+              select 1
+                from pg_class u
+               where u.relnamespace = n.oid
+                 and u.relname = 'user'
+                 and u.relkind = 'r'
+                 and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+            )
+          )
+         order by n.nspname`,
+      )
+    ).rows.map((row) => row.schema_name);
+    if (markedAuthSchemas.length > 1 && input.force !== true) {
+      throw new Error(
+        `Refusing migrate:undo on a shared database with multiple app auth schemas (${markedAuthSchemas.join(", ")}). migrate:undo drops and restores shared public tables across all sibling apps. Re-run with --force to proceed.`,
+      );
+    }
     const previous = applied.at(-2);
     const restores =
       input.restorePoints ?? restorePointsFromEnvironment(defaultRestorePointsDirectory());
@@ -1172,7 +1215,10 @@ export async function rehearse(
   input: MigrationInput & { runtimeDatabaseUrl: string; productionDatabaseUrl: string },
 ): Promise<void> {
   const rehearsal = connectionTarget(input.databaseUrl).resource;
-  const production = parseRuntimeConnection(input.productionDatabaseUrl);
+  const production = parseRuntimeConnection(
+    input.productionDatabaseUrl,
+    "PRODUCTION_APP_DATABASE_URL",
+  );
   if (
     normalizeEndpointHost(rehearsal.hostname) === production.endpointHost &&
     rehearsal.port === production.port &&
@@ -1281,10 +1327,13 @@ if (import.meta.main) {
   try {
     const rawArgs = process.argv.slice(2);
     let allowRetire = false;
+    let force = false;
     const positional: string[] = [];
     for (const arg of rawArgs) {
       if (arg === "--allow-retire") {
         allowRetire = true;
+      } else if (arg === "--force") {
+        force = true;
       } else if (arg.startsWith("-")) {
         throw new Error(`Unknown migration option: ${arg}`);
       } else {
@@ -1299,11 +1348,12 @@ if (import.meta.main) {
     if (!databaseUrl) throw new Error("MIGRATION_DATABASE_URL is required.");
     if (command === "undo") {
       if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
-      const result = await undo({ databaseUrl });
+      const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
       console.log(
         `Database and applied-schema record restored. Revert the schema source to ${result.sourceCommit}.${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""}`,
       );
     } else if (command === "rehearse" || command === "apply") {
+      if (force) throw new Error("--force is only valid with undo.");
       if (!process.env.APP_DATABASE_URL?.trim())
         throw new Error("APP_DATABASE_URL is required (separate restricted runtime login).");
       const roles = runtimeRoles(

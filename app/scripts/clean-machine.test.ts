@@ -570,6 +570,7 @@ export function getRoutes() {
     runtime: getRuntime(),
     definition,
     session: (headers) => appAuth.session(headers),
+    origin,
     releaseDirectory,
     role: "crm_user",
   });

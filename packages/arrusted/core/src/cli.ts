@@ -59,7 +59,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "Usage:",
         "  arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]",
         "  arrusted migrate [apply] [--release <dir>] [--allow-retire]",
-        "  arrusted migrate:undo",
+        "  arrusted migrate:undo [--force]",
         "  arrusted migrate:rehearse [--release <dir>] [--allow-retire]",
       ].join("\n"),
     );
@@ -119,6 +119,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   let releaseDirectory = path.resolve(process.cwd(), ".generated/release");
   let explicitRelease = false;
   let allowRetire = false;
+  let force = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!;
@@ -132,6 +133,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
     }
     if (arg === "--allow-retire") {
       allowRetire = true;
+    } else if (arg === "--force") {
+      force = true;
     } else if (arg === "--release" && rest[i + 1] && !rest[i + 1]!.startsWith("--")) {
       releaseDirectory = path.resolve(process.cwd(), rest[i + 1]!);
       explicitRelease = true;
@@ -149,11 +152,14 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   if (mode === "undo") {
     if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
     if (explicitRelease) throw new Error("--release is not valid with undo.");
-    const result = await undo({ databaseUrl });
+    const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
     console.log(
       `Database and applied-schema record restored (source commit ${result.sourceCommit}).`,
     );
     return;
+  }
+  if (force) {
+    throw new Error("--force is only valid with undo.");
   }
 
   const authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;

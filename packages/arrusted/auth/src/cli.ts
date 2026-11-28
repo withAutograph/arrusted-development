@@ -1,9 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { ResilientPool } from "@arrusted/core/pool";
-import { addPerson, removePerson } from "./server";
+import { addPerson, removePerson, resetPersonPassword } from "./server";
 
 const validAuthSchema = /^(?:public|auth_[a-z0-9_]{1,57})$/u;
 
@@ -25,47 +25,12 @@ function assertNotSymbolicLink(targetPath: string, label: string): void {
   }
 }
 
-function gitignoreCoversSubdir(content: string, subdir: string): boolean {
-  let covered = false;
-  for (const rawLine of content.split(/\r?\n/u)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    if (line.startsWith("!")) {
-      const neg = line.slice(1).replace(/^\/+/u, "").replace(/\/+$/u, "");
-      if (
-        neg === subdir ||
-        neg.startsWith(`${subdir}/`) ||
-        neg.includes("*") ||
-        neg.includes("?") ||
-        neg.includes("[")
-      ) {
-        covered = false;
-      }
-      continue;
-    }
-    const pat = line.replace(/^\/+/u, "");
-    if (
-      pat === "*" ||
-      pat === "**" ||
-      pat === "*/" ||
-      pat === subdir ||
-      pat === `${subdir}/` ||
-      pat === `${subdir}/**`
-    ) {
-      covered = true;
-    }
-  }
-  return covered;
-}
-
 function ensureLocalGitignore(localDir: string): void {
   const gitignorePath = path.join(localDir, ".gitignore");
   const existing = lstatSync(gitignorePath, { throwIfNoEntry: false });
   if (!existing) {
     try {
       writeFileSync(gitignorePath, "*\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-      assertNotSymbolicLink(gitignorePath, ".local/.gitignore");
-      return;
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
         throw error;
@@ -81,26 +46,21 @@ function ensureLocalGitignore(localDir: string): void {
   if (!stat.isFile()) {
     throw new Error(`Credentials .local/.gitignore must be a regular file: ${gitignorePath}`);
   }
-  const content = readFileSync(gitignorePath, "utf8");
-  if (gitignoreCoversSubdir(content, "credentials")) {
-    return;
-  }
-  const prefix = content.length === 0 || content.endsWith("\n") ? content : `${content}\n`;
-  const tmpPath = path.join(localDir, `.gitignore-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tmpPath, `${prefix}credentials/\n`, {
-      encoding: "utf8",
-      mode: stat.mode & 0o777 || 0o600,
-      flag: "wx",
-    });
-    const rechecked = lstatSync(gitignorePath);
-    if (rechecked.isSymbolicLink() || !rechecked.isFile()) {
-      throw new Error(`Refusing to overwrite non-regular .local/.gitignore: ${gitignorePath}`);
-    }
-    renameSync(tmpPath, gitignorePath);
-  } catch (error) {
-    rmSync(tmpPath, { force: true });
-    throw error;
+}
+
+function assertGitIgnoredIfInRepo(
+  relativeTarget: string,
+  realParentDir: string,
+  displayPath: string,
+): void {
+  const check = spawnSync("git", ["check-ignore", "-q", relativeTarget], {
+    cwd: realParentDir,
+    stdio: "ignore",
+  });
+  if (check.status === 1) {
+    throw new Error(
+      `Refusing to write credentials to ${displayPath} because it is not ignored by git. Add '.local/' to .gitignore (or '*' to .local/.gitignore).`,
+    );
   }
 }
 
@@ -169,6 +129,8 @@ export function writeGeneratedPasswordFile(
   if (existingTarget?.isDirectory()) {
     throw new Error(`Password file path is a directory: ${targetPath}`);
   }
+  const realParentDir = realpathSync(parentDir);
+  assertGitIgnoredIfInRepo(path.basename(targetPath), realParentDir, targetPath);
 
   const tmpPath = path.join(parentDir, `.cred-${randomUUID()}.tmp`);
   try {
@@ -190,13 +152,14 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     group === "--help" ||
     group === "-h" ||
     group !== "people" ||
-    (action !== "add" && action !== "remove") ||
+    (action !== "add" && action !== "remove" && action !== "reset-password") ||
     !emailArg ||
     emailArg.startsWith("--")
   ) {
     const usage = [
       "Usage:",
       "  arrusted-auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]",
+      "  arrusted-auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]",
       "  arrusted-auth people remove <email> [--org <orgId>] [--schema <auth_schema>]",
     ].join("\n");
     if (group === "--help" || group === "-h" || !group) {
@@ -217,7 +180,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     const flag = rest[i]!;
     if (flag === "--password" || flag === "--password-file") {
       throw new Error(
-        `Unknown option: ${flag} ('people add' always writes a generated temporary password to .local/credentials/<auth_schema>--<email>.txt).`,
+        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<email>.txt).`,
       );
     }
     const value = rest[i + 1];
@@ -231,7 +194,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     else throw new Error(`Unknown option: ${flag}`);
   }
 
-  if (action === "remove" && name !== undefined) {
+  if (action !== "add" && name !== undefined) {
     throw new Error("--name is only valid with 'people add'.");
   }
 
@@ -268,9 +231,34 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
         console.log(
           `Added ${added.email} (${added.userId}) to ${added.organizationId}. Temporary password written to ${writtenPath}`,
         );
-      } else {
+      } else if (added.createdMembership) {
         console.log(`Added ${added.email} (${added.userId}) to ${added.organizationId}.`);
+      } else {
+        console.log(
+          `Already a member: ${added.email} (${added.userId}) in ${added.organizationId} (password unchanged).`,
+        );
       }
+      return;
+    }
+    if (action === "reset-password") {
+      let writtenPath: string | undefined;
+      const resolvedSchema = authSchema ?? "public";
+      const reset = await resetPersonPassword({
+        database: pool,
+        ...(authSchema ? { authSchema } : {}),
+        organizationId,
+        email: emailArg,
+        onGeneratedPassword: (generatedPassword, resolvedEmail) => {
+          writtenPath = writeGeneratedPasswordFile(
+            resolvedEmail,
+            generatedPassword,
+            resolvedSchema,
+          );
+        },
+      });
+      console.log(
+        `Reset password for ${reset.email} (${reset.userId}) in ${reset.organizationId}. Temporary password written to ${writtenPath}`,
+      );
       return;
     }
     const removed = await removePerson({
