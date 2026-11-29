@@ -8,7 +8,7 @@ BETTER_AUTH_SECRET=replace-with-a-unique-session-secret
 # AUTH_RECOVERY_RESEND_API_KEY=replace-with-a-sending-only-resend-key
 # AUTH_RECOVERY_EMAIL_FROM=recovery@your-verified-sending-domain.example
 PLATFORM_AUTH_TRUSTED_ORIGINS=http://localhost:3000
-# PLATFORM_AUTH_COOKIE_DOMAIN=.autograph.so
+# PLATFORM_AUTH_COOKIE_DOMAIN=.example.com
 # Local, Vercel Development, and Vercel Preview allow email/password signup.
 # Google user creation is disabled everywhere; Production forces all signup off.
 
@@ -19,7 +19,7 @@ PLATFORM_AUTH_TRUSTED_ORIGINS=http://localhost:3000
 # VITE_PLATFORM_AUTH_SOCIAL_PROVIDERS=google
 
 # OAuth Proxy (shared only within one administrative trust boundary)
-# OAUTH_PROXY_PRODUCTION_URL=https://apps.autograph.so
+# OAUTH_PROXY_PRODUCTION_URL=https://apps.example.com
 # OAUTH_PROXY_SECRET=replace-with-the-shared-proxy-secret
 
 # New Local/Preview signups are added to the one all-app organization marked by

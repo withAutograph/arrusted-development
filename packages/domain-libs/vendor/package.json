@@ -1,6 +1,7 @@
 {
   "name": "@domain-libs/vendor",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./index.ts"

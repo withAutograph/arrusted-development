@@ -3,6 +3,8 @@
 - [`docs/`](docs/README.md) is the implementation contract. Follow the
   ownership rules in [`docs/principles.md`](docs/principles.md) and
   [`docs/contracts.md`](docs/contracts.md); update code and contracts together.
+- Read [`docs/roadmap.md`](docs/roadmap.md) for the current Arrusted roadmap,
+  package keep-vs-cut posture, and 0.1-alpha parallelization boundaries.
 - Keep changes task-scoped. Use Git and commit completed task changes with
   `HK=true` so repository hooks validate the staged tree.
 - New repository operations are mise tasks, not root scripts. Global repository
