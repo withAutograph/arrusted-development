@@ -191,7 +191,7 @@ jobs:
           set -euo pipefail
           core_matches=(dist-npm/release/arrusted-core-*.tgz)
           cli_matches=(dist-npm/release/arrusted-cli-darwin-arm64-*.tgz)
-          if [[ "${#core_matches[@]}" -ne 1 || "${#cli_matches[@]}" -ne 1 ]]; then
+          if [[ "${#core_matches[@]}" -ne 1 || ! -f "${core_matches[0]}" || "${#cli_matches[@]}" -ne 1 || ! -f "${cli_matches[0]}" ]]; then
             echo "Expected unique core and darwin-arm64 tarballs in dist-npm/release" >&2
             ls -la dist-npm/release >&2
             exit 1
@@ -299,7 +299,7 @@ jobs:
       - name: Upgrade npm CLI for OIDC Trusted Publishing and dist-tag support
         run: |
           set -euo pipefail
-          mise exec --no-deps -- npm install -g npm@latest
+          mise exec --no-deps -- npm install -g npm@12.2.3
           mise exec --no-deps -- npm --version
       - name: Publish @arrusted/* tarballs in dependency order
         env:
@@ -315,6 +315,7 @@ jobs:
           trap 'rm -f "${npmrc}"' EXIT
           echo "registry=https://registry.npmjs.org/" > "${npmrc}"
           export NPM_CONFIG_USERCONFIG="${npmrc}"
+          published_specs=()
           for slug in cli-darwin-arm64 cli-linux-x64 core auth ui; do
             matches=(dist-npm/release/*"arrusted-${slug}-"*.tgz)
             if [[ "${#matches[@]}" -ne 1 || ! -f "${matches[0]}" ]]; then
@@ -335,8 +336,11 @@ jobs:
               echo "Publishing ${matches[0]} (${pkg_name}@${pkg_version}) with --tag ${DIST_TAG} via OIDC Trusted Publishing"
               mise exec --no-deps -- npm publish "${matches[0]}" --tag "${DIST_TAG}" --access public --provenance
             fi
-            if [[ "${PROMOTE_LATEST}" == "true" && "${DIST_TAG}" != "latest" ]]; then
-              echo "Promoting ${pkg_name}@${pkg_version} to latest dist-tag"
-              mise exec --no-deps -- npm dist-tag add "${pkg_name}@${pkg_version}" latest
-            fi
+            published_specs+=("${pkg_name}@${pkg_version}")
           done
+          if [[ "${PROMOTE_LATEST}" == "true" && "${DIST_TAG}" != "latest" ]]; then
+            for spec in "${published_specs[@]}"; do
+              echo "Promoting ${spec} to latest dist-tag via OIDC Trusted Publishing"
+              mise exec --no-deps -- npm dist-tag add "${spec}" latest
+            done
+          fi
