@@ -65,7 +65,7 @@ describe("@arrusted/auth server & people helpers", () => {
       database: pool,
       authSchema: "auth_crm",
       origin: "http://localhost:3000",
-      secret: "0123456789abcdef0123456789abcdef",
+      secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
       appId: "sunlight-crm",
       organizationId: "sunlight",
       name: "Sunlight CRM",
@@ -77,7 +77,7 @@ describe("@arrusted/auth server & people helpers", () => {
         database: pool,
         authSchema: "invalid_schema",
         origin: "http://localhost:3000",
-        secret: "0123456789abcdef0123456789abcdef",
+        secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
         appId: "sunlight-crm",
         organizationId: "sunlight",
         name: "Sunlight CRM",

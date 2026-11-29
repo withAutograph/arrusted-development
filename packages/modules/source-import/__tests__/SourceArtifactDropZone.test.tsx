@@ -175,7 +175,7 @@ describe("SourceArtifactDropZone", () => {
     });
     expect(onArtifact).not.toHaveBeenCalled();
     expect(digestSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/too large/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/too large/i);
   });
 
   it("reports unsupported_content_type without emitting an artifact", async () => {
@@ -203,6 +203,6 @@ describe("SourceArtifactDropZone", () => {
     });
     expect(onArtifact).not.toHaveBeenCalled();
     expect(digestSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent(/unsupported/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/unsupported/i);
   });
 });

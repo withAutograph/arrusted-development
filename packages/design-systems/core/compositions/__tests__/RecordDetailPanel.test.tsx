@@ -939,7 +939,7 @@ describe("RecordDetailPanel embedded", () => {
     expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
     expect(screen.queryByRole("region")).toBeNull();
     const budget = panel.querySelector("[data-field-id='budget']")!;
-    expect(budget).toHaveTextContent(/95,000.*agent.*was 145,000/u);
+    expect(budget.textContent).toMatch(/95,000.*agent.*was 145,000/u);
   });
 
   it("keeps its header and section headings when not embedded", () => {

@@ -504,10 +504,18 @@ export function compiler(
 ): string {
   const inputArgs = args.includes("--compiled-artifact") ? [] : appInputPaths(app, repositoryRoot);
   const cargoArgs = ["run", "--quiet", "-p", "schema-compiler", "--", ...args, ...inputArgs];
+  const prebuiltBinary =
+    executable === undefined &&
+    !compilerEnvironment.VERCEL_MISE_BIN &&
+    compilerEnvironment.SCHEMA_COMPILER_BIN
+      ? compilerEnvironment.SCHEMA_COMPILER_BIN
+      : undefined;
   const invocation =
     executable !== undefined
       ? { executable, args: cargoArgs, env: compilerEnvironment }
-      : schemaCompilerCommand(cargoArgs, compilerEnvironment);
+      : prebuiltBinary && existsSync(prebuiltBinary)
+        ? { executable: prebuiltBinary, args: [...args, ...inputArgs], env: compilerEnvironment }
+        : schemaCompilerCommand(cargoArgs, compilerEnvironment);
   const phase =
     args.find(
       (arg) =>
@@ -519,14 +527,16 @@ export function compiler(
     compilerEnvironment.SCHEMA_COMPILER_DIAGNOSTICS === "1" && app === "runtime-trace-fixture";
   const startedAt = Date.now();
   if (diagnosticsEnabled) {
-    console.error(JSON.stringify({
-      event: "schema_compiler_start",
-      app,
-      phase,
-      cwd: repositoryRoot,
-      cargoTargetDir: compilerEnvironment.CARGO_TARGET_DIR ?? null,
-      at: new Date(startedAt).toISOString(),
-    }));
+    console.error(
+      JSON.stringify({
+        event: "schema_compiler_start",
+        app,
+        phase,
+        cwd: repositoryRoot,
+        cargoTargetDir: compilerEnvironment.CARGO_TARGET_DIR ?? null,
+        at: new Date(startedAt).toISOString(),
+      }),
+    );
   }
   const result = spawnSync(invocation.executable, invocation.args, {
     cwd: repositoryRoot,
@@ -535,17 +545,19 @@ export function compiler(
     maxBuffer: 32 * 1024 * 1024,
   });
   if (diagnosticsEnabled) {
-    console.error(JSON.stringify({
-      event: "schema_compiler_end",
-      app,
-      phase,
-      elapsedMs: Date.now() - startedAt,
-      status: result.status,
-      signal: result.signal,
-      errorCode: result.error && "code" in result.error ? result.error.code : null,
-      stdoutBytes: Buffer.byteLength(result.stdout ?? ""),
-      stderrBytes: Buffer.byteLength(result.stderr ?? ""),
-    }));
+    console.error(
+      JSON.stringify({
+        event: "schema_compiler_end",
+        app,
+        phase,
+        elapsedMs: Date.now() - startedAt,
+        status: result.status,
+        signal: result.signal,
+        errorCode: result.error && "code" in result.error ? result.error.code : null,
+        stdoutBytes: Buffer.byteLength(result.stdout ?? ""),
+        stderrBytes: Buffer.byteLength(result.stderr ?? ""),
+      }),
+    );
   }
   if (result.error || result.status !== 0) {
     const output = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
@@ -628,13 +640,32 @@ export function externalTransitionPredecessors(
   return paths;
 }
 
+function artifactSchemaVersion(artifactPath: string): string {
+  try {
+    const parsed = JSON.parse(readFileSync(artifactPath, "utf8")) as {
+      schema?: { version?: unknown };
+    };
+    if (typeof parsed.schema?.version === "string" && parsed.schema.version.length > 0) {
+      return parsed.schema.version;
+    }
+  } catch {
+    // Fall back to parent directory name when the compiler validates malformed fixtures later.
+  }
+  return path.basename(path.dirname(artifactPath));
+}
+
 export function transitionPredecessorArtifacts(
   app: App,
   version: string,
   repositoryRoot: string,
   external: readonly string[] = [],
 ): string[] {
-  return [...new Set([...external, ...priorReleaseArtifacts(app, version, repositoryRoot)])];
+  const unique = [
+    ...new Set([...external, ...priorReleaseArtifacts(app, version, repositoryRoot)]),
+  ];
+  return unique.sort((left, right) =>
+    compareReleaseCutOrder(artifactSchemaVersion(left), artifactSchemaVersion(right)),
+  );
 }
 
 /** A plan has one prior cut; the transition contract retains every historical shape. */
@@ -1380,33 +1411,39 @@ function formatJson(files: readonly string[]): void {
     files.some((file) => file.includes("runtime-trace-fixture"));
   const startedAt = Date.now();
   if (diagnosticsEnabled) {
-    console.error(JSON.stringify({
-      event: "schema_format_start",
-      fileCount: files.length,
-      firstFile: files[0] ? path.basename(files[0]) : null,
-      at: new Date(startedAt).toISOString(),
-    }));
+    console.error(
+      JSON.stringify({
+        event: "schema_format_start",
+        fileCount: files.length,
+        firstFile: files[0] ? path.basename(files[0]) : null,
+        at: new Date(startedAt).toISOString(),
+      }),
+    );
   }
   try {
     execFileSync(vpBin, ["format", ...files], { cwd: root, stdio: "inherit" });
   } catch (error) {
     if (diagnosticsEnabled) {
-      console.error(JSON.stringify({
-        event: "schema_format_end",
-        elapsedMs: Date.now() - startedAt,
-        outcome: "failure",
-        errorCode: error && typeof error === "object" && "code" in error ? error.code : null,
-        signal: error && typeof error === "object" && "signal" in error ? error.signal : null,
-      }));
+      console.error(
+        JSON.stringify({
+          event: "schema_format_end",
+          elapsedMs: Date.now() - startedAt,
+          outcome: "failure",
+          errorCode: error && typeof error === "object" && "code" in error ? error.code : null,
+          signal: error && typeof error === "object" && "signal" in error ? error.signal : null,
+        }),
+      );
     }
     throw error;
   }
   if (diagnosticsEnabled) {
-    console.error(JSON.stringify({
-      event: "schema_format_end",
-      elapsedMs: Date.now() - startedAt,
-      outcome: "success",
-    }));
+    console.error(
+      JSON.stringify({
+        event: "schema_format_end",
+        elapsedMs: Date.now() - startedAt,
+        outcome: "success",
+      }),
+    );
   }
 }
 

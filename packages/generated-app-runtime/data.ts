@@ -360,17 +360,16 @@ type AggregateResult<
   other_units?: string;
 };
 type FieldFilter<F extends DataField> = F extends { type: Filterable }
-  ?
-      | { field: F["name"]; op: "isNull" }
-      | {
-          field: F["name"];
-          op:
-            | "eq"
-            | "ne"
-            | (F["type"] extends "bool" ? never : "lt" | "lte" | "gt" | "gte")
-            | (F["type"] extends "text" ? "contains" : never);
-          value: F["type"] extends "relation" ? string : Extract<Value<F>, string | boolean>;
-        }
+  ? | { field: F["name"]; op: "isNull" }
+    | {
+        field: F["name"];
+        op:
+          | "eq"
+          | "ne"
+          | (F["type"] extends "bool" ? never : "lt" | "lte" | "gt" | "gte")
+          | (F["type"] extends "text" ? "contains" : never);
+        value: F["type"] extends "relation" ? string : Extract<Value<F>, string | boolean>;
+      }
   : never;
 type ModelQueryInput<M extends DataModel> = Omit<
   QueryInput,
