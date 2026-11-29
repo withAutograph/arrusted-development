@@ -53,14 +53,14 @@ and offer the safe alternative in the same message.
 | --- | --- |
 | New table | Add it. Its fields may be required. |
 | New field on an existing table | Add it **optional**. A new required field on an existing table is refused. If they need it required, add it optional, fill existing rows through the normal record write path, then make it required and rehearse. |
-| Remove a field | Delete it from `app.cue`. The migrator retires it: hidden, data kept. Say so. |
+| Remove a field | Delete it from `app.cue`. The migrator retires it (hidden, data kept) and requires an explicit `--allow-retire` flag on `migrate`. Confirm with the builder before retiring. |
 | Rename a field | Keep its `id` and set a new public `name` (and `label`). Keep every earlier name in `aliases` after successive renames, including renaming back. The old names keep working for reads. Never change an existing `id`. |
 | Change a field's type | **Refuse.** Types are immutable; archived fields cannot return. Offer: a new field (new `id`) with the new type, copy values across, switch pages to it, then remove the old one. |
 | Change a relation's target, or an enum option's meaning | Treat as a type change: new field, copy, remove. Adding enum options is fine. |
 | Rename a table or choice option | Keep the stable `id`, change `name`, and retain earlier names in `aliases`. |
 | Bring back a field/table | Refuse: archived IDs and names cannot be reused. Create a new field/table with a different ID and name. |
 | Make a field required/unique | Rehearse. Existing current rows must pass; the migrator lists failing record ids. Fill or correct those rows through ordinary writes, then retry. |
-| Remove a table | Remove it from the schema; it is archived with data kept. Rehearse and explain affected sections. |
+| Remove a table | Remove it from the schema; it is archived with data kept and requires `--allow-retire` on `migrate`. Rehearse, explain affected sections, and confirm with the builder. |
 | Delete archived data permanently | Refuse; permanent deletion is not supported. |
 
 Prefer adding over renaming, and renaming over removing. If a rename or

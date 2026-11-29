@@ -1,6 +1,7 @@
 {
   "name": "@autograph/dashboard-agent-evals",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./index.ts",
