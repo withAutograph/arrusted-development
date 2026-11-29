@@ -385,6 +385,16 @@ Generated from `Cargo.lock` (`cargo metadata --format-version 1 --locked`) for t
 | `zeroize` | `1.9.0` | Apache-2.0 OR MIT | <https://github.com/RustCrypto/utils> |
 | `zmij` | `1.0.23` | MIT | <https://github.com/dtolnay/zmij> |
 
+### MIT License Attributions (for MIT-only Rust crates linked in `bin/schema-compiler`)
+
+- `tokio` 1.53.1 / `tokio-macros` 2.7.2 / `tokio-util` 0.7.19 / `bytes` 1.12.1 / `mio` 1.2.2 / `slab` 0.4.12: Copyright (c) Tokio Contributors / Carl Lerche.
+- `phf` 0.13.1 / `phf_shared` 0.13.1: Copyright (c) 2014-2025 Steven Fackler and contributors.
+- `rust_decimal` 1.43.0: Copyright (c) 2016-2026 Paul Mason.
+- `libredox` 0.1.23 / `redox_syscall` 0.5.18: Copyright (c) 2016-2025 Redox OS Developers.
+- `zmij` 1.0.23: Copyright (c) David Tolnay and Victor Zverovich.
+
+(Full MIT License text appears above in this file.)
+
 ### ISC License (for `aws-lc-rs`, `aws-lc-sys`, `ring`, `rustls-webpki`, `untrusted` linked in `bin/schema-compiler`)
 
 - `aws-lc-rs` / `aws-lc-sys`: Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
@@ -396,7 +406,9 @@ Permission to use, copy, modify, and/or distribute this software for any purpose
 
 THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-### BSD-3-Clause License (for `subtle` 2.6.1 linked in `bin/schema-compiler`)
+### BSD-3-Clause License (for `subtle` 2.6.1 and `aws-lc-sys` Jitter Entropy linked in `bin/schema-compiler`)
+
+- `aws-lc-sys` (Jitter Entropy): Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de>.
 
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
 Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
