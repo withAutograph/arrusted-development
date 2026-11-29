@@ -12,6 +12,7 @@ function sha256(value: Buffer): string {
 export function checkedReleaseDirectory(root: string, appId: string): string {
   const parent = path.join(root, "apps", appId, "schema", "release");
   const sourceName = `apps/${appId}/schema/${appId}.cue`;
+  const sourceBase = `${appId}.cue`;
   const sourceCue = path.join(root, sourceName);
   const sourceHash = sha256(readFileSync(sourceCue));
   const versions = existsSync(parent)
@@ -21,7 +22,10 @@ export function checkedReleaseDirectory(root: string, appId: string): string {
           const sourceMap = JSON.parse(
             readFileSync(path.join(parent, name, "cue-to-sql-source-map.json"), "utf8"),
           ) as { sources?: Record<string, string> };
-          return sourceMap.sources?.[sourceName] === sourceHash;
+          return (
+            sourceMap.sources?.[sourceName] === sourceHash ||
+            sourceMap.sources?.[sourceBase] === sourceHash
+          );
         })
     : [];
   if (versions.length !== 1)

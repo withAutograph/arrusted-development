@@ -4,6 +4,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import path from "node:path";
 import { Pool } from "pg";
 import { buildGeneratedRelease } from "../../.config/mise/scripts/repository/compile-test-fixture";
+import { resolveBuildMetadataPath } from "../../packages/generated-app-runtime/compile-schema";
 import { createDataClient, type DataDefinition } from "../../packages/generated-app-runtime/data";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
 import { verifyCheckedRelease } from "../../packages/generated-app-runtime/release-verification";
@@ -124,7 +125,7 @@ function packageFixture(source: string, version: number): string {
   const binary = path.join(repositoryRoot, "target/debug/schema-compiler");
   copyFileSync(binary, path.join(path.dirname(release), "schema-compiler"));
   writeFileSync(
-    path.join(path.dirname(release), "build.json"),
+    resolveBuildMetadataPath(release),
     JSON.stringify({
       sourceCommit: `package-${version}`,
       sourceDirty: false,

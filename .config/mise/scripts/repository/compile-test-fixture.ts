@@ -65,6 +65,7 @@ export function buildGeneratedRelease(
     compilerEnvironment.SCHEMA_COMPILER_BIN ||
     compilerEnvironment.ARRUSTED_SCHEMA_COMPILER_BIN ||
     undefined;
+  const cueBinary = compilerEnvironment.ARRUSTED_CUE_BIN || undefined;
 
   return compileSchema({
     schemaPath,
@@ -72,6 +73,7 @@ export function buildGeneratedRelease(
     ...(explicitVersion ? { schemaVersion: explicitVersion } : {}),
     predecessors,
     ...(compilerBinary ? { compilerBinary } : {}),
+    ...(cueBinary ? { cueBinary } : {}),
     appManifestCuePath: path.join(repoRoot, "packages/schema-compiler/cue/app-manifest.cue"),
     appSelectionCuePath: path.join(repoRoot, "packages/schema-compiler/cue/app-selection.cue"),
     authSchemaSqlPath: path.join(repoRoot, "packages/auth/schema.sql"),
