@@ -169,13 +169,12 @@ the host into the existing draft/apply lifecycle.
    kernel/client fixture, read them through the generated client, adapt them,
    render the panel, propose an edit, and assert the host produces the expected
    `ApplyChangeSet` or draft input. The panel itself never calls the kernel.
-6. **Agent evaluation corpus:** use the executable corpus and scoring contract
-   in [`dashboard-agent-evals.md`](dashboard-agent-evals.md), giving an agent
-   several schemas and user requests
+6. **Agent evaluation corpus (retired):** the historical dashboard-agent
+   evaluation corpus was removed when the hosted dashboard agent was retired;
+   future UI composition checks should validate schemas and user requests
    (“show compensation without editable sensitive fields”, “put manager and
-   department first”, “include recent related rows”). Score valid-spec rate,
-   unknown-field rate, policy violations, deterministic render success, and
-   whether a repair pass can correct validator diagnostics.
+   department first”, “include recent related rows”) for valid-spec rate,
+   unknown-field rate, policy violations, and deterministic render success.
 7. **Browser and accessibility matrix:** Playwright at narrow Sheet, split pane,
    and page widths; keyboard-only editing; automated accessibility scan;
    screenshots for long text, tables, errors, dirty values, listboxes, and

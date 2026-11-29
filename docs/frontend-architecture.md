@@ -32,11 +32,9 @@ cross-zone links are ordinary document navigation. Each zone owns its complete
 document, internal routes, API split, errors, redirects, caching, CSS, data
 validation, and client islands.
 
-Application owners follow the focused
-[existing-app adoption guide](guides/adopting-a-route-owned-app.md). Direct
-official Vercel package imports are the only app-facing microfrontend
-configuration API; the private Autograph package remains platform
-infrastructure.
+Direct official Vercel package imports were the only app-facing microfrontend
+configuration API in the historical route-owned topology; the private Autograph
+package remains platform infrastructure.
 
 Inside that private package, neutral route/proxy modules sit below Autograph
 policy and hosting adapters. The Gateway composes those layers explicitly:
@@ -83,12 +81,12 @@ imports or renders an application. The gateway, not the shell, checks session,
 active organization membership, and app assignment before forwarding a
 protected child request.
 
-The completed [OpenMicrofrontends SSR protocol pilot](open-microfrontends-pilot.md)
+The historical OpenMicrofrontends SSR protocol pilot
 remains a production no-go: injecting remote HTML or JavaScript into a shell
 document grants shell-origin authority without containment. Route-owned zones
 instead return their own complete reviewed document. This is still one browser
 trust perimeter, not a sandbox; untrusted UI requires another origin or a
-sandboxed iframe. See [Route-Owned Microfrontends](route-owned-microfrontends.md).
+sandboxed iframe.
 
 Vercel represents the route-owned topology as one root Services project:
 `apps`. Its tracked root Services config
@@ -113,8 +111,7 @@ The ordinary Turbo `build` graph remains compile-only. Workspace-graph
 validation requires upstream `^build` dependencies while prohibiting `check`
 or `test` dependencies from workspace build overrides.
 
-See [`shell-host-rsc-comparison.md`](shell-host-rsc-comparison.md) for the
-decision trail from Vite RSC to Next App Router. In the route-owned topology,
+In the historical route-owned topology (which moved from Vite RSC to Next App Router),
 each product zone owns its `/api` split and app-owned permission checks. The
 Rust handler rejects routes that lack the required permission.
 Each product runs its app's Rust binary in a private Service of the `apps`
