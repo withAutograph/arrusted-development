@@ -9,12 +9,18 @@ on:
         type: boolean
         default: false
       dist_tag:
-        description: npm dist-tag when publish is true (alpha only for 0.1.x prereleases)
+        description: npm dist-tag when publish is true (alpha for prereleases, latest for stable releases)
         required: false
         type: choice
         default: alpha
         options:
           - alpha
+          - latest
+      promote_latest:
+        description: Also point the npm latest dist-tag to this version after publishing (for alpha releases intended as default install)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -162,11 +168,84 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  smoke-darwin-arm64:
+    name: Smoke-test darwin-arm64 tarball (macOS)
+    runs-on: macos-15
+    needs: [pack-and-verify]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          install_args: bun node
+          install_dependencies: 'false'
+      - name: Download verified npm release tarballs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: arrusted-npm-release-tarballs
+          path: dist-npm/release
+      - name: Verify @arrusted/core + @arrusted/cli-darwin-arm64 compile on macOS
+        run: |
+          set -euo pipefail
+          core_matches=(dist-npm/release/arrusted-core-*.tgz)
+          cli_matches=(dist-npm/release/arrusted-cli-darwin-arm64-*.tgz)
+          if [[ "${#core_matches[@]}" -ne 1 || "${#cli_matches[@]}" -ne 1 ]]; then
+            echo "Expected unique core and darwin-arm64 tarballs in dist-npm/release" >&2
+            ls -la dist-npm/release >&2
+            exit 1
+          fi
+          core_tgz="${GITHUB_WORKSPACE}/${core_matches[0]}"
+          cli_tgz="${GITHUB_WORKSPACE}/${cli_matches[0]}"
+          bun_bin="$(mise which bun)"
+          node_dir="$(dirname "$(mise which node)")"
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "${smoke_dir}"' EXIT
+          mkdir -p "${smoke_dir}/schema"
+          cat > "${smoke_dir}/package.json" <<EOF
+          {
+            "name": "darwin-arm64-smoke",
+            "private": true,
+            "type": "module",
+            "dependencies": {
+              "@arrusted/core": "file:${core_tgz}",
+              "@arrusted/cli-darwin-arm64": "file:${cli_tgz}"
+            },
+            "overrides": {
+              "@arrusted/cli-darwin-arm64": "file:${cli_tgz}"
+            }
+          }
+          EOF
+          cat > "${smoke_dir}/schema/app.cue" <<'EOF'
+          package schema
+          manifest: #AppManifest & {
+            app_id: "darwin-smoke"
+            customer_id: "smoke"
+            version: "1.0.0"
+            models: [{
+              id: "item"
+              kind: "entity"
+              label: "Item"
+              fields: [{ id: "name", label: "Name", type: "text" }]
+            }]
+          }
+          EOF
+          (
+            cd "${smoke_dir}"
+            PATH="${node_dir}:$(dirname "${bun_bin}"):/usr/bin:/bin" "${bun_bin}" install
+            PATH="${node_dir}:$(dirname "${bun_bin}"):/usr/bin:/bin" ./node_modules/.bin/arrusted --help >/dev/null
+            PATH="${node_dir}:$(dirname "${bun_bin}"):/usr/bin:/bin" ./node_modules/.bin/arrusted compile --schema schema/app.cue --out .generated/release
+            test -f .generated/release/app-artifact.json
+            test -f .generated/release/sql-bundle.sql
+          )
+
   publish:
     name: Publish to npm
     if: inputs.publish == true && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    needs: [pack-and-verify]
+    needs: [pack-and-verify, smoke-darwin-arm64]
+    environment: npm-deploy
     permissions:
       checks: read
       contents: read
@@ -217,22 +296,24 @@ jobs:
         with:
           name: arrusted-npm-release-tarballs
           path: dist-npm/release
+      - name: Upgrade npm CLI for OIDC Trusted Publishing and dist-tag support
+        run: |
+          set -euo pipefail
+          mise exec --no-deps -- npm install -g npm@latest
+          mise exec --no-deps -- npm --version
       - name: Publish @arrusted/* tarballs in dependency order
         env:
           DIST_TAG: ${{ inputs.dist_tag }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PROMOTE_LATEST: ${{ inputs.promote_latest }}
         run: |
           set -euo pipefail
           case "${DIST_TAG}" in
-            alpha) ;;
-            *) echo "Invalid dist_tag for 0.1.x prerelease workflow: ${DIST_TAG}" >&2; exit 1 ;;
+            alpha|latest) ;;
+            *) echo "Invalid dist_tag: ${DIST_TAG}" >&2; exit 1 ;;
           esac
           npmrc="$(mktemp)"
           trap 'rm -f "${npmrc}"' EXIT
           echo "registry=https://registry.npmjs.org/" > "${npmrc}"
-          if [[ -n "${NODE_AUTH_TOKEN:-}" ]]; then
-            echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}" >> "${npmrc}"
-          fi
           export NPM_CONFIG_USERCONFIG="${npmrc}"
           for slug in cli-darwin-arm64 cli-linux-x64 core auth ui; do
             matches=(dist-npm/release/*"arrusted-${slug}-"*.tgz)
@@ -245,13 +326,17 @@ jobs:
             pkg_name="${pkg_meta%%$'\t'*}"
             pkg_version="${pkg_meta#*$'\t'}"
             if [[ "${DIST_TAG}" == "latest" && "${pkg_version}" == *-* ]]; then
-              echo "Refusing to publish prerelease version ${pkg_version} under latest tag" >&2
+              echo "Refusing to publish prerelease version ${pkg_version} directly under latest tag; use dist_tag=alpha with promote_latest=true" >&2
               exit 1
             fi
             if mise exec --no-deps -- npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
               echo "Skipping already-published ${pkg_name}@${pkg_version}"
-              continue
+            else
+              echo "Publishing ${matches[0]} (${pkg_name}@${pkg_version}) with --tag ${DIST_TAG} via OIDC Trusted Publishing"
+              mise exec --no-deps -- npm publish "${matches[0]}" --tag "${DIST_TAG}" --access public --provenance
             fi
-            echo "Publishing ${matches[0]} (${pkg_name}@${pkg_version}) with --tag ${DIST_TAG}"
-            mise exec --no-deps -- npm publish "${matches[0]}" --tag "${DIST_TAG}" --access public --provenance
+            if [[ "${PROMOTE_LATEST}" == "true" && "${DIST_TAG}" != "latest" ]]; then
+              echo "Promoting ${pkg_name}@${pkg_version} to latest dist-tag"
+              mise exec --no-deps -- npm dist-tag add "${pkg_name}@${pkg_version}" latest
+            fi
           done
