@@ -505,7 +505,9 @@ export function compiler(
   const inputArgs = args.includes("--compiled-artifact") ? [] : appInputPaths(app, repositoryRoot);
   const cargoArgs = ["run", "--quiet", "-p", "schema-compiler", "--", ...args, ...inputArgs];
   const prebuiltBinary =
-    executable === undefined && compilerEnvironment.SCHEMA_COMPILER_BIN
+    executable === undefined &&
+    !compilerEnvironment.VERCEL_MISE_BIN &&
+    compilerEnvironment.SCHEMA_COMPILER_BIN
       ? compilerEnvironment.SCHEMA_COMPILER_BIN
       : undefined;
   const invocation =

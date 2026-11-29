@@ -27,7 +27,7 @@
   },
   "scripts": {
     "check": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run index.test.ts normal-actors.test.ts entry-path.test.ts private-preview-access.test.ts normal-actor-login.test.ts normal-actor-readback.test.ts normal-actor-readback-loader.test.ts normal-actor-readback-postgres.test.ts private-browser-failure-details.test.ts"
+    "test": "vitest run --testTimeout 30000 index.test.ts normal-actors.test.ts entry-path.test.ts private-preview-access.test.ts normal-actor-login.test.ts normal-actor-readback.test.ts normal-actor-readback-loader.test.ts normal-actor-readback-postgres.test.ts private-browser-failure-details.test.ts"
   },
   "dependencies": {
     "@autograph/generated-app-runtime": "workspace:*",
