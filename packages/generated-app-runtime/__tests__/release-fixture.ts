@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
 /** A real compiled release from a minimal test-owned app, independent of deployable apps. */
 export function buildReleaseFixture() {

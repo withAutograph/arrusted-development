@@ -17,7 +17,7 @@ import { Pool } from "pg";
 import { createGeneratedAppRuntime, generatedAppLocalDatabaseUrl } from "../server";
 import { createDataClient, type DataDefinition } from "../data";
 import { capabilityRoleFixture } from "./capability-role-fixture";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 import { verifyCheckedReleaseMembers } from "../release-verification";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");

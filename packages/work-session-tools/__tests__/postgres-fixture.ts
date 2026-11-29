@@ -18,7 +18,7 @@ import {
   PRINCIPAL_HEADER,
 } from "../../platform-microfrontends/src/policy/identity";
 import { createVerifiedAgentDataContext } from "../../platform-microfrontends/src/policy/verified-data-context";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const keys = generateKeyPairSync("ed25519");

@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { buildGeneratedRelease } from "./schema-release";
+import { buildGeneratedRelease } from "./compile-test-fixture";
 
 /** Real compiled platform input owned by these tests, independent of every generated app. */
 export async function prepareProtectedInstallerTestRelease(root: string, scratch: string) {

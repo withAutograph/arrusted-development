@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
-import { buildGeneratedRelease } from "../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../.config/mise/scripts/repository/compile-test-fixture";
 import { createDataClient, type DataDefinition } from "../../packages/generated-app-runtime/data";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
 import { verifyCheckedRelease } from "../../packages/generated-app-runtime/release-verification";
@@ -44,7 +44,6 @@ function packageFixture(source: string, version: number): string {
     [],
     {
       schemaVersion: `core-fixture-v${version}`,
-      sourcePaths: ["packages/auth/schema.sql", "packages/auth/single-organization-membership.sql"],
     },
   ).directory;
   const sql = `create or replace function kernel_fixture_package_version() returns integer language sql immutable as $$ select ${version} $$; revoke all on function kernel_fixture_package_version() from public;`;
