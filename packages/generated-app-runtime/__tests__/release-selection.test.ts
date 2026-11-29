@@ -43,7 +43,11 @@ function markSourceStale(root: string, releaseName: string): void {
   const sourceMap = JSON.parse(readFileSync(mapPath, "utf8")) as {
     sources: Record<string, string>;
   };
-  sourceMap.sources[sourceRelativePath] = `sha256:${"0".repeat(64)}`;
+  const sourceKey =
+    sourceRelativePath in sourceMap.sources
+      ? sourceRelativePath
+      : path.basename(sourceRelativePath);
+  sourceMap.sources[sourceKey] = `sha256:${"0".repeat(64)}`;
   writeFileSync(mapPath, `${JSON.stringify(sourceMap, null, 2)}\n`);
 }
 

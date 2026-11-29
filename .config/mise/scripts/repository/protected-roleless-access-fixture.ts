@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Pool } from "pg";
 import { KernelFailure } from "../../../../packages/kernel-client/postgres";
-import { buildGeneratedRelease } from "./schema-release";
+import { buildGeneratedRelease } from "./compile-test-fixture";
 import { exerciseManagedSignupGrant } from "./protected-managed-signup-fixture";
 import {
   createDataClient,

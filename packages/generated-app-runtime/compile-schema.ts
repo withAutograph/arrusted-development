@@ -519,6 +519,17 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       cpSync(path.resolve(pred), stagedPred);
       return stagedPred;
     });
+    let stagedPreviousSqlManifest: string | undefined;
+    if (options.predecessors?.[0] !== undefined) {
+      const siblingSqlManifest = path.join(
+        path.dirname(path.resolve(options.predecessors[0])),
+        "sql-manifest.json",
+      );
+      if (existsSync(siblingSqlManifest)) {
+        stagedPreviousSqlManifest = path.join(inputSnapshotDir, "pred-0-sql-manifest.json");
+        cpSync(siblingSqlManifest, stagedPreviousSqlManifest);
+      }
+    }
 
     // 1. Probe pass to compute a portable, platform-, directory-, and line-ending-independent buildHash
     // covering adapter options, normalized CUE manifest, data-plane bindings, emitted SQL runtime, and auth SQL
@@ -656,6 +667,9 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
         "--sql-transition-plan",
         ...compiledArgs,
         ...(predecessors[0] === undefined ? [] : ["--previous-compiled-artifact", predecessors[0]]),
+        ...(stagedPreviousSqlManifest === undefined
+          ? []
+          : ["--previous-sql-manifest", stagedPreviousSqlManifest]),
       ]),
     ) as unknown;
     const transitionContract = JSON.parse(

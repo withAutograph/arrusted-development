@@ -8,7 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 import { Pool, type PoolClient } from "pg";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import {
+  buildGeneratedRelease,
+  formatGeneratedOperations,
+} from "../../../.config/mise/scripts/repository/compile-test-fixture";
 import {
   createGeneratedAppRuntime,
   createPostgresDataContext,
@@ -83,9 +86,9 @@ beforeAll(async () => {
     "packages/generated-app-runtime/__tests__/asset-register.cue",
   ]);
   releaseDirectory = release.directory;
-  expect(readFileSync(path.join(release.directory, "data-operations.ts"), "utf8")).toBe(
-    readFileSync(path.join(testDirectory, "asset-operations.generated.ts"), "utf8"),
-  );
+  expect(
+    formatGeneratedOperations(path.join(release.directory, "data-operations.ts")).toString("utf8"),
+  ).toBe(readFileSync(path.join(testDirectory, "asset-operations.generated.ts"), "utf8"));
   roleFixture = await capabilityRoleFixture(admin);
   await admin.query(`create database "${database}"`);
   databaseCreated = true;

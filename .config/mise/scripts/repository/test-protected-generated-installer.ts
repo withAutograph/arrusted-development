@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { exerciseManagedSignupGrant } from "./protected-managed-signup-fixture";
 import { exerciseRolelessAccess } from "./protected-roleless-access-fixture";
 import { prepareProtectedInstallerTestRelease } from "./protected-installer-test-fixture";
-import { buildGeneratedRelease } from "./schema-release";
+import { buildGeneratedRelease } from "./compile-test-fixture";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
