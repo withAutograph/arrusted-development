@@ -61,6 +61,39 @@ try {
   for (const name of Object.keys(environment)) {
     if (name.endsWith("DATABASE_URL")) delete environment[name];
   }
+  if (suite !== "currency-rates" && !environment.SCHEMA_COMPILER_BIN) {
+    const cargoTargetDir = path.resolve(environment.CARGO_TARGET_DIR || "target");
+    const build = spawnSync(
+      "cargo",
+      ["build", "--quiet", "-p", "schema-compiler", "--message-format=json-render-diagnostics"],
+      {
+        env: { ...environment, CARGO_TARGET_DIR: cargoTargetDir },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
+    if (build.status !== 0) throw new Error("Failed to pre-build schema-compiler");
+    let executablePath: string | undefined;
+    for (const line of (build.stdout ?? "").split("\n")) {
+      if (!line.startsWith("{")) continue;
+      const message = JSON.parse(line) as {
+        reason?: string;
+        target?: { name?: string };
+        executable?: string | null;
+      };
+      if (
+        message.reason === "compiler-artifact" &&
+        message.target?.name === "schema-compiler" &&
+        typeof message.executable === "string"
+      ) {
+        executablePath = message.executable;
+      }
+    }
+    if (!executablePath) {
+      throw new Error("Cargo build did not report a schema-compiler executable path");
+    }
+    environment.SCHEMA_COMPILER_BIN = executablePath;
+  }
   const child = spawn(
     "bun",
     ["x", "vitest", "run", ...testArguments, "--testTimeout", "120000", "--hookTimeout", "120000"],

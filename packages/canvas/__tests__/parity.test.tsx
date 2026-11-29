@@ -166,7 +166,7 @@ describe("agent replaced your edit", () => {
     mount(memory.client);
     const restore = await screen.findByRole("button", { name: "Restore yours" });
     const note = restore.closest("[data-cell-note]")!;
-    expect(note).toHaveTextContent(/Changed to \$90,000/u);
+    expect(note?.textContent).toMatch(/Changed to \$90,000/u);
     expect(note).toHaveTextContent("Replaced your edit");
   });
 
