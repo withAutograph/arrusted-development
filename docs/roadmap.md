@@ -43,7 +43,7 @@ Any parallel work done while early alpha consumers are building must **stay off 
 
 ## Tier 2 — Parallel-Safe Repo Slimming (Zero Overlap With `@arrusted/*` Runtime)
 
-- [ ] **Delete `.config/mise/scripts/repository/schema-release*.ts` (~1,423 LOC)** ([#23](https://github.com/withAutograph/arrusted-development/issues/23)):
+- [x] **Delete `.config/mise/scripts/repository/schema-release*.ts` (~1,423 LOC)** ([#23](https://github.com/withAutograph/arrusted-development/issues/23)):
   - Repoint the 7 remaining test fixtures (`generated-app-runtime`, `currency-rates`, `work-session-tools`, etc.) to `compileSchema()`.
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
 - [ ] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):

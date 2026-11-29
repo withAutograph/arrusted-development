@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { Pool } from "pg";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
 import {
   generatedAppLocalDatabaseUrl,

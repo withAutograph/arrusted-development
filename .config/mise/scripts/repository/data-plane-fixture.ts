@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildGeneratedRelease } from "./schema-release";
+import { buildGeneratedRelease, formatGeneratedOperations } from "./compile-test-fixture";
 
 const mode = process.argv[2];
 if (mode !== "compile" && mode !== "check")
@@ -12,7 +12,7 @@ try {
     "packages/schema-compiler/cue/app-manifest.cue",
     "packages/generated-app-runtime/__tests__/asset-register.cue",
   ]);
-  const generated = readFileSync(path.join(release.directory, "data-operations.ts"));
+  const generated = formatGeneratedOperations(path.join(release.directory, "data-operations.ts"));
   const target = "packages/generated-app-runtime/__tests__/asset-operations.generated.ts";
   if (mode === "compile") writeFileSync(target, generated);
   else if (!existsSync(target) || !generated.equals(readFileSync(target)))
