@@ -106,7 +106,9 @@ uses Deals yet").
 ## 5. Apply locally, then rehearse
 
 - Apply to the local database:
-  `bun --env-file=.env.local --env-file=.env.migrate run migrate`.
+  `bun --env-file=.env.local --env-file=.env.migrate run migrate` (append
+  `--allow-retire` only after builder confirmation when the schema retires a
+  field or table).
   It takes a restore point, applies under a lock, and records the applied
   schema. Owner credentials live only in `.env.migrate`, never in
   `.env.local`.
@@ -114,7 +116,8 @@ uses Deals yet").
   `MIGRATION_DATABASE_URL` to its owner connection,
   `APP_DATABASE_URL` to its restricted runtime login, and
   `PRODUCTION_APP_DATABASE_URL` to production’s runtime URL for the isolation check. Then run
-  `bun run migrate:rehearse`. It applies the migration and runs every table's
+  `bun run migrate:rehearse` (append `--allow-retire` when rehearsing a
+  confirmed field or table retirement). It applies the migration and runs every table's
   list query as the runtime login. This rehearsal is optional for the spike.
 - If either fails, read the message, fix the schema, and try again. If the fix
   would be an unsafe change, go back to step 2. Never work around a refusal.
