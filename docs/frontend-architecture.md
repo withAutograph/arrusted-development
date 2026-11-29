@@ -6,7 +6,12 @@ This doc is the architectural authority for frontend layering, naming, wiring, a
 
 ## Route-Owned Applications
 
-**Decision:** the application boundary is the HTTP route. The private Shell adapter is the
+> **Historical:** The hosted multi-app Gateway / route-owned topology below was
+> retired in the Arrusted standalone-app pivot (see [roadmap.md](roadmap.md));
+> this section is retained as architectural context until the post-Sunlight
+> cleanup.
+
+**Decision (Historical):** the application boundary is the HTTP route. The private Shell adapter is the
 default Next.js application; every other supported direct child of `apps/` is
 an independently built and served zone. The Gateway forwards the
 complete request to the most-specific route owner without stripping the mount,
@@ -948,7 +953,6 @@ consumer needs them.
 
 ```
 packages/
-  app-runtime/                ← generic client-side tenant/runtime context provider
   contracts/                  ← shared TS data/client contracts; no runtime state
   design-systems/
     core/
