@@ -504,10 +504,16 @@ export function compiler(
 ): string {
   const inputArgs = args.includes("--compiled-artifact") ? [] : appInputPaths(app, repositoryRoot);
   const cargoArgs = ["run", "--quiet", "-p", "schema-compiler", "--", ...args, ...inputArgs];
+  const prebuiltBinary =
+    executable === undefined && compilerEnvironment.SCHEMA_COMPILER_BIN
+      ? compilerEnvironment.SCHEMA_COMPILER_BIN
+      : undefined;
   const invocation =
     executable !== undefined
       ? { executable, args: cargoArgs, env: compilerEnvironment }
-      : schemaCompilerCommand(cargoArgs, compilerEnvironment);
+      : prebuiltBinary && existsSync(prebuiltBinary)
+        ? { executable: prebuiltBinary, args: [...args, ...inputArgs], env: compilerEnvironment }
+        : schemaCompilerCommand(cargoArgs, compilerEnvironment);
   const phase =
     args.find(
       (arg) =>

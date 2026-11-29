@@ -61,6 +61,16 @@ try {
   for (const name of Object.keys(environment)) {
     if (name.endsWith("DATABASE_URL")) delete environment[name];
   }
+  if (suite !== "currency-rates" && !environment.SCHEMA_COMPILER_BIN) {
+    const cargoTargetDir = environment.CARGO_TARGET_DIR || path.resolve(process.cwd(), "target");
+    const build = spawnSync("cargo", ["build", "--quiet", "-p", "schema-compiler"], {
+      env: { ...environment, CARGO_TARGET_DIR: cargoTargetDir },
+      stdio: "inherit",
+    });
+    if (build.status !== 0) throw new Error("Failed to pre-build schema-compiler");
+    const binaryName = process.platform === "win32" ? "schema-compiler.exe" : "schema-compiler";
+    environment.SCHEMA_COMPILER_BIN = path.join(cargoTargetDir, "debug", binaryName);
+  }
   const child = spawn(
     "bun",
     ["x", "vitest", "run", ...testArguments, "--testTimeout", "120000", "--hookTimeout", "120000"],
