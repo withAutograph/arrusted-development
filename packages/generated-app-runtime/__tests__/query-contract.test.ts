@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
-import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/schema-release";
+import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 import { generatedAppLocalDatabaseUrl, setupGeneratedAppLocal } from "../server";
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));

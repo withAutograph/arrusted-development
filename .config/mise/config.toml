@@ -170,7 +170,7 @@ for group in $groups; do
     installer) bun .config/mise/scripts/repository/test-protected-generated-installer.ts ;;
     organization) bun .config/mise/scripts/repository/test-owned-realm-organization.ts ;;
     auth-history) mise run --skip-tools auth:test:schema-history ;;
-    runtime) bun x vp test --run .config/mise/scripts/repository/repository-source-conditions.test.ts packages/protected-installer/node-spool-fence.test.ts .config/mise/scripts/repository/auth-schema-proposal-binary.test.ts .config/mise/scripts/repository/schema-release.test.ts .config/mise/scripts/repository/schema-release-predecessor.test.ts .config/mise/scripts/repository/schema-release-check.test.ts ;;
+    runtime) bun x vp test --run .config/mise/scripts/repository/repository-source-conditions.test.ts packages/protected-installer/node-spool-fence.test.ts .config/mise/scripts/repository/auth-schema-proposal-binary.test.ts ;;
     rust-hooks)
       mise run check:rust-validation-orchestration
       mise run test:mise-rust-cache-paths

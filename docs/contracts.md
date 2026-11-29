@@ -275,7 +275,9 @@ Long output retains its beginning and end. A missing CUE or native toolchain
 gets a toolchain check; malformed compiler JSON names the artifact stage.
 Consumers may show a bounded, sanitized excerpt but must retain related CUE
 source context and indicate truncation. Retry commands use the supported
-`schema:release` mise task and preserve an explicitly selected repository root.
+`compileSchema()` / `arrusted compile` entrypoint (`mise //app:compile` for the
+starter, or `mise run schema:compile` for repository catalog and fixture
+artifacts).
 
 The generator validates the projected workspace and catalog before publishing
 either, checks immutable input and topology digests under its transaction lock,

@@ -435,10 +435,11 @@ path rather than by monitoring.
 ## Checked Release Packages
 
 `mise run schema:compile` is the repository-owned entrypoint that regenerates
-every app schema artifact and the complete release package for each current
-app-owned revision. `mise run schema:release -- compile` regenerates only the
-release packages; `mise run schema:release -- check` verifies them without
-writing. CI reaches the same verification through `mise run schema:check`.
+the domain-libs catalog (`packages/domain-libs/catalog.json`) and checked
+data-plane test fixture (`mise run schema:check` verifies them without writing).
+Application schemas compile on demand via `compileSchema()` (`arrusted compile`
+or `mise //app:compile` for the starter); the legacy per-app `schema:release`
+checked-release task has been removed.
 
 Compilation still runs every generation phase and validates the complete staged
 package. Before installation, an existing checked package that verifies against
