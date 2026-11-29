@@ -611,7 +611,7 @@ suite(
     });
 
     try {
-      const authSecret = "0123456789abcdef0123456789abcdef";
+      const authSecret = "0123456789abcdef0123456789abcdef"; // gitleaks:allow
       const crmAuth = createSingleOrganizationAuth({
         database: crmAuthPool,
         authSchema: "auth_crm",

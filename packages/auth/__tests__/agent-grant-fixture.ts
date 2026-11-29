@@ -17,6 +17,7 @@ const password = randomBytes(12).toString("hex");
 let scratch = "";
 let port = 0;
 let started = false;
+let stopping = false;
 const pools: Pool[] = [];
 
 function command(name: string, args: string[]) {
@@ -57,10 +58,13 @@ export async function startCluster() {
     "start",
   ]);
   started = true;
+  stopping = false;
 }
 
 export async function stopCluster() {
+  stopping = true;
   for (const pool of pools) await pool.end().catch(() => {});
+  pools.length = 0;
   if (started) command("pg_ctl", ["-D", path.join(scratch, "data"), "-m", "fast", "-w", "stop"]);
   if (scratch) await rm(scratch, { recursive: true, force: true });
 }
@@ -88,6 +92,9 @@ export async function realm(
   await admin.end();
   const url = `postgresql://postgres:${password}@127.0.0.1:${port}/${name}`;
   const pool = new Pool({ connectionString: url, max: 6 });
+  pool.on("error", (error) => {
+    if (!stopping) throw error;
+  });
   pools.push(pool);
   await pool.query(await readFile(path.join(root, "schema.sql"), "utf8"));
   await pool.query(

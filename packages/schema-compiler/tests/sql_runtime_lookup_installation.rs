@@ -1136,7 +1136,7 @@ fn activation_applies_compiler_seed_defaults_once_and_rolls_back_on_failure_pg17
         assert_eq!(replay["data"]["idempotent"], true);
         let seed_change_sets: i64 = client
             .query_one(
-                "select count(*) from change_set where idempotency_key = 'department-defaults-v1'",
+                "select count(*) from change_set where idempotency_key = 'department-defaults-v1'", // gitleaks:allow
                 &[],
             )
             .map(|row| row.get(0))
@@ -1353,7 +1353,7 @@ fn seed_fixture_manifest() -> Value {
         "effective_start": "2026-01-01",
         "actor_id": "app_installer",
         "source_kind": "app_seed",
-        "idempotency_key": "department-defaults-v1",
+        "idempotency_key": "department-defaults-v1", // gitleaks:allow
         "writes": [{
             "model": "department",
             "new_record_id": "00000000-0000-4000-8000-000000000101",

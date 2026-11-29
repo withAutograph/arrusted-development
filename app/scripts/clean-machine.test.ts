@@ -49,7 +49,7 @@ const restoreDir = path.join(scratchRoot, "restore-points");
 const database = `clean_${randomUUID().replaceAll("-", "").slice(0, 14)}`;
 const crmRole = `${database}_crm_app`;
 const rolePassword = "clean-machine-runtime-password-32chars";
-const authSecret = "0123456789abcdef0123456789abcdef";
+const authSecret = "0123456789abcdef0123456789abcdef"; // gitleaks:allow
 
 const adminUrl = new URL(databaseURL ?? "postgres://postgres@127.0.0.1:5432/postgres");
 if (adminUrl.hostname === "localhost") adminUrl.hostname = "127.0.0.1";

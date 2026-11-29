@@ -204,8 +204,8 @@ require_literal \
   'KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres'
 require_literal "${fixture}/scale-parity-job.yml" 'SQL_PARITY_ONLY_TARGETS: sql_runtime_lookup_scale'
 awk '/^  complete:/{selected=1; next} selected && /^  [a-zA-Z0-9_-]+:/{exit} selected {print}' "${workflow}" >"${fixture}/complete-job.yml"
-require_literal "${fixture}/complete-job.yml" 'parity,'
-require_literal "${fixture}/complete-job.yml" 'scale-parity,'
+grep -Eq '^[[:space:]]+parity,[[:space:]]*$' "${fixture}/complete-job.yml" || fail "missing parity in complete job needs"
+grep -Eq '^[[:space:]]+scale-parity,[[:space:]]*$' "${fixture}/complete-job.yml" || fail "missing scale-parity in complete job needs"
 require_literal "${hooks}" 'packages/schema-compiler'
 require_literal "${hooks}" 'check:generated-sql-parity-runner'
 require_literal "${hooks}" 'packages/schema-compiler/scripts/{run-sql-parity,test-sql-parity-runner}.sh'
