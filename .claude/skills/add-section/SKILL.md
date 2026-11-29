@@ -53,14 +53,14 @@ and offer the safe alternative in the same message.
 | --- | --- |
 | New table | Add it. Its fields may be required. |
 | New field on an existing table | Add it **optional**. A new required field on an existing table is refused. If they need it required, add it optional, fill existing rows through the normal record write path, then make it required and rehearse. |
-| Remove a field | Delete it from `app.cue`. The migrator retires it: hidden, data kept. Say so. |
+| Remove a field | Delete it from `app.cue`. The migrator retires it (hidden, data kept) and requires an explicit `--allow-retire` flag on `migrate`. Confirm with the builder before retiring. |
 | Rename a field | Keep its `id` and set a new public `name` (and `label`). Keep every earlier name in `aliases` after successive renames, including renaming back. The old names keep working for reads. Never change an existing `id`. |
 | Change a field's type | **Refuse.** Types are immutable; archived fields cannot return. Offer: a new field (new `id`) with the new type, copy values across, switch pages to it, then remove the old one. |
 | Change a relation's target, or an enum option's meaning | Treat as a type change: new field, copy, remove. Adding enum options is fine. |
 | Rename a table or choice option | Keep the stable `id`, change `name`, and retain earlier names in `aliases`. |
 | Bring back a field/table | Refuse: archived IDs and names cannot be reused. Create a new field/table with a different ID and name. |
 | Make a field required/unique | Rehearse. Existing current rows must pass; the migrator lists failing record ids. Fill or correct those rows through ordinary writes, then retry. |
-| Remove a table | Remove it from the schema; it is archived with data kept. Rehearse and explain affected sections. |
+| Remove a table | Remove it from the schema; it is archived with data kept and requires `--allow-retire` on `migrate`. Rehearse, explain affected sections, and confirm with the builder. |
 | Delete archived data permanently | Refuse; permanent deletion is not supported. |
 
 Prefer adding over renaming, and renaming over removing. If a rename or
@@ -107,6 +107,9 @@ uses Deals yet").
 
 - Apply to the local database:
   `bun --env-file=.env.local --env-file=.env.migrate run migrate`.
+  If the schema retires any field or table, run without `--allow-retire` first so
+  the refusal prints the complete list of retired elements, confirm that exact
+  list with the builder, and only then re-run with `--allow-retire`.
   It takes a restore point, applies under a lock, and records the applied
   schema. Owner credentials live only in `.env.migrate`, never in
   `.env.local`.
@@ -114,7 +117,11 @@ uses Deals yet").
   `MIGRATION_DATABASE_URL` to its owner connection,
   `APP_DATABASE_URL` to its restricted runtime login, and
   `PRODUCTION_APP_DATABASE_URL` to production’s runtime URL for the isolation check. Then run
-  `bun run migrate:rehearse`. It applies the migration and runs every table's
+  `bun run migrate:rehearse`. To rehearse a retirement, start from an isolated
+  database that already holds the previously applied schema (an empty database
+  runs as an initial install and does not exercise `--allow-retire`), run without
+  `--allow-retire` first to inspect the full refusal list, and confirm with the
+  builder before re-running with `--allow-retire`. It applies the migration and runs every table's
   list query as the runtime login. This rehearsal is optional for the spike.
 - If either fails, read the message, fix the schema, and try again. If the fix
   would be an unsafe change, go back to step 2. Never work around a refusal.

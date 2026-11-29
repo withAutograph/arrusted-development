@@ -17,7 +17,9 @@ completes provider login themselves. Keep credentials out of git and output.
 3. Run `bun --env-file=.env.local --env-file=.env.migrate run migrate` with
    the Neon owner connection in `MIGRATION_DATABASE_URL` and the required
    restricted login in `APP_DATABASE_URL`. This creates a restore
-   point, locks, applies, and binds the restricted runtime login. Stop on failure.
+   point, locks, applies, and binds the restricted runtime login. If the schema
+   intentionally retires a field or table, pass `--allow-retire` only after
+   confirming with the builder. Stop on failure.
 4. After migration succeeds, run `vercel deploy --prod` from the same source.
 5. Open the app, sign in, and check the changed table and an existing table.
 
@@ -31,7 +33,8 @@ reports a build mismatch. If deployment fails after migration, retry deployment
 from that source or follow `references/undo.md`; do not migrate older source as
 a substitute for undo. Archives are one-way.
 
-For undo, run `bun run migrate:undo` with the same owner environment, then
+For undo, run `bun run migrate:undo -- --force` with the same owner environment
+(after confirming data loss and shared-database impact with the builder), then
 redeploy the matching commit it reports. Follow `references/undo.md` for data
 loss confirmation. Report what actually ran; hosted behavior is unproved until
 exercised. Check current provider documentation when executing provider steps.

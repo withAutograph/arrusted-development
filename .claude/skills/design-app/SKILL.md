@@ -137,8 +137,9 @@ Before handing off:
   Everything else may stay a default.
 - Make sure `BRIEF.md` lists the things tracked, how they relate, which
   existing tables they map to, required versus optional fields, choice lists
-  (e.g. deal stages), who can see and change what, and which visible features
-  are deferred.
+  (e.g. deal stages), who can see and change what, any fields or tables being
+  retired (which require explicit `--allow-retire` confirmation during
+  migration), and which visible features are deferred.
 - Then follow the `add-section` skill. Keep the prototype's pages,
   structure and interactions; replace sample data with real data rather than
   redesigning from the brief. Delete `sample-data.ts` once nothing imports it.
