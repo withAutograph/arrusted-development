@@ -316,6 +316,7 @@ jobs:
           echo "registry=https://registry.npmjs.org/" > "${npmrc}"
           export NPM_CONFIG_USERCONFIG="${npmrc}"
           published_specs=()
+          skipped_existing="false"
           for slug in cli-darwin-arm64 cli-linux-x64 core auth ui; do
             matches=(dist-npm/release/*"arrusted-${slug}-"*.tgz)
             if [[ "${#matches[@]}" -ne 1 || ! -f "${matches[0]}" ]]; then
@@ -332,13 +333,14 @@ jobs:
             fi
             if mise exec --no-deps -- npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
               echo "Skipping already-published ${pkg_name}@${pkg_version}"
+              skipped_existing="true"
             else
               echo "Publishing ${matches[0]} (${pkg_name}@${pkg_version}) with --tag ${DIST_TAG} via OIDC Trusted Publishing"
               mise exec --no-deps -- npm publish "${matches[0]}" --tag "${DIST_TAG}" --access public --provenance
             fi
             published_specs+=("${pkg_name}@${pkg_version}")
           done
-          if [[ "${PROMOTE_LATEST}" == "true" && "${DIST_TAG}" != "latest" ]]; then
+          if [[ "${PROMOTE_LATEST}" == "true" || ( "${DIST_TAG}" == "latest" && "${skipped_existing}" == "true" ) ]]; then
             for spec in "${published_specs[@]}"; do
               echo "Promoting ${spec} to latest dist-tag via OIDC Trusted Publishing"
               mise exec --no-deps -- npm dist-tag add "${spec}" latest
