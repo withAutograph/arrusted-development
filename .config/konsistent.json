@@ -102,23 +102,6 @@
       }
     },
     {
-      "name": "app-runtime-direct-import-boundary",
-      "description": "The shared app runtime consumes contract declarations as types and cannot import the runtime kernel client.",
-      "paths": "packages/app-runtime/**/*.{ts,tsx,mts,cts}",
-      "mustNot": {
-        "importValuesFrom": [
-          "@contracts",
-          "@contracts/*",
-          "@kernel-client",
-          "@kernel-client/*"
-        ],
-        "importTypesFrom": [
-          "@kernel-client",
-          "@kernel-client/*"
-        ]
-      }
-    },
-    {
       "name": "agent-foundation-direct-import-boundary",
       "description": "Agent foundation consumes shared contracts as types and cannot import domain libraries directly.",
       "paths": "packages/agent-foundation/**/*.{ts,tsx,mts,cts}",

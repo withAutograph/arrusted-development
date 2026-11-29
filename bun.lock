@@ -106,12 +106,6 @@
         "vitest": "catalog:",
       },
     },
-    "packages/app-runtime": {
-      "name": "@autograph/app-runtime",
-      "peerDependencies": {
-        "react": ">=19.0.0 <20.0.0",
-      },
-    },
     "packages/arrusted/auth": {
       "name": "@arrusted/auth",
       "version": "0.1.0-alpha.2",
@@ -326,13 +320,6 @@
         "@autograph/typescript-config": "workspace:*",
         "@autograph/vite-config": "workspace:*",
         "pg": "catalog:",
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/dashboard-agent-evals": {
-      "name": "@autograph/dashboard-agent-evals",
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
         "vite-plus": "catalog:",
       },
     },
@@ -690,8 +677,6 @@
 
     "@autograph/agent-reference-resolution": ["@autograph/agent-reference-resolution@workspace:packages/agents/reference-resolution"],
 
-    "@autograph/app-runtime": ["@autograph/app-runtime@workspace:packages/app-runtime"],
-
     "@autograph/auth": ["@autograph/auth@workspace:packages/auth"],
 
     "@autograph/canvas": ["@autograph/canvas@workspace:packages/canvas"],
@@ -701,8 +686,6 @@
     "@autograph/csv-workspace": ["@autograph/csv-workspace@workspace:packages/csv-workspace"],
 
     "@autograph/currency-rates": ["@autograph/currency-rates@workspace:packages/currency-rates"],
-
-    "@autograph/dashboard-agent-evals": ["@autograph/dashboard-agent-evals@workspace:packages/dashboard-agent-evals"],
 
     "@autograph/generated-app-runtime": ["@autograph/generated-app-runtime@workspace:packages/generated-app-runtime"],
 

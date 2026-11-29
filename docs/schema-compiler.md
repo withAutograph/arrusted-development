@@ -432,7 +432,7 @@ installer retain the only activation path; a `conflict`, `mismatch`, or
 `resume_preparation` signal must be resolved through that existing controlled
 path rather than by monitoring.
 
-## Checked Release Packages
+## Compiled Release Bundles
 
 `mise run schema:compile` is the repository-owned entrypoint that regenerates
 the domain-libs catalog (`packages/domain-libs/catalog.json`) and checked
@@ -441,40 +441,20 @@ Application schemas compile on demand via `compileSchema()` (`arrusted compile`
 or `mise //app:compile` for the starter); the legacy per-app `schema:release`
 checked-release task has been removed.
 
-Compilation still runs every generation phase and validates the complete staged
-package. Before installation, an existing checked package that verifies against
-the selected app source is retained when its complete normalized app artifact and
-server adapter bytes match the newly generated package. Compiler-emitted SQL or
-transition changes alone do not rewrite that issued package. All of its members
-and provenance stay unchanged; only the mutable schema index and Rust pointers
-are refreshed. New or changed app artifacts or server adapters follow the normal
-generation and installation path, including adding or removing the Next.js
-server-only boundary.
-The explicit release `check` command continues to compare current compiler output;
-retaining an issued package does not claim that regenerated SQL is identical.
-For an integrity-verified plan issued by older schema tooling, check can re-prove
-the frozen plan with the historical oldest-first predecessor rule. Only that
-plan and its manifest hash are accepted in place of current output; other
-generated members remain checked. Newly generated plans use the corrected
-selection, and an explicit external predecessor never uses this compatibility path.
-
-Each package is checked at
-`apps/<app>/schema/release/<schema-version>/` and contains exactly:
+Each compiled release bundle produced by `compileSchema()` contains:
 
 - `app-artifact.json`: normalized schema, client metadata, and compiler extras;
 - `sql-manifest.json` and `sql-bundle.sql`: the ordered artifact manifest and
   executable installation unit;
-- `transition-plan.json`: the non-destructive plan, using the most recent
-  checked app artifact strictly before the target release when one exists.
-  Local cuts are ordered by leading date, then trailing numeric `vN`, then
-  name. Retained newer releases never become an older target's plan predecessor;
+- `transition-plan.json`: the non-destructive plan against the supplied
+  predecessor artifact when one exists (and optional `--previous-sql-manifest`
+  when a sibling `sql-manifest.json` is present);
 - `transition-contract.json`: the compiler-owned, exact predecessor-schema
-  closure that the generated installer must validate before activation. It
-  retains all historical artifact inputs, including retained newer releases;
+  closure that the generated installer must validate before activation;
 - `runtime-coverage.json` and `cue-to-sql-source-map.json`: coverage evidence
   and deterministic compiler-input-to-generated-SQL object mappings. Source-map
   entries name the owning CUE model, field, constraint expression, or migration
-  version rather than copying SQL text; and
+  version rather than copying SQL text;
 - `release-manifest.json`: compiler/format versions, source hashes, schema,
   transition-plan, transition-contract, bundle, client, coverage, SQL-manifest,
   and source-map hashes; and
@@ -486,9 +466,8 @@ Each package is checked at
   plus branded runtime IDs, tagged-value helpers, typed data-query and
   schema-admin request builders, and result/error envelope types. Builders
   only construct JSON; PostgreSQL validates requests under its runtime or
-  schema-admin capability. Generated reference examples use the same manifest.
-  Compiler generation fails on an unclassified field type rather than silently
-  weakening the client contract.
+  schema-admin capability. Compiler generation fails on an unclassified field
+  type rather than silently weakening the client contract.
 
 The installer consumes `sql-bundle.sql` and the checksummed generated
 transition contract, and binds activation to
@@ -497,31 +476,15 @@ with `source_hash` retained for provenance. It must compare that expected hash
 at prepare/activation time; callers must not substitute an app-authored SQL
 file. Model inputs are CUE or normalized compiler artifacts. Browser mutations
 are ordinary app-owned Server Actions outside the generated release.
-The package verifier fails on a missing, stale, or unexpected checked member.
+The package verifier fails on a missing, stale, or unexpected member.
 The compiler owns this package layout and SQL; apps own only their declarative
 schema inputs and consume the resulting immutable release.
-The repository release check also regenerates each package. A change to the
-repository release script alone may change its recorded source hash without
-changing an app's release. In that case the check retains the frozen package
-only when its checked hashes verify, every other generated member matches, and
-the source map and release manifest differ solely in that script hash and its
-derived source hashes. Changes to authored inputs, SQL, transitions, or source
-mapping still require a new checked release.
 
 Trusted runtime and installer tooling resolves stable diagnostic codes through
-the checked source map to a CUE origin. This produces an operator-facing code
+the source map to a CUE origin. This produces an operator-facing code
 plus `{source, path, kind}` and deliberately excludes PostgreSQL messages,
 constraint names, table names, and SQL text. Browser-facing form errors remain
 the separate fixed-message contract and never consume this diagnostic surface.
-
-The compiler also maintains `apps/<app>/schema/index.ts`, a one-line static
-re-export of the current release's server bindings. Shared application types
-are exported inside that release `data-server.ts`. The index is the mutable
-pointer outside the immutable bundle; the release `data-server.ts` remains
-guarded and immutable. Compile updates the index; check validates its exact
-content and the unique verified release matching the current CUE source. App
-feature imports therefore remain stable across schema releases. Next apps keep
-the server-only guard; other frameworks retain the neutral export.
 
 ## Runtime API
 

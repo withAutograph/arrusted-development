@@ -508,10 +508,8 @@ restore the predecessor secret and redeploy if validation fails. Without
 overlap, coordinate a maintenance action with an explicit downtime and recovery
 plan.
 
-The dated, source-linked Better Auth best-practices compliance matrix and live
-provider observations are canonical in
-[`docs/deployment-security.md`](../../docs/deployment-security.md#better-auth-best-practices-audit-2026-07-18).
-It records two intentional follow-ups without changing runtime behavior:
+The Better Auth best-practices posture records two intentional follow-ups
+without changing runtime behavior:
 Vercel rate-limit counters remain instance-local until shared storage is
 adopted, and email signup permits duplicate-email enumeration during controlled
 public-signup windows until automatic sign-in is disabled or verified email is

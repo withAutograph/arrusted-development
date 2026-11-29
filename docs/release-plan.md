@@ -49,22 +49,22 @@ None of these steps may depend on a service we host.
 - Make agent skills agent-neutral. Today they live in `.claude/skills`; also
   expose them for Codex and Cursor (AGENTS.md plus a shared skills directory).
 
-### 2. Prune to the starter's dependency graph
-- These 17 workspace packages aren't reachable from `app/`, so remove them or
-  justify keeping them:
-  - `agents/reference-resolution`;
-  - `app-runtime`;
-  - `currency-rates`;
-  - `dashboard-agent-evals`;
-  - `domain-libs/*` (11 packages);
-  - `integration-runtime`;
-  - `playwright-config`.
-- Also audit the non-package directories (`modules`, `design-systems`, `engines`,
-  `platform-*`, `provisioning`, `protected-installer`, `rust-auth`,
-  `work-session-tools`) against what the starter actually imports.
-- Rewrite the historical architecture docs, which still describe the old
-  platform, or remove them.
-- Then collapse everything into **one npm package** plus the starter template.
+### 2. Prune dead legacy platform code (settled in `docs/roadmap.md`)
+- See [docs/roadmap.md](roadmap.md) for the live keep/hold/cut disposition
+  across workspace packages and docs:
+  - **Cut:** `app-runtime`, `dashboard-agent-evals`, `platform-http`,
+    `platform-service-runtime`, `rust-auth`, and obsolete hosted-Gateway /
+    Microfrontends / App-Builder docs.
+  - **Kept for `0.2` / `1.0` or template extraction:** `canvas`, `canvas-host`,
+    `work-session-tools`, `currency-rates` (+ `engines/currency`),
+    `agents/reference-resolution`, `csv-workspace`, `modules/source-import`,
+    `modules/org-chart`, `integration-runtime`, `modules/integrations`,
+    `playwright-config`, `.storybook`, and `domain-libs/*` (to be extracted into
+    `arrusted-templates`).
+  - **Held for post-0.1-alpha cleanup:** `packages/auth`, `provisioning`,
+    `platform-microfrontends`, `protected-installer`, and `next-config`.
+- Published npm distribution uses the `@arrusted/{core,auth,ui,cli-*}` package
+  family (see [docs/roadmap.md](roadmap.md)).
 
 ### 3. Safety defaults found in testing
 - **Credentials:** the agent printed the owner password in chat during first
