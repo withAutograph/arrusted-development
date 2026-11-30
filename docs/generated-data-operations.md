@@ -552,6 +552,11 @@ mise run check:types-diagnostics -- packages/generated-app-runtime/tsconfig.json
   field tuple; an undefined result is unexpected and must be rethrown. Never
   classify `Error.message` or serialize database diagnostics, IDs, values,
   paths, SQL, or constraint names.
+  A `unique_field_conflict` maps to a `conflict` on its one field when that
+  field is `is_unique`, or on every selected member when its fields are exactly
+  one of the model's declared `unique_together` sets (generated model metadata
+  carries `unique_together` only when declared); any other combination stays
+  undefined.
 - Use ordinary React `useActionState` in a small feature-owned client leaf for
   interactive forms. Keep authorization and persistence on the server, keep
   revalidation after successful persistence and outside error mapping catches,

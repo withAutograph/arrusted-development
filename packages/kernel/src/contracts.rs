@@ -295,6 +295,12 @@ pub struct Model {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub many_relations: Vec<ManyRelationDefinition>,
+    /// Field sets whose combined values are unique across live mainline rows.
+    /// Each set names two or more declared scalar fields; single-field
+    /// uniqueness stays on `Field::is_unique`. Omitted when empty so schemas
+    /// without composite uniqueness keep their persisted bytes and hashes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique_together: Vec<Vec<FieldId>>,
 }
 
 impl Default for Model {
@@ -310,6 +316,7 @@ impl Default for Model {
             extensions: EntityExtensionCapabilities::default(),
             fields: Vec::new(),
             many_relations: Vec::new(),
+            unique_together: Vec::new(),
         }
     }
 }

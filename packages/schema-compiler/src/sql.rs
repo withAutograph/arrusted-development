@@ -1341,6 +1341,51 @@ fn lookup_model_artifacts(
               raise exception 'Cannot make %.% unique. Give these rows distinct values through ordinary record writes, then retry. Failing rows: %', {model_id}, {field_id}, failing_rows;
             end $kernel$", index = quote_identifier(&name)));
     }
+    for set in &model.unique_together {
+        let member_columns: Vec<String> = set
+            .iter()
+            .map(|id| {
+                bounded_identifier(
+                    &normalize_identifier(id.as_str()).unwrap_or_else(|_| id.as_str().to_string()),
+                )
+            })
+            .collect();
+        let version_prefix = bounded_identifier(&format!(
+            "{}_version",
+            normalize_identifier(model.id.as_str())
+                .unwrap_or_else(|_| model.id.as_str().to_string())
+        ));
+        let name = bounded_identifier(&format!(
+            "{}_{}_live_unique_set_idx",
+            version_prefix,
+            member_columns.join("_")
+        ));
+        let model_id = quote_literal(model.id.as_str());
+        let key_exprs = set
+            .iter()
+            .map(|id| format!("((values->{})->'value')", quote_literal(id.as_str())))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let not_null = set
+            .iter()
+            .map(|id| {
+                format!(
+                    "(values->{})->'value' is not null",
+                    quote_literal(id.as_str())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
+        push_artifact(
+            artifacts,
+            SqlArtifactKind::Index,
+            &name,
+            format!(
+                "create unique index if not exists {index} on lookup_version (app_id, customer_id, {key_exprs}) where model_id = {model_id} and stage = 'mainline' and effective_end is null and {not_null}",
+                index = quote_identifier(&name),
+            ),
+        );
+    }
     let metadata_expression = model.extensions.record_metadata.as_ref().map_or_else(
         || {
             format!(
@@ -1590,6 +1635,40 @@ fn model_artifacts(
                 ),
             );
         }
+    }
+
+    // Composite uniqueness mirrors the single-field partial index above: live
+    // mainline rows only, and a row with any member null is not constrained.
+    for field_ids in &model.unique_together {
+        let mut columns = Vec::with_capacity(field_ids.len());
+        for field_id in field_ids {
+            let field = model
+                .fields
+                .iter()
+                .find(|field| field.id == *field_id)
+                .expect("unique_together fields exist after schema validation");
+            columns.push(field_columns(field)?.remove(0).name);
+        }
+        let name = kernel::unique_together_index_name(&physical.version_table, field_ids);
+        push_artifact(
+            artifacts,
+            SqlArtifactKind::Index,
+            &name,
+            format!(
+                "create unique index if not exists {} on {version_table} (app_id, customer_id, {}) where stage = 'mainline' and effective_end is null and {}",
+                quote_identifier(&name),
+                columns
+                    .iter()
+                    .map(|column| quote_identifier(column))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                columns
+                    .iter()
+                    .map(|column| format!("{} is not null", quote_identifier(column)))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ),
+        );
     }
 
     for (name, expression) in [
@@ -2081,6 +2160,8 @@ declare
   sibling_required text[];
   proposed_unique text[];
   sibling_unique text[];
+  proposed_unique_together jsonb;
+  sibling_unique_together jsonb;
   mismatch text;
   previous_catalog_read text := current_setting('kernel.schema_catalog_read', true);
 begin
@@ -2223,6 +2304,33 @@ begin
           )
         );
       end if;
+
+      proposed_unique_together := coalesce(proposed_model->'unique_together', '[]'::jsonb);
+      sibling_unique_together := coalesce(sibling_model->'unique_together', '[]'::jsonb);
+      if proposed_unique_together is distinct from sibling_unique_together then
+        mismatch := format(
+          'unique field sets differ (proposed=%s, active=%s)',
+          proposed_unique_together,
+          sibling_unique_together
+        );
+        perform set_config(
+          'kernel.schema_catalog_read',
+          coalesce(previous_catalog_read, ''),
+          true
+        );
+        return jsonb_build_object(
+          'ok', false,
+          'error', jsonb_build_object(
+            'code', 'schema_drift',
+            'message', 'Schema drift detected',
+            'details', jsonb_build_array(jsonb_build_object(
+              'path', 'object',
+              'code', 'schema_drift',
+              'message', proposed_model->>'id' || '_version: ' || mismatch || '; active sibling scope=' || sibling.app_id || '/' || sibling.customer_id || '; coordinated schema migration required because sequential materialization cannot change required, unique, or physical column contracts across active sibling tenants'
+            ))
+          )
+        );
+      end if;
     end loop;
   end loop;
 
@@ -2332,6 +2440,52 @@ begin
         and kernel_physical_identifier(
           kernel_physical_identifier(model.value->>'id' || '_version') || '_' ||
           kernel_physical_identifier(field.value->>'id') || '_live_unique_idx'
+        ) = candidate.object_name
+    ) into still_declared;
+    if not still_declared then
+      execute format('drop index %I.%I', current_schema(), candidate.object_name);
+    end if;
+  end loop;
+
+  -- Composite unique sets follow the same rule: drop an index only when no
+  -- proposed or other active schema still declares its field set. Select
+  -- structurally (unique partial live-mainline indexes with >= 4 key columns
+  -- on *_version tables) so >63-byte hash-truncated names are also cleaned up.
+  for candidate in
+    select index_relation.relname as object_name
+    from pg_index as idx
+    join pg_class as index_relation on index_relation.oid = idx.indexrelid
+    join pg_class as table_relation on table_relation.oid = idx.indrelid
+    join pg_namespace as namespace on namespace.oid = index_relation.relnamespace
+    where namespace.nspname = current_schema()
+      and index_relation.relkind = 'i'
+      and idx.indisunique
+      and idx.indnkeyatts >= 4
+      and table_relation.relname like '%\_version' escape '\'
+      and pg_get_expr(idx.indpred, idx.indrelid) like '%stage = ''mainline''::text%'
+      and pg_get_expr(idx.indpred, idx.indrelid) like '%effective_end IS NULL%'
+  loop
+    select exists (
+      select 1
+      from (
+        select proposed_schema as schema_json
+        union all
+        select schema
+        from schema_revision
+        where activated_at is not null
+          and not (
+            app_id = proposed_schema->>'app_id'
+            and customer_id = proposed_schema->>'customer_id'
+          )
+      ) as declared_schema
+      cross join lateral jsonb_array_elements(coalesce(declared_schema.schema_json->'models', '[]'::jsonb)) as model(value)
+      cross join lateral jsonb_array_elements(coalesce(model.value->'unique_together', '[]'::jsonb)) as field_set(value)
+      where kernel_physical_identifier(
+          kernel_physical_identifier(model.value->>'id' || '_version') || '_' ||
+          (
+            select string_agg(kernel_physical_identifier(member.field_id), '_' order by member.ordinal)
+            from jsonb_array_elements_text(field_set.value) with ordinality as member(field_id, ordinal)
+          ) || '_live_unique_set_idx'
         ) = candidate.object_name
     ) into still_declared;
     if not still_declared then

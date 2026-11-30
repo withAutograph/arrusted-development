@@ -381,7 +381,16 @@ pub fn compile_with_predecessors(
             .first()
             .cloned()
             .unwrap_or_else(|| json!("field"));
-        models.push(json!({"id":id,"name":symbol,"aliases":model_aliases,"kind":model["kind"],"label":model["label"],"display_field_id":model["display_field_id"],"fields":fields,"form":{"method":"parseForm","modes":["create","update"],"fieldTypes":{"create":create_field_type,"update":update_field_type},"allowedFields":form_fields,"allowlist":{"minItems":1,"uniqueItems":true,"rejectsUnknownOrReadOnly":true},"controls":{"onePerSelectedField":true,"composites":"single_json_control","rejectsFile":true},"clear":{"prefix":"clear:","value":"true","updateOptionalSelectedOnly":true,"rejectsValueConflict":true},"errorMapping":{"method":"toFormError","allowlist":"same_writable_selected_fields","codes":["invalid_input","conflict","constraint_violation","forbidden"],"constraintIdentity":"authoritative_declared_constraint_with_exact_referencedFieldIds","unknownOrMalformed":"undefined","diagnostics":"never_exposed"},"authorization":"none","persistence":"none","example":format!("operations.{symbol}.parseForm(form, {{ fields: [{form_example}] as const, mode: \"create\" }})" )},"relations":relations,"operations":operations,"extensions":model["extensions"],"many_relations":model["many_relations"]}));
+        let mut operation_model = json!({"id":id,"name":symbol,"aliases":model_aliases,"kind":model["kind"],"label":model["label"],"display_field_id":model["display_field_id"],"fields":fields,"form":{"method":"parseForm","modes":["create","update"],"fieldTypes":{"create":create_field_type,"update":update_field_type},"allowedFields":form_fields,"allowlist":{"minItems":1,"uniqueItems":true,"rejectsUnknownOrReadOnly":true},"controls":{"onePerSelectedField":true,"composites":"single_json_control","rejectsFile":true},"clear":{"prefix":"clear:","value":"true","updateOptionalSelectedOnly":true,"rejectsValueConflict":true},"errorMapping":{"method":"toFormError","allowlist":"same_writable_selected_fields","codes":["invalid_input","conflict","constraint_violation","forbidden"],"constraintIdentity":"authoritative_declared_constraint_with_exact_referencedFieldIds","unknownOrMalformed":"undefined","diagnostics":"never_exposed"},"authorization":"none","persistence":"none","example":format!("operations.{symbol}.parseForm(form, {{ fields: [{form_example}] as const, mode: \"create\" }})" )},"relations":relations,"operations":operations,"extensions":model["extensions"],"many_relations":model["many_relations"]});
+        // Composite unique sets let `toFormError` attribute a multi-field
+        // conflict; omitted when undeclared so existing outputs are unchanged.
+        if model["unique_together"]
+            .as_array()
+            .is_some_and(|sets| !sets.is_empty())
+        {
+            operation_model["unique_together"] = model["unique_together"].clone();
+        }
+        models.push(operation_model);
     }
     let selection_by_model = models
         .iter()

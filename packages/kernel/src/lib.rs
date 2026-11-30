@@ -87,6 +87,7 @@ pub mod api {
         read_generated_sql_visible_records_in_transaction, GeneratedSqlFunction,
     };
     pub use crate::validation::{
+        unique_together_field_type_supported, unique_together_index_name,
         validate_agent_run_ledger_entry, validate_agent_run_status_update, validate_app,
         validate_apply_against_schema, validate_schema, validate_schema_revision,
     };

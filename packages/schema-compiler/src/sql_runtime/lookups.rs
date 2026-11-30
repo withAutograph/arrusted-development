@@ -1068,6 +1068,7 @@ declare
   apply_request jsonb;
   transfer_descriptor jsonb;
   apply_result jsonb;
+  caught_constraint text;
 begin
   if request is null or jsonb_typeof(request)<>'object' then
     return kernel_lookup_transfer_error(
@@ -1474,9 +1475,10 @@ begin
   apply_result:=kernel_apply_execute_internal(apply_request,false,null,transfer_descriptor,false);
   return jsonb_build_object('ok',true,'data',apply_result);
 exception when others then
+  get stacked diagnostics caught_constraint = constraint_name;
   return jsonb_build_object(
     'ok',false,
-    'error',kernel_apply_error_envelope(sqlstate,sqlerrm,null,coalesce(apply_request,request))
+    'error',kernel_apply_error_envelope(sqlstate,sqlerrm,caught_constraint,coalesce(apply_request,request))
   );
 end;
 $kernel_lookup_transfer$;

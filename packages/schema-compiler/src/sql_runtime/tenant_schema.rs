@@ -251,6 +251,14 @@ as $kernel$
         with ordinality as relation_item(value, ordinality)
     ), '[]'::jsonb)
   )
+  -- App-declared composite unique sets survive tenant revisions unchanged;
+  -- like the compiled schema, an empty list stays absent.
+  || case
+    when jsonb_typeof(model_value->'unique_together') = 'array'
+      and jsonb_array_length(model_value->'unique_together') > 0
+      then jsonb_build_object('unique_together', model_value->'unique_together')
+    else '{}'::jsonb
+  end
 $kernel$;
 "#;
 
@@ -1237,6 +1245,24 @@ begin
           if current_field->>'lifecycle' <> 'active' then
             return kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
               'path', format('operations[%s].field_id', operation_index), 'code', 'invalid_lifecycle_transition', 'message', 'only an active field can be retired'
+            )));
+          end if;
+          -- A composite unique set must stay over active fields; the app owns
+          -- its sets, so the set is removed before a member can be retired.
+          if exists (
+            select 1 from jsonb_array_elements(coalesce(current_model->'unique_together', '[]'::jsonb)) as unique_member_set(value)
+            where unique_member_set.value ? field_id
+          ) then
+            return kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
+              'path', format('operations[%s].field_id', operation_index), 'code', 'unique_together_field_retirement',
+              'message', format(
+                'field `%s` belongs to unique_together set %s on model `%s`; remove the set from the app schema before retiring the field',
+                field_id,
+                (select string_agg(unique_member_set.value::text, ', ')
+                 from jsonb_array_elements(coalesce(current_model->'unique_together', '[]'::jsonb)) as unique_member_set(value)
+                 where unique_member_set.value ? field_id),
+                model_id
+              )
             )));
           end if;
           next_value := next_value || jsonb_build_object('lifecycle', 'retired', 'retired_at', mutation_at);

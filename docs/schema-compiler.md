@@ -273,8 +273,10 @@ The manifest compiler supports:
 - entity and lookup models with immutable IDs and mutable labels;
 - text, number, bool, date, datetime, relation, text-list, aliases, JSON, enum,
   ISO country, ISO currency, and money-rate fields;
-- required and unique fields, scalar and many relations, inverse relations,
-  cyclic relations, and field groups;
+- required and unique fields, composite `unique_together` field sets on
+  entity and lookup models (see
+  [contracts](contracts.md#logical-schema)), scalar and many relations,
+  inverse relations, cyclic relations, and field groups;
 - typed custom-field definitions and bounded record metadata;
 - enum option IDs, labels, aliases, lifecycle, ownership, and revisions;
 - boolean, presence, count/cardinality, comparison, literal-set, field-set,

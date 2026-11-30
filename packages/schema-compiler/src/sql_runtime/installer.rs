@@ -2359,6 +2359,8 @@ declare
   static_constraint_name text;
   static_constraint jsonb;
   static_index jsonb;
+  unique_field_set jsonb;
+  unique_set_columns text[];
   drift jsonb;
   trigger_row record;
   competing_trigger_name text;
@@ -2793,6 +2795,29 @@ begin
           if drift is not null then return drift; end if;
         end if;
       end loop;
+      for unique_field_set in
+        select value from jsonb_array_elements(coalesce(model_value->'unique_together', '[]'::jsonb))
+      loop
+        select array_agg(kernel_admin_bounded_identifier(kernel_admin_normalize_identifier(member.field_id)) order by member.ordinal)
+        into unique_set_columns
+        from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal);
+        drift := kernel_installer_index_drift(
+          'lookup_version',
+          kernel_admin_bounded_identifier(kernel_admin_bounded_identifier(normalized_model || '_version') || '_' || array_to_string(unique_set_columns, '_') || '_live_unique_set_idx'),
+          true,
+          array['app_id', 'customer_id'] || array(
+            select format('(("values" -> %L::text) -> ''value''::text)', member.field_id)
+            from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal)
+            order by member.ordinal
+          ),
+          format('model_id = %L::text AND stage = ''mainline''::text AND effective_end IS NULL AND ', model_value->>'id')
+            || (
+              select string_agg(format('((values -> %L::text) -> ''value''::text) IS NOT NULL', member.field_id), ' AND ' order by member.ordinal)
+              from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal)
+            )
+        );
+        if drift is not null then return drift; end if;
+      end loop;
       continue;
     end if;
     record_table_name := kernel_admin_bounded_identifier(normalized_model || '_record');
@@ -3111,6 +3136,25 @@ begin
         );
         if drift is not null then return drift; end if;
       end if;
+    end loop;
+
+    -- Composite unique sets materialize like single unique fields: one partial
+    -- unique index over live mainline rows whose members are all present.
+    for unique_field_set in
+      select value from jsonb_array_elements(coalesce(model_value->'unique_together', '[]'::jsonb))
+    loop
+      select array_agg(kernel_admin_bounded_identifier(kernel_admin_normalize_identifier(member.field_id)) order by member.ordinal)
+      into unique_set_columns
+      from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal);
+      drift := kernel_installer_index_drift(
+        version_table_name,
+        kernel_admin_bounded_identifier(version_table_name || '_' || array_to_string(unique_set_columns, '_') || '_live_unique_set_idx'),
+        true,
+        array['app_id', 'customer_id'] || unique_set_columns,
+        'stage = ''mainline''::text AND effective_end IS NULL AND '
+          || array_to_string(array(select column_name || ' IS NOT NULL' from unnest(unique_set_columns) as set_column(column_name)), ' AND ')
+      );
+      if drift is not null then return drift; end if;
     end loop;
 
     foreach metadata_column in array array['tombstones_record', 'untombstones_record']
