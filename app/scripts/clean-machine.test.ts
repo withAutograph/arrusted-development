@@ -360,7 +360,7 @@ suite(
         peerDependencies?: Record<string, string>;
         optionalDependencies?: Record<string, string>;
       };
-      expect(manifest.version).toBe("0.1.0-alpha.2");
+      expect(manifest.version).toBe("0.1.0-alpha.3");
       expect(manifest.license).toBe(
         manifest.name.startsWith("@arrusted/cli-") ? "MIT AND Apache-2.0" : "MIT",
       );
@@ -386,8 +386,8 @@ suite(
 
       if (manifest.name === "@arrusted/core") {
         expect(manifest.optionalDependencies).toEqual({
-          "@arrusted/cli-darwin-arm64": "0.1.0-alpha.2",
-          "@arrusted/cli-linux-x64": "0.1.0-alpha.2",
+          "@arrusted/cli-darwin-arm64": "0.1.0-alpha.3",
+          "@arrusted/cli-linux-x64": "0.1.0-alpha.3",
         });
       }
       if (manifest.name.startsWith("@arrusted/cli-")) {
@@ -396,7 +396,7 @@ suite(
         expect(archiveEntries).toContain("package/THIRD_PARTY_NOTICES.md");
       }
       if (manifest.name === "@arrusted/auth") {
-        expect(manifest.peerDependencies?.["@arrusted/core"]).toBe(">=0.1.0-alpha.2 <0.2.0");
+        expect(manifest.peerDependencies?.["@arrusted/core"]).toBe(">=0.1.0-alpha.3 <0.2.0");
         expect(manifest.dependencies).toBeUndefined();
       }
       if (manifest.name === "@arrusted/ui") {
@@ -694,7 +694,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     const buildMeta = JSON.parse(
       readFileSync(path.join(consumerDir, ".generated/build.json"), "utf8"),
     ) as { packageVersion?: string };
-    expect(buildMeta.packageVersion).toBe("0.1.0-alpha.2");
+    expect(buildMeta.packageVersion).toBe("0.1.0-alpha.3");
 
     const migrationEnv = {
       MIGRATION_DATABASE_URL: ownerDatabaseUrl,
