@@ -3782,7 +3782,11 @@ begin
               and cs.applied_order is not null
               and not exists(
                 select 1 from jsonb_array_elements_text(unique_set) member(field_id)
-                where v.values->member.field_id->'value' is distinct from snapshot->member.field_id->'value'
+                join jsonb_array_elements(model->'fields') member_field(value) on member_field.value->>'id'=member.field_id
+                where case when member_field.value->>'type'='number'
+                  then (v.values->member.field_id->>'value')::numeric is distinct from (snapshot->member.field_id->>'value')::numeric
+                  else v.values->member.field_id->'value' is distinct from snapshot->member.field_id->'value'
+                end
               )
           ) into unique_conflict;
         else

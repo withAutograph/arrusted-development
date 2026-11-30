@@ -630,7 +630,11 @@ begin
           and v.stage='mainline' and v.effective_end is null
           and not exists(
             select 1 from jsonb_array_elements_text(unique_set) member(field_id)
-            where v.values->member.field_id->'value' is distinct from row_data->'values'->member.field_id->'value'
+            join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value) on member_field.value->>'id'=member.field_id
+            where case when member_field.value->>'type'='number'
+              then (v.values->member.field_id->>'value')::numeric is distinct from (row_data->'values'->member.field_id->>'value')::numeric
+              else v.values->member.field_id->'value' is distinct from row_data->'values'->member.field_id->'value'
+            end
           )
       ) into set_conflict;
     else
@@ -673,10 +677,15 @@ begin
     select value into field
     from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
     where coalesce((value->>'is_unique')::boolean,false)
-      and kernel_physical_identifier(
-        kernel_physical_identifier(kernel_physical_identifier(model->>'id') || '_version')
-        || '_' || kernel_physical_identifier(value->>'id') || '_live_unique_idx'
-      ) = error_constraint
+      and case when model->>'kind'='lookup'
+        then kernel_physical_identifier(
+          (model->>'id') || '_version_' || (value->>'id') || '_live_unique_idx'
+        ) = error_constraint
+        else kernel_physical_identifier(
+          kernel_physical_identifier(kernel_physical_identifier(model->>'id') || '_version')
+          || '_' || kernel_physical_identifier(value->>'id') || '_live_unique_idx'
+        ) = error_constraint
+      end
     limit 1;
     if field is null then
       select item.value, kernel_draft_unique_set_values(model, row_data, item.value)
@@ -1179,7 +1188,18 @@ begin
           end loop;
           for unique_set in select value from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) loop
             set_values := kernel_draft_unique_set_values(model, row_data, unique_set);
-            if set_values is not null and set_values = kernel_draft_unique_set_values(model, other->'row', unique_set) then
+            if set_values is not null and exists(
+              select 1 from (select kernel_draft_unique_set_values(model, other->'row', unique_set) as other_values) paired
+              where paired.other_values is not null
+                and not exists(
+                  select 1 from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+                  join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value) on member_field.value->>'id'=member.field_id
+                  where case when member_field.value->>'type'='number'
+                    then (set_values->>(member.ordinal::integer - 1))::numeric is distinct from (paired.other_values->>(member.ordinal::integer - 1))::numeric
+                    else (set_values->>(member.ordinal::integer - 1)) is distinct from (paired.other_values->>(member.ordinal::integer - 1))
+                  end
+                )
+            ) then
               perform kernel_draft_fail('unique_field_conflict','Unique field value already exists',
                 kernel_draft_unique_set_details(model, unique_set, set_values));
             end if;
