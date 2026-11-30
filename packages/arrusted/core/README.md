@@ -39,3 +39,11 @@ Local `pg_dump` restore points default to `./.local/restore-points`, automatical
 - **Mainline human CRUD & CSRF origin:** `createAppRoutes({ runtime, definition, session, origin })` targets human-authenticated mainline reads and writes. Pass `origin` (or set `BETTER_AUTH_URL`) when running behind a reverse proxy so same-origin browser saves to `/api/apply` match the public origin. Non-mainline `mode` and `dry_run` requests are rejected with `400 unsupported_capability`.
 - **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` field values, and mainline `apply` are active in `0.1.0-alpha.2`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, actor/notes disclosure in `history`, and Canvas work sessions are deferred to `0.2`.
 - **Additive-by-default migrations:** Retiring existing models, fields, enum options, or change types requires explicit `--allow-retire`.
+
+## Runtime Database Login Rotation
+
+The runtime database role (`APP_DATABASE_URL`) is separate from the schema owner/migration role (`MIGRATION_DATABASE_URL`). To rotate the runtime login password cleanly:
+
+1. Rotate the runtime role password in Postgres (or your managed Postgres provider).
+2. Update `APP_DATABASE_URL` in your deployment environment and trigger a redeploy / restart so existing connection pools recycle cleanly.
+3. If an active process begins returning `28P01` (`password authentication failed`) before restarting, draining/restarting the app instances clears pooled connections — no schema migration or kernel re-install is required because kernel grants bind to the role name, not its password.

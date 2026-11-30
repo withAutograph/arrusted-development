@@ -862,4 +862,137 @@ describe("createAppRoutes & gridSchema", () => {
       else process.env.MIGRATION_DATABASE_URL = prevDbUrl;
     }
   });
+
+  test("recordsGET bounds reads with maxRecords, supports ?limit=, and sets X-Arrusted-Truncated", async () => {
+    const allRows = Array.from({ length: 12 }, (_, idx) => {
+      const hex = (idx + 1).toString(16).padStart(12, "0");
+      return {
+        record_id: `00000000-0000-4000-8000-${hex}`,
+        version_id: `11111111-1111-4111-8111-${hex}`,
+        values: { name: { type: "text", value: `Company ${idx + 1}` } },
+      };
+    });
+    const runtime: GeneratedAppRuntime = {
+      appId: "app",
+      customerId: "cust_1",
+      operations: {} as GeneratedAppRuntime["operations"],
+      verifyRelease: () => {},
+      close: async () => {},
+      dataContext: ({ actorId, sourceKind }) => ({
+        scope: { appId: "app", customerId: "cust_1" },
+        authorize: async () => {},
+        requestTransaction: async (run) => run(),
+        transaction: async (run) =>
+          run({
+            actorId,
+            sourceKind,
+            lockSchemaActivation: async () => {},
+            call: async (op, input) => {
+              if (op !== "kernel_data_query") throw new Error(`unexpected ${op}`);
+              const req = input as {
+                limit?: number;
+                where?: Array<{ field: string; op: string; value?: string }>;
+              };
+              const afterId = req.where?.find((w) => w.field === "$id" && w.op === "gt")?.value;
+              const filtered = afterId ? allRows.filter((r) => r.record_id > afterId) : allRows;
+              return filtered.slice(0, req.limit ?? 50);
+            },
+          }),
+      }),
+    };
+
+    const routes = createAppRoutes({
+      runtime,
+      definition: {
+        ...sampleDefinition,
+        staticIds: { changeTypes: ["static_edit"] },
+      },
+      role: "crm_user",
+      grants: sampleGrants,
+      session: async () => ({ actorId: "u1", customerId: "cust_1" }),
+      maxRecords: 5,
+    });
+
+    // Respects maxRecords cap and marks response truncated
+    const cappedRes = await routes.recordsGET(
+      new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01"),
+    );
+    expect(cappedRes.status).toBe(200);
+    expect(cappedRes.headers.get("X-Arrusted-Truncated")).toBe("true");
+    expect((await cappedRes.json()) as unknown[]).toHaveLength(5);
+
+    // Honors smaller ?limit= and marks truncated when more rows exist
+    const limitedRes = await routes.recordsGET(
+      new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01&limit=3"),
+    );
+    expect(limitedRes.status).toBe(200);
+    expect(limitedRes.headers.get("X-Arrusted-Truncated")).toBe("true");
+    expect((await limitedRes.json()) as unknown[]).toHaveLength(3);
+
+    // Rejects invalid ?limit=
+    const badLimit = await routes.recordsGET(
+      new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01&limit=0"),
+    );
+    expect(badLimit.status).toBe(400);
+    expect(await badLimit.json()).toMatchObject({ code: "contract_validation_failed" });
+
+    // Page-size multiple boundary (100 rows): sets X-Arrusted-Truncated when 101st row exists,
+    // and omits it when exact count matches effectiveLimit.
+    const rows101 = Array.from({ length: 101 }, (_, idx) => {
+      const hex = (idx + 1).toString(16).padStart(12, "0");
+      return {
+        record_id: `00000000-0000-4000-8000-${hex}`,
+        version_id: `11111111-1111-4111-8111-${hex}`,
+        values: { name: { type: "text", value: `Company ${idx + 1}` } },
+      };
+    });
+    const makeBoundaryRoutes = (dataset: typeof rows101, maxRecords: number) =>
+      createAppRoutes({
+        runtime: {
+          ...runtime,
+          dataContext: ({ actorId, sourceKind }) => ({
+            scope: { appId: "app", customerId: "cust_1" },
+            authorize: async () => {},
+            requestTransaction: async (run) => run(),
+            transaction: async (run) =>
+              run({
+                actorId,
+                sourceKind,
+                lockSchemaActivation: async () => {},
+                call: async (_op, input) => {
+                  const req = input as {
+                    limit?: number;
+                    where?: Array<{ field: string; op: string; value?: string }>;
+                  };
+                  const afterId = req.where?.find((w) => w.field === "$id" && w.op === "gt")?.value;
+                  const filtered = afterId ? dataset.filter((r) => r.record_id > afterId) : dataset;
+                  return filtered.slice(0, req.limit ?? 50);
+                },
+              }),
+          }),
+        },
+        definition: {
+          ...sampleDefinition,
+          staticIds: { changeTypes: ["static_edit"] },
+        },
+        role: "crm_user",
+        grants: sampleGrants,
+        session: async () => ({ actorId: "u1", customerId: "cust_1" }),
+        maxRecords,
+      });
+
+    const truncatedAt100 = await makeBoundaryRoutes(rows101, 100).recordsGET(
+      new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01"),
+    );
+    expect(truncatedAt100.status).toBe(200);
+    expect(truncatedAt100.headers.get("X-Arrusted-Truncated")).toBe("true");
+    expect((await truncatedAt100.json()) as unknown[]).toHaveLength(100);
+
+    const exactAt100 = await makeBoundaryRoutes(rows101.slice(0, 100), 100).recordsGET(
+      new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01"),
+    );
+    expect(exactAt100.status).toBe(200);
+    expect(exactAt100.headers.get("X-Arrusted-Truncated")).toBeNull();
+    expect((await exactAt100.json()) as unknown[]).toHaveLength(100);
+  });
 });
