@@ -7340,6 +7340,39 @@ fn overlay_prepared_custom_fields(
     Ok(by_field.into_values().collect())
 }
 
+fn ensure_required_fields_present(
+    apply: &ApplyChangeSet,
+    model: &Model,
+    write: &RowVersionWrite,
+    snapshot: &BTreeMap<FieldId, FieldValue>,
+) -> Result<(), DbError> {
+    let write_index = apply
+        .writes
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, write))
+        .unwrap_or(0);
+    let missing_required: Vec<ValidationIssue> = model
+        .fields
+        .iter()
+        .filter(|field| field.required && field.lifecycle == crate::SchemaElementLifecycle::Active)
+        .filter(|field| !snapshot.contains_key(&field.id))
+        .map(|field| ValidationIssue {
+            path: format!("writes[{write_index}].values.{}", field.id),
+            code: "required_field_missing",
+            message: format!(
+                "required field `{}` is missing on version snapshot",
+                field.id
+            ),
+        })
+        .collect();
+    if !missing_required.is_empty() {
+        return Err(DbError::Validation(ValidationError {
+            issues: missing_required,
+        }));
+    }
+    Ok(())
+}
+
 fn apply_prepared_mainline_write(
     client: &mut impl GenericClient,
     change_set_id: i64,
@@ -7409,6 +7442,7 @@ fn apply_prepared_mainline_write(
             write.custom_fields.as_deref(),
             write.effective_start,
         )?;
+        ensure_required_fields_present(apply, model, write, &snapshot)?;
     }
 
     let next_start = next_version_start(
@@ -7660,6 +7694,7 @@ fn apply_prepared_draft_write(
                 as_of: write.effective_start,
             },
         )?;
+        ensure_required_fields_present(apply, model, write, &snapshot)?;
     }
     let next_mainline_start = next_version_start(
         client,

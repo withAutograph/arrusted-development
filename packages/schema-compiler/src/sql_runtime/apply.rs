@@ -3648,6 +3648,29 @@ begin
       end if;
     end if;
 
+    if not tombstone then
+      select jsonb_agg(
+        jsonb_build_object(
+          'path', 'writes[' || write_index || '].values.' || (item.value->>'id'),
+          'code', 'required_field_missing',
+          'message', 'required field `' || (item.value->>'id') || '` is missing on version snapshot'
+        )
+        order by item.ordinal
+      )
+      into row_json
+      from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) with ordinality item(value, ordinal)
+      where coalesce((item.value->>'required')::boolean, false)
+        and coalesce(item.value->>'lifecycle', 'active') = 'active'
+        and (not (snapshot ? (item.value->>'id')) or snapshot->(item.value->>'id') = 'null'::jsonb);
+      if row_json is not null then
+        raise exception using errcode='P0001', message='kernel_apply:' || jsonb_build_object(
+          'code', 'contract_validation_failed',
+          'message', 'Contract validation failed',
+          'details', row_json
+        )::text;
+      end if;
+    end if;
+
     execute format('select effective_start from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'' and effective_start>$4%s order by effective_start limit 1',version_table,version_model_filter) using record_id,app_id,customer_id,effective_start into next_start;
     if tombstone and next_start is not null then perform kernel_apply_fail('timeline_conflict','tombstone for record `' || record_id || '` at ' || effective_start || ' would precede a later mainline version'); end if;
     if request_mode='mainline' then
