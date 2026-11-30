@@ -1003,15 +1003,16 @@ property must fail compilation rather than disappear from generated output.
 ### Watch: `unique_field_conflict` details echo conflicting field values under write-without-read policies
 
 When an app declares an authorization policy where an actor can write a model
-without having `read` permission on every member of an `is_unique` or
-`unique_together` constraint, a `unique_field_conflict` error includes the
-conflicting field values from the planned snapshot in its `details` array.
+without having `read` permission on every member of an `is_unique` (including
+unique relations, which echo the canonical target UUID) or `unique_together`
+constraint, a `unique_field_conflict` error includes the conflicting values from
+the planned snapshot in its `details` array.
 
-Trigger to harden: an app introduces write-without-read roles on models with
-sensitive `is_unique` or `unique_together` fields. Smallest fix: omit or redact
-`value` details in `kernel_apply_unique_fail` / `kernel_apply_unique_set_fail`
-and `kernel_apply_error_envelope` when `policy_declared` is true and the actor
-lacks read permission on that field.
+Trigger to harden: before introducing write-without-read roles on models with
+sensitive `is_unique` or `unique_together` fields, redact or omit `value`
+details in `kernel_apply_unique_fail` / `kernel_apply_unique_set_fail` and
+`kernel_apply_error_envelope` when `policy_declared` is true and the actor lacks
+read permission on that field.
 
 ### Watch: same-batch or multi-version draft backfills fail closed on live uniqueness
 
