@@ -537,8 +537,11 @@ begin
     field_id := field->>'id';
     field_type := field->>'type';
     column_name := kernel_physical_identifier(field_id);
-    value_text := case when model->>'kind'='lookup'
-      then row_data#>>array['values',field_id,'value'] else row_data->>column_name end;
+    value_text := case
+      when model->>'kind'='lookup' and field_type='relation' then row_data#>>array['values',field_id,'value','value']
+      when model->>'kind'='lookup' then row_data#>>array['values',field_id,'value']
+      else row_data->>column_name
+    end;
     if value_text is null then continue; end if;
     cast_type := case field_type
       when 'number' then 'numeric'
@@ -550,8 +553,9 @@ begin
     end;
     if model->>'kind'='lookup' then
       execute format(
-        'select values->%L->>''value'' from lookup_version where app_id=$1 and customer_id=$2 and model_id=%L and record_id<>$3 and stage=''mainline'' and effective_end is null and values->%L->>''value''=$4 limit 1',
-        field_id, model->>'id', field_id
+        'select %1$s from lookup_version where app_id=$1 and customer_id=$2 and model_id=%2$L and record_id<>$3 and stage=''mainline'' and effective_end is null and %1$s=$4 limit 1',
+        case when field_type='relation' then format('values->%L->''value''->>''value''', field_id) else format('values->%L->>''value''', field_id) end,
+        model->>'id'
       ) into conflict_value using app_id, customer_id, record_id, value_text;
     else
       execute format(
@@ -574,31 +578,63 @@ begin
 end
 $kernel$;
 
-create or replace function kernel_draft_unique_error(model jsonb, row_data jsonb)
+create or replace function kernel_draft_unique_error(
+  model jsonb,
+  row_data jsonb,
+  error_constraint text
+)
 returns jsonb language plpgsql immutable parallel safe
 as $kernel$
 declare field jsonb; field_id text; column_name text; value_text text;
 begin
-  select value into field
-  from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
-  where coalesce((value->>'is_unique')::boolean,false)
-    and case when model->>'kind'='lookup'
-      then row_data->'values' ? (value->>'id') and row_data#>>array['values',value->>'id','value'] is not null
-      else row_data ? kernel_physical_identifier(value->>'id') and row_data->>kernel_physical_identifier(value->>'id') is not null
-    end
-  order by value->>'id' limit 1;
+  if error_constraint is not null and model->>'kind' <> 'lookup' then
+    select value into field
+    from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
+    where coalesce((value->>'is_unique')::boolean,false)
+      and kernel_physical_identifier(
+        kernel_physical_identifier(kernel_physical_identifier(model->>'id') || '_version')
+        || '_' || kernel_physical_identifier(value->>'id') || '_live_unique_idx'
+      ) = error_constraint
+    limit 1;
+  end if;
+  if field is null then
+    select value into field
+    from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
+    where coalesce((value->>'is_unique')::boolean,false)
+      and case when model->>'kind'='lookup'
+        then row_data->'values' ? (value->>'id')
+          and row_data->'values'->(value->>'id') <> 'null'::jsonb
+          and case when value->>'type'='relation'
+            then row_data#>>array['values',value->>'id','value','value'] is not null
+            else row_data#>>array['values',value->>'id','value'] is not null
+          end
+        else row_data ? kernel_physical_identifier(value->>'id')
+          and row_data->>kernel_physical_identifier(value->>'id') is not null
+      end
+    order by value->>'id' limit 1;
+  end if;
   if field is null then return kernel_draft_error('database_error','Database operation failed'); end if;
   field_id:=field->>'id'; column_name:=kernel_physical_identifier(field_id);
-  value_text:=case when model->>'kind'='lookup' then row_data#>>array['values',field_id,'value'] else row_data->>column_name end;
+  value_text:=case
+    when model->>'kind'='lookup' and field->>'type'='relation' then row_data#>>array['values',field_id,'value','value']
+    when model->>'kind'='lookup' then row_data#>>array['values',field_id,'value']
+    else row_data->>column_name
+  end;
   return kernel_draft_error(
     'unique_field_conflict','Unique field value already exists',
     jsonb_build_array(
       jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id'),
       jsonb_build_object('path','field','code','unique_field_conflict','message',field_id),
-      jsonb_build_object('path','value','code','unique_field_conflict','message',value_text)
+      jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(value_text,'<unknown>'))
     )
   );
 end
+$kernel$;
+
+create or replace function kernel_draft_unique_error(model jsonb, row_data jsonb)
+returns jsonb language sql immutable parallel safe
+as $kernel$
+  select kernel_draft_unique_error(model, row_data, null)
 $kernel$;
 "#;
 
@@ -902,7 +938,7 @@ declare
   draft_rows jsonb := '[]'::jsonb; item jsonb; other jsonb; field jsonb; conflict_id bigint;
   predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
-  interval_scope jsonb; interval_violation jsonb; request_actor text;
+  interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
@@ -1011,9 +1047,14 @@ begin
           for field in select value from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) where coalesce((value->>'is_unique')::boolean,false) loop
             column_name:=kernel_physical_identifier(field->>'id');
             if (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end) is not null
+              and (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end) <> 'null'::jsonb
               and (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end)
                 =(case when model->>'kind'='lookup' then other->'row'->'values'->(field->>'id') else other->'row'->column_name end) then
-              value_text:=case when model->>'kind'='lookup' then row_data#>>array['values',field->>'id','value'] else row_data->>column_name end;
+              value_text:=case
+                when model->>'kind'='lookup' and field->>'type'='relation' then row_data#>>array['values',field->>'id','value','value']
+                when model->>'kind'='lookup' then row_data#>>array['values',field->>'id','value']
+                else row_data->>column_name
+              end;
               perform kernel_draft_fail('unique_field_conflict','Unique field value already exists',jsonb_build_array(
                 jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id'),
                 jsonb_build_object('path','field','code','unique_field_conflict','message',field->>'id'),
@@ -1064,7 +1105,9 @@ begin
   interval_violation := kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope);
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
-exception when unique_violation then return kernel_draft_unique_error(model,row_data);
+exception when unique_violation then
+  get stacked diagnostics caught_constraint = constraint_name;
+  return kernel_draft_unique_error(model,row_data,caught_constraint);
 when serialization_failure then raise;
 when others then
   if sqlstate='AR001' then return sqlerrm::jsonb; end if;
@@ -1086,7 +1129,7 @@ declare
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; rechecked_rows jsonb := '[]'::jsonb;
   conflict_start date; conflict_change_set_id bigint;
   idempotency_key_value text; existing record; fingerprint text; revert_id bigint; lifecycle integer; created_order bigint; affected bigint;
-  interval_scope jsonb; interval_violation jsonb; request_actor text;
+  interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id:=request->>'app_id'; customer_id:=request->>'customer_id'; idempotency_key_value:=request->>'idempotency_key';
@@ -1232,7 +1275,9 @@ begin
   interval_violation := kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope);
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id',revert_id,'schema_revision_id',revision_id));
-exception when unique_violation then return kernel_draft_unique_error(model,row_data);
+exception when unique_violation then
+  get stacked diagnostics caught_constraint = constraint_name;
+  return kernel_draft_unique_error(model,row_data,caught_constraint);
 when others then
   if sqlstate='AR001' then return sqlerrm::jsonb; end if;
   return kernel_draft_error('database_error','Database operation failed');

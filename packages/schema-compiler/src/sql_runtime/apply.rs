@@ -385,23 +385,52 @@ begin
         and value->'values' ? field_id
       limit 1;
       typed_value := write->'values'->field_id;
-      display_value := case field_type
-        when 'relation' then kernel_apply_record_key_debug(typed_value->'value')
-        when 'text_list' then (
-          select string_agg(value, ', ' order by ordinal)
-          from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
-        )
-        when 'known_aliases' then (
-          select string_agg(value, ', ' order by ordinal)
-          from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
-        )
-        when 'json' then kernel_canonical_json(typed_value->'value')
-        when 'money_rate' then
-          (typed_value#>>'{value,amount}') || ' ' ||
-          (typed_value#>>'{value,currency}') || ' ' ||
-          initcap(typed_value#>>'{value,period}')
-        else typed_value->>'value'
-      end;
+      if field_type = 'relation' and typed_value->'value'->>'type' = 'external_key' then
+        select case
+          when target_model->>'kind' = 'lookup' then (
+            select lr.id::text from lookup_record lr
+            where lr.app_id = request->>'app_id' and lr.customer_id = request->>'customer_id'
+              and lr.model_id = target_model->>'id'
+              and lr.external_key = typed_value->'value'->>'value'
+            limit 1
+          )
+          else null
+        end into display_value
+        from jsonb_array_elements(coalesce(active_schema->'models','[]'::jsonb)) target_item(target_model)
+        where target_model->>'id' = field->>'target_model'
+        limit 1;
+        if display_value is null and exists (
+          select 1 from jsonb_array_elements(coalesce(active_schema->'models','[]'::jsonb)) target_item(target_model)
+          where target_model->>'id' = field->>'target_model' and coalesce(target_model->>'kind','entity') <> 'lookup'
+        ) then
+          execute format(
+            'select id::text from %I where app_id=$1 and customer_id=$2 and external_key=$3 limit 1',
+            kernel_apply_identifier(kernel_apply_identifier(field->>'target_model') || '_record')
+          ) into display_value using request->>'app_id', request->>'customer_id', typed_value->'value'->>'value';
+        end if;
+        display_value := coalesce(display_value, kernel_apply_record_key_debug(typed_value->'value'));
+      else
+        display_value := case field_type
+          when 'relation' then case
+            when typed_value->'value'->>'type' = 'record_id' then typed_value->'value'->>'value'
+            else kernel_apply_record_key_debug(typed_value->'value')
+          end
+          when 'text_list' then (
+            select string_agg(value, ', ' order by ordinal)
+            from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
+          )
+          when 'known_aliases' then (
+            select string_agg(value, ', ' order by ordinal)
+            from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
+          )
+          when 'json' then kernel_canonical_json(typed_value->'value')
+          when 'money_rate' then
+            (typed_value#>>'{value,amount}') || ' ' ||
+            (typed_value#>>'{value,currency}') || ' ' ||
+            initcap(typed_value#>>'{value,period}')
+          else typed_value->>'value'
+        end;
+      end if;
       return jsonb_build_object(
         'code','unique_field_conflict',
         'message','Unique field value already exists',
@@ -484,6 +513,14 @@ begin
         'details', details
       );
     end if;
+  end if;
+  if error_sqlstate = '23505'
+    and error_constraint is not null
+    and request is not null
+    and jsonb_typeof(request) = 'object'
+  then
+    perform set_config('kernel.app_id', request->>'app_id', true);
+    perform set_config('kernel.customer_id', request->>'customer_id', true);
   end if;
   return kernel_apply_error_envelope(error_sqlstate, error_message, error_constraint, request);
 end;
@@ -2162,6 +2199,7 @@ declare
   projection_is_current boolean;
   duplicate_custom boolean;
   unique_conflict boolean;
+  unique_value_text text;
   validation_issues jsonb;
   policy_snapshot jsonb;
   policy jsonb;
@@ -3610,10 +3648,17 @@ begin
       end if;
     end if;
 
-    if request_mode='mainline' and not tombstone then
+    execute format('select effective_start from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'' and effective_start>$4%s order by effective_start limit 1',version_table,version_model_filter) using record_id,app_id,customer_id,effective_start into next_start;
+    if tombstone and next_start is not null then perform kernel_apply_fail('timeline_conflict','tombstone for record `' || record_id || '` at ' || effective_start || ' would precede a later mainline version'); end if;
+    if request_mode='mainline' then
+      effective_end := case when predecessor_start=effective_start and not predecessor_tombstone then predecessor_end when next_start is not null then next_start-1 else null end;
+    else effective_end := null; end if;
+
+    if request_mode='mainline' and not tombstone and effective_end is null then
       for field in select value from jsonb_array_elements(model->'fields') item(value) where coalesce((value->>'is_unique')::boolean,false) loop
         field_id:=field->>'id'; field_type:=field->>'type'; typed_value:=snapshot->field_id;
         if typed_value is null then continue; end if;
+        unique_value_text := case when field_type = 'relation' then typed_value->'value'->>'value' else typed_value->>'value' end;
         if is_lookup then
           select exists(
             select 1 from lookup_version v join change_set cs
@@ -3628,20 +3673,17 @@ begin
             'select exists(select 1 from %s where app_id=$1 and customer_id=$2 and record_id<>$3 and stage=''mainline'' and effective_end is null and %s = $4%s)',
             version_table,
             quote_ident(kernel_apply_identifier(field_id)),
-            case field_type when 'number' then '::numeric' when 'bool' then '::boolean' when 'date' then '::date' when 'datetime' then '::timestamptz' else '' end
+            case field_type when 'number' then '::numeric' when 'bool' then '::boolean' when 'date' then '::date' when 'datetime' then '::timestamptz' when 'relation' then '::uuid' else '' end
           );
-          execute query_sql using app_id,customer_id,record_id,typed_value->>'value' into unique_conflict;
+          execute query_sql using app_id,customer_id,record_id,unique_value_text into unique_conflict;
         end if;
-        if unique_conflict then perform kernel_apply_unique_fail(model_id,field_id,typed_value->>'value'); end if;
+        if unique_conflict then perform kernel_apply_unique_fail(model_id,field_id,unique_value_text); end if;
       end loop;
     end if;
 
-    execute format('select effective_start from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'' and effective_start>$4%s order by effective_start limit 1',version_table,version_model_filter) using record_id,app_id,customer_id,effective_start into next_start;
-    if tombstone and next_start is not null then perform kernel_apply_fail('timeline_conflict','tombstone for record `' || record_id || '` at ' || effective_start || ' would precede a later mainline version'); end if;
-    if request_mode='mainline' then
-      effective_end := case when predecessor_start=effective_start and not predecessor_tombstone then predecessor_end when next_start is not null then next_start-1 else null end;
-      if predecessor_id is not null then execute format('update %s set effective_end=$4 where id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline''%s',version_table,version_model_filter) using predecessor_id,app_id,customer_id,case when predecessor_start=effective_start and not predecessor_tombstone then effective_start else effective_start-1 end; end if;
-    else effective_end := null; end if;
+    if request_mode='mainline' and predecessor_id is not null then
+      execute format('update %s set effective_end=$4 where id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline''%s',version_table,version_model_filter) using predecessor_id,app_id,customer_id,case when predecessor_start=effective_start and not predecessor_tombstone then effective_start else effective_start-1 end;
+    end if;
 
     version_id := gen_random_uuid();
     if is_lookup then

@@ -53,14 +53,23 @@ manifest: #AppManifest & {
     },
   ]
   authorization: {
-    roles: [{id: "reviewer"}]
-    grants: [{
-      role: "reviewer"
-      model: "work_item"
-      operations: ["read"]
-      read_fields: ["$id", "owner"]
-      record: {kind: "actor_equals_field", field: "owner"}
-    }]
+    roles: [{id: "reviewer"}, {id: "auditor"}]
+    grants: [
+      {
+        role: "reviewer"
+        model: "work_item"
+        operations: ["read", "history"]
+        read_fields: ["$id", "$historyActorId", "owner"]
+        record: {kind: "actor_equals_field", field: "owner"}
+      },
+      {
+        role: "auditor"
+        model: "work_item"
+        operations: ["history"]
+        read_fields: ["$historyNotes", "owner"]
+        record: {kind: "all"}
+      },
+    ]
   }
 }
 "#;
@@ -86,7 +95,14 @@ manifest: #AppManifest & {
         .extras
         .authorization_policy
         .expect("normalized authorization policy");
-    assert_eq!(policy.grants[0].read_fields, vec!["$id", "owner"]);
+    assert_eq!(policy.grants.len(), 2);
+    assert_eq!(policy.grants[0].role, "auditor");
+    assert_eq!(policy.grants[0].read_fields, vec!["$historyNotes", "owner"]);
+    assert_eq!(policy.grants[1].role, "reviewer");
+    assert_eq!(
+        policy.grants[1].read_fields,
+        vec!["$historyActorId", "$id", "owner"]
+    );
 }
 
 #[test]
