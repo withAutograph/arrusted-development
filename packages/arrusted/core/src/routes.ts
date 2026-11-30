@@ -282,9 +282,17 @@ export type AppRoutesConfig = {
   releaseDirectory?: string;
   role?: string;
   grants?: readonly SchemaAuthorizationGrant[];
+  /** Maximum records returned by recordsGET in a single request (default: 5000). */
+  maxRecords?: number;
 };
 
+const DEFAULT_MAX_RECORDS = 5_000;
+
 export function createAppRoutes(config: AppRoutesConfig) {
+  const maxRecords = config.maxRecords ?? DEFAULT_MAX_RECORDS;
+  if (!Number.isInteger(maxRecords) || maxRecords < 1) {
+    throw new Error("App routes maxRecords must be a positive integer.");
+  }
   let configuredOrigin: string | undefined;
   if (config.origin !== undefined) {
     const trimmedOrigin = config.origin.trim();
@@ -404,6 +412,32 @@ export function createAppRoutes(config: AppRoutesConfig) {
             { status: 400 },
           );
         }
+        const limitParam = url.searchParams.get("limit");
+        let effectiveLimit = maxRecords;
+        if (limitParam !== null) {
+          if (!/^\d+$/.test(limitParam)) {
+            return Response.json(
+              {
+                code: "contract_validation_failed",
+                message: "Query parameter limit must be a positive integer.",
+                details: [],
+              },
+              { status: 400 },
+            );
+          }
+          const parsedLimit = Number.parseInt(limitParam, 10);
+          if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1) {
+            return Response.json(
+              {
+                code: "contract_validation_failed",
+                message: "Query parameter limit must be a positive integer.",
+                details: [],
+              },
+              { status: 400 },
+            );
+          }
+          effectiveLimit = Math.min(parsedLimit, maxRecords);
+        }
         const model = config.definition.models.find((candidate) => candidate.id === modelId);
         if (!model) {
           return Response.json(
@@ -432,27 +466,40 @@ export function createAppRoutes(config: AppRoutesConfig) {
             }) => Promise<unknown[]>;
           }
         >;
-        const rows = await context.requestTransaction(async () => {
+        const { rows, truncated } = await context.requestTransaction(async () => {
           const collected: Record<string, unknown>[] = [];
           let afterId: string | undefined;
           const pageSize = 100;
-          while (true) {
+          let hasMore = false;
+          while (collected.length <= effectiveLimit) {
+            const remaining = effectiveLimit - collected.length;
+            const requestLimit = Math.min(pageSize, remaining + 1);
             const page = (await client[model.name]!.list({
               asOf,
               ...(select ? { select } : {}),
               ...(afterId ? { where: [{ field: "id", op: "gt", value: afterId }] } : {}),
-              limit: pageSize,
+              limit: requestLimit,
             })) as Record<string, unknown>[];
+            if (page.length > remaining) {
+              if (remaining > 0) {
+                collected.push(...page.slice(0, remaining));
+              }
+              hasMore = true;
+              break;
+            }
+            if (remaining === 0) break;
             collected.push(...page);
-            if (page.length < pageSize) break;
+            if (page.length < requestLimit) break;
             const tailId = page[page.length - 1]?.id;
             if (typeof tailId !== "string" || !tailId) break;
             afterId = tailId;
           }
-          return collected;
+          return { rows: collected, truncated: hasMore };
         });
         const visible = rows.map((row) => toVisibleRecord(config.definition, model, row, asOf));
-        return Response.json(visible);
+        return Response.json(visible, {
+          headers: truncated ? { "X-Arrusted-Truncated": "true" } : undefined,
+        });
       } catch (error) {
         return errorResponse(error);
       }

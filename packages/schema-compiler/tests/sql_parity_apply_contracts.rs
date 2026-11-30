@@ -310,6 +310,74 @@ fn rejects_blank_unique_text_values_match_generated_sql() {
 }
 
 #[test]
+fn rejects_backdated_write_before_first_version_missing_required_field_match_generated_sql() {
+    let mut schema = valid_schema();
+    schema.models[0].fields.push(kernel::Field {
+        id: FieldId::from("status"),
+        label: "Status".to_string(),
+        field_type: FieldType::Text,
+        required: true,
+        ..kernel::Field::default()
+    });
+    let Some(mut database) = TestDatabase::connect(schema) else {
+        return;
+    };
+    let record_id = Uuid::new_v4();
+    let create_req = ApplyChangeSet {
+        schema_revision_id: Some(SchemaRevisionId::new(1)),
+        actor_id: Some("user_1".to_string()),
+        source_kind: "user_edit".to_string(),
+        idempotency_key: Some("seed-backdated-required".to_string()),
+        change_type_id: Some(ChangeTypeId::from("record_update")),
+        writes: vec![ordinary_write(
+            None,
+            Some(record_id),
+            Some(BTreeMap::from([
+                (
+                    FieldId::from("display_name"),
+                    FieldValue::Text("Acme".to_string()),
+                ),
+                (
+                    FieldId::from("status"),
+                    FieldValue::Text("active".to_string()),
+                ),
+            ])),
+        )],
+        ..base_apply()
+    };
+    database
+        .apply(&create_req)
+        .expect("seed initial version with all required fields");
+
+    // Backdate before the first version (2026-05-04) while omitting required `status`.
+    let mut backdated = ordinary_write(
+        Some(RecordKey::RecordId(record_id)),
+        None,
+        Some(display_name("Acme Early")),
+    );
+    backdated.effective_start = date("2020-01-01");
+    let backdated_req = ApplyChangeSet {
+        schema_revision_id: Some(SchemaRevisionId::new(1)),
+        actor_id: Some("user_1".to_string()),
+        source_kind: "user_edit".to_string(),
+        idempotency_key: Some("backdate-missing-required".to_string()),
+        change_type_id: Some(ChangeTypeId::from("record_update")),
+        writes: vec![backdated],
+        ..base_apply()
+    };
+    assert_validation(
+        database
+            .apply(&backdated_req)
+            .expect_err("backdated write omitting required field must fail with validation error"),
+        vec![detail(
+            "writes[0].values.status",
+            "required_field_missing",
+            "required field `status` is missing on version snapshot",
+        )],
+    );
+}
+
+#[test]
 fn rejects_apply_contracts_that_do_not_match_schema_identity_or_write_shape_match_generated_sql() {
     let Some(mut database) =
         TestDatabase::connect_for_scope(valid_schema(), APP_ID, "other_customer")
