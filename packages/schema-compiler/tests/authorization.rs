@@ -135,6 +135,15 @@ fn normalizes_policy_for_all_supported_field_categories_and_declares_immutable_c
         data_plane["manifest"]["authorization"]["grants"]["history"],
         "current_policy_all_or_error_temporal_images"
     );
+    assert_eq!(
+        data_plane["manifest"]["authorization"]["grants"]["historyMetadata"],
+        json!(["$historyActorId", "$historyNotes"])
+    );
+    let docs = data_plane["documentation"]
+        .as_str()
+        .expect("generated documentation");
+    assert!(docs.contains("$historyActorId"));
+    assert!(docs.contains("$historyNotes"));
     assert!(data_plane["manifest"]["authorization"]["supported"]
         .as_array()
         .unwrap()
@@ -329,6 +338,118 @@ fn authorization_rejects_invalid_references_operations_and_owner_predicates() {
         compile(&unsupported_operation).unwrap_err().code,
         "invalid_manifest_json"
     );
+}
+
+#[test]
+fn history_metadata_capabilities_validate_and_canonicalize_independently() {
+    let mut actor_only = policy_manifest();
+    actor_only["authorization"]["grants"][1]["operations"] = json!(["history"]);
+    actor_only["authorization"]["grants"][1]["read_fields"] = json!(["summary", "$historyActorId"]);
+    actor_only["authorization"]["grants"][1]["read_relations"] = json!([]);
+    let compiled_actor = compile(&actor_only).expect("actor-only history metadata compiles");
+    assert_eq!(
+        compiled_actor
+            .extras
+            .authorization_policy
+            .expect("policy")
+            .grants[0]
+            .read_fields,
+        vec!["$historyActorId", "summary"]
+    );
+
+    let mut notes_only = policy_manifest();
+    notes_only["authorization"]["grants"][1]["operations"] = json!(["history"]);
+    notes_only["authorization"]["grants"][1]["read_fields"] = json!(["summary", "$historyNotes"]);
+    notes_only["authorization"]["grants"][1]["read_relations"] = json!([]);
+    let compiled_notes = compile(&notes_only).expect("notes-only history metadata compiles");
+    assert_eq!(
+        compiled_notes
+            .extras
+            .authorization_policy
+            .expect("policy")
+            .grants[0]
+            .read_fields,
+        vec!["$historyNotes", "summary"]
+    );
+
+    let mut combined_first = policy_manifest();
+    combined_first["authorization"]["grants"][1]["read_fields"] =
+        json!(["summary", "$historyNotes", "$historyActorId", "$id"]);
+    let mut combined_second = policy_manifest();
+    combined_second["authorization"]["grants"][1]["read_fields"] =
+        json!(["$id", "$historyActorId", "$historyNotes", "summary"]);
+    let compiled_first = compile(&combined_first).expect("combined read+history grant compiles");
+    let compiled_second = compile(&combined_second).expect("reordered combined grant compiles");
+    assert_eq!(
+        compiled_first.extras.authorization_policy,
+        compiled_second.extras.authorization_policy
+    );
+    assert_eq!(
+        compiled_first
+            .extras
+            .authorization_policy
+            .expect("policy")
+            .grants[0]
+            .read_fields,
+        vec!["$historyActorId", "$historyNotes", "$id", "summary"]
+    );
+
+    type InvalidHistoryMetaCase = (&'static str, Box<dyn Fn(&mut Value)>);
+    let invalid_cases: Vec<InvalidHistoryMetaCase> = vec![
+        (
+            "inapplicable_authorization_read_fields",
+            Box::new(|value| {
+                value["authorization"]["grants"][1]["operations"] = json!(["read"]);
+                value["authorization"]["grants"][1]["read_fields"] =
+                    json!(["summary", "$historyActorId"]);
+            }),
+        ),
+        (
+            "inapplicable_authorization_read_fields",
+            Box::new(|value| {
+                value["authorization"]["grants"][1]["operations"] = json!(["read"]);
+                value["authorization"]["grants"][1]["read_fields"] =
+                    json!(["summary", "$historyNotes"]);
+            }),
+        ),
+        (
+            "readonly_authorization_field",
+            Box::new(|value| {
+                value["authorization"]["grants"][0]["write_fields"] = json!(["$historyActorId"]);
+            }),
+        ),
+        (
+            "readonly_authorization_field",
+            Box::new(|value| {
+                value["authorization"]["grants"][0]["write_fields"] = json!(["$historyNotes"]);
+            }),
+        ),
+        (
+            "invalid_identifier_character",
+            Box::new(|value| {
+                value["authorization"]["grants"][1]["read_relations"] = json!(["$historyActorId"]);
+            }),
+        ),
+        (
+            "duplicate_authorization_reference",
+            Box::new(|value| {
+                value["authorization"]["grants"][1]["read_fields"] =
+                    json!(["summary", "$historyActorId", "$historyActorId"]);
+            }),
+        ),
+        (
+            "duplicate_authorization_reference",
+            Box::new(|value| {
+                value["authorization"]["grants"][1]["read_fields"] =
+                    json!(["summary", "$historyNotes", "$historyNotes"]);
+            }),
+        ),
+    ];
+    for (expected, mutate) in invalid_cases {
+        let mut value = policy_manifest();
+        mutate(&mut value);
+        assert_eq!(compile(&value).unwrap_err().code, expected, "{expected}");
+    }
 }
 
 #[test]

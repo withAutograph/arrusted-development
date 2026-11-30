@@ -1668,10 +1668,10 @@
     },
     {
       "source_suite": "packages/kernel/tests/contracts.rs",
-      "test": "validates_unique_metadata_only_on_single_column_scalar_fields",
+      "test": "validates_unique_metadata_only_on_single_column_scalar_or_relation_fields",
       "classification": "exact",
       "sql_counterparts": [
-        "packages/schema-compiler/tests/sql_parity_compiler_contracts.rs::compiler_validates_unique_metadata_only_on_single_column_scalar_fields"
+        "packages/schema-compiler/tests/sql_parity_compiler_contracts.rs::compiler_validates_unique_metadata_only_on_single_column_scalar_or_relation_fields"
       ],
       "status": "implemented"
     },

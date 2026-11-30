@@ -1521,8 +1521,11 @@ declare
   requested_kind text;
   enum_value jsonb;
   policy_snapshot jsonb;
+  history_grants jsonb;
   history_required_fields jsonb;
   history_record_values jsonb;
+  history_allow_actor_id boolean := false;
+  history_allow_notes boolean := false;
   attribution_json jsonb;
   policy_declared boolean := false;
   history_candidates jsonb := '[]'::jsonb;
@@ -1621,8 +1624,11 @@ begin
       -- actor may not read are left out rather than failing the request.
       history_required_fields := '[]'::jsonb;
     end if;
-    if not kernel_policy_required_fields_allowed(
-      policy_snapshot->'policy', model_id, 'history', history_required_fields
+    history_grants := kernel_policy_capture_grants(
+      policy_snapshot->'policy', model_id, 'history'
+    );
+    if not kernel_policy_grants_fields_allowed(
+      history_grants, history_required_fields
     ) then
       raise exception 'authorization_denied: no applicable authorization grant permits the requested history fields';
     end if;
@@ -1630,8 +1636,8 @@ begin
       select coalesce(jsonb_agg(candidate.value order by candidate.ordinal), '[]'::jsonb)
       into history_candidates
       from jsonb_array_elements(history_candidates) with ordinality candidate(value, ordinal)
-      where kernel_policy_required_fields_allowed(
-        policy_snapshot->'policy', model_id, 'history', jsonb_build_array(candidate.value->>'id')
+      where kernel_policy_grants_fields_allowed(
+        history_grants, jsonb_build_array(candidate.value->>'id')
       );
     end if;
   end if;
@@ -1715,22 +1721,30 @@ begin
       raise exception 'schema_drift: change_set|change_set `%` pins missing schema revision `%`', history_row.change_set_id, history_row.event_schema_revision_id;
     end if;
     row_fields := history_candidates;
+    history_allow_actor_id := not policy_declared;
+    history_allow_notes := not policy_declared;
     if policy_declared then
       history_record_values := coalesce(history_row.values, '{}'::jsonb)
         || coalesce(history_row.custom_values, '{}'::jsonb)
         || coalesce(history_row.many_relations, '{}'::jsonb);
-      if not kernel_policy_record_allowed(
-        policy_snapshot->'policy', model_id, 'history', history_required_fields, history_record_values
+      if not kernel_policy_grants_record_allowed(
+        history_grants, history_required_fields, history_record_values
       ) then
         raise exception 'authorization_denied: a historical snapshot is not authorized by the current policy';
       end if;
+      history_allow_actor_id := kernel_policy_grants_record_allowed(
+        history_grants, jsonb_build_array('$historyActorId'), history_record_values
+      );
+      history_allow_notes := kernel_policy_grants_record_allowed(
+        history_grants, jsonb_build_array('$historyNotes'), history_record_values
+      );
       if requested_field_id is null then
         -- A field the actor may not read in this otherwise authorized
         -- snapshot is emitted as withheld, never omitted, so every snapshot
         -- boundary stays visible even when no field is readable.
         select coalesce(jsonb_agg(
-          candidate.value || jsonb_build_object('withheld', not kernel_policy_record_allowed(
-            policy_snapshot->'policy', model_id, 'history',
+          candidate.value || jsonb_build_object('withheld', not kernel_policy_grants_record_allowed(
+            history_grants,
             jsonb_build_array(candidate.value->>'id'), history_record_values
           ))
           order by candidate.ordinal
@@ -1747,10 +1761,11 @@ begin
       'untombstones_record', history_row.untombstones_record,
       'source_kind', history_row.source_kind,
       'source_ref', history_row.source_ref,
-      -- Under a declared policy the free-text notes and actor identity are
-      -- withheld (null); source kind, source ref and time stay visible.
-      'actor_id', case when policy_declared then null else history_row.actor_id end,
-      'notes', case when policy_declared then null else history_row.notes end,
+      -- Under a declared policy, original change-set actor identity and whole
+      -- change-set notes are withheld (null) unless matching history grants
+      -- opt into `$historyActorId` or `$historyNotes` independently.
+      'actor_id', case when history_allow_actor_id then history_row.actor_id else null end,
+      'notes', case when history_allow_notes then history_row.notes else null end,
       'applied_at', case when history_row.change_set_applied_at is null then null else regexp_replace(to_char(history_row.change_set_applied_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '\.000000Z$', 'Z') end
     );
     if requested_kind = 'metadata' then

@@ -253,23 +253,19 @@ fn rejects_duplicate_change_type_fields() {
 }
 
 #[test]
-fn validates_unique_metadata_only_on_single_column_scalar_fields() {
+fn validates_unique_metadata_only_on_single_column_scalar_or_relation_fields() {
     let mut schema = valid_schema();
     schema.models[0].fields[0].is_unique = true;
     validate_schema(&schema).unwrap();
 
     schema.models[0].fields[1].is_unique = true;
-    let error = validate_schema(&schema).unwrap_err();
-    assert!(error.issues.iter().any(|issue| {
-        issue.path == "models[0].fields[1].is_unique"
-            && issue.code == "unsupported_unique_field_type"
-    }));
+    validate_schema(&schema).unwrap();
 
     schema.models[0].fields[1].is_unique = false;
     schema.models[0].fields.push(Field {
-        id: FieldId::from("aliases"),
-        label: "Aliases".to_string(),
-        field_type: FieldType::KnownAliases,
+        id: FieldId::from("tags"),
+        label: "Tags".to_string(),
+        field_type: FieldType::TextList,
         required: false,
         is_unique: true,
         target_model: None,
@@ -284,6 +280,24 @@ fn validates_unique_metadata_only_on_single_column_scalar_fields() {
     }));
 
     schema.models[0].fields[2].is_unique = false;
+    schema.models[0].fields.push(Field {
+        id: FieldId::from("aliases"),
+        label: "Aliases".to_string(),
+        field_type: FieldType::KnownAliases,
+        required: false,
+        is_unique: true,
+        target_model: None,
+        option_set: vec![],
+
+        ..Default::default()
+    });
+    let error = validate_schema(&schema).unwrap_err();
+    assert!(error.issues.iter().any(|issue| {
+        issue.path == "models[0].fields[3].is_unique"
+            && issue.code == "unsupported_unique_field_type"
+    }));
+
+    schema.models[0].fields[3].is_unique = false;
     schema.models[0].fields.push(Field {
         id: FieldId::from("status"),
         label: "Status".to_string(),
@@ -303,7 +317,7 @@ fn validates_unique_metadata_only_on_single_column_scalar_fields() {
     });
     let error = validate_schema(&schema).unwrap_err();
     assert!(error.issues.iter().any(|issue| {
-        issue.path == "models[0].fields[3].is_unique"
+        issue.path == "models[0].fields[4].is_unique"
             && issue.code == "unsupported_unique_field_type"
     }));
 }

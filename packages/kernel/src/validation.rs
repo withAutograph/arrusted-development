@@ -245,12 +245,13 @@ pub fn validate_schema_revision(
                         | FieldType::Bool
                         | FieldType::Date
                         | FieldType::Datetime
+                        | FieldType::Relation
                 )
             {
                 validator.issue(
                     format!("{field_path}.is_unique"),
                     "unsupported_unique_field_type",
-                    "unique fields must be single-column scalar fields",
+                    "unique fields must be single-column scalar or relation fields",
                 );
             }
         }
