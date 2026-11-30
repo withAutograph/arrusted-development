@@ -42,8 +42,8 @@ Local `pg_dump` restore points default to `./.local/restore-points`, automatical
 
 ## Runtime Database Login Rotation
 
-The runtime database role (`DATABASE_URL`) is separate from the schema owner/migration role (`MIGRATION_DATABASE_URL`). To rotate the runtime login password cleanly:
+The runtime database role (`APP_DATABASE_URL`) is separate from the schema owner/migration role (`MIGRATION_DATABASE_URL`). To rotate the runtime login password cleanly:
 
 1. Rotate the runtime role password in Postgres (or your managed Postgres provider).
-2. Update `DATABASE_URL` in your deployment environment and trigger a redeploy / restart so existing connection pools recycle cleanly.
+2. Update `APP_DATABASE_URL` in your deployment environment and trigger a redeploy / restart so existing connection pools recycle cleanly.
 3. If an active process begins returning `28P01` (`password authentication failed`) before restarting, draining/restarting the app instances clears pooled connections — no schema migration or kernel re-install is required because kernel grants bind to the role name, not its password.
