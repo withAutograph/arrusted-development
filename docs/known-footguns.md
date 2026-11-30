@@ -997,3 +997,35 @@ block and authored property. Every source path must map to normalized schema,
 generated SQL, seed output, generated client metadata, or a structured compiler
 rejection. App artifact parity is necessary but not sufficient, and an unknown
 property must fail compilation rather than disappear from generated output.
+
+## Uniqueness & Timeline Edge Cases
+
+### Watch: `unique_field_conflict` details echo conflicting field values under write-without-read policies
+
+When an app declares an authorization policy where an actor can write a model
+without having `read` permission on every member of an `is_unique` (including
+unique relations, which echo the canonical target UUID) or `unique_together`
+constraint, a `unique_field_conflict` error includes the conflicting values from
+the planned snapshot in its `details` array.
+
+Trigger to harden: before introducing write-without-read roles on models with
+sensitive `is_unique` or `unique_together` fields, redact or omit `value`
+details in `kernel_apply_unique_fail` / `kernel_apply_unique_set_fail` and
+`kernel_apply_error_envelope` when `policy_declared` is true and the actor lacks
+read permission on that field.
+
+### Watch: same-batch or multi-version draft backfills fail closed on live uniqueness
+
+If a single mainline request or a single draft submits both an earlier-dated
+version and a later-dated version for the same record in one batch, and the
+earlier version reuses a live `is_unique` or `unique_together` value currently
+held by another record, the earlier write is checked before the pending later
+write bounds its `effective_end`. The kernel fails closed and alerts the caller
+with `unique_field_conflict` (no bad data is written).
+
+Workaround: apply or approve the two effective dates in separate requests —
+apply/approve the later-dated version first, then submit the earlier backfill
+afterward (reordering within a single mainline request does not avoid this
+because mainline apply sorts same-record writes by ascending `effective_start`).
+Trigger to harden: a real product workflow requires multi-date historical
+backfills for the same record inside one atomic batch or draft.

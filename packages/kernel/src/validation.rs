@@ -43,6 +43,7 @@ pub fn validate_schema_revision(
     let mut model_ids = BTreeSet::new();
     let mut normalized_model_ids = BTreeSet::new();
     let mut model_physical_names = BTreeSet::new();
+    let mut unique_together_index_names = BTreeSet::new();
     let mut fields_by_model = BTreeMap::new();
     let mut normalized_fields_by_model = BTreeMap::new();
 
@@ -76,7 +77,7 @@ pub fn validate_schema_revision(
 
         let record_table = bounded_physical_identifier(&format!("{model_identifier}_record"));
         let version_table = bounded_physical_identifier(&format!("{model_identifier}_version"));
-        for physical_name in [record_table, version_table] {
+        for physical_name in [record_table, version_table.clone()] {
             if !model_physical_names.insert(physical_name.clone()) {
                 validator.issue(
                     format!("{model_path}.id"),
@@ -328,6 +329,14 @@ pub fn validate_schema_revision(
                 },
             }
         }
+
+        validate_unique_together(
+            &mut validator,
+            &model_path,
+            model,
+            &version_table,
+            &mut unique_together_index_names,
+        );
 
         fields_by_model.insert(model.id.clone(), field_ids);
         // Custom fields may not reuse a declared field or many-relation id.
@@ -1422,7 +1431,15 @@ fn validate_write(
                         );
                     }
 
-                    if field.is_unique
+                    // Blank text is a supplied value, so a unique text field
+                    // or a composite set member must omit it instead.
+                    let in_unique_set = model.is_some_and(|model| {
+                        model
+                            .unique_together
+                            .iter()
+                            .any(|set| set.contains(field_id))
+                    });
+                    if (field.is_unique || in_unique_set)
                         && matches!(field.field_type, FieldType::Text)
                         && matches!(value, FieldValue::Text(text) if text.trim().is_empty())
                     {
@@ -2023,6 +2040,129 @@ fn is_system_column(identifier: &str) -> bool {
             | "provenance"
             | "external_key"
     )
+}
+
+/// Field types that materialize to one comparable column and may join a
+/// composite unique set. Relations compare by target record id; enum by option
+/// id. Lists, JSON, aliases, and money-rate values have no single column.
+pub fn unique_together_field_type_supported(field_type: &FieldType) -> bool {
+    matches!(
+        field_type,
+        FieldType::Text
+            | FieldType::IsoCountry
+            | FieldType::IsoCurrency
+            | FieldType::Number
+            | FieldType::Bool
+            | FieldType::Date
+            | FieldType::Datetime
+            | FieldType::Enum
+            | FieldType::Relation
+    )
+}
+
+/// Physical name of the partial unique index for one composite unique set.
+/// Generated SQL computes the same name with `kernel_physical_identifier`.
+pub fn unique_together_index_name(version_table: &str, field_ids: &[FieldId]) -> String {
+    let columns = field_ids
+        .iter()
+        .map(|field_id| {
+            bounded_physical_identifier(
+                &normalize_identifier(field_id.as_str()).unwrap_or_else(|_| field_id.to_string()),
+            )
+        })
+        .collect::<Vec<_>>();
+    bounded_physical_identifier(&format!(
+        "{version_table}_{}_live_unique_set_idx",
+        columns.join("_")
+    ))
+}
+
+fn validate_unique_together(
+    validator: &mut Validator,
+    model_path: &str,
+    model: &Model,
+    version_table: &str,
+    index_names: &mut BTreeSet<String>,
+) {
+    let mut seen_sets = BTreeSet::new();
+    for (set_index, field_ids) in model.unique_together.iter().enumerate() {
+        let set_path = format!("{model_path}.unique_together[{set_index}]");
+        if field_ids.len() < 2 {
+            validator.issue(
+                &set_path,
+                "invalid_unique_together",
+                "unique_together sets must name at least two fields; use is_unique for one field",
+            );
+            continue;
+        }
+        if field_ids.len() > 30 {
+            validator.issue(
+                &set_path,
+                "invalid_unique_together",
+                "unique_together sets may name at most 30 fields (PostgreSQL index column limit)",
+            );
+            continue;
+        }
+        let distinct = field_ids.iter().collect::<BTreeSet<_>>();
+        if distinct.len() != field_ids.len() {
+            validator.issue(
+                &set_path,
+                "duplicate_unique_together_field",
+                "unique_together sets must name distinct fields",
+            );
+            continue;
+        }
+        if !seen_sets.insert(distinct) {
+            validator.issue(
+                &set_path,
+                "duplicate_unique_together",
+                "unique_together sets must be distinct",
+            );
+            continue;
+        }
+        let mut valid = true;
+        for field_id in field_ids {
+            match model.fields.iter().find(|field| field.id == *field_id) {
+                None => {
+                    valid = false;
+                    validator.issue(
+                        &set_path,
+                        "unknown_unique_together_field",
+                        format!(
+                            "unique_together field `{field_id}` is not a declared field on model `{}`",
+                            model.id
+                        ),
+                    );
+                }
+                Some(field) if !unique_together_field_type_supported(&field.field_type) => {
+                    valid = false;
+                    validator.issue(
+                        &set_path,
+                        "unsupported_unique_together_field_type",
+                        format!(
+                            "unique_together field `{field_id}` must be a single-column scalar, enum, or relation field"
+                        ),
+                    );
+                }
+                Some(field) if field.lifecycle != SchemaElementLifecycle::Active => {
+                    valid = false;
+                    validator.issue(
+                        &set_path,
+                        "retired_unique_together_field",
+                        format!("unique_together field `{field_id}` must be active"),
+                    );
+                }
+                Some(_) => {}
+            }
+        }
+        if valid && !index_names.insert(unique_together_index_name(version_table, field_ids)) {
+            validator.issue(
+                &set_path,
+                "physical_name_collision",
+                "unique_together set collides with another set at its physical index name",
+            );
+        }
+    }
 }
 
 fn field_physical_columns(field_identifier: &str, field_type: &FieldType) -> Vec<String> {
