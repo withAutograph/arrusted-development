@@ -1111,6 +1111,7 @@ pub fn preflight_schema_materialization(
     schema: &Schema,
 ) -> Result<(), DbError> {
     validate_schema(schema)?;
+    reject_unique_together(schema)?;
 
     let mut tx = kernel_transaction(client)?;
     lock_schema_materialization(&mut tx)?;
@@ -1303,6 +1304,7 @@ fn materialize_schema_with_provenance_in_transaction(
     provenance: Option<&SchemaRevisionProvenance>,
     activation_head_mode: SchemaActivationHeadMode,
 ) -> Result<SchemaRevisionId, DbError> {
+    reject_unique_together(schema)?;
     ensure_schema_revision_catalog_policy(tx)?;
     let catalog = materialization_catalog(tx, schema)?;
     set_tenant_scope(tx, &schema.app_id, &schema.customer_id)?;
@@ -5954,6 +5956,23 @@ fn physical_models(schema: &Schema) -> Result<BTreeMap<ModelId, PhysicalModel>, 
         .iter()
         .map(|model| Ok((model.id.clone(), physical_model(model)?)))
         .collect()
+}
+
+/// Composite `unique_together` sets are owned by the generated SQL runtime.
+/// This Rust harness never materializes or enforces them, so it refuses such a
+/// schema instead of silently dropping the rule.
+fn reject_unique_together(schema: &Schema) -> Result<(), DbError> {
+    match schema
+        .models
+        .iter()
+        .find(|model| !model.unique_together.is_empty())
+    {
+        Some(model) => Err(DbError::SchemaDrift {
+            object: model.id.to_string(),
+            details: "unique_together is enforced only by the generated SQL runtime".to_string(),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn materialization_catalog(

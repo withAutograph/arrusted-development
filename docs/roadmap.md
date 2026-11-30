@@ -55,7 +55,7 @@ Any parallel work done while Sunlight is actively building must **stay off the `
 
 ## Hold Until Sunlight's First Pass Lands (`0.1` GA)
 
-- [ ] **Port `-v1` Kernel Enhancements** ([#25](https://github.com/withAutograph/arrusted-development/issues/25)):
+- [x] **Port `-v1` Kernel Enhancements (pulled forward for `0.1.0-alpha.3`)** ([#25](https://github.com/withAutograph/arrusted-development/issues/25), PR #39 + PR #38):
   - `#1846`: Opt-in `is_unique: true` on single relation fields (1:1 child models).
   - `#1815`: Multi-field `unique_together` constraints (e.g., `(company, period)`).
   - `#1845`: Independent CUE grants for history `actor` and `notes` under a declared policy.

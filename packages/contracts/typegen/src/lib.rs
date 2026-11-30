@@ -569,6 +569,7 @@ fn render_model_type(output: &mut String, id_type: &str, field_id_type: &str) {
             optional_field("extensions", "EntityExtensionCapabilities"),
             field("fields", "Field[]"),
             optional_field("many_relations", "ManyRelationDefinition[]"),
+            optional_field("unique_together", &format!("{field_id_type}[][]")),
         ],
     );
     render_object_type(
@@ -2294,6 +2295,7 @@ fn assert_contract_shapes() {
             extensions: _,
             fields: _,
             many_relations: _,
+            unique_together: _,
         } = value;
     }
     fn model_kind(value: &ModelKind) {

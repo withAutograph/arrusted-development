@@ -47,6 +47,8 @@ export type DataModel = {
   /** The title column a lookup's records are named by; null for other models. */
   display_field_id?: string | null;
   fields: readonly DataField[];
+  /** Field sets whose combined values are unique; present only when declared. */
+  unique_together?: readonly (readonly string[])[];
   relations: readonly {
     id?: string;
     name: string;
@@ -1803,6 +1805,16 @@ export function createDataClient<const D extends DataDefinition>(
         const field = model.fields.find((candidate) => candidate.id === ids[0]);
         return field?.is_unique === true
           ? formError("conflict", "This value is already in use", ids)
+          : undefined;
+      }
+      if (envelope.code === "unique_field_conflict") {
+        // A composite conflict names every member of one declared set; mark
+        // each member so the form shows which combination is already taken.
+        const declared = (model.unique_together ?? []).some(
+          (set) => set.length === ids.length && set.every((fieldId) => fieldIds.has(fieldId)),
+        );
+        return declared
+          ? formError("conflict", "This combination of values is already in use", ids)
           : undefined;
       }
       if (envelope.code !== "constraint_violation") return undefined;

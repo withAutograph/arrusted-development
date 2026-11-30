@@ -96,6 +96,7 @@ export type Model = {
   extensions?: EntityExtensionCapabilities;
   fields: Field[];
   many_relations?: ManyRelationDefinition[];
+  unique_together?: FieldId[][];
 };
 
 export type ManyRelationDefinition = {

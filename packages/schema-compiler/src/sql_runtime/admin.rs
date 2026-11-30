@@ -1524,6 +1524,30 @@ begin
         end if;
       end if;
     end loop;
+
+    -- Composite unique sets expect one partial unique index each, built like
+    -- the single-field index over live mainline rows with every member present.
+    expected_indexes := expected_indexes || coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'table', version_table_name,
+        'name', kernel_admin_bounded_identifier(version_table_name || '_' || set_columns.joined || '_live_unique_set_idx'),
+        'unique', true,
+        'columns', jsonb_build_array('app_id','customer_id') || set_columns.columns,
+        'predicate', 'stage = ''mainline''::text AND effective_end IS NULL AND ' || set_columns.not_null
+      ) order by field_set.ordinal)
+      from jsonb_array_elements(coalesce(model_value->'unique_together', '[]'::jsonb)) with ordinality as field_set(value, ordinal)
+      cross join lateral (
+        select
+          string_agg(member_column.name, '_' order by member_column.ordinal) as joined,
+          jsonb_agg(member_column.name order by member_column.ordinal) as columns,
+          string_agg(member_column.name || ' IS NOT NULL', ' AND ' order by member_column.ordinal) as not_null
+        from (
+          select kernel_admin_bounded_identifier(kernel_admin_normalize_identifier(member.field_id)) as name, member.ordinal
+          from jsonb_array_elements_text(field_set.value) with ordinality as member(field_id, ordinal)
+        ) as member_column
+      ) as set_columns
+      where coalesce(model_value->>'kind', 'entity') <> 'lookup'
+    ), '[]'::jsonb);
   end loop;
 
   for expected in select value from jsonb_array_elements(expected_columns)

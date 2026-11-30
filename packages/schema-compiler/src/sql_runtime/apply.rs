@@ -27,6 +27,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         function("kernel_apply_unique_fail(text,text,text)", UNIQUE_FAIL_SQL),
         function(
+            "kernel_apply_unique_set_fail(text,jsonb,jsonb)",
+            UNIQUE_SET_FAIL_SQL,
+        ),
+        function(
             "kernel_apply_typed_value_valid(jsonb,text)",
             TYPED_VALUE_VALID_SQL,
         ),
@@ -336,6 +340,7 @@ declare
   active_schema jsonb;
   model jsonb;
   field jsonb;
+  unique_set jsonb;
   write jsonb;
   typed_value jsonb;
   model_id text;
@@ -438,6 +443,47 @@ begin
           jsonb_build_object('path','model','code','unique_field_conflict','message',model_id),
           jsonb_build_object('path','field','code','unique_field_conflict','message',field_id),
           jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(display_value,'<unknown>'))
+        )
+      );
+    end loop;
+    -- Composite unique sets report every member field, then each value in
+    -- the same order, taken from the first write that names the whole set.
+    for unique_set in
+      select value from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) item(value)
+    loop
+      expected_constraint := kernel_apply_identifier(
+        version_name || '_' || (
+          select string_agg(kernel_apply_identifier(member.field_id), '_' order by member.ordinal)
+          from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+        ) || '_live_unique_set_idx'
+      );
+      if error_constraint <> expected_constraint then
+        continue;
+      end if;
+      select value into write
+      from jsonb_array_elements(coalesce(request->'writes','[]'::jsonb)) item(value)
+      where value->>'model_id' = model_id
+        and jsonb_typeof(value->'values') = 'object'
+        and value->'values' ?& array(select jsonb_array_elements_text(unique_set))
+      limit 1;
+      return jsonb_build_object(
+        'code','unique_field_conflict',
+        'message','Unique field value already exists',
+        'details',jsonb_build_array(
+          jsonb_build_object('path','model','code','unique_field_conflict','message',model_id)
+        ) || (
+          select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
+          from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+        ) || (
+          select jsonb_agg(jsonb_build_object(
+            'path','value','code','unique_field_conflict',
+            'message',coalesce(case
+              when write->'values'->member.field_id->>'type' = 'relation'
+                then kernel_apply_record_key_debug(write->'values'->member.field_id->'value')
+              else write->'values'->member.field_id->>'value'
+            end,'<unknown>')
+          ) order by member.ordinal)
+          from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
         )
       );
     end loop;
@@ -1170,7 +1216,8 @@ begin
             ));
             continue;
           end if;
-          if field_type = 'text' and coalesce((field->>'is_unique')::boolean,false)
+          if field_type = 'text' and (coalesce((field->>'is_unique')::boolean,false)
+              or exists(select 1 from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) unique_member_set(value) where unique_member_set.value ? field_id))
             and btrim(typed_value->>'value') = ''
           then
             issues := issues || jsonb_build_array(jsonb_build_object(
@@ -1407,6 +1454,37 @@ begin
 
   end loop;
   return issues;
+end;
+$kernel_apply$;
+"#;
+
+// A composite unique conflict names the model, then every member field in
+// declared order, then each conflicting value in the same order. A one-field
+// set would produce exactly the single-field `kernel_apply_unique_fail` shape.
+const UNIQUE_SET_FAIL_SQL: &str = r#"
+create or replace function kernel_apply_unique_set_fail(model_id text, field_ids jsonb, field_values jsonb)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path from current
+as $kernel_apply$
+declare envelope jsonb;
+begin
+  envelope := jsonb_build_object(
+    'code','unique_field_conflict',
+    'message','Unique field value already exists',
+    'details',jsonb_build_array(
+      jsonb_build_object('path','model','code','unique_field_conflict','message',model_id)
+    ) || coalesce((
+      select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
+      from jsonb_array_elements_text(field_ids) with ordinality member(field_id, ordinal)
+    ),'[]'::jsonb) || coalesce((
+      select jsonb_agg(jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(member.field_value,'<unknown>')) order by member.ordinal)
+      from jsonb_array_elements_text(field_values) with ordinality member(field_value, ordinal)
+    ),'[]'::jsonb)
+  );
+  raise exception using errcode='P0001',message='kernel_apply:' || envelope::text;
 end;
 $kernel_apply$;
 "#;
@@ -2200,6 +2278,8 @@ declare
   duplicate_custom boolean;
   unique_conflict boolean;
   unique_value_text text;
+  unique_set jsonb;
+  unique_set_values jsonb;
   validation_issues jsonb;
   policy_snapshot jsonb;
   policy jsonb;
@@ -3312,7 +3392,7 @@ begin
         if field_type='iso_country' and not ((typed_value->>'value')=any(country_codes)) then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'field_value_type_mismatch','field `' || field_id || '` value does not match declared type'); end if;
         if field_type='iso_currency' and not ((typed_value->>'value')=any(currency_codes)) then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'field_value_type_mismatch','field `' || field_id || '` value does not match declared type'); end if;
         if field_type='money_rate' and not ((typed_value#>>'{value,currency}')=any(currency_codes)) then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'field_value_type_mismatch','field `' || field_id || '` value does not match declared type'); end if;
-        if field_type='text' and coalesce((field->>'is_unique')::boolean,false) and btrim(typed_value->>'value')='' then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'blank_unique_text_value','unique text fields must be omitted instead of supplied as blank text'); end if;
+        if field_type='text' and (coalesce((field->>'is_unique')::boolean,false) or exists(select 1 from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) unique_member_set(value) where unique_member_set.value ? field_id)) and btrim(typed_value->>'value')='' then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'blank_unique_text_value','unique text fields must be omitted instead of supplied as blank text'); end if;
         if field_type='relation' then
           target_model_id := field->>'target_model'; target_key := target_model_id || ':' || (typed_value->'value'->>'type') || ':' || (typed_value->'value'->>'value');
           target_record_id := case when subject_map ? target_key then (subject_map->>target_key)::uuid else null end;
@@ -3678,6 +3758,52 @@ begin
           execute query_sql using app_id,customer_id,record_id,unique_value_text into unique_conflict;
         end if;
         if unique_conflict then perform kernel_apply_unique_fail(model_id,field_id,unique_value_text); end if;
+      end loop;
+      -- Composite unique sets: the full planned snapshot must not repeat a
+      -- live mainline combination; a snapshot missing any member is exempt.
+      for unique_set in select value from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) item(value) loop
+        if exists(
+          select 1 from jsonb_array_elements_text(unique_set) member(field_id)
+          where coalesce(snapshot->member.field_id->'value','null'::jsonb)='null'::jsonb
+        ) then continue; end if;
+        select jsonb_agg(case when member_field.value->>'type'='relation'
+            then snapshot->member.field_id->'value'->>'value'
+            else snapshot->member.field_id->>'value' end order by member.ordinal)
+        into unique_set_values
+        from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+        join jsonb_array_elements(model->'fields') member_field(value) on member_field.value->>'id'=member.field_id;
+        if is_lookup then
+          select exists(
+            select 1 from lookup_version v join change_set cs
+              on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+            where v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
+              and v.model_id=apply_runtime.model_id and v.record_id<>apply_runtime.record_id
+              and v.stage='mainline' and v.effective_end is null and cs.status='mainline'
+              and cs.applied_order is not null
+              and not exists(
+                select 1 from jsonb_array_elements_text(unique_set) member(field_id)
+                join jsonb_array_elements(model->'fields') member_field(value) on member_field.value->>'id'=member.field_id
+                where case when member_field.value->>'type'='number'
+                  then (v.values->member.field_id->>'value')::numeric is distinct from (snapshot->member.field_id->>'value')::numeric
+                  else v.values->member.field_id->'value' is distinct from snapshot->member.field_id->'value'
+                end
+              )
+          ) into unique_conflict;
+        else
+          select string_agg(format('%I = ($4->>%s)::%s',
+              kernel_apply_identifier(member.field_id), member.ordinal-1,
+              case member_field.value->>'type' when 'number' then 'numeric' when 'bool' then 'boolean' when 'date' then 'date' when 'datetime' then 'timestamptz' when 'relation' then 'uuid' else 'text' end
+            ), ' and ' order by member.ordinal)
+          into query_sql
+          from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+          join jsonb_array_elements(model->'fields') member_field(value) on member_field.value->>'id'=member.field_id;
+          query_sql:=format(
+            'select exists(select 1 from %s where app_id=$1 and customer_id=$2 and record_id<>$3 and stage=''mainline'' and effective_end is null and %s)',
+            version_table, query_sql
+          );
+          execute query_sql using app_id,customer_id,record_id,unique_set_values into unique_conflict;
+        end if;
+        if unique_conflict then perform kernel_apply_unique_set_fail(model_id,unique_set,unique_set_values); end if;
       end loop;
     end if;
 
