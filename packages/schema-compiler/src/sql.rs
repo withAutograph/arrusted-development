@@ -2452,18 +2452,26 @@ begin
   -- structurally (unique partial live-mainline indexes with >= 4 key columns
   -- on *_version tables) so >63-byte hash-truncated names are also cleaned up.
   for candidate in
-    select index_relation.relname as object_name
-    from pg_index as idx
-    join pg_class as index_relation on index_relation.oid = idx.indexrelid
-    join pg_class as table_relation on table_relation.oid = idx.indrelid
-    join pg_namespace as namespace on namespace.oid = index_relation.relnamespace
-    where namespace.nspname = current_schema()
-      and index_relation.relkind = 'i'
-      and idx.indisunique
-      and idx.indnkeyatts >= 4
-      and table_relation.relname like '%\_version' escape '\'
-      and pg_get_expr(idx.indpred, idx.indrelid) like '%stage = ''mainline''::text%'
-      and pg_get_expr(idx.indpred, idx.indrelid) like '%effective_end IS NULL%'
+    with scoped_indexes as materialized (
+      select
+        index_relation.relname as object_name,
+        idx.indpred,
+        idx.indrelid
+      from pg_index as idx
+      join pg_class as index_relation on index_relation.oid = idx.indexrelid
+      join pg_class as table_relation on table_relation.oid = idx.indrelid
+      join pg_namespace as namespace on namespace.oid = index_relation.relnamespace
+      where namespace.nspname = current_schema()
+        and index_relation.relkind = 'i'
+        and idx.indisunique
+        and idx.indnkeyatts >= 4
+        and idx.indpred is not null
+        and table_relation.relname like '%\_version' escape '\'
+    )
+    select object_name
+    from scoped_indexes
+    where pg_get_expr(indpred, indrelid) like '%stage = ''mainline''::text%'
+      and pg_get_expr(indpred, indrelid) like '%effective_end IS NULL%'
   loop
     select exists (
       select 1
