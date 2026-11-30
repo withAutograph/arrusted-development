@@ -615,7 +615,7 @@ fn single_field_uniqueness_keeps_its_shape_beside_a_composite_set() {
 }
 
 #[test]
-fn lookup_models_enforce_composite_sets_without_an_index() {
+fn lookup_models_enforce_composite_sets_with_expression_index() {
     let Some(mut h) = Harness::new() else {
         return;
     };
@@ -806,6 +806,84 @@ fn reconciliation_drops_only_undeclared_composite_indexes() {
         &mut h.client,
         "company_version_country_code_live_unique_set_idx"
     ));
+    assert!(index_exists(
+        &mut h.client,
+        "company_version_name_live_unique_idx"
+    ));
+}
+
+#[test]
+fn reconciliation_and_drift_check_handle_hash_truncated_composite_index_names() {
+    let Some(mut h) = Harness::new() else {
+        return;
+    };
+    let long_index: String = h
+        .client
+        .query_one(
+            "select kernel_physical_identifier('reporting_line_version_employee_position_manager_live_unique_set_idx')",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        long_index.len(),
+        63,
+        "expected 63-byte hash-truncated name: {long_index}"
+    );
+    assert!(
+        !long_index.ends_with("_live_unique_set_idx"),
+        "truncated name must not end with _live_unique_set_idx: {long_index}"
+    );
+    assert!(index_exists(&mut h.client, &long_index));
+
+    // Installer and admin drift validation must both agree on the hash-truncated index name.
+    let validation = h.call(
+        "kernel_validate_materialized_schema_revision",
+        json!({"schema": h.schema, "expected_schema_hash": "1".repeat(64)}),
+    );
+    assert_eq!(validation["ok"], true, "{validation}");
+    let admin_drift: Option<Value> = h
+        .client
+        .query_one(
+            "select kernel_admin_materialization_error($1::jsonb, '{}'::jsonb)",
+            &[&h.schema],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(admin_drift, None);
+
+    let reconciliation = |manifest: Value| {
+        let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+        compile_sql_artifact_manifest(&compiled)
+            .unwrap()
+            .artifacts
+            .into_iter()
+            .find(|artifact| {
+                artifact
+                    .name
+                    .starts_with("kernel_retired_field_artifact_reconciliation.")
+            })
+            .unwrap()
+            .sql
+    };
+
+    // Re-reconciling the declared schema keeps the hash-truncated composite index.
+    h.client.batch_execute(&reconciliation(fixture())).unwrap();
+    assert!(index_exists(&mut h.client, &long_index));
+
+    // Removing the set from reporting_line drops the hash-truncated index while
+    // preserving unrelated composite and single-field unique indexes.
+    let mut without_reporting_set = fixture();
+    for model in without_reporting_set["models"].as_array_mut().unwrap() {
+        if model["id"] == "reporting_line" {
+            model.as_object_mut().unwrap().remove("unique_together");
+        }
+    }
+    h.client
+        .batch_execute(&reconciliation(without_reporting_set))
+        .unwrap();
+    assert!(!index_exists(&mut h.client, &long_index));
+    assert!(index_exists(&mut h.client, SET_INDEX));
     assert!(index_exists(
         &mut h.client,
         "company_version_name_live_unique_idx"
