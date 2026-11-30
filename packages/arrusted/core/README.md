@@ -34,10 +34,12 @@ Native `schema-compiler` and `cue` binaries are resolved automatically from `@ar
 
 Local `pg_dump` restore points default to `./.local/restore-points`, automatically creating `./.local/.gitignore` (`*`) when missing and refusing to write inside a git repository if the target restore-point path is not git-ignored.
 
-## `0.1.0-alpha.2` Scope Notes
+## `0.1.0-alpha.3` Scope Notes
 
 - **Mainline human CRUD & CSRF origin:** `createAppRoutes({ runtime, definition, session, origin })` targets human-authenticated mainline reads and writes. Pass `origin` (or set `BETTER_AUTH_URL`) when running behind a reverse proxy so same-origin browser saves to `/api/apply` match the public origin. Non-mainline `mode` and `dry_run` requests are rejected with `400 unsupported_capability`.
-- **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` field values, and mainline `apply` are active in `0.1.0-alpha.2`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, actor/notes disclosure in `history`, and Canvas work sessions are deferred to `0.2`.
+- **Bounded `/api/records` reads:** `recordsGET` caps reads via `maxRecords` (default `5000`), supports `?limit=`, and sets `X-Arrusted-Truncated: true` when more records exist.
+- **Kernel enhancements:** Opt-in `is_unique` on single relation fields, multi-field `unique_together` composite constraints, independent `$historyActorId` / `$historyNotes` history grants under declared policies, and structured `required_field_missing` validation on backdated writes before a record's first version.
+- **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` (including opt-in `$historyActorId` / `$historyNotes` grants), and mainline `apply` are active in `0.1.0-alpha.3`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, and Canvas work sessions are deferred to `0.2`.
 - **Additive-by-default migrations:** Retiring existing models, fields, enum options, or change types requires explicit `--allow-retire`.
 
 ## Runtime Database Login Rotation

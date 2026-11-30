@@ -108,7 +108,7 @@
     },
     "packages/arrusted/auth": {
       "name": "@arrusted/auth",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
       "bin": {
         "arrusted-auth": "./bin/arrusted-auth.mjs",
       },
@@ -126,7 +126,7 @@
         "vitest": "catalog:",
       },
       "peerDependencies": {
-        "@arrusted/core": ">=0.1.0-alpha.2 <0.2.0",
+        "@arrusted/core": ">=0.1.0-alpha.3 <0.2.0",
         "better-auth": "^1.7.28",
         "pg": "^8.0.0",
         "react": ">=19.0.0 <20.0.0",
@@ -137,15 +137,15 @@
     },
     "packages/arrusted/cli-darwin-arm64": {
       "name": "@arrusted/cli-darwin-arm64",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
     },
     "packages/arrusted/cli-linux-x64": {
       "name": "@arrusted/cli-linux-x64",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
     },
     "packages/arrusted/core": {
       "name": "@arrusted/core",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
       "bin": {
         "arrusted": "./bin/arrusted.mjs",
       },
@@ -179,7 +179,7 @@
     },
     "packages/arrusted/ui": {
       "name": "@arrusted/ui",
-      "version": "0.1.0-alpha.2",
+      "version": "0.1.0-alpha.3",
       "dependencies": {
         "@heroicons/react": "catalog:",
         "ag-grid-community": "catalog:",
