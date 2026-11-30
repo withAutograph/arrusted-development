@@ -778,9 +778,7 @@ unready, unreadable, ambiguous, or moved during the run. Neither result
 justifies host normalization, broader trusted origins, retry expansion,
 deployment selection, or a provider receipt patch.
 
-Start from the fixed failure class and the first disproved invariant. Run the
-sequence in
-[Maintaining the Vercel Production proof](guides/maintaining-vercel-production-proof.md),
+Start from the fixed failure class and the first disproved invariant,
 and require bounded runtime evidence before opening one contract-scoped PR.
 Only the bounded read policy retries eligible transient reads. A recognition,
 route-access, ownership, direct-denial, cleanup, or unclassified failure stays

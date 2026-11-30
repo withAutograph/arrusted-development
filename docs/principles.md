@@ -261,8 +261,8 @@ approve new resource effects.
 Acknowledged private source recovery requires durable bytes and demonstrated
 restoration; conversation checkpoints alone do not prove it. These are product
 requirements, not claims that every recovery capability has shipped.
-[The building guide](guides/building-apps-with-app-builder.md) and
-[contracts](contracts.md#generated-application-implementation-contract) retain
+[Contracts](contracts.md#generated-application-implementation-contract) and
+[schema-compiler.md](schema-compiler.md) retain
 current implementation and evidence authority.
 
 ## Deployment Authority
