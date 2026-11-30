@@ -435,3 +435,90 @@ fn vendor_inputs_with_catalog(
         catalog_path,
     ]
 }
+
+fn run_cue_fixture(label: &str, source: &str) -> std::process::Output {
+    let root = repository_root();
+    let temporary_path =
+        std::env::temp_dir().join(format!("schema-cue-{label}-{}.cue", std::process::id()));
+    fs::write(&temporary_path, source).expect("write CUE fixture");
+    let output = Command::new(env!("CARGO_BIN_EXE_schema-compiler"))
+        .arg(root.join("packages/schema-compiler/cue/app-manifest.cue"))
+        .arg(&temporary_path)
+        .output()
+        .expect("run CUE frontend");
+    let _ = fs::remove_file(&temporary_path);
+    output
+}
+
+fn unique_together_source(sets: &str) -> String {
+    format!(
+        r#"package schema
+
+manifest: #AppManifest & {{
+  app_id: "cue_unique_fixture"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {{id: "ioi", kind: "entity", label: "IOI", fields: [{{id: "name", label: "Name", type: "text"}}]}},
+    {{id: "deal", kind: "entity", label: "Deal", fields: [{{id: "name", label: "Name", type: "text"}}]}},
+    {{
+      id: "ioi_deal"
+      kind: "entity"
+      label: "IOI deal"
+      fields: [
+        {{id: "ioi", label: "IOI", type: "relation", target_model: "ioi", required: true}},
+        {{id: "deal", label: "Deal", type: "relation", target_model: "deal", required: true}},
+      ]
+      unique_together: {sets}
+    }},
+  ]
+}}
+"#
+    )
+}
+
+#[test]
+fn cue_unique_together_compiles_to_the_kernel_model() {
+    let output = run_cue_fixture(
+        "unique-together",
+        &unique_together_source(r#"[["ioi", "deal"]]"#),
+    );
+    assert!(
+        output.status.success(),
+        "unique_together CUE frontend failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let compiled: CompiledManifest =
+        serde_json::from_slice(&output.stdout).expect("deserialize unique_together output");
+    let link = compiled
+        .schema
+        .models
+        .iter()
+        .find(|model| model.id.as_str() == "ioi_deal")
+        .expect("link model");
+    assert_eq!(
+        link.unique_together
+            .iter()
+            .map(|set| set.iter().map(|field| field.as_str()).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        vec![vec!["ioi", "deal"]]
+    );
+}
+
+#[test]
+fn cue_unique_together_rejects_flat_and_short_sets() {
+    // A flat list is not a list of field sets, so CUE rejects it.
+    let flat = run_cue_fixture("unique-flat", &unique_together_source(r#"["ioi", "deal"]"#));
+    assert!(!flat.status.success(), "flat unique_together must fail");
+    // A one-field set passes CUE but the compiler rejects it.
+    let short = run_cue_fixture("unique-short", &unique_together_source(r#"[["ioi"]]"#));
+    assert!(
+        !short.status.success(),
+        "one-field unique_together must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&short.stderr).contains("invalid_unique_together"),
+        "{}",
+        String::from_utf8_lossy(&short.stderr)
+    );
+}

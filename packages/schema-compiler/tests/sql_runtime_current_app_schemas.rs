@@ -984,6 +984,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
                 vec![]
             },
             derived_fields: vec![],
+            unique_together: vec![],
         });
     }
 

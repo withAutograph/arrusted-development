@@ -416,6 +416,48 @@ test("toFormError projects only declared, accepted structured errors", () => {
     operations.asset.toFormError(nonUniqueCost, { fields: ["cost"] as const }),
   ).toBeUndefined();
 
+  // A composite conflict names every member of a declared unique set and
+  // marks each selected member; an undeclared combination stays unmapped.
+  const compositeOperations = createDataClient(
+    {
+      ...definition,
+      models: definition.models.map((model) =>
+        model.id === "asset" ? { ...model, unique_together: [["title", "cost"]] } : model,
+      ),
+    },
+    formContext,
+  );
+  const compositeConflict = new KernelFailure({
+    code: "unique_field_conflict",
+    message: "secret",
+    details: [
+      { path: "model", code: "unique_field_conflict", message: "asset" },
+      { path: "field", code: "unique_field_conflict", message: "title" },
+      { path: "field", code: "unique_field_conflict", message: "cost" },
+      { path: "value", code: "unique_field_conflict", message: "do-not-leak" },
+      { path: "value", code: "unique_field_conflict", message: "12" },
+    ],
+  });
+  const combinationTaken = {
+    code: "conflict",
+    message: "This combination of values is already in use",
+  };
+  expect(
+    compositeOperations.asset.toFormError(compositeConflict, {
+      fields: ["title", "cost"] as const,
+    }),
+  ).toEqual({
+    ok: false,
+    ...combinationTaken,
+    fieldErrors: { title: combinationTaken, cost: combinationTaken },
+  });
+  expect(
+    compositeOperations.asset.toFormError(compositeConflict, { fields: ["title"] as const }),
+  ).toEqual({ ok: false, ...combinationTaken, fieldErrors: { title: combinationTaken } });
+  expect(
+    operations.asset.toFormError(compositeConflict, { fields: ["title", "cost"] as const }),
+  ).toBeUndefined();
+
   const declaredConstraint = new KernelFailure({
     code: "constraint_violation",
     message: "secret",

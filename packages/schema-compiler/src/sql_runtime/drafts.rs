@@ -511,6 +511,44 @@ begin
 end
 $kernel$;
 
+-- Composite unique sets read one comparable text value per member, in the
+-- declared order, from a version row (entity columns or lookup values).
+-- Null means some member is absent, so the row is not constrained.
+create or replace function kernel_draft_unique_set_values(model jsonb, row_data jsonb, unique_set jsonb)
+returns jsonb language sql immutable parallel safe
+as $kernel$
+  select case when count(*) filter (where member_value is null) > 0 then null
+    else jsonb_agg(member_value order by ordinal) end
+  from (
+    select member.ordinal,
+      case when model->>'kind'='lookup' and member_field.value->>'type'='relation'
+        then row_data#>>array['values',member.field_id,'value','value']
+        when model->>'kind'='lookup'
+        then row_data#>>array['values',member.field_id,'value']
+        else row_data->>kernel_physical_identifier(member.field_id)
+      end as member_value
+    from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+    left join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value)
+      on member_field.value->>'id' = member.field_id
+  ) members
+$kernel$;
+
+-- Same shape as the single-field conflict: model, then every member field,
+-- then each value in declared order.
+create or replace function kernel_draft_unique_set_details(model jsonb, unique_set jsonb, set_values jsonb)
+returns jsonb language sql immutable parallel safe
+as $kernel$
+  select jsonb_build_array(
+    jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id')
+  ) || coalesce((
+    select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
+    from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+  ),'[]'::jsonb) || coalesce((
+    select jsonb_agg(jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(member.field_value,'<unknown>')) order by member.ordinal)
+    from jsonb_array_elements_text(set_values) with ordinality member(field_value, ordinal)
+  ),'[]'::jsonb)
+$kernel$;
+
 create or replace function kernel_draft_validate_unique(
   model jsonb,
   row_data jsonb,
@@ -529,6 +567,10 @@ declare
   value_text text;
   cast_type text;
   conflict_value text;
+  unique_set jsonb;
+  set_values jsonb;
+  set_condition text;
+  set_conflict boolean;
 begin
   for field in
     select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb))
@@ -575,6 +617,43 @@ begin
       );
     end if;
   end loop;
+  for unique_set in
+    select value from jsonb_array_elements(coalesce(model->'unique_together', '[]'::jsonb))
+  loop
+    set_values := kernel_draft_unique_set_values(model, row_data, unique_set);
+    if set_values is null then continue; end if;
+    if model->>'kind'='lookup' then
+      select exists(
+        select 1 from lookup_version v
+        where v.app_id=kernel_draft_validate_unique.app_id and v.customer_id=kernel_draft_validate_unique.customer_id
+          and v.model_id=model->>'id' and v.record_id<>kernel_draft_validate_unique.record_id
+          and v.stage='mainline' and v.effective_end is null
+          and not exists(
+            select 1 from jsonb_array_elements_text(unique_set) member(field_id)
+            where v.values->member.field_id->'value' is distinct from row_data->'values'->member.field_id->'value'
+          )
+      ) into set_conflict;
+    else
+      select string_agg(format('%I = ($4->>%s)::%s',
+          kernel_physical_identifier(member.field_id), member.ordinal-1,
+          case member_field.value->>'type' when 'number' then 'numeric' when 'bool' then 'boolean' when 'date' then 'date' when 'datetime' then 'timestamptz' when 'relation' then 'uuid' else 'text' end
+        ), ' and ' order by member.ordinal)
+      into set_condition
+      from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+      join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value) on member_field.value->>'id'=member.field_id;
+      execute format(
+        'select exists(select 1 from %I where app_id=$1 and customer_id=$2 and record_id<>$3 and stage=''mainline'' and effective_end is null and %s)',
+        version_table, set_condition
+      ) into set_conflict using app_id, customer_id, record_id, set_values;
+    end if;
+    if set_conflict then
+      perform kernel_draft_fail(
+        'unique_field_conflict',
+        'Unique field value already exists',
+        kernel_draft_unique_set_details(model, unique_set, set_values)
+      );
+    end if;
+  end loop;
 end
 $kernel$;
 
@@ -585,12 +664,12 @@ create or replace function kernel_draft_unique_error(
 )
 returns jsonb language plpgsql immutable parallel safe
 as $kernel$
-declare field jsonb; field_id text; column_name text; value_text text;
+declare field jsonb; field_id text; column_name text; value_text text; unique_set jsonb; set_values jsonb;
 begin
   if error_constraint = 'lookup_alias_projection_active_unique_idx' then
     return kernel_draft_error('database_error','Database operation failed');
   end if;
-  if error_constraint is not null and model->>'kind' <> 'lookup' then
+  if error_constraint is not null then
     select value into field
     from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
     where coalesce((value->>'is_unique')::boolean,false)
@@ -599,8 +678,25 @@ begin
         || '_' || kernel_physical_identifier(value->>'id') || '_live_unique_idx'
       ) = error_constraint
     limit 1;
+    if field is null then
+      select item.value, kernel_draft_unique_set_values(model, row_data, item.value)
+      into unique_set, set_values
+      from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) with ordinality item(value, ordinal)
+      where kernel_physical_identifier(
+        kernel_physical_identifier(kernel_physical_identifier(model->>'id') || '_version')
+        || '_' || (
+          select string_agg(kernel_physical_identifier(member.field_id), '_' order by member.ordinal)
+          from jsonb_array_elements_text(item.value) with ordinality member(field_id, ordinal)
+        ) || '_live_unique_set_idx'
+      ) = error_constraint
+      order by item.ordinal limit 1;
+      if unique_set is not null and set_values is not null then
+        return kernel_draft_error('unique_field_conflict','Unique field value already exists',
+          kernel_draft_unique_set_details(model, unique_set, set_values));
+      end if;
+    end if;
   end if;
-  if field is null then
+  if field is null and error_constraint is null then
     select value into field
     from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
     where coalesce((value->>'is_unique')::boolean,false)
@@ -616,7 +712,22 @@ begin
       end
     order by value->>'id' limit 1;
   end if;
-  if field is null then return kernel_draft_error('database_error','Database operation failed'); end if;
+  if field is null then
+    if error_constraint is null then
+      -- No constraint name available: report the first composite set whose
+      -- members are all present on the row that raised the violation.
+      select value, kernel_draft_unique_set_values(model, row_data, value)
+      into unique_set, set_values
+      from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) with ordinality item(value, ordinal)
+      where kernel_draft_unique_set_values(model, row_data, value) is not null
+      order by ordinal limit 1;
+      if unique_set is not null then
+        return kernel_draft_error('unique_field_conflict','Unique field value already exists',
+          kernel_draft_unique_set_details(model, unique_set, set_values));
+      end if;
+    end if;
+    return kernel_draft_error('database_error','Database operation failed');
+  end if;
   field_id:=field->>'id'; column_name:=kernel_physical_identifier(field_id);
   value_text:=case
     when model->>'kind'='lookup' and field->>'type'='relation' then row_data#>>array['values',field_id,'value','value']
@@ -941,6 +1052,7 @@ declare
   draft_rows jsonb := '[]'::jsonb; item jsonb; other jsonb; field jsonb; conflict_id bigint;
   predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
+  unique_set jsonb; set_values jsonb;
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
@@ -1063,6 +1175,13 @@ begin
                 jsonb_build_object('path','field','code','unique_field_conflict','message',field->>'id'),
                 jsonb_build_object('path','value','code','unique_field_conflict','message',value_text)
               ));
+            end if;
+          end loop;
+          for unique_set in select value from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) loop
+            set_values := kernel_draft_unique_set_values(model, row_data, unique_set);
+            if set_values is not null and set_values = kernel_draft_unique_set_values(model, other->'row', unique_set) then
+              perform kernel_draft_fail('unique_field_conflict','Unique field value already exists',
+                kernel_draft_unique_set_details(model, unique_set, set_values));
             end if;
           end loop;
         end loop;

@@ -80,6 +80,9 @@ package schema
 	many_relations?: [...#ManyRelationManifest]
 	inverse_relations?: [...#InverseRelationManifest]
 	derived_fields?: [...#DerivedFieldManifest]
+	// Each set names two or more declared field IDs whose combined values are
+	// unique across live mainline rows; single fields use is_unique.
+	unique_together?: [...[...#NonEmptyString]]
 	display_field_id?: #NonEmptyString
 	extensions: *{} | #EntityExtensionCapabilities
 })

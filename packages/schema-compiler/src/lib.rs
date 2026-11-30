@@ -145,6 +145,10 @@ pub struct ModelManifest {
     pub inverse_relations: Vec<InverseRelationManifest>,
     #[serde(default)]
     pub derived_fields: Vec<DerivedFieldManifest>,
+    /// Composite uniqueness: each set names two or more declared fields whose
+    /// combined values are unique across live mainline rows.
+    #[serde(default)]
+    pub unique_together: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,6 +614,7 @@ pub fn compile_manifest(mut manifest: AppManifest) -> Result<CompiledManifest, C
     validate_change_types(&manifest, &model_index)?;
     validate_inverse_relations(&manifest, &model_index)?;
     validate_constraints(&manifest, &model_index)?;
+    validate_unique_together(&manifest)?;
     validate_authorization(&manifest, &model_index)?;
     validate_derived_fields(&manifest, &model_index)?;
     validate_seed_change_sets(&manifest, &model_index)?;
@@ -1444,6 +1449,88 @@ fn validate_constraints(
             validate_non_overlapping_intervals(model, fields, start, end, subjects, &path)?;
         } else {
             validate_constraint_expr(&constraint.expression, fields, &path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Composite uniqueness mirrors `is_unique`: every set names two or more
+/// distinct, active, single-column declared fields of its own model. Derived
+/// fields and many relations have no version column and are rejected by name.
+fn validate_unique_together(manifest: &AppManifest) -> Result<(), CompileError> {
+    for model in &manifest.models {
+        let mut seen_sets = BTreeSet::new();
+        for (index, set) in model.unique_together.iter().enumerate() {
+            let path = format!("models.{}.unique_together[{index}]", model.id);
+            if set.len() < 2 {
+                return Err(CompileError::new(
+                    "invalid_unique_together",
+                    path,
+                    "unique_together sets must name at least two fields; use is_unique for one field",
+                ));
+            }
+            let distinct = set.iter().map(String::as_str).collect::<BTreeSet<_>>();
+            if distinct.len() != set.len() {
+                return Err(CompileError::new(
+                    "duplicate_unique_together_field",
+                    path,
+                    "unique_together sets must name distinct fields",
+                ));
+            }
+            if !seen_sets.insert(distinct) {
+                return Err(CompileError::new(
+                    "duplicate_unique_together",
+                    path,
+                    "unique_together sets must be distinct",
+                ));
+            }
+            for field_id in set {
+                let field_path = format!("{path}.{field_id}");
+                let Some(field) = model.fields.iter().find(|field| field.id == *field_id) else {
+                    let kind = if model
+                        .derived_fields
+                        .iter()
+                        .any(|field| field.id == *field_id)
+                    {
+                        "derived field"
+                    } else if model
+                        .many_relations
+                        .iter()
+                        .any(|relation| relation.id == *field_id)
+                    {
+                        "many relation"
+                    } else {
+                        return Err(CompileError::new(
+                            "unknown_unique_together_field",
+                            field_path,
+                            format!("field `{field_id}` is not declared on model `{}`", model.id),
+                        ));
+                    };
+                    return Err(CompileError::new(
+                        "unsupported_unique_together_field",
+                        field_path,
+                        format!("{kind} `{field_id}` has no stored column and cannot join unique_together"),
+                    ));
+                };
+                if !kernel::unique_together_field_type_supported(&compile_field_type(
+                    field.field_type,
+                )) {
+                    return Err(CompileError::new(
+                        "unsupported_unique_together_field_type",
+                        field_path,
+                        format!(
+                            "unique_together field `{field_id}` must be a single-column scalar, enum, or relation field"
+                        ),
+                    ));
+                }
+                if field.lifecycle != SchemaElementLifecycle::Active {
+                    return Err(CompileError::new(
+                        "retired_unique_together_field",
+                        field_path,
+                        format!("unique_together field `{field_id}` must be active"),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -3066,6 +3153,15 @@ fn compile_model(model: &ModelManifest) -> Model {
                 origin: relation.origin,
                 management: relation.management,
                 lifecycle: relation.lifecycle,
+            })
+            .collect(),
+        unique_together: model
+            .unique_together
+            .iter()
+            .map(|set| {
+                set.iter()
+                    .map(|field| FieldId::from(field.as_str()))
+                    .collect()
             })
             .collect(),
     }
