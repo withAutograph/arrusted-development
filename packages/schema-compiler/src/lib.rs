@@ -916,7 +916,7 @@ fn normalize_authorization_list(
     allow_metadata: bool,
 ) -> Result<(), CompileError> {
     for value in values.iter_mut() {
-        if allow_metadata && authorization_metadata_id(value).is_some() {
+        if allow_metadata && authorization_metadata_kind(value).is_some() {
             continue;
         }
         *value = compiler_identifier(&format!("{path}.{value}"), value)?;
@@ -947,12 +947,20 @@ fn require_unique_authorization_items<T: Ord>(
     }
 }
 
-fn authorization_metadata_id(value: &str) -> Option<()> {
-    matches!(
-        value,
-        "$id" | "$externalKey" | "$version" | "$effectiveStart" | "$effectiveEnd" | "$metadata"
-    )
-    .then_some(())
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AuthorizationMetadataKind {
+    Record,
+    History,
+}
+
+fn authorization_metadata_kind(value: &str) -> Option<AuthorizationMetadataKind> {
+    match value {
+        "$id" | "$externalKey" | "$version" | "$effectiveStart" | "$effectiveEnd" | "$metadata" => {
+            Some(AuthorizationMetadataKind::Record)
+        }
+        "$historyActorId" | "$historyNotes" => Some(AuthorizationMetadataKind::History),
+        _ => None,
+    }
 }
 
 fn validate_authorization(
@@ -1030,6 +1038,7 @@ fn validate_authorization(
             fields,
             &grant.read_fields,
             false,
+            grant.operations.contains(&AuthorizationOperation::History),
             &format!("{path}.read_fields"),
         )?;
         validate_authorization_fields(
@@ -1038,6 +1047,7 @@ fn validate_authorization(
             fields,
             &grant.write_fields,
             true,
+            false,
             &format!("{path}.write_fields"),
         )?;
         validate_authorization_relations(
@@ -1075,11 +1085,19 @@ fn validate_authorization_fields(
     fields: &BTreeMap<&str, &FieldManifest>,
     values: &[String],
     writing: bool,
+    allows_history_metadata: bool,
     path: &str,
 ) -> Result<(), CompileError> {
     for value in values {
-        if authorization_metadata_id(value).is_some() {
+        if let Some(metadata_kind) = authorization_metadata_kind(value) {
             if !writing {
+                if metadata_kind == AuthorizationMetadataKind::History && !allows_history_metadata {
+                    return Err(CompileError::new(
+                        "inapplicable_authorization_read_fields",
+                        format!("{path}.{value}"),
+                        "history metadata read_fields require history permission",
+                    ));
+                }
                 continue;
             }
             if value == "$metadata" && model.extensions.record_metadata.is_some() {

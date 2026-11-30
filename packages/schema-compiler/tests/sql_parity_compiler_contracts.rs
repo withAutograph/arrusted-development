@@ -186,17 +186,24 @@ fn compiler_rejects_duplicate_change_type_fields() {
 }
 
 #[test]
-fn compiler_validates_unique_metadata_only_on_single_column_scalar_fields() {
+fn compiler_validates_unique_metadata_only_on_single_column_scalar_or_relation_fields() {
     let mut schema = valid_schema();
     schema.models[0].fields[0].is_unique = true;
     compile_schema(schema.clone()).expect("compile unique scalar field");
 
     schema.models[0].fields[1].is_unique = true;
+    compile_schema(schema).expect("compile unique single relation field");
+
+    let mut schema = valid_schema();
+    schema.models[0].fields.push(Field {
+        is_unique: true,
+        ..field("tags", FieldType::TextList)
+    });
     assert_sql_error(
         compile_schema(schema).unwrap_err(),
         "unsupported_unique_field_type",
-        "models[0].fields[1].is_unique",
-        "unique fields must be single-column scalar fields",
+        "models[0].fields[2].is_unique",
+        "unique fields must be single-column scalar or relation fields",
     );
 
     let mut schema = valid_schema();
@@ -208,7 +215,7 @@ fn compiler_validates_unique_metadata_only_on_single_column_scalar_fields() {
         compile_schema(schema).unwrap_err(),
         "unsupported_unique_field_type",
         "models[0].fields[2].is_unique",
-        "unique fields must be single-column scalar fields",
+        "unique fields must be single-column scalar or relation fields",
     );
 
     let mut schema = valid_schema();
@@ -221,7 +228,7 @@ fn compiler_validates_unique_metadata_only_on_single_column_scalar_fields() {
         compile_schema(schema).unwrap_err(),
         "unsupported_unique_field_type",
         "models[0].fields[2].is_unique",
-        "unique fields must be single-column scalar fields",
+        "unique fields must be single-column scalar or relation fields",
     );
 }
 

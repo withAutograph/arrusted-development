@@ -10233,6 +10233,7 @@ fn field_value_display(value: &FieldValue) -> String {
         FieldValue::Bool(value) => value.to_string(),
         FieldValue::Date(value) => value.to_string(),
         FieldValue::Datetime(value) => value.to_rfc3339(),
+        FieldValue::Relation(RecordKey::RecordId(value)) => value.to_string(),
         FieldValue::Relation(value) => format!("{value:?}"),
         FieldValue::RelationList(values) => format!("{values:?}"),
         FieldValue::TextList(value) => value.join(", "),

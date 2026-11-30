@@ -74,6 +74,7 @@ export type DataAuthorization = {
     fieldEvaluation: "per_matching_record_predicate";
     recordPredicates: readonly ("all" | "actor_equals_field")[];
     history: "current_policy_all_or_error_temporal_images";
+    historyMetadata?: readonly ("$historyActorId" | "$historyNotes")[];
   };
   supported: readonly (
     | "create"
