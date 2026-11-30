@@ -587,6 +587,9 @@ returns jsonb language plpgsql immutable parallel safe
 as $kernel$
 declare field jsonb; field_id text; column_name text; value_text text;
 begin
+  if error_constraint = 'lookup_alias_projection_active_unique_idx' then
+    return kernel_draft_error('database_error','Database operation failed');
+  end if;
   if error_constraint is not null and model->>'kind' <> 'lookup' then
     select value into field
     from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb))
@@ -1034,12 +1037,12 @@ begin
     perform kernel_draft_validate_relations(schema_json, model, row_data, app_id, customer_id, (row_data->>'effective_start')::date, change_set_id);
     if next_start is null and not (row_data->>'tombstones_record')::boolean then
       perform kernel_draft_validate_unique(model, row_data, version_table, app_id, customer_id, (row_data->>'record_id')::uuid);
-      if not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and (later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date) then
+      if not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and ((later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(row_data->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean))) then
         for other in select value from jsonb_array_elements(draft_rows)
           where value->'model'->>'id'=model->>'id'
             and value->'row'->>'record_id'<>row_data->>'record_id'
             and not (value->'row'->>'tombstones_record')::boolean
-            and not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=value->'row'->>'record_id' and (later->'row'->>'effective_start')::date>(value->'row'->>'effective_start')::date)
+            and not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=value->'row'->>'record_id' and ((later->'row'->>'effective_start')::date>(value->'row'->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(value->'row'->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean)))
         loop
           execute format('select effective_start from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s and stage=''mainline'' and effective_start>$4 order by effective_start limit 1',version_table,version_filter)
             into other_next_start using (other->'row'->>'record_id')::uuid,app_id,customer_id,(other->'row'->>'effective_start')::date;

@@ -51,17 +51,18 @@ impl Fixture {
                 "create schema \"{schema_name}\"; set search_path to \"{schema_name}\""
             ))
             .expect("create isolated schema");
-        let compiled = compiled_manifest(schema.clone());
-        let manifest = compile_sql_artifact_manifest(&compiled).expect("compile SQL artifacts");
-        trusted_human::before_install(&mut client);
-        client
-            .batch_execute(&render_sql_artifact_bundle(&manifest))
-            .expect("install generated SQL bundle");
         let mut fixture = Self {
             client,
             database_url,
             schema_name,
         };
+        let compiled = compiled_manifest(schema.clone());
+        let manifest = compile_sql_artifact_manifest(&compiled).expect("compile SQL artifacts");
+        trusted_human::before_install(&mut fixture.client);
+        fixture
+            .client
+            .batch_execute(&render_sql_artifact_bundle(&manifest))
+            .expect("install generated SQL bundle");
         fixture.activate_schema(schema);
         Some(fixture)
     }
