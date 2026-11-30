@@ -577,6 +577,423 @@ fn unqualified_policy_history_marks_unreadable_fields_withheld_and_keeps_every_s
 }
 
 #[test]
+fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapshot() {
+    let Some(database_url) = test_database_url() else {
+        return;
+    };
+    let app_id = "history_metadata_fixture";
+    let version = "history-metadata-v1";
+    let record_id = "30000000-0000-0000-0000-000000000001";
+    let authored = json!({
+      "app_id": app_id, "customer_id": CUSTOMER_ID, "version": version,
+      "models": [{
+        "id": "work_item", "kind": "entity", "label": "Work item",
+        "extensions": {
+          "record_metadata": {
+            "max_bytes": 1024, "max_depth": 4, "max_keys": 16,
+            "max_key_bytes": 64, "max_scalar_bytes": 256, "max_array_items": 16
+          }
+        },
+        "fields": [
+          {"id": "owner", "label": "Owner", "type": "text", "required": true},
+          {"id": "summary", "label": "Summary", "type": "text"}
+        ]
+      }],
+      "authorization": {
+        "roles": [
+          {"id": "base_history"},
+          {"id": "actor_all"},
+          {"id": "notes_all"},
+          {"id": "actor_owned"},
+          {"id": "notes_owned"},
+          {"id": "combined_read_history"}
+        ],
+        "grants": [
+          {
+            "role": "base_history", "model": "work_item", "operations": ["history"],
+            "read_fields": ["summary", "$metadata"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "actor_all", "model": "work_item", "operations": ["history"],
+            "read_fields": ["$historyActorId"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "notes_all", "model": "work_item", "operations": ["history"],
+            "read_fields": ["$historyNotes"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "actor_owned", "model": "work_item", "operations": ["history"],
+            "read_fields": ["$historyActorId"],
+            "record": {"kind": "actor_equals_field", "field": "owner"}
+          },
+          {
+            "role": "notes_owned", "model": "work_item", "operations": ["history"],
+            "read_fields": ["$historyNotes"],
+            "record": {"kind": "actor_equals_field", "field": "owner"}
+          },
+          {
+            "role": "combined_read_history", "model": "work_item", "operations": ["read", "history"],
+            "read_fields": ["$id", "summary", "$historyActorId", "$historyNotes"],
+            "record": {"kind": "all"}
+          }
+        ]
+      }
+    });
+    let compiled = compile_manifest_json(&authored.to_string()).expect("compile metadata manifest");
+    let manifest = compile_sql_artifact_manifest(&compiled).expect("compile metadata bundle");
+    let mut client = connect_postgres(&database_url).expect("connect PostgreSQL");
+    let schema = format!("kernel_history_meta_{}", Uuid::new_v4().simple());
+    let principal = format!("history_meta_runtime_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema \"{schema}\"; set search_path to \"{schema}\""
+        ))
+        .expect("create isolated history metadata schema");
+    let mut cleanup = AuthorizationFixtureCleanup::new(&database_url, &schema, &principal);
+
+    let result = (|| -> Result<(), String> {
+        client
+            .batch_execute(&render_sql_artifact_bundle(&manifest))
+            .map_err(|error| format!("install history metadata bundle: {error}"))?;
+        let runtime_role = scalar(
+            &mut client,
+            "select kernel_installer_capability_role('runtime')",
+        )?;
+        cleanup.grant_to_session_user(&mut client, &runtime_role)?;
+        let schema_json = serde_json::to_value(&compiled.schema).expect("serialize schema");
+        let revision_id: i64 = client
+            .query_one(
+                "insert into schema_revision (app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at) values ($1,$2,$3,$4,'{}'::jsonb,$4,now()) returning id",
+                &[&app_id, &CUSTOMER_ID, &version, &schema_json],
+            )
+            .map_err(|error| format!("insert active revision: {error}"))?
+            .get(0);
+        client
+            .execute(
+                "select kernel_sync_schema_authorization_policy(id) from schema_revision where app_id=$1 and customer_id=$2 and version=$3",
+                &[&app_id, &CUSTOMER_ID, &version],
+            )
+            .map_err(|error| format!("snapshot policy: {error}"))?;
+        client
+            .batch_execute(&format!(
+                r#"
+                insert into change_set (
+                  app_id, customer_id, schema_revision_id, created_with_mode, status,
+                  actor_id, source_kind, source_ref, notes, created_order, applied_order, applied_at
+                ) values
+                  ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
+                   'original_author_1', 'ui', 'batch-1', 'whole changeset note 1', 1, 1, now()),
+                  ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
+                   'original_author_2', 'import', 'batch-2.csv', 'whole changeset note 2', 2, 2, now()),
+                  ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
+                   'original_author_3', 'ui', 'batch-3', 'reverted original note', 3, 3, now());
+                insert into change_set (
+                  app_id, customer_id, schema_revision_id, created_with_mode, status,
+                  actor_id, source_kind, source_ref, notes, created_order, applied_order, applied_at
+                ) select '{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
+                  'reverter_approver', 'revert', cs.id::text, 'revert reason', 4, 4, now()
+                  from change_set cs where cs.app_id = '{app_id}' and cs.applied_order = 3;
+                insert into work_item_record (id,app_id,customer_id,external_key) values
+                  ('{record_id}','{app_id}','{CUSTOMER_ID}','item-1');
+                insert into work_item_version (
+                  id,record_id,app_id,customer_id,stage,effective_start,effective_end,change_set_id,applied_at,owner,summary,metadata
+                ) select ('30000000-0000-0000-0000-00000000001' || n)::uuid, '{record_id}'::uuid,
+                    '{app_id}', '{CUSTOMER_ID}', stage, start_date, end_date, cs.id,
+                    case when stage = 'mainline' then now() else null end, owner, summary, meta::jsonb
+                  from (values
+                    (1, 'mainline', date '2026-01-01', date '2026-01-31', 'actor_a', 'first', '{{"tag":"v1"}}'),
+                    (2, 'mainline', date '2026-02-01', date '2026-02-28', 'actor_b', 'second', '{{"tag":"v2"}}'),
+                    (3, 'reverted', date '2026-03-01', null::date, 'actor_a', 'third', '{{"tag":"v3"}}')
+                  ) snapshot(n, stage, start_date, end_date, owner, summary, meta)
+                  join change_set cs on cs.app_id = '{app_id}' and cs.applied_order = snapshot.n;
+                create role "{principal}" nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
+                grant "{runtime_role}" to "{principal}";
+                grant usage on schema "{schema}" to "{principal}";
+                "#
+            ))
+            .map_err(|error| format!("seed history metadata fixture: {error}"))?;
+        let revert_cs_id: i64 = client
+            .query_one(
+                "select id from change_set where app_id = $1 and applied_order = 4",
+                &[&app_id],
+            )
+            .map_err(|error| format!("read revert change set id: {error}"))?
+            .get(0);
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_principal_scope",
+            json!({"principal_name":principal,"capability":"runtime","app_id":app_id,"customer_id":CUSTOMER_ID}),
+        )?);
+
+        let bind_role = |client: &mut postgres::Client,
+                         actor_id: &str,
+                         role: &str,
+                         active: bool|
+         -> Result<(), String> {
+            client
+                .batch_execute("reset session authorization")
+                .map_err(|error| error.to_string())?;
+            assert_ok(&call(
+                client,
+                "kernel_bind_actor_membership",
+                json!({
+                    "actor_kind": "human", "principal_name": principal,
+                    "app_id": app_id, "customer_id": CUSTOMER_ID,
+                    "actor_id": actor_id, "role": role, "active": active
+                }),
+            )?);
+            Ok(())
+        };
+        let assume_actor = |client: &mut postgres::Client, actor_id: &str| -> Result<(), String> {
+            client
+                .batch_execute(&format!(
+                    "set session authorization \"{principal}\"; set kernel.actor_id = '{actor_id}'"
+                ))
+                .map_err(|error| error.to_string())
+        };
+        let project_attribution = |response: &Value| -> Vec<(String, Value, Value, Value)> {
+            response["data"]
+                .as_array()
+                .expect("history entries")
+                .iter()
+                .map(|entry| {
+                    (
+                        entry["effective_start"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                        entry["actor_id"].clone(),
+                        entry["notes"].clone(),
+                        entry["reverted_by"].clone(),
+                    )
+                })
+                .collect()
+        };
+
+        // 1. Base history grant without $historyActorId or $historyNotes keeps both withheld.
+        bind_role(&mut client, "actor_base", "base_history", true)?;
+        assume_actor(&mut client, "actor_base")?;
+        for request in [
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id,"field_id":"summary"}),
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id,"field_id":"__record_metadata"}),
+        ] {
+            let response = call(&mut client, "kernel_field_history", request)?;
+            assert_ok(&response);
+            assert_eq!(
+                project_attribution(&response),
+                vec![
+                    ("2026-01-01".into(), Value::Null, Value::Null, Value::Null),
+                    ("2026-02-01".into(), Value::Null, Value::Null, Value::Null),
+                    (
+                        "2026-03-01".into(),
+                        Value::Null,
+                        Value::Null,
+                        json!(revert_cs_id)
+                    ),
+                ],
+                "undeclared grants withhold actor_id and notes: {response}"
+            );
+            assert_eq!(response["data"][0]["source_kind"], "ui");
+            assert_eq!(response["data"][0]["source_ref"], "batch-1");
+        }
+
+        // 2. Opting into $historyActorId alone discloses original author only; notes remain null.
+        bind_role(&mut client, "actor_id_only", "base_history", true)?;
+        bind_role(&mut client, "actor_id_only", "actor_all", true)?;
+        assume_actor(&mut client, "actor_id_only")?;
+        for request in [
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id,"field_id":"__record_metadata"}),
+        ] {
+            let response = call(&mut client, "kernel_field_history", request)?;
+            assert_ok(&response);
+            assert_eq!(
+                project_attribution(&response),
+                vec![
+                    ("2026-01-01".into(), json!("original_author_1"), Value::Null, Value::Null),
+                    ("2026-02-01".into(), json!("original_author_2"), Value::Null, Value::Null),
+                    ("2026-03-01".into(), json!("original_author_3"), Value::Null, json!(revert_cs_id)),
+                ],
+                "$historyActorId discloses original author (not reverter/approver) while notes stay withheld: {response}"
+            );
+            assert!(!response.to_string().contains("reverter_approver"));
+            assert!(!response.to_string().contains("whole changeset note"));
+        }
+
+        // 3. Opting into $historyNotes alone discloses whole change-set notes only; actor_id remains null.
+        bind_role(&mut client, "notes_only", "base_history", true)?;
+        bind_role(&mut client, "notes_only", "notes_all", true)?;
+        assume_actor(&mut client, "notes_only")?;
+        let notes_response = call(
+            &mut client,
+            "kernel_field_history",
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+        )?;
+        assert_ok(&notes_response);
+        assert_eq!(
+            project_attribution(&notes_response),
+            vec![
+                ("2026-01-01".into(), Value::Null, json!("whole changeset note 1"), Value::Null),
+                ("2026-02-01".into(), Value::Null, json!("whole changeset note 2"), Value::Null),
+                ("2026-03-01".into(), Value::Null, json!("reverted original note"), json!(revert_cs_id)),
+            ],
+            "$historyNotes discloses whole change-set notes while actor_id stays withheld: {notes_response}"
+        );
+        assert!(!notes_response.to_string().contains("original_author_"));
+        assert!(!notes_response.to_string().contains("revert reason"));
+
+        // 4. Both capabilities compose across roles, and revoking one immediately withholds only that capability.
+        bind_role(&mut client, "actor_id_only", "notes_all", true)?;
+        assume_actor(&mut client, "actor_id_only")?;
+        let both_response = call(
+            &mut client,
+            "kernel_field_history",
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+        )?;
+        assert_ok(&both_response);
+        assert_eq!(
+            project_attribution(&both_response),
+            vec![
+                (
+                    "2026-01-01".into(),
+                    json!("original_author_1"),
+                    json!("whole changeset note 1"),
+                    Value::Null
+                ),
+                (
+                    "2026-02-01".into(),
+                    json!("original_author_2"),
+                    json!("whole changeset note 2"),
+                    Value::Null
+                ),
+                (
+                    "2026-03-01".into(),
+                    json!("original_author_3"),
+                    json!("reverted original note"),
+                    json!(revert_cs_id)
+                ),
+            ],
+            "holding both grants discloses both actor_id and notes: {both_response}"
+        );
+        bind_role(&mut client, "actor_id_only", "notes_all", false)?;
+        assume_actor(&mut client, "actor_id_only")?;
+        let after_revoke = call(
+            &mut client,
+            "kernel_field_history",
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+        )?;
+        assert_ok(&after_revoke);
+        assert_eq!(
+            project_attribution(&after_revoke),
+            vec![
+                ("2026-01-01".into(), json!("original_author_1"), Value::Null, Value::Null),
+                ("2026-02-01".into(), json!("original_author_2"), Value::Null, Value::Null),
+                ("2026-03-01".into(), json!("original_author_3"), Value::Null, json!(revert_cs_id)),
+            ],
+            "revoking notes_all immediately re-withholds notes while preserving actor_id: {after_revoke}"
+        );
+
+        // 5. Record predicates (actor_equals_field) scope $historyActorId and $historyNotes per snapshot.
+        bind_role(&mut client, "actor_a", "base_history", true)?;
+        bind_role(&mut client, "actor_a", "actor_owned", true)?;
+        bind_role(&mut client, "actor_a", "notes_owned", true)?;
+        assume_actor(&mut client, "actor_a")?;
+        let owned_response = call(
+            &mut client,
+            "kernel_field_history",
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+        )?;
+        assert_ok(&owned_response);
+        assert_eq!(
+            project_attribution(&owned_response),
+            vec![
+                ("2026-01-01".into(), json!("original_author_1"), json!("whole changeset note 1"), Value::Null),
+                ("2026-02-01".into(), Value::Null, Value::Null, Value::Null),
+                ("2026-03-01".into(), json!("original_author_3"), json!("reverted original note"), json!(revert_cs_id)),
+            ],
+            "owner-scoped history metadata grants disclose only on snapshots matching actor_equals_field: {owned_response}"
+        );
+
+        // Mixing all-snapshot $historyActorId with owner-scoped $historyNotes evaluates each independently per snapshot.
+        bind_role(&mut client, "actor_a", "actor_all", true)?;
+        assume_actor(&mut client, "actor_a")?;
+        let mixed_scope_response = call(
+            &mut client,
+            "kernel_field_history",
+            json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"model_id":"work_item","record_id":record_id}),
+        )?;
+        assert_ok(&mixed_scope_response);
+        assert_eq!(
+            project_attribution(&mixed_scope_response),
+            vec![
+                ("2026-01-01".into(), json!("original_author_1"), json!("whole changeset note 1"), Value::Null),
+                ("2026-02-01".into(), json!("original_author_2"), Value::Null, Value::Null),
+                ("2026-03-01".into(), json!("original_author_3"), json!("reverted original note"), json!(revert_cs_id)),
+            ],
+            "all-snapshot actor_id and owner-scoped notes combine independently per snapshot: {mixed_scope_response}"
+        );
+
+        // 6. Combined read+history grant keeps data queries working and rejects metadata tokens as selectable fields.
+        bind_role(&mut client, "actor_combined", "combined_read_history", true)?;
+        assume_actor(&mut client, "actor_combined")?;
+        let data_query_ok = call(
+            &mut client,
+            "kernel_data_query",
+            json!({
+                "app_id": app_id, "customer_id": CUSTOMER_ID, "schema_version": version,
+                "model_id": "work_item", "as_of": "2026-01-15", "kind": "list",
+                "select": ["$id", "summary"]
+            }),
+        )?;
+        assert_ok(&data_query_ok);
+        assert_eq!(data_query_ok["data"].as_array().map(Vec::len), Some(1));
+        for metadata_id in ["$historyActorId", "$historyNotes"] {
+            let rejected_select = call(
+                &mut client,
+                "kernel_data_query",
+                json!({
+                    "app_id": app_id, "customer_id": CUSTOMER_ID, "schema_version": version,
+                    "model_id": "work_item", "as_of": "2026-01-15", "kind": "list",
+                    "select": ["$id", metadata_id]
+                }),
+            )?;
+            assert_eq!(
+                rejected_select["error"]["code"], "contract_validation_failed",
+                "history metadata token {metadata_id} is never selectable in data_query: {rejected_select}"
+            );
+            let rejected_field = call(
+                &mut client,
+                "kernel_field_history",
+                json!({
+                    "app_id": app_id, "customer_id": CUSTOMER_ID,
+                    "model_id": "work_item", "record_id": record_id, "field_id": metadata_id
+                }),
+            )?;
+            assert_eq!(
+                rejected_field["error"]["code"], "record_target_missing",
+                "history metadata token {metadata_id} is not a field_id: {rejected_field}"
+            );
+        }
+
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => cleanup.finish().expect("remove history metadata fixture"),
+        Err(error) => {
+            if let Err(cleanup_error) = cleanup.finish() {
+                eprintln!("history metadata fixture cleanup after test failure: {cleanup_error}");
+            }
+            panic!("history metadata behavior: {error}");
+        }
+    }
+}
+
+#[test]
 fn host_bound_actor_authorizes_generated_top_level_reads_under_declared_policy() {
     let Some(database_url) = test_database_url() else {
         return;

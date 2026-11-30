@@ -616,7 +616,7 @@ const CONTRACT_GAPS: &[ContractGap] = &[
         required_sql_proof: "compiler rejects duplicate change-type fields",
     },
     ContractGap {
-        source_test: "validates_unique_metadata_only_on_single_column_scalar_fields",
+        source_test: "validates_unique_metadata_only_on_single_column_scalar_or_relation_fields",
         required_sql_proof: "compiler and installer validate unique-field support",
     },
     ContractGap {

@@ -1430,7 +1430,7 @@ relation target, enum options, and archive timestamp before SQL installation.
 
 Within a schema, a custom `field_id` is permanently reserved for its `(model_id, field_id)` pair, including archived definitions; archived field ids cannot be reused for a new custom field. An active custom field, derived or stored, may not use a declared field or many-relation id of its model, retired declared fields included, compared after identifier normalization (`custom_field_declared_field_collision`). The compiler rejects every collision. Tenant schema revisions reject one they would add (creating or restoring a custom field, or creating a lookup field), and installer readiness (`schema_revision_not_ready`) rejects an app release that newly declares an id an active custom field uses. A collision the active revision already holds is tolerated rather than locking the tenant out: recomposition never fails on it, reads resolve the id to the declared element, and a tenant revision can retire the custom field.
 
-`is_unique` is optional schema metadata that defaults to `false`. It is supported only on single-column scalar fields: `text`, `number`, `bool`, `date`, `datetime`, `iso_country`, and `iso_currency`. Unique relation, list, JSON, `money_rate`, and enum fields are rejected at schema validation; enum is a controlled vocabulary, and per-option uniqueness is not a V0 capability.
+`is_unique` is optional schema metadata that defaults to `false`. It is supported on single-column scalar fields (`text`, `number`, `bool`, `date`, `datetime`, `iso_country`, and `iso_currency`) and single `relation` fields. Ordinary `relation` fields remain many-to-one when `is_unique` is omitted or `false`; opting into `is_unique: true` on a single `relation` field enforces at-most-one live open-ended child per canonical target record (not exactly-one). Many-relations (`many_relations`), custom fields, list (`text_list`, `known_aliases`), JSON, `money_rate`, and `enum` fields do not support `is_unique` and are rejected at schema validation; enum is a controlled vocabulary, and per-option uniqueness is not a V0 capability.
 
 `app_id` and `customer_id` are opaque non-empty scope ids. They are persisted as text and are not normalized as SQL identifiers.
 
@@ -1525,7 +1525,7 @@ Rules:
 - Mainline tombstone and untombstone rows retain cross-change-set uniqueness by `(record_id, effective_start, tombstones_record, untombstones_record)`. Materialization enforces the ordinary and lifecycle rules with separate partial unique indexes and rejects the retired all-mainline index as storage drift.
 - Mainline visibility is ordered by greatest `effective_start`, then tombstone/untombstone/value lifecycle priority, then greatest owning `change_set.applied_order`. Every eligible mainline version joins a `status = 'mainline'` change set with non-null `applied_order`; disagreement is storage drift, never a timestamp or UUID fallback.
 - A displaced same-date ordinary value closes at its own `effective_start`, so both retained versions cover that shared date and `applied_order` selects the winner. The successor inherits the displaced winner's former `effective_end`; a later effective-date boundary remains the day before that later start. A write at a later date retains the existing behavior of closing the predecessor on the preceding day.
-- Fields declared with `is_unique` are unique when present across live mainline rows in the same `(app_id, customer_id, model)`. The kernel materializes one partial unique index per unique field over `(app_id, customer_id, <field_column>) where stage = 'mainline' and effective_end is null and <field_column> is not null`, so null or omitted values are reusable and tombstoned/closed historical values do not reserve the value. Blank text is a supplied value, not absence, and is rejected for unique text fields. Direct mainline apply, draft approval, and revert reopen surface conflicts as `unique_field_conflict` with model, field, and value detail.
+- Fields declared with `is_unique` are unique when present across live mainline rows in the same `(app_id, customer_id, model)`. The kernel materializes one partial unique index per unique entity field over `(app_id, customer_id, <field_column>) where stage = 'mainline' and effective_end is null and <field_column> is not null`, so null or omitted values are reusable and tombstoned/closed historical values do not reserve the value. For unique `relation` fields, uniqueness is enforced on the canonical resolved target record UUID regardless of whether a write addresses the target by `record_id` or `external_key`; reparenting, clearing, or tombstoning the live owning record closes its prior open-ended version and frees the target for reuse, while drafts may coexist and are checked at approval. Existing effective-date limits are preserved unchanged: `is_unique` constrains only live open-ended mainline heads (`effective_end is null`), not arbitrary historical as-of states or temporal intervals across closed versions (use `non_overlapping_intervals` for temporal interval exclusion). Blank text is a supplied value, not absence, and is rejected for unique text fields. Direct mainline apply, draft approval, and revert reopen surface conflicts as `unique_field_conflict` with model, field, and value detail (the canonical target record UUID for unique relation fields).
 - In the current greenfield/prelaunch V0, adding `is_unique` assumes there are no live duplicate values. Adding it to a field that already has duplicate live mainline values is a schema/data migration, not a transparent metadata flip. Materialization fails loudly before creating the partial unique index; future non-greenfield rollouts must deduplicate or migrate existing rows before accepting that schema revision.
 - When value and record-lifecycle rows share an `effective_start`, lifecycle rows determine visibility before value rows regardless of `applied_order`; a same-date tombstone hides the record.
 - External keys are unique within `(app_id, customer_id, model_id)` when declared.
@@ -1924,8 +1924,20 @@ and `untombstones_record` flags and its owning change set's `actor_id`,
 set's recorded time, so a reverted entry keeps it; drafts have none. These are
 read-only attribution facts under the same history authorization as the entry's
 field. Under a declared authorization policy, `actor_id` and `notes` are
-withheld and returned as null on every entry, whatever the actor's grants;
-`source_kind`, `source_ref` and `applied_at` are still returned. Generated apply never
+withheld and returned as null by default on every entry; `source_kind`,
+`source_ref` and `applied_at` are still returned. An app opts into disclosing
+each independently through its CUE authorization grants by listing
+`$historyActorId` and/or `$historyNotes` in `read_fields` on a grant whose
+`operations` include `history`. Both are read-only history metadata
+capabilities (rejected in `write_fields` and rejected when `history` is not in
+`operations`), evaluated per snapshot against the matching history grants'
+record predicates (combining across matching grants/roles on that snapshot,
+just like field grants). `$historyActorId` discloses the owning change set's
+`actor_id` as the original author — never reinterpreted as an approver or
+separate provenance role. `$historyNotes` discloses the owning change set's
+whole free-text `notes` (which belong to the entire change set, not only the
+requested record or readable fields). Undeclared grants remain withheld, and
+there is no global visibility toggle. Generated apply never
 writes `untombstones_record` rows today: a deleted record is restored by
 reverting its tombstone, which history shows as a reverted tombstone entry.
 

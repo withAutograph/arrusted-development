@@ -266,7 +266,15 @@ determines whether that projection may be returned. `$version` and other
 metadata are explicit permissions, never authority. History uses current
 membership and policy against each requested temporal image and returns all or
 an authorization error; it does not use an old policy snapshot to bypass a
-revoked grant.
+revoked grant. Under a declared policy, history entries withhold `actor_id` and
+`notes` (`null`) by default. An app opts into each independently on a grant
+whose `operations` include `history` by listing `$historyActorId` (owning
+change-set `actor_id`, keeping original author semantics without reinterpreting
+it as an approver) and/or `$historyNotes` (owning change-set whole free-text
+`notes`) in `read_fields`. Both are read-only history metadata capabilities
+evaluated per snapshot against matching history grants' record predicates;
+undeclared grants keep them withheld, with no global visibility flag or
+separate settings store.
 
 Every generated write and exact replay performs current scope, membership, and
 operation/field/row authorization in the transaction. Policy-enabled generated
@@ -279,7 +287,7 @@ declared policy. A path that cannot enforce it must reject policy-enabled
 revisions explicitly. Policy does not provide provider provisioning, a browser
 identity flow, or business workflow decisions; those remain host/app-owned.
 
-The policy-enabled `operation-manifest.json` adds an `authorization` contract object. It records exact active principal/app/customer/actor/role membership, per-matching-row grant evaluation, and all-or-error temporal history. Its `supported` inventory is generated CRUD, selected queries, counts, aggregates, inverse relation lists, and history. Its `unsupported` inventory is legacy raw SQL and prepared-query access, native request endpoints, draft approval/read/discard and revert lifecycle operations, lookup lifecycle/hydration/reference-count operations, and agent-run endpoints. The object is omitted for legacy policy-absent releases.
+The policy-enabled `operation-manifest.json` adds an `authorization` contract object. It records exact active principal/app/customer/actor/role membership, per-matching-row grant evaluation, all-or-error temporal history, and supported history metadata capabilities (`$historyActorId`, `$historyNotes`). Its `supported` inventory is generated CRUD, selected queries, counts, aggregates, inverse relation lists, and history. Its `unsupported` inventory is legacy raw SQL and prepared-query access, native request endpoints, draft approval/read/discard and revert lifecycle operations, lookup lifecycle/hydration/reference-count operations, and agent-run endpoints. The object is omitted for legacy policy-absent releases. Policy discoverability uses this compiled authorization metadata and the app's checked CUE authorization policy as the single source of truth.
 
 Numbers and money-rate amounts are decimal strings. Dates are calendar strings,
 datetimes include a timezone, enums use option IDs, and relations retain explicit

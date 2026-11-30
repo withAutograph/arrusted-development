@@ -2889,18 +2889,20 @@ fn approve_draft_change_set_in_transaction(
                 ),
             });
         }
-        ensure_unique_field_values_available(
-            tx,
-            UniqueFieldValueCheck {
-                app_id,
-                customer_id,
-                model,
-                physical_model,
-                physical_models: &physical_models,
-                record_id: draft.record_id,
-                values: &draft.values,
-            },
-        )?;
+        if !draft.tombstones_record && next_start.is_none() {
+            ensure_unique_field_values_available(
+                tx,
+                UniqueFieldValueCheck {
+                    app_id,
+                    customer_id,
+                    model,
+                    physical_model,
+                    physical_models: &physical_models,
+                    record_id: draft.record_id,
+                    values: &draft.values,
+                },
+            )?;
+        }
     }
 
     let applied_order = next_change_set_order(tx)?;
@@ -7432,18 +7434,20 @@ fn apply_prepared_mainline_write(
     let effective_end = same_day_predecessor
         .map(|predecessor| predecessor.effective_end)
         .unwrap_or_else(|| next_start.map(|date| date - Duration::days(1)));
-    ensure_unique_field_values_available(
-        client,
-        UniqueFieldValueCheck {
-            app_id: &apply.app_id,
-            customer_id: &apply.customer_id,
-            model,
-            physical_model,
-            physical_models,
-            record_id: prepared_write.record_id,
-            values: &snapshot,
-        },
-    )?;
+    if !write.tombstones_record && effective_end.is_none() {
+        ensure_unique_field_values_available(
+            client,
+            UniqueFieldValueCheck {
+                app_id: &apply.app_id,
+                customer_id: &apply.customer_id,
+                model,
+                physical_model,
+                physical_models,
+                record_id: prepared_write.record_id,
+                values: &snapshot,
+            },
+        )?;
+    }
     close_displaced_mainline_version(
         client,
         apply,
@@ -8674,7 +8678,9 @@ fn reject_draft_live_unique_conflicts(
                 entry.insert(draft);
             }
             std::collections::btree_map::Entry::Occupied(mut entry)
-                if entry.get().effective_start < draft.effective_start =>
+                if entry.get().effective_start < draft.effective_start
+                    || (entry.get().effective_start == draft.effective_start
+                        && draft.tombstones_record) =>
             {
                 entry.insert(draft);
             }
@@ -10233,6 +10239,7 @@ fn field_value_display(value: &FieldValue) -> String {
         FieldValue::Bool(value) => value.to_string(),
         FieldValue::Date(value) => value.to_string(),
         FieldValue::Datetime(value) => value.to_rfc3339(),
+        FieldValue::Relation(RecordKey::RecordId(value)) => value.to_string(),
         FieldValue::Relation(value) => format!("{value:?}"),
         FieldValue::RelationList(values) => format!("{values:?}"),
         FieldValue::TextList(value) => value.join(", "),
