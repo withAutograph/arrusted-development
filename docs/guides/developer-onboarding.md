@@ -13,9 +13,8 @@ Start in this order:
 4. [Principles](../principles.md), [contracts](../contracts.md), and
    [frontend architecture](../frontend-architecture.md) before changing the
    kernel, API contracts, or UI layers.
-5. [Adopting a route-owned application](adopting-a-route-owned-app.md) before
-   moving an existing Next.js or Vite project under `apps/`; it is the
-   application-facing setup contract.
+5. [Arrusted Roadmap](../roadmap.md) for current release posture and package
+   boundaries.
 
 AG2 is reference evidence only. Autograph contracts in `docs/` are authoritative.
 

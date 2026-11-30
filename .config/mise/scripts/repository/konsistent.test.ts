@@ -97,17 +97,6 @@ describe("Konsistent repository conventions", () => {
         'import { createFetchKernelClient } from "@kernel-client";\nexport const leaked = createFetchKernelClient;\n',
     },
     {
-      convention: "app-runtime-direct-import-boundary",
-      path: "packages/app-runtime/index.tsx",
-      source: 'import { AppRuntime } from "@contracts";\nexport type Runtime = AppRuntime;\n',
-    },
-    {
-      convention: "app-runtime-direct-import-boundary",
-      path: "packages/app-runtime/index.tsx",
-      source:
-        'import { createFetchKernelClient } from "@kernel-client";\nexport const leaked = createFetchKernelClient;\n',
-    },
-    {
       convention: "agent-foundation-direct-import-boundary",
       path: "packages/agent-foundation/index.ts",
       source:

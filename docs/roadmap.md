@@ -32,7 +32,7 @@ Any parallel work done while early alpha consumers are building must **stay off 
 ## Tier 1 — Immediate No-Regret Parallel Wins
 
 - [x] **Tier 1A — OIDC Trusted Publishing + `darwin-arm64` smoke check + `v0.1.0-alpha.2` tag** (PR #22).
-- [ ] **Tier 1B — Public-repo & licensing hygiene + canonical roadmap + skills updates** (this arc):
+- [x] **Tier 1B — Public-repo & licensing hygiene + canonical roadmap + skills updates** (PR #35):
   - Commit `docs/roadmap.md` and mirror arcs as GitHub Issues + Milestones.
   - Add root `SECURITY.md` and enable GitHub Private Vulnerability Reporting.
   - Add statically linked Rust crate notices (`Cargo.lock`) to `packages/arrusted/cli-{darwin-arm64,linux-x64}/THIRD_PARTY_NOTICES.md` and `"license": "MIT"` on remaining workspace manifests.
@@ -46,9 +46,10 @@ Any parallel work done while early alpha consumers are building must **stay off 
 - [x] **Delete `.config/mise/scripts/repository/schema-release*.ts` (~1,423 LOC)** ([#23](https://github.com/withAutograph/arrusted-development/issues/23)):
   - Repoint the 7 remaining test fixtures (`generated-app-runtime`, `currency-rates`, `work-session-tools`, etc.) to `compileSchema()`.
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
-- [ ] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
-  - **Keep:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `.storybook`, and `domain-libs/*` (until extracted into `arrusted-templates`).
-  - **Litigate before deleting:** Evaluate each legacy candidate (`app-runtime`, `dashboard-agent-evals`, `integration-runtime`, `modules/integrations`, `playwright-config`, `platform-http`, `platform-service-runtime`, `rust-auth`, and stale hosted-Builder docs) for forward utility before removing.
+- [x] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
+  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `integration-runtime` + `modules/integrations` + `docs/integrations/*` (kept for template/adapter extraction alongside `domain-libs/*`), `playwright-config` (for 1.0 E2E acceptance), `.storybook`, and `domain-libs/*` (until extracted into `arrusted-templates`).
+  - **Held for post-0.1-alpha:** `packages/auth`, `provisioning`, `platform-microfrontends`, `protected-installer`, `next-config`.
+  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, and 17 obsolete hosted-Gateway / Microfrontends / App-Builder docs.
 
 ---
 

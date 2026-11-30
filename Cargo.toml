@@ -1,18 +1,12 @@
 [workspace]
 members = [
-    "packages/platform-http",
     "packages/kernel",
-    "packages/platform-service-runtime",
     "packages/protected-installer",
-    "packages/rust-auth",
     "packages/contracts/typegen",
     "packages/schema-compiler",
 ]
 default-members = [
-    "packages/platform-http",
     "packages/kernel",
-    "packages/platform-service-runtime",
-    "packages/rust-auth",
     "packages/contracts/typegen",
     "packages/schema-compiler",
 ]

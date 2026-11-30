@@ -21,9 +21,7 @@ SQL database, login, effective role, schema, search path and optional Neon
 identity settings. It contains no URL, credentials, customer scope, request
 body, or raw resource names. Failure emits only `observation-unavailable` and
 preserves the application result. There is no new HTTP route or grant.
-The [HC/Vendor binding observation procedure](operations/hc-vendor-database-binding.md)
-defines how a protected read-only request and private log/provider readback
-establish the serving binding before adoption or migration.
+(The legacy hosted HC/Vendor binding observation runbook has been removed.)
 
 ## Generated application implementation contract
 
@@ -102,8 +100,7 @@ The shared Auth credential does not isolate malicious sibling application code.
 App cleanup removes only its grants/database/principal and reference; Auth and
 its local cluster remain until the last recorded app is cleaned. Interrupted
 preparation retains its reference and original resources for explicit recovery.
-See [Shared validation Auth](guides/shared-validation-auth.md) for context
-checkpoint, command and teardown ownership. Preparation installs the exact checked release
+Preparation installs the exact checked release
 and creates both Auth assignments and database actor memberships for named-role
 actors. Intentionally roleless local apps use positive-generation Auth
 `app_actor_access` and database `kernel_actor_access` instead, without inventing a
@@ -181,9 +178,9 @@ Both call generated PostgreSQL operations directly, without self-directed HTTP.
 Builder supplies the product page and actions in the same build. Product
 acceptance requires evidence from the implemented workflow.
 
-[Generated app behavior acceptance](generated-app-behavior-acceptance.md) defines
+Generated app behavior acceptance relies on
 the local authenticated fixture, independent readback, process-restart predicate
-and portable assertion result consumed by public acceptance reporting. Missing
+and portable assertion result consumed by acceptance reporting. Missing
 behavior fails; absent infrastructure blocks; unexercised behavior stays
 unassessed. A reference-app fixture run is not public Builder generation proof.
 
@@ -2634,9 +2631,8 @@ changes transaction state is not contained as hostile code.
 ### Protected resource bootstrap wire schema (version 1)
 
 The separate fixed database/role bootstrap context, credential serialization,
-owned creation recovery, and effect/lifecycle protocol are specified in
-[Protected resource bootstrap protocol](protected-resource-bootstrap.md).
-It supports Local and Preview only and prepares physical resources before
+owned creation recovery, and effect/lifecycle protocol (historical Local/Preview
+bootstrap protocol) prepares physical resources before
 application/Auth installation; it does not replace the protected installer
 context below or create another durable operation journal.
 
