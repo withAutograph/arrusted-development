@@ -2806,8 +2806,13 @@ begin
           kernel_admin_bounded_identifier(kernel_admin_bounded_identifier(normalized_model || '_version') || '_' || array_to_string(unique_set_columns, '_') || '_live_unique_set_idx'),
           true,
           array['app_id', 'customer_id'] || array(
-            select format('(("values" -> %L::text) -> ''value''::text)', member.field_id)
+            select case when member_field.value->>'type' = 'number'
+              then format('((("values" -> %L::text) ->> ''value''::text)::numeric)', member.field_id)
+              else format('(("values" -> %L::text) -> ''value''::text)', member.field_id)
+            end
             from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal)
+            join jsonb_array_elements(coalesce(model_value->'fields', '[]'::jsonb)) as member_field(value)
+              on member_field.value->>'id' = member.field_id
             order by member.ordinal
           ),
           format('model_id = %L::text AND stage = ''mainline''::text AND effective_end IS NULL AND ', model_value->>'id')

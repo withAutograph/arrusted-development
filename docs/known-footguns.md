@@ -1023,7 +1023,9 @@ held by another record, the earlier write is checked before the pending later
 write bounds its `effective_end`. The kernel fails closed and alerts the caller
 with `unique_field_conflict` (no bad data is written).
 
-Workaround: submit the later-dated version first (or split the two effective
-dates into separate applies/drafts). Trigger to harden: a real product workflow
-requires multi-date historical backfills for the same record inside one atomic
-batch or draft.
+Workaround: apply or approve the two effective dates in separate requests —
+apply/approve the later-dated version first, then submit the earlier backfill
+afterward (reordering within a single mainline request does not avoid this
+because mainline apply sorts same-record writes by ascending `effective_start`).
+Trigger to harden: a real product workflow requires multi-date historical
+backfills for the same record inside one atomic batch or draft.

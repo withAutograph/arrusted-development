@@ -1363,7 +1363,21 @@ fn lookup_model_artifacts(
         let model_id = quote_literal(model.id.as_str());
         let key_exprs = set
             .iter()
-            .map(|id| format!("((values->{})->'value')", quote_literal(id.as_str())))
+            .map(|id| {
+                let is_number = model
+                    .fields
+                    .iter()
+                    .find(|field| field.id == *id)
+                    .is_some_and(|field| matches!(field.field_type, FieldType::Number));
+                if is_number {
+                    format!(
+                        "(((values->{})->>'value')::numeric)",
+                        quote_literal(id.as_str())
+                    )
+                } else {
+                    format!("((values->{})->'value')", quote_literal(id.as_str()))
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let not_null = set

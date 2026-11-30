@@ -47,8 +47,9 @@ fn fixture() -> Value {
                 {"id":"name","label":"Name","type":"text","required":true},
                 {"id":"country","label":"Country","type":"iso_country","management":"tenant_managed"},
                 {"id":"code","label":"Code","type":"text","management":"tenant_managed"},
+                {"id":"rank","label":"Rank","type":"number","management":"tenant_managed"},
                 {"id":"alias","label":"Alias","type":"text","management":"tenant_managed"}
-            ],"unique_together":[["country","code"]]}
+            ],"unique_together":[["country","code"],["country","rank"]]}
         ]
     })
 }
@@ -640,6 +641,22 @@ fn lookup_models_enforce_composite_sets_with_expression_index() {
         let open = h.apply(key, json!([region(&new_id(), key, None)]));
         assert_eq!(open["ok"], true, "{open}");
     }
+    // Numeric members on lookup models compare numerically ("1" == "1.0").
+    let num_first = h.apply(
+        "rank-one",
+        json!([{"model_id":"region","new_record_id":new_id(),"effective_start":"2026-02-01",
+                "values":{"name":text("Rank 1"),"country":text("US"),"rank":{"type":"number","value":"1"}}}]),
+    );
+    assert_eq!(num_first["ok"], true, "{num_first}");
+    let num_dup = h.apply(
+        "rank-one-point-zero",
+        json!([{"model_id":"region","new_record_id":new_id(),"effective_start":"2026-02-01",
+                "values":{"name":text("Rank 1.0"),"country":text("US"),"rank":{"type":"number","value":"1.0"}}}]),
+    );
+    assert_eq!(
+        num_dup["error"],
+        conflict("region", &["country", "rank"], &["US", "1.0"])
+    );
 }
 
 #[test]
