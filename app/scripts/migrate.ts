@@ -1034,16 +1034,15 @@ async function reconcileNonHumanActors(
   const currentIds = new Set(currentDeclared.map((actor) => actor.id));
   const historicalIds = new Set<string>();
   for (const record of applied) {
-    let parsed: Artifact | undefined;
     try {
-      parsed = JSON.parse(record.artifact) as Artifact;
+      const parsed = JSON.parse(record.artifact) as Artifact;
+      for (const actor of declaredNonHumanActors(parsed, kernelRole)) {
+        if (!currentIds.has(actor.id)) {
+          historicalIds.add(actor.id);
+        }
+      }
     } catch {
       continue;
-    }
-    for (const actor of declaredNonHumanActors(parsed, kernelRole)) {
-      if (!currentIds.has(actor.id)) {
-        historicalIds.add(actor.id);
-      }
     }
   }
 

@@ -635,18 +635,21 @@ fn validate_declared_non_human_actors(manifest: &AppManifest) -> Result<(), Comp
                     ));
                 }
             }
-            let id = object
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    CompileError::new(
-                        "invalid_non_human_actor",
-                        format!("{path}.id"),
-                        format!("{section} entry requires a non-empty string id"),
-                    )
-                })?;
+            let raw_id = object.get("id").and_then(Value::as_str).ok_or_else(|| {
+                CompileError::new(
+                    "invalid_non_human_actor",
+                    format!("{path}.id"),
+                    format!("{section} entry requires a non-empty string id"),
+                )
+            })?;
+            let id = raw_id.trim();
+            if id.is_empty() || id != raw_id {
+                return Err(CompileError::new(
+                    "invalid_non_human_actor",
+                    format!("{path}.id"),
+                    format!("{section} entry id must be non-empty with no leading or trailing whitespace"),
+                ));
+            }
             let _label = object
                 .get("label")
                 .and_then(Value::as_str)
@@ -660,17 +663,23 @@ fn validate_declared_non_human_actors(manifest: &AppManifest) -> Result<(), Comp
                     )
                 })?;
             if let Some(role_val) = object.get("role") {
-                let role = role_val
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| {
-                        CompileError::new(
-                            "invalid_non_human_actor",
-                            format!("{path}.role"),
-                            format!("{section} entry role must be a non-empty string"),
-                        )
-                    })?;
+                let raw_role = role_val.as_str().ok_or_else(|| {
+                    CompileError::new(
+                        "invalid_non_human_actor",
+                        format!("{path}.role"),
+                        format!("{section} entry role must be a non-empty string"),
+                    )
+                })?;
+                let role = raw_role.trim();
+                if role.is_empty() || role != raw_role {
+                    return Err(CompileError::new(
+                        "invalid_non_human_actor",
+                        format!("{path}.role"),
+                        format!(
+                            "{section} entry role must be non-empty with no leading or trailing whitespace"
+                        ),
+                    ));
+                }
                 if let Some(roles) = &policy_roles {
                     if !roles.contains(role) {
                         return Err(CompileError::new(
