@@ -86,7 +86,12 @@ pub fn compile_with_predecessors(
         model_aliases.dedup();
         model_aliases.retain(|alias| alias != &symbol);
         for name in std::iter::once(&symbol).chain(model_aliases.iter()) {
-            if !valid_public_field_name(name) || matches!(name.as_str(), "apply" | "workSessions") {
+            if !valid_public_field_name(name)
+                || matches!(
+                    name.as_str(),
+                    "apply" | "drafts" | "agentRuns" | "workSessions"
+                )
+            {
                 return Err(format!("invalid data model name: {name}"));
             }
         }
@@ -527,12 +532,12 @@ fn model_record_type(symbol: &str) -> String {
 
 fn model_symbol(id: &str) -> String {
     let symbol = camel(id);
-    if symbol == "apply" {
-        "modelApply".into()
-    } else if symbol == "workSessions" {
-        "modelWorkSessions".into()
-    } else {
-        symbol
+    match symbol.as_str() {
+        "apply" => "modelApply".into(),
+        "drafts" => "modelDrafts".into(),
+        "agentRuns" => "modelAgentRuns".into(),
+        "workSessions" => "modelWorkSessions".into(),
+        _ => symbol,
     }
 }
 

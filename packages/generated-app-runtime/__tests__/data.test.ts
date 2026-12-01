@@ -1353,3 +1353,81 @@ test("references retain scope and schema provenance without granting authorizati
     denied.asset.create({ title: "Denied reference", owner: owner! }, options("denied-reference")),
   ).rejects.toThrow("forbidden");
 });
+
+test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/discard work end-to-end", async () => {
+  const agentOps = createOperations(
+    runtime.dataContext({
+      actorId: "triage-agent",
+      sourceKind: "agent",
+      authorize: async () => {},
+    }),
+  );
+  const reviewerOps = createOperations(
+    runtime.dataContext({
+      actorId: "reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+
+  // Record an agent run and update its status to completed.
+  const run = await agentOps.agentRuns.record({
+    status: "recorded",
+    sourceArtifacts: [{ messageId: "msg-1" }],
+  });
+  expect(run.run_id).toBeTruthy();
+  const updatedRun = await agentOps.agentRuns.updateStatus({
+    runId: run.run_id,
+    status: "completed",
+    finalOutputs: { proposed: 1 },
+  });
+  expect(updatedRun.run_id).toBe(run.run_id);
+
+  // Stage a typed draft write reusing the generated write builder.
+  const created = agentOps.employee.writes.create({ name: "Drafted Employee" });
+  const draft = await agentOps.apply({
+    writes: [created],
+    mode: "draft",
+    sourceRef: run.run_id,
+    notes: "Proposed by agent",
+    effectiveStart: asOf,
+    idempotencyKey: `typed-draft-approve-${randomUUID()}`,
+  });
+  expect(draft.id).toBeGreaterThan(0);
+
+  // Mainline does not see the unapproved draft yet.
+  const recordKey = { type: "record_id" as const, value: created.recordId };
+  expect(await reviewerOps.employee.get({ key: recordKey, asOf })).toBeNull();
+
+  // List drafts filtered by sourceKind, update notes, and approve.
+  const agentDrafts = await reviewerOps.drafts.list({ sourceKind: "agent" });
+  const found = agentDrafts.find((entry) => entry.id === draft.id);
+  expect(found?.source_ref).toBe(run.run_id);
+  expect(found?.notes).toBe("Proposed by agent");
+
+  await reviewerOps.drafts.updateNotes(draft.id, "Reviewed and ready");
+  const afterNotes = await reviewerOps.drafts.list({ sourceKind: "agent" });
+  expect(afterNotes.find((entry) => entry.id === draft.id)?.notes).toBe("Reviewed and ready");
+
+  const approved = await reviewerOps.drafts.approve(draft.id);
+  expect(approved.id).toBe(draft.id);
+  const visible = await reviewerOps.employee.get({ key: recordKey, asOf });
+  expect(visible?.name).toBe("Drafted Employee");
+
+  // Stage a second draft and discard it with a reason.
+  const updateWrite = agentOps.employee.writes.update(visible!, { name: "Wrong Name" });
+  const draft2 = await agentOps.apply({
+    writes: [updateWrite],
+    mode: "draft",
+    sourceRef: run.run_id,
+    notes: "Initial proposal",
+    effectiveStart: asOf,
+    idempotencyKey: `typed-draft-discard-${randomUUID()}`,
+  });
+  const discarded = await reviewerOps.drafts.discard(draft2.id, { reason: "Wrong target" });
+  expect(discarded.id).toBe(draft2.id);
+
+  const discardedList = await reviewerOps.drafts.list({ status: "discarded" });
+  expect(discardedList.find((entry) => entry.id === draft2.id)?.notes).toBe("Wrong target");
+  expect((await reviewerOps.employee.get({ key: recordKey, asOf }))?.name).toBe("Drafted Employee");
+});
