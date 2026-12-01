@@ -50,13 +50,26 @@ package schema
 	"enum" |
 	"money_rate"
 
+#AgentManifest: close({
+	id:    #NonEmptyString
+	label: #NonEmptyString
+	role?: #NonEmptyString
+})
+
+#ConnectorManifest: close({
+	id:           #NonEmptyString
+	label:        #NonEmptyString
+	source_kind?: #NonEmptyString
+	role?:        #NonEmptyString
+})
+
 #AppManifest: close({
 	app_id:      #NonEmptyString
 	customer_id: #NonEmptyString
 	version:     #NonEmptyString
 	label?:      #NonEmptyString
-	connectors?: _
-	agents?:     _
+	connectors?: [...#ConnectorManifest]
+	agents?:     [...#AgentManifest]
 	models: [...#ModelManifest]
 	custom_fields?: [...#CustomFieldManifest]
 	change_types?: [...#ChangeTypeManifest]

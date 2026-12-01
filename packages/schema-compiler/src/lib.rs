@@ -575,11 +575,12 @@ pub fn compile_app_artifact_json(manifest_json: &str) -> Result<CompiledAppArtif
             agents: manifest.agents.clone().unwrap_or(Value::Null),
         }),
         None if manifest.connectors.is_some() || manifest.agents.is_some() => {
-            return Err(CompileError::new(
-                "missing_app_label",
-                "label",
-                "app-owned client metadata requires an app label",
-            ));
+            Some(GeneratedAppClientMetadata {
+                id: AppId::from(manifest.app_id.as_str()),
+                label: manifest.app_id.clone(),
+                connectors: manifest.connectors.clone().unwrap_or(Value::Null),
+                agents: manifest.agents.clone().unwrap_or(Value::Null),
+            })
         }
         None => None,
     };
@@ -593,6 +594,107 @@ pub fn compile_app_artifact_json(manifest_json: &str) -> Result<CompiledAppArtif
         artifact.app_with_schema(artifact.schema.clone())?;
     }
     Ok(artifact)
+}
+
+fn validate_declared_non_human_actors(manifest: &AppManifest) -> Result<(), CompileError> {
+    let policy_roles: Option<BTreeSet<&str>> = manifest.authorization.as_ref().map(|auth| {
+        auth.roles
+            .iter()
+            .map(|role| role.id.as_str())
+            .chain(auth.grants.iter().map(|grant| grant.role.as_str()))
+            .collect()
+    });
+    let mut seen_ids: BTreeSet<String> = BTreeSet::new();
+    for (section, value) in [
+        ("agents", manifest.agents.as_ref()),
+        ("connectors", manifest.connectors.as_ref()),
+    ] {
+        let Some(Value::Array(entries)) = value else {
+            continue;
+        };
+        for (index, entry) in entries.iter().enumerate() {
+            let path = format!("{section}[{index}]");
+            let Some(object) = entry.as_object() else {
+                return Err(CompileError::new(
+                    "invalid_non_human_actor",
+                    path,
+                    format!("{section} entry must be an object"),
+                ));
+            };
+            let id = object
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    CompileError::new(
+                        "invalid_non_human_actor",
+                        format!("{path}.id"),
+                        format!("{section} entry requires a non-empty string id"),
+                    )
+                })?;
+            let _label = object
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    CompileError::new(
+                        "invalid_non_human_actor",
+                        format!("{path}.label"),
+                        format!("{section} entry requires a non-empty string label"),
+                    )
+                })?;
+            if let Some(role_val) = object.get("role") {
+                let role = role_val
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        CompileError::new(
+                            "invalid_non_human_actor",
+                            format!("{path}.role"),
+                            format!("{section} entry role must be a non-empty string"),
+                        )
+                    })?;
+                if let Some(roles) = &policy_roles {
+                    if !roles.contains(role) {
+                        return Err(CompileError::new(
+                            "unknown_non_human_actor_role",
+                            format!("{path}.role"),
+                            format!(
+                                "{section} entry `{id}` references undeclared authorization role `{role}`"
+                            ),
+                        ));
+                    }
+                }
+            }
+            if section == "connectors" {
+                if let Some(source_kind_val) = object.get("source_kind") {
+                    if source_kind_val
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .is_none()
+                    {
+                        return Err(CompileError::new(
+                            "invalid_non_human_actor",
+                            format!("{path}.source_kind"),
+                            "connectors entry source_kind must be a non-empty string",
+                        ));
+                    }
+                }
+            }
+            if !seen_ids.insert(id.to_string()) {
+                return Err(CompileError::new(
+                    "duplicate_non_human_actor_id",
+                    format!("{path}.id"),
+                    format!("duplicate non-human actor id `{id}` across agents and connectors"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_manifest_json(manifest_json: &str) -> Result<AppManifest, CompileError> {
@@ -616,6 +718,7 @@ pub fn compile_manifest(mut manifest: AppManifest) -> Result<CompiledManifest, C
     validate_constraints(&manifest, &model_index)?;
     validate_unique_together(&manifest)?;
     validate_authorization(&manifest, &model_index)?;
+    validate_declared_non_human_actors(&manifest)?;
     validate_derived_fields(&manifest, &model_index)?;
     validate_seed_change_sets(&manifest, &model_index)?;
 
