@@ -1140,8 +1140,63 @@ fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
         )?;
         assert_eq!(draft_ok["ok"], true, "{draft_ok:#}");
 
-        // 2. Activate a schema revision with agent_writes allowing update on company_update.
+        // Agent cannot self-approve its own draft or revert mainline on a policy-absent schema.
+        let draft_id = draft_ok["data"]["id"].as_i64().expect("draft id");
+        let self_approve = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "actor_id": "bot-agent",
+                "change_set_id": draft_id
+            })
+        )?;
+        assert_eq!(self_approve["ok"], false, "{self_approve:#}");
+        assert_eq!(self_approve["error"]["code"], "authorization_denied");
+
+        let mainline_id = created["data"]["id"].as_i64().expect("mainline id");
+        let agent_revert = call_sql!(
+            client,
+            "kernel_revert_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "actor_id": "bot-agent",
+                "change_set_id": mainline_id,
+                "idempotency_key": "agent-revert-refused"
+            })
+        )?;
+        assert_eq!(agent_revert["ok"], false, "{agent_revert:#}");
+        assert_eq!(agent_revert["error"]["code"], "authorization_denied");
+
+        // Draft-only new subject row (no mainline version yet) must still be classified as 'create'.
+        let draft_only_record_id = Uuid::new_v4();
+        let seeded_draft = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "idempotency_key": "agent-draft-seed-subject",
+                "writes": [{
+                    "model_id": "company",
+                    "new_record_id": draft_only_record_id,
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Draft Seeded"}}
+                }]
+            })
+        )?;
+        assert_eq!(seeded_draft["ok"], true, "{seeded_draft:#}");
+
+        // 2. Activate a schema revision with agent_writes allowing update on company_update (touches: ["name"]).
         let mut schema_with_policy = compiled_schema().schema;
+        schema_with_policy.change_types[0].touches = vec![FieldId::from("name")];
         schema_with_policy.agent_writes = Some(kernel::AgentWritesPolicy {
             default: "draft".to_string(),
             allow_mainline: vec![kernel::AgentWriteAllowance {
@@ -1231,6 +1286,65 @@ fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
         assert_eq!(refused_ext_create["ok"], false, "{refused_ext_create:#}");
         assert_eq!(
             refused_ext_create["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Disallowed create via draft-seeded record_id (no mainline version yet) is refused.
+        let refused_draft_seeded = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-draft-seeded",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": draft_only_record_id},
+                    "effective_start": "2026-01-05",
+                    "values": {"name": {"type": "text", "value": "Bypass Attempt"}}
+                }]
+            })
+        )?;
+        assert_eq!(
+            refused_draft_seeded["ok"], false,
+            "{refused_draft_seeded:#}"
+        );
+        assert_eq!(
+            refused_draft_seeded["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Field outside change_type.touches ("status") is refused on agent mainline update.
+        let refused_field = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-field-scope",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-05",
+                    "values": {"status": {"type": "enum", "value": "active"}}
+                }]
+            })
+        )?;
+        assert_eq!(refused_field["ok"], false, "{refused_field:#}");
+        assert_eq!(
+            refused_field["error"]["details"][0]["code"],
             "agent_mainline_forbidden"
         );
 
