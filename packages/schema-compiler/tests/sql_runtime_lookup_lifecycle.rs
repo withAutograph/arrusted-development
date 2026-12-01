@@ -232,6 +232,7 @@ fn schema(customer_id: &str) -> Schema {
         models: vec![region, department, employee],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 

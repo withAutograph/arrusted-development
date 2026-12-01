@@ -1000,6 +1000,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
         change_types: vec![],
         constraints: vec![],
         authorization: None,
+        agent_writes: None,
         seed_change_sets: vec![],
     })
     .expect("normalize and validate every domain catalog model")

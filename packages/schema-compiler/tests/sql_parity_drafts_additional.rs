@@ -168,6 +168,7 @@ fn compiled_schema() -> CompiledManifest {
                 touches: vec![FieldId::from("name")],
                 required: vec![FieldId::from("name")],
             }],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],

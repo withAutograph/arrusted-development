@@ -537,6 +537,7 @@ fn single_model_schema(customer_id: &str, version: &str) -> Schema {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 

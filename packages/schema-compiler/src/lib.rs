@@ -6,12 +6,13 @@ use std::str::FromStr;
 use chrono::{DateTime, NaiveDate, Utc};
 use kernel::{
     is_iso_3166_1_alpha_2, is_iso_4217_tender_currency, normalize_identifier, validate_app,
-    validate_apply_against_schema, validate_schema, App, AppId, ApplyChangeSet, ApplyMode,
-    ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldType,
-    CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId, ExternalKey, Field, FieldId,
-    FieldType, FieldValue, ManyRelationDefinition, Model, ModelId, ModelKind,
-    MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
-    SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy, SchemaVersion,
+    validate_apply_against_schema, validate_schema, AgentWritesPolicy, App, AppId, ApplyChangeSet,
+    ApplyMode, ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId,
+    CustomFieldType, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId,
+    ExternalKey, Field, FieldId, FieldType, FieldValue, ManyRelationDefinition, Model, ModelId,
+    ModelKind, MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey,
+    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy,
+    SchemaVersion,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,8 @@ pub struct AppManifest {
     pub constraints: Vec<ConstraintManifest>,
     #[serde(default)]
     pub authorization: Option<AuthorizationManifest>,
+    #[serde(default)]
+    pub agent_writes: Option<AgentWritesPolicy>,
     #[serde(default)]
     pub seed_change_sets: Vec<SeedChangeSetManifest>,
 }
@@ -3144,6 +3147,7 @@ fn compile_schema(manifest: &AppManifest) -> Schema {
                 is_import_default: change_type.is_import_default,
             })
             .collect(),
+        agent_writes: manifest.agent_writes.clone(),
     }
 }
 

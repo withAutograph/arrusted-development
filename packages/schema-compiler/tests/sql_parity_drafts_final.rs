@@ -193,6 +193,7 @@ fn compiled_schema() -> CompiledManifest {
             ],
             custom_fields: vec![],
             change_types: vec![],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],

@@ -1188,6 +1188,7 @@ fn enum_schema(customer_id: &str) -> Schema {
             ..Default::default()
         }],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
