@@ -4,7 +4,7 @@ This document defines the public CSS custom property contract shipped by `@arrus
 
 ## Stability Guarantee
 
-- **Public tokens:** Every CSS custom property listed in this reference is part of the public `@arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note.
+- **Public tokens:** Every CSS custom property listed in this reference is part of the public `@arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. Because `@arrusted/ui/styles.css` declares tokens in a Tailwind v4 `@theme` block, Tailwind emits each variable into the compiled CSS when referenced by a generated utility or consumer rule.
 - **Additive changes:** New public tokens may be added in minor/alpha releases with sensible defaults.
 - **Private / unlisted tokens:** Any CSS custom property not listed here (including internal AG Grid `--ag-*` bridge mappings or component-local helper properties) is private and may change between releases without notice.
 
@@ -52,7 +52,7 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 
 ## 1. Value / Palette Tokens
 
-Base color values that semantic tokens reference by default. Overriding these updates every semantic token that points to them.
+Base color values that semantic tokens reference by default. Overriding these at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
 | Token | Default | Role |
 |---|---|---|
