@@ -61,6 +61,31 @@ manifest: #AppManifest & {
 - Each entry defaults to `APP_KERNEL_ROLE` (`"member"` by default), or pass an explicit `role` declared in `authorization.roles` / `authorization.grants`.
 - Re-running `arrusted migrate` is idempotent. Removing a previously declared actor requires `--allow-retire`, which deactivates its membership (`active = false`). Human membership reconciliation never touches `agent` or `service` actors.
 
+## Typed Drafts & Agent Runs
+
+The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.2`):
+
+```ts
+const run = await agentOps.agentRuns.record({
+  status: "completed",
+  sourceArtifacts: [{ sourceId: "msg-1" }],
+  finalOutputs: { proposed: 1 },
+});
+
+const draft = await agentOps.apply({
+  writes: [agentOps.order.writes.update(target, { status: "confirmed" })],
+  mode: "draft",
+  sourceRef: run.run_id,
+  notes: "Proposed update",
+  effectiveStart: "2026-01-15",
+  idempotencyKey: `draft-${run.run_id}`,
+});
+
+const pending = await reviewerOps.drafts.list({ sourceKind: "agent" });
+await reviewerOps.drafts.approve(draft.id);
+// Or discard with a reason stored in draft notes:
+await reviewerOps.drafts.discard(draft.id, { reason: "Wrong record" });
+```
 ## Runtime Database Login Rotation
 
 The runtime database role (`APP_DATABASE_URL`) is separate from the schema owner/migration role (`MIGRATION_DATABASE_URL`). To rotate the runtime login password cleanly:
