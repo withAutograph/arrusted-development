@@ -522,3 +522,110 @@ fn cue_unique_together_rejects_flat_and_short_sets() {
         String::from_utf8_lossy(&short.stderr)
     );
 }
+
+#[test]
+fn cue_non_human_actors_compile_to_client_manifest() {
+    let source = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_actors_fixture"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "note", kind: "entity", label: "Note", fields: [{id: "title", label: "Title", type: "text"}]},
+  ]
+  authorization: {
+    roles: [{id: "member"}, {id: "analyst"}]
+    grants: [
+      {role: "member", model: "note", operations: ["read", "create", "update"], record: {kind: "all"}},
+      {role: "analyst", model: "note", operations: ["read", "create"], record: {kind: "all"}},
+    ]
+  }
+  agents: [
+    {id: "triage-agent", label: "Triage Agent", role: "analyst"},
+  ]
+  connectors: [
+    {id: "crm-sync", label: "CRM Sync", source_kind: "crm"},
+  ]
+}
+"#;
+    let output = run_cue_fixture("non-human-actors", source);
+    assert!(
+        output.status.success(),
+        "non-human actors CUE frontend failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let artifact_json = serde_json::json!({
+        "app_id": "cue_actors_fixture",
+        "customer_id": "base",
+        "version": "cue-v1",
+        "models": [{"id": "note", "kind": "entity", "label": "Note", "fields": [{"id": "title", "label": "Title", "type": "text"}]}],
+        "authorization": {
+            "roles": [{"id": "member"}, {"id": "analyst"}],
+            "grants": [
+                {"role": "member", "model": "note", "operations": ["read", "create", "update"], "record": {"kind": "all"}},
+                {"role": "analyst", "model": "note", "operations": ["read", "create"], "record": {"kind": "all"}}
+            ]
+        },
+        "agents": [{"id": "triage-agent", "label": "Triage Agent", "role": "analyst"}],
+        "connectors": [{"id": "crm-sync", "label": "CRM Sync", "source_kind": "crm"}]
+    });
+    let artifact = schema_compiler::compile_app_artifact_json(&artifact_json.to_string())
+        .expect("compile artifact");
+    let client = artifact.client.expect("client metadata present");
+    assert_eq!(client.agents[0]["id"], "triage-agent");
+    assert_eq!(client.agents[0]["role"], "analyst");
+    assert_eq!(client.connectors[0]["id"], "crm-sync");
+    assert_eq!(client.connectors[0]["source_kind"], "crm");
+}
+
+#[test]
+fn cue_non_human_actors_reject_duplicate_ids_and_undeclared_roles() {
+    let duplicate = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_actors_dup"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "note", kind: "entity", label: "Note", fields: [{id: "title", label: "Title", type: "text"}]},
+  ]
+  agents: [{id: "shared-id", label: "Agent"}]
+  connectors: [{id: "shared-id", label: "Connector"}]
+}
+"#;
+    let dup_out = run_cue_fixture("non-human-actors-dup", duplicate);
+    assert!(!dup_out.status.success(), "duplicate actor id must fail");
+    assert!(
+        String::from_utf8_lossy(&dup_out.stderr).contains("duplicate_non_human_actor"),
+        "{}",
+        String::from_utf8_lossy(&dup_out.stderr)
+    );
+
+    let bad_role = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_actors_bad_role"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "note", kind: "entity", label: "Note", fields: [{id: "title", label: "Title", type: "text"}]},
+  ]
+  authorization: {
+    roles: [{id: "member"}]
+    grants: [{role: "member", model: "note", operations: ["read"], record: {kind: "all"}}]
+  }
+  agents: [{id: "bot", label: "Bot", role: "ghost"}]
+}
+"#;
+    let bad_role_out = run_cue_fixture("non-human-actors-bad-role", bad_role);
+    assert!(
+        !bad_role_out.status.success(),
+        "undeclared actor role must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&bad_role_out.stderr).contains("unknown_non_human_actor_role"),
+        "{}",
+        String::from_utf8_lossy(&bad_role_out.stderr)
+    );
+}
