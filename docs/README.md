@@ -11,17 +11,18 @@ These docs are the source of truth for Autograph.
 5. [Generated Data Operations](generated-data-operations.md): typed model operations, server-only reads, app-owned Next Server Actions, and database-backed proof.
 6. [Field Atlas](field-atlas.md): canonical map of records, identity (`uuid`/`external_key`/`ref`/`known_aliases`), the field-type vocabulary, and model-vs-enum-vs-reference-data. Tags concepts `[current]`, `[current gap]`, `[planned]`, or `[future]`.
 7. [Frontend Architecture](frontend-architecture.md): UI layering, module/composition contracts, and AG2 port-over decisions.
-8. [Component Port Tracker](component-port-tracker.md): reconciled component inventory, AG2 port status, acceptance gates, and AI-composition proof strategy.
-9. [Agent Foundation](agent-foundation.md): canonical agent architecture, current-main implementation status, and ownership boundaries.
-10. [AG2 Reference](ag2-reference.md): product lessons and explicit non-port list.
-11. [AG2 Baseline Vocabulary](ag2-baseline-vocabulary.md): headcount schema template, HC subset, and intentional departures.
-12. [Import Principles](import-principles.md): current agent-led CSV workspace contract, authority split, recovery semantics, and limits.
-13. [CSV Import Integration Postmortem](csv-import-integration-postmortem.md): why Vendor CSV reuse expanded into an app-integration program, why the first vertical slices became too broad, and what the evidence-first rebuild changed.
-14. [CSV Import App Integration Comparison](csv-import-app-integration-comparison.md): historical 2026-07-28 HC/Vendor side-by-side; not current architecture. Current contract is `import-principles.md`.
-15. [Integrations](integrations/ampersand.md): Ampersand integration boundary and V0 storage model (retained alongside `packages/integration-runtime` until template/adapter extraction). The [local connection-management app](integrations/connection-management-app.md) records the fixture UI and authorization boundary. The [Xero readiness gate](integrations/vendor-xero-readiness.md) records U8 evidence; the [Xero supplier/AP integration](integrations/vendor-xero.md) owns U11 runtime and rollout.
-16. [Known Footguns](known-footguns.md): bounded V0 risks with explicit hardening triggers — substrate / contract layer.
-17. [Interaction Footguns](interaction-footguns.md): UX / interaction questions with multiple defensible answers; current behavior + deferred-debate triggers.
-18. [Release Plan](release-plan.md): `1.0` product release bar and workstream overview (see [roadmap.md](roadmap.md) for current execution state).
+8. [`@arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `@arrusted/ui/styles.css`.
+9. [Component Port Tracker](component-port-tracker.md): reconciled component inventory, AG2 port status, acceptance gates, and AI-composition proof strategy.
+10. [Agent Foundation](agent-foundation.md): canonical agent architecture, current-main implementation status, and ownership boundaries.
+11. [AG2 Reference](ag2-reference.md): product lessons and explicit non-port list.
+12. [AG2 Baseline Vocabulary](ag2-baseline-vocabulary.md): headcount schema template, HC subset, and intentional departures.
+13. [Import Principles](import-principles.md): current agent-led CSV workspace contract, authority split, recovery semantics, and limits.
+14. [CSV Import Integration Postmortem](csv-import-integration-postmortem.md): why Vendor CSV reuse expanded into an app-integration program, why the first vertical slices became too broad, and what the evidence-first rebuild changed.
+15. [CSV Import App Integration Comparison](csv-import-app-integration-comparison.md): historical 2026-07-28 HC/Vendor side-by-side; not current architecture. Current contract is `import-principles.md`.
+16. [Integrations](integrations/ampersand.md): Ampersand integration boundary and V0 storage model (retained alongside `packages/integration-runtime` until template/adapter extraction). The [local connection-management app](integrations/connection-management-app.md) records the fixture UI and authorization boundary. The [Xero readiness gate](integrations/vendor-xero-readiness.md) records U8 evidence; the [Xero supplier/AP integration](integrations/vendor-xero.md) owns U11 runtime and rollout.
+17. [Known Footguns](known-footguns.md): bounded V0 risks with explicit hardening triggers — substrate / contract layer.
+18. [Interaction Footguns](interaction-footguns.md): UX / interaction questions with multiple defensible answers; current behavior + deferred-debate triggers.
+19. [Release Plan](release-plan.md): `1.0` product release bar and workstream overview (see [roadmap.md](roadmap.md) for current execution state).
 
 ## Operations and Tooling
 
@@ -53,6 +54,7 @@ These docs are the source of truth for Autograph.
 - `schema-compiler.md` is the lasting reference for compiler inputs, generated
   artifacts and runtime APIs, integrated features, verification, and rollout sequencing.
 - `frontend-architecture.md` is the lasting reference doc for UI layering and the design-system port.
+- `ui-theme-tokens.md` is the public CSS custom property contract and stability guarantee for `@arrusted/ui/styles.css`.
 - `ag2-reference.md` is the only place for AG2-specific rejected terms.
 - `ag2-baseline-vocabulary.md` records AG2 baseline vocabulary, the `packages/domain-libs/` headcount domain libraries, and the explicit Autograph departures.
 - `import-principles.md` is the current contract for the agent-led CSV
