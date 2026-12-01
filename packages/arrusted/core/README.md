@@ -42,6 +42,25 @@ Local `pg_dump` restore points default to `./.local/restore-points`, automatical
 - **Policy-enabled schemas (`policy_declared = true`):** Role-scoped `list`, `get`, `aggregate`, `history` (including opt-in `$historyActorId` / `$historyNotes` grants), and mainline `apply` are active in `0.1.0-alpha.3`. Staging `draft` writes, `revert`, recent-activity feeds, change-set comparison/diff, and Canvas work sessions are deferred to `0.2`.
 - **Additive-by-default migrations:** Retiring existing models, fields, enum options, or change types requires explicit `--allow-retire`.
 
+## Non-Human Actors (`agents` & `connectors`)
+
+Declare non-human writers directly in your CUE `#AppManifest` so `arrusted migrate` provisions and reconciles their `kernel_actor_membership` bindings automatically using the migration owner connection (no separate owner-credential script required):
+
+```cue
+manifest: #AppManifest & {
+  agents: [
+    { id: "message-agent", label: "Message agent" },
+  ]
+  connectors: [
+    { id: "message-sync", label: "Message sync", source_kind: "integration_messages" },
+  ]
+}
+```
+
+- `agents` bind with `actor_kind: "agent"`; `connectors` bind with `actor_kind: "service"`.
+- Each entry defaults to `APP_KERNEL_ROLE` (`"member"` by default), or pass an explicit `role` declared in `authorization.roles` / `authorization.grants`.
+- Re-running `arrusted migrate` is idempotent. Removing a previously declared actor requires `--allow-retire`, which deactivates its membership (`active = false`). Human membership reconciliation never touches `agent` or `service` actors.
+
 ## Runtime Database Login Rotation
 
 The runtime database role (`APP_DATABASE_URL`) is separate from the schema owner/migration role (`MIGRATION_DATABASE_URL`). To rotate the runtime login password cleanly:

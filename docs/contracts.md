@@ -48,11 +48,15 @@ contract](schema-compiler.md) and [generated data operations](generated-data-ope
 
 Supported manifest members must survive normalization in their documented
 destination: persisted schema, compiler-only extras, or optional app client
-metadata. Unknown members at typed boundaries fail compilation. The opaque
-`connectors` and `agents` values are preserved only as app-owned client
-metadata when `label` is supplied; their presence does not generate provider
-integrations, agent execution, or database policy. They are not a way to extend
-the compiler's schema vocabulary. App generation does not accept arbitrary
+metadata. Unknown members at typed boundaries fail compilation. Typed
+`agents` (`#AgentManifest`) and `connectors` (`#ConnectorManifest`) arrays are
+preserved in app client metadata, validated at compile time (unique `id`,
+non-empty `label`, optional `role` checked against declared authorization
+roles, no unknown fields), and reconciled by `migrate` into
+`kernel_actor_membership` bindings (`actor_kind = 'agent'` and `'service'`,
+with removals gated by `--allow-retire`); their presence does not generate
+provider integrations, agent execution, or authorization policies. They are not
+a way to extend the compiler's schema vocabulary. App generation does not accept arbitrary
 routes, Rust services, raw SQL, lifecycle overrides, or deployment instructions.
 The optional integrations installer may compose platform-maintained webhook,
 notification, setup and supported sync handlers through thin generated wiring.
