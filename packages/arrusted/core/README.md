@@ -58,7 +58,7 @@ manifest: #AppManifest & {
 ```
 
 - `agents` bind with `actor_kind: "agent"`; `connectors` bind with `actor_kind: "service"`.
-- Each entry defaults to the app's runtime role (or pass an explicit `role` declared in `authorization.grants`).
+- Each entry defaults to `APP_KERNEL_ROLE` (`"member"` by default), or pass an explicit `role` declared in `authorization.roles` / `authorization.grants`.
 - Re-running `arrusted migrate` is idempotent. Removing a previously declared actor requires `--allow-retire`, which deactivates its membership (`active = false`). Human membership reconciliation never touches `agent` or `service` actors.
 
 ## Runtime Database Login Rotation

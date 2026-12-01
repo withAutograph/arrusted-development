@@ -244,9 +244,12 @@ session implementation. The schema compiler does not supply an MCP server.
 
 The supported manifest vocabulary below is current compiler behavior. Typed
 unknown members fail CUE/JSON compilation, and supported members must appear in
-the normalized schema, compiler extras, or app client metadata. `connectors`
-and `agents` are opaque app-owned client metadata, preserved with a required
-app `label`; they do not generate integrations or agents. The exact evidence
+the normalized schema, compiler extras, or app client metadata. Typed `agents`
+(`#AgentManifest`) and `connectors` (`#ConnectorManifest`) arrays are preserved
+in app client metadata (defaulting `client.label` to `app_id` if omitted),
+validated for unique IDs, known fields, and declared authorization roles, and
+provisioned into `kernel_actor_membership` by `migrate` (`actor_kind = 'agent'`
+/ `'service'`); they do not generate integrations or agent execution. The exact evidence
 predicates for Local, CI, Preview, and Production are in
 [contracts](contracts.md#evidence-classes). This compiler's tests and artifact
 checks establish local/CI evidence only; hosted claims require separate

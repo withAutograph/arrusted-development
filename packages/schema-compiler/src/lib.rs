@@ -621,6 +621,20 @@ fn validate_declared_non_human_actors(manifest: &AppManifest) -> Result<(), Comp
                     format!("{section} entry must be an object"),
                 ));
             };
+            let allowed_keys: &[&str] = if section == "connectors" {
+                &["id", "label", "role", "source_kind"]
+            } else {
+                &["id", "label", "role"]
+            };
+            for key in object.keys() {
+                if !allowed_keys.contains(&key.as_str()) {
+                    return Err(CompileError::new(
+                        "unknown_non_human_actor_field",
+                        format!("{path}.{key}"),
+                        format!("{section} entry contains unknown field `{key}`"),
+                    ));
+                }
+            }
             let id = object
                 .get("id")
                 .and_then(Value::as_str)
