@@ -66,6 +66,17 @@ type AuthorizationPolicyShape = {
     read_fields?: string[];
   }>;
 };
+type NonHumanActorEntry = {
+  id?: unknown;
+  label?: unknown;
+  role?: unknown;
+  source_kind?: unknown;
+};
+type DeclaredNonHumanActor = {
+  id: string;
+  role: string;
+  actorKind: "agent" | "service";
+};
 type Artifact = {
   schema: {
     app_id: string;
@@ -74,12 +85,53 @@ type Artifact = {
     models: unknown[];
     authorization?: AuthorizationPolicyShape;
   };
+  client?: {
+    id?: string;
+    label?: string;
+    agents?: unknown;
+    connectors?: unknown;
+  };
   extras?: {
     authorization_policy?: AuthorizationPolicyShape;
   };
 };
 function artifactPolicy(artifact: Artifact): AuthorizationPolicyShape | undefined {
   return artifact.extras?.authorization_policy ?? artifact.schema.authorization;
+}
+function declaredNonHumanActors(
+  artifact: Artifact | undefined,
+  defaultRole: string,
+): DeclaredNonHumanActor[] {
+  if (!artifact?.client) return [];
+  const declared: DeclaredNonHumanActor[] = [];
+  const seen = new Set<string>();
+  const sections: Array<{
+    key: "agents" | "connectors";
+    entries: unknown;
+    actorKind: "agent" | "service";
+  }> = [
+    { key: "agents", entries: artifact.client.agents, actorKind: "agent" },
+    { key: "connectors", entries: artifact.client.connectors, actorKind: "service" },
+  ];
+  for (const section of sections) {
+    if (!Array.isArray(section.entries)) continue;
+    for (const raw of section.entries as NonHumanActorEntry[]) {
+      const id = typeof raw?.id === "string" ? raw.id.trim() : "";
+      if (!id) {
+        throw new Error(`Declared ${section.key} entry is missing a non-empty id.`);
+      }
+      if (seen.has(id)) {
+        throw new Error(`Duplicate non-human actor id '${id}' across agents and connectors.`);
+      }
+      seen.add(id);
+      const role =
+        typeof raw?.role === "string" && raw.role.trim().length > 0
+          ? raw.role.trim()
+          : defaultRole;
+      declared.push({ id, role, actorKind: section.actorKind });
+    }
+  }
+  return declared;
 }
 export type AppliedSchema = {
   id: string;
@@ -739,6 +791,9 @@ export async function migrate(
     return await locked(input, async (client, url) => {
       const applied = await records(client);
       const previous = applied.at(-1);
+      const previousArtifact = previous
+        ? (JSON.parse(previous.artifact) as Artifact)
+        : undefined;
       await validateApplied(client, previous);
       const authExists = await validateAuth(client, authHash, authSchema);
       const samePortableBuild =
@@ -756,7 +811,16 @@ export async function migrate(
         await client.query("begin");
         try {
           await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
-          await bindRuntime(client, artifact, input, auth, membership, authSchema, kernelRole);
+          await bindRuntime(
+            client,
+            artifact,
+            input,
+            auth,
+            membership,
+            authSchema,
+            kernelRole,
+            applied,
+          );
           await client.query("commit");
         } catch (error) {
           await client.query("rollback");
@@ -774,6 +838,12 @@ export async function migrate(
         throw new Error(
           "The Auth package schema changed. An Auth upgrade plan is required; this migration has not changed the database.",
         );
+      assertNonHumanActorRetirementsAllowed(
+        previousArtifact,
+        artifact,
+        kernelRole,
+        input.allowRetire === true,
+      );
       const contract = transition(release, applied, compiler, input.allowRetire === true);
       // The ledger records applications, including a return to identical source.
       // Only the current release is a retry; its hash need not be unique in history.
@@ -798,7 +868,16 @@ export async function migrate(
         });
         await validateApplied(client, { schema: artifact.schema });
         await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
-        await bindRuntime(client, artifact, input, auth, membership, authSchema, kernelRole);
+        await bindRuntime(
+          client,
+          artifact,
+          input,
+          auth,
+          membership,
+          authSchema,
+          kernelRole,
+          applied,
+        );
         // Hash the normalized jsonb readback, so the stored record and later verification use identical bytes.
         const normalized = (
           await client.query("select $1::jsonb as schema", [JSON.stringify(artifact.schema)])
@@ -926,6 +1005,92 @@ async function findAuthorizedAuthLogins(
   return rows.map((row) => row.existing_auth_role);
 }
 
+function assertNonHumanActorRetirementsAllowed(
+  previousArtifact: Artifact | undefined,
+  artifact: Artifact,
+  kernelRole: string,
+  allowRetire: boolean,
+): void {
+  const currentIds = new Set(declaredNonHumanActors(artifact, kernelRole).map((actor) => actor.id));
+  const retired = declaredNonHumanActors(previousArtifact, kernelRole).filter(
+    (actor) => !currentIds.has(actor.id),
+  );
+  if (retired.length > 0 && !allowRetire) {
+    const ids = retired.map((actor) => `'${actor.id}' (${actor.actorKind})`).join(", ");
+    throw new Error(
+      `Schema removes previously declared non-human actor(s): ${ids}. Pass --allow-retire to deactivate their runtime bindings.`,
+    );
+  }
+}
+
+async function reconcileNonHumanActors(
+  client: PoolClient,
+  runtimeRole: string,
+  artifact: Artifact,
+  kernelRole: string,
+  applied: AppliedSchema[],
+): Promise<void> {
+  const currentDeclared = declaredNonHumanActors(artifact, kernelRole);
+  const currentIds = new Set(currentDeclared.map((actor) => actor.id));
+  const historicalIds = new Set<string>();
+  for (const record of applied) {
+    try {
+      const parsed = JSON.parse(record.artifact) as Artifact;
+      for (const actor of declaredNonHumanActors(parsed, kernelRole)) {
+        if (!currentIds.has(actor.id)) {
+          historicalIds.add(actor.id);
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  const deactivateActor = async (actorId: string, keepRole?: string) => {
+    const { rows } = await client.query<{ role: string; actor_kind: "agent" | "service" }>(
+      `select role, actor_kind
+         from public.kernel_actor_membership
+        where principal_name = $1::name
+          and app_id = $2
+          and customer_id = $3
+          and actor_id = $4
+          and actor_kind in ('agent', 'service')
+          and active = true
+          and fence_generation = 0`,
+      [runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, actorId],
+    );
+    for (const row of rows) {
+      if (keepRole !== undefined && row.role === keepRole) continue;
+      await kernel(client, "kernel_bind_actor_membership", {
+        principal_name: runtimeRole,
+        app_id: artifact.schema.app_id,
+        customer_id: artifact.schema.customer_id,
+        actor_id: actorId,
+        role: row.role,
+        actor_kind: row.actor_kind,
+        active: false,
+      });
+    }
+  };
+
+  for (const actorId of historicalIds) {
+    await deactivateActor(actorId);
+  }
+
+  for (const actor of currentDeclared) {
+    await deactivateActor(actor.id, actor.role);
+    await kernel(client, "kernel_bind_actor_membership", {
+      principal_name: runtimeRole,
+      app_id: artifact.schema.app_id,
+      customer_id: artifact.schema.customer_id,
+      actor_id: actor.id,
+      role: actor.role,
+      actor_kind: actor.actorKind,
+      active: true,
+    });
+  }
+}
+
 async function bindRuntime(
   client: PoolClient,
   artifact: Artifact,
@@ -934,6 +1099,7 @@ async function bindRuntime(
   membership: string,
   authSchema: string,
   kernelRole: string,
+  applied: AppliedSchema[] = [],
 ): Promise<void> {
   const { resource } = connectionTarget(input.databaseUrl);
   for (const login of input.runtimeLogins ?? []) {
@@ -1128,6 +1294,13 @@ async function bindRuntime(
     await client.query(
       `update ${quote(authSchema)}.member set "userId"="userId" where "organizationId"=$1`,
       [artifact.schema.customer_id],
+    );
+    await reconcileNonHumanActors(
+      client,
+      input.runtimeRole,
+      artifact,
+      kernelRole,
+      applied,
     );
   }
   if (input.authRole) {

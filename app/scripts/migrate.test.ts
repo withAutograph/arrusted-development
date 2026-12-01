@@ -29,13 +29,14 @@ const restorePoints = new PgDumpRestorePoints({ directory: path.join(directory, 
 let created = false;
 const releases = new Map<string, string>();
 
-function compile(name: string, fields: string, extraModels = "") {
+function compile(name: string, fields: string, extraModels = "", extraManifest = "") {
   const source = path.join(directory, `${name}.cue`);
   writeFileSync(
     source,
     `package schema\nmanifest: #AppManifest & {
     app_id: "starter", customer_id: "starter", version: "test-${name}", label: "Fixture"
     models: [{id: "note", kind: "entity", label: "Note", fields: [${fields}]}${extraModels}]
+    ${extraManifest}
   }\n`,
   );
   const release = compileApp({ source, outputDirectory: path.join(directory, name, "release") });
@@ -111,6 +112,22 @@ beforeAll(async () => {
     `${title}, {id: "three", label: "Three", type: "text"}, {id: "four", label: "Four", type: "text"}`,
   );
   compile("interrupted2", `${title}, {id: "two", label: "Two", type: "text"}`);
+  compile(
+    "actors-v1",
+    title,
+    "",
+    `agents: [{id: "triage-agent", label: "Triage Agent", role: "member"}]
+    connectors: [{id: "crm-sync", label: "CRM Sync", source_kind: "crm"}]`,
+  );
+  compile(
+    "actors-v2",
+    `${title}, ${detail}`,
+    "",
+    `connectors: [
+      {id: "crm-sync", label: "CRM Sync", source_kind: "crm"},
+      {id: "billing-sync", label: "Billing Sync", source_kind: "billing"},
+    ]`,
+  );
 }, 240000);
 
 afterAll(async () => {
@@ -498,3 +515,95 @@ suite("apply refuses a missing runtime URL before changing PostgreSQL", async ()
     "MIGRATION_DATABASE_URL must not target the production database during rehearsal.",
   );
 });
+
+suite(
+  "schema-declared non-human actors are provisioned, idempotent, and gated on --allow-retire",
+  async () => {
+    const actorsDb = `${database}_actors`;
+    const actorsRole = `${actorsDb}_runtime`;
+    const actorsUrl = new URL(connectionString);
+    actorsUrl.pathname = `/${actorsDb}`;
+    await admin.query(`create database "${actorsDb}"`);
+    await admin.query(
+      `create role "${actorsRole}" login password 'local-test-only' nosuperuser nocreatedb nocreaterole nobypassrls`,
+    );
+    const actorsPool = new Pool({ connectionString: actorsUrl.href });
+    const fetchMemberships = async () =>
+      (
+        await actorsPool.query<{
+          actor_id: string;
+          actor_kind: string;
+          role: string;
+          active: boolean;
+        }>(
+          `select actor_id, actor_kind, role, active
+             from kernel_actor_membership
+            where principal_name = $1
+            order by actor_id`,
+          [actorsRole],
+        )
+      ).rows;
+    try {
+      const v1 = {
+        ...input("actors-v1"),
+        databaseUrl: actorsUrl.href,
+        runtimeRole: actorsRole,
+        authRole: actorsRole,
+      };
+      expect((await migrate(v1)).applied).toBe(true);
+      expect(await fetchMemberships()).toEqual([
+        { actor_id: "crm-sync", actor_kind: "service", role: "member", active: true },
+        { actor_id: "triage-agent", actor_kind: "agent", role: "member", active: true },
+      ]);
+
+      // Idempotent rerun keeps declared actors active and human reconciliation leaves them untouched.
+      await actorsPool.query(
+        `insert into organization (id,name,slug,"createdAt") values ('starter','Starter','starter',now());
+         insert into "user" (id,name,email,"emailVerified") values ('human-1','Human','h@example.test',false);
+         insert into member (id,"organizationId","userId",role,"createdAt") values ('m-1','starter','human-1','member',now())`,
+      );
+      expect((await migrate(v1)).applied).toBe(false);
+      await actorsPool.query(`delete from member where id = 'm-1'`);
+      expect((await migrate(v1)).applied).toBe(false);
+      expect(
+        (await fetchMemberships()).filter((row) => row.actor_kind !== "human"),
+      ).toEqual([
+        { actor_id: "crm-sync", actor_kind: "service", role: "member", active: true },
+        { actor_id: "triage-agent", actor_kind: "agent", role: "member", active: true },
+      ]);
+
+      // Removing a declared non-human actor requires --allow-retire.
+      const v2 = {
+        ...input("actors-v2"),
+        databaseUrl: actorsUrl.href,
+        runtimeRole: actorsRole,
+        authRole: actorsRole,
+      };
+      await expect(migrate(v2)).rejects.toThrow(/triage-agent.*--allow-retire/);
+      expect(
+        (await fetchMemberships()).find((row) => row.actor_id === "triage-agent")?.active,
+      ).toBe(true);
+
+      // With allowRetire, the removed actor is deactivated and the new connector is bound.
+      expect((await migrate({ ...v2, allowRetire: true })).applied).toBe(true);
+      expect(
+        (await fetchMemberships()).filter((row) => row.actor_kind !== "human"),
+      ).toEqual([
+        { actor_id: "billing-sync", actor_kind: "service", role: "member", active: true },
+        { actor_id: "crm-sync", actor_kind: "service", role: "member", active: true },
+        { actor_id: "triage-agent", actor_kind: "agent", role: "member", active: false },
+      ]);
+    } finally {
+      await actorsPool.end();
+      const roles = (
+        await admin.query("select rolname from pg_roles where starts_with(rolname,$1)", [
+          `${actorsDb}_`,
+        ])
+      ).rows;
+      await admin.query(`drop database "${actorsDb}" with (force)`);
+      for (const { rolname } of roles)
+        await admin.query(`drop role "${String(rolname).replaceAll('"', '""')}"`);
+    }
+  },
+  120000,
+);
