@@ -3009,7 +3009,12 @@ begin
           'operation `' || write_op || '` on change_type `' || change_type_id || '` is not permitted by schema agent_writes.allow_mainline'
         );
       end if;
-      if not tombstone and change_type is not null and jsonb_typeof(change_type->'touches') = 'array' and jsonb_array_length(change_type->'touches') > 0 then
+      if not tombstone
+        and not coalesce((write->>'__kernel_lookup_or_create')::boolean, false)
+        and change_type is not null
+        and jsonb_typeof(change_type->'touches') = 'array'
+        and jsonb_array_length(change_type->'touches') > 0
+      then
         if (jsonb_typeof(custom_fields_json) = 'array' and jsonb_array_length(custom_fields_json) > 0)
           or jsonb_array_length(clear_custom_fields_json) > 0
           or (metadata_patch_json is not null and metadata_patch_json <> 'null'::jsonb)

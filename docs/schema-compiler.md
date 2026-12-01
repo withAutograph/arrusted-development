@@ -85,7 +85,10 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   allowance per write in a change set all-or-nothing — classifying `create` vs
   `update` by whether a mainline version already exists, and enforcing
   `change_type.touches` when non-empty — rejecting disallowed writes with
-  `authorization_denied` / `agent_mainline_forbidden`. Turn-marked agent
+  `authorization_denied` / `agent_mainline_forbidden`. When both
+  `#AuthorizationManifest` and `agent_writes` are declared, they are
+  conjunctive: an agent write must satisfy both the role's authorization grants
+  and `agent_writes.allow_mainline`. Turn-marked agent
   contexts (`kernel.actor_kind = 'agent'` / `agent: { turnId }`) remain
   restricted to work-session staging (`agent_canonical_write_forbidden`).
 - Schema transitions are additive by default: `migrate` refuses any candidate
