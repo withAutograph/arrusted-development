@@ -495,9 +495,10 @@ export type RecordAgentRunInput = {
   approvalBoundaries?: unknown[];
   compiledPreviewIds?: string[];
 };
+export type TerminalAgentRunStatus = Exclude<AgentRunStatus, "recorded">;
 export type UpdateAgentRunStatusInput = {
   runId: string;
-  status: AgentRunStatus;
+  status: TerminalAgentRunStatus;
   modelCalls?: unknown[];
   toolCalls?: unknown[];
   tokenUsage?: Record<string, unknown>;
@@ -1689,10 +1690,13 @@ export function createDataClient<const D extends DataDefinition>(
       await context.authorize("drafts.discard");
       return context.transaction(async (db) => {
         if (options?.reason !== undefined) {
-          await db.call("kernel_update_draft_notes", {
-            change_set_id: idValue,
-            notes: options.reason,
-          });
+          const pending = decodeDraftList(await db.call("kernel_list_draft_change_sets", {}));
+          if (pending.some((entry) => entry.id === idValue)) {
+            await db.call("kernel_update_draft_notes", {
+              change_set_id: idValue,
+              notes: options.reason,
+            });
+          }
         }
         return decodeAppliedChangeSet(
           await db.call("kernel_discard_draft_change_set", { change_set_id: idValue }),
@@ -1709,6 +1713,14 @@ export function createDataClient<const D extends DataDefinition>(
       });
     },
   };
+  const terminalAgentRunStatuses = new Set<string>([
+    "completed",
+    "validation_exhausted",
+    "budget_exhausted",
+    "runtime_error",
+    "cancelled",
+  ]);
+  const allAgentRunStatuses = new Set<string>(["recorded", ...terminalAgentRunStatuses]);
   const agentRuns: AgentRunsClient = {
     record: async (input = {}) => {
       keys(object(input), [
@@ -1728,6 +1740,21 @@ export function createDataClient<const D extends DataDefinition>(
       ]);
       const runId = input.runId ?? randomUUID();
       if (typeof runId !== "string" || !runId.trim()) invalid("runId must be a non-empty string");
+      if (
+        input.agentIdentityId !== undefined &&
+        (typeof input.agentIdentityId !== "string" || !input.agentIdentityId.trim())
+      )
+        invalid("agentIdentityId must be a non-empty string");
+      if (
+        input.executionProfileId !== undefined &&
+        (typeof input.executionProfileId !== "string" || !input.executionProfileId.trim())
+      )
+        invalid("executionProfileId must be a non-empty string");
+      if (
+        input.status !== undefined &&
+        (typeof input.status !== "string" || !allAgentRunStatuses.has(input.status))
+      )
+        invalid("status must be a valid agent run status");
       await context.authorize("agentRuns.record");
       return context.transaction(async (db) =>
         decodeStoredAgentRun(
@@ -1772,6 +1799,8 @@ export function createDataClient<const D extends DataDefinition>(
       ]);
       if (typeof input.runId !== "string" || !input.runId.trim())
         invalid("runId must be a non-empty string");
+      if (typeof input.status !== "string" || !terminalAgentRunStatuses.has(input.status))
+        invalid("status must be a valid terminal agent run status");
       await context.authorize("agentRuns.updateStatus");
       return context.transaction(async (db) =>
         decodeStoredAgentRun(

@@ -1426,6 +1426,18 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
   });
   const discarded = await reviewerOps.drafts.discard(draft2.id, { reason: "Wrong target" });
   expect(discarded.id).toBe(draft2.id);
+  // Retrying discard with a reason on an already-discarded draft is idempotent.
+  const discardedRetry = await reviewerOps.drafts.discard(draft2.id, { reason: "Wrong target" });
+  expect(discardedRetry.id).toBe(draft2.id);
+
+  // Runtime validation rejects non-terminal status on updateStatus.
+  await expect(
+    agentOps.agentRuns.updateStatus({
+      runId: run.run_id,
+      // @ts-expect-error "recorded" is not a terminal agent run status.
+      status: "recorded",
+    }),
+  ).rejects.toThrow("contract_validation_failed");
 
   const discardedList = await reviewerOps.drafts.list({ status: "discarded" });
   expect(discardedList.find((entry) => entry.id === draft2.id)?.notes).toBe("Wrong target");
