@@ -82,7 +82,7 @@ jobs:
             --compiler-bin "${compiler_bin}" \
             --cue-bin "${cue_bin}"
       - name: Upload CLI tarball
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arrusted-cli-${{ matrix.target }}
           path: dist-npm/${{ matrix.target }}/*.tgz
@@ -119,12 +119,12 @@ jobs:
         with:
           install_args: bun node cue conda:postgresql
       - name: Download linux-x64 CLI tarball
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arrusted-cli-linux-x64
           path: dist-npm/release
       - name: Download darwin-arm64 CLI tarball
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arrusted-cli-darwin-arm64
           path: dist-npm/release
@@ -161,7 +161,7 @@ jobs:
         run: |
           mise exec -- vp test --config app/vite.config.ts --run app/scripts/clean-machine.test.ts
       - name: Upload verified npm release tarballs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arrusted-npm-release-tarballs
           path: dist-npm/release/*.tgz
@@ -182,7 +182,7 @@ jobs:
           install_args: bun node
           install_dependencies: 'false'
       - name: Download verified npm release tarballs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arrusted-npm-release-tarballs
           path: dist-npm/release
@@ -292,7 +292,7 @@ jobs:
               console.log("Verified latest Check run(s) on commit:", latest);
             '
       - name: Download verified npm release tarballs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: arrusted-npm-release-tarballs
           path: dist-npm/release
