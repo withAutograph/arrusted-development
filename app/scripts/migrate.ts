@@ -819,7 +819,7 @@ export async function migrate(
             membership,
             authSchema,
             kernelRole,
-            previousArtifact,
+            applied,
           );
           await client.query("commit");
         } catch (error) {
@@ -838,6 +838,12 @@ export async function migrate(
         throw new Error(
           "The Auth package schema changed. An Auth upgrade plan is required; this migration has not changed the database.",
         );
+      assertNonHumanActorRetirementsAllowed(
+        previousArtifact,
+        artifact,
+        kernelRole,
+        input.allowRetire === true,
+      );
       const contract = transition(release, applied, compiler, input.allowRetire === true);
       // The ledger records applications, including a return to identical source.
       // Only the current release is a retry; its hash need not be unique in history.
@@ -870,7 +876,7 @@ export async function migrate(
           membership,
           authSchema,
           kernelRole,
-          previousArtifact,
+          applied,
         );
         // Hash the normalized jsonb readback, so the stored record and later verification use identical bytes.
         const normalized = (
@@ -999,24 +1005,46 @@ async function findAuthorizedAuthLogins(
   return rows.map((row) => row.existing_auth_role);
 }
 
-async function reconcileNonHumanActors(
-  client: PoolClient,
-  runtimeRole: string,
+function assertNonHumanActorRetirementsAllowed(
+  previousArtifact: Artifact | undefined,
   artifact: Artifact,
   kernelRole: string,
-  previousArtifact: Artifact | undefined,
   allowRetire: boolean,
-): Promise<void> {
-  const currentDeclared = declaredNonHumanActors(artifact, kernelRole);
-  const previousDeclared = declaredNonHumanActors(previousArtifact, kernelRole);
-  const currentById = new Map(currentDeclared.map((actor) => [actor.id, actor]));
-
-  const retired = previousDeclared.filter((actor) => !currentById.has(actor.id));
+): void {
+  const currentIds = new Set(declaredNonHumanActors(artifact, kernelRole).map((actor) => actor.id));
+  const retired = declaredNonHumanActors(previousArtifact, kernelRole).filter(
+    (actor) => !currentIds.has(actor.id),
+  );
   if (retired.length > 0 && !allowRetire) {
     const ids = retired.map((actor) => `'${actor.id}' (${actor.actorKind})`).join(", ");
     throw new Error(
       `Schema removes previously declared non-human actor(s): ${ids}. Pass --allow-retire to deactivate their runtime bindings.`,
     );
+  }
+}
+
+async function reconcileNonHumanActors(
+  client: PoolClient,
+  runtimeRole: string,
+  artifact: Artifact,
+  kernelRole: string,
+  applied: AppliedSchema[],
+): Promise<void> {
+  const currentDeclared = declaredNonHumanActors(artifact, kernelRole);
+  const currentIds = new Set(currentDeclared.map((actor) => actor.id));
+  const historicalIds = new Set<string>();
+  for (const record of applied) {
+    let parsed: Artifact | undefined;
+    try {
+      parsed = JSON.parse(record.artifact) as Artifact;
+    } catch {
+      continue;
+    }
+    for (const actor of declaredNonHumanActors(parsed, kernelRole)) {
+      if (!currentIds.has(actor.id)) {
+        historicalIds.add(actor.id);
+      }
+    }
   }
 
   const deactivateActor = async (actorId: string, keepRole?: string) => {
@@ -1046,8 +1074,8 @@ async function reconcileNonHumanActors(
     }
   };
 
-  for (const actor of retired) {
-    await deactivateActor(actor.id);
+  for (const actorId of historicalIds) {
+    await deactivateActor(actorId);
   }
 
   for (const actor of currentDeclared) {
@@ -1072,7 +1100,7 @@ async function bindRuntime(
   membership: string,
   authSchema: string,
   kernelRole: string,
-  previousArtifact?: Artifact,
+  applied: AppliedSchema[] = [],
 ): Promise<void> {
   const { resource } = connectionTarget(input.databaseUrl);
   for (const login of input.runtimeLogins ?? []) {
@@ -1273,8 +1301,7 @@ async function bindRuntime(
       input.runtimeRole,
       artifact,
       kernelRole,
-      previousArtifact,
-      input.allowRetire === true,
+      applied,
     );
   }
   if (input.authRole) {
