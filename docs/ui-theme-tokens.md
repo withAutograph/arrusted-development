@@ -1,0 +1,263 @@
+# `@arrusted/ui` Public Theme Token Contract
+
+This document defines the public CSS custom property contract shipped by `@arrusted/ui/styles.css` (a Tailwind v4 stylesheet fragment built from `packages/design-systems/core/tokens/theme.css` and `packages/modules/editable-grid/*.css`).
+
+## Stability Guarantee
+
+- **Public tokens:** Every CSS custom property listed in this reference is part of the public `@arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. Because `@arrusted/ui/styles.css` declares tokens in a Tailwind v4 `@theme` block, Tailwind emits each variable into the compiled CSS when referenced by a generated utility or consumer rule.
+- **Additive changes:** New public tokens may be added in minor/alpha releases with sensible defaults.
+- **Private / unlisted tokens:** Any CSS custom property not listed here (including internal AG Grid `--ag-*` bridge mappings or component-local helper properties) is private and may change between releases without notice.
+
+## Applying a Custom Theme
+
+`@arrusted/ui/styles.css` ships Tailwind v4 `@source` and `@theme` directives. Import it inside your application's CSS entrypoint **after** `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
+
+```css
+/* app/globals.css */
+@import "tailwindcss";
+@import "@arrusted/ui/styles.css";
+@import "./theme.css";
+```
+
+```css
+/* app/theme.css */
+:root {
+  --color-action-primary: #1d4ed8;
+  --color-action-primary-hover: #1e40af;
+  --color-action-primary-ink: #1e3a8a;
+  --color-bg-page: #ffffff;
+  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --radius-control: 6px;
+}
+```
+
+### Custom & Self-Hosted Fonts
+
+Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-sans` and/or `--font-mono` to your family:
+
+```css
+@font-face {
+  font-family: "Brand Sans";
+  src: url("/fonts/brand-sans.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+:root {
+  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+}
+```
+
+---
+
+## 1. Value / Palette Tokens
+
+Base color values that semantic tokens reference by default. Overriding these at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
+
+| Token | Default | Role |
+|---|---|---|
+| `--color-blue-500` | `#8192ff` | Primary accent base |
+| `--color-blue-600` | `#6b7de2` | Primary accent hover |
+| `--color-blue-700` | `#4d5fc2` | Primary accent dark ink |
+| `--color-blue-50` | `#f5f4ff` | Primary accent soft tint |
+| `--color-ink-900` | `#292929` | Primary ink / foreground |
+| `--color-ink-700` | `#4e5253` | Secondary ink |
+| `--color-ink-500` | `#747778` | Muted ink |
+| `--color-ink-300` | `#a9adaf` | Disabled ink |
+| `--color-canvas` | `#fafaf9` | Page canvas background |
+| `--color-surface` | `#fefefe` | Elevated surface background |
+| `--color-border` | `rgba(41, 41, 41, 0.08)` | Subtle hairline border |
+| `--color-ink-border-strong` | `rgba(41, 41, 41, 0.16)` | Strong border |
+| `--color-success` | `#17b196` | Success accent |
+| `--color-success-bg` | `#e6fbf7` | Success soft surface |
+| `--color-success-ink` | `#087463` | Success text ink |
+| `--color-warning` | `#eb8526` | Warning accent |
+| `--color-warning-bg` | `#ffeede` | Warning soft surface |
+| `--color-warning-ink` | `#9a4a09` | Warning text ink |
+| `--color-danger` | `#f45d48` | Danger / error accent |
+| `--color-danger-bg` | `#ffebe9` | Danger soft surface |
+| `--color-danger-ink` | `#a72f20` | Danger text ink |
+| `--color-chart-yellow` | `#f0b24a` | Chart series palette (yellow) |
+| `--color-chart-green` | `#17b196` | Chart series palette (green) |
+| `--color-chart-blue` | `#8192ff` | Chart series palette (blue) |
+| `--color-chart-coral` | `#cf6045` | Chart series palette (coral) |
+
+---
+
+## 2. Semantic Color Tokens
+
+Components reference these tokens directly. Prefer overriding semantic tokens when re-theming surfaces, text, actions, borders, and statuses.
+
+| Token | Default | Role |
+|---|---|---|
+| `--color-bg-page` | `var(--color-canvas)` | App / page background |
+| `--color-bg-surface` | `var(--color-surface)` | Card, panel, and input surface |
+| `--color-bg-subtle` | `#f8f8f8` | Subtle secondary surface |
+| `--color-bg-selected` | `var(--color-blue-50)` | Selected row / option fill |
+| `--color-bg-hover` | `rgba(41, 41, 41, 0.04)` | Interactive hover tint |
+| `--color-bg-muted` | `rgba(41, 41, 41, 0.06)` | Muted control fill |
+| `--color-bg-accent-soft` | `var(--color-blue-50)` | Soft accent highlight |
+| `--color-bg-pill-subtle` | `rgba(41, 41, 41, 0.05)` | Subtle pill / badge fill |
+| `--color-bg-skeleton` | `rgba(41, 41, 41, 0.08)` | Skeleton placeholder fill |
+| `--color-bg-toggle-off` | `rgba(41, 41, 41, 0.16)` | Off-state toggle track |
+| `--color-bg-overlay` | `rgba(41, 41, 41, 0.18)` | Modal / sheet backdrop |
+| `--color-bg-canvas-grid` | `rgba(245, 246, 247, 0.96)` | Canvas workspace background |
+| `--color-canvas-grid-dot` | `rgba(156, 163, 175, 0.26)` | Canvas background dot grid |
+| `--color-bg-translucent-surface` | `rgba(254, 254, 254, 0.9)` | Translucent floating surface |
+| `--color-text-primary` | `var(--color-ink-900)` | Primary body & heading text |
+| `--color-text-secondary` | `var(--color-ink-700)` | Secondary labels & subtitles |
+| `--color-text-muted` | `var(--color-ink-500)` | Muted metadata & captions |
+| `--color-text-disabled` | `var(--color-ink-300)` | Disabled control text |
+| `--color-text-inverse` | `var(--color-surface)` | Text on dark / accent fills |
+| `--color-action-primary` | `var(--color-blue-500)` | Primary button / focus accent |
+| `--color-action-primary-hover` | `var(--color-blue-600)` | Primary button hover |
+| `--color-action-primary-ink` | `var(--color-blue-700)` | Primary link / accent text |
+| `--color-border-subtle` | `var(--color-border)` | Default divider / card border |
+| `--color-border-strong` | `var(--color-ink-border-strong)` | Emphasized / input border |
+| `--color-status-success` | `var(--color-success)` | Success indicator |
+| `--color-status-success-bg` | `var(--color-success-bg)` | Success banner / badge fill |
+| `--color-status-success-ink` | `var(--color-success-ink)` | Success text |
+| `--color-status-warning` | `var(--color-warning)` | Warning indicator |
+| `--color-status-warning-bg` | `var(--color-warning-bg)` | Warning banner / badge fill |
+| `--color-status-warning-ink` | `var(--color-warning-ink)` | Warning text |
+| `--color-status-danger` | `var(--color-danger)` | Error / danger indicator |
+| `--color-status-danger-bg` | `var(--color-danger-bg)` | Error banner / invalid cell fill |
+| `--color-status-danger-ink` | `var(--color-danger-ink)` | Error text |
+| `--color-chart-1` | `var(--color-chart-blue)` | Chart series 1 |
+| `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 |
+| `--color-chart-3` | `var(--color-chart-yellow)` | Chart series 3 |
+| `--color-chart-4` | `var(--color-chart-coral)` | Chart series 4 |
+
+---
+
+## 3. Editable-Grid Surface Tokens
+
+Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter indicators.
+
+| Token | Default | Role |
+|---|---|---|
+| `--color-bg-edit-strip` | `#ecf0fb` | Staged row-meta annotation strip background |
+| `--color-bg-filter-indicator` | `#fef9e8` | Active bulk-filter banner background |
+| `--color-border-filter-indicator` | `#f0d56b` | Active bulk-filter banner border |
+| `--color-border-filter-indicator-strong` | `#d4b85b` | Active bulk-filter banner strong border |
+| `--color-text-filter-indicator` | `#7a5b00` | Active bulk-filter banner text |
+| `--color-text-filter-indicator-strong` | `#5a4400` | Active bulk-filter banner emphasized text |
+
+---
+
+## 4. Typography Tokens
+
+| Token | Default | Role |
+|---|---|---|
+| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack |
+| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Monospace / code / ID font stack |
+| `--font-weight-normal` | `400` | Regular weight |
+| `--font-weight-medium` | `500` | Medium weight |
+| `--font-weight-semibold` | `600` | Semibold weight |
+| `--text-micro` | `11px` | Micro labels |
+| `--text-caption` | `12px` | Captions & helper text |
+| `--text-control-xs` | `12px` | Extra-small control text |
+| `--text-control-sm` | `13px` | Small control text |
+| `--text-control-md` | `14px` | Default control text |
+| `--text-control-lg` | `15px` | Large control text |
+| `--text-body` | `14px` | Body copy |
+| `--text-badge-xs` | `10px` | Compact badge text |
+| `--text-record-detail-meta` | `10px` | Record detail metadata |
+| `--text-record-detail-title` | `24px` | Record detail heading |
+| `--text-title` | `16px` | Card / panel title |
+| `--text-section-title` | `18px` | Section heading |
+| `--text-page-title` | `32px` | Page title |
+| `--text-display-sm` | `32px` | Compact display figure |
+| `--leading-micro` | `16px` | Line height for `--text-micro` |
+| `--leading-caption` | `20px` | Line height for `--text-caption` |
+| `--leading-body` | `20px` | Line height for `--text-body` |
+| `--leading-badge-xs` | `12px` | Line height for `--text-badge-xs` |
+| `--leading-record-detail-meta` | `12px` | Line height for record detail metadata |
+| `--leading-record-detail-title` | `36px` | Line height for record detail heading |
+| `--leading-prose` | `24px` | Line height for multi-line prose |
+| `--leading-title` | `24px` | Line height for `--text-title` |
+| `--leading-section-title` | `28px` | Line height for `--text-section-title` |
+| `--leading-page-title` | `48px` | Line height for `--text-page-title` |
+| `--tracking-normal` | `0` | Default letter spacing |
+| `--tracking-label` | `0.06em` | Uppercase label tracking |
+| `--tracking-micro` | `0.08em` | Micro uppercase tracking |
+| `--tracking-tight` | `-0.02em` | Tight display / title tracking |
+
+---
+
+## 5. Spacing, Radius, Elevation, Focus Ring & Z-Index Tokens
+
+### Spacing
+
+| Token | Default |
+|---|---|
+| `--space-px` | `1px` |
+| `--space-0` | `0` |
+| `--space-0-5` | `2px` |
+| `--space-1` | `4px` |
+| `--space-1-5` | `6px` |
+| `--space-2` | `8px` |
+| `--space-2-5` | `10px` |
+| `--space-3` | `12px` |
+| `--space-4` | `16px` |
+| `--space-5` | `20px` |
+| `--space-6` | `24px` |
+| `--space-8` | `32px` |
+| `--space-control-x` | `var(--space-3)` |
+| `--space-control-y` | `var(--space-2)` |
+
+### Border Radii
+
+| Token | Default | Role |
+|---|---|---|
+| `--radius-xs` | `4px` | Badges, tags, tight controls |
+| `--radius-control` | `8px` | Buttons, inputs, selects |
+| `--radius-panel` | `10px` | Popovers, menus |
+| `--radius-shell` | `12px` | App shell containers |
+| `--radius-card` | `14px` | Standard cards |
+| `--radius-banner` | `16px` | Status & summary banners |
+| `--radius-card-lg` | `20px` | Large dashboard cards |
+| `--radius-record-detail-panel` | `24px` | Record detail drawer / panel |
+| `--radius-pill` | `9999px` | Pill badges & chips |
+
+### Shadows
+
+| Token | Default | Role |
+|---|---|---|
+| `--shadow-subtle` | `0 1px 2px rgba(41, 41, 41, 0.06)` | Hairline surface lift |
+| `--shadow-control` | `0 2px 8px rgba(99, 102, 241, 0.2)` | Primary control emphasis |
+| `--shadow-control-raised` | `0 2px 1px rgba(0, 0, 0, 0.06)` | Raised button / segmented control |
+| `--shadow-raised` | `0 4px 24px rgba(0, 0, 0, 0.08)` | Floating popovers & menus |
+| `--shadow-card` | `0 10px 30px rgba(41, 41, 41, 0.08)` | Modals & elevated cards |
+| `--shadow-card-soft` | `0 1px 12px 1px rgba(68, 102, 136, 0.04)` | Soft dashboard card lift |
+| `--shadow-banner` | `0 1px 6px rgba(68, 102, 136, 0.04)` | Soft banner lift |
+
+### Focus Ring & Z-Index
+
+| Token | Default | Role |
+|---|---|---|
+| `--ring-focus-width` | `2px` | `:focus-visible` outline width |
+| `--ring-focus-offset` | `2px` | `:focus-visible` outline offset |
+| `--z-popover` | `40` | Popovers, menus, pickers |
+| `--z-overlay` | `50` | Modals, drawers, sheets |
+
+---
+
+## 6. Component Sizing & Layout Tokens
+
+These component-level sizing and grid-track tokens are also stable across non-breaking releases:
+
+- **Controls & inputs:** `--size-control-xs` (`24px`), `--size-control-sm` (`32px`), `--size-control-md` (`40px`), `--size-control-lg` (`48px`), `--size-input-xs` (`28px`), `--size-input-sm` (`32px`), `--size-input-md` (`40px`), `--size-input-lg` (`48px`), `--size-checkbox` (`16px`), `--size-status-dot` (`8px`), `--size-divider` (`1px`), `--size-timeline-dot` (`10px`).
+- **Toggles & icons:** `--size-toggle-track-width` (`44px`), `--size-toggle-track-height` (`24px`), `--size-toggle-thumb` (`16px`), `--size-icon-xs` (`12px`), `--size-icon-sm` (`14px`), `--size-icon-md` (`16px`), `--size-icon-lg` (`20px`), `--size-icon-xl` (`24px`), `--size-avatar-md` (`40px`), `--size-avatar-lg` (`48px`).
+- **Grid editors & row chrome:** `--size-editor-amount` (`110px`), `--size-editor-money-currency` (`120px`), `--size-editor-money-period` (`140px`), `--size-editor-bool-option-min` (`60px`), `--size-editor-value-select-min` (`192px`), `--size-editor-popover-sm` (`280px`), `--size-editor-popover-md` (`360px`), `--size-editor-popover-lg` (`520px`), `--size-editor-money-rate` (`420px`), `--size-editor-options-max-height` (`240px`), `--size-row-meta-height` (`28px`), `--size-row-meta-indent` (`48px`).
+- **Layout containers & panels:** `--size-agent-panel-width` (`380px`), `--size-step-index` (`36px`), `--size-form-column-min` (`260px`), `--size-detail-label-column` (`140px`), `--size-record-detail-label-column` (`160px`), `--size-detail-value-column` (`160px`), `--size-chart-bar-height` (`12px`), `--size-chart-control-min-width` (`128px`), `--size-skeleton-line` (`12px`), `--size-skeleton-short` (`160px`), `--size-skeleton-long` (`256px`), `--size-org-chart-node` (`240px`), `--size-nav-side-width` (`256px`), `--size-popover-min-width` (`224px`), `--size-modal-sm` (`512px`), `--size-modal-md` (`768px`), `--size-modal-lg` (`1024px`), `--size-modal-max-height` (`90vh`), `--size-sheet-width` (`480px`), `--size-sheet-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-toast-width` (`360px`), `--size-toast-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-progress-ring` (`88px`), `--size-step-marker` (`32px`), `--size-date-cell` (`36px`), `--size-date-nav-button` (`32px`), `--size-date-action-slot` (`64px`), `--size-date-picker-popover` (`min(20rem, calc(100vw - 2rem), calc(100vh - 2rem))`), `--size-as-of-date-calendar` (`min(20rem, calc(100vw - 2rem), calc(100vh - 6rem))`).
+- **Grid track templates:** `--layout-chart-row` (`140px 1fr 72px`), `--layout-filter-row` (`1fr 140px 1fr`), `--layout-date-picker-month` (`auto 1fr auto`).
+
+---
+
+## Deferred Follow-Ups (Tracked in #52)
+
+- Compact ~30-token semantic tier with derived component defaults.
+- Built-in theme presets (`@arrusted/ui/themes/<name>.css`) and formal CSS `@layer` ordering.
+- Dark mode / `data-theme` & `prefers-color-scheme` hooks.
+- CI lint guard preventing raw colors/sizes outside the token layer.
