@@ -113,6 +113,7 @@ fn test_schema(customer_id: &str) -> Schema {
             touches: vec![FieldId::from("name")],
             required: vec![FieldId::from("name")],
         }],
+        agent_writes: None,
     }
 }
 
@@ -145,6 +146,7 @@ fn single_model_schema_with_version(customer_id: &str, model_id: &str, version: 
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
@@ -186,6 +188,7 @@ fn unique_ref_schema(customer_id: &str) -> Schema {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
@@ -3949,6 +3952,7 @@ fn known_aliases_materializes_and_round_trips_as_text_list() {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     };
     materialize_schema(&mut db.client, &schema).unwrap();
 
@@ -4059,6 +4063,7 @@ fn iso_fields_materialize_and_round_trip_as_text() {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     };
     materialize_schema(&mut db.client, &schema).unwrap();
 
@@ -4179,6 +4184,7 @@ fn enum_field_materializes_round_trips_and_orphan_options_render_null() {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     };
     materialize_schema(&mut db.client, &schema).unwrap();
 
@@ -9857,6 +9863,7 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
             touches: vec![],
             required: vec![],
         }],
+        agent_writes: None,
     };
     materialize_schema(&mut db.client, &schema).unwrap();
     apply_change_set(

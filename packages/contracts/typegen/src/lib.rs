@@ -156,6 +156,28 @@ fn render_contract_wire_types(output: &mut String) {
             field("models", "Model[]"),
             optional_field("custom_fields", "readonly CustomFieldDefinition[]"),
             field("change_types", "ChangeType[]"),
+            optional_field("agent_writes", "AgentWritesPolicy | null"),
+        ],
+    );
+    render_inline_string_union(
+        output,
+        "AgentWriteOperation",
+        &["create", "update", "delete"],
+    );
+    render_object_type(
+        output,
+        "AgentWriteAllowance",
+        &[
+            field("change_type", "ChangeTypeId"),
+            field("operations", "AgentWriteOperation[]"),
+        ],
+    );
+    render_object_type(
+        output,
+        "AgentWritesPolicy",
+        &[
+            field("default", "\"draft\""),
+            optional_field("allow_mainline", "AgentWriteAllowance[]"),
         ],
     );
     render_model_type(output, "ModelId", "FieldId");
@@ -393,6 +415,28 @@ fn render_app_wire_types(output: &mut String, spec: &AppClientSpec<'_>) {
             field("models", "Model[]"),
             optional_field("custom_fields", "readonly CustomFieldDefinition[]"),
             field("change_types", "ChangeType[]"),
+            optional_field("agent_writes", "AgentWritesPolicy | null"),
+        ],
+    );
+    render_inline_string_union(
+        output,
+        "AgentWriteOperation",
+        &["create", "update", "delete"],
+    );
+    render_object_type(
+        output,
+        "AgentWriteAllowance",
+        &[
+            field("change_type", &change_type_union),
+            field("operations", "AgentWriteOperation[]"),
+        ],
+    );
+    render_object_type(
+        output,
+        "AgentWritesPolicy",
+        &[
+            field("default", "\"draft\""),
+            optional_field("allow_mainline", "AgentWriteAllowance[]"),
         ],
     );
     render_record_key(output, "string", "string");
@@ -2281,6 +2325,7 @@ fn assert_contract_shapes() {
             models: _,
             custom_fields: _,
             change_types: _,
+            agent_writes: _,
         } = value;
     }
     fn model(value: &Model) {
@@ -3415,6 +3460,7 @@ mod literal_union_tests {
             }],
             custom_fields: Vec::new(),
             change_types: Vec::new(),
+            agent_writes: None,
         };
         let app_generated = generated_app_typescript(&AppClientSpec {
             command: "typegen test",

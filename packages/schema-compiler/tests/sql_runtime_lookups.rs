@@ -54,6 +54,7 @@ fn lookup_models_use_the_generic_substrate_and_entities_get_metadata_storage() {
             models: vec![lookup, entity],
             custom_fields: vec![],
             change_types: vec![],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],

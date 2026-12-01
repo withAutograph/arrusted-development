@@ -103,6 +103,7 @@ fn compiled() -> CompiledManifest {
             models: vec![department, employee],
             custom_fields: vec![custom_field],
             change_types: vec![],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],

@@ -242,6 +242,34 @@ pub struct App {
     pub agents: Value,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentWriteOperation {
+    Create,
+    Update,
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWriteAllowance {
+    pub change_type: ChangeTypeId,
+    pub operations: Vec<AgentWriteOperation>,
+}
+
+fn default_agent_writes_mode() -> String {
+    "draft".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWritesPolicy {
+    #[serde(default = "default_agent_writes_mode")]
+    pub default: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_mainline: Vec<AgentWriteAllowance>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schema {
@@ -253,6 +281,8 @@ pub struct Schema {
     pub custom_fields: Vec<CustomFieldDefinition>,
     #[serde(default)]
     pub change_types: Vec<ChangeType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_writes: Option<AgentWritesPolicy>,
 }
 
 impl Schema {

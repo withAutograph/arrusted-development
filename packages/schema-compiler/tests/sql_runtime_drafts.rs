@@ -204,6 +204,7 @@ fn compiled_schema() -> CompiledManifest {
                 touches: vec![],
                 required: vec![],
             }],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],
@@ -975,4 +976,367 @@ fn assert_error(value: &Value, code: &str, message: &str) {
         value,
         &json!({"ok":false,"error":{"code":code,"message":message,"details":[]}})
     );
+}
+
+#[test]
+fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let principal: String = client.query_one("select session_user::text", &[])?.get(0);
+        // Bind an agent actor and a service actor on this policy-absent schema.
+        for (actor_id, actor_kind) in [("bot-agent", "agent"), ("sync-worker", "service")] {
+            let bound = call_sql!(
+                client,
+                "kernel_bind_actor_membership",
+                json!({
+                    "principal_name": principal,
+                    "app_id": "draft_app",
+                    "customer_id": "tenant_a",
+                    "actor_id": actor_id,
+                    "role": "reviewer",
+                    "actor_kind": actor_kind
+                })
+            )?;
+            assert_eq!(bound["ok"], true, "{bound:#}");
+        }
+
+        // Human actor creates a baseline company record on mainline.
+        let company_id = Uuid::new_v4();
+        let created = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "draft-reviewer",
+                "source_kind": "user",
+                "idempotency_key": "agent-policy-seed",
+                "writes": [{
+                    "model_id": "company",
+                    "new_record_id": company_id,
+                    "effective_start": "2026-01-01",
+                    "values": {"name": {"type": "text", "value": "Acme"}}
+                }]
+            })
+        )?;
+        assert_eq!(created["ok"], true, "{created:#}");
+
+        // Service actor can still write mainline directly.
+        client.batch_execute("set kernel.actor_id='sync-worker'")?;
+        let svc_write = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "sync-worker",
+                "source_kind": "integration_crm",
+                "idempotency_key": "agent-policy-service-ok",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-02",
+                    "values": {"name": {"type": "text", "value": "Acme Sync"}}
+                }]
+            })
+        )?;
+        client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
+        assert_eq!(svc_write["ok"], true, "{svc_write:#}");
+
+        // 1. Default (no agent_writes declared): agent mainline write is refused.
+        let refused_default = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": "run-1",
+                "idempotency_key": "agent-default-refused",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Unauthorized"}}
+                }]
+            })
+        )?;
+        assert_eq!(refused_default["ok"], false, "{refused_default:#}");
+        assert_eq!(refused_default["error"]["code"], "authorization_denied");
+        assert_eq!(
+            refused_default["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Agent draft with non-agent source_kind is refused.
+        let bad_provenance = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "bot-agent",
+                "source_kind": "user",
+                "idempotency_key": "agent-bad-provenance",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Draft Bad Prov"}}
+                }]
+            })
+        )?;
+        assert_eq!(bad_provenance["ok"], false, "{bad_provenance:#}");
+        assert_eq!(
+            bad_provenance["error"]["details"][0]["code"],
+            "agent_provenance_required"
+        );
+
+        // Agent draft with source_kind = "agent" + source_ref succeeds.
+        let run_id = "agent-policy-run-1";
+        let run = call_sql!(
+            client,
+            "kernel_record_agent_run",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "run_id": run_id,
+                "agent_identity_id": "bot-agent",
+                "execution_profile_id": "default",
+                "status": "completed"
+            })
+        )?;
+        assert_eq!(run["ok"], true, "{run:#}");
+        let draft_ok = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "idempotency_key": "agent-draft-ok",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Draft OK"}}
+                }]
+            })
+        )?;
+        assert_eq!(draft_ok["ok"], true, "{draft_ok:#}");
+
+        // 2. Activate a schema revision with agent_writes allowing update on company_update.
+        let mut schema_with_policy = compiled_schema().schema;
+        schema_with_policy.agent_writes = Some(kernel::AgentWritesPolicy {
+            default: "draft".to_string(),
+            allow_mainline: vec![kernel::AgentWriteAllowance {
+                change_type: ChangeTypeId::from("company_update"),
+                operations: vec![kernel::AgentWriteOperation::Update],
+            }],
+        });
+        let policy_schema_json = serde_json::to_value(&schema_with_policy)?;
+        client.execute(
+            "update schema_revision set schema = $1, base_schema = $1 where id = $2",
+            &[&policy_schema_json, &revision_id],
+        )?;
+
+        // Allowed change_type + update succeeds on mainline.
+        let allowed_update = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-allowed-update",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-04",
+                    "values": {"name": {"type": "text", "value": "Acme Allowed"}}
+                }]
+            })
+        )?;
+        assert_eq!(allowed_update["ok"], true, "{allowed_update:#}");
+
+        // Allowed mainline write with spoofed non-agent source_kind is refused.
+        let spoofed_mainline = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "user",
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-spoofed-mainline",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-04",
+                    "values": {"name": {"type": "text", "value": "Spoofed"}}
+                }]
+            })
+        )?;
+        assert_eq!(spoofed_mainline["ok"], false, "{spoofed_mainline:#}");
+        assert_eq!(
+            spoofed_mainline["error"]["details"][0]["code"],
+            "agent_provenance_required"
+        );
+
+        // Disallowed create via new external_key on an update-only rule is refused.
+        let refused_ext_create = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-ext-create",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "external_key", "value": "brand-new-ext"},
+                    "effective_start": "2026-01-05",
+                    "values": {"name": {"type": "text", "value": "Sneaky Create"}}
+                }]
+            })
+        )?;
+        assert_eq!(refused_ext_create["ok"], false, "{refused_ext_create:#}");
+        assert_eq!(
+            refused_ext_create["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Disallowed tombstone delete on an update-only rule is refused.
+        let refused_delete = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-delete",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-05",
+                    "tombstones_record": true
+                }]
+            })
+        )?;
+        assert_eq!(refused_delete["ok"], false, "{refused_delete:#}");
+        assert_eq!(
+            refused_delete["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Disallowed operation (create) on allowed change_type is refused.
+        let refused_create = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-create",
+                "writes": [{
+                    "model_id": "company",
+                    "new_record_id": Uuid::new_v4(),
+                    "effective_start": "2026-01-05",
+                    "values": {"name": {"type": "text", "value": "New Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(refused_create["ok"], false, "{refused_create:#}");
+        assert_eq!(
+            refused_create["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+
+        // Mixed change set (allowed update + disallowed create) is refused whole (all-or-nothing).
+        let refused_mixed = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "bot-agent",
+                "source_kind": "agent",
+                "source_ref": run_id,
+                "change_type_id": "company_update",
+                "idempotency_key": "agent-refused-mixed",
+                "writes": [
+                    {
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-06",
+                        "values": {"name": {"type": "text", "value": "Should Not Persist"}}
+                    },
+                    {
+                        "model_id": "company",
+                        "new_record_id": Uuid::new_v4(),
+                        "effective_start": "2026-01-06",
+                        "values": {"name": {"type": "text", "value": "Disallowed Create"}}
+                    }
+                ]
+            })
+        )?;
+        assert_eq!(refused_mixed["ok"], false, "{refused_mixed:#}");
+        assert_eq!(
+            refused_mixed["error"]["details"][0]["code"],
+            "agent_mainline_forbidden"
+        );
+        let latest_name: String = client
+            .query_one(
+                "select name from company_version where record_id = $1 and stage = 'mainline' order by effective_start desc limit 1",
+                &[&company_id],
+            )?
+            .get(0);
+        assert_eq!(latest_name, "Acme Allowed");
+
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
 }

@@ -288,6 +288,7 @@ fn controlled_schema(customer_id: &str, version: &str, primary_owner_unique: boo
         ],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
@@ -318,6 +319,7 @@ fn lookup_unique_relation_schema(customer_id: &str) -> Schema {
         ],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 

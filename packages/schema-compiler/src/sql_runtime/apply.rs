@@ -2193,6 +2193,11 @@ declare
   fingerprint text;
   existing record;
   change_type jsonb;
+  actor_is_bound_agent boolean := false;
+  allowed_agent_ops jsonb := null;
+  write_op text;
+  external_key_existed boolean := false;
+  new_external_key_map jsonb := '{}'::jsonb;
   subject_map jsonb := '{}'::jsonb;
   new_subject_map jsonb := '{}'::jsonb;
   lock_map jsonb := '{}'::jsonb;
@@ -2417,23 +2422,51 @@ begin
     -- Source writers separately prove administrator-provisioned service authority
     -- at the reserved source-identity gate. Agents never acquire that authority,
     -- and a context marked as agent is an agent whatever its membership says.
-    if (kernel_request_marked_agent() or not (coalesce(integration_actor_bound,false) and coalesce((
+    actor_is_bound_agent := (kernel_request_marked_agent() or not (coalesce(integration_actor_bound,false) and coalesce((
       select bool_and(m.actor_kind='service') from kernel_actor_membership m
       where m.principal_name=session_user::name and m.app_id=apply_runtime.app_id
         and m.customer_id=apply_runtime.customer_id and m.actor_id=request_actor and m.active
-    ),false))) and kernel_request_is_agent(app_id, customer_id, request_actor) then
-      if request_mode='mainline' then
-        perform kernel_apply_fail(
-          'authorization_denied', 'Mainline apply requires human authority',
-          'mode', 'agent_mainline_forbidden', 'mainline apply requires human authority'
-        );
-      end if;
-      if source_kind<>'agent' then
-        perform kernel_apply_fail(
-          'authorization_denied', 'Agent drafts require agent-run provenance',
-          'source_kind', 'agent_provenance_required', 'agent drafts must use source_kind agent'
-        );
-      end if;
+    ),false))) and kernel_request_is_agent(app_id, customer_id, request_actor);
+  elsif not installer_seed then
+    request_actor := nullif(request->>'actor_id', '');
+    actor_is_bound_agent := kernel_request_marked_agent() or (
+      request_actor is not null and (
+        exists (
+          select 1 from kernel_actor_membership m
+          where m.principal_name = session_user::name
+            and m.app_id = apply_runtime.app_id
+            and m.customer_id = apply_runtime.customer_id
+            and m.actor_id = request_actor
+            and m.active
+            and m.actor_kind = 'agent'
+        )
+        or exists (
+          select 1 from kernel_actor_access a
+          where a.principal_name = session_user::name
+            and a.app_id = apply_runtime.app_id
+            and a.customer_id = apply_runtime.customer_id
+            and a.actor_id = request_actor
+            and a.active
+            and a.actor_kind = 'agent'
+            and a.fence_generation > 0
+            and a.fence_generation::text = nullif(current_setting('kernel.actor_fence_generation', true), '')
+        )
+      )
+    );
+  end if;
+
+  if actor_is_bound_agent then
+    if kernel_request_marked_agent() then
+      perform kernel_apply_fail(
+        'authorization_denied', 'Agent context cannot write canonical data',
+        'request', 'agent_canonical_write_forbidden', 'agents stage work-session changes; a human saves'
+      );
+    end if;
+    if source_kind <> 'agent' then
+      perform kernel_apply_fail(
+        'authorization_denied', 'Agent writes require agent-run provenance',
+        'source_kind', 'agent_provenance_required', 'agent writes must use source_kind agent'
+      );
     end if;
   end if;
   if policy_declared and request_mode='draft' then
@@ -2535,6 +2568,26 @@ begin
       'Supplied schema_revision_id is ' || supplied_revision || '; active schema_revision_id is ' || active_revision
     );
   end if;
+  if actor_is_bound_agent and request_mode = 'mainline' then
+    if change_type_id is not null and jsonb_typeof(active_schema->'agent_writes'->'allow_mainline') = 'array' then
+      select jsonb_agg(distinct op.value) into allowed_agent_ops
+      from jsonb_array_elements(active_schema->'agent_writes'->'allow_mainline') rule(value)
+      cross join lateral jsonb_array_elements_text(coalesce(rule.value->'operations', '[]'::jsonb)) op(value)
+      where rule.value->>'change_type' = change_type_id;
+    end if;
+    if allowed_agent_ops is null or jsonb_array_length(allowed_agent_ops) = 0 then
+      perform kernel_apply_fail(
+        'authorization_denied',
+        'Mainline apply requires human authority',
+        'mode',
+        'agent_mainline_forbidden',
+        case
+          when change_type_id is null then 'agent actors default to drafts-only; mainline apply requires an allowed change_type in schema agent_writes.allow_mainline'
+          else 'agent actors default to drafts-only; change_type `' || change_type_id || '` is not allowed for mainline writes in schema agent_writes.allow_mainline'
+        end
+      );
+    end if;
+  end if;
   if source_kind = 'agent' then
     select schema_revision_id into supplied_revision from agent_run
     where agent_run.app_id = apply_runtime.app_id
@@ -2627,7 +2680,12 @@ begin
             record_table
           ) using candidate_id, app_id, customer_id, record_key_value into record_id;
         end if;
-        if record_id is null then
+        if record_id is not null then
+          new_external_key_map := new_external_key_map || jsonb_build_object(
+            model_id || ':external_key:' || record_key_value,
+            true
+          );
+        else
           if is_lookup then
             select id into record_id from lookup_record
             where lookup_record.app_id=apply_runtime.app_id
@@ -2828,6 +2886,7 @@ begin
       version_table := quote_ident(kernel_apply_identifier(model_identifier || '_version'));
     end if;
     record_id := null;
+    external_key_existed := false;
     if write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
       record_id := (write->>'new_record_id')::uuid;
       subject_key := model_id || ':record_id:' || record_id;
@@ -2893,7 +2952,9 @@ begin
           query_sql := format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3', record_table);
           execute query_sql using app_id, customer_id, record_key_value into record_id;
         end if;
-        if record_id is null and not tombstone then
+        if record_id is not null then
+          external_key_existed := true;
+        elsif not tombstone then
           candidate_id := gen_random_uuid();
           if is_lookup then
             insert into lookup_record(app_id,customer_id,model_id,id,external_key)
@@ -2925,6 +2986,23 @@ begin
         values(app_id,customer_id,model_id,record_id);
       else
         execute format('insert into %s (id,app_id,customer_id) values ($1,$2,$3)', record_table) using record_id, app_id, customer_id;
+      end if;
+    end if;
+    if actor_is_bound_agent and request_mode = 'mainline' then
+      write_op := case
+        when tombstone then 'delete'
+        when (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) or record_key is null then 'create'
+        when record_key_type = 'external_key' and (not external_key_existed or new_external_key_map ? (model_id || ':external_key:' || record_key_value)) then 'create'
+        else 'update'
+      end;
+      if not (allowed_agent_ops ? write_op) then
+        perform kernel_apply_fail(
+          'authorization_denied',
+          'Agent mainline write operation is not allowed by schema agent_writes',
+          'writes[' || write_index || ']',
+          'agent_mainline_forbidden',
+          'operation `' || write_op || '` on change_type `' || change_type_id || '` is not permitted by schema agent_writes.allow_mainline'
+        );
       end if;
     end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);

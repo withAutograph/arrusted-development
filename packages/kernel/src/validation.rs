@@ -472,6 +472,49 @@ pub fn validate_schema_revision(
         }
     }
 
+    if let Some(agent_writes) = &schema.agent_writes {
+        if agent_writes.default != "draft" {
+            validator.issue(
+                "agent_writes.default",
+                "invalid_agent_writes",
+                format!(
+                    "agent_writes.default must be `draft`, found `{}`",
+                    agent_writes.default
+                ),
+            );
+        }
+        for (rule_index, rule) in agent_writes.allow_mainline.iter().enumerate() {
+            let rule_path = format!("agent_writes.allow_mainline[{rule_index}]");
+            if !change_type_ids.contains(&rule.change_type) {
+                validator.issue(
+                    format!("{rule_path}.change_type"),
+                    "unknown_agent_write_change_type",
+                    format!(
+                        "change_type `{}` is not declared in schema change_types",
+                        rule.change_type
+                    ),
+                );
+            }
+            if rule.operations.is_empty() {
+                validator.issue(
+                    format!("{rule_path}.operations"),
+                    "invalid_agent_writes",
+                    "allow_mainline rule must declare at least one operation",
+                );
+            }
+            let mut seen_ops = BTreeSet::new();
+            for op in &rule.operations {
+                if !seen_ops.insert(*op) {
+                    validator.issue(
+                        format!("{rule_path}.operations"),
+                        "duplicate_agent_write_operation",
+                        format!("duplicate operation `{op:?}` in allow_mainline rule"),
+                    );
+                }
+            }
+        }
+    }
+
     validate_custom_field_definitions(
         &mut validator,
         schema,
@@ -2401,6 +2444,7 @@ mod tests {
             ],
             custom_fields: vec![],
             change_types: vec![],
+            agent_writes: None,
         }
     }
 
