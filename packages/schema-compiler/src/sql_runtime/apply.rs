@@ -2196,8 +2196,7 @@ declare
   actor_is_bound_agent boolean := false;
   allowed_agent_ops jsonb := null;
   write_op text;
-  external_key_existed boolean := false;
-  new_external_key_map jsonb := '{}'::jsonb;
+  has_mainline_version boolean := false;
   subject_map jsonb := '{}'::jsonb;
   new_subject_map jsonb := '{}'::jsonb;
   lock_map jsonb := '{}'::jsonb;
@@ -2448,8 +2447,6 @@ begin
             and a.actor_id = request_actor
             and a.active
             and a.actor_kind = 'agent'
-            and a.fence_generation > 0
-            and a.fence_generation::text = nullif(current_setting('kernel.actor_fence_generation', true), '')
         )
       )
     );
@@ -2680,12 +2677,7 @@ begin
             record_table
           ) using candidate_id, app_id, customer_id, record_key_value into record_id;
         end if;
-        if record_id is not null then
-          new_external_key_map := new_external_key_map || jsonb_build_object(
-            model_id || ':external_key:' || record_key_value,
-            true
-          );
-        else
+        if record_id is null then
           if is_lookup then
             select id into record_id from lookup_record
             where lookup_record.app_id=apply_runtime.app_id
@@ -2886,7 +2878,6 @@ begin
       version_table := quote_ident(kernel_apply_identifier(model_identifier || '_version'));
     end if;
     record_id := null;
-    external_key_existed := false;
     if write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
       record_id := (write->>'new_record_id')::uuid;
       subject_key := model_id || ':record_id:' || record_id;
@@ -2952,9 +2943,7 @@ begin
           query_sql := format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3', record_table);
           execute query_sql using app_id, customer_id, record_key_value into record_id;
         end if;
-        if record_id is not null then
-          external_key_existed := true;
-        elsif not tombstone then
+        if record_id is null and not tombstone then
           candidate_id := gen_random_uuid();
           if is_lookup then
             insert into lookup_record(app_id,customer_id,model_id,id,external_key)
@@ -2989,12 +2978,28 @@ begin
       end if;
     end if;
     if actor_is_bound_agent and request_mode = 'mainline' then
-      write_op := case
-        when tombstone then 'delete'
-        when (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) or record_key is null then 'create'
-        when record_key_type = 'external_key' and (not external_key_existed or new_external_key_map ? (model_id || ':external_key:' || record_key_value)) then 'create'
-        else 'update'
-      end;
+      if tombstone then
+        write_op := 'delete';
+      elsif (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) or record_key is null then
+        write_op := 'create';
+      else
+        if is_lookup then
+          select exists(
+            select 1 from lookup_version v
+            where v.record_id = apply_runtime.record_id
+              and v.app_id = apply_runtime.app_id
+              and v.customer_id = apply_runtime.customer_id
+              and v.model_id = apply_runtime.model_id
+              and v.stage = 'mainline'
+          ) into has_mainline_version;
+        else
+          execute format(
+            'select exists(select 1 from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'')',
+            version_table
+          ) using record_id, app_id, customer_id into has_mainline_version;
+        end if;
+        write_op := case when coalesce(has_mainline_version, false) then 'update' else 'create' end;
+      end if;
       if not (allowed_agent_ops ? write_op) then
         perform kernel_apply_fail(
           'authorization_denied',
@@ -3003,6 +3008,42 @@ begin
           'agent_mainline_forbidden',
           'operation `' || write_op || '` on change_type `' || change_type_id || '` is not permitted by schema agent_writes.allow_mainline'
         );
+      end if;
+      if not tombstone and change_type is not null and jsonb_typeof(change_type->'touches') = 'array' and jsonb_array_length(change_type->'touches') > 0 then
+        if (jsonb_typeof(custom_fields_json) = 'array' and jsonb_array_length(custom_fields_json) > 0)
+          or jsonb_array_length(clear_custom_fields_json) > 0
+          or (metadata_patch_json is not null and metadata_patch_json <> 'null'::jsonb)
+        then
+          perform kernel_apply_fail(
+            'authorization_denied',
+            'Agent mainline write field is not allowed by change_type touches',
+            'writes[' || write_index || ']',
+            'agent_mainline_forbidden',
+            'custom fields and record metadata are not permitted on field-scoped change_type `' || change_type_id || '`'
+          );
+        end if;
+        for field_entry in select key, value from jsonb_each(case when jsonb_typeof(values_json) = 'object' then values_json else '{}'::jsonb end) loop
+          if not (change_type->'touches' ? field_entry.key) then
+            perform kernel_apply_fail(
+              'authorization_denied',
+              'Agent mainline write field is not allowed by change_type touches',
+              'writes[' || write_index || '].values.' || field_entry.key,
+              'agent_mainline_forbidden',
+              'field `' || field_entry.key || '` is not in change_type `' || change_type_id || '`.touches'
+            );
+          end if;
+        end loop;
+        for field_id in select value from jsonb_array_elements_text(clear_fields_json) item(value) loop
+          if not (change_type->'touches' ? field_id) then
+            perform kernel_apply_fail(
+              'authorization_denied',
+              'Agent mainline write field is not allowed by change_type touches',
+              'writes[' || write_index || '].clear_fields',
+              'agent_mainline_forbidden',
+              'field `' || field_id || '` is not in change_type `' || change_type_id || '`.touches'
+            );
+          end if;
+        end loop;
       end if;
     end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);

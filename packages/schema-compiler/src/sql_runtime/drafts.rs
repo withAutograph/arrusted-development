@@ -1091,6 +1091,30 @@ begin
       or kernel_request_is_agent(app_id, customer_id, request_actor) then
       perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
     end if;
+  else
+    request_actor := nullif(request->>'actor_id', '');
+    if request_actor is not null and (
+      exists (
+        select 1 from kernel_actor_membership m
+        where m.principal_name = session_user::name
+          and m.app_id = kernel_draft_api.app_id
+          and m.customer_id = kernel_draft_api.customer_id
+          and m.actor_id = request_actor
+          and m.active
+          and m.actor_kind = 'agent'
+      )
+      or exists (
+        select 1 from kernel_actor_access a
+        where a.principal_name = session_user::name
+          and a.app_id = kernel_draft_api.app_id
+          and a.customer_id = kernel_draft_api.customer_id
+          and a.actor_id = request_actor
+          and a.active
+          and a.actor_kind = 'agent'
+      )
+    ) then
+      perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
+    end if;
   end if;
   select schema_revision_id, status, created_with_mode, created_order into revision_id, current_status, created_mode, draft_created_order
   from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
@@ -1298,6 +1322,30 @@ begin
     end;
     if nullif(request->>'actor_id', '') is distinct from request_actor
       or kernel_request_is_agent(app_id, customer_id, request_actor) then
+      perform kernel_draft_fail('authorization_denied', 'Revert requires human authority');
+    end if;
+  else
+    request_actor := nullif(request->>'actor_id', '');
+    if request_actor is not null and (
+      exists (
+        select 1 from kernel_actor_membership m
+        where m.principal_name = session_user::name
+          and m.app_id = kernel_draft_api.app_id
+          and m.customer_id = kernel_draft_api.customer_id
+          and m.actor_id = request_actor
+          and m.active
+          and m.actor_kind = 'agent'
+      )
+      or exists (
+        select 1 from kernel_actor_access a
+        where a.principal_name = session_user::name
+          and a.app_id = kernel_draft_api.app_id
+          and a.customer_id = kernel_draft_api.customer_id
+          and a.actor_id = request_actor
+          and a.active
+          and a.actor_kind = 'agent'
+      )
+    ) then
       perform kernel_draft_fail('authorization_denied', 'Revert requires human authority');
     end if;
   end if;
