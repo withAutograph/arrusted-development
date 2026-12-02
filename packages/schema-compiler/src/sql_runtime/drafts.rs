@@ -538,7 +538,7 @@ $kernel$;
 create or replace function kernel_draft_unique_set_details(model jsonb, unique_set jsonb, set_values jsonb)
 returns jsonb language sql stable security invoker set search_path from current
 as $kernel$
-  select kernel_unique_conflict_details(
+  select kernel_policy_unique_conflict_details(
     current_setting('kernel.app_id', true),
     current_setting('kernel.customer_id', true),
     model->>'id',
@@ -607,7 +607,7 @@ begin
       perform kernel_draft_fail(
         'unique_field_conflict',
         'Unique field value already exists',
-        kernel_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field_id), jsonb_build_array(value_text))
+        kernel_policy_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field_id), jsonb_build_array(value_text))
       );
     end if;
   end loop;
@@ -739,7 +739,7 @@ begin
   end;
   return kernel_draft_error(
     'unique_field_conflict','Unique field value already exists',
-    kernel_unique_conflict_details(
+    kernel_policy_unique_conflict_details(
       current_setting('kernel.app_id', true),
       current_setting('kernel.customer_id', true),
       model->>'id',
@@ -1202,7 +1202,7 @@ begin
               perform kernel_draft_fail(
                 'unique_field_conflict',
                 'Unique field value already exists',
-                kernel_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field->>'id'), jsonb_build_array(value_text))
+                kernel_policy_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field->>'id'), jsonb_build_array(value_text))
               );
             end if;
           end loop;
