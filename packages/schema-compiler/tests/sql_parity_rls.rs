@@ -607,6 +607,7 @@ fn test_schema(customer_id: &str) -> Schema {
         ],
         custom_fields: vec![],
         change_types: Vec::<ChangeType>::new(),
+        agent_writes: None,
     }
 }
 

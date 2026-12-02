@@ -1134,6 +1134,7 @@ fn valid_schema(customer_id: &str) -> Schema {
             ],
             required: vec![FieldId::from("display_name")],
         }],
+        agent_writes: None,
     }
 }
 
@@ -1181,6 +1182,7 @@ fn all_field_types_schema(customer_id: &str) -> Schema {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
@@ -1198,6 +1200,7 @@ fn single_model_schema(customer_id: &str, model_id: &str, fields: Vec<Field>) ->
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 

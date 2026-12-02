@@ -756,6 +756,7 @@ fn test_schema(customer_id: &str) -> Schema {
         ],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 
@@ -780,6 +781,7 @@ fn pg_prefix_schema(customer_id: &str) -> Schema {
             touches: vec![],
             required: vec![],
         }],
+        agent_writes: None,
     }
 }
 

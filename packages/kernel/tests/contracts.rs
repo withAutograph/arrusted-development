@@ -63,6 +63,7 @@ fn valid_schema() -> Schema {
             ],
             required: vec![FieldId::from("display_name")],
         }],
+        agent_writes: None,
     }
 }
 
@@ -1499,6 +1500,7 @@ fn validates_all_field_value_variants_against_declared_field_types() {
         }],
         custom_fields: vec![],
         change_types: vec![],
+        agent_writes: None,
     };
 
     let values = field_cases

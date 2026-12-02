@@ -81,6 +81,7 @@ fn compiled_schema() -> CompiledManifest {
                 touches: vec![FieldId::from("name"), FieldId::from("status")],
                 required: vec![FieldId::from("name")],
             }],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],
@@ -796,6 +797,7 @@ fn hc_org_assignment_cardinality_constraints_have_stable_sql_snapshots() {
             ],
             custom_fields: vec![],
             change_types: vec![],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],

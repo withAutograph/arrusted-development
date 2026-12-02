@@ -74,6 +74,23 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   an AG Grid Enterprise license key via `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or
   `bootstrapAdvancedGrid({ licenseKey })` in production builds
   (`NODE_ENV=production`).
+- Actors bound with `actor_kind = "agent"` default to drafts-only (requiring
+  `source_kind = "agent"` and `source_ref`, and cannot self-approve drafts or
+  revert mainline change sets) on policy-absent schemas; on policy-declared
+  schemas, agent mainline writes are also refused unless allowed by
+  `agent_writes` (while policy-aware drafts remain deferred). To permit
+  selective direct mainline writes for an agent, declare `agent_writes` in
+  `#AppManifest` (`default: "draft"` and
+  `allow_mainline: [{change_type, operations}]`). The kernel enforces the
+  allowance per write in a change set all-or-nothing — classifying `create` vs
+  `update` by whether a mainline version already exists, and enforcing
+  `change_type.touches` when non-empty — rejecting disallowed writes with
+  `authorization_denied` / `agent_mainline_forbidden`. When both
+  `#AuthorizationManifest` and `agent_writes` are declared, they are
+  conjunctive: an agent write must satisfy both the role's authorization grants
+  and `agent_writes.allow_mainline`. Turn-marked agent
+  contexts (`kernel.actor_kind = 'agent'` / `agent: { turnId }`) remain
+  restricted to work-session staging (`agent_canonical_write_forbidden`).
 - Schema transitions are additive by default: `migrate` refuses any candidate
   that removes or explicitly retires (`lifecycle: "retired"`) existing models,
   fields, many-relations, enum options, custom fields, or change types from the

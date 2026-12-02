@@ -2193,6 +2193,10 @@ declare
   fingerprint text;
   existing record;
   change_type jsonb;
+  actor_is_bound_agent boolean := false;
+  allowed_agent_ops jsonb := null;
+  write_op text;
+  has_mainline_version boolean := false;
   subject_map jsonb := '{}'::jsonb;
   new_subject_map jsonb := '{}'::jsonb;
   lock_map jsonb := '{}'::jsonb;
@@ -2417,23 +2421,49 @@ begin
     -- Source writers separately prove administrator-provisioned service authority
     -- at the reserved source-identity gate. Agents never acquire that authority,
     -- and a context marked as agent is an agent whatever its membership says.
-    if (kernel_request_marked_agent() or not (coalesce(integration_actor_bound,false) and coalesce((
+    actor_is_bound_agent := (kernel_request_marked_agent() or not (coalesce(integration_actor_bound,false) and coalesce((
       select bool_and(m.actor_kind='service') from kernel_actor_membership m
       where m.principal_name=session_user::name and m.app_id=apply_runtime.app_id
         and m.customer_id=apply_runtime.customer_id and m.actor_id=request_actor and m.active
-    ),false))) and kernel_request_is_agent(app_id, customer_id, request_actor) then
-      if request_mode='mainline' then
-        perform kernel_apply_fail(
-          'authorization_denied', 'Mainline apply requires human authority',
-          'mode', 'agent_mainline_forbidden', 'mainline apply requires human authority'
-        );
-      end if;
-      if source_kind<>'agent' then
-        perform kernel_apply_fail(
-          'authorization_denied', 'Agent drafts require agent-run provenance',
-          'source_kind', 'agent_provenance_required', 'agent drafts must use source_kind agent'
-        );
-      end if;
+    ),false))) and kernel_request_is_agent(app_id, customer_id, request_actor);
+  elsif not installer_seed then
+    request_actor := nullif(request->>'actor_id', '');
+    actor_is_bound_agent := kernel_request_marked_agent() or (
+      request_actor is not null and (
+        exists (
+          select 1 from kernel_actor_membership m
+          where m.principal_name = session_user::name
+            and m.app_id = apply_runtime.app_id
+            and m.customer_id = apply_runtime.customer_id
+            and m.actor_id = request_actor
+            and m.active
+            and m.actor_kind = 'agent'
+        )
+        or exists (
+          select 1 from kernel_actor_access a
+          where a.principal_name = session_user::name
+            and a.app_id = apply_runtime.app_id
+            and a.customer_id = apply_runtime.customer_id
+            and a.actor_id = request_actor
+            and a.active
+            and a.actor_kind = 'agent'
+        )
+      )
+    );
+  end if;
+
+  if actor_is_bound_agent then
+    if kernel_request_marked_agent() then
+      perform kernel_apply_fail(
+        'authorization_denied', 'Agent context cannot write canonical data',
+        'request', 'agent_canonical_write_forbidden', 'agents stage work-session changes; a human saves'
+      );
+    end if;
+    if source_kind <> 'agent' then
+      perform kernel_apply_fail(
+        'authorization_denied', 'Agent writes require agent-run provenance',
+        'source_kind', 'agent_provenance_required', 'agent writes must use source_kind agent'
+      );
     end if;
   end if;
   if policy_declared and request_mode='draft' then
@@ -2534,6 +2564,26 @@ begin
       'schema_revision_id', 'stale_schema_revision',
       'Supplied schema_revision_id is ' || supplied_revision || '; active schema_revision_id is ' || active_revision
     );
+  end if;
+  if actor_is_bound_agent and request_mode = 'mainline' then
+    if change_type_id is not null and jsonb_typeof(active_schema->'agent_writes'->'allow_mainline') = 'array' then
+      select jsonb_agg(distinct op.value) into allowed_agent_ops
+      from jsonb_array_elements(active_schema->'agent_writes'->'allow_mainline') rule(value)
+      cross join lateral jsonb_array_elements_text(coalesce(rule.value->'operations', '[]'::jsonb)) op(value)
+      where rule.value->>'change_type' = change_type_id;
+    end if;
+    if allowed_agent_ops is null or jsonb_array_length(allowed_agent_ops) = 0 then
+      perform kernel_apply_fail(
+        'authorization_denied',
+        'Mainline apply requires human authority',
+        'mode',
+        'agent_mainline_forbidden',
+        case
+          when change_type_id is null then 'agent actors default to drafts-only; mainline apply requires an allowed change_type in schema agent_writes.allow_mainline'
+          else 'agent actors default to drafts-only; change_type `' || change_type_id || '` is not allowed for mainline writes in schema agent_writes.allow_mainline'
+        end
+      );
+    end if;
   end if;
   if source_kind = 'agent' then
     select schema_revision_id into supplied_revision from agent_run
@@ -2925,6 +2975,80 @@ begin
         values(app_id,customer_id,model_id,record_id);
       else
         execute format('insert into %s (id,app_id,customer_id) values ($1,$2,$3)', record_table) using record_id, app_id, customer_id;
+      end if;
+    end if;
+    if actor_is_bound_agent and request_mode = 'mainline' then
+      if tombstone then
+        write_op := 'delete';
+      elsif (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) or record_key is null then
+        write_op := 'create';
+      else
+        if is_lookup then
+          select exists(
+            select 1 from lookup_version v
+            where v.record_id = apply_runtime.record_id
+              and v.app_id = apply_runtime.app_id
+              and v.customer_id = apply_runtime.customer_id
+              and v.model_id = apply_runtime.model_id
+              and v.stage = 'mainline'
+          ) into has_mainline_version;
+        else
+          execute format(
+            'select exists(select 1 from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'')',
+            version_table
+          ) using record_id, app_id, customer_id into has_mainline_version;
+        end if;
+        write_op := case when coalesce(has_mainline_version, false) then 'update' else 'create' end;
+      end if;
+      if not (allowed_agent_ops ? write_op) then
+        perform kernel_apply_fail(
+          'authorization_denied',
+          'Agent mainline write operation is not allowed by schema agent_writes',
+          'writes[' || write_index || ']',
+          'agent_mainline_forbidden',
+          'operation `' || write_op || '` on change_type `' || change_type_id || '` is not permitted by schema agent_writes.allow_mainline'
+        );
+      end if;
+      if not tombstone
+        and not coalesce((write->>'__kernel_lookup_or_create')::boolean, false)
+        and change_type is not null
+        and jsonb_typeof(change_type->'touches') = 'array'
+        and jsonb_array_length(change_type->'touches') > 0
+      then
+        if (jsonb_typeof(custom_fields_json) = 'array' and jsonb_array_length(custom_fields_json) > 0)
+          or jsonb_array_length(clear_custom_fields_json) > 0
+          or (metadata_patch_json is not null and metadata_patch_json <> 'null'::jsonb)
+        then
+          perform kernel_apply_fail(
+            'authorization_denied',
+            'Agent mainline write field is not allowed by change_type touches',
+            'writes[' || write_index || ']',
+            'agent_mainline_forbidden',
+            'custom fields and record metadata are not permitted on field-scoped change_type `' || change_type_id || '`'
+          );
+        end if;
+        for field_entry in select key, value from jsonb_each(case when jsonb_typeof(values_json) = 'object' then values_json else '{}'::jsonb end) loop
+          if not (change_type->'touches' ? field_entry.key) then
+            perform kernel_apply_fail(
+              'authorization_denied',
+              'Agent mainline write field is not allowed by change_type touches',
+              'writes[' || write_index || '].values.' || field_entry.key,
+              'agent_mainline_forbidden',
+              'field `' || field_entry.key || '` is not in change_type `' || change_type_id || '`.touches'
+            );
+          end if;
+        end loop;
+        for field_id in select value from jsonb_array_elements_text(clear_fields_json) item(value) loop
+          if not (change_type->'touches' ? field_id) then
+            perform kernel_apply_fail(
+              'authorization_denied',
+              'Agent mainline write field is not allowed by change_type touches',
+              'writes[' || write_index || '].clear_fields',
+              'agent_mainline_forbidden',
+              'field `' || field_id || '` is not in change_type `' || change_type_id || '`.touches'
+            );
+          end if;
+        end loop;
       end if;
     end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);

@@ -629,3 +629,101 @@ manifest: #AppManifest & {
         String::from_utf8_lossy(&bad_role_out.stderr)
     );
 }
+
+#[test]
+fn cue_agent_writes_compiles_and_validates_change_types_and_operations() {
+    let valid = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_agent_writes_fixture"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "deal", kind: "entity", label: "Deal", fields: [{id: "status", label: "Status", type: "text"}]},
+  ]
+  change_types: [
+    {id: "status_update", label: "Status update", model: "deal", touches: ["status"]},
+  ]
+  agent_writes: {
+    default: "draft"
+    allow_mainline: [
+      {change_type: "status_update", operations: ["update"]},
+    ]
+  }
+}
+"#;
+    let out = run_cue_fixture("agent-writes-valid", valid);
+    assert!(
+        out.status.success(),
+        "agent_writes CUE frontend failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let compiled: CompiledManifest =
+        serde_json::from_slice(&out.stdout).expect("deserialize compiled manifest");
+    let policy = compiled
+        .schema
+        .agent_writes
+        .expect("agent_writes compiled into schema");
+    assert_eq!(policy.default, "draft");
+    assert_eq!(policy.allow_mainline.len(), 1);
+    assert_eq!(
+        policy.allow_mainline[0].change_type.as_str(),
+        "status_update"
+    );
+
+    let unknown_ct = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_agent_writes_unknown"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "deal", kind: "entity", label: "Deal", fields: [{id: "status", label: "Status", type: "text"}]},
+  ]
+  agent_writes: {
+    default: "draft"
+    allow_mainline: [
+      {change_type: "missing_ct", operations: ["update"]},
+    ]
+  }
+}
+"#;
+    let unknown_out = run_cue_fixture("agent-writes-unknown-ct", unknown_ct);
+    assert!(
+        !unknown_out.status.success(),
+        "unknown change_type must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&unknown_out.stderr).contains("unknown_agent_write_change_type"),
+        "{}",
+        String::from_utf8_lossy(&unknown_out.stderr)
+    );
+
+    let empty_ops = r#"package schema
+
+manifest: #AppManifest & {
+  app_id: "cue_agent_writes_empty_ops"
+  customer_id: "base"
+  version: "cue-v1"
+  models: [
+    {id: "deal", kind: "entity", label: "Deal", fields: [{id: "status", label: "Status", type: "text"}]},
+  ]
+  change_types: [
+    {id: "status_update", label: "Status update", model: "deal", touches: ["status"]},
+  ]
+  agent_writes: {
+    default: "draft"
+    allow_mainline: [
+      {change_type: "status_update", operations: []},
+    ]
+  }
+}
+"#;
+    let empty_out = run_cue_fixture("agent-writes-empty-ops", empty_ops);
+    assert!(!empty_out.status.success(), "empty operations must fail");
+    assert!(
+        String::from_utf8_lossy(&empty_out.stderr).contains("invalid_agent_writes"),
+        "{}",
+        String::from_utf8_lossy(&empty_out.stderr)
+    );
+}

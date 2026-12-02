@@ -61,6 +61,19 @@ export type Schema = {
   models: Model[];
   custom_fields?: readonly CustomFieldDefinition[];
   change_types: ChangeType[];
+  agent_writes?: AgentWritesPolicy | null;
+};
+
+export type AgentWriteOperation = "create" | "update" | "delete";
+
+export type AgentWriteAllowance = {
+  change_type: ChangeTypeId;
+  operations: AgentWriteOperation[];
+};
+
+export type AgentWritesPolicy = {
+  default: "draft";
+  allow_mainline?: AgentWriteAllowance[];
 };
 
 export type ModelKind = "entity" | "lookup";
