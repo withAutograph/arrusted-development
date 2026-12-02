@@ -350,6 +350,7 @@ declare
   column_name text;
   expected_constraint text;
   display_value text;
+  include_values boolean;
 begin
   if error_sqlstate <> '23505' or error_constraint is null then
     return kernel_apply_error_envelope(error_sqlstate, error_message);
@@ -381,6 +382,23 @@ begin
       );
       if error_constraint <> expected_constraint then
         continue;
+      end if;
+
+      include_values := kernel_policy_can_read_fields(
+        request->>'app_id',
+        request->>'customer_id',
+        model_id,
+        jsonb_build_array(field_id)
+      );
+      if not include_values then
+        return jsonb_build_object(
+          'code','unique_field_conflict',
+          'message','Unique field value already exists',
+          'details',jsonb_build_array(
+            jsonb_build_object('path','model','code','unique_field_conflict','message',model_id),
+            jsonb_build_object('path','field','code','unique_field_conflict','message',field_id)
+          )
+        );
       end if;
 
       select value into write
@@ -459,6 +477,24 @@ begin
       );
       if error_constraint <> expected_constraint then
         continue;
+      end if;
+      include_values := kernel_policy_can_read_fields(
+        request->>'app_id',
+        request->>'customer_id',
+        model_id,
+        unique_set
+      );
+      if not include_values then
+        return jsonb_build_object(
+          'code','unique_field_conflict',
+          'message','Unique field value already exists',
+          'details',jsonb_build_array(
+            jsonb_build_object('path','model','code','unique_field_conflict','message',model_id)
+          ) || (
+            select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
+            from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
+          )
+        );
       end if;
       select value into write
       from jsonb_array_elements(coalesce(request->'writes','[]'::jsonb)) item(value)
@@ -1474,15 +1510,13 @@ begin
   envelope := jsonb_build_object(
     'code','unique_field_conflict',
     'message','Unique field value already exists',
-    'details',jsonb_build_array(
-      jsonb_build_object('path','model','code','unique_field_conflict','message',model_id)
-    ) || coalesce((
-      select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
-      from jsonb_array_elements_text(field_ids) with ordinality member(field_id, ordinal)
-    ),'[]'::jsonb) || coalesce((
-      select jsonb_agg(jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(member.field_value,'<unknown>')) order by member.ordinal)
-      from jsonb_array_elements_text(field_values) with ordinality member(field_value, ordinal)
-    ),'[]'::jsonb)
+    'details',kernel_unique_conflict_details(
+      current_setting('kernel.app_id', true),
+      current_setting('kernel.customer_id', true),
+      model_id,
+      field_ids,
+      field_values
+    )
   );
   raise exception using errcode='P0001',message='kernel_apply:' || envelope::text;
 end;
@@ -1502,10 +1536,12 @@ begin
   envelope := jsonb_build_object(
     'code','unique_field_conflict',
     'message','Unique field value already exists',
-    'details',jsonb_build_array(
-      jsonb_build_object('path','model','code','unique_field_conflict','message',model_id),
-      jsonb_build_object('path','field','code','unique_field_conflict','message',field_id),
-      jsonb_build_object('path','value','code','unique_field_conflict','message',field_value)
+    'details',kernel_unique_conflict_details(
+      current_setting('kernel.app_id', true),
+      current_setting('kernel.customer_id', true),
+      model_id,
+      jsonb_build_array(field_id),
+      case when field_value is null then null else jsonb_build_array(field_value) end
     )
   );
   raise exception using errcode='P0001',message='kernel_apply:' || envelope::text;
