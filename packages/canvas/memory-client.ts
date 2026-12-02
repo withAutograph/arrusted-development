@@ -1081,9 +1081,7 @@ export function createMemoryCanvasClient(options: {
       ? [...changeSets.values()]
           .filter(
             (set) =>
-              set.status === "draft" &&
-              set.as_of <= input.asOf &&
-              allowedChangeTypes === undefined,
+              set.status === "draft" && set.as_of <= input.asOf && allowedChangeTypes === undefined,
           )
           .toSorted((a, b) => a.id - b.id)
       : [];
