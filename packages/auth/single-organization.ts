@@ -44,7 +44,11 @@ export function createSingleOrganizationAuth(input: {
         configured: readCanvasFrameOrigins(),
       }),
     ],
-    emailAndPassword: { enabled: true, disableSignUp: !input.allowSignUp },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: !input.allowSignUp,
+      revokeSessionsOnPasswordReset: true,
+    },
     databaseHooks: {
       user: {
         create: {

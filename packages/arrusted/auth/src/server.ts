@@ -31,6 +31,12 @@ function emptySetAdapter(): BetterAuthPlugin {
   };
 }
 
+export type ResetPasswordEmailPayload = {
+  user: { id: string; email: string; name: string };
+  url: string;
+  token: string;
+};
+
 export type AppAuthConfig = {
   database: Pool;
   /** Optional PostgreSQL schema owning this app's Better Auth tables (e.g. auth_crm). */
@@ -42,6 +48,15 @@ export type AppAuthConfig = {
   name: string;
   /** Closed by default (false) so deployments stay invite/CLI-only unless opted in. */
   allowSignUp?: boolean;
+  /** Optional delivery hook enabling self-service password-reset requests via Better Auth. */
+  sendResetPassword?: (data: ResetPasswordEmailPayload, request?: Request) => Promise<void> | void;
+  /** Lifetime in seconds for password-reset tokens (default 3600, bounded 60..86400). */
+  resetPasswordTokenExpiresIn?: number;
+  /** Optional callback invoked after a password reset completes (existing sessions are revoked automatically). */
+  onPasswordReset?: (
+    data: { user: { id: string; email: string; name: string } },
+    request?: Request,
+  ) => Promise<void> | void;
 };
 
 export function createAppAuth(input: AppAuthConfig) {
@@ -59,6 +74,15 @@ export function createAppAuth(input: AppAuthConfig) {
     throw new Error("Auth secret must contain at least 32 characters.");
   }
   const allowSignUp = input.allowSignUp ?? false;
+  const resetPasswordTokenExpiresIn = input.resetPasswordTokenExpiresIn ?? 3600;
+  if (
+    !Number.isInteger(resetPasswordTokenExpiresIn) ||
+    resetPasswordTokenExpiresIn < 60 ||
+    resetPasswordTokenExpiresIn > 86400
+  ) {
+    throw new Error("resetPasswordTokenExpiresIn must be an integer between 60 and 86400 seconds.");
+  }
+  const passwordResetEnabled = typeof input.sendResetPassword === "function";
 
   const auth = betterAuth({
     appName: input.name,
@@ -66,7 +90,26 @@ export function createAppAuth(input: AppAuthConfig) {
     database,
     secret: input.secret,
     trustedOrigins: [input.origin],
-    emailAndPassword: { enabled: true, disableSignUp: !allowSignUp },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: !allowSignUp,
+      resetPasswordTokenExpiresIn,
+      revokeSessionsOnPasswordReset: true,
+      ...(input.sendResetPassword
+        ? {
+            sendResetPassword: async (data, request) => {
+              await input.sendResetPassword!(data, request);
+            },
+          }
+        : {}),
+      ...(input.onPasswordReset
+        ? {
+            onPasswordReset: async (data, request) => {
+              await input.onPasswordReset!(data, request);
+            },
+          }
+        : {}),
+    },
     databaseHooks: {
       user: {
         create: {
@@ -126,6 +169,7 @@ export function createAppAuth(input: AppAuthConfig) {
   return {
     auth,
     allowSignUp,
+    passwordResetEnabled,
     requireMember,
     async session(headers: Headers) {
       const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
@@ -336,6 +380,10 @@ export async function resetPersonPassword(
       );
     }
     await client.query(`delete from "session" where "userId" = $1`, [userId]);
+    await client.query(
+      `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+      [userId],
+    );
     await input.onGeneratedPassword?.(generatedPassword, email);
 
     await client.query("COMMIT");
@@ -394,9 +442,137 @@ export async function removePerson(
     const removed = (deleted.rowCount ?? 0) > 0;
     if (removed) {
       await client.query(`delete from "session" where "userId" = $1`, [userId]);
+      await client.query(
+        `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+        [userId],
+      );
     }
     await client.query("COMMIT");
     return { removed, userId };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export type CreatePasswordResetLinkInput = {
+  database: Pool;
+  authSchema?: string;
+  organizationId: string;
+  email: string;
+  /** Exact HTTP(S) origin of the hosted app (e.g. https://app.example.com). */
+  origin: string;
+  /** Path to the hosted reset-password page (default "/auth/reset-password"). */
+  resetPath?: string;
+  /** Token lifetime in seconds (default 3600, bounded 60..86400). */
+  expiresInSeconds?: number;
+  /** Invoked inside the transaction before COMMIT so callers can persist the link safely. */
+  onResetLink?: (url: string, email: string) => void | Promise<void>;
+};
+
+export type CreatePasswordResetLinkResult = {
+  userId: string;
+  email: string;
+  organizationId: string;
+  url: string;
+  expiresAt: Date;
+};
+
+export async function createPasswordResetLink(
+  input: CreatePasswordResetLinkInput,
+): Promise<CreatePasswordResetLinkResult> {
+  if (input.authSchema !== undefined && !validSearchPath.test(input.authSchema)) {
+    throw new Error(
+      "Auth schema must be 'public' or an 'auth_<app>' identifier (lowercase alphanumeric/underscore).",
+    );
+  }
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+    throw new Error(`Invalid email address: ${input.email}`);
+  }
+  const organizationId = input.organizationId.trim();
+  if (!organizationId) {
+    throw new Error("organizationId is required.");
+  }
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(input.origin);
+  } catch {
+    throw new Error("Auth origin must be an exact HTTP(S) origin.");
+  }
+  if (
+    parsedOrigin.origin !== input.origin ||
+    !["http:", "https:"].includes(parsedOrigin.protocol)
+  ) {
+    throw new Error("Auth origin must be an exact HTTP(S) origin.");
+  }
+  const isLocalHttpHost =
+    parsedOrigin.hostname === "localhost" ||
+    parsedOrigin.hostname === "127.0.0.1" ||
+    parsedOrigin.hostname === "[::1]";
+  if (parsedOrigin.protocol === "http:" && !isLocalHttpHost) {
+    throw new Error("Password reset links require an https:// origin for non-local hosts.");
+  }
+  const resetPath = (input.resetPath ?? "/auth/reset-password").trim();
+  if (
+    !resetPath.startsWith("/") ||
+    resetPath.startsWith("//") ||
+    resetPath.includes("\\") ||
+    resetPath.includes("?") ||
+    resetPath.includes("#")
+  ) {
+    throw new Error("resetPath must be a clean relative path starting with '/'.");
+  }
+  const expiresInSeconds = input.expiresInSeconds ?? 3600;
+  if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 86400) {
+    throw new Error("expiresInSeconds must be an integer between 60 and 86400 seconds.");
+  }
+
+  const database = bindPoolToSearchPath(input.database, input.authSchema);
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    const userRes = await client.query<{ id: string }>(
+      `select "id" from "user" where lower("email") = $1 limit 1`,
+      [email],
+    );
+    const userId = userRes.rows[0]?.id;
+    if (!userId) {
+      throw new Error(`No active member found for ${email} in ${organizationId}.`);
+    }
+    const existingMember = await client.query<{ id: string }>(
+      `select "id" from "member" where "organizationId" = $1 and "userId" = $2 limit 1`,
+      [organizationId, userId],
+    );
+    if (existingMember.rows.length === 0) {
+      throw new Error(`No active member found for ${email} in ${organizationId}.`);
+    }
+
+    const token = randomBytes(24).toString("base64url");
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+    await client.query(
+      `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+      [userId],
+    );
+    await client.query(
+      `insert into "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
+       values ($1, $2, $3, $4, now(), now())`,
+      [randomUUID(), `reset-password:${token}`, userId, expiresAt],
+    );
+
+    const url = `${parsedOrigin.origin}${resetPath}?token=${encodeURIComponent(token)}`;
+    await input.onResetLink?.(url, email);
+
+    await client.query("COMMIT");
+    return {
+      userId,
+      email,
+      organizationId,
+      url,
+      expiresAt,
+    };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
