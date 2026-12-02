@@ -2132,8 +2132,11 @@ silently rebasing its baseline. Restaging the first baseline after canonical
 moves retains an explicit stale edit, requiring Save confirmation.
 
 Pending drafts in reads: a `kernel_data_query` request may set `include_pending_drafts: true` (the
-generated client's `includePendingDrafts`; a boolean, false by default). The
-read is then a preview of every pending draft change set in the app and
+generated client's `includePendingDrafts`; `boolean | { changeTypes: readonly string[] }`,
+false by default), optionally paired with `pending_draft_change_types` (a non-empty array of
+up to 20 non-empty change type IDs; requires `include_pending_drafts: true`, and excludes
+drafts whose `change_type_id` is null or not listed). The
+read is then a preview of every matching pending draft change set in the app and
 customer (`status = 'draft'`, neither approved nor discarded), whoever saved
 it, composed between mainline and the session's staged entries: mainline,
 then pending drafts in save order (`created_order`; the latest saved wins per
