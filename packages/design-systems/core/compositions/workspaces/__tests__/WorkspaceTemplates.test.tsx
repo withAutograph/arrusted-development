@@ -5,6 +5,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { AppWorkspace } from "../AppWorkspace";
+import { DashboardWorkspace } from "../DashboardWorkspace";
 import { ListWorkspace, ListWorkspaceComposition } from "../ListWorkspace";
 import { ReviewWorkspace, ReviewWorkspaceComposition } from "../ReviewWorkspace";
 import {
@@ -128,6 +129,57 @@ describe("workspace templates", () => {
     expect(screen.queryByRole("button", { name: "Item Alpha" })).not.toBeInTheDocument();
     expect(screen.getByText("Item Alpha", { selector: "nav span" })).toBeVisible();
   });
+
+  it("composes RecordListDetailLayout in ReviewWorkspace for constrained Back navigation", () => {
+    render(
+      <ReviewWorkspace
+        title="Review"
+        queueLabel="Review queue"
+        queue={[
+          { id: "alpha", label: "Item Alpha" },
+          { id: "beta", label: "Item Beta" },
+        ]}
+        selectedItemId="alpha"
+        onSelectedItemChange={() => undefined}
+        detail={detail}
+      />,
+    );
+    const back = screen.getByRole("button", { name: "Review queue" });
+    expect(back.parentElement).toHaveClass("@3xl/record-list-detail:hidden");
+    fireEvent.click(back);
+    expect(screen.getByRole("button", { name: "Item Alpha" })).toHaveFocus();
+  });
+
+  it("renders DashboardWorkspace through shared PageSections including explicit sections", () => {
+    render(
+      <DashboardWorkspace
+        title="Overview"
+        kpis={{ items: [{ id: "active", label: "Active", value: "24" }] }}
+        sections={[
+          {
+            id: "notice",
+            span: "half",
+            type: "banner",
+            config: { tone: "info", title: "Numbers include pending items" },
+          },
+          {
+            id: "facts",
+            span: "half",
+            type: "description_list",
+            title: "Summary",
+            config: {
+              layout: "stacked",
+              columns: 1,
+              items: [{ id: "owner", label: "Owner", value: "Group A" }],
+            },
+          },
+        ]}
+      />,
+    );
+    expect(document.querySelector("[data-page-sections]")).not.toBeNull();
+    expect(screen.getByText("Numbers include pending items")).toBeVisible();
+    expect(screen.getByText("Group A")).toBeVisible();
+  });
 });
 
 describe("workspace spec validation", () => {
@@ -165,5 +217,15 @@ describe("workspace spec validation", () => {
         charts: [{ id: "coverage", chart: { family: "unknown", data: [] } }],
       }),
     ).toThrow("chart.family is unsupported");
+
+    expect(() =>
+      validateDashboardWorkspaceSpec({
+        title: "Overview",
+        charts: [
+          { id: "dup", chart: { family: "breakdown", data: [{ id: "a", label: "A", value: 1 }] } },
+          { id: "dup", chart: { family: "breakdown", data: [{ id: "b", label: "B", value: 2 }] } },
+        ],
+      }),
+    ).toThrow("dashboard_workspace.charts ids must be unique: dup");
   });
 });

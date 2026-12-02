@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
-import { cx } from "../../components/utils";
-import { ChartComposition, KpiStripComposition, type KpiStripSpec } from "../Charts";
-import { DataTableComposition, type DataTableSpec } from "../DataTable";
+import type { KpiStripSpec } from "../Charts";
+import type { DataTableSpec } from "../DataTable";
+import { PageSections, type PageSection } from "../PageSections";
 import type { ChartConfig, ChartSegmentClick } from "../charting/types";
 import type { CompositionSpec } from "../spec";
 import { AppWorkspace, type AppWorkspaceNavigationItem } from "./AppWorkspace";
@@ -21,6 +21,8 @@ export type DashboardWorkspaceSpec = {
   kpis?: KpiStripSpec;
   charts?: DashboardChartSpec[];
   table?: DataTableSpec;
+  /** Content blocks placed directly through the shared `PageSections` layout. */
+  sections?: PageSection[];
   emptyState?: WorkspaceEmptyStateSpec;
 };
 
@@ -34,18 +36,75 @@ export type DashboardWorkspaceProps = DashboardWorkspaceSpec & {
   className?: string;
 };
 
+export function dashboardSectionsFromSpec(
+  spec: Pick<DashboardWorkspaceSpec, "kpis" | "charts" | "table" | "sections">,
+): PageSection[] {
+  const { kpis, charts = [], table, sections = [] } = spec;
+  const reservedIds = new Set<string>([
+    ...charts.map((item) => item.id),
+    ...sections.map((section) => section.id),
+  ]);
+  const resolved: PageSection[] = [];
+
+  if (kpis?.items.length) {
+    resolved.push({
+      id: allocateSectionId("kpis", reservedIds),
+      span: "full",
+      type: "kpi_strip",
+      config: kpis,
+    });
+  }
+
+  charts.forEach((item, index) => {
+    const trailingOdd = index === charts.length - 1 && charts.length % 2 === 1;
+    resolved.push({
+      id: item.id,
+      span: trailingOdd ? "full" : "half",
+      type: "chart",
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.description ? { description: item.description } : {}),
+      config: item.chart,
+    });
+  });
+
+  if (table) {
+    resolved.push({
+      id: allocateSectionId("table", reservedIds),
+      span: "full",
+      type: "data_table",
+      config: table,
+    });
+  }
+
+  resolved.push(...sections);
+  return resolved;
+}
+
+function allocateSectionId(base: string, used: Set<string>): string {
+  let candidate = base;
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
 export function DashboardWorkspace(props: DashboardWorkspaceProps) {
   const {
     kpis,
-    charts = [],
+    charts,
     table,
+    sections,
     emptyState,
     onChartControlChange,
     onChartSegmentClick,
     onChartSegmentAction,
     ...workspace
   } = props;
-  const isEmpty = !kpis?.items.length && charts.length === 0 && !table;
+  const resolvedSections = dashboardSectionsFromSpec({ kpis, charts, table, sections });
+  const isEmpty = resolvedSections.length === 0;
 
   return (
     <AppWorkspace
@@ -61,42 +120,12 @@ export function DashboardWorkspace(props: DashboardWorkspaceProps) {
           : { status: "ready" }
       }
     >
-      <div className="grid min-w-0 gap-[var(--space-6)]">
-        {kpis?.items.length ? (
-          <KpiStripComposition spec={{ type: "kpi_strip", config: kpis }} />
-        ) : null}
-        {charts.length ? (
-          <div className="grid min-w-0 gap-[var(--space-4)] xl:grid-cols-2">
-            {charts.map((item, index) => (
-              <div
-                key={item.id}
-                className={cx(
-                  "min-w-0",
-                  // A lone or trailing odd chart spans the row instead of leaving a gap.
-                  index === charts.length - 1 && charts.length % 2 === 1 && "xl:col-span-2",
-                )}
-              >
-                <ChartComposition
-                  spec={{
-                    type: "chart",
-                    title: item.title,
-                    description: item.description,
-                    config: item.chart,
-                  }}
-                  onControlChange={(controlId, value) =>
-                    onChartControlChange?.(item.id, controlId, value)
-                  }
-                  onSegmentClick={(segment) => onChartSegmentClick?.(item.id, segment)}
-                  onSegmentAction={(actionId, segment) =>
-                    onChartSegmentAction?.(item.id, actionId, segment)
-                  }
-                />
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {table ? <DataTableComposition spec={{ type: "data_table", config: table }} /> : null}
-      </div>
+      <PageSections
+        sections={resolvedSections}
+        onChartControlChange={onChartControlChange}
+        onChartSegmentClick={onChartSegmentClick}
+        onChartSegmentAction={onChartSegmentAction}
+      />
     </AppWorkspace>
   );
 }

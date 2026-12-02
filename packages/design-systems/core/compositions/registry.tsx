@@ -239,11 +239,6 @@ compositionRegistry.register({
   render: renderValidated(ListWorkspaceComposition),
   capabilities: {
     importName: "ListWorkspace",
-    storyId: "design-system-compositions-workspace-templates--list",
-    tests: [
-      "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
-    ],
-    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
       "Use a serialized table for display, or tableSlot for a custom interactive table with host callbacks.",
     interactions: ["tableSlot", "actions", "navigation"],
@@ -268,11 +263,6 @@ compositionRegistry.register({
   render: renderValidated(ReviewWorkspaceComposition),
   capabilities: {
     importName: "ReviewWorkspace",
-    storyId: "design-system-compositions-workspace-templates--review",
-    tests: [
-      "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
-    ],
-    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
       "The serialized version is a snapshot. Bind onSelectedItemChange and detail in app code for an interactive queue.",
     interactions: ["onSelectedItemChange", "detailSlot", "actions", "navigation"],
@@ -299,18 +289,14 @@ compositionRegistry.register({
 
 compositionRegistry.register({
   type: "dashboard_workspace",
-  description: "A dashboard built from existing KPIs, chart compositions, and optional table.",
+  description:
+    "A dashboard workspace built on PageSections for KPIs, charts, tables, and content blocks.",
   validate: validateDashboardWorkspaceSpec,
   render: renderValidated(DashboardWorkspaceComposition),
   capabilities: {
     importName: "DashboardWorkspace",
-    storyId: "design-system-compositions-workspace-templates--dashboard",
-    tests: [
-      "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
-    ],
-    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
-      "Supply normalized data. Host callbacks resolve chart controls into queries and actions.",
+      "Supply normalized sections (or kpis, charts, and table shorthand). Host callbacks resolve chart controls into queries and actions.",
     interactions: [
       "onChartControlChange",
       "onChartSegmentClick",
@@ -335,10 +321,6 @@ compositionRegistry.register({
   },
 });
 
-const contentBlockTests = [
-  "packages/design-systems/core/compositions/__tests__/ContentBlocks.test.tsx",
-];
-
 compositionRegistry.register({
   type: "banner",
   description: "A durable page message: stale data, a finished bulk action, or a failure.",
@@ -346,8 +328,6 @@ compositionRegistry.register({
   render: renderValidated(BannerComposition),
   capabilities: {
     importName: "BannerComposition",
-    storyId: "design-system-feedback--banners",
-    tests: contentBlockTests,
     description:
       "State the fact and the next step. Links accept relative paths and https URLs only.",
     interactions: ["link"],
@@ -370,8 +350,6 @@ compositionRegistry.register({
   render: renderValidated(DescriptionListComposition),
   capabilities: {
     importName: "DescriptionListComposition",
-    storyId: "design-system-data-display--description-lists",
-    tests: contentBlockTests,
     description:
       "Supply display-ready text. A spec title wraps the list in a card. Empty values show Not set.",
     interactions: [],
@@ -390,12 +368,6 @@ compositionRegistry.register({
   },
 });
 
-const documentTests = [
-  "packages/design-systems/core/compositions/documents/__tests__/merge-template.test.ts",
-  "packages/design-systems/core/compositions/documents/__tests__/DocumentValidation.test.ts",
-  "packages/design-systems/core/compositions/documents/__tests__/DocumentView.test.tsx",
-];
-
 compositionRegistry.register({
   type: "document",
   description:
@@ -404,8 +376,6 @@ compositionRegistry.register({
   render: renderValidated(DocumentViewComposition),
   capabilities: {
     importName: "DocumentViewComposition",
-    storyId: "design-system-compositions-document--read-only-document",
-    tests: documentTests,
     description:
       "Write the body in the supported Markdown subset: headings, paragraphs, lists, bold, italic and links. Raw HTML shows as text. Links accept relative paths and https URLs only.",
     interactions: ["link", "print"],
@@ -436,8 +406,6 @@ compositionRegistry.register({
   render: renderValidated(DocumentGeneratorComposition),
   capabilities: {
     importName: "DocumentGeneratorComposition",
-    storyId: "design-system-compositions-document--generator",
-    tests: documentTests,
     description:
       "Write the template in the supported Markdown subset with {{field_id}} tokens. Every token names a field. Merged values are escaped, so a value cannot add a link or a heading. Actions render only when the host handles them.",
     interactions: ["edit", "preview"],
@@ -465,8 +433,6 @@ compositionRegistry.register({
   render: renderValidated(KanbanBoardComposition),
   capabilities: {
     importName: "KanbanBoardComposition",
-    storyId: "design-system-compositions-kanban--read-only",
-    tests: ["packages/design-systems/core/compositions/__tests__/KanbanBoard.test.tsx"],
     description:
       "Render a read-only board from columns { id, title, tone?, limit?, cards }. Use KanbanBoard with onMoveCard for drag, keyboard and menu moves; the host applies each move.",
     interactions: ["link"],
@@ -493,8 +459,6 @@ compositionRegistry.register({
   render: renderValidated(EmptyStateComposition),
   capabilities: {
     importName: "EmptyStateComposition",
-    storyId: "design-system-feedback--empty-states",
-    tests: contentBlockTests,
     description: "Say what would appear here and link the one action that fills the region.",
     interactions: ["link"],
     example: {
@@ -521,8 +485,6 @@ compositionRegistry.register<PageSectionsSpec>({
   ),
   capabilities: {
     importName: "PageSectionsComposition",
-    storyId: "design-system-compositions-page-sections--overview",
-    tests: contentBlockTests,
     description:
       "Place blocks as { id, span, type, config }. Blocks render under the page trust tier. Workspaces never nest.",
     interactions: [],

@@ -1,6 +1,17 @@
 import type { BadgeTone } from "../../components/Display";
 import { optionalString, requireArray, requireEnum, requireObject, requireString } from "../spec";
+import {
+  BADGE_TONES,
+  isIsoDate,
+  isSafeSpecHref,
+  optionalIsoDate,
+  optionalLocale,
+  requireScalarText,
+  requireUniqueId,
+} from "../validation-helpers";
 import { validateDocumentMarkdown } from "./document-safety";
+
+export { isIsoDate, isSafeSpecHref, optionalIsoDate, optionalLocale };
 
 export type DocumentStatusSpec = { label: string; tone: BadgeTone };
 
@@ -31,8 +42,6 @@ export type DocumentViewSpec = DocumentHeaderSpec & {
   locale?: string;
 };
 
-const badgeTones: readonly BadgeTone[] = ["neutral", "success", "warning", "danger", "info"];
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_SIGNATURES = 6;
 
 export function validateDocumentViewSpec(value: unknown): DocumentViewSpec {
@@ -55,11 +64,10 @@ export function validateDocumentHeaderSpec(
       : requireArray(object.metadata, `${prefix}.metadata`, (item, index) => {
           const name = `${prefix}.metadata[${index}]`;
           const entry = requireObject(item, name);
-          const id = requireUniqueId(entry.id, metadataIds, `${prefix}.metadata`, `${name}.id`);
           return {
-            id,
+            id: requireUniqueId(entry.id, metadataIds, `${prefix}.metadata`, `${name}.id`),
             label: requireString(entry.label, `${name}.label`),
-            value: requireValueText(entry.value, `${name}.value`),
+            value: requireScalarText(entry.value, `${name}.value`),
           };
         });
 
@@ -120,70 +128,11 @@ export function findMarkdownLinkTargets(markdown: string): string[] {
   return targets;
 }
 
-/** A spec link is safe when it is relative (`/`, `#`, `?`, never `//`) or https. */
-export function isSafeSpecHref(href: string): boolean {
-  if (href.length === 0 || href !== href.trim() || href.includes("\\")) return false;
-  for (const character of href) {
-    const code = character.charCodeAt(0);
-    if (code <= 31 || code === 127) return false;
-  }
-  if (href.startsWith("/")) return !href.startsWith("//");
-  if (href.startsWith("#") || href.startsWith("?")) return true;
-  try {
-    return new URL(href).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
-export function optionalLocale(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const locale = requireString(value, name);
-  try {
-    const [canonical] = Intl.getCanonicalLocales(locale);
-    if (canonical) return canonical;
-  } catch {
-    // Fall through to the error below.
-  }
-  throw new Error(`${name} must be a BCP 47 locale such as en-US`);
-}
-
-export function optionalIsoDate(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  const text = requireString(value, name);
-  if (!isIsoDate(text)) throw new Error(`${name} must be a YYYY-MM-DD date`);
-  return text;
-}
-
-export function isIsoDate(value: string): boolean {
-  const match = ISO_DATE.exec(value);
-  if (!match) return false;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
-  );
-}
-
-function requireUniqueId(value: unknown, seen: Set<string>, listName: string, name: string) {
-  const id = requireString(value, name);
-  if (seen.has(id)) throw new Error(`${listName} contains duplicate id: ${id}`);
-  seen.add(id);
-  return id;
-}
-
 function optionalStatus(value: unknown, name: string): DocumentStatusSpec | undefined {
   if (value === undefined || value === null) return undefined;
   const object = requireObject(value, name);
   return {
     label: requireString(object.label, `${name}.label`),
-    tone: requireEnum(object.tone ?? "neutral", badgeTones, `${name}.tone`),
+    tone: requireEnum(object.tone ?? "neutral", BADGE_TONES, `${name}.tone`),
   };
-}
-
-function requireValueText(value: unknown, name: string): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  throw new Error(`${name} must be a string or a finite number`);
 }

@@ -1,6 +1,6 @@
 import type { BadgeTone } from "../components/Display";
-import { isSafeHref } from "./ContentBlocks.validation";
 import { optionalString, requireArray, requireEnum, requireObject, requireString } from "./spec";
+import { BADGE_TONES, isSafeSpecHref, optionalTone, requireUniqueId } from "./validation-helpers";
 
 export type KanbanTone = BadgeTone;
 
@@ -34,13 +34,7 @@ export type KanbanBoardSpec = {
   emptyLabel?: string;
 };
 
-export const kanbanTones: readonly KanbanTone[] = [
-  "neutral",
-  "info",
-  "success",
-  "warning",
-  "danger",
-];
+export const kanbanTones: readonly KanbanTone[] = BADGE_TONES;
 
 export function validateKanbanBoardSpec(value: unknown): KanbanBoardSpec {
   const object = requireObject(value, "kanban_board.config");
@@ -49,17 +43,10 @@ export function validateKanbanBoardSpec(value: unknown): KanbanBoardSpec {
   const columns = requireArray(object.columns, "kanban_board.columns", (item, index) => {
     const name = `kanban_board.columns[${index}]`;
     const column = requireObject(item, name);
-    const id = requireString(column.id, `${name}.id`);
-    if (columnIds.has(id)) throw new Error(`kanban_board.columns contains duplicate id: ${id}`);
-    columnIds.add(id);
-    const cards = requireArray(column.cards ?? [], `${name}.cards`, (cardValue, cardIndex) => {
-      const card = validateCard(cardValue, `${name}.cards[${cardIndex}]`);
-      if (cardIds.has(card.id)) {
-        throw new Error(`kanban_board contains duplicate card id: ${card.id}`);
-      }
-      cardIds.add(card.id);
-      return card;
-    });
+    const id = requireUniqueId(column.id, columnIds, "kanban_board.columns", `${name}.id`);
+    const cards = requireArray(column.cards ?? [], `${name}.cards`, (cardValue, cardIndex) =>
+      validateCard(cardValue, `${name}.cards[${cardIndex}]`, cardIds),
+    );
     return {
       id,
       title: requireString(column.title, `${name}.title`),
@@ -72,14 +59,15 @@ export function validateKanbanBoardSpec(value: unknown): KanbanBoardSpec {
   return { columns, emptyLabel: optionalString(object.emptyLabel, "kanban_board.emptyLabel") };
 }
 
-function validateCard(value: unknown, name: string): KanbanCardSpec {
+function validateCard(value: unknown, name: string, cardIds: Set<string>): KanbanCardSpec {
   const card = requireObject(value, name);
   const href = optionalString(card.href, `${name}.href`);
-  if (href !== undefined && !isSafeHref(href)) {
+  if (href !== undefined && !isSafeSpecHref(href)) {
     throw new Error(`${name}.href must be a relative path or an https URL`);
   }
+  const id = requireUniqueId(card.id, cardIds, "kanban_board", `${name}.id`, "card id");
   return {
-    id: requireString(card.id, `${name}.id`),
+    id,
     title: requireString(card.title, `${name}.title`),
     subtitle: optionalString(card.subtitle, `${name}.subtitle`),
     badges:
@@ -102,11 +90,6 @@ function validateCard(value: unknown, name: string): KanbanCardSpec {
           ),
     href,
   };
-}
-
-function optionalTone(value: unknown, name: string): KanbanTone | undefined {
-  if (value === undefined || value === null) return undefined;
-  return requireEnum(value, kanbanTones, name);
 }
 
 function optionalLimit(value: unknown, name: string): number | undefined {

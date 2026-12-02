@@ -1,7 +1,6 @@
 import { optionalString, requireArray, requireEnum, requireObject, requireString } from "../spec";
+import { isIsoDate, optionalLocale, requireUniqueId } from "../validation-helpers";
 import {
-  isIsoDate,
-  optionalLocale,
   requireSafeDocumentMarkdown,
   validateDocumentHeaderSpec,
   type DocumentHeaderSpec,
@@ -79,11 +78,12 @@ export function validateDocumentGeneratorSpec(value: unknown): DocumentGenerator
       : requireArray(object.actions, "document_generator.actions", (item, index) => {
           const name = `document_generator.actions[${index}]`;
           const entry = requireObject(item, name);
-          const id = requireString(entry.id, `${name}.id`);
-          if (actionIds.has(id)) {
-            throw new Error(`document_generator.actions contains duplicate id: ${id}`);
-          }
-          actionIds.add(id);
+          const id = requireUniqueId(
+            entry.id,
+            actionIds,
+            "document_generator.actions",
+            `${name}.id`,
+          );
           return {
             id,
             label: requireString(entry.label, `${name}.label`),
@@ -122,8 +122,7 @@ function validateField(item: unknown, index: number, ids: Set<string>): Document
   if (!MERGE_FIELD_ID_PATTERN.test(id)) {
     throw new Error(`${name}.id must start with a letter and use letters, digits or underscores`);
   }
-  if (ids.has(id)) throw new Error(`document_generator.fields contains duplicate id: ${id}`);
-  ids.add(id);
+  requireUniqueId(id, ids, "document_generator.fields", `${name}.id`);
 
   const type = requireEnum(entry.type, fieldTypes, `${name}.type`);
   const currency = validateCurrency(entry.currency, type, name);
@@ -183,11 +182,13 @@ function validateOptions(
   const options = requireArray(value, `${name}.options`, (option, optionIndex) => {
     const optionName = `${name}.options[${optionIndex}]`;
     const entry = requireObject(option, optionName);
-    const optionValue = requireString(entry.value, `${optionName}.value`);
-    if (seen.has(optionValue)) {
-      throw new Error(`${name}.options contains duplicate value: ${optionValue}`);
-    }
-    seen.add(optionValue);
+    const optionValue = requireUniqueId(
+      entry.value,
+      seen,
+      `${name}.options`,
+      `${optionName}.value`,
+      "value",
+    );
     return { value: optionValue, label: requireString(entry.label, `${optionName}.label`) };
   });
   if (options.length === 0) throw new Error(`${name}.options must not be empty`);

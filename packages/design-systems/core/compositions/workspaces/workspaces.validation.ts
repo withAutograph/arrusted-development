@@ -1,8 +1,9 @@
 import { validateChartSpec, validateKpiStripSpec } from "../Charts.validation";
 import { validateDataTableSpec } from "../DataTable.validation";
+import { validatePageSectionList } from "../PageSections";
 import { validateRecordDetailSpec } from "../RecordDetailPanel.validation";
 import { optionalString, requireArray, requireObject, requireString } from "../spec";
-import type { BadgeTone } from "../../components/Display";
+import { assertUniqueIds, optionalTone, rejectUnknownKeys } from "../validation-helpers";
 import type { DashboardChartSpec, DashboardWorkspaceSpec } from "./DashboardWorkspace";
 import type { ListWorkspaceSpec, WorkspaceEmptyStateSpec } from "./ListWorkspace";
 import type { ReviewQueueItemSpec, ReviewWorkspaceSpec } from "./ReviewWorkspace";
@@ -53,20 +54,26 @@ export function validateDashboardWorkspaceSpec(value: unknown): DashboardWorkspa
   const object = requireObject(value, "dashboard_workspace.config");
   rejectUnknownKeys(
     object,
-    ["title", "description", "kpis", "charts", "table", "emptyState"],
+    ["title", "description", "kpis", "charts", "table", "sections", "emptyState"],
     "dashboard_workspace.config",
   );
   const charts =
     object.charts === undefined
       ? undefined
       : requireArray(object.charts, "dashboard_workspace.charts", validateDashboardChart);
+  const sections =
+    object.sections === undefined
+      ? undefined
+      : validatePageSectionList(object.sections, "dashboard_workspace.sections");
   assertUniqueIds(charts ?? [], "dashboard_workspace.charts");
+  assertUniqueIds([...(charts ?? []), ...(sections ?? [])], "dashboard_workspace.sections");
   return {
     title: requireString(object.title, "dashboard_workspace.title"),
     description: optionalString(object.description, "dashboard_workspace.description"),
     kpis: object.kpis === undefined ? undefined : validateKpiStripSpec(object.kpis),
     charts,
     table: object.table === undefined ? undefined : validateDataTableSpec(object.table),
+    sections,
     emptyState: validateEmptyState(object.emptyState, "dashboard_workspace.emptyState"),
   };
 }
@@ -87,13 +94,9 @@ function validateStatus(value: unknown, path: string): ReviewQueueItemSpec["stat
   if (value === undefined) return undefined;
   const object = requireObject(value, path);
   rejectUnknownKeys(object, ["label", "tone"], path);
-  const tones = new Set(["neutral", "success", "warning", "danger", "info"]);
-  if (object.tone !== undefined && (typeof object.tone !== "string" || !tones.has(object.tone))) {
-    throw new Error(`${path}.tone is unsupported`);
-  }
   return {
     label: requireString(object.label, `${path}.label`),
-    tone: object.tone as BadgeTone | undefined,
+    tone: optionalTone(object.tone, `${path}.tone`),
   };
 }
 
@@ -117,22 +120,4 @@ function validateEmptyState(value: unknown, path: string): WorkspaceEmptyStateSp
     title: requireString(object.title, `${path}.title`),
     description: optionalString(object.description, `${path}.description`),
   };
-}
-
-function assertUniqueIds(items: ReadonlyArray<{ id: string }>, path: string) {
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (ids.has(item.id)) throw new Error(`${path} ids must be unique: ${item.id}`);
-    ids.add(item.id);
-  }
-}
-
-function rejectUnknownKeys(
-  object: Record<string, unknown>,
-  allowed: readonly string[],
-  path: string,
-) {
-  const allowedSet = new Set(allowed);
-  const unknown = Object.keys(object).find((key) => !allowedSet.has(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not supported`);
 }

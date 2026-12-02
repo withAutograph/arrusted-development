@@ -1,3 +1,5 @@
+import { hasUnsafeUrlCharacters } from "../validation-helpers";
+
 export type DocumentValidationIssue = {
   code: "raw_html" | "unsafe_link";
   message: string;
@@ -12,31 +14,21 @@ const RAW_HTML_TAG = /<(?=\/?[A-Za-z][^>]*>)/g;
 const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)/g;
 
 /**
- * Accept links that cannot execute script in a browser navigation context.
- * Relative URLs remain useful inside a route-owned application.
+ * Shared URL safety check for interactive document editing and embedded PDF
+ * previews: rejects backslashes, control characters, and executable schemes
+ * while permitting route-relative paths and allowed browser protocols.
  */
-export function isSafeDocumentUrl(value: string): boolean {
+export function isSafeDocumentUrl(value: string, options?: { pdfPreview?: boolean }): boolean {
   if (hasUnsafeUrlCharacters(value)) return false;
-  if (/^(?:https?:|mailto:|tel:)/i.test(value)) return true;
-  return isSafeRelativeUrl(value);
+  if (/^(?:#|\/(?!\/)|\.\.?\/)/.test(value)) return true;
+  if (options?.pdfPreview) {
+    return /^(?:https?:\/\/|blob:https?:\/\/)/i.test(value);
+  }
+  return /^(?:https?:|mailto:|tel:)/i.test(value);
 }
 
 export function isSafePdfUrl(value: string): boolean {
-  if (hasUnsafeUrlCharacters(value)) return false;
-  return /^(?:https?:\/\/|blob:https?:\/\/)/i.test(value) || isSafeRelativeUrl(value);
-}
-
-function isSafeRelativeUrl(value: string): boolean {
-  return /^(?:#|\/(?!\/)|\.\.?\/)/.test(value);
-}
-
-function hasUnsafeUrlCharacters(value: string): boolean {
-  if (value !== value.trim()) return true;
-  for (const character of value) {
-    const code = character.charCodeAt(0);
-    if (code <= 31 || code === 127 || character === "\\") return true;
-  }
-  return false;
+  return isSafeDocumentUrl(value, { pdfPreview: true });
 }
 
 /** Escape raw HTML while preserving the assigned Markdown subset. */

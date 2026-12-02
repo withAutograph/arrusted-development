@@ -1,4 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
+import { Surface, type SurfaceAppearance } from "./Surface";
 import { cx, focusRing } from "./utils";
 
 export function Divider(props: { className?: string }) {
@@ -17,17 +18,21 @@ export function Card(props: {
   title?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  appearance?: SurfaceAppearance;
   className?: string;
   bodyClassName?: string;
 }) {
-  const { children, title, description, actions, className, bodyClassName } = props;
+  const {
+    children,
+    title,
+    description,
+    actions,
+    appearance = "outlined",
+    className,
+    bodyClassName,
+  } = props;
   return (
-    <section
-      className={cx(
-        "min-w-0 rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
-        className,
-      )}
-    >
+    <Surface as="section" appearance={appearance} className={cx("min-w-0", className)}>
       {title || actions ? (
         <header className="flex items-start justify-between gap-[var(--space-3)] border-b border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-3)]">
           <div className="grid min-w-0 gap-[var(--space-0-5)]">
@@ -46,7 +51,7 @@ export function Card(props: {
         </header>
       ) : null}
       <div className={cx("p-[var(--space-4)]", bodyClassName)}>{children}</div>
-    </section>
+    </Surface>
   );
 }
 

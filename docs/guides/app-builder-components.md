@@ -19,10 +19,14 @@ They are source aliases in this repository, not independently published packages
 | Fill a template      | `document_generator` | Handle the actions and store the filled Markdown   |
 | Track a pipeline     | `kanban_board`       | Apply each `onMoveCard` move to app data           |
 
-Use `RecordDetailComposition` (or `RecordDetailPanel`) inside `ReviewWorkspace`.
-`DashboardWorkspace` renders `kpi_strip` and `chart` compositions directly; use
-`KpiCardGrid` when placing custom `KpiCard` elements outside `DashboardWorkspace`
-(each card spans one of four desktop grid columns).
+Use `RecordDetailComposition` (or `RecordDetailPanel`) inside `ReviewWorkspace`,
+which composes `RecordListDetailLayout` for side-by-side desktop review and
+narrow-viewport `Back` navigation.
+`DashboardWorkspace` composes `PageSections` directly inside workspace chrome
+(pass `sections` for arbitrary content blocks or the `kpis`, `charts`, and
+`table` shorthand); use `page_sections` when embedding a section grid without
+workspace page chrome, and use `KpiCardGrid` when placing custom `KpiCard`
+elements outside `kpi_strip` (each card spans one of four desktop grid columns).
 
 ## Discover validated examples
 
@@ -147,11 +151,12 @@ A card moves by pointer drag, by keyboard (Space lifts, the arrow keys move, Spa
 
 | Situation                                                                 | Component       |
 | ------------------------------------------------------------------------- | --------------- |
-| Confirm an action, or a danger action                                     | `ConfirmDialog` |
+| Two-click inline confirmation on a reversible or row-level action         | `ConfirmButton` |
+| Blocking modal confirmation with a consequence line or typed word         | `ConfirmDialog` |
 | Collect a bounded interrupt prompt (rename, export options, quick create) | `FormModal`     |
 | Show other interrupt content over the current page                        | `Modal`         |
 
-1. Give a danger `ConfirmDialog` a consequence line. Add `requireText` when the action cannot be undone.
+1. Prefer `ConfirmButton` (two-click inline arming with a 5-second auto-revert) for lightweight or row-level actions that stay in context and need no consequence prose. Reach for `ConfirmDialog` (blocking modal `alertdialog`) when the blast radius is high or the action cannot be undone, adding a consequence line and `requireText` where appropriate.
 2. Pass `dirty` to `FormModal` for bounded interrupt prompts (rename, export options, quick create); it asks inside the footer before discarding changes. Not for record editing — use `Sheet` or inline grid editing (`docs/frontend-architecture.md`).
 3. Escape closes an open popup inside a modal first. The next Escape closes the modal. A `Sheet` under an open modal ignores Escape.
 

@@ -28,6 +28,9 @@ describe("composition discovery", () => {
     const registry = fixture();
     const [entry] = JSON.parse(JSON.stringify(registry.catalog()));
     expect(entry.importPath).toBe("@autograph/compositions");
+    expect(entry).not.toHaveProperty("knownConsumers");
+    expect(entry).not.toHaveProperty("tests");
+    expect(entry).not.toHaveProperty("storyId");
     expect(registry.render(entry.example, "agent")).toBe("Review");
   });
 

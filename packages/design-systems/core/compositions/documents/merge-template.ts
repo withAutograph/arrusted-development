@@ -1,3 +1,5 @@
+import { parseIsoDateUtc } from "../validation-helpers";
+
 /**
  * Fill a Markdown template with typed values.
  *
@@ -71,7 +73,6 @@ export const MERGE_FIELD_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 export const MERGE_PLACEHOLDER_PREFIX = "#merge-field-";
 
 const MERGE_TOKEN = /\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g;
-const DATE_VALUE = /^(\d{4})-(\d{2})-(\d{2})$/;
 // CommonMark lets a backslash escape any ASCII punctuation. These characters
 // can start or close a Markdown construct in inline or line-start position.
 const MARKDOWN_PUNCTUATION = /[\\`*_{}[\]()#+\-.!|~>=]/g;
@@ -167,17 +168,8 @@ function formatNumber(field: MergeFieldSpec, value: number, locale: string): str
 }
 
 function formatDate(value: string, locale: string): string | null {
-  const match = DATE_VALUE.exec(value.trim());
-  if (!match) return null;
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return null;
-  }
+  const date = parseIsoDateUtc(value.trim());
+  if (!date) return null;
   return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(date);
 }
 
