@@ -55,6 +55,14 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             KERNEL_POLICY_REQUIRED_FIELDS_ALLOWED,
         ),
         (
+            "kernel_policy_can_read_fields(text,text,text,jsonb)",
+            KERNEL_POLICY_CAN_READ_FIELDS,
+        ),
+        (
+            "kernel_unique_conflict_details(text,text,text,jsonb,jsonb)",
+            KERNEL_UNIQUE_CONFLICT_DETAILS,
+        ),
+        (
             "kernel_policy_record_allowed(jsonb,text,text,jsonb,jsonb)",
             KERNEL_POLICY_RECORD_ALLOWED,
         ),
@@ -610,6 +618,69 @@ create or replace function kernel_policy_required_fields_allowed(policy jsonb, m
 returns boolean language sql stable parallel safe security invoker set search_path from current
 as $kernel$
  select kernel_policy_grants_fields_allowed(kernel_policy_capture_grants(policy,model_id,operation),required_fields)
+$kernel$;
+"#;
+
+const KERNEL_POLICY_CAN_READ_FIELDS: &str = r#"
+create or replace function kernel_policy_can_read_fields(app text, customer text, model_id text, field_ids jsonb)
+returns boolean language plpgsql stable security invoker set search_path from current
+as $kernel$
+declare
+  snapshot jsonb;
+  captured jsonb;
+  all_record_grants jsonb;
+begin
+  if app is null or app = '' or customer is null or customer = '' or model_id is null
+    or field_ids is null or jsonb_typeof(field_ids) <> 'array' then
+    return false;
+  end if;
+  snapshot := kernel_policy_active_snapshot(app, customer);
+  if not coalesce((snapshot->>'declared')::boolean, false) then
+    return true;
+  end if;
+  if current_setting('kernel.app_id', true) is distinct from app
+    or current_setting('kernel.customer_id', true) is distinct from customer then
+    return false;
+  end if;
+  -- Fail closed on record-scoped read grants (e.g. actor_equals_field): only
+  -- actors with unconditional (record.kind = 'all') read permission on every
+  -- conflicting field may receive echoed values in unique_field_conflict details.
+  captured := kernel_policy_capture_grants(snapshot->'policy', model_id, 'read');
+  all_record_grants := jsonb_build_object(
+    'actor_id', captured->'actor_id',
+    'operation', captured->'operation',
+    'grants', coalesce((
+      select jsonb_agg(grant_item.value)
+      from jsonb_array_elements(coalesce(captured->'grants', '[]'::jsonb)) grant_item(value)
+      where grant_item.value->'record'->>'kind' = 'all'
+    ), '[]'::jsonb)
+  );
+  return kernel_policy_grants_fields_allowed(all_record_grants, field_ids);
+exception when others then
+  return false;
+end;
+$kernel$;
+"#;
+
+const KERNEL_UNIQUE_CONFLICT_DETAILS: &str = r#"
+create or replace function kernel_unique_conflict_details(
+  app text,
+  customer text,
+  model_id text,
+  field_ids jsonb,
+  field_values jsonb
+)
+returns jsonb language sql stable security invoker set search_path from current
+as $kernel$
+  select jsonb_build_array(
+    jsonb_build_object('path','model','code','unique_field_conflict','message',model_id)
+  ) || coalesce((
+    select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
+    from jsonb_array_elements_text(field_ids) with ordinality member(field_id, ordinal)
+  ),'[]'::jsonb) || case when field_values is not null and kernel_policy_can_read_fields(app, customer, model_id, field_ids) then coalesce((
+    select jsonb_agg(jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(member.field_value,'<unknown>')) order by member.ordinal)
+    from jsonb_array_elements_text(field_values) with ordinality member(field_value, ordinal)
+  ),'[]'::jsonb) else '[]'::jsonb end
 $kernel$;
 "#;
 
