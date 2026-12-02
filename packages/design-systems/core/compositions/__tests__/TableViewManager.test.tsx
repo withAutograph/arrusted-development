@@ -411,4 +411,99 @@ describe("TableViewManager", () => {
     expect(screen.getByRole("option", { name: "Recovered view" })).toBeVisible();
     expect(screen.queryByText("Unable to load saved views.")).toBeNull();
   });
+
+  it("closes Save and offers read-only refresh retry when post-save list fails", async () => {
+    const views: SavedTableView[] = [];
+    const createId = vi.fn(() => "view-1");
+    const adapter: TableViewAdapter = {
+      list: vi
+        .fn<() => Promise<SavedTableView[]>>()
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("Refresh offline"))
+        .mockImplementation(async () => [...views]),
+      save: vi.fn(async (view) => {
+        views.push(view);
+      }),
+      rename: async () => {},
+      delete: async () => {},
+    };
+    const user = userEvent.setup();
+    render(
+      <TableViewManager
+        adapter={adapter}
+        state={emptyState}
+        onStateChange={() => {}}
+        createId={createId}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save view" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Save view" }));
+    await user.type(screen.getByLabelText("View name"), "Saved once");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("View saved.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saved views could not be refreshed: Refresh offline",
+    );
+    expect(screen.queryByRole("dialog", { name: "Save view" })).not.toBeInTheDocument();
+    expect(adapter.save).toHaveBeenCalledTimes(1);
+    expect(createId).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Refresh views" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(adapter.save).toHaveBeenCalledTimes(1);
+    expect(createId).toHaveBeenCalledTimes(1);
+    expect(adapter.list).toHaveBeenCalledTimes(3);
+
+    await user.click(screen.getByRole("combobox", { name: "Saved view" }));
+    expect(screen.getByRole("option", { name: "Saved once" })).toBeVisible();
+  });
+
+  it("clears stale selection and offers read-only refresh retry when post-delete list fails", async () => {
+    const initial: SavedTableView = { id: "view-del", name: "To delete", state: emptyState };
+    let views: SavedTableView[] = [initial];
+    const adapter: TableViewAdapter = {
+      list: vi
+        .fn<() => Promise<SavedTableView[]>>()
+        .mockResolvedValueOnce([initial])
+        .mockRejectedValueOnce(new Error("Refresh offline"))
+        .mockImplementation(async () => [...views]),
+      save: async () => {},
+      rename: async () => {},
+      delete: vi.fn(async (id) => {
+        views = views.filter((view) => view.id !== id);
+      }),
+    };
+    const user = userEvent.setup();
+    render(
+      <TableViewManager
+        adapter={adapter}
+        state={emptyState}
+        onStateChange={() => {}}
+        createId={() => "unused"}
+      />,
+    );
+
+    const combobox = screen.getByRole("combobox", { name: "Saved view" });
+    await waitFor(() => expect(combobox).toBeEnabled());
+    await user.click(combobox);
+    await user.click(screen.getByRole("option", { name: "To delete" }));
+    await user.click(screen.getByRole("button", { name: "Manage view" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: /Confirm delete\?/ }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("View deleted.");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Saved views could not be refreshed: Refresh offline",
+    );
+    expect(screen.queryByRole("dialog", { name: "Manage view" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage view" })).not.toBeInTheDocument();
+    expect(adapter.delete).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: "Refresh views" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(adapter.delete).toHaveBeenCalledTimes(1);
+    expect(adapter.list).toHaveBeenCalledTimes(3);
+  });
 });

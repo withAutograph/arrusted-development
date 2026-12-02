@@ -102,12 +102,21 @@ export function createGroupedGridFormatter(
   });
   // A count is a whole number of rows, whatever the column scale.
   const countFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+  // Averages of whole-number inputs can produce fractional results (e.g. avg(1, 2) = 1.5);
+  // preserve up to 2 fraction digits rather than silently rounding to an integer.
+  const avgFormat = new Intl.NumberFormat(locale, {
+    ...options,
+    minimumFractionDigits: column.type === "currency" ? Math.max(digits, 2) : digits,
+    maximumFractionDigits: Math.max(digits, 2),
+  });
   return (value, aggregated = false) => {
     const number = aggregateNumber(value);
     if (number === null) return GROUPED_GRID_EMPTY_VALUE;
-    return aggregated && column.aggregate === "count"
-      ? countFormat.format(number)
-      : numberFormat.format(number);
+    if (aggregated && column.aggregate === "count") return countFormat.format(number);
+    if (aggregated && column.aggregate === "avg" && !Number.isInteger(number)) {
+      return avgFormat.format(number);
+    }
+    return numberFormat.format(number);
   };
 }
 
@@ -212,5 +221,10 @@ export function buildGroupedGridAutoGroupColumnDef(
 export function countTopLevelGroups(spec: Pick<GroupedGridSpec, "rows" | "groupBy">): number {
   const [first] = spec.groupBy;
   if (!first) return 0;
-  return new Set(spec.rows.map((row) => row[first] ?? null)).size;
+  return new Set(
+    spec.rows.map((row) => {
+      const value = row[first];
+      return value === null || value === undefined || value === "" ? null : value;
+    }),
+  ).size;
 }

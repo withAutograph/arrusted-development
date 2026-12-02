@@ -113,7 +113,40 @@ export function TableViewManager(props: TableViewManagerProps) {
     setViewQuery(views.find((view) => view.id === selectedId)?.name ?? "");
   }, [selectedId, views]);
 
-  const run = async (operation: () => Promise<void>, success: string) => {
+  const refreshViews = async () => {
+    if (pending || operationPending.current) return;
+    const currentGeneration = generation.current;
+    const currentAdapter = props.adapter;
+    operationPending.current = true;
+    setPending(true);
+    setError("");
+    setMessage("");
+    try {
+      const next = await loadViews(currentAdapter);
+      if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
+        return;
+      }
+      setListLoadFailed(false);
+      setViews(next);
+      setSelectedId((current) => (next.some((view) => view.id === current) ? current : ""));
+    } catch (reason) {
+      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
+        setListLoadFailed(true);
+        setError(errorMessage(reason));
+      }
+    } finally {
+      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
+        operationPending.current = false;
+        setPending(false);
+      }
+    }
+  };
+
+  const run = async (
+    operation: () => Promise<void>,
+    success: string,
+    options?: { onMutated?: () => void },
+  ) => {
     if (pending || operationPending.current) return false;
     const currentGeneration = generation.current;
     const currentAdapter = props.adapter;
@@ -121,10 +154,26 @@ export function TableViewManager(props: TableViewManagerProps) {
     setPending(true);
     setError("");
     setMessage("");
-    let loadingViews = false;
     try {
       await operation();
-      loadingViews = true;
+    } catch (reason) {
+      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
+        setError(errorMessage(reason));
+        operationPending.current = false;
+        setPending(false);
+      }
+      return false;
+    }
+
+    if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
+      return false;
+    }
+
+    // Mutation succeeded: close/reset mutation UI before refreshing so a refresh
+    // error cannot trick the user into re-submitting a completed write.
+    options?.onMutated?.();
+
+    try {
       const next = await loadViews(currentAdapter);
       if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
         return false;
@@ -136,8 +185,9 @@ export function TableViewManager(props: TableViewManagerProps) {
       return true;
     } catch (reason) {
       if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        if (loadingViews) setListLoadFailed(true);
-        setError(errorMessage(reason));
+        setListLoadFailed(true);
+        setMessage(success);
+        setError(`Saved views could not be refreshed: ${errorMessage(reason)}`);
       }
       return false;
     } finally {
@@ -278,12 +328,13 @@ export function TableViewManager(props: TableViewManagerProps) {
                   }),
                 ),
               "View saved.",
-            ).then((saved) => {
-              if (saved) {
-                setSaveName("");
-                closeSave();
-              }
-            });
+              {
+                onMutated: () => {
+                  setSaveName("");
+                  closeSave();
+                },
+              },
+            );
           }}
         >
           <label className="flex flex-col gap-[var(--space-1)] text-[length:var(--text-caption)] font-[var(--font-weight-semibold)]">
@@ -318,12 +369,14 @@ export function TableViewManager(props: TableViewManagerProps) {
           onSubmit={(event) => {
             event.preventDefault();
             if (!selected) return;
-            void run(() => {
-              const renamed = validateSavedTableView({ ...selected, name: manageName });
-              return props.adapter.rename(renamed.id, renamed.name);
-            }, "View renamed.").then((renamed) => {
-              if (renamed) closeManage();
-            });
+            void run(
+              () => {
+                const renamed = validateSavedTableView({ ...selected, name: manageName });
+                return props.adapter.rename(renamed.id, renamed.name);
+              },
+              "View renamed.",
+              { onMutated: closeManage },
+            );
           }}
         >
           <label className="flex flex-col gap-[var(--space-1)] text-[length:var(--text-caption)] font-[var(--font-weight-semibold)]">
@@ -345,11 +398,13 @@ export function TableViewManager(props: TableViewManagerProps) {
               confirmLabel="Confirm delete?"
               onConfirm={() => {
                 if (!selected) return;
-                void run(() => props.adapter.delete(selected.id), "View deleted.").then(
-                  (deleted) => {
-                    if (deleted) closeManage();
+                void run(() => props.adapter.delete(selected.id), "View deleted.", {
+                  onMutated: () => {
+                    setSelectedId("");
+                    setViewQuery("");
+                    closeManage();
                   },
-                );
+                });
               }}
             />
             <Button size="sm" disabled={pending} onClick={closeManage}>
@@ -363,9 +418,14 @@ export function TableViewManager(props: TableViewManagerProps) {
       </BodyPortalPopover>
       {message ? <p role="status">{message}</p> : null}
       {error ? (
-        <p role="alert" className="text-[var(--color-status-danger)]">
-          {error}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-[var(--space-2)]">
+          <p className="m-0 text-[var(--color-status-danger)]">{error}</p>
+          {listLoadFailed ? (
+            <Button size="xs" disabled={pending} onClick={() => void refreshViews()}>
+              Refresh views
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {!pending && !error && !listLoadFailed && views.length === 0 ? (
         <p className="basis-full text-[length:var(--text-caption)] text-[var(--color-text-muted)]">

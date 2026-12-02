@@ -27,6 +27,7 @@ export const groupedGridCompositionDefinition: CompositionDefinition<GroupedGrid
   ),
   capabilities: {
     importName: "GroupedGridComposition",
+    importPath: "@arrusted/ui/grid-advanced",
     description:
       "Group serializable rows by an ordered list of column ids. Numeric columns take sum, avg, min, max or count. The host must call bootstrapAdvancedGrid() from @arrusted/ui/grid-advanced first.",
     interactions: ["expandAll", "collapseAll", "sort"],

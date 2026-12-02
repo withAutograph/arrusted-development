@@ -130,6 +130,10 @@ describe("validateGroupedGridSpec", () => {
       { amount: "100" },
       { amount: Number.NaN },
       { start: "31/01/2026" },
+      { start: "2026-02-31" },
+      { start: "2026-02-29" },
+      { start: "2026-04-31" },
+      { start: "2026-02-31T10:00:00Z" },
       { start: 20260131 },
       { region: { nested: true } },
       { region: ["North"] },
@@ -137,6 +141,9 @@ describe("validateGroupedGridSpec", () => {
     for (const row of cases) {
       expect(() => validateGroupedGridSpec({ ...baseSpec(), rows: [row] })).toThrow();
     }
+    expect(
+      validateGroupedGridSpec({ ...baseSpec(), rows: [{ start: "2028-02-29" }] }).rows[0]!.start,
+    ).toBe("2028-02-29");
   });
 
   it("rejects a currency code on a non-currency column and a malformed code", () => {
@@ -200,6 +207,15 @@ describe("grouped_grid registry adapter", () => {
     const example = groupedGridCompositionDefinition.capabilities?.example;
     expect(example).toBeDefined();
     expect(registry.validate(example!).config).toMatchObject({ groupBy: ["region"] });
+    expect(registry.catalog()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "grouped_grid",
+          importName: "GroupedGridComposition",
+          importPath: "@arrusted/ui/grid-advanced",
+        }),
+      ]),
+    );
     expect(() =>
       registry.validate({
         type: "grouped_grid",

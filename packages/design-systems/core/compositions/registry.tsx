@@ -52,15 +52,7 @@ compositionRegistry.register({
     knownConsumers: ["packages/design-systems/core/stories/table-controls.stories.tsx"],
     description:
       "Render a serializable table snapshot. Use OperationalDataTable and TableControls for host-controlled search, filters, columns, and slots.",
-    interactions: [
-      "onFiltersChange",
-      "onSortChange",
-      "onVisibleColumnIdsChange",
-      "onSelectedRowIdsChange",
-      "search",
-      "viewSlot",
-      "toolbarActionSlot",
-    ],
+    interactions: ["onRowSelect"],
     example: {
       type: "data_table",
       config: { columns: [{ id: "name", label: "Name" }], rows: [{ name: "Acme" }] },

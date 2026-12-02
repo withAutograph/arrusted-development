@@ -399,10 +399,23 @@ function optionalBoolean(value: unknown, name: string): boolean | undefined {
 /**
  * Reads an ISO date or date-time. A date without a time is a calendar day, so
  * it is pinned to UTC and formatted in UTC; it never shifts a day by zone.
+ * Rejects impossible calendar dates such as 2026-02-31 or non-leap 2026-02-29.
  */
 export function parseTableDate(value: string): { time: number; dateOnly: boolean } | null {
-  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
-  if (!dateOnly && !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const dateOnly = value.length === 10;
   const time = Date.parse(dateOnly ? `${value}T00:00:00Z` : value);
   return Number.isNaN(time) ? null : { time, dateOnly };
 }

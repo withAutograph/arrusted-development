@@ -141,9 +141,32 @@ describe("group column and helpers", () => {
     expect(format(1500)).toBe("€1,500");
   });
 
+  it("preserves fractional precision for averages of whole-number inputs", () => {
+    const numberFormat = createGroupedGridFormatter(
+      { id: "n", label: "N", type: "number", aggregate: "avg" },
+      [{ n: 1 }, { n: 2 }],
+    );
+    expect(numberFormat(1, false)).toBe("1");
+    expect(numberFormat({ value: 1.5, count: 2 }, true)).toBe("1.5");
+    expect(numberFormat({ value: 2, count: 2 }, true)).toBe("2");
+
+    const currencyFormat = createGroupedGridFormatter(
+      { id: "c", label: "C", type: "currency", currency: "USD", aggregate: "avg" },
+      [{ c: 1 }, { c: 2 }],
+    );
+    expect(currencyFormat(1, false)).toBe("$1");
+    expect(currencyFormat({ value: 1.5, count: 2 }, true)).toBe("$1.50");
+  });
+
   it("counts first-level groups", () => {
     expect(countTopLevelGroups(spec)).toBe(2);
     expect(countTopLevelGroups({ rows: [], groupBy: ["region"] })).toBe(0);
+    expect(
+      countTopLevelGroups({
+        rows: [{ region: null }, { region: "" }, {}],
+        groupBy: ["region"],
+      }),
+    ).toBe(1);
   });
 
   it("classes group, leaf and grand total rows", () => {

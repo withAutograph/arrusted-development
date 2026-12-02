@@ -271,7 +271,7 @@ function validateCell(
     return value;
   }
   if (column.type === "date") {
-    if (typeof value !== "string" || !ISO_DATE.test(value) || Number.isNaN(Date.parse(value))) {
+    if (typeof value !== "string" || !isValidIsoCalendarDate(value)) {
       throw new Error(`${name} must be an ISO date such as 2026-01-31, or null`);
     }
     return value;
@@ -285,6 +285,24 @@ function validateCell(
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "boolean") return value;
   throw new Error(`${name} must be a string, number, boolean or null`);
+}
+
+function isValidIsoCalendarDate(value: string): boolean {
+  if (!ISO_DATE.test(value)) return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day
+  ) {
+    return false;
+  }
+  return !Number.isNaN(Date.parse(value));
 }
 
 function requireId(value: unknown, name: string): string {

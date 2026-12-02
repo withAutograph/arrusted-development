@@ -143,12 +143,12 @@ describe("browser table view adapter", () => {
 
   it("reloads saved UI preferences within the explicit app, user, and table scope", async () => {
     const storage = memoryStorage();
-    const options = { storage, appScope: "hc", userScope: "user-1", tableId: "employees" };
+    const options = { storage, appScope: "app", userScope: "user-1", tableId: "items" };
     const first = createBrowserTableViewAdapter(options);
-    await first.save({ id: "active-people", name: "Active people", state });
+    await first.save({ id: "active-items", name: "Active items", state });
 
     const reloaded = createBrowserTableViewAdapter(options);
-    expect(await reloaded.list()).toEqual([{ id: "active-people", name: "Active people", state }]);
+    expect(await reloaded.list()).toEqual([{ id: "active-items", name: "Active items", state }]);
     expect(await createBrowserTableViewAdapter({ ...options, userScope: "user-2" }).list()).toEqual(
       [],
     );
@@ -157,9 +157,9 @@ describe("browser table view adapter", () => {
   it("validates save, rename, delete, and unique identifiers", async () => {
     const adapter = createBrowserTableViewAdapter({
       storage: memoryStorage(),
-      appScope: "hc",
+      appScope: "app",
       userScope: "user-1",
-      tableId: "employees",
+      tableId: "items",
     });
     await adapter.save({ id: "one", name: "One", state });
     await expect(adapter.save({ id: "one", name: "Duplicate", state })).rejects.toThrow(
@@ -177,9 +177,9 @@ describe("browser table view adapter", () => {
   it("rejects corrupt or unavailable browser preference storage", async () => {
     const corrupt = createBrowserTableViewAdapter({
       storage: { getItem: () => "not json", setItem: () => {} },
-      appScope: "hc",
+      appScope: "app",
       userScope: "user-1",
-      tableId: "employees",
+      tableId: "items",
     });
     await expect(corrupt.list()).rejects.toBeInstanceOf(TableViewPreferenceStorageError);
 
@@ -190,9 +190,9 @@ describe("browser table view adapter", () => {
           throw new Error("quota exceeded");
         },
       },
-      appScope: "hc",
+      appScope: "app",
       userScope: "user-1",
-      tableId: "employees",
+      tableId: "items",
     });
     await expect(unavailable.save({ id: "one", name: "One", state })).rejects.toThrow(
       "Browser UI preferences could not save saved table views: quota exceeded",
@@ -208,9 +208,9 @@ describe("browser table view adapter", () => {
           stored = value;
         },
       },
-      appScope: "hc",
+      appScope: "app",
       userScope: "user-1",
-      tableId: "employees",
+      tableId: "items",
     });
     const largeState = {
       filters: Array.from({ length: 50 }, (_, index) => ({

@@ -181,6 +181,20 @@ describe("validateReadOnlyTableSpec", () => {
         rows: [{ id: "r", values: { updated: "next week" } }],
       }),
     ).toThrow("ISO date string");
+    for (const badDate of ["2026-02-31", "2026-02-29", "2026-04-31", "2026-02-31T10:00:00Z"]) {
+      expect(() =>
+        validateReadOnlyTableSpec({
+          ...baseConfig,
+          rows: [{ id: "r", values: { updated: badDate } }],
+        }),
+      ).toThrow("ISO date string");
+    }
+    expect(
+      validateReadOnlyTableSpec({
+        ...baseConfig,
+        rows: [{ id: "r", values: { updated: "2028-02-29" } }],
+      }).rows[0]!.values.updated,
+    ).toBe("2028-02-29");
     expect(() =>
       validateReadOnlyTableSpec({ ...baseConfig, rows: [{ id: "r", values: { nope: 1 } }] }),
     ).toThrow("unknown column: nope");
@@ -281,14 +295,14 @@ describe("ReadOnlyTable rendering", () => {
       "Sep 12, 2026",
       "ACM-1001",
     ]);
-    expect(cells[1]!.querySelector("[data-tone='success']")).toBeTruthy();
+    expect(within(cells[1]!).getByText("Active").className).toContain("color-status-success");
     expect(within(cells[5]!).getByText("Sep 12, 2026").getAttribute("dateTime")).toBe("2026-09-12");
     expect(within(cells[6]!).getByRole("link", { name: "ACM-1001" }).getAttribute("href")).toBe(
       "/records/1001",
     );
 
     const beta = within(screen.getByRole("row", { name: /Item Beta/ })).getAllByRole("cell");
-    expect(beta[0]!.querySelector("[data-tone='neutral']")?.textContent).toBe("Paused");
+    expect(within(beta[0]!).getByText("Paused").className).toContain("color-text-secondary");
     expect(beta[2]!.textContent).toBe("−$940.00");
     expect(beta[3]!.textContent).toBe("−3.1%");
   });

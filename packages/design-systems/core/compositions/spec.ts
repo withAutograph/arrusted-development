@@ -22,6 +22,7 @@ export type CompositionDefinition<TConfig> = {
   /** Discovery facts for app-building agents. Runtime authority stays with the host. */
   capabilities?: {
     importName: string;
+    importPath?: string;
     description: string;
     interactions: readonly string[];
     example: CompositionSpec<string, TConfig>;
@@ -75,7 +76,7 @@ export class CompositionRegistry {
       return {
         type: definition.type,
         description: definition.description,
-        importPath: "@autograph/compositions",
+        importPath: capability?.importPath ?? "@autograph/compositions",
         status: capability?.status ?? "experimental",
         trustTiers: ["app", "module", "saved_view", "agent", "storybook"],
         storyId: capability?.storyId ?? null,

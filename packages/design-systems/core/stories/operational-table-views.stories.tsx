@@ -24,7 +24,7 @@ function OperationalTableViewsStory() {
   const [state, setState] = useState<TableViewState>({
     filters: [],
     sort: null,
-    visibleColumnIds: ["name", "team", "active"],
+    visibleColumnIds: ["name", "group", "active"],
   });
   const [adapter] = useState(() =>
     createBrowserTableViewAdapter({
@@ -43,15 +43,15 @@ function OperationalTableViewsStory() {
         createId={() => crypto.randomUUID()}
       />
       <OperationalDataTable
-        ariaLabel="People"
+        ariaLabel="Items"
         columns={[
           { id: "name", label: "Name", sortable: true, filterType: "text" },
-          { id: "team", label: "Team", sortable: true, filterType: "text" },
+          { id: "group", label: "Group", sortable: true, filterType: "text" },
           { id: "active", label: "Active", filterType: "boolean" },
         ]}
         rows={[
-          { id: "person-1", values: { name: "Ada", team: "Platform", active: true } },
-          { id: "person-2", values: { name: "Grace", team: "Product", active: false } },
+          { id: "item-1", values: { name: "Item Alpha", group: "Group A", active: true } },
+          { id: "item-2", values: { name: "Item Beta", group: "Group B", active: false } },
         ]}
         selectedRowIds={selectedRowIds}
         onSelectedRowIdsChange={setSelectedRowIds}
