@@ -511,7 +511,7 @@ describe("@arrusted/auth server & people helpers", () => {
       }),
     ).rejects.toThrow(/No active member found/);
 
-    // Invalid origin / resetPath / expiresInSeconds
+    // Invalid origin (including non-local plain http:) / resetPath / expiresInSeconds
     await expect(
       createPasswordResetLink({
         database: pool,
@@ -520,6 +520,14 @@ describe("@arrusted/auth server & people helpers", () => {
         origin: "https://app.example.com/extra",
       }),
     ).rejects.toThrow(/Auth origin/);
+    await expect(
+      createPasswordResetLink({
+        database: pool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "http://app.example.com",
+      }),
+    ).rejects.toThrow(/https:\/\//);
     await expect(
       createPasswordResetLink({
         database: pool,
@@ -567,9 +575,18 @@ describe("@arrusted/auth server & people helpers", () => {
     await expect(
       runAuthCli(["people", "reset-link", "alice@example.com", "--expires", "abc"]),
     ).rejects.toThrow(/--expires must be an integer/);
+    expect(
+      queries.some((q) => q.sql.includes('delete from "verification"')),
+    ).toBe(true);
     expect(() =>
-      writeGeneratedPasswordFile("alice@example.com", "secret", "public", process.cwd(), "/../bad"),
-    ).toThrow(/Credential file suffix/);
+      writeGeneratedPasswordFile(
+        "alice@example.com",
+        "secret",
+        "public",
+        process.cwd(),
+        "invalid" as unknown as "password",
+      ),
+    ).toThrow(/Credential file kind/);
   });
 
   test("createPasswordResetLink completes end-to-end Better Auth reset, revokes sessions, and rejects replay", async () => {

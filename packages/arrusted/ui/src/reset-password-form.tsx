@@ -172,7 +172,7 @@ export function ResetPasswordForm({
   return (
     <div style={cardStyle}>
       {completed ? (
-        <div>
+        <div role="status">
           <h1>Password updated</h1>
           <p style={mutedStyle}>
             Your password has been reset. You can now sign in with your new password.
@@ -225,7 +225,7 @@ export function ResetPasswordForm({
           </p>
         </div>
       ) : requested ? (
-        <div>
+        <div role="status">
           <h1>Check your email</h1>
           <p style={mutedStyle}>
             If an account exists for that email address, a password reset link has been sent.
