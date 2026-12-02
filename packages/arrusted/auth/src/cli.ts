@@ -12,7 +12,12 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { ResilientPool } from "@arrusted/core/pool";
-import { addPerson, removePerson, resetPersonPassword } from "./server";
+import {
+  addPerson,
+  createPasswordResetLink,
+  removePerson,
+  resetPersonPassword,
+} from "./server";
 
 const validAuthSchema = /^(?:public|auth_[a-z0-9_]{1,57})$/u;
 
@@ -88,6 +93,7 @@ export function writeGeneratedPasswordFile(
   secret: string,
   authSchema: string = "public",
   cwd: string = process.cwd(),
+  fileSuffix: string = "",
 ): string {
   const resolvedSchema = authSchema.trim() || "public";
   if (!validAuthSchema.test(resolvedSchema)) {
@@ -122,8 +128,11 @@ export function writeGeneratedPasswordFile(
   }
   chmodSync(parentDir, 0o700);
 
+  if (fileSuffix.length > 0 && (!/^[a-z0-9._-]+$/iu.test(fileSuffix) || fileSuffix.includes(".."))) {
+    throw new Error("Credential file suffix must contain only letters, digits, '.', '_', or '-'.");
+  }
   const safeStem = encodeEmailForCredentialFilename(email);
-  const targetPath = path.join(parentDir, `${resolvedSchema}--${safeStem}.txt`);
+  const targetPath = path.join(parentDir, `${resolvedSchema}--${safeStem}${fileSuffix}.txt`);
   assertNotSymbolicLink(targetPath, "credential file");
   const existingTarget = lstatSync(targetPath, { throwIfNoEntry: false });
   if (existingTarget?.isDirectory()) {
@@ -152,7 +161,10 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     group === "--help" ||
     group === "-h" ||
     group !== "people" ||
-    (action !== "add" && action !== "remove" && action !== "reset-password") ||
+    (action !== "add" &&
+      action !== "remove" &&
+      action !== "reset-password" &&
+      action !== "reset-link") ||
     !emailArg ||
     emailArg.startsWith("--")
   ) {
@@ -160,6 +172,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
       "Usage:",
       "  arrusted-auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]",
       "  arrusted-auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]",
+      "  arrusted-auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>] [--origin <url>] [--reset-path <path>] [--expires <seconds>]",
       "  arrusted-auth people remove <email> [--org <orgId>] [--schema <auth_schema>]",
     ].join("\n");
     if (group === "--help" || group === "-h" || !group) {
@@ -175,6 +188,9 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     process.env.CUSTOMER_ID?.trim() ||
     process.env.APP_CUSTOMER_ID?.trim();
   let authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;
+  let originArg: string | undefined;
+  let resetPath: string | undefined;
+  let expiresInSeconds: number | undefined;
 
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i]!;
@@ -191,11 +207,30 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     if (flag === "--name") name = value;
     else if (flag === "--org") organizationId = value;
     else if (flag === "--schema") authSchema = value;
-    else throw new Error(`Unknown option: ${flag}`);
+    else if (flag === "--origin") originArg = value;
+    else if (flag === "--reset-path") resetPath = value;
+    else if (flag === "--expires") {
+      if (!/^\d+$/u.test(value)) {
+        throw new Error("--expires must be an integer number of seconds (60..86400).");
+      }
+      expiresInSeconds = Number(value);
+    } else throw new Error(`Unknown option: ${flag}`);
   }
 
   if (action !== "add" && name !== undefined) {
     throw new Error("--name is only valid with 'people add'.");
+  }
+  if (
+    action !== "reset-link" &&
+    (originArg !== undefined || resetPath !== undefined || expiresInSeconds !== undefined)
+  ) {
+    throw new Error(
+      "--origin, --reset-path, and --expires are only valid with 'people reset-link'.",
+    );
+  }
+  const origin = originArg ?? (process.env.BETTER_AUTH_URL?.trim() || undefined);
+  if (action === "reset-link" && !origin) {
+    throw new Error("App origin is required (--origin <url> or BETTER_AUTH_URL).");
   }
 
   const databaseUrl = process.env.AUTH_DATABASE_URL?.trim() || process.env.APP_DATABASE_URL?.trim();
@@ -258,6 +293,32 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
       });
       console.log(
         `Reset password for ${reset.email} (${reset.userId}) in ${reset.organizationId}. Temporary password written to ${writtenPath}`,
+      );
+      return;
+    }
+    if (action === "reset-link") {
+      let writtenPath: string | undefined;
+      const resolvedSchema = authSchema ?? "public";
+      const issued = await createPasswordResetLink({
+        database: pool,
+        ...(authSchema ? { authSchema } : {}),
+        organizationId,
+        email: emailArg,
+        origin: origin!,
+        ...(resetPath ? { resetPath } : {}),
+        ...(expiresInSeconds !== undefined ? { expiresInSeconds } : {}),
+        onResetLink: (resetUrl, resolvedEmail) => {
+          writtenPath = writeGeneratedPasswordFile(
+            resolvedEmail,
+            resetUrl,
+            resolvedSchema,
+            process.cwd(),
+            ".reset-link",
+          );
+        },
+      });
+      console.log(
+        `Created one-time password reset link for ${issued.email} (${issued.userId}) in ${issued.organizationId} (expires ${issued.expiresAt.toISOString()}). Link written to ${writtenPath}`,
       );
       return;
     }

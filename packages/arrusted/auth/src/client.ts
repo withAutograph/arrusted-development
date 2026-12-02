@@ -21,4 +21,5 @@ export function createAppAuthClient(options?: { baseURL?: string }) {
 
 export const authClient = createAppAuthClient();
 
-export const { signIn, signOut, signUp, useSession } = authClient;
+export const { requestPasswordReset, resetPassword, signIn, signOut, signUp, useSession } =
+  authClient;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -11,13 +12,19 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
-import type { Pool, PoolClient } from "pg";
+import { Pool, type PoolClient } from "pg";
 import {
   encodeEmailForCredentialFilename,
   runAuthCli,
   writeGeneratedPasswordFile,
 } from "../src/cli";
-import { addPerson, createAppAuth, removePerson, resetPersonPassword } from "../src/server";
+import {
+  addPerson,
+  createAppAuth,
+  createPasswordResetLink,
+  removePerson,
+  resetPersonPassword,
+} from "../src/server";
 
 function createFakePool(options?: {
   existingAccountId?: string;
@@ -422,6 +429,259 @@ describe("@arrusted/auth server & people helpers", () => {
       ).rejects.toThrow(/Unknown option: --password-file/);
     } finally {
       rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  test("createAppAuth exposes passwordResetEnabled and validates resetPasswordTokenExpiresIn", () => {
+    const { pool } = createFakePool();
+    const disabled = createAppAuth({
+      database: pool,
+      authSchema: "auth_crm",
+      origin: "https://app.example.com",
+      secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
+      appId: "crm",
+      organizationId: "acme",
+      name: "CRM",
+    });
+    expect(disabled.passwordResetEnabled).toBe(false);
+
+    const enabled = createAppAuth({
+      database: pool,
+      authSchema: "auth_crm",
+      origin: "https://app.example.com",
+      secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
+      appId: "crm",
+      organizationId: "acme",
+      name: "CRM",
+      sendResetPassword: async () => {},
+      resetPasswordTokenExpiresIn: 1800,
+    });
+    expect(enabled.passwordResetEnabled).toBe(true);
+
+    expect(() =>
+      createAppAuth({
+        database: pool,
+        origin: "https://app.example.com",
+        secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
+        appId: "crm",
+        organizationId: "acme",
+        name: "CRM",
+        resetPasswordTokenExpiresIn: 30,
+      }),
+    ).toThrow(/resetPasswordTokenExpiresIn/);
+  });
+
+  test("createPasswordResetLink issues Better Auth verification token for active members and validates inputs", async () => {
+    const { pool, queries } = createFakePool({ existingMemberId: "member-1" });
+    let capturedUrl = "";
+    const issued = await createPasswordResetLink({
+      database: pool,
+      authSchema: "auth_crm",
+      organizationId: "acme",
+      email: "Alice@Example.com",
+      origin: "https://app.example.com",
+      expiresInSeconds: 1800,
+      onResetLink: (url) => {
+        capturedUrl = url;
+      },
+    });
+
+    expect(issued.email).toBe("alice@example.com");
+    expect(issued.userId).toBe("user-123");
+    expect(issued.url).toBe(capturedUrl);
+    const parsed = new URL(issued.url);
+    expect(parsed.origin).toBe("https://app.example.com");
+    expect(parsed.pathname).toBe("/auth/reset-password");
+    const token = parsed.searchParams.get("token");
+    expect(token).toBeTruthy();
+
+    const insertVerification = queries.find((q) => q.sql.includes('insert into "verification"'));
+    expect(insertVerification?.values?.[1]).toBe(`reset-password:${token}`);
+    expect(insertVerification?.values?.[2]).toBe("user-123");
+    expect(queries.some((q) => q.sql === "COMMIT")).toBe(true);
+
+    // Non-member refusal
+    const { pool: nonMemberPool } = createFakePool();
+    await expect(
+      createPasswordResetLink({
+        database: nonMemberPool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "https://app.example.com",
+      }),
+    ).rejects.toThrow(/No active member found/);
+
+    // Invalid origin / resetPath / expiresInSeconds
+    await expect(
+      createPasswordResetLink({
+        database: pool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "https://app.example.com/extra",
+      }),
+    ).rejects.toThrow(/Auth origin/);
+    await expect(
+      createPasswordResetLink({
+        database: pool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "https://app.example.com",
+        resetPath: "//evil.example",
+      }),
+    ).rejects.toThrow(/resetPath/);
+    await expect(
+      createPasswordResetLink({
+        database: pool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "https://app.example.com",
+        expiresInSeconds: 10,
+      }),
+    ).rejects.toThrow(/expiresInSeconds/);
+
+    // Rollback on onResetLink failure
+    const { pool: rollbackPool, queries: rollbackQueries } = createFakePool({
+      existingMemberId: "member-1",
+    });
+    await expect(
+      createPasswordResetLink({
+        database: rollbackPool,
+        organizationId: "acme",
+        email: "alice@example.com",
+        origin: "https://app.example.com",
+        onResetLink: () => {
+          throw new Error("disk write failed");
+        },
+      }),
+    ).rejects.toThrow(/disk write failed/);
+    expect(rollbackQueries.some((q) => q.sql === "COMMIT")).toBe(false);
+    expect(rollbackQueries.some((q) => q.sql === "ROLLBACK")).toBe(true);
+
+    // CLI option validation for reset-link
+    await expect(
+      runAuthCli(["people", "add", "alice@example.com", "--origin", "https://app.example.com"]),
+    ).rejects.toThrow(/--origin, --reset-path, and --expires/);
+    await expect(
+      runAuthCli(["people", "add", "alice@example.com", "--expires", "3600"]),
+    ).rejects.toThrow(/--origin, --reset-path, and --expires/);
+    await expect(
+      runAuthCli(["people", "reset-link", "alice@example.com", "--expires", "abc"]),
+    ).rejects.toThrow(/--expires must be an integer/);
+    expect(() =>
+      writeGeneratedPasswordFile("alice@example.com", "secret", "public", process.cwd(), "/../bad"),
+    ).toThrow(/Credential file suffix/);
+  });
+
+  test("createPasswordResetLink completes end-to-end Better Auth reset, revokes sessions, and rejects replay", async () => {
+    const databaseUrl = process.env.KERNEL_TEST_DATABASE_URL?.trim();
+    if (!databaseUrl) return;
+
+    const authSchema = `auth_reset_${randomUUID().replace(/-/gu, "").slice(0, 12)}`;
+    const pool = new Pool({ connectionString: databaseUrl, max: 2 });
+    const schemaSql = readFileSync(
+      path.resolve(import.meta.dirname, "../../core/assets/schema.sql"),
+      "utf8",
+    );
+
+    try {
+      await pool.query(`create schema "${authSchema}"`);
+      const setupClient = await pool.connect();
+      try {
+        await setupClient.query(`set search_path to "${authSchema}", pg_catalog`);
+        await setupClient.query(schemaSql);
+      } finally {
+        setupClient.release();
+      }
+
+      const origin = "http://localhost:3000";
+      const appAuth = createAppAuth({
+        database: pool,
+        authSchema,
+        origin,
+        secret: "0123456789abcdef0123456789abcdef", // gitleaks:allow
+        appId: "reset-test",
+        organizationId: "acme",
+        name: "Reset Test",
+      });
+
+      const added = await addPerson({
+        database: pool,
+        authSchema,
+        organizationId: "acme",
+        email: "pilot@example.com",
+        name: "Pilot User",
+      });
+
+      // Sign in with initial temporary password to create an active session.
+      const signInBefore = await appAuth.auth.handler(
+        new Request(`${origin}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({
+            email: "pilot@example.com",
+            password: added.generatedPassword,
+          }),
+        }),
+      );
+      expect(signInBefore.status).toBe(200);
+      const sessionsBefore = await pool.query<{ count: string }>(
+        `select count(*)::text as count from "${authSchema}"."session" where "userId" = $1`,
+        [added.userId],
+      );
+      expect(Number(sessionsBefore.rows[0]?.count)).toBeGreaterThan(0);
+
+      // Issue one-time reset link and consume it through Better Auth's /api/auth/reset-password endpoint.
+      const issued = await createPasswordResetLink({
+        database: pool,
+        authSchema,
+        organizationId: "acme",
+        email: "pilot@example.com",
+        origin,
+      });
+      const token = new URL(issued.url).searchParams.get("token");
+      expect(token).toBeTruthy();
+
+      const resetRes = await appAuth.auth.handler(
+        new Request(`${origin}/api/auth/reset-password`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ token, newPassword: "NewPilotPassword!234" }),
+        }),
+      );
+      expect(resetRes.status).toBe(200);
+
+      // Existing sessions must be revoked atomically on password reset.
+      const sessionsAfter = await pool.query<{ count: string }>(
+        `select count(*)::text as count from "${authSchema}"."session" where "userId" = $1`,
+        [added.userId],
+      );
+      expect(Number(sessionsAfter.rows[0]?.count)).toBe(0);
+
+      // Token is single-use: replaying it fails.
+      const replayRes = await appAuth.auth.handler(
+        new Request(`${origin}/api/auth/reset-password`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ token, newPassword: "AnotherPassword!234" }),
+        }),
+      );
+      expect(replayRes.status).toBe(400);
+
+      // Sign in succeeds with the new password.
+      const signInAfter = await appAuth.auth.handler(
+        new Request(`${origin}/api/auth/sign-in/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({
+            email: "pilot@example.com",
+            password: "NewPilotPassword!234",
+          }),
+        }),
+      );
+      expect(signInAfter.status).toBe(200);
+    } finally {
+      await pool.query(`drop schema if exists "${authSchema}" cascade`).catch(() => {});
+      await pool.end();
     }
   });
 });

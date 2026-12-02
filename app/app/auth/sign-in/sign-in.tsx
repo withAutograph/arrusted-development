@@ -85,6 +85,11 @@ export function SignIn({
           {error}
         </p>
       )}
+      {!isCreating && (
+        <p style={{ marginTop: 16 }}>
+          <a href="/auth/reset-password">Forgot password?</a>
+        </p>
+      )}
       {allowSignUp && (
         <button style={{ marginTop: 20 }} onClick={() => setCreating(!creating)}>
           {isCreating ? "Already have an account? Sign in" : "Create an account"}
