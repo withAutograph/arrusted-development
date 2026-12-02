@@ -534,19 +534,17 @@ as $kernel$
 $kernel$;
 
 -- Same shape as the single-field conflict: model, then every member field,
--- then each value in declared order.
+-- then each value in declared order (omitted when policy denies unconditional field read).
 create or replace function kernel_draft_unique_set_details(model jsonb, unique_set jsonb, set_values jsonb)
-returns jsonb language sql immutable parallel safe
+returns jsonb language sql stable security invoker set search_path from current
 as $kernel$
-  select jsonb_build_array(
-    jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id')
-  ) || coalesce((
-    select jsonb_agg(jsonb_build_object('path','field','code','unique_field_conflict','message',member.field_id) order by member.ordinal)
-    from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
-  ),'[]'::jsonb) || coalesce((
-    select jsonb_agg(jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(member.field_value,'<unknown>')) order by member.ordinal)
-    from jsonb_array_elements_text(set_values) with ordinality member(field_value, ordinal)
-  ),'[]'::jsonb)
+  select kernel_policy_unique_conflict_details(
+    current_setting('kernel.app_id', true),
+    current_setting('kernel.customer_id', true),
+    model->>'id',
+    unique_set,
+    set_values
+  )
 $kernel$;
 
 create or replace function kernel_draft_validate_unique(
@@ -609,11 +607,7 @@ begin
       perform kernel_draft_fail(
         'unique_field_conflict',
         'Unique field value already exists',
-        jsonb_build_array(
-          jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id'),
-          jsonb_build_object('path','field','code','unique_field_conflict','message',field_id),
-          jsonb_build_object('path','value','code','unique_field_conflict','message',value_text)
-        )
+        kernel_policy_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field_id), jsonb_build_array(value_text))
       );
     end if;
   end loop;
@@ -666,7 +660,7 @@ create or replace function kernel_draft_unique_error(
   row_data jsonb,
   error_constraint text
 )
-returns jsonb language plpgsql immutable parallel safe
+returns jsonb language plpgsql stable security invoker set search_path from current
 as $kernel$
 declare field jsonb; field_id text; column_name text; value_text text; unique_set jsonb; set_values jsonb;
 begin
@@ -745,17 +739,19 @@ begin
   end;
   return kernel_draft_error(
     'unique_field_conflict','Unique field value already exists',
-    jsonb_build_array(
-      jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id'),
-      jsonb_build_object('path','field','code','unique_field_conflict','message',field_id),
-      jsonb_build_object('path','value','code','unique_field_conflict','message',coalesce(value_text,'<unknown>'))
+    kernel_policy_unique_conflict_details(
+      current_setting('kernel.app_id', true),
+      current_setting('kernel.customer_id', true),
+      model->>'id',
+      jsonb_build_array(field_id),
+      jsonb_build_array(coalesce(value_text,'<unknown>'))
     )
   );
 end
 $kernel$;
 
 create or replace function kernel_draft_unique_error(model jsonb, row_data jsonb)
-returns jsonb language sql immutable parallel safe
+returns jsonb language sql stable security invoker set search_path from current
 as $kernel$
   select kernel_draft_unique_error(model, row_data, null)
 $kernel$;
@@ -1203,11 +1199,11 @@ begin
                 when model->>'kind'='lookup' then row_data#>>array['values',field->>'id','value']
                 else row_data->>column_name
               end;
-              perform kernel_draft_fail('unique_field_conflict','Unique field value already exists',jsonb_build_array(
-                jsonb_build_object('path','model','code','unique_field_conflict','message',model->>'id'),
-                jsonb_build_object('path','field','code','unique_field_conflict','message',field->>'id'),
-                jsonb_build_object('path','value','code','unique_field_conflict','message',value_text)
-              ));
+              perform kernel_draft_fail(
+                'unique_field_conflict',
+                'Unique field value already exists',
+                kernel_policy_unique_conflict_details(app_id, customer_id, model->>'id', jsonb_build_array(field->>'id'), jsonb_build_array(value_text))
+              );
             end if;
           end loop;
           for unique_set in select value from jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) loop
@@ -1273,6 +1269,8 @@ begin
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
 exception when unique_violation then
   get stacked diagnostics caught_constraint = constraint_name;
+  perform set_config('kernel.app_id', app_id, true);
+  perform set_config('kernel.customer_id', customer_id, true);
   return kernel_draft_unique_error(model,row_data,caught_constraint);
 when serialization_failure then raise;
 when others then
@@ -1467,6 +1465,8 @@ begin
   return kernel_draft_ok(jsonb_build_object('id',revert_id,'schema_revision_id',revision_id));
 exception when unique_violation then
   get stacked diagnostics caught_constraint = constraint_name;
+  perform set_config('kernel.app_id', app_id, true);
+  perform set_config('kernel.customer_id', customer_id, true);
   return kernel_draft_unique_error(model,row_data,caught_constraint);
 when others then
   if sqlstate='AR001' then return sqlerrm::jsonb; end if;

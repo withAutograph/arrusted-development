@@ -997,6 +997,504 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
     }
 }
 
+#[test]
+fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
+    let Some(database_url) = test_database_url() else {
+        return;
+    };
+    let manifest_json = json!({
+      "app_id": APP_ID,
+      "customer_id": CUSTOMER_ID,
+      "version": VERSION,
+      "models": [{
+        "id": "deal_link",
+        "kind": "entity",
+        "label": "Deal Link",
+        "fields": [
+          {"id": "owner", "label": "Owner", "type": "text", "required": true},
+          {"id": "code", "label": "Code", "type": "text", "is_unique": true},
+          {"id": "ioi", "label": "IOI", "type": "text"},
+          {"id": "deal", "label": "Deal", "type": "text"}
+        ],
+        "unique_together": [["ioi", "deal"]]
+      }],
+      "authorization": {
+        "roles": [{"id": "full_reader"}, {"id": "blind_writer"}, {"id": "partial_reader"}, {"id": "owner_reader"}],
+        "grants": [
+          {
+            "role": "full_reader",
+            "model": "deal_link",
+            "operations": ["read", "create", "update", "delete"],
+            "write_fields": ["owner", "code", "ioi", "deal"],
+            "read_fields": ["owner", "code", "ioi", "deal", "$id"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "blind_writer",
+            "model": "deal_link",
+            "operations": ["create", "update"],
+            "write_fields": ["owner", "code", "ioi", "deal"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "partial_reader",
+            "model": "deal_link",
+            "operations": ["read", "create", "update"],
+            "write_fields": ["owner", "code", "ioi", "deal"],
+            "read_fields": ["ioi", "$id"],
+            "record": {"kind": "all"}
+          },
+          {
+            "role": "owner_reader",
+            "model": "deal_link",
+            "operations": ["read"],
+            "read_fields": ["owner", "code", "ioi", "deal", "$id"],
+            "record": {"kind": "actor_equals_field", "field": "owner"}
+          },
+          {
+            "role": "owner_reader",
+            "model": "deal_link",
+            "operations": ["update"],
+            "write_fields": ["ioi"],
+            "record": {"kind": "all"}
+          }
+        ]
+      }
+    });
+    let compiled = compile_manifest_json(&manifest_json.to_string())
+        .expect("compile unique redaction policy manifest");
+    let manifest = compile_sql_artifact_manifest(&compiled).expect("compile policy SQL bundle");
+    let bundle = render_sql_artifact_bundle(&manifest);
+    let mut client = connect_postgres(&database_url).expect("connect PostgreSQL");
+    let schema = format!("kernel_unique_redact_{}", Uuid::new_v4().simple());
+    let principal = format!("unique_redact_runtime_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema \"{schema}\"; set search_path to \"{schema}\""
+        ))
+        .expect("create isolated unique redaction schema");
+    let mut cleanup = AuthorizationFixtureCleanup::new(&database_url, &schema, &principal);
+
+    let result = (|| -> Result<(), String> {
+        client
+            .batch_execute(&bundle)
+            .map_err(|error| format!("install bundle: {error}"))?;
+        let runtime_role = scalar(
+            &mut client,
+            "select kernel_installer_capability_role('runtime')",
+        )?;
+        let schema_json = serde_json::to_value(&compiled.schema).expect("serialize schema");
+        client
+            .execute(
+                "insert into schema_revision (app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at) values ($1,$2,$3,$4,'{}'::jsonb,$4,now())",
+                &[&APP_ID, &CUSTOMER_ID, &VERSION, &schema_json],
+            )
+            .map_err(|error| format!("insert active policy revision: {error}"))?;
+        client
+            .execute(
+                "select kernel_sync_schema_authorization_policy(id) from schema_revision where app_id=$1 and customer_id=$2 and version=$3",
+                &[&APP_ID, &CUSTOMER_ID, &VERSION],
+            )
+            .map_err(|error| format!("snapshot compiler policy: {error}"))?;
+        let password = "policy_unique_redact_pw";
+        client
+            .batch_execute(&format!(
+                "create role \"{principal}\" login password '{password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant \"{runtime_role}\" to \"{principal}\"; grant usage on schema \"{schema}\" to \"{principal}\""
+            ))
+            .map_err(|error| format!("create runtime principal: {error}"))?;
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_principal_scope",
+            json!({
+                "principal_name": principal,
+                "capability": "runtime",
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID
+            }),
+        )?);
+        for (actor, role) in [
+            ("reader", "full_reader"),
+            ("writer", "blind_writer"),
+            ("partial", "partial_reader"),
+            ("owner_only", "owner_reader"),
+        ] {
+            assert_ok(&call(
+                &mut client,
+                "kernel_bind_actor_membership",
+                json!({
+                    "principal_name": principal,
+                    "app_id": APP_ID,
+                    "customer_id": CUSTOMER_ID,
+                    "actor_id": actor,
+                    "actor_kind": "human",
+                    "role": role,
+                    "active": true
+                }),
+            )?);
+        }
+
+        let mut runtime_config = Config::from_str(&database_url)
+            .map_err(|error| format!("parse restricted runtime URL: {error}"))?;
+        runtime_config.user(&principal).password(password);
+        let mut runtime = runtime_config
+            .connect(NoTls)
+            .map_err(|error| format!("connect restricted LOGIN principal: {error}"))?;
+        runtime
+            .batch_execute(&format!("set search_path to \"{schema}\";"))
+            .map_err(|error| format!("set search_path on runtime: {error}"))?;
+
+        let set_actor = |conn: &mut postgres::Client, actor: &str| -> Result<(), String> {
+            conn.execute("select set_config('kernel.actor_id', $1, false)", &[&actor])
+                .map(|_| ())
+                .map_err(|error| format!("set actor_id: {error}"))
+        };
+
+        // Seed two initial mainline records as reader (second one owned by someone else,
+        // with the same `deal` so an update changing only `ioi` merges an unreadable `deal`).
+        set_actor(&mut runtime, "reader")?;
+        let second_record_id = Uuid::new_v4().to_string();
+        let seed = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "reader",
+                "idempotency_key": "seed-1",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "someone_else"},
+                        "code": {"type": "text", "value": "SECRET-CODE"},
+                        "ioi": {"type": "text", "value": "IOI-1"},
+                        "deal": {"type": "text", "value": "SECRET-DEAL"}
+                    }
+                }, {
+                    "model_id": "deal_link",
+                    "new_record_id": second_record_id,
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "someone_else"},
+                        "code": {"type": "text", "value": "SECOND-CODE"},
+                        "ioi": {"type": "text", "value": "IOI-OTHER"},
+                        "deal": {"type": "text", "value": "SECRET-DEAL"}
+                    }
+                }]
+            }),
+        )?;
+        assert_ok(&seed);
+
+        // 1) Direct mainline apply: blind_writer gets NO value details for is_unique or unique_together.
+        set_actor(&mut runtime, "writer")?;
+        let single_blind = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "writer",
+                "idempotency_key": "blind-single",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "writer"},
+                        "code": {"type": "text", "value": "SECRET-CODE"},
+                        "ioi": {"type": "text", "value": "IOI-2"},
+                        "deal": {"type": "text", "value": "DEAL-2"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(single_blind["ok"], false, "{single_blind}");
+        assert_eq!(
+            single_blind["error"],
+            json!({
+                "code": "unique_field_conflict",
+                "message": "Unique field value already exists",
+                "details": [
+                    {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                    {"path": "field", "code": "unique_field_conflict", "message": "code"}
+                ]
+            })
+        );
+
+        let set_blind = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "writer",
+                "idempotency_key": "blind-set",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "writer"},
+                        "code": {"type": "text", "value": "OTHER-CODE"},
+                        "ioi": {"type": "text", "value": "IOI-1"},
+                        "deal": {"type": "text", "value": "SECRET-DEAL"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(set_blind["ok"], false, "{set_blind}");
+        assert_eq!(
+            set_blind["error"],
+            json!({
+                "code": "unique_field_conflict",
+                "message": "Unique field value already exists",
+                "details": [
+                    {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                    {"path": "field", "code": "unique_field_conflict", "message": "ioi"},
+                    {"path": "field", "code": "unique_field_conflict", "message": "deal"}
+                ]
+            })
+        );
+
+        // 2) partial_reader can read `ioi` but NOT `deal` -> composite set still omits all value details.
+        set_actor(&mut runtime, "partial")?;
+        let set_partial = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "partial",
+                "idempotency_key": "partial-set",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "partial"},
+                        "code": {"type": "text", "value": "OTHER-CODE-2"},
+                        "ioi": {"type": "text", "value": "IOI-1"},
+                        "deal": {"type": "text", "value": "SECRET-DEAL"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(
+            set_partial["error"]["details"],
+            set_blind["error"]["details"]
+        );
+
+        // 2b) owner_reader has `update` on record.kind=all, and `read` ONLY on actor_equals_field(owner).
+        // Updating another actor's record to collide on (ioi, deal) — without even supplying `deal` —
+        // must omit value details so the unchanged `deal` value is never leaked.
+        set_actor(&mut runtime, "owner_only")?;
+        let update_owner_only = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "owner_only",
+                "idempotency_key": "owner-only-update-set",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "record_key": {"type": "record_id", "value": second_record_id},
+                    "effective_start": "2026-02-02",
+                    "values": {
+                        "ioi": {"type": "text", "value": "IOI-1"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(update_owner_only["ok"], false, "{update_owner_only}");
+        assert_eq!(
+            update_owner_only["error"]["details"],
+            set_blind["error"]["details"]
+        );
+
+        // 3) full_reader still receives the full value details.
+        set_actor(&mut runtime, "reader")?;
+        let set_reader = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "reader",
+                "idempotency_key": "reader-set",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "reader"},
+                        "code": {"type": "text", "value": "OTHER-CODE-3"},
+                        "ioi": {"type": "text", "value": "IOI-1"},
+                        "deal": {"type": "text", "value": "SECRET-DEAL"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(
+            set_reader["error"],
+            json!({
+                "code": "unique_field_conflict",
+                "message": "Unique field value already exists",
+                "details": [
+                    {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                    {"path": "field", "code": "unique_field_conflict", "message": "ioi"},
+                    {"path": "field", "code": "unique_field_conflict", "message": "deal"},
+                    {"path": "value", "code": "unique_field_conflict", "message": "IOI-1"},
+                    {"path": "value", "code": "unique_field_conflict", "message": "SECRET-DEAL"}
+                ]
+            })
+        );
+
+        // 4) Race-path kernel_apply_error_envelope_v2 omits values for blind_writer and keeps them for full_reader.
+        // Mirror the real security-definer boundary (owner current_user, restricted session_user).
+        client
+            .batch_execute(&format!(
+                r#"
+                create function test_race_envelope(c text, req jsonb) returns jsonb
+                language sql security definer set search_path from current as $$
+                  select kernel_apply_error_envelope_v2('23505', 'duplicate key', c, 'deal_link_version', req)
+                $$;
+                create function test_draft_unique_error(m jsonb, r jsonb, c text) returns jsonb
+                language sql security definer set search_path from current as $$
+                  select kernel_draft_unique_error(m, r, c)
+                $$;
+                grant execute on function test_race_envelope(text, jsonb), test_draft_unique_error(jsonb, jsonb, text) to "{principal}";
+                "#
+            ))
+            .map_err(|e| format!("create test wrappers: {e}"))?;
+        let race_request = json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "writes": [{
+                "model_id": "deal_link",
+                "values": {
+                    "code": {"type": "text", "value": "SECRET-CODE"},
+                    "ioi": {"type": "text", "value": "IOI-1"},
+                    "deal": {"type": "text", "value": "SECRET-DEAL"}
+                }
+            }]
+        });
+        set_actor(&mut runtime, "writer")?;
+        let race_single: Value = runtime
+            .query_one(
+                "select test_race_envelope('deal_link_version_code_live_unique_idx', $1::jsonb)",
+                &[&race_request],
+            )
+            .map_err(|e| format!("race_single: {e:?}"))?
+            .get(0);
+        assert_eq!(race_single["details"], single_blind["error"]["details"]);
+
+        let race_set: Value = runtime
+            .query_one(
+                "select test_race_envelope('deal_link_version_ioi_deal_live_unique_set_idx', $1::jsonb)",
+                &[&race_request],
+            )
+            .map_err(|e| format!("race_set: {e}"))?
+            .get(0);
+        assert_eq!(race_set["details"], set_blind["error"]["details"]);
+
+        set_actor(&mut runtime, "reader")?;
+        let race_set_reader: Value = runtime
+            .query_one(
+                "select test_race_envelope('deal_link_version_ioi_deal_live_unique_set_idx', $1::jsonb)",
+                &[&race_request],
+            )
+            .map_err(|e| format!("race_set_reader: {e}"))?
+            .get(0);
+        assert_eq!(race_set_reader["details"], set_reader["error"]["details"]);
+
+        // 5) Draft-path kernel_draft_unique_error omits values for blind_writer and keeps them for full_reader.
+        let model_json = &schema_json["models"][0];
+        let row_data = json!({
+            "code": "SECRET-CODE",
+            "ioi": "IOI-1",
+            "deal": "SECRET-DEAL"
+        });
+        runtime
+            .execute(
+                "select set_config('kernel.app_id', $1, false), set_config('kernel.customer_id', $2, false)",
+                &[&APP_ID, &CUSTOMER_ID],
+            )
+            .map_err(|e| format!("set scope GUCs: {e}"))?;
+        set_actor(&mut runtime, "writer")?;
+        let draft_single_blind: Value = runtime
+            .query_one(
+                "select test_draft_unique_error($1::jsonb, $2::jsonb, 'deal_link_version_code_live_unique_idx')",
+                &[model_json, &row_data],
+            )
+            .map_err(|e| format!("draft_single_blind: {e}"))?
+            .get(0);
+        assert_eq!(
+            draft_single_blind["error"]["details"],
+            single_blind["error"]["details"]
+        );
+
+        let draft_set_blind: Value = runtime
+            .query_one(
+                "select test_draft_unique_error($1::jsonb, $2::jsonb, 'deal_link_version_ioi_deal_live_unique_set_idx')",
+                &[model_json, &row_data],
+            )
+            .map_err(|e| format!("draft_set_blind: {e}"))?
+            .get(0);
+        assert_eq!(
+            draft_set_blind["error"]["details"],
+            set_blind["error"]["details"]
+        );
+
+        set_actor(&mut runtime, "reader")?;
+        let draft_set_reader: Value = runtime
+            .query_one(
+                "select test_draft_unique_error($1::jsonb, $2::jsonb, 'deal_link_version_ioi_deal_live_unique_set_idx')",
+                &[model_json, &row_data],
+            )
+            .map_err(|e| format!("draft_set_reader: {e}"))?
+            .get(0);
+        assert_eq!(
+            draft_set_reader["error"]["details"],
+            set_reader["error"]["details"]
+        );
+
+        drop(runtime);
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => cleanup
+            .finish()
+            .expect("remove isolated unique redaction fixture"),
+        Err(error) => {
+            if let Err(cleanup_error) = cleanup.finish() {
+                eprintln!("unique redaction fixture cleanup after test failure: {cleanup_error}");
+            }
+            panic!("unique redaction behavior: {error}");
+        }
+    }
+}
+
 fn policy_manifest() -> Value {
     json!({
       "app_id":APP_ID,"customer_id":CUSTOMER_ID,"version":VERSION,
