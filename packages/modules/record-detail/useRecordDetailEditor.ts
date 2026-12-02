@@ -46,9 +46,10 @@ type EditorSession = {
   mode: RecordDetailEditorMode;
   status: RecordDetailEditorStatus;
   latestValues: RecordDetailValues;
+  inFlightObservedSnapshots?: readonly RecordDetailValues[];
   savedValuesAwaitingAcknowledgement?: {
     values: RecordDetailValues;
-    previousValues: RecordDetailValues;
+    previousSnapshots: readonly RecordDetailValues[];
   };
   originalValues: RecordDetailValues;
   draftValues: RecordDetailValues;
@@ -96,18 +97,29 @@ export function useRecordDetailEditor(
         advance({ ...current, savedValuesAwaitingAcknowledgement: undefined });
         return;
       }
-      if (valuesEqual(acknowledgement.previousValues, controlledValues)) return;
+      if (acknowledgement.previousSnapshots.some((prev) => valuesEqual(prev, controlledValues))) {
+        return;
+      }
       current = { ...current, savedValuesAwaitingAcknowledgement: undefined };
     }
 
     if (valuesEqual(current.latestValues, controlledValues)) return;
 
     const values = copyValues(controlledValues);
-    if (
-      current.status !== "saving" &&
-      (current.mode === "read" ||
-        dirtyFieldIds(current.originalValues, current.draftValues).length === 0)
-    ) {
+    if (current.status === "saving") {
+      const observed = current.inFlightObservedSnapshots ?? [];
+      advance({
+        ...current,
+        latestValues: values,
+        inFlightObservedSnapshots: observed.some((prev) => valuesEqual(prev, values))
+          ? observed
+          : [...observed, values],
+      });
+      return;
+    }
+
+    const dirtyIds = dirtyFieldIds(current.originalValues, current.draftValues);
+    if (current.mode === "read" || dirtyIds.length === 0) {
       advance({
         ...current,
         status: "idle",
@@ -222,7 +234,13 @@ export function useRecordDetailEditor(
     const generation = current.generation;
     const submittedValues = copyValues(current.draftValues);
     const submit = onSaveRef.current;
-    advance({ ...current, status: "saving", fieldErrors: EMPTY_ERRORS, message: undefined });
+    advance({
+      ...current,
+      status: "saving",
+      inFlightObservedSnapshots: [copyValues(current.latestValues)],
+      fieldErrors: EMPTY_ERRORS,
+      message: undefined,
+    });
 
     const request = Promise.resolve()
       .then(() => submit(submittedValues))
@@ -236,16 +254,23 @@ export function useRecordDetailEditor(
 
         if (result.status === "saved") {
           const canonicalValues = copyValues(result.values);
+          const preSaveSnapshots: RecordDetailValues[] = [
+            ...(live.inFlightObservedSnapshots ?? []),
+          ];
+          if (!preSaveSnapshots.some((prev) => valuesEqual(prev, live.latestValues))) {
+            preSaveSnapshots.push(copyValues(live.latestValues));
+          }
           advance({
             ...live,
             mode: "read",
             status: "idle",
             latestValues: canonicalValues,
+            inFlightObservedSnapshots: undefined,
             savedValuesAwaitingAcknowledgement: valuesEqual(canonicalValues, live.latestValues)
               ? undefined
               : {
                   values: canonicalValues,
-                  previousValues: copyValues(live.latestValues),
+                  previousSnapshots: preSaveSnapshots,
                 },
             originalValues: canonicalValues,
             draftValues: canonicalValues,
@@ -259,6 +284,7 @@ export function useRecordDetailEditor(
           advance({
             ...live,
             status: "invalid",
+            inFlightObservedSnapshots: undefined,
             fieldErrors: { ...result.fieldErrors },
             message: result.message,
           });
@@ -268,6 +294,7 @@ export function useRecordDetailEditor(
         advance({
           ...live,
           status: result.status,
+          inFlightObservedSnapshots: undefined,
           fieldErrors: EMPTY_ERRORS,
           message: result.message,
         });

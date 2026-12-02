@@ -472,7 +472,10 @@ function RecordDetailTabs(props: {
                 aria-selected={selected}
                 aria-controls={`${tabsId}-panel-${index}`}
                 tabIndex={selected ? 0 : -1}
-                onClick={() => props.onTabChange(tab.id)}
+                onClick={() => {
+                  pendingFocusTabIdRef.current = null;
+                  props.onTabChange(tab.id);
+                }}
                 onKeyDown={(event) => handleKeyDown(event, index)}
                 className={cx(
                   "relative min-w-[var(--size-control-lg)] flex-1 rounded-[var(--radius-control)] bg-transparent px-[var(--space-3)] py-[var(--space-2)] text-center text-[length:var(--text-body)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] transition-colors",

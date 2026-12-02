@@ -92,7 +92,7 @@ export function validateRecordDetailSpec(value: unknown): RecordDetailSpec {
   }
   const tableCellCount = allItems.reduce(
     (total, item) =>
-      item.type === "table" ? total + item.rows.length * item.columns.length : total,
+      item.type === "table" ? total + item.rows.length * Math.max(1, item.columns.length) : total,
     0,
   );
   if (tableCellCount > 10_000) {
