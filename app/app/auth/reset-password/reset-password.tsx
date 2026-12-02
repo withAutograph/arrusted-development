@@ -3,13 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { authClient } from "@autograph/auth/client";
 
-export function ResetPassword({
-  token,
-  initialError,
-}: {
-  token?: string;
-  initialError?: string;
-}) {
+export function ResetPassword({ token, initialError }: { token?: string; initialError?: string }) {
   const trimmedToken = token?.trim() ?? "";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(

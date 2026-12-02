@@ -575,9 +575,7 @@ describe("@arrusted/auth server & people helpers", () => {
     await expect(
       runAuthCli(["people", "reset-link", "alice@example.com", "--expires", "abc"]),
     ).rejects.toThrow(/--expires must be an integer/);
-    expect(
-      queries.some((q) => q.sql.includes('delete from "verification"')),
-    ).toBe(true);
+    expect(queries.some((q) => q.sql.includes('delete from "verification"'))).toBe(true);
     expect(() =>
       writeGeneratedPasswordFile(
         "alice@example.com",
