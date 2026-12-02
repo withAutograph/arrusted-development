@@ -254,6 +254,94 @@ describe("useRecordDetailEditor", () => {
     expect(result.current.originalValues.name).toBe("Item Alpha");
   });
 
+  it("preserves newer controlled updates published after in-flight canonical acknowledgement before save settles", async () => {
+    let resolveSave!: (result: RecordDetailSaveResult) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<RecordDetailSaveResult>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const { result, rerender } = renderEditor({ onSave });
+
+    act(() => {
+      result.current.beginEdit();
+      result.current.setValue("name", "Item Beta");
+    });
+
+    let savePromise!: Promise<RecordDetailSaveResult>;
+    act(() => {
+      savePromise = result.current.save();
+    });
+
+    // Host acknowledges saved B, then publishes newer authoritative C while save() is still pending.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "ITEM BETA" } });
+    await act(async () => undefined);
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "Item Gamma" } });
+    await act(async () => undefined);
+
+    await act(async () => {
+      resolveSave({
+        status: "saved",
+        values: { ...INITIAL_VALUES, name: "ITEM BETA" },
+      });
+      await savePromise;
+    });
+
+    expect(result.current.mode).toBe("read");
+    expect(result.current.status).toBe("idle");
+    expect(result.current.values.name).toBe("Item Gamma");
+    expect(result.current.originalValues.name).toBe("Item Gamma");
+
+    // Re-entering edit or reverting afterward uses C, and subsequent publications of C/D still work.
+    act(() => result.current.beginEdit());
+    expect(result.current.values.name).toBe("Item Gamma");
+    act(() => result.current.cancel());
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "Item Gamma" } });
+    await act(async () => undefined);
+    expect(result.current.values.name).toBe("Item Gamma");
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "Item Delta" } });
+    await waitFor(() => expect(result.current.values.name).toBe("Item Delta"));
+  });
+
+  it("preserves an in-flight revert to pre-save values when controlled values acknowledged canonical values first", async () => {
+    let resolveSave!: (result: RecordDetailSaveResult) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<RecordDetailSaveResult>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const { result, rerender } = renderEditor({ onSave });
+
+    act(() => {
+      result.current.beginEdit();
+      result.current.setValue("name", "Item Beta");
+    });
+
+    let savePromise!: Promise<RecordDetailSaveResult>;
+    act(() => {
+      savePromise = result.current.save();
+    });
+
+    // Host publishes B (acking the save), then reverts to pre-save A before save() settles.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "ITEM BETA" } });
+    await act(async () => undefined);
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES } });
+    await act(async () => undefined);
+
+    await act(async () => {
+      resolveSave({
+        status: "saved",
+        values: { ...INITIAL_VALUES, name: "ITEM BETA" },
+      });
+      await savePromise;
+    });
+
+    expect(result.current.values.name).toBe("Item Alpha");
+    expect(result.current.originalValues.name).toBe("Item Alpha");
+  });
+
   it("accepts a transformed host update without an exact save acknowledgement", async () => {
     const onSave = vi.fn(async (values: RecordDetailValues): Promise<RecordDetailSaveResult> => ({
       status: "saved",

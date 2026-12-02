@@ -46,6 +46,7 @@ type EditorSession = {
   mode: RecordDetailEditorMode;
   status: RecordDetailEditorStatus;
   latestValues: RecordDetailValues;
+  inFlightStartSnapshot?: RecordDetailValues;
   inFlightObservedSnapshots?: readonly RecordDetailValues[];
   savedValuesAwaitingAcknowledgement?: {
     values: RecordDetailValues;
@@ -94,7 +95,16 @@ export function useRecordDetailEditor(
     if (current.savedValuesAwaitingAcknowledgement) {
       const acknowledgement = current.savedValuesAwaitingAcknowledgement;
       if (valuesEqual(acknowledgement.values, controlledValues)) {
-        advance({ ...current, savedValuesAwaitingAcknowledgement: undefined });
+        const values = copyValues(controlledValues);
+        advance({
+          ...current,
+          savedValuesAwaitingAcknowledgement: undefined,
+          ...(current.status === "saving"
+            ? {
+                inFlightObservedSnapshots: [...(current.inFlightObservedSnapshots ?? []), values],
+              }
+            : {}),
+        });
         return;
       }
       if (acknowledgement.previousSnapshots.some((prev) => valuesEqual(prev, controlledValues))) {
@@ -111,9 +121,7 @@ export function useRecordDetailEditor(
       advance({
         ...current,
         latestValues: values,
-        inFlightObservedSnapshots: observed.some((prev) => valuesEqual(prev, values))
-          ? observed
-          : [...observed, values],
+        inFlightObservedSnapshots: [...observed, values],
       });
       return;
     }
@@ -237,7 +245,8 @@ export function useRecordDetailEditor(
     advance({
       ...current,
       status: "saving",
-      inFlightObservedSnapshots: [copyValues(current.latestValues)],
+      inFlightStartSnapshot: copyValues(current.latestValues),
+      inFlightObservedSnapshots: [],
       fieldErrors: EMPTY_ERRORS,
       message: undefined,
     });
@@ -254,27 +263,37 @@ export function useRecordDetailEditor(
 
         if (result.status === "saved") {
           const canonicalValues = copyValues(result.values);
+          const observed = live.inFlightObservedSnapshots ?? [];
+          const acknowledgedInFlight = observed.some((snapshot) =>
+            valuesEqual(snapshot, canonicalValues),
+          );
           const alreadyAcknowledged =
-            !live.savedValuesAwaitingAcknowledgement &&
-            valuesEqual(live.latestValues, canonicalValues);
+            acknowledgedInFlight ||
+            (!live.savedValuesAwaitingAcknowledgement &&
+              valuesEqual(live.latestValues, canonicalValues));
           const preSaveSnapshots: RecordDetailValues[] = [];
-          for (const snapshot of [
-            ...(live.savedValuesAwaitingAcknowledgement?.previousSnapshots ?? []),
-            ...(live.inFlightObservedSnapshots ?? []),
-            live.latestValues,
-          ]) {
-            if (
-              !valuesEqual(snapshot, canonicalValues) &&
-              !preSaveSnapshots.some((prev) => valuesEqual(prev, snapshot))
-            ) {
-              preSaveSnapshots.push(copyValues(snapshot));
+          if (!alreadyAcknowledged) {
+            for (const snapshot of [
+              ...(live.savedValuesAwaitingAcknowledgement?.previousSnapshots ?? []),
+              ...(live.inFlightStartSnapshot ? [live.inFlightStartSnapshot] : []),
+              ...observed,
+              live.latestValues,
+            ]) {
+              if (
+                !valuesEqual(snapshot, canonicalValues) &&
+                !preSaveSnapshots.some((prev) => valuesEqual(prev, snapshot))
+              ) {
+                preSaveSnapshots.push(copyValues(snapshot));
+              }
             }
           }
+          const nextValues = acknowledgedInFlight ? copyValues(live.latestValues) : canonicalValues;
           advance({
             ...live,
             mode: "read",
             status: "idle",
-            latestValues: canonicalValues,
+            latestValues: nextValues,
+            inFlightStartSnapshot: undefined,
             inFlightObservedSnapshots: undefined,
             savedValuesAwaitingAcknowledgement:
               alreadyAcknowledged || preSaveSnapshots.length === 0
@@ -283,8 +302,8 @@ export function useRecordDetailEditor(
                     values: canonicalValues,
                     previousSnapshots: preSaveSnapshots,
                   },
-            originalValues: canonicalValues,
-            draftValues: canonicalValues,
+            originalValues: nextValues,
+            draftValues: nextValues,
             fieldErrors: EMPTY_ERRORS,
             message: undefined,
           });
@@ -295,6 +314,7 @@ export function useRecordDetailEditor(
           advance({
             ...live,
             status: "invalid",
+            inFlightStartSnapshot: undefined,
             inFlightObservedSnapshots: undefined,
             fieldErrors: { ...result.fieldErrors },
             message: result.message,
@@ -305,6 +325,7 @@ export function useRecordDetailEditor(
         advance({
           ...live,
           status: result.status,
+          inFlightStartSnapshot: undefined,
           inFlightObservedSnapshots: undefined,
           fieldErrors: EMPTY_ERRORS,
           message: result.message,
