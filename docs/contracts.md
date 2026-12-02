@@ -838,6 +838,15 @@ dormant `out_of_budget` value. Additive-only v1 readers retain
 `out_of_budget` for rolling-deployment compatibility with older runtimes;
 current runtimes do not emit it.
 
+## Controlled composition state
+
+Trusted `RecordDetailPanel` callers own the active tab. They supply
+`activeTabId` and apply each opaque ID from `onTabChange`.
+
+Serializable `record_detail` specs supply tab labels and section content.
+Each tab requires matching `tabSections`, and the registry owns local tab
+selection. Plain `sections` and tabbed content are mutually exclusive.
+
 ## Authoring And Compilation
 
 **Implementation state:** the checked-in compiler normalizes the manifest AST

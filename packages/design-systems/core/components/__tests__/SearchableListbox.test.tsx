@@ -38,6 +38,28 @@ function renderListbox(
 }
 
 describe("SearchableListbox", () => {
+  it("validates a required selection from the controlled value", () => {
+    const requiredProps: React.ComponentProps<typeof SearchableListbox<string>> = {
+      options,
+      value: null,
+      query: "unmatched search",
+      onQueryChange: () => {},
+      onValueChange: () => {},
+      getOptionKey: (value) => value,
+      ariaLabel: "Project",
+      placeholder: "Search projects",
+      required: true,
+    };
+    const { rerender } = render(<SearchableListbox {...requiredProps} />);
+    const combobox = screen.getByRole("combobox", { name: "Project" });
+
+    expect(combobox).toHaveAttribute("aria-required", "true");
+    expect(combobox).toBeInvalid();
+
+    rerender(<SearchableListbox {...requiredProps} value="alpha" query="" />);
+    expect(combobox).toBeValid();
+  });
+
   it("keeps input focus while a controlled query grows beyond one character", async () => {
     const user = userEvent.setup();
     function ControlledListbox() {

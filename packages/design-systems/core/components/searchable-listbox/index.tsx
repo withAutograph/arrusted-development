@@ -159,6 +159,13 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
     activeCallbackRef.current = onActiveValueChange;
   }, [onActiveValueChange]);
 
+  useEffect(() => {
+    const input = rootRef.current?.querySelector("input");
+    if (!input) return;
+    input.setCustomValidity(required && value === null && !disabled ? "Select an option." : "");
+    return () => input.setCustomValidity("");
+  }, [disabled, required, value]);
+
   useLayoutEffect(() => {
     if (!open || disabled) {
       setPopupPosition(null);
@@ -406,7 +413,7 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
         disabled={disabled}
         id={id ?? inputId}
         placeholder={placeholder}
-        required={required}
+        aria-required={required || undefined}
         role="combobox"
         size="sm"
         value={query}

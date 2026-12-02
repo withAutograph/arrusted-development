@@ -1,9 +1,9 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button, type ButtonIntent } from "../components/Button";
 import { Disclosure } from "../components/Disclosure";
-import { Checkbox, FieldFrame, Select, TextArea, TextField } from "../components/FormControls";
-import { SegmentedControl } from "../components/SegmentedControl";
+import { Checkbox, FieldFrame, TextArea, TextField } from "../components/FormControls";
+import { SearchableListbox } from "../components/searchable-listbox";
 import { StatusPill, type StatusPillTone } from "../components/StatusPill";
 import { cx, focusRing } from "../components/utils";
 import { Close } from "../icons";
@@ -16,6 +16,27 @@ export type RecordDetailTabSpec = {
   id: string;
   label: string;
 };
+
+export type RecordDetailTabSectionSpec = RecordDetailSectionSpec & { tabId: string };
+
+type RecordDetailTabBase = {
+  id: string;
+  label: ReactNode;
+};
+
+export type RecordDetailTab = RecordDetailTabBase &
+  (
+    | {
+        contentType: "sections";
+        sections: RecordDetailPanelSectionSpec[];
+        content?: never;
+      }
+    | {
+        contentType?: never;
+        sections?: never;
+        content: ReactNode;
+      }
+  );
 
 export type RecordDetailOptionSpec = {
   value: string;
@@ -77,16 +98,29 @@ export type RecordDetailMetadataSpec = {
   value: string;
 };
 
-export type RecordDetailSpec = {
+type RecordDetailBaseSpec = {
   title: string;
   subtitle?: string;
   status?: { label: string; tone?: StatusPillTone; detail?: string };
   metadata?: RecordDetailMetadataSpec[];
-  sections: RecordDetailSectionSpec[];
   emptyValueLabel?: string;
-  tabs?: RecordDetailTabSpec[];
-  activeTabId?: string;
 };
+
+export type RecordDetailSpec = RecordDetailBaseSpec &
+  (
+    | {
+        sections: RecordDetailSectionSpec[];
+        tabs?: never;
+        tabSections?: never;
+        activeTabId?: never;
+      }
+    | {
+        sections?: never;
+        tabs: RecordDetailTabSpec[];
+        tabSections: RecordDetailTabSectionSpec[];
+        activeTabId?: string;
+      }
+  );
 
 export type RecordDetailAction = {
   id: string;
@@ -96,14 +130,10 @@ export type RecordDetailAction = {
   loading?: boolean;
 };
 
-export type RecordDetailPanelProps = Omit<
-  RecordDetailSpec,
-  "title" | "subtitle" | "status" | "sections"
-> & {
+type RecordDetailPanelCommonProps = Omit<RecordDetailBaseSpec, "title" | "subtitle" | "status"> & {
   title: ReactNode;
   subtitle?: ReactNode;
   status?: { label: ReactNode; tone?: StatusPillTone; detail?: ReactNode };
-  sections: RecordDetailPanelSectionSpec[];
   mode?: "read" | "edit";
   /**
    * For a host that already names the record and scrolls, e.g. a drawer: the
@@ -133,7 +163,6 @@ export type RecordDetailPanelProps = Omit<
   onFieldSelect?: (fieldId: string) => void;
   onEdit?: () => void;
   onClose?: () => void;
-  onTabChange?: (tabId: string) => void;
   editLabel?: ReactNode;
   closeLabel?: string;
   revertLabel?: ReactNode;
@@ -151,6 +180,22 @@ export type RecordDetailPanelProps = Omit<
   renderItem?: (item: RecordDetailItemSpec) => ReactNode | undefined;
 };
 
+export type RecordDetailPanelProps = RecordDetailPanelCommonProps &
+  (
+    | {
+        sections: RecordDetailPanelSectionSpec[];
+        tabs?: never;
+        activeTabId?: never;
+        onTabChange?: never;
+      }
+    | {
+        sections?: never;
+        tabs: readonly RecordDetailTab[];
+        activeTabId: string;
+        onTabChange: (tabId: string) => void;
+      }
+  );
+
 export function RecordDetailPanel(props: RecordDetailPanelProps) {
   const headingId = useId();
   const {
@@ -158,14 +203,11 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
     subtitle,
     status,
     metadata,
-    sections,
     emptyValueLabel = "Not provided",
     mode = "read",
     actions,
     actionsPlacement,
     className,
-    tabs,
-    activeTabId = tabs?.[0]?.id,
   } = props;
   const hasHeaderActions = actionsPlacement === "header" && Boolean(actions?.length);
 
@@ -178,15 +220,38 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
         )}
         aria-label={typeof title === "string" ? title : undefined}
       >
-        {sections.map((section) => (
-          <RecordDetailSection
-            key={section.id}
-            section={section}
-            mode={mode}
-            emptyValueLabel={emptyValueLabel}
-            panelProps={props}
+        {props.tabs ? (
+          <RecordDetailTabs
+            tabs={props.tabs.map((tab) => ({
+              id: tab.id,
+              label: tab.label,
+              content:
+                tab.contentType === "sections"
+                  ? tab.sections.map((section) => (
+                      <RecordDetailSection
+                        key={section.id}
+                        section={section}
+                        mode={mode}
+                        emptyValueLabel={emptyValueLabel}
+                        panelProps={props}
+                      />
+                    ))
+                  : tab.content,
+            }))}
+            activeTabId={props.activeTabId}
+            onTabChange={props.onTabChange}
           />
-        ))}
+        ) : (
+          props.sections.map((section) => (
+            <RecordDetailSection
+              key={section.id}
+              section={section}
+              mode={mode}
+              emptyValueLabel={emptyValueLabel}
+              panelProps={props}
+            />
+          ))
+        )}
       </article>
     );
   }
@@ -280,51 +345,36 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
         ) : null}
       </header>
 
-      {tabs?.length && activeTabId ? (
-        <nav
-          aria-label="Record detail views"
-          className={cx(
-            "border-b border-[var(--color-border-subtle)] px-[var(--space-6)] py-[var(--space-4)]",
-          )}
-        >
-          <SegmentedControl
-            value={activeTabId}
-            options={tabs.map((tab) => ({ value: tab.id, label: tab.label }))}
-            onChange={(next) => props.onTabChange?.(next)}
-            intent="neutral"
-            size="lg"
-            ariaLabel="Record detail view"
-            // Figma sidepanel tabs are equal thirds of the strip with
-            // Body (Bold) 14/20 labels, so each segment takes a flex-basis
-            // of 0 rather than sizing to its label. `grid` here would lose
-            // to the control's own `inline-flex` (cx does not merge
-            // conflicting display utilities).
-            className="w-full p-[var(--space-0-5)] [&>[data-segmented-option]]:flex-1 [&>[data-segmented-option]]:text-center [&>[data-segmented-option]]:font-[var(--font-weight-semibold)] [&>[data-segmented-option]]:leading-[var(--leading-body)]"
-          />
-        </nav>
-      ) : null}
-
-      <div
-        role="region"
-        aria-labelledby={headingId}
-        tabIndex={0}
-        className={cx(
-          "min-w-[var(--space-0)] flex-1 overflow-y-auto p-[var(--space-0)] focus-visible:ring-inset",
-          focusRing,
-        )}
-      >
-        <div className={cx("grid min-w-[var(--space-0)] gap-[var(--space-0)]")}>
-          {sections.map((section) => (
-            <RecordDetailSection
-              key={section.id}
-              section={section}
-              mode={mode}
-              emptyValueLabel={emptyValueLabel}
-              panelProps={props}
-            />
-          ))}
-        </div>
-      </div>
+      {props.tabs ? (
+        <RecordDetailTabs
+          tabs={props.tabs.map((tab) => ({
+            id: tab.id,
+            label: tab.label,
+            content:
+              tab.contentType === "sections" ? (
+                <RecordDetailSections
+                  sections={tab.sections}
+                  mode={mode}
+                  emptyValueLabel={emptyValueLabel}
+                  panelProps={props}
+                  headingId={headingId}
+                />
+              ) : (
+                tab.content
+              ),
+          }))}
+          activeTabId={props.activeTabId}
+          onTabChange={props.onTabChange}
+        />
+      ) : (
+        <RecordDetailSections
+          sections={props.sections}
+          mode={mode}
+          emptyValueLabel={emptyValueLabel}
+          panelProps={props}
+          headingId={headingId}
+        />
+      )}
 
       {actions?.length && !hasHeaderActions ? (
         <footer className="flex flex-wrap justify-end gap-[var(--space-2)] border-t border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-5)] py-[var(--space-3)]">
@@ -342,6 +392,151 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
         </footer>
       ) : null}
     </article>
+  );
+}
+
+function RecordDetailTabs(props: {
+  tabs: ReadonlyArray<{ id: string; label: ReactNode; content: ReactNode }>;
+  activeTabId: string;
+  onTabChange: (tabId: string) => void;
+}) {
+  const tabsId = useId();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingFocusTabIdRef = useRef<string | null>(null);
+  const activeIndex = Math.max(
+    0,
+    props.tabs.findIndex((tab) => tab.id === props.activeTabId),
+  );
+  const activeTab = props.tabs[activeIndex];
+
+  useEffect(() => {
+    if (pendingFocusTabIdRef.current !== props.activeTabId) return;
+    pendingFocusTabIdRef.current = null;
+    tabRefs.current[activeIndex]?.focus();
+  }, [activeIndex, props.activeTabId]);
+
+  const activateAt = (index: number) => {
+    const tab = props.tabs[index];
+    if (!tab) return;
+    pendingFocusTabIdRef.current = tab.id;
+    props.onTabChange(tab.id);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = props.tabs.length;
+    if (count === 0) return;
+    let nextIndex: number | undefined;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % count;
+    if (event.key === "ArrowLeft") nextIndex = (index - 1 + count) % count;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = count - 1;
+    if (nextIndex === undefined) return;
+    event.preventDefault();
+    activateAt(nextIndex);
+  };
+
+  if (!activeTab) return null;
+  return (
+    <>
+      <div className="overflow-x-auto border-b border-[var(--color-border-subtle)] px-[var(--space-6)] py-[var(--space-4)]">
+        <div
+          role="tablist"
+          aria-label="Record detail views"
+          aria-orientation="horizontal"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              pendingFocusTabIdRef.current = null;
+            }
+          }}
+          className="relative flex w-full min-w-max items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-[var(--space-0-5)]"
+        >
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-[var(--space-0-5)] left-[var(--space-0-5)] rounded-[var(--radius-control)] bg-[var(--color-bg-surface)] transition-transform duration-200 ease-out motion-reduce:transition-none"
+            style={{
+              width: `calc((100% - (2 * var(--space-0-5))) / ${props.tabs.length})`,
+              transform: `translateX(${activeIndex * 100}%)`,
+            }}
+          />
+          {props.tabs.map((tab, index) => {
+            const selected = index === activeIndex;
+            return (
+              <button
+                key={tab.id}
+                ref={(node) => {
+                  tabRefs.current[index] = node;
+                }}
+                id={`${tabsId}-tab-${index}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`${tabsId}-panel-${index}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => props.onTabChange(tab.id)}
+                onKeyDown={(event) => handleKeyDown(event, index)}
+                className={cx(
+                  "relative min-w-[var(--size-control-lg)] flex-1 rounded-[var(--radius-control)] bg-transparent px-[var(--space-3)] py-[var(--space-2)] text-center text-[length:var(--text-body)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] transition-colors",
+                  selected
+                    ? "text-[var(--color-text-primary)]"
+                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
+                  focusRing,
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {props.tabs.map((tab, index) => {
+        const selected = index === activeIndex;
+        return (
+          <div
+            key={tab.id}
+            id={`${tabsId}-panel-${index}`}
+            role="tabpanel"
+            aria-labelledby={`${tabsId}-tab-${index}`}
+            tabIndex={selected ? 0 : undefined}
+            hidden={!selected}
+            className="min-w-[var(--space-0)] flex-1 overflow-y-auto"
+          >
+            {selected ? tab.content : null}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function RecordDetailSections(props: {
+  sections: readonly RecordDetailPanelSectionSpec[];
+  mode: "read" | "edit";
+  emptyValueLabel: string;
+  panelProps: RecordDetailPanelProps;
+  headingId: string;
+}) {
+  return (
+    <div
+      role="region"
+      aria-labelledby={props.headingId}
+      tabIndex={0}
+      className={cx(
+        "min-w-[var(--space-0)] flex-1 overflow-y-auto p-[var(--space-0)] focus-visible:ring-inset",
+        focusRing,
+      )}
+    >
+      <div className="grid min-w-[var(--space-0)] gap-[var(--space-0)]">
+        {props.sections.map((section) => (
+          <RecordDetailSection
+            key={section.id}
+            section={section}
+            mode={props.mode}
+            emptyValueLabel={props.emptyValueLabel}
+            panelProps={props.panelProps}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -715,22 +910,16 @@ function renderEditor(
 ) {
   if (field.control === "select") {
     return (
-      <Select
-        value={typeof value === "string" ? value : ""}
+      <RecordDetailSelectEditor
+        field={field}
+        value={typeof value === "string" ? value : null}
         id={inputId}
         disabled={disabled}
         required={field.required}
-        aria-describedby={describedBy}
-        aria-invalid={invalid}
-        options={[
-          {
-            value: "",
-            label: emptyValueLabel,
-            disabled: Boolean(field.required),
-          },
-          ...(field.options ?? []),
-        ]}
-        onValueChange={(next) => onValueChange(next === "" ? null : next)}
+        describedBy={describedBy}
+        invalid={invalid}
+        emptyValueLabel={emptyValueLabel}
+        onValueChange={onValueChange}
       />
     );
   }
@@ -774,6 +963,69 @@ function renderEditor(
       placeholder={field.placeholder}
       onValueChange={onValueChange}
     />
+  );
+}
+
+function RecordDetailSelectEditor(props: {
+  field: RecordDetailFieldSpec;
+  value: string | null;
+  id: string;
+  disabled: boolean;
+  required?: boolean;
+  describedBy?: string;
+  invalid: boolean;
+  emptyValueLabel: string;
+  onValueChange: (value: RecordDetailValue) => void;
+}) {
+  const selectedLabel =
+    props.field.options?.find((option) => option.value === props.value)?.label ?? "";
+  const [previousSync, setPreviousSync] = useState({ value: props.value, label: selectedLabel });
+  const [query, setQuery] = useState(selectedLabel);
+  if (previousSync.value !== props.value || previousSync.label !== selectedLabel) {
+    setPreviousSync({ value: props.value, label: selectedLabel });
+    setQuery(selectedLabel);
+  }
+
+  const options = [
+    {
+      value: "",
+      label: props.emptyValueLabel,
+      searchText: props.emptyValueLabel,
+      disabled: Boolean(props.required),
+    },
+    ...(props.field.options ?? []).map((option) => ({
+      value: option.value,
+      label: option.label,
+      searchText: `${option.label} ${option.value}`,
+      disabled: option.disabled,
+    })),
+  ];
+
+  return (
+    <div
+      onBlurCapture={() => setQuery(selectedLabel)}
+      onKeyDownCapture={(event) => {
+        if (event.key === "Escape") setQuery(selectedLabel);
+      }}
+    >
+      <SearchableListbox
+        options={options}
+        value={props.value}
+        query={query}
+        onQueryChange={setQuery}
+        onValueChange={(next) => {
+          props.onValueChange(next === "" ? null : next);
+        }}
+        getOptionKey={(optionValue) => optionValue}
+        ariaLabel={props.field.label}
+        placeholder={props.field.placeholder ?? props.emptyValueLabel}
+        id={props.id}
+        ariaDescribedBy={props.describedBy}
+        required={props.required}
+        invalid={props.invalid}
+        disabled={props.disabled}
+      />
+    </div>
   );
 }
 
@@ -842,7 +1094,53 @@ const noteToneClass = {
 export function RecordDetailComposition(props: {
   spec: CompositionSpec<"record_detail", RecordDetailSpec>;
 }) {
-  return <RecordDetailPanel {...props.spec.config} />;
+  const config = props.spec.config;
+  if (!config.tabs) return <RecordDetailPanel {...config} />;
+  return (
+    <SerializedRecordDetailTabs
+      key={`${config.activeTabId ?? ""}:${config.tabs.map((tab) => tab.id).join(":")}`}
+      config={config}
+    />
+  );
+}
+
+function SerializedRecordDetailTabs(props: {
+  config: Extract<RecordDetailSpec, { tabs: RecordDetailTabSpec[] }>;
+}) {
+  const { config } = props;
+  const initialTabId = config.tabs?.find((tab) => tab.id === config.activeTabId)?.id;
+  const [activeTabId, setActiveTabId] = useState(initialTabId ?? config.tabs?.[0]?.id);
+  const selectedTabId = config.tabs.find((tab) => tab.id === activeTabId)?.id ?? config.tabs[0]?.id;
+  if (!selectedTabId) return null;
+
+  return (
+    <RecordDetailPanel
+      title={config.title}
+      subtitle={config.subtitle}
+      status={config.status}
+      metadata={config.metadata}
+      emptyValueLabel={config.emptyValueLabel}
+      tabs={config.tabs.map((tab) => ({
+        id: tab.id,
+        label: tab.label,
+        contentType: "sections",
+        sections: sectionsForTab(config.tabSections, tab.id),
+      }))}
+      activeTabId={selectedTabId}
+      onTabChange={setActiveTabId}
+    />
+  );
+}
+
+function sectionsForTab(
+  sections: readonly RecordDetailTabSectionSpec[],
+  tabId: string,
+): RecordDetailSectionSpec[] {
+  const result: RecordDetailSectionSpec[] = [];
+  for (const { tabId: sectionTabId, ...section } of sections) {
+    if (sectionTabId === tabId) result.push(section);
+  }
+  return result;
 }
 
 /**

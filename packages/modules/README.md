@@ -55,6 +55,11 @@ the module's own tests/examples or in the consuming app.
   write/edit surfaces. Module tests run through a consuming app's test config
   (HC for `org-chart`), and CI routes a change under `packages/modules/<name>`
   to every workspace package that imports `@modules/<name>`.
+- `record-detail` (`useRecordDetailEditor`) provides ephemeral inspect/edit
+  mechanics: draft values, dirty-field calculation, save outcomes, and record
+  session changes. Apps own reads, permissions, schema mapping, persistence,
+  navigation, resource-state presentation, and workflow chrome. An application
+  must prove any Sheet or close-confirmation assembly before it is extracted.
 
 The `schema-browser`, `record-editor`, `draft-inbox`, and `activity-feed`
 modules existed earlier in the spike to feed the now-deleted `apps/dev`

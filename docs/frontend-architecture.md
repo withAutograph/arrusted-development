@@ -522,10 +522,14 @@ region instead of widening the panel or its host.
 The panel uses one canonical flat-section treatment with divided, full-width
 sections. Surface variants are intentionally absent from the serializable
 contract so apps and agents produce the same predictable hierarchy.
-An optional validated tab list supplies opaque IDs and labels plus the active
-tab. Trusted hosts receive tab IDs through `onTabChange` and remain responsible
-for changing the active tab and its record data; display-only agent specs can
-describe the selected view without acquiring executable behavior.
+An optional tab list supplies opaque IDs, labels, and content. Trusted hosts
+provide each tab as section content or a React node. They own `activeTabId` and
+apply each opaque ID from `onTabChange`.
+
+Serializable specs use `tabs` with `tabSections`. Each section names its owner
+with `tabId`. Section IDs must be unique within one tab and may repeat across
+tabs. The registry owns local tab selection and uses `activeTabId` as its
+initial selection. A spec supplies `sections` or tabbed content, never both.
 
 Collapsible sections use the shared design-system `Disclosure` primitive so
 caret glyph, tokenized size and color, motion, focus behavior, and native
@@ -559,7 +563,7 @@ empty value, so partially typed input does not masquerade as a cleared field.
 Saved, shared, and agent callers use the validated serializable `record_detail`
 composition spec. Storybook documents both that boundary-safe adapter and the
 trusted props API. The serializable vocabulary is deliberately smaller: fields,
-neutral notes, and the existing `data_table` shape. It does not admit React
+neutral notes, content-owning tabs, and the existing `data_table` shape. It does not admit React
 nodes, functions, arbitrary CSS, or unknown block/control types. Agent specs are
 display-only at the registry boundary; they cannot define executable mutation
 callbacks. A future agent-assisted mutation action needs a separate

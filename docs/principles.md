@@ -249,6 +249,8 @@ do not create canonical business state.
 - Saved views and composition specs may persist UI state (columns, filters,
   chart config, layout). They may not persist values that contradict the kernel's
   row-version state or bypass kernel validation.
+- Controlled composition state remains caller-owned. A composition emits an
+  opaque state change and renders the state that its caller supplies.
 
 ## App Builder Ownership
 
