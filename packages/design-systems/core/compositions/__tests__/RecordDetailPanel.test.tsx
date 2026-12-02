@@ -411,6 +411,45 @@ describe("RecordDetailPanel", () => {
     expect(onRevertField).toHaveBeenCalledWith("name", "Item Alpha");
   });
 
+  it("uses a single scroll/focus region for sections tabs and drops it when embedded", () => {
+    const tabs = [
+      {
+        id: "details",
+        label: "Details",
+        contentType: "sections" as const,
+        sections: spec.sections,
+      },
+      { id: "custom", label: "Custom", content: <p>Custom content</p> },
+    ];
+    const { rerender } = render(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="details"
+        onTabChange={() => {}}
+      />,
+    );
+
+    const standalonePanel = screen.getByRole("tabpanel", { name: "Details" });
+    expect(standalonePanel).toHaveAttribute("tabindex", "0");
+    expect(standalonePanel).toHaveClass("overflow-y-auto");
+    expect(screen.queryByRole("region")).toBeNull();
+
+    rerender(
+      <RecordDetailPanel
+        embedded
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="details"
+        onTabChange={() => {}}
+      />,
+    );
+    const embeddedPanel = screen.getByRole("tabpanel", { name: "Details" });
+    expect(embeddedPanel).not.toHaveAttribute("tabindex");
+    expect(embeddedPanel).not.toHaveClass("overflow-y-auto");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
   it("renders labeled values and collapsible sections without app semantics", () => {
     render(<RecordDetailPanel {...spec} />);
     expect(screen.getByRole("heading", { name: "Item Alpha" })).toBeVisible();

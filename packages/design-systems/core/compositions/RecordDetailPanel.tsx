@@ -222,21 +222,21 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
       >
         {props.tabs ? (
           <RecordDetailTabs
+            embedded
             tabs={props.tabs.map((tab) => ({
               id: tab.id,
               label: tab.label,
               content:
-                tab.contentType === "sections"
-                  ? tab.sections.map((section) => (
-                      <RecordDetailSection
-                        key={section.id}
-                        section={section}
-                        mode={mode}
-                        emptyValueLabel={emptyValueLabel}
-                        panelProps={props}
-                      />
-                    ))
-                  : tab.content,
+                tab.contentType === "sections" ? (
+                  <RecordDetailSectionGrid
+                    sections={tab.sections}
+                    mode={mode}
+                    emptyValueLabel={emptyValueLabel}
+                    panelProps={props}
+                  />
+                ) : (
+                  tab.content
+                ),
             }))}
             activeTabId={props.activeTabId}
             onTabChange={props.onTabChange}
@@ -352,12 +352,11 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
             label: tab.label,
             content:
               tab.contentType === "sections" ? (
-                <RecordDetailSections
+                <RecordDetailSectionGrid
                   sections={tab.sections}
                   mode={mode}
                   emptyValueLabel={emptyValueLabel}
                   panelProps={props}
-                  headingId={headingId}
                 />
               ) : (
                 tab.content
@@ -399,6 +398,7 @@ function RecordDetailTabs(props: {
   tabs: ReadonlyArray<{ id: string; label: ReactNode; content: ReactNode }>;
   activeTabId: string;
   onTabChange: (tabId: string) => void;
+  embedded?: boolean;
 }) {
   const tabsId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -499,15 +499,43 @@ function RecordDetailTabs(props: {
             id={`${tabsId}-panel-${index}`}
             role="tabpanel"
             aria-labelledby={`${tabsId}-tab-${index}`}
-            tabIndex={selected ? 0 : undefined}
+            tabIndex={selected && !props.embedded ? 0 : undefined}
             hidden={!selected}
-            className="min-w-[var(--space-0)] flex-1 overflow-y-auto"
+            className={
+              props.embedded
+                ? "min-w-[var(--space-0)]"
+                : cx(
+                    "min-w-[var(--space-0)] flex-1 overflow-y-auto focus-visible:ring-inset",
+                    focusRing,
+                  )
+            }
           >
             {selected ? tab.content : null}
           </div>
         );
       })}
     </>
+  );
+}
+
+function RecordDetailSectionGrid(props: {
+  sections: readonly RecordDetailPanelSectionSpec[];
+  mode: "read" | "edit";
+  emptyValueLabel: string;
+  panelProps: RecordDetailPanelProps;
+}) {
+  return (
+    <div className="grid min-w-[var(--space-0)] gap-[var(--space-0)]">
+      {props.sections.map((section) => (
+        <RecordDetailSection
+          key={section.id}
+          section={section}
+          mode={props.mode}
+          emptyValueLabel={props.emptyValueLabel}
+          panelProps={props.panelProps}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -528,17 +556,12 @@ function RecordDetailSections(props: {
         focusRing,
       )}
     >
-      <div className="grid min-w-[var(--space-0)] gap-[var(--space-0)]">
-        {props.sections.map((section) => (
-          <RecordDetailSection
-            key={section.id}
-            section={section}
-            mode={props.mode}
-            emptyValueLabel={props.emptyValueLabel}
-            panelProps={props.panelProps}
-          />
-        ))}
-      </div>
+      <RecordDetailSectionGrid
+        sections={props.sections}
+        mode={props.mode}
+        emptyValueLabel={props.emptyValueLabel}
+        panelProps={props.panelProps}
+      />
     </div>
   );
 }
