@@ -262,12 +262,14 @@ export type QueryInput<F extends string = string> = {
   work?: WorkReference;
   asOf: string;
   /**
-   * Read as if every pending draft were approved, in save order (the latest
-   * wins per field, and decides whether a record it creates or deletes
-   * shows), under `work`'s staged values; each record says what came from a
-   * pending draft (`pendingDraft`). Off by default.
+   * Read as if pending drafts were approved, in save order (the latest wins
+   * per field, and decides whether a record it creates or deletes shows),
+   * under `work`'s staged values; each record says what came from a pending
+   * draft (`pendingDraft`). Pass `true` for all pending drafts, or
+   * `{ changeTypes: [...] }` to overlay only drafts with matching change type
+   * IDs. Off by default.
    */
-  includePendingDrafts?: boolean;
+  includePendingDrafts?: boolean | { changeTypes: readonly string[] };
   search?: { query: string; fields: readonly F[] };
   where?: readonly {
     field: F | "id" | "externalKey";
@@ -1177,8 +1179,35 @@ export function createDataClient<const D extends DataDefinition>(
       "work",
       "includePendingDrafts",
     ]);
-    if (input.includePendingDrafts !== undefined && typeof input.includePendingDrafts !== "boolean")
-      invalid("includePendingDrafts must be a boolean");
+    let pendingDraftWire:
+      | { include_pending_drafts: boolean; pending_draft_change_types?: string[] }
+      | undefined;
+    if (input.includePendingDrafts !== undefined) {
+      if (typeof input.includePendingDrafts === "boolean") {
+        pendingDraftWire = { include_pending_drafts: input.includePendingDrafts };
+      } else if (
+        typeof input.includePendingDrafts === "object" &&
+        input.includePendingDrafts !== null &&
+        !Array.isArray(input.includePendingDrafts)
+      ) {
+        keys(object(input.includePendingDrafts), ["changeTypes"]);
+        const rawTypes = input.includePendingDrafts.changeTypes;
+        if (
+          !Array.isArray(rawTypes) ||
+          rawTypes.length === 0 ||
+          rawTypes.length > 20 ||
+          !rawTypes.every((item) => typeof item === "string" && item.trim().length > 0)
+        ) {
+          invalid("includePendingDrafts.changeTypes must be a non-empty array of up to 20 non-empty strings");
+        }
+        pendingDraftWire = {
+          include_pending_drafts: true,
+          pending_draft_change_types: [...rawTypes],
+        };
+      } else {
+        invalid("includePendingDrafts must be a boolean or { changeTypes: string[] }");
+      }
+    }
     if (input.work !== undefined) {
       keys(object(input.work), ["sessionId"]);
       id(input.work.sessionId);
@@ -1316,9 +1345,7 @@ export function createDataClient<const D extends DataDefinition>(
       schema_version: definition.schemaVersion,
       as_of: input.asOf,
       ...(input.work === undefined ? {} : { work: { session_id: input.work.sessionId } }),
-      ...(input.includePendingDrafts === undefined
-        ? {}
-        : { include_pending_drafts: input.includePendingDrafts }),
+      ...(pendingDraftWire ?? {}),
       ...(input.search === undefined
         ? {}
         : {

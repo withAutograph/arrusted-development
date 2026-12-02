@@ -91,6 +91,9 @@ declare
   derived_ids jsonb;
   include_drafts boolean := false;
   drafts_requested boolean := false;
+  draft_change_types text[];
+  draft_change_type_dcs_filter text := '';
+  draft_change_type_cs_filter text := '';
   draft_relation_ids jsonb;
   draft_values_projection jsonb := '[]'::jsonb;
   draft_values_sql text;
@@ -117,6 +120,21 @@ begin
     raise exception 'contract_validation_failed: invalid bounded data query';
   end if;
   drafts_requested := coalesce((request->>'include_pending_drafts')::boolean,false);
+  if request ? 'pending_draft_change_types' then
+    if not drafts_requested
+      or jsonb_typeof(request->'pending_draft_change_types') <> 'array'
+      or jsonb_array_length(request->'pending_draft_change_types') not between 1 and 20
+      or exists (
+        select 1 from jsonb_array_elements(request->'pending_draft_change_types') item(value)
+        where jsonb_typeof(item.value) <> 'string' or btrim(item.value #>> '{}') = ''
+      ) then
+      raise exception 'contract_validation_failed: invalid pending_draft_change_types';
+    end if;
+    select array_agg(distinct item.value #>> '{}') into draft_change_types
+    from jsonb_array_elements(request->'pending_draft_change_types') item(value);
+    draft_change_type_dcs_filter := format(' and dcs.change_type_id = any(%L::text[])', draft_change_types);
+    draft_change_type_cs_filter := format(' and cs.change_type_id = any(%L::text[])', draft_change_types);
+  end if;
   page_size := coalesce((request->>'limit')::integer, 50);
   page_offset := coalesce((request->>'offset')::integer, 0);
   if request->>'as_of' is null then raise exception 'contract_validation_failed: as_of is required'; end if;
@@ -130,7 +148,8 @@ begin
   include_drafts := drafts_requested and exists (
     select 1 from change_set cs
     where cs.app_id=request->>'app_id' and cs.customer_id=request->>'customer_id'
-      and cs.status='draft' and cs.applied_order is null and cs.written_fields ? (request->>'model_id'));
+      and cs.status='draft' and cs.applied_order is null and cs.written_fields ? (request->>'model_id')
+      and (draft_change_types is null or cs.change_type_id = any(draft_change_types)));
   if request ? 'relation_source' then
     relation_source := request->'relation_source';
     if jsonb_typeof(relation_source) <> 'object'
@@ -547,7 +566,8 @@ begin
     if drafts_requested and exists (
       select 1 from change_set cs
       where cs.app_id=request->>'app_id' and cs.customer_id=request->>'customer_id'
-        and cs.status='draft' and cs.applied_order is null and cs.written_fields ? (relation_source->>'model_id')) then
+        and cs.status='draft' and cs.applied_order is null and cs.written_fields ? (relation_source->>'model_id')
+        and (draft_change_types is null or cs.change_type_id = any(draft_change_types))) then
       source_navigation_sql := format($navigation$
       with source_mainline as materialized (
         select v.effective_start,v.tombstones_record or v.untombstones_record as lifecycle,
@@ -603,7 +623,7 @@ begin
             then format('kernel_read_lookup_values(%L::jsonb,dv.values,''[]''::jsonb)',source_model_json::text)
             else kernel_read_field_values_expression('dv',source_model_json,'[]'::jsonb) end,
           '''{}''::jsonb',source_version_table,
-          case when source_model_json->>'kind'='lookup' then ' and dv.model_id=$3' else '' end || ' and dv.record_id=$10::uuid'),
+          case when source_model_json->>'kind'='lookup' then ' and dv.model_id=$3' else '' end || ' and dv.record_id=$10::uuid' || draft_change_type_dcs_filter),
         case when source_model_json->>'kind'='lookup' then ' and v.model_id=$3' else '' end);
     else
       source_navigation_sql := format($navigation$
@@ -730,7 +750,8 @@ begin
       jsonb_build_object('app_id',request->'app_id','customer_id',request->'customer_id','schema_version',request->'schema_version',
         'as_of',request->'as_of','kind','list','select',jsonb_build_array('$id',relation_node->>'field'),
         'include_pending_drafts',to_jsonb(drafts_requested),
-        'model_id',derived_environment->(relation_node->>'relation')->'target_model'));
+        'model_id',derived_environment->(relation_node->>'relation')->'target_model')
+        || case when draft_change_types is null then '{}'::jsonb else jsonb_build_object('pending_draft_change_types', request->'pending_draft_change_types') end);
   end loop;
   -- Like derived fields, only requested computed columns are evaluated; a
   -- column another one reads is expanded inline, never evaluated separately.
@@ -771,7 +792,7 @@ begin
     -- Only records a pending draft wrote are candidates, within the read's
     -- records (a get or relation lookup reads one), through the draft index
     -- on (record, effective date).
-    draft_version_filter := draft_version_filter || ' and dv.record_id in (select record_id from draft_candidates)';
+    draft_version_filter := draft_version_filter || ' and dv.record_id in (select record_id from draft_candidates)' || draft_change_type_dcs_filter;
     -- Many relations (lookup models) a draft wrote replace the canonical list.
     select coalesce(jsonb_agg(relation.value->>'id'),'[]'::jsonb) into draft_relation_ids
     from jsonb_array_elements(coalesce(model_json->'many_relations','[]'::jsonb)) relation(value);
@@ -781,8 +802,8 @@ begin
         and r.id in (select written.record_id::uuid from change_set cs
           cross join jsonb_object_keys(cs.written_fields->$3) written(record_id)
           where cs.app_id=$1 and cs.customer_id=$2 and cs.status='draft' and cs.applied_order is null
-            and cs.written_fields ? $3)
-    )$candidates$,record_table,case when model_json->>'kind'='lookup' then ' and r.model_id=$3' else '' end,record_filter)
+            and cs.written_fields ? $3%s)
+    )$candidates$,record_table,case when model_json->>'kind'='lookup' then ' and r.model_id=$3' else '' end,record_filter,draft_change_type_cs_filter)
     -- Each pending draft's version effective at as_of and the fields it
     -- wrote (shared with staging's no-op check).
       || ', draft_versions as materialized ('
