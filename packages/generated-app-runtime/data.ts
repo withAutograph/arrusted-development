@@ -12,17 +12,26 @@ export {
 } from "./work-sessions";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { createResponseDecoder, responseFailure } from "./response-decoder";
+import {
+  createResponseDecoder,
+  decodeAppliedChangeSet,
+  decodeDraftList,
+  decodeStoredAgentRun,
+  responseFailure,
+} from "./response-decoder";
 import { KernelFailure } from "../kernel-client/postgres";
 import type { FormError } from "./errors";
 import type {
+  AgentRunStatus,
   AppliedChangeSet,
+  DraftSummary,
   FieldHistoryEntry,
   FieldValue,
   MoneyRatePeriod,
   MoneyRateValue,
   RecordKey,
   RowVersionWrite,
+  StoredAgentRun,
   VisibleRecord,
 } from "../contracts";
 
@@ -452,6 +461,54 @@ export type WriteOptions = {
   idempotencyKey: string;
   notes?: string;
 };
+export type ApplyOptions = WriteOptions & {
+  mode?: "mainline" | "draft";
+  sourceRef?: string;
+  changeTypeId?: string;
+};
+export type DraftListInput = {
+  status?: "draft" | "discarded";
+  sourceKind?: string;
+};
+export type DraftDiscardOptions = {
+  /** Optional discard reason; recorded in the draft's notes in the same transaction before discarding. */
+  reason?: string;
+};
+export type DraftsClient = {
+  list(input?: DraftListInput): Promise<DraftSummary[]>;
+  approve(changeSetId: number): Promise<AppliedChangeSet>;
+  discard(changeSetId: number, options?: DraftDiscardOptions): Promise<AppliedChangeSet>;
+  updateNotes(changeSetId: number, notes: string | null): Promise<void>;
+};
+export type RecordAgentRunInput = {
+  runId?: string;
+  agentIdentityId?: string;
+  executionProfileId?: string;
+  status?: AgentRunStatus;
+  sourceArtifacts?: unknown[];
+  alignmentDecisions?: unknown[];
+  modelCalls?: unknown[];
+  toolCalls?: unknown[];
+  tokenUsage?: Record<string, unknown>;
+  validationFailures?: unknown[];
+  finalOutputs?: Record<string, unknown>;
+  approvalBoundaries?: unknown[];
+  compiledPreviewIds?: string[];
+};
+export type TerminalAgentRunStatus = Exclude<AgentRunStatus, "recorded">;
+export type UpdateAgentRunStatusInput = {
+  runId: string;
+  status: TerminalAgentRunStatus;
+  modelCalls?: unknown[];
+  toolCalls?: unknown[];
+  tokenUsage?: Record<string, unknown>;
+  validationFailures?: unknown[];
+  finalOutputs?: Record<string, unknown>;
+};
+export type AgentRunsClient = {
+  record(input?: RecordAgentRunInput): Promise<StoredAgentRun>;
+  updateStatus(input: UpdateAgentRunStatusInput): Promise<StoredAgentRun>;
+};
 type MetadataOptions = {
   metadataPatch?: Exclude<RowVersionWrite["metadata_patch"], undefined>;
 };
@@ -594,7 +651,9 @@ export type DataClient<D extends DataDefinition> = {
       | (M extends { aliases: readonly string[] } ? M["aliases"][number] : never)
   ]: ModelOperations<D, M>;
 } & {
-  apply(input: WriteOptions & { writes: readonly DataWrite[] }): Promise<AppliedChangeSet>;
+  apply(input: ApplyOptions & { writes: readonly DataWrite[] }): Promise<AppliedChangeSet>;
+  drafts: DraftsClient;
+  agentRuns: AgentRunsClient;
   workSessions: WorkSessionClient;
 };
 
@@ -1419,10 +1478,30 @@ export function createDataClient<const D extends DataDefinition>(
     return context.transaction(run);
   };
   const apply = async (
-    input: WriteOptions & { writes: readonly DataWrite[] },
+    input: ApplyOptions & { writes: readonly DataWrite[] },
   ): Promise<AppliedChangeSet> => {
-    keys(object(input), ["effectiveStart", "idempotencyKey", "notes", "writes"]);
+    keys(object(input), [
+      "effectiveStart",
+      "idempotencyKey",
+      "notes",
+      "writes",
+      "mode",
+      "sourceRef",
+      "changeTypeId",
+    ]);
     date(input.effectiveStart);
+    const mode = input.mode ?? "mainline";
+    if (mode !== "mainline" && mode !== "draft") invalid("mode must be mainline or draft");
+    if (
+      input.sourceRef !== undefined &&
+      (typeof input.sourceRef !== "string" || !input.sourceRef.trim())
+    )
+      invalid("sourceRef must be a non-empty string");
+    if (
+      input.changeTypeId !== undefined &&
+      (typeof input.changeTypeId !== "string" || !input.changeTypeId.trim())
+    )
+      invalid("changeTypeId must be a non-empty string");
     if (
       typeof input.idempotencyKey !== "string" ||
       !input.idempotencyKey.trim() ||
@@ -1550,8 +1629,10 @@ export function createDataClient<const D extends DataDefinition>(
         ...(omitSchemaRevisionId ? {} : { schema_revision_id: active.schema_revision_id }),
         actor_id: db.actorId,
         source_kind: db.sourceKind,
+        ...(input.sourceRef === undefined ? {} : { source_ref: input.sourceRef }),
+        ...(input.changeTypeId === undefined ? {} : { change_type_id: input.changeTypeId }),
         idempotency_key: input.idempotencyKey,
-        mode: "mainline",
+        mode,
         ...(input.notes === undefined ? {} : { notes: input.notes }),
         writes,
       };
@@ -1560,7 +1641,188 @@ export function createDataClient<const D extends DataDefinition>(
       return decodeReceipt(await db.call("kernel_apply_change_set", request));
     });
   };
+  const positiveChangeSetId = (changeSetId: number): number => {
+    if (typeof changeSetId !== "number" || !Number.isSafeInteger(changeSetId) || changeSetId <= 0)
+      invalid("changeSetId must be a positive integer");
+    return changeSetId;
+  };
+  const drafts: DraftsClient = {
+    list: async (input) => {
+      if (input !== undefined) {
+        keys(object(input), ["status", "sourceKind"]);
+        if (input.status !== undefined && input.status !== "draft" && input.status !== "discarded")
+          invalid("status must be draft or discarded");
+        if (
+          input.sourceKind !== undefined &&
+          (typeof input.sourceKind !== "string" || !input.sourceKind.trim())
+        )
+          invalid("sourceKind must be a non-empty string");
+      }
+      await context.authorize("drafts.list");
+      return context.transaction(async (db) => {
+        const raw = await db.call(
+          "kernel_list_draft_change_sets",
+          input?.status === undefined ? {} : { status: input.status },
+        );
+        const summaries = decodeDraftList(raw);
+        return input?.sourceKind === undefined
+          ? summaries
+          : summaries.filter((entry) => entry.source_kind === input.sourceKind);
+      });
+    },
+    approve: async (changeSetId) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      await context.authorize("drafts.approve");
+      return context.transaction(async (db) =>
+        decodeAppliedChangeSet(
+          await db.call("kernel_approve_draft_change_set", { change_set_id: idValue }),
+          "kernel_approve_draft_change_set",
+        ),
+      );
+    },
+    discard: async (changeSetId, options) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      if (options !== undefined) {
+        keys(object(options), ["reason"]);
+        if (options.reason !== undefined && typeof options.reason !== "string")
+          invalid("reason must be a string");
+      }
+      await context.authorize("drafts.discard");
+      return context.transaction(async (db) => {
+        if (options?.reason !== undefined) {
+          const pending = decodeDraftList(await db.call("kernel_list_draft_change_sets", {}));
+          if (pending.some((entry) => entry.id === idValue)) {
+            await db.call("kernel_update_draft_notes", {
+              change_set_id: idValue,
+              notes: options.reason,
+            });
+          }
+        }
+        return decodeAppliedChangeSet(
+          await db.call("kernel_discard_draft_change_set", { change_set_id: idValue }),
+          "kernel_discard_draft_change_set",
+        );
+      });
+    },
+    updateNotes: async (changeSetId, notes) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      if (notes !== null && typeof notes !== "string") invalid("notes must be a string or null");
+      await context.authorize("drafts.updateNotes");
+      await context.transaction(async (db) => {
+        await db.call("kernel_update_draft_notes", { change_set_id: idValue, notes });
+      });
+    },
+  };
+  const terminalAgentRunStatuses = new Set<string>([
+    "completed",
+    "validation_exhausted",
+    "budget_exhausted",
+    "runtime_error",
+    "cancelled",
+  ]);
+  const allAgentRunStatuses = new Set<string>(["recorded", ...terminalAgentRunStatuses]);
+  const agentRuns: AgentRunsClient = {
+    record: async (input = {}) => {
+      keys(object(input), [
+        "runId",
+        "agentIdentityId",
+        "executionProfileId",
+        "status",
+        "sourceArtifacts",
+        "alignmentDecisions",
+        "modelCalls",
+        "toolCalls",
+        "tokenUsage",
+        "validationFailures",
+        "finalOutputs",
+        "approvalBoundaries",
+        "compiledPreviewIds",
+      ]);
+      const runId = input.runId ?? randomUUID();
+      if (typeof runId !== "string" || !runId.trim()) invalid("runId must be a non-empty string");
+      if (
+        input.agentIdentityId !== undefined &&
+        (typeof input.agentIdentityId !== "string" || !input.agentIdentityId.trim())
+      )
+        invalid("agentIdentityId must be a non-empty string");
+      if (
+        input.executionProfileId !== undefined &&
+        (typeof input.executionProfileId !== "string" || !input.executionProfileId.trim())
+      )
+        invalid("executionProfileId must be a non-empty string");
+      if (
+        input.status !== undefined &&
+        (typeof input.status !== "string" || !allAgentRunStatuses.has(input.status))
+      )
+        invalid("status must be a valid agent run status");
+      await context.authorize("agentRuns.record");
+      return context.transaction(async (db) =>
+        decodeStoredAgentRun(
+          "kernel_record_agent_run",
+          await db.call("kernel_record_agent_run", {
+            run_id: runId,
+            agent_identity_id: input.agentIdentityId ?? db.actorId,
+            execution_profile_id: input.executionProfileId ?? "default",
+            ...(input.status === undefined ? {} : { status: input.status }),
+            ...(input.sourceArtifacts === undefined
+              ? {}
+              : { source_artifacts: input.sourceArtifacts }),
+            ...(input.alignmentDecisions === undefined
+              ? {}
+              : { alignment_decisions: input.alignmentDecisions }),
+            ...(input.modelCalls === undefined ? {} : { model_calls: input.modelCalls }),
+            ...(input.toolCalls === undefined ? {} : { tool_calls: input.toolCalls }),
+            ...(input.tokenUsage === undefined ? {} : { token_usage: input.tokenUsage }),
+            ...(input.validationFailures === undefined
+              ? {}
+              : { validation_failures: input.validationFailures }),
+            ...(input.finalOutputs === undefined ? {} : { final_outputs: input.finalOutputs }),
+            ...(input.approvalBoundaries === undefined
+              ? {}
+              : { approval_boundaries: input.approvalBoundaries }),
+            ...(input.compiledPreviewIds === undefined
+              ? {}
+              : { compiled_preview_ids: input.compiledPreviewIds }),
+          }),
+        ),
+      );
+    },
+    updateStatus: async (input) => {
+      keys(object(input), [
+        "runId",
+        "status",
+        "modelCalls",
+        "toolCalls",
+        "tokenUsage",
+        "validationFailures",
+        "finalOutputs",
+      ]);
+      if (typeof input.runId !== "string" || !input.runId.trim())
+        invalid("runId must be a non-empty string");
+      if (typeof input.status !== "string" || !terminalAgentRunStatuses.has(input.status))
+        invalid("status must be a valid terminal agent run status");
+      await context.authorize("agentRuns.updateStatus");
+      return context.transaction(async (db) =>
+        decodeStoredAgentRun(
+          "kernel_update_agent_run_status",
+          await db.call("kernel_update_agent_run_status", {
+            run_id: input.runId,
+            status: input.status,
+            ...(input.modelCalls === undefined ? {} : { model_calls: input.modelCalls }),
+            ...(input.toolCalls === undefined ? {} : { tool_calls: input.toolCalls }),
+            ...(input.tokenUsage === undefined ? {} : { token_usage: input.tokenUsage }),
+            ...(input.validationFailures === undefined
+              ? {}
+              : { validation_failures: input.validationFailures }),
+            ...(input.finalOutputs === undefined ? {} : { final_outputs: input.finalOutputs }),
+          }),
+        ),
+      );
+    },
+  };
   result.apply = apply;
+  result.drafts = drafts;
+  result.agentRuns = agentRuns;
   for (const model of definition.models) {
     const prepare = (
       kind: "create" | "update" | "delete",

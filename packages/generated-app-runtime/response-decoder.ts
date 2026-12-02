@@ -1,9 +1,11 @@
 import type {
   AppliedChangeSet,
+  DraftSummary,
   FieldHistoryEntry,
   FieldValue,
   MoneyRatePeriod,
   RecordKey,
+  StoredAgentRun,
 } from "../contracts";
 import { isIso3166Alpha2Code, isIso4217TenderCurrencyCode } from "../engines/reference-data/index";
 import type { DataField, DataModel } from "./data";
@@ -863,3 +865,67 @@ export function createResponseDecoder({
 }
 
 export const decodeAppliedChangeSet = responseAppliedChangeSet;
+
+export function decodeDraftList(value: unknown): DraftSummary[] {
+  const operation = "kernel_list_draft_change_sets";
+  if (!Array.isArray(value)) responseFailure(operation, "response", "array");
+  return value.map((entry, index) => {
+    const path = `response[${index}]`;
+    const row = responseObject(operation, path, entry);
+    responseKeys(operation, path, row, [
+      "id",
+      "schema_revision_id",
+      "actor_id",
+      "source_kind",
+      "source_ref",
+      "change_type_id",
+      "notes",
+      "entry_notes",
+      "created_at",
+    ]);
+    for (const property of ["id", "schema_revision_id", "source_kind", "created_at"]) {
+      if (!responseHas(row, property))
+        responseFailure(operation, `${path}.${property}`, "present property");
+    }
+    return {
+      id: responseSafeInteger(operation, `${path}.id`, row.id),
+      schema_revision_id: responseHistorySchemaRevisionId(
+        operation,
+        `${path}.schema_revision_id`,
+        row.schema_revision_id,
+      ),
+      ...responseOptionalNullable(row, "actor_id", (v) =>
+        responseString(operation, `${path}.actor_id`, v),
+      ),
+      source_kind: responseString(operation, `${path}.source_kind`, row.source_kind),
+      ...responseOptionalNullable(row, "source_ref", (v) =>
+        responseString(operation, `${path}.source_ref`, v),
+      ),
+      ...responseOptionalNullable(row, "change_type_id", (v) =>
+        responseString(operation, `${path}.change_type_id`, v),
+      ),
+      ...responseOptionalNullable(row, "notes", (v) =>
+        responseString(operation, `${path}.notes`, v),
+      ),
+      created_at: responseDateTime(operation, `${path}.created_at`, row.created_at),
+    };
+  });
+}
+
+export function decodeStoredAgentRun(operation: string, value: unknown): StoredAgentRun {
+  const row = responseObject(operation, "response", value);
+  responseKeys(operation, "response", row, ["id", "run_id", "schema_revision_id"]);
+  for (const property of ["id", "run_id", "schema_revision_id"]) {
+    if (!responseHas(row, property))
+      responseFailure(operation, `response.${property}`, "present property");
+  }
+  return {
+    id: responseSafeInteger(operation, "response.id", row.id),
+    run_id: responseString(operation, "response.run_id", row.run_id),
+    schema_revision_id: responseHistorySchemaRevisionId(
+      operation,
+      "response.schema_revision_id",
+      row.schema_revision_id,
+    ),
+  };
+}
