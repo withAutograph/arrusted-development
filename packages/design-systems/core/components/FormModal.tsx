@@ -43,13 +43,14 @@ export type FormModalProps = {
 };
 
 /**
- * A modal whose body is a form. The submit button sits in the fixed footer and
- * points at the form through the `form` attribute, so Enter in a field and a
- * click on the button take the same path.
+ * A modal for bounded interrupt prompts (rename, export options, or quick-create
+ * prompts) whose body is a short form. Not for record editing — use `Sheet` or
+ * inline grid editing (`docs/frontend-architecture.md`).
  *
- * Closing a dirty form swaps the footer for an inline "Discard changes?"
- * question. A second modal on top of this one would hide the form the user is
- * deciding about.
+ * The submit button sits in the fixed footer and points at the form through the
+ * `form` attribute, so Enter in a field and a click on the button take the same
+ * path. Closing a dirty form swaps the footer for an inline "Discard changes?"
+ * question rather than stacking a second modal on top of the form.
  */
 export function FormModal(props: FormModalProps) {
   const {

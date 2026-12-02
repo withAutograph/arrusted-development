@@ -221,7 +221,16 @@ export function RichTextEditor(props: RichTextEditorProps) {
             linkButtonRef={linkButtonRef}
           />
           {linkEditorOpen ? (
-            <div className="flex flex-wrap items-end gap-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-[var(--space-3)] py-[var(--space-2)]">
+            <div
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.defaultPrevented) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeLinkEditor();
+                }
+              }}
+              className="flex flex-wrap items-end gap-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-[var(--space-3)] py-[var(--space-2)]"
+            >
               <div className="grid min-w-[240px] flex-1 gap-[var(--space-1)]">
                 <label
                   htmlFor={linkInputId}
@@ -237,8 +246,15 @@ export function RichTextEditor(props: RichTextEditorProps) {
                     setLinkError(null);
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") applyLink();
-                    if (event.key === "Escape") closeLinkEditor();
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      applyLink();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeLinkEditor();
+                    }
                   }}
                   aria-invalid={linkError ? true : undefined}
                   aria-describedby={linkError ? `${linkInputId}-error` : undefined}

@@ -243,9 +243,9 @@ compositionRegistry.register({
     tests: [
       "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
     ],
-    knownConsumers: ["packages/design-systems/core/stories/app-builder-kit.stories.tsx"],
+    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
-      "Use a serialized table for display, or tableSlot for OperationalDataTable with host callbacks.",
+      "Use a serialized table for display, or tableSlot for a custom interactive table with host callbacks.",
     interactions: ["tableSlot", "actions", "navigation"],
     example: {
       type: "list_workspace",
@@ -272,7 +272,7 @@ compositionRegistry.register({
     tests: [
       "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
     ],
-    knownConsumers: ["packages/design-systems/core/stories/app-builder-kit.stories.tsx"],
+    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
       "The serialized version is a snapshot. Bind onSelectedItemChange and detail in app code for an interactive queue.",
     interactions: ["onSelectedItemChange", "detailSlot", "actions", "navigation"],
@@ -308,7 +308,7 @@ compositionRegistry.register({
     tests: [
       "packages/design-systems/core/compositions/workspaces/__tests__/WorkspaceTemplates.test.tsx",
     ],
-    knownConsumers: ["packages/design-systems/core/stories/app-builder-kit.stories.tsx"],
+    knownConsumers: ["packages/design-systems/core/stories/workspace-templates.stories.tsx"],
     description:
       "Supply normalized data. Host callbacks resolve chart controls into queries and actions.",
     interactions: [

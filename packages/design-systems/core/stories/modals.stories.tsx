@@ -49,18 +49,18 @@ function FooterActions(props: { children: ReactNode }) {
   );
 }
 
-function ItemFields() {
+function ExportFields() {
   return (
     <div className="grid gap-[var(--space-4)]">
-      <FieldFrame label="Name">
-        <TextField defaultValue="Item Alpha" />
+      <FieldFrame label="File name">
+        <TextField defaultValue="group-a-summary" />
       </FieldFrame>
-      <FieldFrame label="Group">
+      <FieldFrame label="Format">
         <Select
-          defaultValue="a"
+          defaultValue="csv"
           options={[
-            { value: "a", label: "Group A" },
-            { value: "b", label: "Group B" },
+            { value: "csv", label: "CSV" },
+            { value: "json", label: "JSON" },
           ]}
         />
       </FieldFrame>
@@ -80,19 +80,19 @@ function SizeFixture(props: { size: ModalSize; label: string }) {
       <Modal
         open={open}
         size={props.size}
-        title={`${props.label} modal`}
-        description="Edit the item details. Changes apply to Group A."
+        title={`${props.label} export prompt`}
+        description="Choose export options for Group A."
         onClose={() => setOpen(false)}
         actions={
           <FooterActions>
             <Button onClick={() => setOpen(false)}>Cancel</Button>
             <Button intent="primary" onClick={() => setOpen(false)}>
-              Save
+              Export
             </Button>
           </FooterActions>
         }
       >
-        <ItemFields />
+        <ExportFields />
       </Modal>
     </>
   );
@@ -217,11 +217,11 @@ function DangerConfirmFixture() {
 export const DangerConfirmTypedWord: Story = { render: () => <DangerConfirmFixture /> };
 
 function FormFixture(props: { failSubmit?: boolean }) {
-  const initial = { name: "Item Alpha", notes: "Owned by Acme." };
+  const initial = { name: "Group A", reason: "Align with Q4 naming." };
   const [open, setOpen] = useState(true);
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
-  const dirty = draft.name !== saved.name || draft.notes !== saved.notes;
+  const dirty = draft.name !== saved.name || draft.reason !== saved.reason;
   return (
     <>
       <PageBehind>
@@ -232,16 +232,17 @@ function FormFixture(props: { failSubmit?: boolean }) {
             setOpen(true);
           }}
         >
-          Edit {saved.name}
+          Rename {saved.name}
         </Button>
       </PageBehind>
       <FormModal
         open={open}
-        title="Edit item"
+        title="Rename workspace"
+        submitLabel="Rename"
         description={
           props.failSubmit
-            ? "Save fails on purpose so the error banner shows."
-            : "Change a field, then close to see the discard question."
+            ? "Rename fails on purpose so the error banner shows."
+            : "Bounded interrupt prompt (use Sheet or inline grid cells for record editing). Change a field, then close to see the discard question."
         }
         dirty={dirty}
         onClose={() => {
@@ -251,13 +252,13 @@ function FormFixture(props: { failSubmit?: boolean }) {
         onSubmit={async () => {
           await new Promise((resolve) => window.setTimeout(resolve, 1200));
           if (props.failSubmit) {
-            throw new Error("Beta Corp already uses this name. Choose another name.");
+            throw new Error("Beta Corp already uses this workspace name. Choose another name.");
           }
           setSaved(draft);
           setOpen(false);
         }}
       >
-        <FieldFrame label="Name" required>
+        <FieldFrame label="Workspace name" required>
           <TextField
             name="name"
             required
@@ -265,12 +266,12 @@ function FormFixture(props: { failSubmit?: boolean }) {
             onValueChange={(name) => setDraft((current) => ({ ...current, name }))}
           />
         </FieldFrame>
-        <FieldFrame label="Notes">
+        <FieldFrame label="Change reason">
           <TextArea
-            name="notes"
+            name="reason"
             rows={3}
-            value={draft.notes}
-            onValueChange={(notes) => setDraft((current) => ({ ...current, notes }))}
+            value={draft.reason}
+            onValueChange={(reason) => setDraft((current) => ({ ...current, reason }))}
           />
         </FieldFrame>
       </FormModal>

@@ -127,6 +127,16 @@ describe("mergeTemplate", () => {
     });
     expect(result.markdown).toBe("\\{\\{hours\\}\\} / 3");
   });
+
+  it("ignores inherited Object.prototype keys such as constructor", () => {
+    const protoFields: MergeFieldSpec[] = [
+      { id: "constructor", label: "Builder", type: "text", required: true },
+    ];
+    const result = mergeTemplate("Built by {{constructor}}.", protoFields, {});
+    expect(result.markdown).toBe("Built by \\[Builder\\].");
+    expect(result.missingRequired).toEqual(["constructor"]);
+    expect(result.complete).toBe(false);
+  });
 });
 
 describe("escapeMarkdownText", () => {

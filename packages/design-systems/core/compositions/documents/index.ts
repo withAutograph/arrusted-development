@@ -1,5 +1,3 @@
-"use client";
-
 export * from "./DocumentCard";
 export * from "./DocumentGenerator";
 export * from "./DocumentGenerator.validation";

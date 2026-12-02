@@ -6,6 +6,7 @@ import {
   validateDescriptionListSpec,
   validateEmptyStateSpec,
 } from "../ContentBlocks.validation";
+import { PAGE_SECTION_BLOCK_TYPES } from "../PageSections";
 import { compositionRegistry } from "../registry";
 
 describe("content block validators", () => {
@@ -102,13 +103,26 @@ describe("page_sections", () => {
   });
 
   it("refuses workspaces and interactive compositions as blocks", () => {
-    for (const type of ["dashboard_workspace", "page_sections", "filter_toolbar", "schema_form"]) {
+    for (const type of [
+      "dashboard_workspace",
+      "page_sections",
+      "filter_toolbar",
+      "schema_form",
+      "read_only_table",
+    ]) {
       expect(() =>
         compositionRegistry.validate({
           type: "page_sections",
           config: { sections: [{ id: "nested", type, config: {} }] },
         }),
       ).toThrow("page_sections.sections[0].type must be one of");
+    }
+  });
+
+  it("registers every allowlisted page_sections block type in compositionRegistry", () => {
+    const registered = new Set(compositionRegistry.list().map((entry) => entry.type));
+    for (const type of PAGE_SECTION_BLOCK_TYPES) {
+      expect(registered.has(type)).toBe(true);
     }
   });
 

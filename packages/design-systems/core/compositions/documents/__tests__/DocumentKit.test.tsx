@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
+import { FormModal } from "../../../components/FormModal";
 import { DocumentCard, PdfDocumentPreview } from "../DocumentCard";
 import { MarkdownDocument } from "../MarkdownDocument";
 import { RichTextEditor } from "../RichTextEditor";
@@ -220,6 +221,49 @@ describe("RichTextEditor", () => {
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(linkButton).toHaveFocus());
+  });
+
+  it("consumes Enter and Escape in the link editor without submitting or dismissing FormModal", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const onClose = vi.fn();
+
+    function ModalHarness() {
+      const [value, setValue] = useState("Sample");
+      const [dirty, setDirty] = useState(false);
+      return (
+        <FormModal open title="Edit document" dirty={dirty} onSubmit={onSubmit} onClose={onClose}>
+          <RichTextEditor value={value} onChange={setValue} onDirtyChange={setDirty} />
+        </FormModal>
+      );
+    }
+
+    render(<ModalHarness />);
+    const editor = await screen.findByRole("textbox", { name: "Document content" });
+    fireEvent.paste(editor, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "More " : ""),
+      },
+    });
+    await waitFor(() => expect(editor).toHaveTextContent("More Sample"));
+
+    await user.click(screen.getByRole("button", { name: "Link" }));
+    const linkInput = screen.getByRole("textbox", { name: "Link URL" });
+    await user.type(linkInput, "javascript:alert(1){Enter}");
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a safe web");
+    expect(screen.getByRole("dialog", { name: "Edit document" })).toBeVisible();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("textbox", { name: "Link URL" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Edit document" })).toBeVisible();
+    expect(screen.queryByText("Discard changes?")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Link" })).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("Discard changes?")).toBeVisible();
   });
 
   it("hides editing controls in read-only mode", async () => {

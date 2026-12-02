@@ -13,7 +13,6 @@ export const PAGE_SECTION_BLOCK_TYPES = [
   "kpi_strip",
   "chart",
   "data_table",
-  "read_only_table",
   "record_detail",
   "activity_feed",
   "description_list",

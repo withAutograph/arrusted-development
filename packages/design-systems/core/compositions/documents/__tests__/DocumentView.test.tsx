@@ -248,4 +248,48 @@ describe("DocumentGenerator", () => {
       expect.objectContaining({ markdown: "Hello Acme.", complete: true }),
     );
   });
+
+  it("emits onChange when field requirements change completion without changing markdown or missing", async () => {
+    const results: MergeTemplateResult[] = [];
+    const optionalFields: MergeFieldSpec[] = [
+      { id: "start_date", label: "Start date", type: "date" },
+    ];
+    const requiredFields: MergeFieldSpec[] = [
+      { id: "start_date", label: "Start date", type: "date", required: true },
+    ];
+
+    const { rerender } = render(
+      <DocumentGenerator
+        template="Effective {{start_date}}."
+        fields={optionalFields}
+        document={{ title: "Notice" }}
+        onChange={(result) => results.push(result)}
+      />,
+    );
+
+    await waitFor(() => expect(results).toHaveLength(1));
+    expect(results[0]).toMatchObject({
+      markdown: "Effective \\[Start date\\].",
+      missing: ["start_date"],
+      missingRequired: [],
+      complete: true,
+    });
+
+    rerender(
+      <DocumentGenerator
+        template="Effective {{start_date}}."
+        fields={requiredFields}
+        document={{ title: "Notice" }}
+        onChange={(result) => results.push(result)}
+      />,
+    );
+
+    await waitFor(() => expect(results).toHaveLength(2));
+    expect(results[1]).toMatchObject({
+      markdown: "Effective \\[Start date\\].",
+      missing: ["start_date"],
+      missingRequired: ["start_date"],
+      complete: false,
+    });
+  });
 });
