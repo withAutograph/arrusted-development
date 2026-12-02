@@ -113,3 +113,8 @@ export {
   type CurrencyRateEditorProps,
   type CurrencyRateSaveInput,
 } from "../../../modules/editable-grid/CurrencyRateEditor";
+export {
+  ResetPasswordForm,
+  type ResetPasswordActionResult,
+  type ResetPasswordFormProps,
+} from "./reset-password-form";

@@ -1,6 +1,7 @@
 export {
   addPerson,
   createAppAuth,
+  createPasswordResetLink,
   createSingleOrganizationAuth,
   removePerson,
   resetPersonPassword,
@@ -8,7 +9,10 @@ export {
   type AddPersonInput,
   type AddPersonResult,
   type AppAuthConfig,
+  type CreatePasswordResetLinkInput,
+  type CreatePasswordResetLinkResult,
   type RemovePersonInput,
+  type ResetPasswordEmailPayload,
   type ResetPersonPasswordInput,
   type ResetPersonPasswordResult,
 } from "./server";
