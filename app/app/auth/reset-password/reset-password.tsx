@@ -58,13 +58,13 @@ export function ResetPassword({
   return (
     <main className="auth-card">
       {completed ? (
-        <>
+        <div role="status">
           <h1>Password updated</h1>
           <p>Your password has been reset. You can now sign in with your new password.</p>
           <p style={{ marginTop: 20 }}>
             <a href="/auth/sign-in">Back to sign in</a>
           </p>
-        </>
+        </div>
       ) : trimmedToken ? (
         <>
           <h1>Set a new password</h1>

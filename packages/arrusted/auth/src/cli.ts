@@ -93,7 +93,7 @@ export function writeGeneratedPasswordFile(
   secret: string,
   authSchema: string = "public",
   cwd: string = process.cwd(),
-  fileSuffix: string = "",
+  kind: "password" | "reset-link" = "password",
 ): string {
   const resolvedSchema = authSchema.trim() || "public";
   if (!validAuthSchema.test(resolvedSchema)) {
@@ -128,11 +128,15 @@ export function writeGeneratedPasswordFile(
   }
   chmodSync(parentDir, 0o700);
 
-  if (fileSuffix.length > 0 && (!/^[a-z0-9._-]+$/iu.test(fileSuffix) || fileSuffix.includes(".."))) {
-    throw new Error("Credential file suffix must contain only letters, digits, '.', '_', or '-'.");
+  if (kind !== "password" && kind !== "reset-link") {
+    throw new Error("Credential file kind must be 'password' or 'reset-link'.");
   }
   const safeStem = encodeEmailForCredentialFilename(email);
-  const targetPath = path.join(parentDir, `${resolvedSchema}--${safeStem}${fileSuffix}.txt`);
+  const fileName =
+    kind === "reset-link"
+      ? `${resolvedSchema}--reset-link--${safeStem}.txt`
+      : `${resolvedSchema}--${safeStem}.txt`;
+  const targetPath = path.join(parentDir, fileName);
   assertNotSymbolicLink(targetPath, "credential file");
   const existingTarget = lstatSync(targetPath, { throwIfNoEntry: false });
   if (existingTarget?.isDirectory()) {
@@ -313,7 +317,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resetUrl,
             resolvedSchema,
             process.cwd(),
-            ".reset-link",
+            "reset-link",
           );
         },
       });

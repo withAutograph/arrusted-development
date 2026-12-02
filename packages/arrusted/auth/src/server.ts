@@ -382,6 +382,10 @@ export async function resetPersonPassword(
       );
     }
     await client.query(`delete from "session" where "userId" = $1`, [userId]);
+    await client.query(
+      `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+      [userId],
+    );
     await input.onGeneratedPassword?.(generatedPassword, email);
 
     await client.query("COMMIT");
@@ -440,6 +444,10 @@ export async function removePerson(
     const removed = (deleted.rowCount ?? 0) > 0;
     if (removed) {
       await client.query(`delete from "session" where "userId" = $1`, [userId]);
+      await client.query(
+        `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+        [userId],
+      );
     }
     await client.query("COMMIT");
     return { removed, userId };
@@ -502,6 +510,13 @@ export async function createPasswordResetLink(
   ) {
     throw new Error("Auth origin must be an exact HTTP(S) origin.");
   }
+  const isLocalHttpHost =
+    parsedOrigin.hostname === "localhost" ||
+    parsedOrigin.hostname === "127.0.0.1" ||
+    parsedOrigin.hostname === "[::1]";
+  if (parsedOrigin.protocol === "http:" && !isLocalHttpHost) {
+    throw new Error("Password reset links require an https:// origin for non-local hosts.");
+  }
   const resetPath = (input.resetPath ?? "/auth/reset-password").trim();
   if (
     !resetPath.startsWith("/") ||
@@ -539,6 +554,10 @@ export async function createPasswordResetLink(
 
     const token = randomBytes(24).toString("base64url");
     const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+    await client.query(
+      `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
+      [userId],
+    );
     await client.query(
       `insert into "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
        values ($1, $2, $3, $4, now(), now())`,
