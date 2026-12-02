@@ -128,7 +128,7 @@ export function validateReadOnlyTableSpec(
     if (rowIds.has(id)) throw new Error(`read_only_table.rows contains duplicate id: ${id}`);
     rowIds.add(id);
     const values = requireObject(row.values, `${name}.values`);
-    const cells: Record<string, ReadOnlyTableCellValue> = {};
+    const cells: Record<string, ReadOnlyTableCellValue> = Object.create(null);
     for (const [columnId, cell] of Object.entries(values)) {
       const column = columnsById.get(columnId);
       if (!column) throw new Error(`${name}.values has unknown column: ${columnId}`);

@@ -638,7 +638,7 @@ export function ReadOnlyTableComposition(props: {
       rows={config.rows}
       footer={config.footer}
       caption={config.caption ?? spec.title}
-      description={spec.description}
+      description={typeof spec.description === "string" ? spec.description : undefined}
       ariaLabel={config.ariaLabel}
       density={config.density}
       stickyHeader={config.stickyHeader}

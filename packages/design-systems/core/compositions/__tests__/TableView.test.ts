@@ -94,7 +94,7 @@ describe("table view validation", () => {
     ).rejects.toThrow("table_view.state.filters[0].value must be non-empty");
 
     storage.setItem(
-      "autograph:table-view-preferences:v1:app:user:items",
+      "table-view-preferences:v1:app:user:items",
       JSON.stringify([
         {
           id: "blank-stored",

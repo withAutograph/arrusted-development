@@ -161,8 +161,16 @@ export function buildGroupedGridColumnDefs(
       def.headerTooltip = AGGREGATE_DESCRIPTION[column.aggregate];
     }
     if (column.type === "date") {
-      // ISO strings sort correctly as text.
-      def.comparator = (a, b) => String(a ?? "").localeCompare(String(b ?? ""));
+      def.comparator = (a, b) => {
+        const left = String(a ?? "");
+        const right = String(b ?? "");
+        const leftTime = left ? Date.parse(left) : Number.NaN;
+        const rightTime = right ? Date.parse(right) : Number.NaN;
+        if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+          return leftTime - rightTime;
+        }
+        return left.localeCompare(right);
+      };
     }
     if (grouped) {
       def.rowGroup = true;

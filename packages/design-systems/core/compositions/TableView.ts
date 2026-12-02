@@ -61,9 +61,13 @@ export function validateTableViewState(value: unknown): TableViewState {
 
 export function validateSavedTableView(value: unknown): SavedTableView {
   const object = requireExactObject(value, "table_view", ["id", "name", "state"]);
+  const name = requireBoundedString(object.name, "table_view.name", MAX_NAME_LENGTH).trim();
+  if (name.length === 0) {
+    throw new Error("table_view.name must not be blank");
+  }
   return {
     id: requireBoundedString(object.id, "table_view.id", MAX_ID_LENGTH),
-    name: requireBoundedString(object.name, "table_view.name", MAX_NAME_LENGTH),
+    name,
     state: validateTableViewState(object.state),
   };
 }
@@ -82,7 +86,7 @@ export function createBrowserTableViewAdapter(options: {
   const userScope = requireBoundedString(options.userScope, "table_view.userScope", MAX_ID_LENGTH);
   const tableId = requireBoundedString(options.tableId, "table_view.tableId", MAX_ID_LENGTH);
   const key = [
-    "autograph:table-view-preferences:v1",
+    "table-view-preferences:v1",
     encodeURIComponent(appScope),
     encodeURIComponent(userScope),
     encodeURIComponent(tableId),

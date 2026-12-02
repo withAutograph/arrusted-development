@@ -1,14 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 
-import { Button } from "@autograph/components";
+import { Button } from "../components";
 import {
   OperationalDataTable,
   type DataTableFilter,
   type DataTableSort,
   type OperationalDataTableColumn,
   type OperationalDataTableRow,
-} from "@autograph/compositions";
+} from "../compositions";
 
 const columns: OperationalDataTableColumn[] = [
   {

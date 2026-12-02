@@ -197,9 +197,7 @@ export function TableViewManager(props: TableViewManagerProps) {
         <span className="flex items-center gap-[var(--space-2)]">
           Saved view
           {selected && !tableViewStatesEqual(selected.state, props.state) ? (
-            <span className="font-[var(--font-weight-regular)] text-[var(--color-text-muted)]">
-              Modified
-            </span>
+            <span className="font-normal text-[var(--color-text-muted)]">Modified</span>
           ) : null}
         </span>
         <SearchableListbox
