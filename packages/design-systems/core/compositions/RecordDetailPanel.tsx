@@ -1010,6 +1010,12 @@ function RecordDetailSelectEditor(props: {
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") setQuery(selectedLabel);
       }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && query !== selectedLabel) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
     >
       <SearchableListbox
         options={options}

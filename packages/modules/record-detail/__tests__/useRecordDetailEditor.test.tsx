@@ -177,6 +177,44 @@ describe("useRecordDetailEditor", () => {
     expect(result.current.values.name).toBe("Server update");
   });
 
+  it("preserves protection against stale pre-save snapshots across consecutive saves before acknowledgement", async () => {
+    const onSave = vi.fn(async (values: RecordDetailValues): Promise<RecordDetailSaveResult> => ({
+      status: "saved",
+      values: { ...values, name: String(values.name).toUpperCase() },
+    }));
+    const { result, rerender } = renderEditor({ onSave });
+
+    act(() => {
+      result.current.beginEdit();
+      result.current.setValue("name", "Item Beta");
+    });
+    await act(() => result.current.save());
+    expect(result.current.values.name).toBe("ITEM BETA");
+
+    act(() => {
+      result.current.beginEdit();
+      result.current.setValue("name", "Item Gamma");
+    });
+    await act(() => result.current.save());
+    expect(result.current.values.name).toBe("ITEM GAMMA");
+
+    // Stale pre-first-save snapshot A and intermediate snapshot B must both be ignored.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES } });
+    await act(async () => undefined);
+    expect(result.current.values.name).toBe("ITEM GAMMA");
+    expect(result.current.originalValues.name).toBe("ITEM GAMMA");
+
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "ITEM BETA" } });
+    await act(async () => undefined);
+    expect(result.current.values.name).toBe("ITEM GAMMA");
+
+    // Canonical C acknowledges and unlocks subsequent server updates.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "ITEM GAMMA" } });
+    await act(async () => undefined);
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "Server update" } });
+    await waitFor(() => expect(result.current.values.name).toBe("Server update"));
+  });
+
   it("accepts a transformed host update without an exact save acknowledgement", async () => {
     const onSave = vi.fn(async (values: RecordDetailValues): Promise<RecordDetailSaveResult> => ({
       status: "saved",

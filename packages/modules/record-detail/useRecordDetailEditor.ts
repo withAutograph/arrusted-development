@@ -254,11 +254,18 @@ export function useRecordDetailEditor(
 
         if (result.status === "saved") {
           const canonicalValues = copyValues(result.values);
-          const preSaveSnapshots: RecordDetailValues[] = [
+          const preSaveSnapshots: RecordDetailValues[] = [];
+          for (const snapshot of [
+            ...(live.savedValuesAwaitingAcknowledgement?.previousSnapshots ?? []),
             ...(live.inFlightObservedSnapshots ?? []),
-          ];
-          if (!preSaveSnapshots.some((prev) => valuesEqual(prev, live.latestValues))) {
-            preSaveSnapshots.push(copyValues(live.latestValues));
+            live.latestValues,
+          ]) {
+            if (
+              !valuesEqual(snapshot, canonicalValues) &&
+              !preSaveSnapshots.some((prev) => valuesEqual(prev, snapshot))
+            ) {
+              preSaveSnapshots.push(copyValues(snapshot));
+            }
           }
           advance({
             ...live,
@@ -266,12 +273,13 @@ export function useRecordDetailEditor(
             status: "idle",
             latestValues: canonicalValues,
             inFlightObservedSnapshots: undefined,
-            savedValuesAwaitingAcknowledgement: valuesEqual(canonicalValues, live.latestValues)
-              ? undefined
-              : {
-                  values: canonicalValues,
-                  previousSnapshots: preSaveSnapshots,
-                },
+            savedValuesAwaitingAcknowledgement:
+              preSaveSnapshots.length === 0
+                ? undefined
+                : {
+                    values: canonicalValues,
+                    previousSnapshots: preSaveSnapshots,
+                  },
             originalValues: canonicalValues,
             draftValues: canonicalValues,
             fieldErrors: EMPTY_ERRORS,

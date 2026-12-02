@@ -948,12 +948,15 @@ lifecycle into a module before continuing.
 The tree below shows what currently exists. Shipped modules today:
 `editable-grid` (AG Grid surface + edit buffer + apply orchestration),
 `draft-review` (two-tab Drafts/Published review surface over change_sets),
-and `kernel-client` (cross-app substrate hooks like `useActiveSchema`, sibling of
-`modules/` because it serves both modules and pages). The four earlier
-modules (`schema-browser`, `record-editor`, `draft-inbox`, `activity-feed`)
-were deleted in the AG Grid pivot once their sole consumer
-(`apps/dev/frontend`) was removed; reintroduce only when a real second
-consumer needs them.
+`org-chart` (read-only hierarchy canvas and relation graph),
+`record-detail` (`useRecordDetailEditor` domain-neutral inspect/edit session
+controller), and `kernel-client` (cross-app substrate hooks like
+`useActiveSchema`, sibling of `modules/` because it serves both modules and
+pages). The four earlier spike modules (`schema-browser`, `record-editor`,
+`draft-inbox`, `activity-feed`) were deleted in the AG Grid pivot because they
+were coupled to `apps/dev/frontend`; as an OSS package repository, new
+domain-neutral modules ship with documented contracts and test proof for
+external app builders without requiring an internal in-repo consumer first.
 
 ```
 packages/
@@ -986,10 +989,10 @@ packages/
       components/               ← CardView, DiffCell, FilterBar, EmptyState
       helpers/                  ← card grouping, column normalization, format helpers
     org-chart/                  ← read-only hierarchy canvas, RelationGraph neighbourhood + generic chrome; apps supply data adapters
-    # Future modules (introduce when a real consumer needs them — the
-    # earlier record-editor / activity-feed / draft-inbox / schema-browser
-    # modules existed for the now-deleted apps/dev/frontend exemplar and
-    # were removed alongside it):
+    record-detail/              ← useRecordDetailEditor lifecycle hook (drafts, dirty tracking, save outcomes, session isolation)
+    # Future modules (introduce when external app builders or in-repo apps need
+    # generic substrate/lifecycle plumbing — the earlier spike modules were
+    # removed because they coupled directly to apps/dev/frontend):
     # reconciliation-workbench/
     # integration-sync/
   kernel-client/                ← cross-app substrate hooks

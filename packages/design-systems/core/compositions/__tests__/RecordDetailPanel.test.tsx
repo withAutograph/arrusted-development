@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { Sheet } from "../../components/sheet";
 import { compositionRegistry } from "../registry";
 import { RecordDetailPanel, type RecordDetailSpec } from "../RecordDetailPanel";
 import { validateRecordDetailSpec } from "../RecordDetailPanel.validation";
@@ -846,6 +847,60 @@ describe("RecordDetailPanel", () => {
       />,
     );
     expect(choice).toHaveValue("Shared");
+  });
+
+  it("consumes Escape when dismissing or abandoning a select inside Sheet without closing the Sheet", async () => {
+    const user = userEvent.setup();
+    const onSheetClose = vi.fn();
+    const selectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "one",
+              control: "select",
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    render(
+      <Sheet open title="Inspect record" onClose={onSheetClose}>
+        <RecordDetailPanel {...selectSpec} mode="edit" onValueChange={() => {}} />
+      </Sheet>,
+    );
+
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.clear(choice);
+    await user.type(choice, "tw");
+    await user.keyboard("{Escape}");
+
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+    expect(choice).toHaveValue("One");
+
+    // Re-opening without typing and pressing Escape closes only the popup, not Sheet.
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+
+    // A subsequent Escape while popup and search are already idle closes Sheet.
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).toHaveBeenCalledWith("escape");
   });
 
   it("preserves invalid number drafts and emits only empty or valid parsed values", () => {

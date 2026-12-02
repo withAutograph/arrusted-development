@@ -204,6 +204,8 @@ Reasons to wait — defer extraction until the second consumer:
 
 One-line version: extract schema- and lifecycle-shaped abstractions early; wait for second-consumer pressure on product-layout or behavior-shaped abstractions. Apps declare policy; libraries execute generic schema and lifecycle mechanics.
 
+In this OSS package repository, external app builders are first-class consumers of shared packages (`design-systems/`, `engines/`, and `modules/`). Generic, domain-neutral substrate or UI-lifecycle contracts (such as `useRecordDetailEditor`) may land with documented ownership boundaries and bounded unit/type/boundary test proof without first requiring an internal in-repo consumer, while product chrome and app-specific policy remain in consuming apps.
+
 When placement is ambiguous, pause and ask. Specifically ask whether the object
 is likely to be reused by another near-term flow, whether it is app-domain
 policy or generic substrate mechanics, and whether keeping it flow-local would

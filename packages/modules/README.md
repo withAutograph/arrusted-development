@@ -15,9 +15,12 @@ Apps configure modules with schema, renderers, policies, and route context.
 Modules may call app-provided clients or receive already-loaded data, but they
 must not create a second business-state authority.
 
-A write-capable module contract is not considered real until a consumer wires
-it end-to-end against the substrate. Read-only visual foundations may land
-earlier when they are substrate-shaped and have bounded visual/test proof.
+Modules may be wired by in-repo apps or published as standalone OSS contracts
+for external app builders. A generic, domain-neutral module contract (including
+a write-lifecycle controller) may land with bounded unit/type/boundary test
+proof and clear ownership boundaries before an internal consumer wires it;
+app-specific policy, clients, permissions, and product chrome remain
+application-owned.
 
 Modules may import components, compositions, and engines. They must not import
 app code or design-system stories. If a module needs demo data, keep that data in
@@ -63,5 +66,6 @@ the module's own tests/examples or in the consuming app.
 
 The `schema-browser`, `record-editor`, `draft-inbox`, and `activity-feed`
 modules existed earlier in the spike to feed the now-deleted `apps/dev`
-frontend exemplar; they were removed alongside that frontend because no other
-consumer wired them. Re-introduce only when a second app proves the contract.
+frontend exemplar and were removed alongside it because they encoded that
+single consumer's app-specific assumptions. New OSS modules (such as
+`record-detail`) must keep those app concerns out and stay domain-neutral.
