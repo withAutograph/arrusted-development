@@ -11,11 +11,7 @@ describe("ResetPasswordForm", () => {
     const onSuccess = vi.fn();
 
     render(
-      <ResetPasswordForm
-        token="tok-123"
-        onResetPassword={onResetPassword}
-        onSuccess={onSuccess}
-      />,
+      <ResetPasswordForm token="tok-123" onResetPassword={onResetPassword} onSuccess={onSuccess} />,
     );
 
     const newPw = screen.getByLabelText("New password");
@@ -45,12 +41,7 @@ describe("ResetPasswordForm", () => {
   test("renders request form when onRequestReset is provided and no token is present", async () => {
     const onRequestReset = vi.fn(async () => ({ error: null }));
 
-    render(
-      <ResetPasswordForm
-        onRequestReset={onRequestReset}
-        onResetPassword={async () => {}}
-      />,
-    );
+    render(<ResetPasswordForm onRequestReset={onRequestReset} onResetPassword={async () => {}} />);
 
     fireEvent.change(screen.getByLabelText("Email"), {
       target: { value: "alice@example.com" },

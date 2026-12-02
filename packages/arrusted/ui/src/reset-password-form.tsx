@@ -53,7 +53,8 @@ const inputStyle: CSSProperties = {
   width: "100%",
   marginTop: 6,
   padding: "8px 10px",
-  border: "1px solid var(--color-border-strong, var(--color-ink-border-strong, rgba(41, 41, 41, 0.16)))",
+  border:
+    "1px solid var(--color-border-strong, var(--color-ink-border-strong, rgba(41, 41, 41, 0.16)))",
   borderRadius: 8,
   background: "var(--color-bg-surface, var(--color-surface, #fefefe))",
   color: "var(--color-text-primary, var(--color-ink-900, #292929))",
@@ -155,9 +156,7 @@ export function ResetPasswordForm({
     try {
       const result = await onResetPassword({ token: trimmedToken, newPassword });
       if (result && result.error) {
-        setError(
-          result.error.message ?? "Password reset failed. The link may have expired.",
-        );
+        setError(result.error.message ?? "Password reset failed. The link may have expired.");
         return;
       }
       setCompleted(true);
@@ -242,13 +241,7 @@ export function ResetPasswordForm({
           <form onSubmit={(event) => void handleRequest(event)}>
             <label style={labelStyle}>
               Email
-              <input
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                style={inputStyle}
-              />
+              <input name="email" type="email" autoComplete="email" required style={inputStyle} />
             </label>
             <button type="submit" disabled={busy} style={buttonStyle}>
               {busy ? "Sending…" : "Send reset link"}

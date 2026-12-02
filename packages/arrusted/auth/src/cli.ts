@@ -12,12 +12,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { ResilientPool } from "@arrusted/core/pool";
-import {
-  addPerson,
-  createPasswordResetLink,
-  removePerson,
-  resetPersonPassword,
-} from "./server";
+import { addPerson, createPasswordResetLink, removePerson, resetPersonPassword } from "./server";
 
 const validAuthSchema = /^(?:public|auth_[a-z0-9_]{1,57})$/u;
 

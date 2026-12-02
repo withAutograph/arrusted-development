@@ -80,9 +80,7 @@ export function createAppAuth(input: AppAuthConfig) {
     resetPasswordTokenExpiresIn < 60 ||
     resetPasswordTokenExpiresIn > 86400
   ) {
-    throw new Error(
-      "resetPasswordTokenExpiresIn must be an integer between 60 and 86400 seconds.",
-    );
+    throw new Error("resetPasswordTokenExpiresIn must be an integer between 60 and 86400 seconds.");
   }
   const passwordResetEnabled = typeof input.sendResetPassword === "function";
 
