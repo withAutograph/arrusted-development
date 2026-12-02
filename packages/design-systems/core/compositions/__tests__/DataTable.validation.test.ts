@@ -33,4 +33,19 @@ describe("validateDataTableSpec", () => {
       "outlined",
     );
   });
+
+  it("rejects callbacks in serializable columns and rows", () => {
+    expect(() =>
+      validateDataTableSpec({
+        columns: [{ id: "name", label: "Name", renderCell: () => "unsafe" }],
+        rows: [],
+      }),
+    ).toThrow("data_table.columns[0].renderCell is not supported");
+    expect(() =>
+      validateDataTableSpec({
+        columns: [{ id: "name", label: "Name" }],
+        rows: [{ name: () => "unsafe" }],
+      }),
+    ).toThrow("data_table.rows[0].name must be serializable");
+  });
 });

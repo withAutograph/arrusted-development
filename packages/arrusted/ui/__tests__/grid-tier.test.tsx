@@ -1,7 +1,7 @@
-import { render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { resetGridBootstrapForTesting } from "../../../modules/editable-grid/grid-state";
-import { bootstrapAdvancedGrid } from "../src/grid-advanced";
+import { bootstrapAdvancedGrid, GroupedGrid, type GroupedGridProps } from "../src/grid-advanced";
 import {
   bootstrapBasicGrid,
   EditableRowVersionGrid,
@@ -33,6 +33,7 @@ function minimalSurfaceProps(): Omit<EditableRowVersionGridProps, "analytics"> {
 }
 
 afterEach(() => {
+  cleanup();
   resetGridBootstrapForTesting();
   vi.unstubAllEnvs();
 });
@@ -87,5 +88,39 @@ describe("@arrusted/ui analytics tier enforcement", () => {
       <EditableRowVersionGrid analytics="advanced" {...minimalSurfaceProps()} />,
     );
     expect(container.querySelector('[data-grid="editable-row-version"]')).not.toBeNull();
+  });
+
+  test("GroupedGrid requires bootstrapAdvancedGrid() and renders cleanly once unlocked", () => {
+    const groupedProps: GroupedGridProps = {
+      columns: [
+        { id: "region", label: "Region", type: "text" },
+        { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
+      ],
+      rows: [
+        { region: "North", amount: 1200 },
+        { region: "South", amount: 800 },
+      ],
+      groupBy: ["region"],
+      defaultExpanded: 1,
+      showGrandTotal: false,
+    };
+
+    expect(() => render(<GroupedGrid {...groupedProps} />)).toThrow(
+      /GroupedGrid requires bootstrapAdvancedGrid/,
+    );
+
+    bootstrapBasicGrid();
+    expect(() => render(<GroupedGrid {...groupedProps} />)).toThrow(
+      /GroupedGrid requires bootstrapAdvancedGrid/,
+    );
+
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_AG_GRID_LICENSE_KEY", "");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    bootstrapAdvancedGrid();
+    warnSpy.mockRestore();
+
+    const { container } = render(<GroupedGrid {...groupedProps} />);
+    expect(container.querySelector('[data-grid="grouped"]')).not.toBeNull();
   });
 });

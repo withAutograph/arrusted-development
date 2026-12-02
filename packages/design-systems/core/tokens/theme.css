@@ -62,6 +62,11 @@
   --color-status-danger: var(--color-danger);
   --color-status-danger-bg: var(--color-danger-bg);
   --color-status-danger-ink: var(--color-danger-ink);
+  /* Informational tone. Soft badges and banners pair a tinted fill with the
+     darker ink, because the brand blue on white is too light for small text. */
+  --color-status-info: var(--color-blue-500);
+  --color-status-info-bg: var(--color-blue-50);
+  --color-status-info-ink: var(--color-blue-700);
   --color-chart-1: var(--color-chart-blue);
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);
@@ -137,13 +142,14 @@
   --radius-panel: 10px;
   --radius-shell: 12px;
   --radius-card: 14px;
-  /* Dashboard surfaces sit on a near-white page, so they are rounded further
-     than a panel and lifted by shadow rather than by a border. */
+  /* Legacy accent radii remain available for existing consumers. Ordinary
+     card surfaces use --radius-panel and retain their subtle border. */
   --radius-banner: 16px;
   --radius-card-lg: 20px;
   --radius-record-detail-panel: 24px;
   --radius-pill: 9999px;
   --shadow-raised: 0 4px 24px rgba(0, 0, 0, 0.08);
+  --shadow-none: none;
   --shadow-control: 0 2px 8px rgba(99, 102, 241, 0.2);
   --shadow-control-raised: 0 2px 1px rgba(0, 0, 0, 0.06);
   --shadow-subtle: 0 1px 2px rgba(41, 41, 41, 0.06);
@@ -209,6 +215,7 @@
   --size-modal-max-height: 90vh;
   --size-sheet-width: 480px;
   --size-sheet-max-width: calc(100vw - 2 * var(--space-4));
+  --size-sheet-max-height: calc(100dvh - 2 * var(--space-4));
   --size-toast-width: 360px;
   --size-toast-max-width: calc(100vw - 2 * var(--space-4));
 
@@ -231,6 +238,40 @@
   --size-date-picker-popover: min(20rem, calc(100vw - 2rem), calc(100vh - 2rem));
   --size-as-of-date-calendar: min(20rem, calc(100vw - 2rem), calc(100vh - 6rem));
 
+  --size-progress-track: 6px;
+  --size-progress-track-sm: 4px;
+  --size-avatar-xs: 20px;
+  --size-avatar-sm: 28px;
+  --size-empty-state-icon: 40px;
+  --size-empty-state-text: 480px;
+  --size-banner-icon: 20px;
+
+  /* Relation navigator. A spine is wide enough for one line of vertical
+     text. The parent panel keeps a fixed width so the open record gets the
+     rest of the row. */
+  --size-record-stack-spine: 44px;
+  --size-record-stack-panel: 360px;
+  --size-record-stack-height: 640px;
+  --size-record-crumb-max: 200px;
+
+  /* Kanban. A column fits a two-line title and a badge row. On a phone a
+     column takes most of the width so the next column peeks in. The lifted
+     shadow is deeper than a card shadow so a picked-up card reads as off the
+     board. */
+  --size-kanban-column: 288px;
+  --size-kanban-column-narrow: 85%;
+  --size-kanban-empty: 96px;
+  --size-kanban-limit-bar: 2px;
+  --size-kanban-drop-indicator: 2px;
+  --size-kanban-menu: 200px;
+  --color-bg-kanban-column: rgba(41, 41, 41, 0.035);
+  --color-bg-kanban-column-drop: rgba(129, 146, 255, 0.1);
+  --shadow-kanban-lifted: 0 12px 28px rgba(41, 41, 41, 0.14), 0 2px 6px rgba(41, 41, 41, 0.08);
+
+  --duration-fast: 120ms;
+  --duration-medium: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+
   --z-popover: 40;
   --z-overlay: 50;
 
@@ -246,6 +287,16 @@
   --layout-chart-row: 140px 1fr 72px;
   --layout-filter-row: 1fr 140px 1fr;
   --layout-date-picker-month: auto 1fr auto;
+
+  /* Read-only table */
+  /* A sticky header needs a vertical scroll frame. Cap it below the fold. */
+  --size-table-scroll-max-height: min(560px, 70vh);
+  /* A sticky first column never takes more than about half a phone screen. */
+  --size-table-sticky-column-max: min(280px, 45vw);
+  --size-table-wrap-column-min: 200px;
+  --size-table-sort-icon: 12px;
+  /* Hairline shade on the sticky column edge once the body scrolls under it. */
+  --shadow-table-sticky-edge: 6px 0 6px -6px rgba(41, 41, 41, 0.18);
 
   --space-control-x: var(--space-3);
   --space-control-y: var(--space-2);
@@ -306,6 +357,60 @@
   font-family: var(--font-sans);
 }
 
+/* Skeleton shimmer. A slow sweep across the placeholder fill tells the reader
+ * that content is on its way. Reduced-motion users see a static fill. */
+@keyframes skeleton-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.ds-skeleton {
+  background-color: var(--color-bg-skeleton);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-skeleton {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--color-bg-translucent-surface) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    background-repeat: no-repeat;
+    animation: skeleton-sweep 1.6s ease-in-out infinite;
+  }
+}
+
+/* Indeterminate progress: a short fill slides across the track. Without
+ * motion the fill spans the track at reduced strength, so the bar still reads
+ * as "working" rather than "empty". */
+@keyframes progress-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.ds-progress-indeterminate {
+  width: 100%;
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-progress-indeterminate {
+    width: 40%;
+    opacity: 1;
+    animation: progress-indeterminate 1.4s var(--ease-standard) infinite;
+  }
+}
+
 /* Chat mount motion. A single, subtle enter transition for conversation
  * surfaces (agent/user turns, the settled stage / clarification cards) so a
  * new turn eases in rather than popping. Consumers apply it via
@@ -319,6 +424,58 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/* Modal. Sizes, the desktop inset of the full-size modal, and the enter and
+ * exit motion. The motion runs only when the reader allows motion; with
+ * reduced motion the modal appears and disappears at once. `Modal` removes
+ * itself after the exit animation ends, so keep the exit short. */
+:root {
+  --size-modal-xl: 1280px;
+  --size-modal-full-inset: var(--space-8);
+  --duration-modal-enter: var(--duration-medium);
+  --duration-modal-exit: var(--duration-fast);
+}
+
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@keyframes modal-panel-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ds-modal-backdrop[data-state="open"] {
+    animation: modal-backdrop-in var(--duration-modal-enter) var(--ease-standard);
+  }
+  .ds-modal-backdrop[data-state="closing"] {
+    animation: modal-backdrop-out var(--duration-modal-exit) ease-in forwards;
+  }
+  .ds-modal-panel[data-state="open"] {
+    animation: modal-panel-in var(--duration-modal-enter) var(--ease-standard);
+  }
+  .ds-modal-panel[data-state="closing"] {
+    animation: modal-panel-out var(--duration-modal-exit) ease-in forwards;
   }
 }
 
@@ -439,4 +596,161 @@
 .checkbox:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+/* Document view and document generator. The page keeps a 68ch measure and a
+ * printed-page type scale. Body rules override the editor's compact defaults
+ * only inside `[data-document-body]`. A merge placeholder is a fragment link
+ * to `#merge-field-<id>`; it renders as a highlighted chip. */
+@theme {
+  --size-document-measure: 68ch;
+  --size-document-form-column: 360px;
+  --size-document-signature-space: 48px;
+  --space-document-page-x: 56px;
+  --space-document-page-y: 48px;
+  --text-document-body: 15px;
+  --leading-document-body: 26px;
+  --text-document-title: 28px;
+  --leading-document-title: 36px;
+  --text-document-heading-1: 22px;
+  --leading-document-heading-1: 30px;
+  --text-document-heading-2: 18px;
+  --leading-document-heading-2: 26px;
+  --text-document-heading-3: 15px;
+  --leading-document-heading-3: 24px;
+  --color-document-placeholder-bg: var(--color-status-warning-bg);
+  --color-document-placeholder-ink: var(--color-status-warning-ink);
+  --color-document-placeholder-border: var(--color-status-warning);
+}
+
+[data-document-body] > article > div {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+[data-document-body] .ProseMirror {
+  min-height: 0;
+  padding: 0;
+  font-size: var(--text-document-body);
+  line-height: var(--leading-document-body);
+  overflow-wrap: break-word;
+}
+
+[data-document-body] .ProseMirror > :first-child {
+  margin-top: 0;
+}
+
+[data-document-body] .ProseMirror > :last-child {
+  margin-bottom: 0;
+}
+
+[data-document-body] .ProseMirror h1,
+[data-document-body] .ProseMirror h2,
+[data-document-body] .ProseMirror h3 {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+[data-document-body] .ProseMirror h1 {
+  margin: var(--space-8) 0 var(--space-3);
+  font-size: var(--text-document-heading-1);
+  line-height: var(--leading-document-heading-1);
+}
+
+[data-document-body] .ProseMirror h2 {
+  margin: var(--space-8) 0 var(--space-2);
+  font-size: var(--text-document-heading-2);
+  line-height: var(--leading-document-heading-2);
+}
+
+[data-document-body] .ProseMirror h3 {
+  margin: var(--space-6) 0 var(--space-1);
+  font-size: var(--text-document-heading-3);
+  line-height: var(--leading-document-heading-3);
+}
+
+[data-document-body] .ProseMirror p {
+  margin: 0 0 var(--space-4);
+}
+
+[data-document-body] .ProseMirror ul,
+[data-document-body] .ProseMirror ol {
+  margin: 0 0 var(--space-4);
+  padding-left: var(--space-6);
+}
+
+[data-document-body] .ProseMirror li + li {
+  margin-top: var(--space-1-5);
+}
+
+[data-document-body] .ProseMirror li p {
+  margin: 0;
+}
+
+[data-document-body] a[href^="#merge-field-"] {
+  border-bottom: 1px dashed var(--color-document-placeholder-border);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-1);
+  background: var(--color-document-placeholder-bg);
+  color: var(--color-document-placeholder-ink);
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+}
+
+[data-document-body] a[href^="#merge-field-"]:focus-visible {
+  outline: var(--ring-focus-width) solid var(--color-action-primary);
+  outline-offset: var(--ring-focus-offset);
+}
+
+@media print {
+  [data-document-generator] [data-generator-form],
+  [data-document-generator] [data-generator-switch],
+  [data-document-view] [data-print-hidden] {
+    display: none !important;
+  }
+
+  [data-document-generator] [data-generator-preview] {
+    display: block !important;
+  }
+
+  [data-document-view] {
+    max-width: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    font-size: 11pt;
+  }
+
+  [data-document-body] .ProseMirror {
+    font-size: 11pt;
+    line-height: 1.55;
+  }
+
+  [data-document-body] .ProseMirror h1,
+  [data-document-body] .ProseMirror h2,
+  [data-document-body] .ProseMirror h3 {
+    break-after: avoid;
+  }
+
+  [data-document-body] .ProseMirror p,
+  [data-document-body] .ProseMirror li {
+    orphans: 3;
+    widows: 3;
+  }
+
+  [data-document-signatures],
+  [data-signature-block] {
+    break-inside: avoid;
+  }
+
+  [data-document-body] a[href^="#merge-field-"] {
+    background: none;
+    color: inherit;
+  }
 }

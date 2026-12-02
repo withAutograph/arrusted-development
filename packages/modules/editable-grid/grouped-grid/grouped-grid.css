@@ -1,0 +1,89 @@
+/* Grouped grid chrome. Every rule is scoped to `[data-grid="grouped"]` so the
+ * editable grid keeps its own look. Colors, type and spacing come from the
+ * design-system tokens. */
+
+[data-grid="grouped"] .grouped-grid-number {
+  font-variant-numeric: tabular-nums;
+}
+
+[data-grid="grouped"] .ag-cell.grouped-grid-empty {
+  color: var(--color-text-muted);
+}
+
+/* Group rows: a quiet band for the outer level, bold labels and totals at
+ * every level so a group reads as a subtotal line. */
+[data-grid="grouped"] .ag-row.grouped-grid-group {
+  font-weight: var(--font-weight-semibold);
+}
+
+[data-grid="grouped"] .ag-row.grouped-grid-level-0 {
+  background-color: var(--color-bg-subtle);
+}
+
+[data-grid="grouped"] .ag-row.grouped-grid-level-0:not(:first-child) {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+[data-grid="grouped"] .ag-row.grouped-grid-group .ag-cell {
+  color: var(--color-text-primary);
+}
+
+[data-grid="grouped"] .ag-row.grouped-grid-leaf .ag-cell {
+  font-weight: var(--font-weight-normal);
+}
+
+[data-grid="grouped"] .ag-row.grouped-grid-total {
+  border-top: 1px solid var(--color-border-strong);
+  background-color: var(--color-bg-subtle);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* The chevron sits in a fixed slot so labels line up across levels. */
+[data-grid="grouped"] .ag-group-contracted,
+[data-grid="grouped"] .ag-group-expanded {
+  color: var(--color-text-secondary);
+}
+
+[data-grid="grouped"] .grouped-grid-group-cell {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+[data-grid="grouped"] .grouped-grid-group-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-grid="grouped"] .grouped-grid-group-label[data-blank] {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-normal);
+}
+
+[data-grid="grouped"] .grouped-grid-count {
+  display: inline-flex;
+  min-width: 1.5rem;
+  height: 1.25rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-bg-muted);
+  padding: 0 var(--space-1-5);
+  color: var(--color-text-secondary);
+  font-size: var(--text-control-xs);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+}
+
+[data-grid="grouped"] .grouped-grid-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

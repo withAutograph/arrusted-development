@@ -372,12 +372,20 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
           : window.innerHeight - viewportPadding;
       const top = Math.max(viewportPadding, Math.min(rect.bottom + 4, maxTop));
       const left = Math.max(viewportPadding, Math.min(preferredLeft, maxLeft));
-      setPosition({ top, left });
+      setPosition((current) =>
+        current?.top === top && current.left === left ? current : { top, left },
+      );
     }
     updatePosition();
+    // Editors can change size after a property or validation message appears.
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
+    if (panelRef.current) observer?.observe(panelRef.current);
+    if (anchorRef.current) observer?.observe(anchorRef.current);
     window.addEventListener("scroll", updatePosition, true);
     window.addEventListener("resize", updatePosition);
     return () => {
+      observer?.disconnect();
       window.removeEventListener("scroll", updatePosition, true);
       window.removeEventListener("resize", updatePosition);
     };
@@ -389,6 +397,13 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (panelRef.current?.contains(target)) return;
+      const controlledPopupContainsTarget = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>("[aria-controls]") ?? [],
+      ).some((control) => {
+        const controlledId = control.getAttribute("aria-controls");
+        return controlledId ? document.getElementById(controlledId)?.contains(target) : false;
+      });
+      if (controlledPopupContainsTarget) return;
       if (anchorRef.current?.contains(target)) return;
       onClose();
     }
