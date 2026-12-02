@@ -2010,6 +2010,7 @@ fn test_schema(customer_id: &str) -> Schema {
             touches: vec![FieldId::from("name")],
             required: vec![FieldId::from("name")],
         }],
+        agent_writes: None,
     }
 }
 

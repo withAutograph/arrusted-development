@@ -14255,6 +14255,7 @@ mod tests {
             models: Vec::new(),
             custom_fields: Vec::new(),
             change_types: Vec::new(),
+            agent_writes: None,
         };
         let physical_models = BTreeMap::from([
             (

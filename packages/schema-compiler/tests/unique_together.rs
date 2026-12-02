@@ -229,6 +229,7 @@ fn kernel_schema(unique_together: Vec<Vec<&str>>, fields: &[&str]) -> Schema {
         }],
         custom_fields: Vec::new(),
         change_types: Vec::new(),
+        agent_writes: None,
     }
 }
 

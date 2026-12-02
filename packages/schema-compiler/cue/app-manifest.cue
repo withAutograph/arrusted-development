@@ -75,7 +75,20 @@ package schema
 	change_types?: [...#ChangeTypeManifest]
 	constraints?: [...#ConstraintManifest]
 	authorization?: #AuthorizationManifest
+	agent_writes?:  #AgentWritesPolicy
 	seed_change_sets?: [...#SeedChangeSetManifest]
+})
+
+#AgentWriteOperation: "create" | "update" | "delete"
+
+#AgentWriteAllowance: close({
+	change_type: #NonEmptyString
+	operations: [...#AgentWriteOperation]
+})
+
+#AgentWritesPolicy: close({
+	default: *"draft" | "draft"
+	allow_mainline?: [...#AgentWriteAllowance]
 })
 
 #ModelManifest: close({

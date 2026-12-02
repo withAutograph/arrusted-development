@@ -201,6 +201,7 @@ fn test_schema() -> Schema {
             ..Default::default()
         }],
         change_types: vec![],
+        agent_writes: None,
     }
 }
 

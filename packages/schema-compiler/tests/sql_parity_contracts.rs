@@ -81,6 +81,7 @@ fn valid_schema() -> Schema {
             ],
             required: vec![FieldId::from("display_name")],
         }],
+        agent_writes: None,
     }
 }
 

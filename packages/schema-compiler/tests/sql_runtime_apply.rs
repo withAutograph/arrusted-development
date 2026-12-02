@@ -134,6 +134,7 @@ fn compiled(customer_id: &str) -> CompiledManifest {
                 touches: vec![],
                 required: vec![],
             }],
+            agent_writes: None,
         },
         extras: NormalizedManifestExtras {
             model_metadata: vec![],
