@@ -200,7 +200,7 @@ export function mergeTemplate(
   const missingRequired: string[] = [];
   const invalid: string[] = [];
   for (const field of fields) {
-    const value = values[field.id];
+    const value = Object.hasOwn(values, field.id) ? values[field.id] : undefined;
     const text = formatMergeValue(field, value, locale);
     formatted.set(field.id, text);
     const empty = isMergeValueEmpty(value);

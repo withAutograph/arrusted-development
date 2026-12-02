@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { cx } from "./utils";
 
@@ -49,7 +49,11 @@ export function ProgressBar(props: ProgressBarProps) {
     hint,
     className,
   } = props;
+  const labelId = useId();
   const determinate = typeof value === "number";
+  const safeMax = Number.isFinite(max) && max > 0 ? max : 100;
+  const safeValue =
+    determinate && Number.isFinite(value) ? Math.min(safeMax, Math.max(0, value)) : 0;
   const percent = determinate ? clampPercent(value, max) : 0;
   const labelText = determinate ? (valueLabel ?? `${Math.round(percent)}%`) : valueLabel;
 
@@ -60,7 +64,10 @@ export function ProgressBar(props: ProgressBarProps) {
       className={cx("grid min-w-0 gap-[var(--space-1-5)]", className)}
     >
       <div className="flex min-w-0 items-baseline justify-between gap-[var(--space-3)] text-[length:var(--text-caption)] leading-[var(--leading-caption)]">
-        <span className="min-w-0 truncate font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
+        <span
+          id={labelId}
+          className="min-w-0 truncate font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]"
+        >
           {label}
         </span>
         {labelText ? (
@@ -70,9 +77,10 @@ export function ProgressBar(props: ProgressBarProps) {
       <div
         role={kind === "meter" ? "meter" : "progressbar"}
         aria-label={typeof label === "string" ? label : undefined}
+        aria-labelledby={typeof label === "string" ? undefined : labelId}
         aria-valuemin={determinate ? 0 : undefined}
-        aria-valuemax={determinate ? max : undefined}
-        aria-valuenow={determinate ? Math.min(max, Math.max(0, value)) : undefined}
+        aria-valuemax={determinate ? safeMax : undefined}
+        aria-valuenow={determinate ? safeValue : undefined}
         aria-valuetext={determinate && typeof valueLabel === "string" ? valueLabel : undefined}
         className={cx(
           "relative w-full overflow-hidden rounded-[var(--radius-pill)] bg-[var(--color-bg-muted)]",

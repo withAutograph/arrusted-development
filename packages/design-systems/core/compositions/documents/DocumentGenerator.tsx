@@ -111,7 +111,15 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
   useEffect(() => {
     onChangeRef.current = onChange;
   });
-  const resultKey = JSON.stringify([result.markdown, result.missing, result.invalid]);
+  const resultKey = JSON.stringify([
+    result.markdown,
+    result.missing,
+    result.missingRequired,
+    result.invalid,
+    result.complete,
+    result.used,
+    result.unknown,
+  ]);
   const lastKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (lastKeyRef.current === resultKey) return;
@@ -125,7 +133,7 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
         id: field.id,
         label: field.label,
         control: CONTROL_FOR_TYPE[field.type],
-        value: toSchemaValue(values[field.id]),
+        value: toSchemaValue(Object.hasOwn(values, field.id) ? values[field.id] : undefined),
         required: field.required,
         placeholder: field.placeholder,
         helper: field.helper ?? defaultHelper(field),
