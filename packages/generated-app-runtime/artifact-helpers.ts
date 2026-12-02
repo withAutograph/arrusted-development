@@ -68,11 +68,19 @@ export type DataQueryRequest<M extends string, F extends string, N extends F, Mo
   customer_id: string;
   as_of: string;
   work?: { session_id: string };
-  /** Overlay pending draft field changes on mainline, under `work`. */
-  include_pending_drafts?: boolean;
-  /** Optional list of change type IDs limiting which pending drafts are overlaid (requires `include_pending_drafts: true`). */
-  pending_draft_change_types?: readonly string[];
 } & (
+  | {
+      /** Overlay pending draft field changes on mainline, under `work`. */
+      include_pending_drafts: true;
+      /** Optional list of change type IDs limiting which pending drafts are overlaid. */
+      pending_draft_change_types?: readonly string[];
+    }
+  | {
+      /** Overlay pending draft field changes on mainline, under `work`. */
+      include_pending_drafts?: false;
+      pending_draft_change_types?: never;
+    }
+) & (
   | {
       kind: "list";
       select?: readonly (F | "id" | "external_key" | "$version")[];

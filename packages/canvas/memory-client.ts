@@ -1043,14 +1043,50 @@ export function createMemoryCanvasClient(options: {
     input: Pick<CanvasListInput, "work" | "includePendingDrafts" | "asOf">,
   ) => {
     const { work } = input;
-    if (input.includePendingDrafts !== undefined && typeof input.includePendingDrafts !== "boolean")
-      fail("contract_validation_failed", "includePendingDrafts must be a boolean");
-    const pendingDrafts =
-      input.includePendingDrafts === true
-        ? [...changeSets.values()]
-            .filter((set) => set.status === "draft" && set.as_of <= input.asOf)
-            .toSorted((a, b) => a.id - b.id)
-        : [];
+    let includeDrafts = false;
+    let allowedChangeTypes: Set<string> | undefined;
+    if (input.includePendingDrafts !== undefined) {
+      if (typeof input.includePendingDrafts === "boolean") {
+        includeDrafts = input.includePendingDrafts;
+      } else if (
+        typeof input.includePendingDrafts === "object" &&
+        input.includePendingDrafts !== null &&
+        !Array.isArray(input.includePendingDrafts)
+      ) {
+        const optionKeys = Object.keys(input.includePendingDrafts);
+        const rawTypes = input.includePendingDrafts.changeTypes;
+        if (
+          optionKeys.length !== 1 ||
+          optionKeys[0] !== "changeTypes" ||
+          !Array.isArray(rawTypes) ||
+          rawTypes.length === 0 ||
+          rawTypes.length > 20 ||
+          !rawTypes.every((item) => typeof item === "string" && item.trim().length > 0)
+        ) {
+          fail(
+            "contract_validation_failed",
+            "includePendingDrafts.changeTypes must be a non-empty array of up to 20 non-empty strings",
+          );
+        }
+        includeDrafts = true;
+        allowedChangeTypes = new Set(rawTypes);
+      } else {
+        fail(
+          "contract_validation_failed",
+          "includePendingDrafts must be a boolean or { changeTypes: string[] }",
+        );
+      }
+    }
+    const pendingDrafts = includeDrafts
+      ? [...changeSets.values()]
+          .filter(
+            (set) =>
+              set.status === "draft" &&
+              set.as_of <= input.asOf &&
+              allowedChangeTypes === undefined,
+          )
+          .toSorted((a, b) => a.id - b.id)
+      : [];
     const owner = model(modelId);
     const staged =
       work === undefined ? [] : [...(sessions.get(work.sessionId)?.entries.values() ?? [])];

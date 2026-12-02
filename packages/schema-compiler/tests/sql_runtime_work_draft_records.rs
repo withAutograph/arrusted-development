@@ -602,10 +602,16 @@ fn pending_draft_change_types_filters_overlaid_drafts_and_validates_input() {
         .batch_execute("reset session authorization")
         .unwrap();
     f.client
-        .execute("update change_set set change_type_id='agent_proposal' where id=$1", &[&draft_a])
+        .execute(
+            "update change_set set change_type_id='agent_proposal' where id=$1",
+            &[&draft_a],
+        )
         .unwrap();
     f.client
-        .execute("update change_set set change_type_id='scratch_work' where id=$1", &[&draft_b])
+        .execute(
+            "update change_set set change_type_id='scratch_work' where id=$1",
+            &[&draft_b],
+        )
         .unwrap();
     f.actor("human");
 
