@@ -27,6 +27,9 @@ export type CompositionDefinition<TConfig> = {
     interactions: readonly string[];
     example: CompositionSpec<string, TConfig>;
     status?: "experimental" | "stable";
+    storyId?: string;
+    tests?: readonly string[];
+    knownConsumers?: readonly string[];
   };
 };
 
@@ -76,6 +79,9 @@ export class CompositionRegistry {
         importPath: capability?.importPath ?? "@autograph/compositions",
         status: capability?.status ?? "experimental",
         trustTiers: ["app", "module", "saved_view", "agent", "storybook"],
+        storyId: capability?.storyId ?? null,
+        tests: [...(capability?.tests ?? [])],
+        knownConsumers: [...(capability?.knownConsumers ?? [])],
         ...(capability
           ? {
               importName: capability.importName,

@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { ChevronRight, Plus } from "../icons";
+import { ChevronRight, EllipsisHorizontal, Plus, Refresh, Trash } from "../icons";
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
   Divider,
   DropdownMenu,
   FieldFrame,
+  IconButton,
   Modal,
   Popover,
   Select,
@@ -60,6 +61,9 @@ export const Buttons: Story = {
         </div>
         <div className="flex flex-wrap gap-[var(--space-2)]">
           <Button loading>Saving</Button>
+          <Button intent="primary" loading>
+            Publishing
+          </Button>
           <Button disabled>Disabled</Button>
           <Button
             leading={<Plus className="h-[var(--size-icon-sm)] w-[var(--size-icon-sm)]" />}
@@ -67,6 +71,13 @@ export const Buttons: Story = {
           >
             With Icons
           </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+          <IconButton label="More actions" icon={<EllipsisHorizontal />} />
+          <IconButton label="Refresh" icon={<Refresh />} intent="secondary" />
+          <IconButton label="Delete" icon={<Trash />} intent="danger" />
+          <IconButton label="Refreshing" icon={<Refresh />} intent="secondary" loading />
+          <IconButton label="Add item" icon={<Plus />} intent="primary" size="md" />
         </div>
       </div>
     </Card>
@@ -95,6 +106,24 @@ export const Display: Story = {
             <Badge tone="success">Success</Badge>
             <Badge tone="warning">Warning</Badge>
             <Badge tone="danger">Danger</Badge>
+          </div>
+          <div className="flex flex-wrap gap-[var(--space-2)]">
+            <Badge variant="outline">Neutral</Badge>
+            <Badge variant="outline" tone="info">
+              Info
+            </Badge>
+            <Badge variant="outline" tone="success">
+              Success
+            </Badge>
+            <Badge variant="outline" tone="warning">
+              Warning
+            </Badge>
+            <Badge variant="outline" tone="danger">
+              Danger
+            </Badge>
+            <Badge size="xs" tone="info">
+              12
+            </Badge>
           </div>
           <Divider />
           <div className="flex flex-wrap gap-[var(--space-2)]">
@@ -303,6 +332,8 @@ function TabsFixture() {
   const [value, setValue] = useState("overview");
   return (
     <Tabs
+      ariaLabel="Record sections"
+      idPrefix="primitives-tabs"
       value={value}
       onValueChange={setValue}
       items={[

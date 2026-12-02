@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { Spinner } from "../icons";
 import { cx, focusRing, type Intent, type Size } from "./utils";
 
 /*
@@ -25,11 +26,11 @@ const intentClass: Record<ButtonIntent, string> = {
   "primary-strong":
     "border-transparent bg-[var(--color-action-primary-ink)] text-[var(--color-text-inverse)] shadow-[var(--shadow-control-raised)] transition-[color,background-color,border-color,box-shadow] hover:shadow-[var(--shadow-raised)]",
   secondary:
-    "border-[var(--color-border-strong)] bg-transparent text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]",
+    "border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-subtle)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-bg-subtle)]",
   danger:
-    "border-[var(--color-status-danger)] bg-[var(--color-bg-surface)] text-[var(--color-status-danger)] transition-colors hover:bg-[var(--color-status-danger-bg)]",
+    "border-[var(--color-status-danger)] bg-[var(--color-bg-surface)] text-[var(--color-status-danger-ink)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-status-danger-bg)]",
   ghost:
-    "border-transparent bg-transparent text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)]",
+    "border-transparent bg-transparent text-[var(--color-text-secondary)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
 };
 
 const sizeClass: Record<ButtonSize, string> = {
@@ -56,6 +57,10 @@ export function buttonClassName(options?: {
   className?: string;
 }): string {
   const { intent = "secondary", size = "md", disabled, className } = options ?? {};
+  return cx(baseButtonClass(intent, disabled), sizeClass[size], bareIconClass[size], className);
+}
+
+function baseButtonClass(intent: ButtonIntent, disabled: boolean | undefined): string {
   return cx(
     // Family, weight, and line-height are stated here rather than left to
     // inherit: `button` elements do not inherit type from the page the way an
@@ -64,18 +69,22 @@ export function buttonClassName(options?: {
     //
     // `family-name:` is load-bearing. Without the hint Tailwind cannot tell a
     // family from a weight and resolves the arbitrary value to `font-weight` --
-    // so the family silently became an invalid weight and clobbered the semibold
+    // so the family silently became an invalid weight and clobbered the medium
     // beside it. (Written without the offending class spelled out: Tailwind
     // scans comments too, and would emit the broken rule from this very note.)
-    "inline-flex items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-sans)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] tracking-[var(--tracking-tight)]",
+    "inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-sans)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-tight)] enabled:active:translate-y-px",
     focusRing,
     intentClass[intent],
-    sizeClass[size],
     disabled && "cursor-not-allowed opacity-50",
-    className,
   );
 }
 
+/*
+ * A loading button keeps its label. Swapping the label for "Loading..." made the
+ * button change width mid-click and told a screen reader that a different
+ * control had appeared. The spinner replaces the leading icon instead, and
+ * `aria-busy` announces the pending state.
+ */
 export function Button(props: ButtonProps) {
   const {
     intent = "secondary",
@@ -92,6 +101,8 @@ export function Button(props: ButtonProps) {
     <button
       type="button"
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      data-loading={loading || undefined}
       className={buttonClassName({
         intent,
         size,
@@ -100,9 +111,84 @@ export function Button(props: ButtonProps) {
       })}
       {...rest}
     >
-      {leading}
-      <span>{loading ? "Loading..." : children}</span>
+      {loading ? (
+        <Spinner
+          aria-hidden="true"
+          data-button-spinner
+          className={cx(iconSizeClass[size], "motion-safe:animate-spin")}
+        />
+      ) : (
+        leading
+      )}
+      <span>{children}</span>
       {trailing}
+    </button>
+  );
+}
+
+// Sizes a bare icon passed as `leading` or `trailing`. An icon with its own
+// class keeps its own size.
+const bareIconClass: Record<ButtonSize, string> = {
+  xs: "[&>svg:not([class])]:size-[var(--size-icon-xs)] [&>svg]:shrink-0",
+  sm: "[&>svg:not([class])]:size-[var(--size-icon-sm)] [&>svg]:shrink-0",
+  slim: "[&>svg:not([class])]:size-[var(--size-icon-md)] [&>svg]:shrink-0",
+  md: "[&>svg:not([class])]:size-[var(--size-icon-md)] [&>svg]:shrink-0",
+  lg: "[&>svg:not([class])]:size-[var(--size-icon-lg)] [&>svg]:shrink-0",
+};
+
+const iconSizeClass: Record<ButtonSize, string> = {
+  xs: "size-[var(--size-icon-xs)]",
+  sm: "size-[var(--size-icon-sm)]",
+  slim: "size-[var(--size-icon-md)]",
+  md: "size-[var(--size-icon-md)]",
+  lg: "size-[var(--size-icon-lg)]",
+};
+
+const iconButtonSizeClass: Record<Size, string> = {
+  xs: "size-[var(--size-control-xs)]",
+  sm: "size-[var(--size-control-sm)]",
+  md: "size-[var(--size-control-md)]",
+  lg: "size-[var(--size-control-lg)]",
+};
+
+export type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
+  /** The accessible name. An icon alone never names a control. */
+  label: string;
+  icon: ReactNode;
+  intent?: ButtonIntent;
+  size?: Size;
+  loading?: boolean;
+};
+
+/** A square button for a single glyph, such as close, more, or refresh. */
+export function IconButton(props: IconButtonProps) {
+  const {
+    label,
+    icon,
+    intent = "ghost",
+    size = "sm",
+    loading,
+    disabled,
+    className,
+    title,
+    ...rest
+  } = props;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title ?? label}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={cx(
+        baseButtonClass(intent, disabled || loading),
+        iconButtonSizeClass[size],
+        size === "xs" ? "[&>svg]:size-[var(--size-icon-sm)]" : "[&>svg]:size-[var(--size-icon-md)]",
+        className,
+      )}
+      {...rest}
+    >
+      {loading ? <Spinner aria-hidden="true" className="motion-safe:animate-spin" /> : icon}
     </button>
   );
 }

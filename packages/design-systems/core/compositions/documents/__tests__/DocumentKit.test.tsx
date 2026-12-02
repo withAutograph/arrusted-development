@@ -1,0 +1,329 @@
+// @vitest-environment jsdom
+
+import { useState } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import "@testing-library/jest-dom/vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+
+import { DocumentCard, PdfDocumentPreview } from "../DocumentCard";
+import { MarkdownDocument } from "../MarkdownDocument";
+import { RichTextEditor } from "../RichTextEditor";
+import {
+  isSafeDocumentUrl,
+  normalizeDocumentMarkdown,
+  validateDocumentMarkdown,
+} from "../document-safety";
+
+beforeAll(() => {
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+});
+
+afterEach(cleanup);
+
+describe("document safety", () => {
+  it("allows useful links and rejects executable or ambiguous URLs", () => {
+    expect(isSafeDocumentUrl("https://example.com/file")).toBe(true);
+    expect(isSafeDocumentUrl("mailto:owner@example.com")).toBe(true);
+    expect(isSafeDocumentUrl("/documents/item-alpha")).toBe(true);
+    expect(isSafeDocumentUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeDocumentUrl("//example.com/file")).toBe(false);
+    expect(isSafeDocumentUrl("/\\example.com/file")).toBe(false);
+    expect(isSafeDocumentUrl("https://example.com\\@elsewhere.test")).toBe(false);
+  });
+
+  it("limits PDF previews to browser document URLs", () => {
+    render(<PdfDocumentPreview src="mailto:owner@example.com" title="Preview" />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("not allowed");
+  });
+
+  it("escapes raw HTML and reports unsafe Markdown links", () => {
+    const markdown = "<img src=x onerror=alert(1)> [bad](javascript:alert(1))";
+
+    expect(normalizeDocumentMarkdown(markdown)).toContain("&lt;img");
+    expect(validateDocumentMarkdown(markdown)).toEqual({
+      valid: false,
+      issues: [
+        { code: "raw_html", message: "Raw HTML is displayed as text." },
+        {
+          code: "unsafe_link",
+          message: "The link protocol is not allowed: javascript:alert(1",
+        },
+      ],
+    });
+  });
+
+  it("escapes and reports raw HTML tags across line breaks", async () => {
+    const markdown = "<img\nsrc=x\nonerror=alert(1)>";
+
+    expect(normalizeDocumentMarkdown(markdown)).toBe("&lt;img\nsrc=x\nonerror=alert(1)>");
+    expect(validateDocumentMarkdown(markdown)).toEqual({
+      valid: false,
+      issues: [{ code: "raw_html", message: "Raw HTML is displayed as text." }],
+    });
+
+    const { container } = render(<MarkdownDocument value={markdown} />);
+    await screen.findByRole("document", { name: "Markdown document" });
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("<img");
+    expect(container.textContent).toContain("onerror=alert(1)>");
+  });
+});
+
+describe("RichTextEditor", () => {
+  it("reports initial validation without an inline-callback render loop", async () => {
+    const validationCalls = vi.fn();
+
+    function Harness() {
+      const [, setValidation] = useState<object | null>(null);
+      return (
+        <RichTextEditor
+          value="Start"
+          onValidationChange={(validation) => {
+            validationCalls(validation);
+            setValidation(validation);
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+    await screen.findByRole("textbox", { name: "Document content" });
+    await waitFor(() => expect(validationCalls).toHaveBeenCalled());
+    expect(validationCalls.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("emits controlled Markdown and dirty state for edits", async () => {
+    const changes: string[] = [];
+    const dirtyChanges: boolean[] = [];
+
+    function Harness() {
+      const [value, setValue] = useState("Start");
+      return (
+        <RichTextEditor
+          value={value}
+          onChange={(next) => {
+            changes.push(next);
+            setValue(next);
+          }}
+          onDirtyChange={(dirty) => dirtyChanges.push(dirty)}
+        />
+      );
+    }
+
+    render(<Harness />);
+    const editor = await screen.findByRole("textbox", { name: "Document content" });
+    fireEvent.paste(editor, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "More " : ""),
+      },
+    });
+
+    await waitFor(() => expect(changes.at(-1)).toBe("More Start"));
+    expect(dirtyChanges).toContain(true);
+  });
+
+  it("resets dirty state when the host advances the saved baseline", async () => {
+    const dirtyChanges: boolean[] = [];
+
+    function Harness() {
+      const [value, setValue] = useState("Start");
+      const [baseline, setBaseline] = useState("Start");
+      return (
+        <>
+          <RichTextEditor
+            value={value}
+            baselineValue={baseline}
+            onChange={setValue}
+            onDirtyChange={(dirty) => dirtyChanges.push(dirty)}
+          />
+          <button type="button" onClick={() => setBaseline(value)}>
+            Mark saved
+          </button>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    const editor = await screen.findByRole("textbox", { name: "Document content" });
+    fireEvent.paste(editor, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "More " : ""),
+      },
+    });
+    await waitFor(() => expect(dirtyChanges.at(-1)).toBe(true));
+    await userEvent.click(screen.getByRole("button", { name: "Mark saved" }));
+    await waitFor(() => expect(dirtyChanges.at(-1)).toBe(false));
+  });
+
+  it("inserts pasted HTML-shaped text as plain text", async () => {
+    render(<RichTextEditor value="" onChange={() => undefined} />);
+    const editor = await screen.findByRole("textbox", { name: "Document content" });
+    fireEvent.paste(editor, {
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "<strong>Sample</strong>" : ""),
+      },
+    });
+
+    expect(editor).toHaveTextContent("<strong>Sample</strong>");
+    expect(editor.querySelector("strong")).toBeNull();
+  });
+
+  it("supports formatting controls and exposes their state", async () => {
+    render(<RichTextEditor value="Sample" onChange={() => undefined} />);
+    await screen.findByRole("textbox", { name: "Document content" });
+    await userEvent.click(screen.getByRole("button", { name: "Bold" }));
+
+    expect(screen.getByRole("button", { name: "Bold" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("exports a canonical heading after a block-style change", async () => {
+    const onChange = vi.fn();
+    render(<RichTextEditor value="Summary" onChange={onChange} />);
+    await screen.findByRole("textbox", { name: "Document content" });
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Block style" }), "1");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith("# Summary"));
+  });
+
+  it("opens the link control with Mod-k and rejects an unsafe protocol", async () => {
+    const onValidationChange = vi.fn();
+    render(
+      <RichTextEditor
+        value="Sample"
+        onChange={() => undefined}
+        onValidationChange={onValidationChange}
+      />,
+    );
+    const editor = await screen.findByRole("textbox", { name: "Document content" });
+    fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
+    const input = screen.getByRole("textbox", { name: "Link URL" });
+    await userEvent.type(input, "javascript:alert(1)");
+    await userEvent.click(screen.getByRole("button", { name: "Apply link" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a safe web");
+    expect(onValidationChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: false }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onValidationChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: true }));
+  });
+
+  it("moves focus into the link control and returns it on Escape", async () => {
+    render(<RichTextEditor value="Sample" onChange={() => undefined} />);
+    await screen.findByRole("textbox", { name: "Document content" });
+    const linkButton = screen.getByRole("button", { name: "Link" });
+    await userEvent.click(linkButton);
+    const input = screen.getByRole("textbox", { name: "Link URL" });
+    expect(input).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(linkButton).toHaveFocus());
+  });
+
+  it("hides editing controls in read-only mode", async () => {
+    render(<RichTextEditor value="# Summary" readOnly />);
+
+    await screen.findByRole("document", { name: "Document content" });
+    expect(screen.queryByRole("toolbar", { name: "Text formatting" })).toBeNull();
+  });
+});
+
+describe("MarkdownDocument", () => {
+  it("renders supported Markdown without creating raw HTML elements", async () => {
+    const { container } = render(
+      <MarkdownDocument
+        value={"## Notes\n\n**Bold** and *italic*\n\n<strong>Literal</strong>\n\n- Item"}
+      />,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeVisible();
+    expect(screen.getByText("<strong>Literal</strong>")).toBeVisible();
+    expect(screen.getByText("Bold").closest("strong")).not.toBeNull();
+    expect(screen.getByText("italic").closest("em")).not.toBeNull();
+    expect(container.querySelector("strong")?.textContent).toBe("Bold");
+    expect(screen.getByText("Item").closest("li")).not.toBeNull();
+  });
+
+  it("renders safe links as reader navigation", async () => {
+    render(<MarkdownDocument value="[Open item](/documents/item-alpha)" />);
+
+    const link = await screen.findByRole("link", { name: "Open item" });
+    expect(link).toHaveAttribute("href", "/documents/item-alpha");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("renders unsafe link labels without browser navigation", async () => {
+    render(<MarkdownDocument value="[Unsafe](javascript:alert(1))" />);
+
+    expect(await screen.findByText("Unsafe")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Unsafe" })).toBeNull();
+  });
+
+  it("treats unsupported table syntax as ordinary text", async () => {
+    const { container } = render(<MarkdownDocument value={"| A | B |\n| - | - |\n| 1 | 2 |"} />);
+
+    await screen.findByText(/A.*B/);
+    expect(container.querySelector("table")).toBeNull();
+  });
+});
+
+describe("DocumentCard", () => {
+  it("uses the shared Surface appearance", () => {
+    const { container } = render(
+      <DocumentCard
+        title="Item Alpha"
+        type="PDF"
+        date="2026-09-15"
+        status="Ready"
+        appearance="raised"
+      />,
+    );
+
+    expect(container.querySelector("article")).toHaveClass("shadow-[var(--shadow-card-soft)]");
+    expect(container.querySelector("article")).toHaveClass(
+      "border-[var(--color-border-subtle)]",
+      "rounded-[var(--radius-panel)]",
+    );
+  });
+
+  it("reports open and download actions to the host", async () => {
+    const onOpen = vi.fn();
+    const onDownload = vi.fn();
+    render(
+      <DocumentCard
+        title="Item Alpha"
+        type="PDF"
+        date="2026-09-15"
+        status="Ready"
+        onOpen={onOpen}
+        onDownload={onDownload}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(onDownload).toHaveBeenCalledOnce();
+  });
+
+  it("blocks an unsafe native preview URL", () => {
+    render(<PdfDocumentPreview src="javascript:alert(1)" title="Preview" />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("not allowed");
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("uses the browser PDF viewer and provides an open fallback", () => {
+    render(<PdfDocumentPreview src="/files/item-alpha.pdf" title="Item Alpha preview" />);
+
+    const preview = screen.getByTitle("Item Alpha preview");
+    expect(preview).toHaveAttribute("src", "/files/item-alpha.pdf");
+    expect(preview).toHaveAttribute("sandbox", "");
+    expect(screen.getByRole("link", { name: "Open the PDF" })).toHaveAttribute(
+      "href",
+      "/files/item-alpha.pdf",
+    );
+  });
+});

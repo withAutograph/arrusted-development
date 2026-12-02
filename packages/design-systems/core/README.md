@@ -41,3 +41,12 @@ Do not use domain nouns such as employee, company, hiring, compensation,
 headcount, org design, app ids, customer ids, or dev seed tenant names in this
 design system. Domain examples belong in an app story, not in the shared design
 system.
+
+## Composition Discovery
+
+`compositionRegistry.catalog()` exposes public import paths and optional usage
+metadata with validated examples. App-building agents can render those examples
+through the same registry. Agent and saved-view inputs reject executable values,
+non-finite numbers, and non-plain objects before individual validators run.
+Optional properties may remain undefined in normalized TypeScript specs; JSON
+serialization omits them. The existing depth and collection limits still apply.
