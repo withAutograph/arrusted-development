@@ -131,14 +131,36 @@ test("generated list and aggregate retain the optional work selector in the exis
   expect(h.calls[0]?.input).not.toHaveProperty("include_pending_drafts");
   await data.assets.list({ asOf: "2026-10-24", work: { sessionId }, includePendingDrafts: true });
   await data.assets.count({ asOf: "2026-10-24", includePendingDrafts: true });
+  await data.assets.list({
+    asOf: "2026-10-24",
+    includePendingDrafts: { changeTypes: ["agent_proposal", "manual_review"] },
+  });
   expect(h.calls[2]).toMatchObject({ input: { include_pending_drafts: true } });
   expect(h.calls[3]).toMatchObject({ input: { kind: "aggregate", include_pending_drafts: true } });
+  expect(h.calls[4]).toMatchObject({
+    input: {
+      include_pending_drafts: true,
+      pending_draft_change_types: ["agent_proposal", "manual_review"],
+    },
+  });
   await expect(
     data.assets.list({
       asOf: "2026-10-24",
       includePendingDrafts: "yes" as unknown as boolean,
     }),
   ).rejects.toThrow("includePendingDrafts");
+  await expect(
+    data.assets.list({
+      asOf: "2026-10-24",
+      includePendingDrafts: { changeTypes: [] },
+    }),
+  ).rejects.toThrow("includePendingDrafts.changeTypes");
+  await expect(
+    data.assets.list({
+      asOf: "2026-10-24",
+      includePendingDrafts: { changeTypes: [""] },
+    }),
+  ).rejects.toThrow("includePendingDrafts.changeTypes");
   await expect(
     data.assets.list({
       asOf: "2026-10-24",

@@ -572,3 +572,164 @@ fn a_stale_draft_deletion_stops_applying_once_mainline_moves_past_it() {
     assert_eq!(february[OTHER_RECORD]["values"]["score"]["value"], "901");
     assert!(february[OTHER_RECORD].get("pending_draft").is_none());
 }
+
+#[test]
+fn pending_draft_change_types_filters_overlaid_drafts_and_validates_input() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    const SECOND_NEW: &str = "00000000-0000-0000-0000-0000000000a2";
+    const UNTYPED_NEW: &str = "00000000-0000-0000-0000-0000000000a3";
+
+    let draft_a = apply(&mut f, "draft", create("human", "70"));
+    let draft_b = apply(
+        &mut f,
+        "draft",
+        json!([
+            {"model_id":"item","new_record_id":SECOND_NEW,"effective_start":"2026-01-01",
+             "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"80"}}},
+            {"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01",
+             "values":{"score":{"type":"number","value":"88"}}}
+        ]),
+    );
+    let _draft_untyped = apply(
+        &mut f,
+        "draft",
+        json!([{"model_id":"item","new_record_id":UNTYPED_NEW,"effective_start":"2026-01-01",
+                "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"90"}}}]),
+    );
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update change_set set change_type_id='agent_proposal' where id=$1",
+            &[&draft_a],
+        )
+        .unwrap();
+    f.client
+        .execute(
+            "update change_set set change_type_id='scratch_work' where id=$1",
+            &[&draft_b],
+        )
+        .unwrap();
+    f.actor("human");
+
+    // Unfiltered include_pending_drafts overlays all three drafts.
+    let all = rows(&list(&mut f, json!({DRAFTS:true})));
+    assert!(all.contains_key(NEW_RECORD));
+    assert!(all.contains_key(SECOND_NEW));
+    assert!(all.contains_key(UNTYPED_NEW));
+    assert_eq!(all[RECORD]["values"]["score"]["value"], "88");
+
+    // Filtering to `agent_proposal` overlays ONLY draft_a; draft_b's create/update and untyped drafts are excluded.
+    let proposals = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"pending_draft_change_types":["agent_proposal"]}),
+    ));
+    assert!(proposals.contains_key(NEW_RECORD));
+    assert!(!proposals.contains_key(SECOND_NEW));
+    assert!(!proposals.contains_key(UNTYPED_NEW));
+    assert_eq!(proposals[RECORD]["values"]["score"]["value"], "10");
+    assert!(proposals[RECORD].get("pending_draft").is_none());
+
+    // Filtering to `scratch_work` overlays ONLY draft_b.
+    let scratch = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"pending_draft_change_types":["scratch_work"]}),
+    ));
+    assert!(!scratch.contains_key(NEW_RECORD));
+    assert!(scratch.contains_key(SECOND_NEW));
+    assert!(!scratch.contains_key(UNTYPED_NEW));
+    assert_eq!(scratch[RECORD]["values"]["score"]["value"], "88");
+
+    // Filtering to a non-matching change type takes the plain mainline fast path.
+    let none = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"pending_draft_change_types":["no_such_type"]}),
+    ));
+    assert!(!none.contains_key(NEW_RECORD));
+    assert!(!none.contains_key(SECOND_NEW));
+    assert_eq!(none[RECORD]["values"]["score"]["value"], "10");
+
+    // Invalid pending_draft_change_types payloads fail with contract_validation_failed.
+    for invalid_patch in [
+        json!({"pending_draft_change_types":["agent_proposal"]}),
+        json!({DRAFTS:false,"pending_draft_change_types":["agent_proposal"]}),
+        json!({DRAFTS:true,"pending_draft_change_types":[]}),
+        json!({DRAFTS:true,"pending_draft_change_types":[""]}),
+        json!({DRAFTS:true,"pending_draft_change_types":"agent_proposal"}),
+    ] {
+        let mut req = json!({"app_id":APP,"customer_id":CUSTOMER,"schema_version":VERSION,"model_id":"item","as_of":"2026-01-01"});
+        req.as_object_mut()
+            .unwrap()
+            .extend(invalid_patch.as_object().unwrap().clone());
+        let res = f.call("kernel_data_query", req);
+        assert_eq!(res["ok"], false, "{res}");
+        assert_eq!(res["error"]["code"], "contract_validation_failed", "{res}");
+    }
+}
+
+#[test]
+fn pending_draft_records_filter_accurately_by_id_and_relation_where_clauses() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    const LINK_A: &str = "00000000-0000-0000-0000-0000000000b1";
+    const LINK_B: &str = "00000000-0000-0000-0000-0000000000b2";
+
+    // Two pending-draft-created records pointing at different parents (`RECORD` vs `OTHER_RECORD`).
+    apply(
+        &mut f,
+        "draft",
+        json!([
+            {"model_id":"item","new_record_id":LINK_A,"effective_start":"2026-01-01",
+             "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"1"},
+                       "parent":{"type":"relation","value":{"type":"record_id","value":RECORD}}}},
+            {"model_id":"item","new_record_id":LINK_B,"effective_start":"2026-01-01",
+             "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"2"},
+                       "parent":{"type":"relation","value":{"type":"record_id","value":OTHER_RECORD}}}}
+        ]),
+    );
+
+    // Filtering by relation field `parent = RECORD` returns mainline RECORD (self-parented in fixture)
+    // plus matching draft LINK_A, excluding non-matching draft LINK_B and OTHER_RECORD.
+    let by_parent = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"where":[{"field":"parent","op":"eq","value":RECORD}]}),
+    ));
+    assert_eq!(by_parent.len(), 2, "{by_parent:?}");
+    assert!(by_parent.contains_key(RECORD));
+    assert!(by_parent.contains_key(LINK_A));
+    assert!(!by_parent.contains_key(LINK_B));
+    assert!(!by_parent.contains_key(OTHER_RECORD));
+
+    // Compound filter (`parent = OTHER_RECORD` AND `score = 2`) returns ONLY LINK_B.
+    let by_parent_and_score = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"where":[
+            {"field":"parent","op":"eq","value":OTHER_RECORD},
+            {"field":"score","op":"eq","value":"2"}
+        ]}),
+    ));
+    assert_eq!(by_parent_and_score.len(), 1, "{by_parent_and_score:?}");
+    assert!(by_parent_and_score.contains_key(LINK_B));
+
+    // Mismatched compound filter (`parent = RECORD` AND `score = 2`) returns empty (never leaks a wrong draft).
+    let mismatched = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"where":[
+            {"field":"parent","op":"eq","value":RECORD},
+            {"field":"score","op":"eq","value":"2"}
+        ]}),
+    ));
+    assert!(mismatched.is_empty(), "{mismatched:?}");
+
+    // Filtering by `$id = LINK_A` returns ONLY LINK_A.
+    let by_id = rows(&list(
+        &mut f,
+        json!({DRAFTS:true,"where":[{"field":"$id","op":"eq","value":LINK_A}]}),
+    ));
+    assert_eq!(by_id.len(), 1, "{by_id:?}");
+    assert!(by_id.contains_key(LINK_A));
+}
