@@ -1292,7 +1292,10 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
                 }]
             }),
         )?;
-        assert_eq!(set_partial["error"]["details"], set_blind["error"]["details"]);
+        assert_eq!(
+            set_partial["error"]["details"],
+            set_blind["error"]["details"]
+        );
 
         // 2b) owner_reader has `update` on record.kind=all, and `read` ONLY on actor_equals_field(owner).
         // Updating another actor's record to collide on (ioi, deal) — without even supplying `deal` —
@@ -1320,7 +1323,10 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             }),
         )?;
         assert_eq!(update_owner_only["ok"], false, "{update_owner_only}");
-        assert_eq!(update_owner_only["error"]["details"], set_blind["error"]["details"]);
+        assert_eq!(
+            update_owner_only["error"]["details"],
+            set_blind["error"]["details"]
+        );
 
         // 3) full_reader still receives the full value details.
         set_actor(&mut runtime, "reader")?;
@@ -1442,7 +1448,10 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("draft_single_blind: {e}"))?
             .get(0);
-        assert_eq!(draft_single_blind["error"]["details"], single_blind["error"]["details"]);
+        assert_eq!(
+            draft_single_blind["error"]["details"],
+            single_blind["error"]["details"]
+        );
 
         let draft_set_blind: Value = runtime
             .query_one(
@@ -1451,7 +1460,10 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("draft_set_blind: {e}"))?
             .get(0);
-        assert_eq!(draft_set_blind["error"]["details"], set_blind["error"]["details"]);
+        assert_eq!(
+            draft_set_blind["error"]["details"],
+            set_blind["error"]["details"]
+        );
 
         set_actor(&mut runtime, "reader")?;
         let draft_set_reader: Value = runtime
@@ -1461,7 +1473,10 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("draft_set_reader: {e}"))?
             .get(0);
-        assert_eq!(draft_set_reader["error"]["details"], set_reader["error"]["details"]);
+        assert_eq!(
+            draft_set_reader["error"]["details"],
+            set_reader["error"]["details"]
+        );
 
         drop(runtime);
         Ok(())

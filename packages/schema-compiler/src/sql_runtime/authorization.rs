@@ -59,8 +59,8 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             KERNEL_POLICY_CAN_READ_FIELDS,
         ),
         (
-            "kernel_unique_conflict_details(text,text,text,jsonb,jsonb)",
-            KERNEL_UNIQUE_CONFLICT_DETAILS,
+            "kernel_policy_unique_conflict_details(text,text,text,jsonb,jsonb)",
+            KERNEL_POLICY_UNIQUE_CONFLICT_DETAILS,
         ),
         (
             "kernel_policy_record_allowed(jsonb,text,text,jsonb,jsonb)",
@@ -662,8 +662,8 @@ end;
 $kernel$;
 "#;
 
-const KERNEL_UNIQUE_CONFLICT_DETAILS: &str = r#"
-create or replace function kernel_unique_conflict_details(
+const KERNEL_POLICY_UNIQUE_CONFLICT_DETAILS: &str = r#"
+create or replace function kernel_policy_unique_conflict_details(
   app text,
   customer text,
   model_id text,

@@ -1510,7 +1510,7 @@ begin
   envelope := jsonb_build_object(
     'code','unique_field_conflict',
     'message','Unique field value already exists',
-    'details',kernel_unique_conflict_details(
+    'details',kernel_policy_unique_conflict_details(
       current_setting('kernel.app_id', true),
       current_setting('kernel.customer_id', true),
       model_id,
@@ -1536,7 +1536,7 @@ begin
   envelope := jsonb_build_object(
     'code','unique_field_conflict',
     'message','Unique field value already exists',
-    'details',kernel_unique_conflict_details(
+    'details',kernel_policy_unique_conflict_details(
       current_setting('kernel.app_id', true),
       current_setting('kernel.customer_id', true),
       model_id,
