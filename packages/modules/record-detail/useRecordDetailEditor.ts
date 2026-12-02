@@ -254,6 +254,9 @@ export function useRecordDetailEditor(
 
         if (result.status === "saved") {
           const canonicalValues = copyValues(result.values);
+          const alreadyAcknowledged =
+            !live.savedValuesAwaitingAcknowledgement &&
+            valuesEqual(live.latestValues, canonicalValues);
           const preSaveSnapshots: RecordDetailValues[] = [];
           for (const snapshot of [
             ...(live.savedValuesAwaitingAcknowledgement?.previousSnapshots ?? []),
@@ -274,7 +277,7 @@ export function useRecordDetailEditor(
             latestValues: canonicalValues,
             inFlightObservedSnapshots: undefined,
             savedValuesAwaitingAcknowledgement:
-              preSaveSnapshots.length === 0
+              alreadyAcknowledged || preSaveSnapshots.length === 0
                 ? undefined
                 : {
                     values: canonicalValues,

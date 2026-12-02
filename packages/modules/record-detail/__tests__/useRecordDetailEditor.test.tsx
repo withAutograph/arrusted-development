@@ -215,6 +215,45 @@ describe("useRecordDetailEditor", () => {
     await waitFor(() => expect(result.current.values.name).toBe("Server update"));
   });
 
+  it("accepts an authoritative revert to pre-save values when controlled values already published canonical values while saving", async () => {
+    let resolveSave!: (result: RecordDetailSaveResult) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<RecordDetailSaveResult>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const { result, rerender } = renderEditor({ onSave });
+
+    act(() => {
+      result.current.beginEdit();
+      result.current.setValue("name", "Item Beta");
+    });
+
+    let savePromise!: Promise<RecordDetailSaveResult>;
+    act(() => {
+      savePromise = result.current.save();
+    });
+
+    // Host publishes canonical saved values before save() settles.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "ITEM BETA" } });
+    await act(async () => undefined);
+
+    await act(async () => {
+      resolveSave({
+        status: "saved",
+        values: { ...INITIAL_VALUES, name: "ITEM BETA" },
+      });
+      await savePromise;
+    });
+    expect(result.current.values.name).toBe("ITEM BETA");
+
+    // Subsequent authoritative server revert back to pre-save A must be applied.
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES } });
+    await waitFor(() => expect(result.current.values.name).toBe("Item Alpha"));
+    expect(result.current.originalValues.name).toBe("Item Alpha");
+  });
+
   it("accepts a transformed host update without an exact save acknowledgement", async () => {
     const onSave = vi.fn(async (values: RecordDetailValues): Promise<RecordDetailSaveResult> => ({
       status: "saved",
