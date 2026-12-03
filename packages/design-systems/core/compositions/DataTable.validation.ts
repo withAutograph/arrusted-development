@@ -1,3 +1,4 @@
+import { rejectUnknownKeys } from "../../../engines/format/spec-primitives";
 import {
   isKnownCurrencyCode,
   parseIsoCalendarDate,
@@ -179,8 +180,8 @@ function validateColumn(value: unknown, name: string): DataTableColumnSpec {
 
   let width: string | number | undefined;
   if (column.width !== undefined && column.width !== null) {
-    if (typeof column.width === "number") {
-      width = requireInteger(column.width, `${name}.width`, 40, 800);
+    if (typeof column.width === "number" && Number.isInteger(column.width) && column.width > 0) {
+      width = column.width;
     } else if (
       typeof column.width === "string" &&
       /^\d+(?:\.\d+)?(?:px|rem|em|ch|%)$/.test(column.width)
@@ -188,7 +189,7 @@ function validateColumn(value: unknown, name: string): DataTableColumnSpec {
       width = column.width;
     } else {
       throw new Error(
-        `${name}.width must be a CSS length (px, rem, em, ch, %) or a whole number from 40 to 800`,
+        `${name}.width must be a CSS length (px, rem, em, ch, %) or a positive whole number`,
       );
     }
   }
@@ -396,9 +397,4 @@ function optionalBoolean(value: unknown, name: string): boolean | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "boolean") throw new Error(`${name} must be a boolean`);
   return value;
-}
-
-function rejectUnknownKeys(object: Record<string, unknown>, allowed: Set<string>, path: string) {
-  const unknown = Object.keys(object).find((key) => !allowed.has(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not supported`);
 }

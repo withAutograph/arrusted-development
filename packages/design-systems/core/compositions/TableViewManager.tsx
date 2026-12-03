@@ -32,21 +32,35 @@ export function TableViewManager(props: TableViewManagerProps) {
   const [error, setError] = useState("");
   const [listLoadFailed, setListLoadFailed] = useState(false);
   const [pending, setPending] = useState(true);
-  const generation = useRef(0);
-  const operationPending = useRef(false);
-  const restoreFocus = useRef<"save" | "manage" | null>(null);
-  const adapterRef = useRef(props.adapter);
+
+  const sessionRef = useRef(0);
+  const busyRef = useRef(false);
+  const restoreFocusRef = useRef<"save" | "manage" | null>(null);
   const saveTriggerRef = useRef<HTMLSpanElement | null>(null);
   const manageTriggerRef = useRef<HTMLSpanElement | null>(null);
-  adapterRef.current = props.adapter;
+
+  const isCurrent = (session: number) => sessionRef.current === session;
+
+  const startBusy = (): number | null => {
+    if (pending || busyRef.current) return null;
+    busyRef.current = true;
+    setPending(true);
+    setError("");
+    setMessage("");
+    return sessionRef.current;
+  };
+
+  const endBusy = (session: number) => {
+    if (!isCurrent(session)) return;
+    busyRef.current = false;
+    setPending(false);
+  };
 
   useEffect(() => {
-    const currentGeneration = generation.current + 1;
-    const currentAdapter = props.adapter;
-    generation.current = currentGeneration;
-    operationPending.current = false;
-    restoreFocus.current = null;
-    let active = true;
+    const session = sessionRef.current + 1;
+    sessionRef.current = session;
+    busyRef.current = false;
+    restoreFocusRef.current = null;
     setViews([]);
     setSelectedId("");
     setViewQuery("");
@@ -58,46 +72,32 @@ export function TableViewManager(props: TableViewManagerProps) {
     setError("");
     setListLoadFailed(false);
     setPending(true);
-    loadViews(currentAdapter)
+
+    void loadViews(props.adapter)
       .then(
         (next) => {
-          if (
-            active &&
-            generation.current === currentGeneration &&
-            adapterRef.current === currentAdapter
-          ) {
-            setViews(next);
-          }
+          if (isCurrent(session)) setViews(next);
         },
         (reason: unknown) => {
-          if (
-            active &&
-            generation.current === currentGeneration &&
-            adapterRef.current === currentAdapter
-          ) {
+          if (isCurrent(session)) {
             setError(errorMessage(reason));
             setListLoadFailed(true);
           }
         },
       )
       .finally(() => {
-        if (
-          active &&
-          generation.current === currentGeneration &&
-          adapterRef.current === currentAdapter
-        ) {
-          setPending(false);
-        }
+        if (isCurrent(session)) setPending(false);
       });
+
     return () => {
-      active = false;
+      sessionRef.current += 1;
     };
   }, [props.adapter]);
 
   useEffect(() => {
-    if (pending || saveOpen || manageOpen || !restoreFocus.current) return;
-    const target = restoreFocus.current;
-    restoreFocus.current = null;
+    if (pending || saveOpen || manageOpen || !restoreFocusRef.current) return;
+    const target = restoreFocusRef.current;
+    restoreFocusRef.current = null;
     const anchor =
       target === "save"
         ? saveTriggerRef.current
@@ -106,136 +106,96 @@ export function TableViewManager(props: TableViewManagerProps) {
   }, [manageOpen, pending, saveOpen]);
 
   useEffect(() => {
-    if (!selectedId) {
-      setViewQuery("");
-      return;
-    }
-    setViewQuery(views.find((view) => view.id === selectedId)?.name ?? "");
+    setViewQuery(selectedId ? (views.find((view) => view.id === selectedId)?.name ?? "") : "");
   }, [selectedId, views]);
 
+  const applyLoadedViews = (next: SavedTableView[]) => {
+    setListLoadFailed(false);
+    setViews(next);
+    setSelectedId((current) => (next.some((view) => view.id === current) ? current : ""));
+  };
+
   const refreshViews = async () => {
-    if (pending || operationPending.current) return;
-    const currentGeneration = generation.current;
-    const currentAdapter = props.adapter;
-    operationPending.current = true;
-    setPending(true);
-    setError("");
-    setMessage("");
+    const session = startBusy();
+    if (session === null) return;
     try {
-      const next = await loadViews(currentAdapter);
-      if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
-        return;
-      }
-      setListLoadFailed(false);
-      setViews(next);
-      setSelectedId((current) => (next.some((view) => view.id === current) ? current : ""));
+      const next = await loadViews(props.adapter);
+      if (isCurrent(session)) applyLoadedViews(next);
     } catch (reason) {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
+      if (isCurrent(session)) {
         setListLoadFailed(true);
         setError(errorMessage(reason));
       }
     } finally {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        operationPending.current = false;
-        setPending(false);
-      }
+      endBusy(session);
     }
   };
 
-  const run = async (
+  const runMutation = async (
     operation: () => Promise<void>,
     success: string,
-    options?: { onMutated?: () => void },
+    onMutated?: () => void,
   ) => {
-    if (pending || operationPending.current) return false;
-    const currentGeneration = generation.current;
-    const currentAdapter = props.adapter;
-    operationPending.current = true;
-    setPending(true);
-    setError("");
-    setMessage("");
+    const session = startBusy();
+    if (session === null) return;
     try {
       await operation();
     } catch (reason) {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        setError(errorMessage(reason));
-        operationPending.current = false;
-        setPending(false);
-      }
-      return false;
+      if (isCurrent(session)) setError(errorMessage(reason));
+      endBusy(session);
+      return;
     }
-
-    if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
-      return false;
-    }
+    if (!isCurrent(session)) return;
 
     // Mutation succeeded: close/reset mutation UI before refreshing so a refresh
     // error cannot trick the user into re-submitting a completed write.
-    options?.onMutated?.();
+    onMutated?.();
 
     try {
-      const next = await loadViews(currentAdapter);
-      if (generation.current !== currentGeneration || adapterRef.current !== currentAdapter) {
-        return false;
-      }
-      setListLoadFailed(false);
-      setViews(next);
-      setSelectedId((current) => (next.some((view) => view.id === current) ? current : ""));
+      const next = await loadViews(props.adapter);
+      if (!isCurrent(session)) return;
+      applyLoadedViews(next);
       setMessage(success);
-      return true;
     } catch (reason) {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
+      if (isCurrent(session)) {
         setListLoadFailed(true);
         setMessage(success);
         setError(`Saved views could not be refreshed: ${errorMessage(reason)}`);
       }
-      return false;
     } finally {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        operationPending.current = false;
-        setPending(false);
+      endBusy(session);
+    }
+  };
+
+  const loadSelectedView = async (id: string) => {
+    const view = views.find((candidate) => candidate.id === id);
+    if (!view) return;
+    const session = startBusy();
+    if (session === null) return;
+    try {
+      await props.onStateChange(view.state);
+      if (isCurrent(session)) {
+        setSelectedId(id);
+        setViewQuery(view.name);
+        setMessage("View loaded.");
       }
+    } catch (reason) {
+      if (isCurrent(session)) setError(errorMessage(reason));
+    } finally {
+      endBusy(session);
     }
   };
 
   const selected = views.find((view) => view.id === selectedId);
 
   const closeSave = () => {
-    restoreFocus.current = "save";
+    restoreFocusRef.current = "save";
     setSaveOpen(false);
   };
 
   const closeManage = () => {
-    restoreFocus.current = "manage";
+    restoreFocusRef.current = "manage";
     setManageOpen(false);
-  };
-
-  const loadSelectedView = async (id: string) => {
-    const view = views.find((candidate) => candidate.id === id);
-    if (!view || pending || operationPending.current) return;
-    const currentGeneration = generation.current;
-    const currentAdapter = props.adapter;
-    operationPending.current = true;
-    setPending(true);
-    setError("");
-    setMessage("");
-    try {
-      await props.onStateChange(view.state);
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        setSelectedId(id);
-        setViewQuery(view.name);
-        setMessage("View loaded.");
-      }
-    } catch (reason) {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        setError(errorMessage(reason));
-      }
-    } finally {
-      if (generation.current === currentGeneration && adapterRef.current === currentAdapter) {
-        operationPending.current = false;
-        setPending(false);
-      }
-    }
   };
 
   return (
@@ -318,7 +278,7 @@ export function TableViewManager(props: TableViewManagerProps) {
           className="flex w-[min(22rem,calc(100vw-1rem))] flex-col gap-[var(--space-3)] p-[var(--space-3)]"
           onSubmit={(event) => {
             event.preventDefault();
-            void run(
+            void runMutation(
               () =>
                 props.adapter.save(
                   validateSavedTableView({
@@ -328,11 +288,9 @@ export function TableViewManager(props: TableViewManagerProps) {
                   }),
                 ),
               "View saved.",
-              {
-                onMutated: () => {
-                  setSaveName("");
-                  closeSave();
-                },
+              () => {
+                setSaveName("");
+                closeSave();
               },
             );
           }}
@@ -369,13 +327,13 @@ export function TableViewManager(props: TableViewManagerProps) {
           onSubmit={(event) => {
             event.preventDefault();
             if (!selected) return;
-            void run(
+            void runMutation(
               () => {
                 const renamed = validateSavedTableView({ ...selected, name: manageName });
                 return props.adapter.rename(renamed.id, renamed.name);
               },
               "View renamed.",
-              { onMutated: closeManage },
+              closeManage,
             );
           }}
         >
@@ -398,13 +356,15 @@ export function TableViewManager(props: TableViewManagerProps) {
               confirmLabel="Confirm delete?"
               onConfirm={() => {
                 if (!selected) return;
-                void run(() => props.adapter.delete(selected.id), "View deleted.", {
-                  onMutated: () => {
+                void runMutation(
+                  () => props.adapter.delete(selected.id),
+                  "View deleted.",
+                  () => {
                     setSelectedId("");
                     setViewQuery("");
                     closeManage();
                   },
-                });
+                );
               }}
             />
             <Button size="sm" disabled={pending} onClick={closeManage}>

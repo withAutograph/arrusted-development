@@ -1,3 +1,8 @@
+import {
+  assertUniqueValues,
+  rejectUnknownKeys,
+  requirePlainObject,
+} from "../../../../engines/format/spec-primitives";
 import type { DataTableFilter } from "../DataTable";
 
 export type FilterField = {
@@ -19,14 +24,9 @@ type FilterColumn = Pick<FilterField, "id" | "label"> & {
   filterType?: FilterField["type"];
 };
 
-const MAX_FIELDS = 200;
 const MAX_FILTERS = 50;
 const MAX_OPTIONS = 500;
-const MAX_OPERATORS = 4;
-const MAX_ID_LENGTH = 200;
-const MAX_LABEL_LENGTH = 200;
 const MAX_FILTER_TEXT_LENGTH = 1_000;
-const MAX_PRIORITY = 1_000_000;
 
 const DEFAULT_OPERATORS = {
   text: ["contains", "equals", "in"],
@@ -73,10 +73,8 @@ export function deriveFilterValueOptions(
 
 export function validateFilterFields(value: unknown): FilterField[] {
   if (!Array.isArray(value)) throw new Error("filter_fields must be an array");
-  requireMaximumLength(value, MAX_FIELDS, "filter_fields");
-
   const fields = Array.from(value, (item, index) => validateFilterField(item, index));
-  assertUnique(
+  assertUniqueValues(
     fields.map((field) => field.id),
     "filter_fields ids",
   );
@@ -87,81 +85,123 @@ export function validateFiltersForFields(
   value: unknown,
   fields: readonly FilterField[],
 ): DataTableFilter[] {
-  if (!Array.isArray(value)) throw new Error("filters must be an array");
-  requireMaximumLength(value, MAX_FILTERS, "filters");
-
   const validatedFields = validateFilterFields(fields);
   const fieldById = new Map(validatedFields.map((field) => [field.id, field]));
-  const filters = Array.from(value, (item, index) => {
-    const path = `filters[${index}]`;
-    const object = requireExactObject(item, path, ["columnId", "operator", "value"]);
-    const columnId = requireBoundedString(object.columnId, `${path}.columnId`, MAX_ID_LENGTH, true);
-    const field = fieldById.get(columnId);
-    if (!field) throw new Error(`${path}.columnId references an unknown filter field: ${columnId}`);
-
-    const operator = validateOperator(object.operator, field, `${path}.operator`);
-    return validateFilterValue(object.value, columnId, operator, field, `${path}.value`);
-  });
-
-  // Every condition is combined with AND. Repeated fields allow numeric ranges.
-  return filters;
+  return validateFilterList(value, "filters", fieldById);
 }
 
 /**
  * Validates serialized filter conditions without a live field schema (for saved views).
- * Shares the same bounds, operator compatibility, non-blank text, and membership
- * uniqueness rules as `validateFiltersForFields`.
+ * Uses the same filter-entry, operator, value, and membership rules as
+ * `validateFiltersForFields`.
  */
 export function validateStandaloneFilters(value: unknown, path = "filters"): DataTableFilter[] {
+  return validateFilterList(value, path, undefined);
+}
+
+function validateFilterList(
+  value: unknown,
+  path: string,
+  fieldById: ReadonlyMap<string, FilterField> | undefined,
+): DataTableFilter[] {
   if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
   requireMaximumLength(value, MAX_FILTERS, path);
-  return Array.from(value, (item, index) => validateStandaloneFilter(item, `${path}[${index}]`));
+  // Every condition is combined with AND. Repeated fields allow numeric ranges.
+  return Array.from(value, (item, index) =>
+    validateFilterEntry(item, `${path}[${index}]`, fieldById),
+  );
 }
 
-function validateStandaloneFilter(value: unknown, path: string): DataTableFilter {
+function validateFilterEntry(
+  value: unknown,
+  path: string,
+  fieldById: ReadonlyMap<string, FilterField> | undefined,
+): DataTableFilter {
   const object = requireExactObject(value, path, ["columnId", "operator", "value"]);
-  const columnId = requireBoundedString(object.columnId, `${path}.columnId`, MAX_ID_LENGTH, true);
+  const columnId = requireNonBlankString(object.columnId, `${path}.columnId`);
+
+  const field = fieldById?.get(columnId);
+  if (fieldById && !field) {
+    throw new Error(`${path}.columnId references an unknown filter field: ${columnId}`);
+  }
+
   if (object.operator === "in") {
-    if (!Array.isArray(object.value)) throw new Error(`${path}.value must be an array`);
-    requireMaximumLength(object.value, MAX_OPTIONS, `${path}.value`);
-    if (object.value.length === 0) throw new Error(`${path}.value must contain at least one item`);
-    const values = Array.from(object.value, (item, valueIndex) =>
-      validateUnboundMembershipValue(item, `${path}.value[${valueIndex}]`),
+    if (field) validateOperator(object.operator, field, `${path}.operator`);
+    return validateMembershipFilter(object.value, columnId, field, `${path}.value`);
+  }
+
+  const fieldType = field ? field.type : inferScalarFieldType(object.value, `${path}.value`);
+  const operator = field
+    ? validateOperator(object.operator, field, `${path}.operator`)
+    : requireCompatibleOperator(object.operator, fieldType, `${path}.operator`);
+
+  const scalar = validateScalarValue(object.value, fieldType, field, `${path}.value`);
+  return { columnId, operator, value: scalar } as DataTableFilter;
+}
+
+function validateMembershipFilter(
+  value: unknown,
+  columnId: string,
+  field: FilterField | undefined,
+  path: string,
+): DataTableFilter {
+  if (!Array.isArray(value)) {
+    throw new Error(
+      field ? `${path} must be an array for an in filter` : `${path} must be an array`,
     );
-    const valueType = typeof values[0];
-    if (values.some((item) => typeof item !== valueType)) {
-      throw new Error(`${path}.value must contain one primitive type`);
-    }
-    assertUniquePrimitive(values, `${path}.value`);
+  }
+  requireMaximumLength(value, MAX_OPTIONS, path);
+  if (value.length === 0) throw new Error(`${path} must contain at least one item`);
+
+  if (field) {
+    const values = Array.from(value, (item, index) =>
+      validateScalarValue(item, field.type, field, `${path}[${index}]`),
+    );
+    assertUniqueValues(values, path);
     return { columnId, operator: "in", value: values };
   }
-  if (typeof object.value === "string") {
-    const text = requireBoundedString(object.value, `${path}.value`, MAX_FILTER_TEXT_LENGTH, true);
-    const operator = requireCompatibleOperator(object.operator, "text", `${path}.operator`);
-    return { columnId, operator: operator as "contains" | "equals", value: text };
+
+  const values = Array.from(value, (item, index) => {
+    const itemPath = `${path}[${index}]`;
+    const itemType = inferScalarFieldType(item, itemPath);
+    return validateScalarValue(item, itemType, undefined, itemPath);
+  });
+  const firstType = typeof values[0];
+  if (values.some((item) => typeof item !== firstType)) {
+    throw new Error(`${path} must contain one primitive type`);
   }
-  if (typeof object.value === "number" && Number.isFinite(object.value)) {
-    const operator = requireCompatibleOperator(object.operator, "number", `${path}.operator`);
-    return {
-      columnId,
-      operator: operator as "equals" | "greater_than" | "less_than",
-      value: object.value,
-    };
-  }
-  if (typeof object.value === "boolean") {
-    requireCompatibleOperator(object.operator, "boolean", `${path}.operator`);
-    return { columnId, operator: "equals", value: object.value };
-  }
-  throw new Error(`${path}.value must be a string, finite number, or boolean`);
+  assertUniqueValues(values, path);
+  return { columnId, operator: "in", value: values };
 }
 
-function validateUnboundMembershipValue(value: unknown, path: string): string | number | boolean {
-  if (typeof value === "string") {
-    return requireBoundedString(value, path, MAX_FILTER_TEXT_LENGTH, true);
-  }
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean") return value;
+function inferScalarFieldType(value: unknown, path: string): FilterField["type"] {
+  if (typeof value === "string") return "text";
+  if (typeof value === "number" && Number.isFinite(value)) return "number";
+  if (typeof value === "boolean") return "boolean";
   throw new Error(`${path} must be a string, finite number, or boolean`);
+}
+
+function validateScalarValue(
+  value: unknown,
+  type: FilterField["type"],
+  field: FilterField | undefined,
+  path: string,
+): string | number | boolean {
+  if (type === "text") {
+    const text = requireNonBlankString(value, path, MAX_FILTER_TEXT_LENGTH);
+    if (field?.options && !field.options.some((option) => option.value === text)) {
+      throw new Error(`${path} is not an option for filter field ${field.id}`);
+    }
+    return text;
+  }
+  if (type === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      throw new Error(`${path} must be a finite number`);
+    }
+    return value;
+  }
+  if (typeof value !== "boolean") throw new Error(`${path} must be a boolean`);
+  return value;
 }
 
 export function getFilterOperators(field: FilterField): DataTableFilter["operator"][] {
@@ -174,14 +214,7 @@ export function formatFilterSummary(filter: DataTableFilter, field: FilterField)
   if (filter.operator === "in") {
     return `${field.label} is ${formatMembershipValues(filter.value, field)}`;
   }
-  const displayValue =
-    typeof filter.value === "boolean"
-      ? filter.value
-        ? "Yes"
-        : "No"
-      : typeof filter.value === "string"
-        ? (field.options?.find((option) => option.value === filter.value)?.label ?? filter.value)
-        : String(filter.value);
+  const displayValue = formatDisplayValue(filter.value, field);
   const relation =
     filter.operator === "contains"
       ? "contains"
@@ -203,21 +236,20 @@ function validateFilterField(value: unknown, index: number): FilterField {
     "options",
     "priority",
   ]);
-  const id = requireBoundedString(object.id, `${path}.id`, MAX_ID_LENGTH, true);
-  const label = requireBoundedString(object.label, `${path}.label`, MAX_LABEL_LENGTH, true);
+  const id = requireNonBlankString(object.id, `${path}.id`);
+  const label = requireNonBlankString(object.label, `${path}.label`);
   const type = requireFieldType(object.type, `${path}.type`);
   const field: FilterField = { id, label, type };
 
   if (Object.hasOwn(object, "operators")) {
     if (!Array.isArray(object.operators)) throw new Error(`${path}.operators must be an array`);
-    requireMaximumLength(object.operators, MAX_OPERATORS, `${path}.operators`);
     if (object.operators.length === 0) {
       throw new Error(`${path}.operators must contain at least one item`);
     }
     const operators = Array.from(object.operators, (operator, operatorIndex) =>
       requireCompatibleOperator(operator, type, `${path}.operators[${operatorIndex}]`),
     );
-    assertUnique(operators, `${path}.operators`);
+    assertUniqueValues(operators, `${path}.operators`);
     field.operators = operators;
   }
 
@@ -232,21 +264,15 @@ function validateFilterField(value: unknown, index: number): FilterField {
       const optionPath = `${path}.options[${optionIndex}]`;
       const optionObject = requireExactObject(option, optionPath, ["value", "label"]);
       return {
-        value: requireBoundedString(
+        value: requireNonBlankString(
           optionObject.value,
           `${optionPath}.value`,
           MAX_FILTER_TEXT_LENGTH,
-          true,
         ),
-        label: requireBoundedString(
-          optionObject.label,
-          `${optionPath}.label`,
-          MAX_LABEL_LENGTH,
-          true,
-        ),
+        label: requireNonBlankString(optionObject.label, `${optionPath}.label`),
       };
     });
-    assertUnique(
+    assertUniqueValues(
       options.map((option) => option.value),
       `${path}.options values`,
     );
@@ -260,10 +286,9 @@ function validateFilterField(value: unknown, index: number): FilterField {
     if (
       typeof object.priority !== "number" ||
       !Number.isInteger(object.priority) ||
-      object.priority < 0 ||
-      object.priority > MAX_PRIORITY
+      object.priority < 0
     ) {
-      throw new Error(`${path}.priority must be an integer from 0 through ${MAX_PRIORITY}`);
+      throw new Error(`${path}.priority must be a non-negative integer`);
     }
     field.priority = object.priority;
   }
@@ -288,66 +313,6 @@ function requireCompatibleOperator(
     throw new Error(`${path} is unsupported for a ${type} filter`);
   }
   return value as DataTableFilter["operator"];
-}
-
-function validateFilterValue(
-  value: unknown,
-  columnId: string,
-  operator: DataTableFilter["operator"],
-  field: FilterField,
-  path: string,
-): DataTableFilter {
-  if (operator === "in") {
-    if (!Array.isArray(value)) throw new Error(`${path} must be an array for an in filter`);
-    requireMaximumLength(value, MAX_OPTIONS, path);
-    if (value.length === 0) throw new Error(`${path} must contain at least one item`);
-    const values = Array.from(value, (item, index) =>
-      validateMembershipValue(item, field, `${path}[${index}]`),
-    );
-    assertUniquePrimitive(values, path);
-    return { columnId, operator: "in", value: values };
-  }
-  if (field.type === "text") {
-    const text = requireBoundedString(value, path, MAX_FILTER_TEXT_LENGTH, true);
-    if (field.options && !field.options.some((option) => option.value === text)) {
-      throw new Error(`${path} is not an option for filter field ${field.id}`);
-    }
-    return { columnId, operator: operator as "contains" | "equals", value: text };
-  }
-  if (field.type === "number") {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      throw new Error(`${path} must be a finite number`);
-    }
-    return {
-      columnId,
-      operator: operator as "equals" | "greater_than" | "less_than",
-      value,
-    };
-  }
-  if (typeof value !== "boolean") throw new Error(`${path} must be a boolean`);
-  return { columnId, operator: "equals", value };
-}
-
-function validateMembershipValue(
-  value: unknown,
-  field: FilterField,
-  path: string,
-): string | number | boolean {
-  if (field.type === "text") {
-    const text = requireBoundedString(value, path, MAX_FILTER_TEXT_LENGTH, true);
-    if (field.options && !field.options.some((option) => option.value === text)) {
-      throw new Error(`${path} is not an option for filter field ${field.id}`);
-    }
-    return text;
-  }
-  if (field.type === "number") {
-    if (typeof value !== "number" || !Number.isFinite(value)) {
-      throw new Error(`${path} must be a finite number`);
-    }
-    return value;
-  }
-  if (typeof value !== "boolean") throw new Error(`${path} must be a boolean`);
-  return value;
 }
 
 function formatMembershipValues(
@@ -390,30 +355,15 @@ function requireFieldType(value: unknown, path: string): FilterField["type"] {
 }
 
 function requireExactObject(value: unknown, path: string, keys: readonly string[]) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${path} must be an object`);
-  }
-  if (Object.getPrototypeOf(value) !== Object.prototype) {
-    throw new Error(`${path} must be a plain object`);
-  }
-  const object = value as Record<string, unknown>;
-  const allowed = new Set(keys);
-  const unknown = Reflect.ownKeys(object).find(
-    (key) => typeof key !== "string" || !allowed.has(key),
-  );
-  if (unknown !== undefined) throw new Error(`${path}.${String(unknown)} is not supported`);
+  const object = requirePlainObject(value, path);
+  rejectUnknownKeys(object, keys, path);
   return object;
 }
 
-function requireBoundedString(
-  value: unknown,
-  path: string,
-  maximumLength: number,
-  requireNonEmpty: boolean,
-) {
+function requireNonBlankString(value: unknown, path: string, maximumLength?: number) {
   if (typeof value !== "string") throw new Error(`${path} must be a string`);
-  if (requireNonEmpty && value.trim().length === 0) throw new Error(`${path} must be non-empty`);
-  if (value.length > maximumLength) {
+  if (value.trim().length === 0) throw new Error(`${path} must be non-empty`);
+  if (maximumLength !== undefined && value.length > maximumLength) {
     throw new Error(`${path} must contain at most ${maximumLength} characters`);
   }
   return value;
@@ -422,21 +372,5 @@ function requireBoundedString(
 function requireMaximumLength(value: readonly unknown[], maximumLength: number, path: string) {
   if (value.length > maximumLength) {
     throw new Error(`${path} must contain at most ${maximumLength} items`);
-  }
-}
-
-function assertUnique(values: readonly string[], path: string) {
-  const seen = new Set<string>();
-  for (const value of values) {
-    if (seen.has(value)) throw new Error(`${path} must be unique: ${value}`);
-    seen.add(value);
-  }
-}
-
-function assertUniquePrimitive(values: readonly (string | number | boolean)[], path: string) {
-  const seen = new Set<string | number | boolean>();
-  for (const value of values) {
-    if (seen.has(value)) throw new Error(`${path} must be unique: ${String(value)}`);
-    seen.add(value);
   }
 }

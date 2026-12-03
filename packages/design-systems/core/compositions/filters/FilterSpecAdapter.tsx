@@ -1,5 +1,6 @@
 "use client";
 
+import { rejectUnknownKeys } from "../../../../engines/format/spec-primitives";
 import type { DataTableFilter } from "../DataTable";
 import type { CompositionSpec } from "../spec";
 import { optionalString, requireObject } from "../spec";
@@ -82,9 +83,4 @@ export function FilterSpecAdapter(props: {
       />
     </section>
   );
-}
-
-function rejectUnknownKeys(object: Record<string, unknown>, allowed: Set<string>, path: string) {
-  const unknown = Object.keys(object).find((key) => !allowed.has(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not supported`);
 }

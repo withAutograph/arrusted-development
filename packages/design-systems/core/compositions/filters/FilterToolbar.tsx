@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Button } from "../../components/Button";
-import { Checkbox, FieldFrame, TextField } from "../../components/FormControls";
+import { Checkbox, FieldFrame, Select, TextField } from "../../components/FormControls";
 import { BodyPortalPopover } from "../../components/Overlays";
 import { SearchableListbox } from "../../components/searchable-listbox";
 import { Sheet } from "../../components/sheet";
@@ -36,7 +36,6 @@ export function FilterToolbar(props: FilterToolbarProps) {
   const [showAllSummaries, setShowAllSummaries] = useState(false);
   const [draft, setDraft] = useState<DataTableFilter | null>(null);
   const [addDrafts, setAddDrafts] = useState<Record<string, DataTableFilter>>({});
-  const [touchedFields, setTouchedFields] = useState<string[]>([]);
   const [editTarget, setEditTarget] = useState<EditTarget | null>(null);
   const [editorVersion, setEditorVersion] = useState(0);
   const [commitError, setCommitError] = useState<string | null>(null);
@@ -52,7 +51,6 @@ export function FilterToolbar(props: FilterToolbarProps) {
     setOpen(false);
     setDraft(null);
     setAddDrafts({});
-    setTouchedFields([]);
     setEditTarget(null);
     setCommitError(null);
     window.setTimeout(() => {
@@ -62,6 +60,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
       focusTarget?.focus();
     }, 0);
   };
+
   const showAdd = (anchor: HTMLElement) => {
     anchorRef.current = anchor;
     const firstField = orderedFields[0];
@@ -71,20 +70,22 @@ export function FilterToolbar(props: FilterToolbarProps) {
         : null,
     );
     setAddDrafts({});
-    setTouchedFields([]);
     setEditTarget(null);
     setCommitError(null);
     setEditorVersion((version) => version + 1);
     setOpen(true);
   };
+
   const showEdit = (anchor: HTMLElement, filter: DataTableFilter, index: number) => {
     anchorRef.current = anchor;
     setDraft(cloneFilter(filter));
+    setAddDrafts({});
     setEditTarget({ index, snapshot: cloneFilter(filter) });
     setCommitError(null);
     setEditorVersion((version) => version + 1);
     setOpen(true);
   };
+
   const commitFilter = (next: DataTableFilter) => {
     const nextFilters = [...props.filters];
     if (editTarget) {
@@ -95,10 +96,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
       }
       nextFilters[editTarget.index] = next;
     } else {
-      const drafts = { ...addDrafts, [next.columnId]: next };
-      const pending = touchedFields
-        .map((fieldId) => drafts[fieldId])
-        .filter((filter): filter is DataTableFilter => Boolean(filter) && !isEmptyDraft(filter));
+      const pending = Object.values(addDrafts).filter((filter) => !isEmptyDraft(filter));
       if (pending.length === 0) {
         try {
           validateFiltersForFields([next], validatedFields);
@@ -118,6 +116,7 @@ export function FilterToolbar(props: FilterToolbarProps) {
     props.onFiltersChange(nextFilters);
     close();
   };
+
   const removeFilter = (index: number) => {
     props.onFiltersChange(props.filters.filter((_, filterIndex) => filterIndex !== index));
     window.setTimeout(() => {
@@ -127,6 +126,13 @@ export function FilterToolbar(props: FilterToolbarProps) {
       else addButtonContainerRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     }, 0);
   };
+
+  const pendingFields = editTarget
+    ? []
+    : Object.entries(addDrafts)
+        .filter(([, filter]) => !isEmptyDraft(filter))
+        .map(([fieldId]) => fieldId);
+
   const panel = (
     <FilterPanel
       fields={orderedFields}
@@ -137,9 +143,6 @@ export function FilterToolbar(props: FilterToolbarProps) {
         if (draft?.columnId === field.id) {
           if (!editTarget) {
             setAddDrafts((current) => ({ ...current, [field.id]: draft }));
-            setTouchedFields((current) =>
-              current.includes(field.id) ? current : [...current, field.id],
-            );
           }
           return;
         }
@@ -148,9 +151,6 @@ export function FilterToolbar(props: FilterToolbarProps) {
         setDraft(next);
         if (!editTarget && field.type === "boolean") {
           setAddDrafts((current) => ({ ...current, [field.id]: next }));
-          setTouchedFields((current) =>
-            current.includes(field.id) ? current : [...current, field.id],
-          );
         }
         setCommitError(null);
         setEditorVersion((version) => version + 1);
@@ -159,26 +159,14 @@ export function FilterToolbar(props: FilterToolbarProps) {
         setDraft(next);
         if (!editTarget) {
           setAddDrafts((current) => ({ ...current, [next.columnId]: next }));
-          setTouchedFields((current) =>
-            current.includes(next.columnId) ? current : [...current, next.columnId],
-          );
         }
         setCommitError(null);
       }}
       onCommit={commitFilter}
       onCancel={close}
       error={commitError}
-      pendingFields={
-        editTarget ? [] : touchedFields.filter((fieldId) => !isEmptyDraft(addDrafts[fieldId]))
-      }
-      canApply={Boolean(
-        editTarget
-          ? draft && !isEmptyDraft(draft)
-          : touchedFields.some((fieldId) => {
-              const pending = addDrafts[fieldId];
-              return pending && !isEmptyDraft(pending);
-            }),
-      )}
+      pendingFields={pendingFields}
+      canApply={Boolean(editTarget ? draft && !isEmptyDraft(draft) : pendingFields.length > 0)}
     />
   );
 
@@ -328,9 +316,7 @@ function FilterPanel(props: {
               intent="ghost"
               aria-pressed={selectedField?.id === field.id}
               className="shrink-0 justify-start text-left aria-pressed:bg-[var(--color-bg-selected)] aria-pressed:font-[var(--font-weight-semibold)] aria-pressed:text-[var(--color-text-primary)] min-[641px]:w-full"
-              onClick={() => {
-                props.onFieldSelect(field);
-              }}
+              onClick={() => props.onFieldSelect(field)}
             >
               {field.label}
               {props.pendingFields.includes(field.id) ? (
@@ -392,18 +378,18 @@ function FilterEditor(props: {
   const supportsValues =
     operators.includes("in") && (props.options.length > 0 || props.draft.operator === "in");
   const supportsCondition = conditionOperators.length > 0;
-  const [mode, setMode] = useState<"values" | "condition">(() =>
-    props.draft.operator === "in" ? "values" : "condition",
-  );
+  const mode = props.draft.operator === "in" ? "values" : "condition";
   const [valueText, setValueText] = useState(() => displayDraftValue(props.draft));
   useEffect(() => {
     setValueText(displayDraftValue(props.draft));
   }, [props.draft.columnId]);
+
   return (
     <div className="flex flex-col gap-[var(--space-2)]">
       {supportsValues && supportsCondition ? (
         <FieldFrame label="Filter mode">
-          <FilterListbox
+          <Select
+            size="sm"
             aria-label="Filter mode"
             value={mode}
             options={[
@@ -422,14 +408,12 @@ function FilterEditor(props: {
                   operator: "in",
                   value: selected,
                 } as DataTableFilter);
-                setMode("values");
                 return;
               }
               const selected = Array.isArray(props.draft.value) ? props.draft.value[0] : undefined;
               const nextDraft = defaultConditionDraft(props.field, selected);
               setValueText(displayDraftValue(nextDraft));
               props.onDraftChange(nextDraft);
-              setMode("condition");
             }}
           />
         </FieldFrame>
@@ -468,7 +452,8 @@ function ConditionEditor(props: {
   return (
     <div className="grid grid-cols-1 gap-[var(--space-2)] sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
       <FieldFrame label="Operator">
-        <FilterListbox
+        <Select
+          size="sm"
           aria-label={`${props.field.label} operator`}
           value={props.draft.operator}
           options={operators.map((operator) => ({
@@ -482,7 +467,7 @@ function ConditionEditor(props: {
       </FieldFrame>
       <FieldFrame label="Value">
         {props.field.options ? (
-          <FilterListbox
+          <FilterOptionListbox
             id={props.valueId}
             aria-label={`${props.field.label} value`}
             value={typeof props.draft.value === "string" ? props.draft.value : ""}
@@ -493,19 +478,20 @@ function ConditionEditor(props: {
             }
           />
         ) : props.field.type === "boolean" ? (
-          <FilterListbox
+          <Select
             id={props.valueId}
+            size="sm"
             aria-label={`${props.field.label} value`}
-            value={props.draft.value === true}
+            value={props.draft.value === true ? "true" : "false"}
             options={[
-              { value: true, label: "Yes" },
-              { value: false, label: "No" },
+              { value: "true", label: "Yes" },
+              { value: "false", label: "No" },
             ]}
             onValueChange={(value) =>
               props.onDraftChange({
                 columnId: props.field.id,
                 operator: "equals",
-                value,
+                value: value === "true",
               })
             }
           />
@@ -537,16 +523,15 @@ function ConditionEditor(props: {
 type FilterValue = string | number | boolean;
 type FilterValueOption = { value: FilterValue; label: string };
 
-function FilterListbox<T extends FilterValue>(props: {
+function FilterOptionListbox(props: {
   id?: string;
   "aria-label": string;
-  value: T;
-  options: readonly { value: T; label: string }[];
+  value: string;
+  options: readonly { value: string; label: string }[];
   placeholder?: string;
-  onValueChange: (value: T) => void;
+  onValueChange: (value: string) => void;
 }) {
-  const selectedLabel =
-    props.options.find((option) => Object.is(option.value, props.value))?.label ?? "";
+  const selectedLabel = props.options.find((option) => option.value === props.value)?.label ?? "";
   const [query, setQuery] = useState(selectedLabel);
 
   useEffect(() => {
@@ -578,10 +563,10 @@ function FilterListbox<T extends FilterValue>(props: {
         query={query}
         onQueryChange={setQuery}
         onValueChange={(value) => {
-          setQuery(props.options.find((option) => Object.is(option.value, value))?.label ?? "");
+          setQuery(props.options.find((option) => option.value === value)?.label ?? "");
           props.onValueChange(value);
         }}
-        getOptionKey={(value) => `${typeof value}:${String(value)}`}
+        getOptionKey={(value) => value}
         maxResults={500}
       />
     </div>

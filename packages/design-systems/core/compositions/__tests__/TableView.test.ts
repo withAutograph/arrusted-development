@@ -108,6 +108,20 @@ describe("table view validation", () => {
     );
     await expect(adapter.list()).rejects.toBeInstanceOf(TableViewPreferenceStorageError);
   });
+
+  it("trims and rejects blank names when renaming via browser adapter", async () => {
+    const storage = memoryStorage();
+    const adapter = createBrowserTableViewAdapter({
+      storage,
+      appScope: "app",
+      userScope: "user",
+      tableId: "items",
+    });
+    await adapter.save({ id: "v1", name: "Initial", state });
+    await expect(adapter.rename("v1", "   ")).rejects.toThrow("table_view.name must not be blank");
+    await adapter.rename("v1", "  Updated  ");
+    expect((await adapter.list())[0]?.name).toBe("Updated");
+  });
 });
 
 describe("browser table view adapter", () => {

@@ -62,7 +62,12 @@ async function chooseListboxOption(
   label: string,
   option: string,
 ) {
-  await user.click(screen.getByRole("combobox", { name: label }));
+  const control = screen.getByRole("combobox", { name: label });
+  if (control instanceof HTMLSelectElement) {
+    await user.selectOptions(control, option);
+    return;
+  }
+  await user.click(control);
   await user.click(screen.getByRole("option", { name: option }));
 }
 
@@ -282,7 +287,7 @@ describe("FilterToolbar", () => {
 
     await user.click(screen.getByRole("button", { name: "Name is Beta" }));
     expect(screen.getByRole("button", { name: "Name" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByLabelText("Name operator")).toHaveValue("is");
+    expect(screen.getByLabelText("Name operator")).toHaveValue("equals");
     await user.clear(screen.getByLabelText("Name value"));
     await user.type(screen.getByLabelText("Name value"), "Gamma");
     await user.click(screen.getByRole("button", { name: "Apply" }));
@@ -309,7 +314,7 @@ describe("FilterToolbar", () => {
     expect(screen.getByLabelText("Name value")).toHaveValue("Alpha");
     await user.click(screen.getByRole("button", { name: "Name is Beta" }));
     expect(screen.getByLabelText("Name value")).toHaveValue("Beta");
-    expect(screen.getByLabelText("Name operator")).toHaveValue("is");
+    expect(screen.getByLabelText("Name operator")).toHaveValue("equals");
   });
 
   it("keeps a checklist choice in the draft until Apply", async () => {
@@ -423,7 +428,7 @@ describe("FilterToolbar", () => {
       <Harness initialFilters={[{ columnId: "owner", operator: "equals", value: "morgan" }]} />,
     );
     await user.click(screen.getByRole("button", { name: "Owner is Morgan" }));
-    expect(screen.getByLabelText("Filter mode")).toHaveValue("Condition");
+    expect(screen.getByLabelText("Filter mode")).toHaveValue("condition");
     await chooseListboxOption(user, "Filter mode", "Values");
     expect(screen.getByRole("checkbox", { name: "Morgan" })).toBeChecked();
   });
@@ -553,16 +558,18 @@ describe("FilterToolbar", () => {
     expect(screen.getByRole("button", { name: "Owner is Riley" })).toBeInTheDocument();
   });
 
-  it("selects an operator with the keyboard", async () => {
+  it("selects an operator with the native Select control", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     await openAdd(user);
     await chooseProperty(user, "count");
     await user.type(screen.getByLabelText("Count value"), "3");
-    await user.click(screen.getByRole("combobox", { name: "Count operator" }));
-    await user.keyboard("{ArrowDown}{Enter}");
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Count operator" }),
+      "is greater than",
+    );
 
-    expect(screen.getByLabelText("Count operator")).toHaveValue("is greater than");
+    expect(screen.getByLabelText("Count operator")).toHaveValue("greater_than");
     expect(screen.getByRole("dialog", { name: "Filter" })).toBeInTheDocument();
   });
 
@@ -570,14 +577,13 @@ describe("FilterToolbar", () => {
     const user = userEvent.setup();
     render(<Harness />);
     await openAdd(user);
-    await chooseProperty(user, "name");
-    await user.click(screen.getByRole("combobox", { name: "Name operator" }));
-    expect(screen.getByRole("listbox", { name: "Name operator options" })).toBeInTheDocument();
+    await chooseProperty(user, "owner");
+    await chooseListboxOption(user, "Filter mode", "Condition");
+    await user.click(screen.getByRole("combobox", { name: "Owner value" }));
+    expect(screen.getByRole("listbox", { name: "Owner value options" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
-    expect(
-      screen.queryByRole("listbox", { name: "Name operator options" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox", { name: "Owner value options" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Filter" })).toBeInTheDocument();
 
     await user.keyboard("{Escape}");

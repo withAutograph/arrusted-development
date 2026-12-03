@@ -8,53 +8,19 @@
 // the whole spec.
 
 import {
+  optionalString,
+  rejectUnknownKeys as rejectUnknownSpecKeys,
+  requireArray,
+  requireEnum,
+  requireObject,
+  requireString,
+} from "../../../engines/format/spec-primitives";
+import {
   isKnownCurrencyCode,
   parseIsoCalendarDate,
   TABLE_AGGREGATES,
   type TableAggregate,
 } from "../../../engines/format/table";
-
-// Local pure spec-validation primitives so importing `grouped-grid.validation`
-// (for example via `@arrusted/ui/grid-advanced`) does not pull in the full
-// `@autograph/compositions` registry barrel (and its charting dependencies).
-function requireObject(value: unknown, name: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${name} must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, name: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`${name} must be a non-empty string`);
-  }
-  return value;
-}
-
-function optionalString(value: unknown, name: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  return requireString(value, name);
-}
-
-function requireArray<T>(
-  value: unknown,
-  name: string,
-  map: (item: unknown, index: number) => T,
-): T[] {
-  if (!Array.isArray(value)) {
-    throw new Error(`${name} must be an array`);
-  }
-  return value.map(map);
-}
-
-function requireEnum<const T extends string | number>(
-  value: unknown,
-  allowed: readonly T[],
-  name: string,
-): T {
-  if ((allowed as readonly unknown[]).includes(value)) return value as T;
-  throw new Error(`${name} must be one of ${allowed.join(", ")}`);
-}
 
 export const GROUPED_GRID_COLUMN_FORMATS = [
   "text",
@@ -340,7 +306,5 @@ function rejectUnknownKeys(
   allowed: readonly string[],
   name: string,
 ) {
-  for (const key of Object.keys(value)) {
-    if (!allowed.includes(key)) throw new Error(`${name} has unknown key "${key}"`);
-  }
+  rejectUnknownSpecKeys(value, allowed, name, (path, key) => `${path} has unknown key "${key}"`);
 }

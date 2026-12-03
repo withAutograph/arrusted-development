@@ -441,8 +441,7 @@ function TableHarness(props: {
 async function applyTextFilter(user: ReturnType<typeof userEvent.setup>, value: string) {
   await user.click(screen.getByRole("button", { name: "Add filter" }));
   await user.click(screen.getByRole("button", { name: "Name" }));
-  await user.click(screen.getByRole("combobox", { name: "Filter mode" }));
-  await user.click(screen.getByRole("option", { name: "Condition" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter mode" }), "Condition");
   await user.type(screen.getByLabelText("Name value"), value);
   await user.click(screen.getByRole("button", { name: "Apply" }));
 }
@@ -519,10 +518,8 @@ describe("OperationalDataTable", () => {
     render(<TableHarness />);
     await user.click(screen.getByRole("button", { name: "Add filter" }));
     await user.click(screen.getByRole("button", { name: "Active" }));
-    await user.click(screen.getByRole("combobox", { name: "Filter mode" }));
-    await user.click(screen.getByRole("option", { name: "Condition" }));
-    await user.click(screen.getByRole("combobox", { name: "Active value" }));
-    await user.click(screen.getByRole("option", { name: "Yes" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Filter mode" }), "Condition");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Active value" }), "Yes");
     await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.queryByText("Beta")).not.toBeInTheDocument();
