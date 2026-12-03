@@ -34,6 +34,8 @@ export {
   ChevronRightIcon as ChevronRight,
   ChevronUpIcon as ChevronUp,
   ClipboardDocumentListIcon as ClipboardDocumentList,
+  EllipsisHorizontalIcon as EllipsisHorizontal,
+  ExclamationCircleIcon as ExclamationCircle,
   CurrencyDollarIcon as CurrencyDollar,
   FingerPrintIcon as FingerPrint,
   InboxIcon as Inbox,

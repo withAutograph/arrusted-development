@@ -139,6 +139,7 @@ const gridCssFiles = [
   "cell-editor-mount.css",
   "row-meta-row.css",
   "header-chrome.css",
+  "grouped-grid/grouped-grid.css",
 ].map((file) => readFileSync(path.join(repoRoot, "packages/modules/editable-grid", file), "utf8"));
 
 const bundledStyles = [

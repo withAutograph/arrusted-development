@@ -231,6 +231,21 @@
   --size-date-picker-popover: min(20rem, calc(100vw - 2rem), calc(100vh - 2rem));
   --size-as-of-date-calendar: min(20rem, calc(100vw - 2rem), calc(100vh - 6rem));
 
+  --size-empty-state-icon: 40px;
+  --size-empty-state-text: 480px;
+
+  /* Relation navigator. A spine is wide enough for one line of vertical
+     text. The parent panel keeps a fixed width so the open record gets the
+     rest of the row. */
+  --size-record-stack-spine: 44px;
+  --size-record-stack-panel: 360px;
+  --size-record-stack-height: 640px;
+  --size-record-crumb-max: 200px;
+
+  --duration-fast: 120ms;
+  --duration-medium: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+
   --z-popover: 40;
   --z-overlay: 50;
 
@@ -246,6 +261,16 @@
   --layout-chart-row: 140px 1fr 72px;
   --layout-filter-row: 1fr 140px 1fr;
   --layout-date-picker-month: auto 1fr auto;
+
+  /* Read-only table */
+  /* A sticky header needs a vertical scroll frame. Cap it below the fold. */
+  --size-table-scroll-max-height: min(560px, 70vh);
+  /* A sticky first column never takes more than about half a phone screen. */
+  --size-table-sticky-column-max: min(280px, 45vw);
+  --size-table-wrap-column-min: 200px;
+  --size-table-sort-icon: 12px;
+  /* Hairline shade on the sticky column edge once the body scrolls under it. */
+  --shadow-table-sticky-edge: 6px 0 6px -6px rgba(41, 41, 41, 0.18);
 
   --space-control-x: var(--space-3);
   --space-control-y: var(--space-2);

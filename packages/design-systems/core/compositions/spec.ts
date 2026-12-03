@@ -18,7 +18,16 @@ export type CompositionDefinition<TConfig> = {
   type: string;
   description: string;
   render: CompositionRenderer<TConfig>;
-  validate: (value: unknown) => TConfig;
+  validate: (value: unknown, spec?: CompositionSpec) => TConfig;
+  /** Discovery facts for app-building agents. Runtime authority stays with the host. */
+  capabilities?: {
+    importName: string;
+    importPath?: string;
+    description: string;
+    interactions: readonly string[];
+    example: CompositionSpec<string, TConfig>;
+    status?: "experimental" | "stable";
+  };
 };
 
 export class CompositionRegistry {
@@ -37,8 +46,17 @@ export class CompositionRegistry {
       throw new Error(`unknown composition: ${spec.type}`);
     }
     enforceCompositionSize(spec, trust);
-    const config = definition.validate(spec.config);
+    const config = definition.validate(spec.config, spec);
     return definition.render({ spec: { ...spec, config }, trust });
+  }
+
+  /** Validates a nested spec without rendering it. Unknown types throw. */
+  validate(spec: CompositionSpec): CompositionSpec {
+    const definition = this.definitions.get(spec.type);
+    if (!definition) {
+      throw new Error(`unknown composition: ${spec.type}`);
+    }
+    return { ...spec, config: definition.validate(spec.config, spec) };
   }
 
   list() {
@@ -46,6 +64,31 @@ export class CompositionRegistry {
       type,
       description,
     }));
+  }
+
+  /** JSON-safe examples follow the same validators as saved and generated output. */
+  catalog() {
+    return Array.from(this.definitions.values()).map((definition) => {
+      const capability = definition.capabilities;
+      return {
+        type: definition.type,
+        description: definition.description,
+        importPath: capability?.importPath ?? "@autograph/compositions",
+        status: capability?.status ?? "experimental",
+        trustTiers: ["app", "module", "saved_view", "agent", "storybook"],
+        ...(capability
+          ? {
+              importName: capability.importName,
+              usage: capability.description,
+              interactions: [...capability.interactions],
+              example: {
+                ...capability.example,
+                config: definition.validate(capability.example.config, capability.example),
+              },
+            }
+          : {}),
+      };
+    });
   }
 }
 
@@ -83,6 +126,12 @@ function visitCompositionValue(
   path: string,
   depth: number,
 ) {
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+    throw new Error(`${path} must contain only JSON values for this trust tier`);
+  }
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error(`${path} must contain a finite number`);
+  }
   if (depth > limits.maxDepth) {
     throw new Error(`${path} exceeds maximum composition depth for this trust tier`);
   }
@@ -99,6 +148,13 @@ function visitCompositionValue(
     return;
   }
   if (value && typeof value === "object") {
+    if (
+      !Array.isArray(value) &&
+      Object.getPrototypeOf(value) !== Object.prototype &&
+      Object.getPrototypeOf(value) !== null
+    ) {
+      throw new Error(`${path} must contain only plain objects for this trust tier`);
+    }
     const entries = Object.entries(value);
     if (entries.length > limits.maxObjectKeys) {
       throw new Error(`${path} exceeds maximum object key count for this trust tier`);
@@ -137,4 +193,13 @@ export function requireArray<T>(
     throw new Error(`${name} must be an array`);
   }
   return value.map(map);
+}
+
+export function requireEnum<const T extends string | number>(
+  value: unknown,
+  allowed: readonly T[],
+  name: string,
+): T {
+  if ((allowed as readonly unknown[]).includes(value)) return value as T;
+  throw new Error(`${name} must be one of ${allowed.join(", ")}`);
 }
