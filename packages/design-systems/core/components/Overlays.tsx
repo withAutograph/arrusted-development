@@ -10,7 +10,10 @@ import {
 import { createPortal } from "react-dom";
 
 import { Close } from "../icons";
+import { activeModalStack, escapeBelongsToPopup } from "./modal-stack";
 import { cx, focusRing } from "./utils";
+
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "full";
 
 export type ModalProps = {
   open: boolean;
@@ -18,16 +21,45 @@ export type ModalProps = {
   description?: ReactNode;
   children: ReactNode;
   onClose: () => void;
+  /** The fixed footer. It stays in view while the body scrolls. */
   actions?: ReactNode;
-  size?: "sm" | "md" | "lg";
+  /**
+   * `full` fills the phone screen edge to edge and becomes a large inset
+   * sheet on wider screens. The other sizes cap the width and center.
+   */
+  size?: ModalSize;
   dismissOnBackdropClick?: boolean;
   dismissOnEscape?: boolean;
+  /** Receives focus on open. Without it, the first control in the body does. */
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * Receives focus on close. Without it, focus returns to the element that
+   * had focus when the modal opened, usually the trigger.
+   */
+  returnFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * The modal is working, such as saving. The close button, Escape and the
+   * backdrop do nothing, and focus stays inside the modal.
+   */
+  busy?: boolean;
+  /** `alertdialog` for a confirmation that interrupts the task. */
+  role?: "dialog" | "alertdialog";
+  closeLabel?: string;
+  /**
+   * The id of an element in the body that describes the dialog. Use it when
+   * the main message is body text rather than the header `description`.
+   */
+  describedBy?: string;
+  /** Extra classes for the scrolling body, such as a tighter padding. */
+  bodyClassName?: string;
 };
 
-const modalSizeClass = {
+const modalSizeClass: Record<ModalSize, string> = {
   sm: "max-w-[var(--size-modal-sm)]",
   md: "max-w-[var(--size-modal-md)]",
   lg: "max-w-[var(--size-modal-lg)]",
+  xl: "max-w-[var(--size-modal-xl)]",
+  full: "",
 };
 
 export function Modal(props: ModalProps) {
@@ -41,45 +73,119 @@ export function Modal(props: ModalProps) {
     size = "md",
     dismissOnBackdropClick = true,
     dismissOnEscape = true,
+    initialFocusRef,
+    returnFocusRef,
+    busy = false,
+    role = "dialog",
+    closeLabel = "Close",
+    describedBy,
+    bodyClassName,
   } = props;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const mounted = useExitPresence(open, rootRef);
+  const edges = useScrollEdges(bodyRef, mounted);
+  const requestClose = busy ? undefined : onClose;
+
+  // The element that had focus just before the modal opened. Read during
+  // render, because a child with `autoFocus` moves focus during commit,
+  // before any effect could look.
+  const [trigger, setTrigger] = useState<Element | null>(() =>
+    open && typeof document !== "undefined" ? document.activeElement : null,
+  );
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open && typeof document !== "undefined") setTrigger(document.activeElement);
+  }
 
   useFocusTrap(containerRef, open, {
-    onEscape: dismissOnEscape ? onClose : undefined,
+    onEscape: dismissOnEscape ? requestClose : undefined,
+    initialFocus: () => initialFocusRef?.current ?? firstTabbable(bodyRef.current),
+    returnFocus: () => returnFocusRef?.current ?? trigger,
   });
 
-  if (!open) return null;
+  // A control that turns disabled while it has focus drops focus to <body>.
+  // Keep focus on the dialog while it works so assistive technology stays in it.
+  useEffect(() => {
+    if (!open || !busy) return;
+    const container = containerRef.current;
+    if (container && !container.contains(document.activeElement)) container.focus();
+  }, [open, busy]);
+
+  if (!mounted) return null;
   if (typeof document === "undefined") return null;
+  const state = open ? "open" : "closing";
+  // A confirm with only a header and footer skips the body and its padding.
+  const hasBody = children !== null && children !== undefined && children !== false;
+  const full = size === "full";
   // Portal to <body> so the modal escapes any parent stacking context. Without
   // this, a portaled-sibling overlay (e.g., the Sheet primitive, which portals
   // to body) at the same z-index paints on top because DOM order breaks ties
   // for siblings sharing a stacking context.
   return createPortal(
-    <div className="fixed inset-0 z-[var(--z-overlay)] flex items-center justify-center bg-[var(--color-bg-overlay)] p-[var(--space-6)]">
+    <div
+      ref={rootRef}
+      data-modal-root
+      data-state={state}
+      aria-hidden={open ? undefined : true}
+      inert={open ? undefined : true}
+      className={cx(
+        "fixed inset-0 z-[var(--z-overlay)] flex items-center justify-center",
+        full
+          ? "p-0 sm:p-[var(--size-modal-full-inset)]"
+          : "p-[var(--space-4)] sm:p-[var(--space-6)]",
+        !open && "pointer-events-none",
+      )}
+    >
+      <div
+        aria-hidden="true"
+        data-state={state}
+        className="ds-modal-backdrop absolute inset-0 bg-[var(--color-bg-overlay)]"
+      />
       {dismissOnBackdropClick ? (
         <button
           type="button"
           aria-label="Close modal"
+          tabIndex={-1}
           className="absolute inset-0 cursor-default border-0 bg-transparent p-0"
-          onClick={onClose}
+          onClick={() => requestClose?.()}
         />
       ) : null}
       <section
         ref={containerRef}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
+        aria-describedby={describedBy ?? (description ? descriptionId : undefined)}
+        aria-busy={busy || undefined}
+        data-size={size}
+        data-state={state}
         tabIndex={-1}
+        // The panel takes focus only as a landing spot when the body has no
+        // control. It is not a control, so it shows no ring. An inline style,
+        // because the global `:focus-visible` rule outranks utility classes.
+        style={{ outline: "none" }}
         className={cx(
-          "relative flex max-h-[var(--size-modal-max-height)] w-full flex-col overflow-hidden rounded-[var(--radius-shell)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-raised)]",
+          "ds-modal-panel relative flex w-full flex-col overflow-hidden bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-raised)]",
+          full
+            ? "h-full sm:rounded-[var(--radius-shell)] sm:border sm:border-[var(--color-border-subtle)]"
+            : "max-h-[var(--size-modal-max-height)] rounded-[var(--radius-shell)] border border-[var(--color-border-subtle)]",
           modalSizeClass[size],
         )}
       >
-        <header className="flex items-start justify-between gap-[var(--space-4)] border-b border-[var(--color-border-subtle)] px-[var(--space-5)] py-[var(--space-4)]">
-          <div>
+        <header
+          data-modal-header
+          data-divider={edges.scrolled || undefined}
+          className={cx(
+            "flex shrink-0 items-start justify-between gap-[var(--space-4)] border-b px-[var(--space-5)] py-[var(--space-4)] transition-[border-color] duration-[var(--duration-fast)]",
+            edges.scrolled ? "border-[var(--color-border-subtle)]" : "border-transparent",
+          )}
+        >
+          <div className="min-w-0">
             <h2
               id={titleId}
               className="text-[length:var(--text-section-title)] font-[var(--font-weight-semibold)] text-[var(--color-text-primary)]"
@@ -97,21 +203,38 @@ export function Modal(props: ModalProps) {
           </div>
           <button
             type="button"
-            aria-label="Close"
-            onClick={onClose}
+            aria-label={closeLabel}
+            onClick={() => requestClose?.()}
+            disabled={busy}
             className={cx(
-              "inline-flex h-[var(--size-control-sm)] w-[var(--size-control-sm)] items-center justify-center rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]",
+              "-mr-[var(--space-2)] inline-flex h-[var(--size-control-sm)] w-[var(--size-control-sm)] shrink-0 items-center justify-center rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50",
               focusRing,
             )}
           >
-            <Close className="h-[var(--size-icon-md)] w-[var(--size-icon-md)]" />
+            <Close aria-hidden="true" className="h-[var(--size-icon-md)] w-[var(--size-icon-md)]" />
           </button>
         </header>
-        <div className="min-h-[var(--space-0)] flex-1 overflow-auto px-[var(--space-5)] py-[var(--space-4)]">
-          {children}
-        </div>
+        {hasBody ? (
+          <div
+            ref={bodyRef}
+            data-modal-body
+            className={cx(
+              "min-h-[var(--space-0)] flex-1 overflow-auto overscroll-contain px-[var(--space-5)] pb-[var(--space-5)]",
+              bodyClassName,
+            )}
+          >
+            {children}
+          </div>
+        ) : null}
         {actions ? (
-          <footer className="border-t border-[var(--color-border-subtle)] px-[var(--space-5)] py-[var(--space-4)]">
+          <footer
+            data-modal-footer
+            data-divider={edges.more || undefined}
+            className={cx(
+              "shrink-0 border-t px-[var(--space-5)] py-[var(--space-4)] transition-[border-color] duration-[var(--duration-fast)]",
+              edges.more ? "border-[var(--color-border-subtle)]" : "border-transparent",
+            )}
+          >
             {actions}
           </footer>
         ) : null}
@@ -119,6 +242,74 @@ export function Modal(props: ModalProps) {
     </div>,
     document.body,
   );
+}
+
+/*
+ * Keeps the modal in the DOM after `open` turns false until its exit
+ * animation ends. With reduced motion, or where the browser has no Web
+ * Animations API (jsdom), there is nothing to wait for and the modal leaves
+ * in the same commit, so a test sees it gone at once.
+ */
+function useExitPresence(open: boolean, rootRef: RefObject<HTMLElement | null>): boolean {
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+  const closing = mounted && !open;
+
+  useLayoutEffect(() => {
+    if (!closing) return;
+    const root = rootRef.current;
+    const animations =
+      root && typeof root.getAnimations === "function" ? root.getAnimations({ subtree: true }) : [];
+    if (animations.length === 0) {
+      setMounted(false);
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (!cancelled) setMounted(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [closing, rootRef]);
+
+  return mounted;
+}
+
+/*
+ * Shows the header divider once the body scrolls away from its top, and the
+ * footer divider while more content sits below the fold. A short body that
+ * never scrolls shows neither, so a simple confirm reads as one surface.
+ */
+function useScrollEdges(
+  bodyRef: RefObject<HTMLElement | null>,
+  active: boolean,
+): { scrolled: boolean; more: boolean } {
+  const [edges, setEdges] = useState({ scrolled: false, more: false });
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const update = () => {
+      const scrolled = body.scrollTop > 0;
+      const more = body.scrollTop + body.clientHeight < body.scrollHeight - 1;
+      setEdges((current) =>
+        current.scrolled === scrolled && current.more === more ? current : { scrolled, more },
+      );
+    };
+    update();
+    body.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(body);
+    for (const child of Array.from(body.children)) observer?.observe(child);
+    return () => {
+      body.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [active, bodyRef]);
+
+  return edges;
 }
 
 const TABBABLE_SELECTOR = [
@@ -130,13 +321,16 @@ const TABBABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+function firstTabbable(root: HTMLElement | null): HTMLElement | null {
+  return root?.querySelector<HTMLElement>(TABBABLE_SELECTOR) ?? null;
+}
+
 let activeTrapCount = 0;
 let savedBodyOverflow: string | null = null;
 let savedBodyPosition: string | null = null;
 let savedBodyTop: string | null = null;
 let savedBodyWidth: string | null = null;
 let savedScrollY = 0;
-const activeTrapStack: symbol[] = [];
 
 function lockBodyScroll() {
   if (activeTrapCount === 0) {
@@ -173,17 +367,23 @@ function unlockBodyScroll() {
   savedScrollY = 0;
 }
 
+type FocusTrapOptions = {
+  onEscape?: () => void;
+  initialFocus?: () => HTMLElement | null | undefined;
+  returnFocus?: () => Element | null | undefined;
+};
+
 function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
   active: boolean,
-  options: { onEscape?: () => void } = {},
+  options: FocusTrapOptions = {},
 ) {
-  const onEscapeRef = useRef(options.onEscape);
+  const optionsRef = useRef(options);
   const [trapId] = useState(() => Symbol("focus-trap"));
 
   useEffect(() => {
-    onEscapeRef.current = options.onEscape;
-  }, [options.onEscape]);
+    optionsRef.current = options;
+  });
 
   useEffect(() => {
     if (!active) {
@@ -194,27 +394,31 @@ function useFocusTrap(
       return;
     }
 
-    const previousActiveElement = document.activeElement;
-    activeTrapStack.push(trapId);
-    const initialTabbable = container.querySelector<HTMLElement>(TABBABLE_SELECTOR);
-    const initialFocusTarget = initialTabbable ?? container;
+    activeModalStack.push(trapId);
     if (!container.contains(document.activeElement)) {
+      const initialFocusTarget = optionsRef.current.initialFocus?.() ?? container;
       initialFocusTarget.focus();
     }
     lockBodyScroll();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (activeTrapStack[activeTrapStack.length - 1] !== trapId) {
+      // Only the top modal of a stack answers the keyboard.
+      if (activeModalStack[activeModalStack.length - 1] !== trapId) {
         return;
       }
       if (event.key === "Escape") {
+        // A control inside the modal that closes its own popup on Escape
+        // (a listbox, a date picker) marks the event handled. Let it win.
+        if (event.defaultPrevented) return;
+        // An open popup (a date field calendar, a portaled filter panel)
+        // closes itself through its own Escape listener. Leave the event
+        // alone so it gets there; a Sheet under the modal ignores it.
+        if (escapeBelongsToPopup(container, event.target)) return;
         event.preventDefault();
-        // Stop other document-level Escape listeners (notably Sheet's, when
-        // Modal is stacked over a Sheet) from also firing and re-entering
-        // their own close path. Without this, Sheet — registered first — would
-        // run its Escape handler before Modal here.
+        // The listener sits on <body>, below document-level Escape listeners
+        // such as Sheet's. Stopping here keeps a Sheet under the modal open.
         event.stopImmediatePropagation();
-        onEscapeRef.current?.();
+        optionsRef.current.onEscape?.();
         return;
       }
       if (event.key !== "Tab") {
@@ -244,22 +448,24 @@ function useFocusTrap(
           event.preventDefault();
           last.focus();
         }
-      } else if (focused === last || focused === container) {
+      } else if (focused === last) {
         event.preventDefault();
         first.focus();
       }
     };
 
-    document.addEventListener("keydown", handleKeyDown);
+    const listenerTarget = document.body;
+    listenerTarget.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      const trapIndex = activeTrapStack.lastIndexOf(trapId);
+      listenerTarget.removeEventListener("keydown", handleKeyDown);
+      const trapIndex = activeModalStack.lastIndexOf(trapId);
       if (trapIndex !== -1) {
-        activeTrapStack.splice(trapIndex, 1);
+        activeModalStack.splice(trapIndex, 1);
       }
       unlockBodyScroll();
-      if (previousActiveElement instanceof HTMLElement) {
-        previousActiveElement.focus();
+      const returnTarget = optionsRef.current.returnFocus?.();
+      if (returnTarget instanceof HTMLElement && returnTarget.isConnected) {
+        returnTarget.focus();
       }
     };
   }, [active, containerRef, trapId]);

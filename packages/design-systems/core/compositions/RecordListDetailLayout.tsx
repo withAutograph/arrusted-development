@@ -20,6 +20,8 @@ export type RecordListDetailLayoutProps = {
   hasSelection: boolean;
   /** Keeps an existing wide selection visible while deferring constrained detail until opted in. */
   showDetailOnConstrained?: boolean;
+  /** Stacks list above detail on constrained containers when list items are read-only snapshots. */
+  stackOnConstrained?: boolean;
   /** The current controlled record id, used to restore focus after Back. */
   selectedId?: string;
   onBack: () => void;
@@ -38,6 +40,7 @@ export function RecordListDetailLayout(props: RecordListDetailLayoutProps) {
     detail,
     hasSelection,
     showDetailOnConstrained = true,
+    stackOnConstrained = false,
     selectedId,
     onBack,
     backLabel = "Back",
@@ -48,7 +51,7 @@ export function RecordListDetailLayout(props: RecordListDetailLayoutProps) {
   const detailRef = useRef<HTMLDivElement>(null);
   const backContainerRef = useRef<HTMLDivElement>(null);
   const previousHasSelection = useRef(hasSelection);
-  const hasConstrainedDetail = hasSelection && showDetailOnConstrained;
+  const hasConstrainedDetail = !stackOnConstrained && hasSelection && showDetailOnConstrained;
   const listUsesDetailVisibility = typeof list === "function";
   const previousHasConstrainedDetail = useRef(hasConstrainedDetail);
   const previousSelectedItemId = useRef<string | undefined>(undefined);
@@ -128,7 +131,7 @@ export function RecordListDetailLayout(props: RecordListDetailLayoutProps) {
           tabIndex={-1}
           className={cx(
             "min-w-[var(--space-0)] focus:outline-none",
-            !hasConstrainedDetail && "hidden @3xl/record-list-detail:block",
+            !stackOnConstrained && !hasConstrainedDetail && "hidden @3xl/record-list-detail:block",
           )}
         >
           {hasConstrainedDetail ? (

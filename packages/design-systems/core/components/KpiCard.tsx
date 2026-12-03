@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { IconComponent } from "../icons";
 import { Check } from "../icons";
 import { cx } from "./utils";
+import { Surface } from "./Surface";
 
 export function KpiPill({ label, emphasis }: { label: ReactNode; emphasis?: boolean }) {
   return (
@@ -42,10 +43,12 @@ export function KpiCard(props: KpiCardProps) {
     className,
   } = props;
   return (
-    <section
+    <Surface
+      as="section"
+      appearance="raised"
       data-kpi-card
       className={cx(
-        "flex min-w-[var(--space-0)] flex-col gap-[var(--space-2)] rounded-[var(--radius-card-lg)] bg-[var(--color-bg-surface)] p-[var(--space-6)] shadow-[var(--shadow-card-soft)]",
+        "flex min-w-[var(--space-0)] flex-col gap-[var(--space-2)] p-[var(--space-6)]",
         className,
       )}
     >
@@ -97,10 +100,14 @@ export function KpiCard(props: KpiCardProps) {
           {action}
         </div>
       ) : null}
-    </section>
+    </Surface>
   );
 }
 
 export function KpiCardGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-1 gap-[var(--space-4)] sm:grid-cols-2">{children}</div>;
+  return (
+    <div className="grid grid-cols-1 gap-[var(--space-4)] sm:grid-cols-2 lg:grid-cols-4">
+      {children}
+    </div>
+  );
 }

@@ -36,6 +36,8 @@ export {
   ClipboardDocumentListIcon as ClipboardDocumentList,
   EllipsisHorizontalIcon as EllipsisHorizontal,
   ExclamationCircleIcon as ExclamationCircle,
+  ExclamationTriangleIcon as ExclamationTriangle,
+  InformationCircleIcon as InformationCircle,
   CurrencyDollarIcon as CurrencyDollar,
   FingerPrintIcon as FingerPrint,
   InboxIcon as Inbox,

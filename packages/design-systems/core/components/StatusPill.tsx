@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Badge, type BadgeTone } from "./Display";
+import { Badge, type BadgeTone, type BadgeVariant } from "./Display";
 import { cx } from "./utils";
 
 export type StatusPillTone = BadgeTone;
@@ -10,20 +10,22 @@ export type StatusPillProps = {
   detail?: ReactNode;
   className?: string;
   size?: "xs" | "sm";
+  variant?: BadgeVariant;
 };
 
 export function StatusPill(props: StatusPillProps) {
-  const { label, tone = "neutral", detail, className, size = "sm" } = props;
+  const { label, tone = "neutral", detail, className, size = "sm", variant } = props;
   return (
     <Badge
       tone={tone}
       size={size}
-      className={cx("max-w-full flex-wrap gap-[var(--space-1)]", className)}
+      variant={variant}
+      className={cx("max-w-full gap-[var(--space-1-5)] whitespace-normal", className)}
     >
       <span
         aria-hidden="true"
         className={cx(
-          "h-[var(--size-status-dot)] w-[var(--size-status-dot)] shrink-0 rounded-[var(--radius-pill)]",
+          "size-[calc(var(--size-status-dot)-2px)] shrink-0 rounded-[var(--radius-pill)]",
           statusDotClass[tone],
         )}
       />
@@ -42,5 +44,5 @@ const statusDotClass: Record<StatusPillTone, string> = {
   success: "bg-[var(--color-status-success)]",
   warning: "bg-[var(--color-status-warning)]",
   danger: "bg-[var(--color-status-danger)]",
-  info: "bg-[var(--color-action-primary)]",
+  info: "bg-[var(--color-status-info)]",
 };

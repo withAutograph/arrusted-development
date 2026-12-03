@@ -1,11 +1,14 @@
 export * from "./as-of-date-pill";
+export * from "./Avatar";
 export * from "./Button";
 export * from "./ConfirmButton";
+export * from "./ConfirmDialog";
 export * from "./date-picker";
 export * from "./DateField";
 export * from "./DecisionOptionCard";
 export * from "./DescriptionList";
 export * from "./Display";
+export * from "./Surface";
 export * from "./Disclosure";
 export * from "./EmptyState";
 export * from "./editors/bool-cell-editor";
@@ -20,6 +23,8 @@ export * from "./editors/text-cell-editor";
 export * from "./editors/text-list-editor";
 export * from "./editors/value-select";
 export * from "./FormControls";
+export * from "./FormModal";
+export * from "./InlineBanner";
 export * from "./KpiCard";
 export {
   NativeSelect,
@@ -37,12 +42,14 @@ export type {
 export * from "./Overlays";
 export * from "./PageTabs";
 export * from "./PageHeader";
+export * from "./ProgressBar";
 export * from "./RecordList";
 export * from "./Breadcrumbs";
 export * from "./ScanSummary";
 export * from "./searchable-listbox";
 export * from "./SegmentedControl";
 export * from "./sheet";
+export * from "./Skeleton";
 export * from "./toast";
 export * from "./StatusPill";
 export * from "./Tag";
