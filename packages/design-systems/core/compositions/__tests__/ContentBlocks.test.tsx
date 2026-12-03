@@ -132,4 +132,115 @@ describe("page_sections", () => {
       expect.arrayContaining(["banner", "description_list", "empty_state", "page_sections"]),
     );
   });
+
+  it("renders formatted data_table blocks at the agent boundary and rich nested blocks at the app boundary", () => {
+    const agentRender = render(
+      <>
+        {compositionRegistry.render(
+          {
+            type: "page_sections",
+            title: "Project summary",
+            config: {
+              sections: [
+                {
+                  id: "table",
+                  span: "full",
+                  type: "data_table",
+                  config: {
+                    ariaLabel: "Project budgets",
+                    columns: [
+                      { id: "project", label: "Project", format: "text" },
+                      {
+                        id: "status",
+                        label: "Status",
+                        format: "badge",
+                        badgeTones: { Active: "success" },
+                      },
+                      { id: "budget", label: "Budget", format: "currency", currency: "USD" },
+                    ],
+                    rows: [
+                      { project: "Atlas", status: "Active", budget: 120_000 },
+                      { project: "Beacon", status: "Active", budget: 80_000 },
+                    ],
+                    footer: [{ id: "total", cells: { project: "Total", budget: 200_000 } }],
+                  },
+                },
+              ],
+            },
+          },
+          "agent",
+        )}
+      </>,
+    );
+
+    expect(screen.getByRole("table", { name: "Project budgets" })).toBeVisible();
+    expect(screen.getByText("$200,000.00")).toBeVisible();
+    agentRender.unmount();
+
+    render(
+      <>
+        {compositionRegistry.render(
+          {
+            type: "page_sections",
+            title: "Detailed workspace blocks",
+            config: {
+              sections: [
+                {
+                  id: "totals",
+                  span: "half",
+                  type: "data_table",
+                  config: {
+                    ariaLabel: "Computed totals",
+                    columns: [
+                      { id: "project", label: "Project", format: "text" },
+                      { id: "budget", label: "Budget", format: "currency", currency: "USD" },
+                    ],
+                    rows: [
+                      { project: "Atlas", budget: 120_000 },
+                      { project: "Beacon", budget: 80_000 },
+                    ],
+                    footer: [
+                      { id: "total", cells: { project: "Total", budget: { aggregate: "sum" } } },
+                    ],
+                  },
+                },
+                {
+                  id: "detail",
+                  span: "half",
+                  type: "record_detail",
+                  config: {
+                    title: "Project Atlas",
+                    tabs: [
+                      { id: "overview", label: "Overview" },
+                      { id: "milestones", label: "Milestones" },
+                    ],
+                    tabSections: [
+                      {
+                        id: "summary",
+                        tabId: "overview",
+                        title: "Summary",
+                        items: [{ type: "field", id: "lead", label: "Lead", value: "Casey" }],
+                      },
+                      {
+                        id: "dates",
+                        tabId: "milestones",
+                        title: "Schedule",
+                        items: [{ type: "field", id: "target", label: "Target", value: "Nov 30" }],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          "app",
+        )}
+      </>,
+    );
+
+    expect(screen.getByRole("table", { name: "Computed totals" })).toBeVisible();
+    expect(screen.getByText("$200,000.00")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Casey")).toBeVisible();
+  });
 });

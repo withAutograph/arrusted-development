@@ -36,9 +36,11 @@ backslashes.
 
 ## Read-only Markdown
 
-Use `MarkdownDocument` to display the supported Markdown subset. It uses the
-same schema and link policy as the editor. All rendering passes through the
-TipTap document schema.
+Use `MarkdownDocument` to display the supported Markdown subset. It parses
+Markdown through the same TipTap schema and link policy as `RichTextEditor` and
+renders semantic React elements directly, so `MarkdownDocument`,
+`DocumentView`, and `DocumentGenerator` previews render complete HTML during
+server-side rendering without a browser DOM.
 
 ## Document card and PDF preview
 
