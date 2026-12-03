@@ -319,7 +319,12 @@ describe("SearchableListbox", () => {
     const combobox = screen.getByRole("combobox", { name: "Project" });
     fireEvent.keyDown(combobox, { key: "Escape" });
     fireEvent.keyDown(combobox, { key: "Tab" });
-    expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(["Escape", "Tab"]);
+
+    fireEvent.click(combobox);
+    expect(combobox).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(combobox, { key: "Escape" });
+    expect(combobox).toHaveAttribute("aria-expanded", "false");
+    expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(["Escape", "Tab", "Escape"]);
   });
 
   it("closes on Escape but preserves closed input and form keyboard behavior", () => {

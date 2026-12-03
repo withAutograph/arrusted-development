@@ -1007,6 +1007,7 @@ function RecordDetailSelectEditor(props: {
     props.field.options?.find((option) => option.value === props.value)?.label ?? "";
   const [previousSync, setPreviousSync] = useState({ value: props.value, label: selectedLabel });
   const [query, setQuery] = useState(selectedLabel);
+  const escapeConsumedRef = useRef(false);
   if (previousSync.value !== props.value || previousSync.label !== selectedLabel) {
     setPreviousSync({ value: props.value, label: selectedLabel });
     setQuery(selectedLabel);
@@ -1031,10 +1032,17 @@ function RecordDetailSelectEditor(props: {
     <div
       onBlurCapture={() => setQuery(selectedLabel)}
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape") setQuery(selectedLabel);
+        if (event.key === "Escape") {
+          const popupOpen =
+            event.target instanceof HTMLElement &&
+            event.target.getAttribute("aria-expanded") === "true";
+          escapeConsumedRef.current = popupOpen || query !== selectedLabel;
+          setQuery(selectedLabel);
+        }
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && query !== selectedLabel) {
+        if (event.key === "Escape" && escapeConsumedRef.current) {
+          escapeConsumedRef.current = false;
           event.preventDefault();
           event.stopPropagation();
         }

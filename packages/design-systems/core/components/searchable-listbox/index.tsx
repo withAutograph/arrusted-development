@@ -289,7 +289,6 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
       }
     } else if (event.key === "Escape" && open) {
       event.preventDefault();
-      event.stopPropagation();
       setOpen(false);
     }
   }
