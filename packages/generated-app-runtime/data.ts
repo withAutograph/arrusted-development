@@ -1198,7 +1198,9 @@ export function createDataClient<const D extends DataDefinition>(
           rawTypes.length > 20 ||
           !rawTypes.every((item) => typeof item === "string" && item.trim().length > 0)
         ) {
-          invalid("includePendingDrafts.changeTypes must be a non-empty array of up to 20 non-empty strings");
+          invalid(
+            "includePendingDrafts.changeTypes must be a non-empty array of up to 20 non-empty strings",
+          );
         }
         pendingDraftWire = {
           include_pending_drafts: true,

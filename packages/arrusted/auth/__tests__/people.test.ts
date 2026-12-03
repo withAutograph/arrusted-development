@@ -307,10 +307,7 @@ describe("@arrusted/auth server & people helpers", () => {
       // Symlinked target file inside .local/credentials is refused without touching victim
       const victimFile = path.join(outer, "victim.txt");
       writeFileSync(victimFile, "preserve-me");
-      const linkTarget = path.join(
-        symlinkedCwd,
-        ".local/credentials/auth_crm--eve@acme.test.txt",
-      );
+      const linkTarget = path.join(symlinkedCwd, ".local/credentials/auth_crm--eve@acme.test.txt");
       symlinkSync(victimFile, linkTarget);
       expect(() =>
         writeGeneratedPasswordFile("eve@acme.test", "ShouldNotWrite", "auth_crm", symlinkedCwd),

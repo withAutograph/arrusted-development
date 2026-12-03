@@ -80,27 +80,28 @@ export type DataQueryRequest<M extends string, F extends string, N extends F, Mo
       include_pending_drafts?: false;
       pending_draft_change_types?: never;
     }
-) & (
-  | {
-      kind: "list";
-      select?: readonly (F | "id" | "external_key" | "$version")[];
-      limit?: number;
-      offset?: number;
-      group_by?: never;
-      metrics?: never;
-    }
-  | {
-      kind: "aggregate";
-      select?: never;
-      limit?: never;
-      offset?: never;
-      group_by?:
-        | readonly []
-        | readonly [QueryGroup<F, N, Money>]
-        | readonly [QueryGroup<F, N, Money>, QueryGroup<F, N, Money>];
-      metrics: BoundedMetrics<QueryMetric<F>>;
-    }
-);
+) &
+  (
+    | {
+        kind: "list";
+        select?: readonly (F | "id" | "external_key" | "$version")[];
+        limit?: number;
+        offset?: number;
+        group_by?: never;
+        metrics?: never;
+      }
+    | {
+        kind: "aggregate";
+        select?: never;
+        limit?: never;
+        offset?: never;
+        group_by?:
+          | readonly []
+          | readonly [QueryGroup<F, N, Money>]
+          | readonly [QueryGroup<F, N, Money>, QueryGroup<F, N, Money>];
+        metrics: BoundedMetrics<QueryMetric<F>>;
+      }
+  );
 export type TenantSchemaRequest = {
   customer_id: string;
   actor_id: string;
