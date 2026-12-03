@@ -63,19 +63,28 @@ manifest: #AppManifest & {
 
 ## Typed Drafts & Agent Runs
 
-The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.2`):
+The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.2`). Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
 
 ```ts
-const run = await agentOps.agentRuns.record({
+const run = await ops.agentRuns.record({
+  agentIdentityId: "message-agent",
   status: "completed",
   sourceArtifacts: [{ sourceId: "msg-1" }],
   finalOutputs: { proposed: 1 },
 });
 
+const agentOps = createOperations(
+  runtime.dataContext({
+    actorId: "message-agent",
+    sourceKind: "agent",
+    sourceRef: run.run_id,
+    authorize,
+  }),
+);
+
 const draft = await agentOps.apply({
   writes: [agentOps.order.writes.update(target, { status: "confirmed" })],
   mode: "draft",
-  sourceRef: run.run_id,
   notes: "Proposed update",
   effectiveStart: "2026-01-15",
   idempotencyKey: `draft-${run.run_id}`,

@@ -462,10 +462,10 @@ export type WriteOptions = {
   effectiveStart: string;
   idempotencyKey: string;
   notes?: string;
+  sourceRef?: string;
 };
 export type ApplyOptions = WriteOptions & {
   mode?: "mainline" | "draft";
-  sourceRef?: string;
   changeTypeId?: string;
 };
 export type DraftListInput = {
@@ -573,6 +573,7 @@ export type DataSession = {
   lockSchemaActivation?(): Promise<void>;
   actorId: string;
   sourceKind: string;
+  sourceRef?: string;
 };
 type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   /** Read whether this generated field is active for use in an authorized form. */
@@ -1652,13 +1653,19 @@ export function createDataClient<const D extends DataDefinition>(
               }),
         });
       }
+      const effectiveSourceRef = input.sourceRef ?? db.sourceRef;
+      if (
+        effectiveSourceRef !== undefined &&
+        (typeof effectiveSourceRef !== "string" || !effectiveSourceRef.trim())
+      )
+        invalid("sourceRef must be a non-empty string");
       const request = {
         // The locked kernel operation binds the actual active revision. Keep the request
         // stable across the additive cutover so exact replays can return their old receipt.
         ...(omitSchemaRevisionId ? {} : { schema_revision_id: active.schema_revision_id }),
         actor_id: db.actorId,
         source_kind: db.sourceKind,
-        ...(input.sourceRef === undefined ? {} : { source_ref: input.sourceRef }),
+        ...(effectiveSourceRef === undefined ? {} : { source_ref: effectiveSourceRef }),
         ...(input.changeTypeId === undefined ? {} : { change_type_id: input.changeTypeId }),
         idempotency_key: input.idempotencyKey,
         mode,
@@ -1916,7 +1923,7 @@ export function createDataClient<const D extends DataDefinition>(
       return write;
     };
     const mutation = (kind: "create" | "update" | "delete", input: Record<string, unknown>) => {
-      const { effectiveStart, idempotencyKey, notes, ...payload } = input;
+      const { effectiveStart, idempotencyKey, notes, sourceRef, ...payload } = input;
       if (kind === "create") {
         const hex = createHash("sha256")
           .update(
@@ -1935,6 +1942,7 @@ export function createDataClient<const D extends DataDefinition>(
         effectiveStart: effectiveStart as string,
         idempotencyKey: idempotencyKey as string,
         ...(notes === undefined ? {} : { notes: notes as string }),
+        ...(sourceRef === undefined ? {} : { sourceRef: sourceRef as string }),
         writes: [prepare(kind, payload)],
       });
     };
@@ -2187,7 +2195,13 @@ export function createDataClient<const D extends DataDefinition>(
         return rows[0] ?? null;
       },
       create: async (values: unknown, options: Record<string, unknown>) => {
-        keys(object(options), ["effectiveStart", "idempotencyKey", "notes", "metadataPatch"]);
+        keys(object(options), [
+          "effectiveStart",
+          "idempotencyKey",
+          "notes",
+          "sourceRef",
+          "metadataPatch",
+        ]);
         return mutation("create", { ...options, values });
       },
       update: async (target: unknown, values: unknown, options: Record<string, unknown>) => {
@@ -2195,6 +2209,7 @@ export function createDataClient<const D extends DataDefinition>(
           "effectiveStart",
           "idempotencyKey",
           "notes",
+          "sourceRef",
           "metadataPatch",
           "clear",
           "ifVersion",
@@ -2206,7 +2221,13 @@ export function createDataClient<const D extends DataDefinition>(
         });
       },
       delete: async (target: unknown, options: Record<string, unknown>) => {
-        keys(object(options), ["effectiveStart", "idempotencyKey", "notes", "ifVersion"]);
+        keys(object(options), [
+          "effectiveStart",
+          "idempotencyKey",
+          "notes",
+          "sourceRef",
+          "ifVersion",
+        ]);
         return mutation("delete", {
           ...options,
           id: targetId(target, model.id),
