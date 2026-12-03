@@ -4,6 +4,7 @@ These docs are the source of truth for Autograph.
 
 ## Reading Order
 
+0. [What Is Arrusted?](what-is-arrusted.md): product thesis, plain-language capabilities (Build / Model / Operate), agent-native MCP architecture, and substrate overview.
 1. [Arrusted Roadmap](roadmap.md): single source of truth for the post-`0.1.0-alpha.2` roadmap, package keep/hold/cut posture, and GitHub Milestones.
 2. [Principles](principles.md): durable architecture, invariants, and committed decisions.
 3. [Contracts](contracts.md): schema lifecycle, row-version storage, write/read APIs, and layer boundaries.

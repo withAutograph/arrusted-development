@@ -51,6 +51,7 @@ Run checks and tests with `mise run check` and `mise run test`.
   CSV import.
 
 Architecture and rules:
+- [What is arrusted?](docs/what-is-arrusted.md)
 - [AGENTS.md](AGENTS.md)
 - [principles](docs/principles.md)
 - [contracts](docs/contracts.md)
