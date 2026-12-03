@@ -158,6 +158,9 @@ local exhaustiveCheck = new Mapping<String, Step> {
     glob = "{packages/design-systems/**/*,.config/mise/scripts/repository/{check-design-system-branding{,.test}.ts,source-analysis.ts}}"
     check = "mise exec --no-deps -- bun .config/mise/scripts/repository/check-design-system-branding.ts && mise exec --no-deps -- bunx vitest run .config/mise/scripts/repository/check-design-system-branding.test.ts --silent"
   }
+  ["check:confidential-terms"] = new Step {
+    check = "mise exec --no-deps -- bun .config/mise/scripts/repository/check-confidential-terms.ts {{ files }}"
+  }
 }
 
 local affectedKonsistent = new Mapping<String, Step> {
