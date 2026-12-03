@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { FormModal } from "../../../components/FormModal";
 import { DocumentCard, PdfDocumentPreview } from "../DocumentCard";
+import { validateDocumentViewSpec } from "../DocumentView.validation";
 import { MarkdownDocument } from "../MarkdownDocument";
 import { RichTextEditor } from "../RichTextEditor";
 import {
@@ -28,6 +29,7 @@ describe("document safety", () => {
     expect(isSafeDocumentUrl("https://example.com/file")).toBe(true);
     expect(isSafeDocumentUrl("mailto:owner@example.com")).toBe(true);
     expect(isSafeDocumentUrl("/documents/item-alpha")).toBe(true);
+    expect(isSafeDocumentUrl("?q=alpha")).toBe(true);
     expect(isSafeDocumentUrl("javascript:alert(1)")).toBe(false);
     expect(isSafeDocumentUrl("//example.com/file")).toBe(false);
     expect(isSafeDocumentUrl("/\\example.com/file")).toBe(false);
@@ -157,6 +159,22 @@ describe("RichTextEditor", () => {
     await waitFor(() => expect(dirtyChanges.at(-1)).toBe(true));
     await userEvent.click(screen.getByRole("button", { name: "Mark saved" }));
     await waitFor(() => expect(dirtyChanges.at(-1)).toBe(false));
+  });
+
+  it("keeps untouched alternative Markdown syntax clean against an equal baseline", async () => {
+    const dirtyChanges: boolean[] = [];
+    render(
+      <RichTextEditor
+        value="* Item"
+        baselineValue="* Item"
+        onChange={() => undefined}
+        onDirtyChange={(dirty) => dirtyChanges.push(dirty)}
+      />,
+    );
+    await screen.findByRole("textbox", { name: "Document content" });
+    await waitFor(() => expect(dirtyChanges.length).toBeGreaterThan(0));
+    expect(dirtyChanges).not.toContain(true);
+    expect(dirtyChanges.at(-1)).toBe(false);
   });
 
   it("inserts pasted HTML-shaped text as plain text", async () => {
@@ -296,6 +314,17 @@ describe("MarkdownDocument", () => {
     const link = await screen.findByRole("link", { name: "Open item" });
     expect(link).toHaveAttribute("href", "/documents/item-alpha");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("preserves query-relative links accepted by validateDocumentViewSpec", async () => {
+    const spec = validateDocumentViewSpec({
+      title: "Search",
+      body: "[Search](?q=alpha)",
+    });
+    render(<MarkdownDocument value={spec.body} />);
+
+    const link = await screen.findByRole("link", { name: "Search" });
+    expect(link).toHaveAttribute("href", "?q=alpha");
   });
 
   it("renders unsafe link labels without browser navigation", async () => {

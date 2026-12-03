@@ -20,7 +20,7 @@ const MARKDOWN_LINK = /\[[^\]]*\]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)/g;
  */
 export function isSafeDocumentUrl(value: string, options?: { pdfPreview?: boolean }): boolean {
   if (hasUnsafeUrlCharacters(value)) return false;
-  if (/^(?:#|\/(?!\/)|\.\.?\/)/.test(value)) return true;
+  if (/^(?:[?#]|\/(?!\/)|\.\.?\/)/.test(value)) return true;
   if (options?.pdfPreview) {
     return /^(?:https?:\/\/|blob:https?:\/\/)/i.test(value);
   }

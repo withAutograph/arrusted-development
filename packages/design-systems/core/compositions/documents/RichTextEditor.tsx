@@ -60,6 +60,19 @@ function documentExtensions(openLinks: boolean) {
   ];
 }
 
+function canonicalizeWithEditor(editor: Editor, markdown: string): string {
+  if (!editor.markdown) return markdown;
+  try {
+    const parsed = editor.markdown.parse(markdown);
+    const docJson = parsed.content?.length
+      ? editor.schema.nodeFromJSON(parsed).toJSON()
+      : { type: "doc", content: [{ type: "paragraph" }] };
+    return editor.markdown.serialize(docJson);
+  } catch {
+    return markdown;
+  }
+}
+
 export function RichTextEditor(props: RichTextEditorProps) {
   const {
     value,
@@ -75,7 +88,9 @@ export function RichTextEditor(props: RichTextEditorProps) {
   const [initialBaseline] = useState(normalizedValue);
   const normalizedBaseline =
     baselineValue === undefined ? initialBaseline : normalizeDocumentMarkdown(baselineValue);
-  const baselineRef = useRef(normalizedBaseline);
+  const rawBaselineRef = useRef(normalizedBaseline);
+  const baselineCacheRef = useRef<{ raw: string; canonical: string } | null>(null);
+  const lastSyncedRef = useRef<{ editor: Editor; value: string } | null>(null);
   const lastValidatedMarkdownRef = useRef<string | null>(null);
   const callbacksRef = useRef({ onChange, onDirtyChange, onValidationChange });
   const [linkEditorOpen, setLinkEditorOpen] = useState(false);
@@ -86,9 +101,20 @@ export function RichTextEditor(props: RichTextEditorProps) {
   const linkButtonRef = useRef<HTMLButtonElement>(null);
   const extensions = useMemo(() => documentExtensions(readOnly), [readOnly]);
 
+  function getCanonicalBaseline(currentEditor: Editor): string {
+    const raw = rawBaselineRef.current;
+    if (baselineCacheRef.current?.raw !== raw) {
+      baselineCacheRef.current = {
+        raw,
+        canonical: canonicalizeWithEditor(currentEditor, raw),
+      };
+    }
+    return baselineCacheRef.current.canonical;
+  }
+
   useEffect(() => {
     callbacksRef.current = { onChange, onDirtyChange, onValidationChange };
-    baselineRef.current = normalizedBaseline;
+    rawBaselineRef.current = normalizedBaseline;
   });
 
   const editor = useEditor(
@@ -115,8 +141,12 @@ export function RichTextEditor(props: RichTextEditorProps) {
       },
       onUpdate({ editor: currentEditor }) {
         const markdown = currentEditor.getMarkdown();
+        lastSyncedRef.current = {
+          editor: currentEditor,
+          value: normalizeDocumentMarkdown(markdown),
+        };
         callbacksRef.current.onChange?.(markdown);
-        callbacksRef.current.onDirtyChange?.(markdown !== baselineRef.current);
+        callbacksRef.current.onDirtyChange?.(markdown !== getCanonicalBaseline(currentEditor));
         if (lastValidatedMarkdownRef.current !== markdown) {
           lastValidatedMarkdownRef.current = markdown;
           callbacksRef.current.onValidationChange?.(validateDocumentMarkdown(markdown));
@@ -137,18 +167,27 @@ export function RichTextEditor(props: RichTextEditorProps) {
   }, [editor, readOnly]);
 
   useEffect(() => {
-    if (!editor || editor.getMarkdown() === normalizedValue) return;
+    if (!editor) return;
+    rawBaselineRef.current = normalizedBaseline;
+    callbacksRef.current.onDirtyChange?.(editor.getMarkdown() !== getCanonicalBaseline(editor));
+  }, [editor, normalizedBaseline]);
+
+  useEffect(() => {
+    if (
+      !editor ||
+      (lastSyncedRef.current?.editor === editor && lastSyncedRef.current.value === normalizedValue)
+    ) {
+      return;
+    }
+    lastSyncedRef.current = { editor, value: normalizedValue };
+    const canonicalValue = canonicalizeWithEditor(editor, normalizedValue);
+    if (editor.getMarkdown() === canonicalValue) return;
     editor.commands.setContent(normalizedValue, {
       contentType: "markdown",
       emitUpdate: false,
     });
-    callbacksRef.current.onDirtyChange?.(normalizedValue !== normalizedBaseline);
-  }, [editor, normalizedBaseline, normalizedValue]);
-
-  useEffect(() => {
-    if (!editor) return;
-    callbacksRef.current.onDirtyChange?.(editor.getMarkdown() !== normalizedBaseline);
-  }, [editor, normalizedBaseline]);
+    callbacksRef.current.onDirtyChange?.(editor.getMarkdown() !== getCanonicalBaseline(editor));
+  }, [editor, normalizedValue]);
 
   useEffect(() => {
     if (lastValidatedMarkdownRef.current === value) return;
