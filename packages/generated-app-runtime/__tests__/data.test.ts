@@ -1355,10 +1355,12 @@ test("references retain scope and schema provenance without granting authorizati
 });
 
 test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/discard work end-to-end", async () => {
+  const runId = randomUUID();
   const agentOps = createOperations(
     runtime.dataContext({
       actorId: "triage-agent",
       sourceKind: "agent",
+      sourceRef: runId,
       authorize: async () => {},
     }),
   );
@@ -1372,6 +1374,7 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
 
   // Record an agent run and update its status to completed.
   const run = await agentOps.agentRuns.record({
+    runId,
     status: "recorded",
     sourceArtifacts: [{ messageId: "msg-1" }],
   });
@@ -1442,4 +1445,132 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
   const discardedList = await reviewerOps.drafts.list({ status: "discarded" });
   expect(discardedList.find((entry) => entry.id === draft2.id)?.notes).toBe("Wrong target");
   expect((await reviewerOps.employee.get({ key: recordKey, asOf }))?.name).toBe("Drafted Employee");
+});
+
+test("agent dataContext requires sourceRef at creation and carries it on create, update, delete, and apply with per-call override", async () => {
+  expect(() =>
+    runtime.dataContext({
+      actorId: "triage-agent",
+      sourceKind: "agent",
+      authorize: async () => {},
+    }),
+  ).toThrow("Agent data context requires a non-empty sourceRef");
+
+  expect(() =>
+    runtime.dataContext({
+      actorId: "triage-agent",
+      sourceKind: "agent",
+      sourceRef: "   ",
+      authorize: async () => {},
+    }),
+  ).toThrow("sourceRef must be a non-empty string");
+
+  expect(() =>
+    runtime.dataContext({
+      actorId: "reviewer",
+      sourceKind: "human",
+      sourceRef: "   ",
+      authorize: async () => {},
+    }),
+  ).toThrow("sourceRef must be a non-empty string");
+
+  const reviewerOps = createOperations(
+    runtime.dataContext({
+      actorId: "reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+  const run1 = await reviewerOps.agentRuns.record({
+    agentIdentityId: "sync-agent",
+    status: "recorded",
+  });
+  const run2 = await reviewerOps.agentRuns.record({
+    agentIdentityId: "sync-agent",
+    status: "recorded",
+  });
+
+  const agentOps = createOperations(
+    runtime.dataContext({
+      actorId: "sync-agent",
+      sourceKind: "agent",
+      sourceRef: run1.run_id,
+      authorize: async () => {},
+    }),
+  );
+
+  // Mainline create, update, delete, and apply all carry the context's sourceRef.
+  const uniqueName = `Agent Created ${randomUUID()}`;
+  const created = await agentOps.employee.create(
+    { name: uniqueName },
+    { effectiveStart: asOf, idempotencyKey: `agent-ctx-create-${randomUUID()}` },
+  );
+  const [createdRow] = await reviewerOps.employee.list({
+    asOf,
+    where: [{ field: "name", op: "eq", value: uniqueName }],
+  });
+  expect(createdRow).toBeDefined();
+  const createdId = createdRow!.id;
+  const updated = await agentOps.employee.update(
+    createdId,
+    { name: "Agent Updated" },
+    { effectiveStart: asOf, idempotencyKey: `agent-ctx-update-${randomUUID()}` },
+  );
+  const applied = await agentOps.apply({
+    writes: [agentOps.employee.writes.update(createdId, { name: "Agent Applied" })],
+    effectiveStart: asOf,
+    idempotencyKey: `agent-ctx-apply-${randomUUID()}`,
+  });
+  // Per-call sourceRef in WriteOptions overrides the context's sourceRef.
+  const overriddenUpdate = await agentOps.employee.update(
+    createdId,
+    { name: "Agent Overridden" },
+    {
+      effectiveStart: asOf,
+      idempotencyKey: `agent-ctx-override-${randomUUID()}`,
+      sourceRef: run2.run_id,
+    },
+  );
+  const deleted = await agentOps.employee.delete(createdId, {
+    effectiveStart: asOf,
+    idempotencyKey: `agent-ctx-delete-${randomUUID()}`,
+  });
+
+  const changeSetIds = [created.id, updated.id, applied.id, overriddenUpdate.id, deleted.id];
+  const verifyPool = new Pool({ connectionString: url.toString(), max: 1 });
+  let rows: { rows: { id: number; source_kind: string; source_ref: string | null }[] };
+  try {
+    rows = await verifyPool.query<{ id: number; source_kind: string; source_ref: string | null }>(
+      "select id::int as id, source_kind, source_ref from change_set where id = any($1::bigint[]) order by id",
+      [changeSetIds],
+    );
+  } finally {
+    await verifyPool.end();
+  }
+  const byId = new Map(rows.rows.map((row) => [row.id, row]));
+  expect(byId.get(created.id)).toEqual({
+    id: created.id,
+    source_kind: "agent",
+    source_ref: run1.run_id,
+  });
+  expect(byId.get(updated.id)).toEqual({
+    id: updated.id,
+    source_kind: "agent",
+    source_ref: run1.run_id,
+  });
+  expect(byId.get(applied.id)).toEqual({
+    id: applied.id,
+    source_kind: "agent",
+    source_ref: run1.run_id,
+  });
+  expect(byId.get(overriddenUpdate.id)).toEqual({
+    id: overriddenUpdate.id,
+    source_kind: "agent",
+    source_ref: run2.run_id,
+  });
+  expect(byId.get(deleted.id)).toEqual({
+    id: deleted.id,
+    source_kind: "agent",
+    source_ref: run1.run_id,
+  });
 });

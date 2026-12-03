@@ -63,6 +63,8 @@ export type PostgresDataContextInput = {
   /** Closed read entrypoint surface; preserves the kernel actor-binding SHARE locks. */
   readOnly?: boolean;
   sourceKind: string;
+  /** Default provenance reference (e.g. an agent run ID) carried on writes through this context. */
+  sourceRef?: string;
   verifyRelease: () => void;
 };
 const httpMutations = new Set([
@@ -104,8 +106,15 @@ const readOperations = new Set([
 
 /** Verified host context is bound on one connection for the entire operation. */
 export function createPostgresDataContext(input: PostgresDataContextInput): PostgresDataContext {
-  const { pool, appId, customerId, actorId, sourceKind, authorize, verifyRelease } = input;
+  const { pool, appId, customerId, actorId, sourceKind, sourceRef, authorize, verifyRelease } =
+    input;
   const readOnly = input.readOnly === true;
+  if (sourceRef !== undefined && (typeof sourceRef !== "string" || !sourceRef.trim())) {
+    throw new Error("sourceRef must be a non-empty string");
+  }
+  if (sourceKind === "agent" && input.agent === undefined && sourceRef === undefined) {
+    throw new Error("Agent data context requires a non-empty sourceRef");
+  }
   const actorBinding =
     input.actorBinding === undefined
       ? undefined
@@ -225,6 +234,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
           const session: DataSession = {
             actorId,
             sourceKind,
+            ...(sourceRef === undefined ? {} : { sourceRef }),
             lockSchemaActivation: () => {
               schemaActivationLock ??= connection
                 .query(
