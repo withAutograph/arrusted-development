@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { Button, type ButtonIntent } from "../components/Button";
 import { Disclosure } from "../components/Disclosure";
+import { Tabs } from "../components/Display";
 import { Checkbox, FieldFrame, TextArea, TextField } from "../components/FormControls";
 import { SearchableListbox } from "../components/searchable-listbox";
 import { StatusPill, type StatusPillTone } from "../components/StatusPill";
@@ -384,104 +385,33 @@ function RecordDetailTabs(props: {
   embedded?: boolean;
 }) {
   const tabsId = useId();
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const pendingFocusTabIdRef = useRef<string | null>(null);
   const activeIndex = Math.max(
     0,
     props.tabs.findIndex((tab) => tab.id === props.activeTabId),
   );
   const activeTab = props.tabs[activeIndex];
 
-  useEffect(() => {
-    if (pendingFocusTabIdRef.current !== props.activeTabId) return;
-    pendingFocusTabIdRef.current = null;
-    tabRefs.current[activeIndex]?.focus();
-  }, [activeIndex, props.activeTabId]);
-
-  const activateAt = (index: number) => {
-    const tab = props.tabs[index];
-    if (!tab) return;
-    pendingFocusTabIdRef.current = tab.id;
-    props.onTabChange(tab.id);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const count = props.tabs.length;
-    if (count === 0) return;
-    let nextIndex: number | undefined;
-    if (event.key === "ArrowRight") nextIndex = (index + 1) % count;
-    if (event.key === "ArrowLeft") nextIndex = (index - 1 + count) % count;
-    if (event.key === "Home") nextIndex = 0;
-    if (event.key === "End") nextIndex = count - 1;
-    if (nextIndex === undefined) return;
-    event.preventDefault();
-    activateAt(nextIndex);
-  };
-
   if (!activeTab) return null;
   return (
     <>
       <div className="overflow-x-auto border-b border-[var(--color-border-subtle)] px-[var(--space-6)] py-[var(--space-4)]">
-        <div
-          role="tablist"
-          aria-label="Record detail views"
-          aria-orientation="horizontal"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
-              pendingFocusTabIdRef.current = null;
-            }
-          }}
-          className="relative flex w-full min-w-max items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-[var(--space-0-5)]"
-        >
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-[var(--space-0-5)] left-[var(--space-0-5)] rounded-[var(--radius-control)] bg-[var(--color-bg-surface)] transition-transform duration-200 ease-out motion-reduce:transition-none"
-            style={{
-              width: `calc((100% - (2 * var(--space-0-5))) / ${props.tabs.length})`,
-              transform: `translateX(${activeIndex * 100}%)`,
-            }}
-          />
-          {props.tabs.map((tab, index) => {
-            const selected = index === activeIndex;
-            return (
-              <button
-                key={tab.id}
-                ref={(node) => {
-                  tabRefs.current[index] = node;
-                }}
-                id={`${tabsId}-tab-${index}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`${tabsId}-panel-${index}`}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => {
-                  pendingFocusTabIdRef.current = null;
-                  props.onTabChange(tab.id);
-                }}
-                onKeyDown={(event) => handleKeyDown(event, index)}
-                className={cx(
-                  "relative min-w-[var(--size-control-lg)] flex-1 rounded-[var(--radius-control)] bg-transparent px-[var(--space-3)] py-[var(--space-2)] text-center text-[length:var(--text-body)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] transition-colors",
-                  selected
-                    ? "text-[var(--color-text-primary)]"
-                    : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
-                  focusRing,
-                )}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        <Tabs
+          variant="full"
+          idPrefix={tabsId}
+          ariaLabel="Record detail views"
+          value={activeTab.id}
+          onValueChange={props.onTabChange}
+          items={props.tabs.map((tab) => ({ id: tab.id, label: tab.label }))}
+        />
       </div>
-      {props.tabs.map((tab, index) => {
-        const selected = index === activeIndex;
+      {props.tabs.map((tab) => {
+        const selected = tab.id === activeTab.id;
         return (
           <div
             key={tab.id}
-            id={`${tabsId}-panel-${index}`}
+            id={`${tabsId}-panel-${tab.id}`}
             role="tabpanel"
-            aria-labelledby={`${tabsId}-tab-${index}`}
+            aria-labelledby={`${tabsId}-tab-${tab.id}`}
             tabIndex={selected && !props.embedded ? 0 : undefined}
             hidden={!selected}
             className={
