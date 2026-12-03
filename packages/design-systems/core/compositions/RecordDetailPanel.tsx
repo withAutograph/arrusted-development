@@ -210,6 +210,28 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
     className,
   } = props;
   const hasHeaderActions = actionsPlacement === "header" && Boolean(actions?.length);
+  const renderedTabs = props.tabs ? (
+    <RecordDetailTabs
+      embedded={props.embedded}
+      tabs={props.tabs.map((tab) => ({
+        id: tab.id,
+        label: tab.label,
+        content:
+          tab.contentType === "sections" ? (
+            <RecordDetailSectionGrid
+              sections={tab.sections}
+              mode={mode}
+              emptyValueLabel={emptyValueLabel}
+              panelProps={props}
+            />
+          ) : (
+            tab.content
+          ),
+      }))}
+      activeTabId={props.activeTabId}
+      onTabChange={props.onTabChange}
+    />
+  ) : null;
 
   if (props.embedded) {
     return (
@@ -220,38 +242,17 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
         )}
         aria-label={typeof title === "string" ? title : undefined}
       >
-        {props.tabs ? (
-          <RecordDetailTabs
-            embedded
-            tabs={props.tabs.map((tab) => ({
-              id: tab.id,
-              label: tab.label,
-              content:
-                tab.contentType === "sections" ? (
-                  <RecordDetailSectionGrid
-                    sections={tab.sections}
-                    mode={mode}
-                    emptyValueLabel={emptyValueLabel}
-                    panelProps={props}
-                  />
-                ) : (
-                  tab.content
-                ),
-            }))}
-            activeTabId={props.activeTabId}
-            onTabChange={props.onTabChange}
-          />
-        ) : (
-          props.sections.map((section) => (
-            <RecordDetailSection
-              key={section.id}
-              section={section}
-              mode={mode}
-              emptyValueLabel={emptyValueLabel}
-              panelProps={props}
-            />
-          ))
-        )}
+        {props.tabs
+          ? renderedTabs
+          : props.sections.map((section) => (
+              <RecordDetailSection
+                key={section.id}
+                section={section}
+                mode={mode}
+                emptyValueLabel={emptyValueLabel}
+                panelProps={props}
+              />
+            ))}
       </article>
     );
   }
@@ -346,25 +347,7 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
       </header>
 
       {props.tabs ? (
-        <RecordDetailTabs
-          tabs={props.tabs.map((tab) => ({
-            id: tab.id,
-            label: tab.label,
-            content:
-              tab.contentType === "sections" ? (
-                <RecordDetailSectionGrid
-                  sections={tab.sections}
-                  mode={mode}
-                  emptyValueLabel={emptyValueLabel}
-                  panelProps={props}
-                />
-              ) : (
-                tab.content
-              ),
-          }))}
-          activeTabId={props.activeTabId}
-          onTabChange={props.onTabChange}
-        />
+        renderedTabs
       ) : (
         <RecordDetailSections
           sections={props.sections}

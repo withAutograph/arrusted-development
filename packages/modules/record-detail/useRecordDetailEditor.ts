@@ -42,16 +42,9 @@ export type UseRecordDetailEditorResult = {
 
 type EditorSession = {
   recordKey: string;
-  generation: number;
   mode: RecordDetailEditorMode;
   status: RecordDetailEditorStatus;
   latestValues: RecordDetailValues;
-  inFlightStartSnapshot?: RecordDetailValues;
-  inFlightObservedSnapshots?: readonly RecordDetailValues[];
-  savedValuesAwaitingAcknowledgement?: {
-    values: RecordDetailValues;
-    previousSnapshots: readonly RecordDetailValues[];
-  };
   originalValues: RecordDetailValues;
   draftValues: RecordDetailValues;
   fieldErrors: RecordDetailFieldErrors;
@@ -62,8 +55,11 @@ const EMPTY_ERRORS: RecordDetailFieldErrors = Object.freeze({});
 
 /**
  * Ephemeral controller for inspecting and editing one record's primitive fields.
- * Owns draft state, dirty tracking, save lifecycle, and session changes; the
- * host owns reads, permissions, schema mapping, persistence, and UI chrome.
+ * Owns draft state, dirty tracking, save outcomes, and session changes; the
+ * host owns reads, read/write reconciliation (keeping `values` referentially
+ * stable until refreshed or updating it when `onSave` resolves, and
+ * re-publishing after `onSave` settles if an external update raced while
+ * saving), permissions, schema mapping, persistence, and UI chrome.
  */
 export function useRecordDetailEditor(
   config: UseRecordDetailEditorConfig,
@@ -71,9 +67,12 @@ export function useRecordDetailEditor(
   const { recordKey, values: controlledValues } = config;
   const [session, setSession] = useState<EditorSession>(() => freshSession(config));
   const sessionRef = useRef(session);
-  const nextGenerationRef = useRef(session.generation);
+  const sessionTokenRef = useRef(0);
   const onSaveRef = useRef(config.onSave);
-  const inFlightByGenerationRef = useRef<Map<number, Promise<RecordDetailSaveResult>> | null>(null);
+  const inFlightRef = useRef<{
+    sessionToken: number;
+    promise: Promise<RecordDetailSaveResult>;
+  } | null>(null);
 
   const advance = useCallback((next: EditorSession) => {
     sessionRef.current = next;
@@ -85,44 +84,19 @@ export function useRecordDetailEditor(
   }, [config.onSave]);
 
   useEffect(() => {
-    let current = sessionRef.current;
+    const current = sessionRef.current;
     if (current.recordKey !== recordKey) {
-      nextGenerationRef.current += 1;
-      advance(freshSession({ recordKey, values: controlledValues }, nextGenerationRef.current));
+      sessionTokenRef.current += 1;
+      inFlightRef.current = null;
+      advance(freshSession({ recordKey, values: controlledValues }));
       return;
-    }
-
-    if (current.savedValuesAwaitingAcknowledgement) {
-      const acknowledgement = current.savedValuesAwaitingAcknowledgement;
-      if (valuesEqual(acknowledgement.values, controlledValues)) {
-        const values = copyValues(controlledValues);
-        advance({
-          ...current,
-          savedValuesAwaitingAcknowledgement: undefined,
-          ...(current.status === "saving"
-            ? {
-                inFlightObservedSnapshots: [...(current.inFlightObservedSnapshots ?? []), values],
-              }
-            : {}),
-        });
-        return;
-      }
-      if (acknowledgement.previousSnapshots.some((prev) => valuesEqual(prev, controlledValues))) {
-        return;
-      }
-      current = { ...current, savedValuesAwaitingAcknowledgement: undefined };
     }
 
     if (valuesEqual(current.latestValues, controlledValues)) return;
 
     const values = copyValues(controlledValues);
     if (current.status === "saving") {
-      const observed = current.inFlightObservedSnapshots ?? [];
-      advance({
-        ...current,
-        latestValues: values,
-        inFlightObservedSnapshots: [...observed, values],
-      });
+      advance({ ...current, latestValues: values });
       return;
     }
 
@@ -229,24 +203,19 @@ export function useRecordDetailEditor(
 
   const save = useCallback((): Promise<RecordDetailSaveResult> => {
     const current = sessionRef.current;
-    const inFlightByGeneration =
-      inFlightByGenerationRef.current ??
-      (inFlightByGenerationRef.current = new Map<number, Promise<RecordDetailSaveResult>>());
-    const existingRequest = inFlightByGeneration.get(current.generation);
-    if (existingRequest) return existingRequest;
+    const sessionToken = sessionTokenRef.current;
+    if (inFlightRef.current?.sessionToken === sessionToken) {
+      return inFlightRef.current.promise;
+    }
     if (current.mode !== "edit") {
       return Promise.resolve({ status: "error", message: "Record detail is not in edit mode." });
     }
 
-    const recordKey = current.recordKey;
-    const generation = current.generation;
     const submittedValues = copyValues(current.draftValues);
     const submit = onSaveRef.current;
     advance({
       ...current,
       status: "saving",
-      inFlightStartSnapshot: copyValues(current.latestValues),
-      inFlightObservedSnapshots: [],
       fieldErrors: EMPTY_ERRORS,
       message: undefined,
     });
@@ -258,52 +227,18 @@ export function useRecordDetailEditor(
         message: errorMessage(error),
       }))
       .then((result) => {
+        if (sessionTokenRef.current !== sessionToken) return result;
         const live = sessionRef.current;
-        if (live.recordKey !== recordKey || live.generation !== generation) return result;
 
         if (result.status === "saved") {
           const canonicalValues = copyValues(result.values);
-          const observed = live.inFlightObservedSnapshots ?? [];
-          const acknowledgedInFlight = observed.some((snapshot) =>
-            valuesEqual(snapshot, canonicalValues),
-          );
-          const alreadyAcknowledged =
-            acknowledgedInFlight ||
-            (!live.savedValuesAwaitingAcknowledgement &&
-              valuesEqual(live.latestValues, canonicalValues));
-          const preSaveSnapshots: RecordDetailValues[] = [];
-          if (!alreadyAcknowledged) {
-            for (const snapshot of [
-              ...(live.savedValuesAwaitingAcknowledgement?.previousSnapshots ?? []),
-              ...(live.inFlightStartSnapshot ? [live.inFlightStartSnapshot] : []),
-              ...observed,
-              live.latestValues,
-            ]) {
-              if (
-                !valuesEqual(snapshot, canonicalValues) &&
-                !preSaveSnapshots.some((prev) => valuesEqual(prev, snapshot))
-              ) {
-                preSaveSnapshots.push(copyValues(snapshot));
-              }
-            }
-          }
-          const nextValues = acknowledgedInFlight ? copyValues(live.latestValues) : canonicalValues;
           advance({
             ...live,
             mode: "read",
             status: "idle",
-            latestValues: nextValues,
-            inFlightStartSnapshot: undefined,
-            inFlightObservedSnapshots: undefined,
-            savedValuesAwaitingAcknowledgement:
-              alreadyAcknowledged || preSaveSnapshots.length === 0
-                ? undefined
-                : {
-                    values: canonicalValues,
-                    previousSnapshots: preSaveSnapshots,
-                  },
-            originalValues: nextValues,
-            draftValues: nextValues,
+            latestValues: canonicalValues,
+            originalValues: canonicalValues,
+            draftValues: canonicalValues,
             fieldErrors: EMPTY_ERRORS,
             message: undefined,
           });
@@ -314,8 +249,6 @@ export function useRecordDetailEditor(
           advance({
             ...live,
             status: "invalid",
-            inFlightStartSnapshot: undefined,
-            inFlightObservedSnapshots: undefined,
             fieldErrors: { ...result.fieldErrors },
             message: result.message,
           });
@@ -325,20 +258,18 @@ export function useRecordDetailEditor(
         advance({
           ...live,
           status: result.status,
-          inFlightStartSnapshot: undefined,
-          inFlightObservedSnapshots: undefined,
           fieldErrors: EMPTY_ERRORS,
           message: result.message,
         });
         return result;
       })
       .finally(() => {
-        if (inFlightByGeneration.get(generation) === request) {
-          inFlightByGeneration.delete(generation);
+        if (inFlightRef.current?.promise === request) {
+          inFlightRef.current = null;
         }
       });
 
-    inFlightByGeneration.set(generation, request);
+    inFlightRef.current = { sessionToken, promise: request };
     return request;
   }, [advance]);
 
@@ -374,12 +305,10 @@ export function useRecordDetailEditor(
 
 function freshSession(
   config: Pick<UseRecordDetailEditorConfig, "recordKey" | "values">,
-  generation = 0,
 ): EditorSession {
   const values = copyValues(config.values);
   return {
     recordKey: config.recordKey,
-    generation,
     mode: "read",
     status: "idle",
     latestValues: values,
