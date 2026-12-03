@@ -29,15 +29,15 @@ export const groupedGridCompositionDefinition: CompositionDefinition<GroupedGrid
     importName: "GroupedGridComposition",
     importPath: "@arrusted/ui/grid-advanced",
     description:
-      "Group serializable rows by an ordered list of column ids. Numeric columns take sum, average, min, max or count. The host must call bootstrapAdvancedGrid() from @arrusted/ui/grid-advanced first.",
+      "Group serializable rows by an ordered list of column ids. Each column takes format: text, number, currency, percent, or date; numeric columns take sum, average, min, max or count. The host must call bootstrapAdvancedGrid() from @arrusted/ui/grid-advanced first.",
     interactions: ["expandAll", "collapseAll", "sort"],
     example: {
       type: GROUPED_GRID_COMPOSITION_TYPE,
       config: {
         columns: [
-          { id: "region", label: "Region", type: "text" },
-          { id: "item", label: "Item", type: "text" },
-          { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
+          { id: "region", label: "Region", format: "text" },
+          { id: "item", label: "Item", format: "text" },
+          { id: "amount", label: "Amount", format: "currency", aggregate: "sum" },
         ],
         rows: [
           { region: "North", item: "Item Alpha", amount: 1200 },

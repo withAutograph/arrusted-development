@@ -14,13 +14,13 @@ import { validateGroupedGridSpec } from "../grouped-grid.validation";
 
 const spec = validateGroupedGridSpec({
   columns: [
-    { id: "region", label: "Region", type: "text" },
-    { id: "group", label: "Group", type: "text" },
-    { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
-    { id: "score", label: "Score", type: "number", aggregate: "average" },
-    { id: "share", label: "Share", type: "percent", aggregate: "max" },
-    { id: "entries", label: "Entries", type: "number", aggregate: "count" },
-    { id: "start", label: "Start", type: "date" },
+    { id: "region", label: "Region", format: "text" },
+    { id: "group", label: "Group", format: "text" },
+    { id: "amount", label: "Amount", format: "currency", aggregate: "sum" },
+    { id: "score", label: "Score", format: "number", aggregate: "average" },
+    { id: "share", label: "Share", format: "percent", aggregate: "max" },
+    { id: "entries", label: "Entries", format: "number", aggregate: "count" },
+    { id: "start", label: "Start", format: "date" },
   ],
   rows: [
     {
@@ -124,7 +124,7 @@ describe("group column and helpers", () => {
     expect(columnFractionDigits(column, [{ amount: 1 }, { amount: 2 }])).toBe(0);
     expect(columnFractionDigits(column, [{ amount: 1.5 }, { amount: 2 }])).toBe(1);
     expect(columnFractionDigits(column, [{ amount: 1.23456 }])).toBe(2);
-    expect(columnFractionDigits({ id: "p", label: "P", type: "percent" }, [])).toBe(1);
+    expect(columnFractionDigits({ id: "p", label: "P", format: "percent" }, [])).toBe(1);
   });
 
   it("reads numbers out of AG Grid aggregate objects", () => {
@@ -136,7 +136,7 @@ describe("group column and helpers", () => {
 
   it("formats currency in the column currency", () => {
     const format = createGroupedGridFormatter(
-      { id: "c", label: "C", type: "currency", currency: "EUR" },
+      { id: "c", label: "C", format: "currency", currency: "EUR" },
       [],
     );
     expect(format(1500)).toBe("€1,500");
@@ -144,7 +144,7 @@ describe("group column and helpers", () => {
 
   it("preserves fractional precision for averages of whole-number inputs", () => {
     const numberFormat = createGroupedGridFormatter(
-      { id: "n", label: "N", type: "number", aggregate: "average" },
+      { id: "n", label: "N", format: "number", aggregate: "average" },
       [{ n: 1 }, { n: 2 }],
     );
     expect(numberFormat(1, false)).toBe("1");
@@ -153,7 +153,7 @@ describe("group column and helpers", () => {
     expect(numberFormat({ value: 2, count: 2 }, true)).toBe("2");
 
     const currencyFormat = createGroupedGridFormatter(
-      { id: "c", label: "C", type: "currency", currency: "USD", aggregate: "average" },
+      { id: "c", label: "C", format: "currency", currency: "USD", aggregate: "average" },
       [{ c: 1 }, { c: 2 }],
     );
     expect(currencyFormat(1, false)).toBe("$1");

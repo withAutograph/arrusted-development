@@ -64,13 +64,13 @@ const TWO_LEVEL_IDS = ["region", "group", "item", "amount", "headcount", "score"
 
 const twoLevelSpec = validateGroupedGridSpec({
   columns: [
-    { id: "region", label: "Region", type: "text" },
-    { id: "group", label: "Group", type: "text" },
-    { id: "item", label: "Item", type: "text" },
-    { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
-    { id: "headcount", label: "Headcount", type: "number", aggregate: "sum" },
-    { id: "score", label: "Score", type: "number", aggregate: "average" },
-    { id: "start", label: "Start", type: "date" },
+    { id: "region", label: "Region", format: "text" },
+    { id: "group", label: "Group", format: "text" },
+    { id: "item", label: "Item", format: "text" },
+    { id: "amount", label: "Amount", format: "currency", aggregate: "sum" },
+    { id: "headcount", label: "Headcount", format: "number", aggregate: "sum" },
+    { id: "score", label: "Score", format: "number", aggregate: "average" },
+    { id: "start", label: "Start", format: "date" },
   ],
   rows: project(buildRows({ levels: false }), TWO_LEVEL_IDS),
   groupBy: ["region", "group"],
@@ -78,14 +78,14 @@ const twoLevelSpec = validateGroupedGridSpec({
 
 const threeLevelSpec = validateGroupedGridSpec({
   columns: [
-    { id: "region", label: "Region", type: "text" },
-    { id: "group", label: "Group", type: "text" },
-    { id: "level", label: "Level", type: "text" },
-    { id: "item", label: "Item", type: "text" },
-    { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
-    { id: "share", label: "Share", type: "percent", aggregate: "max" },
-    { id: "score", label: "Score", type: "number", aggregate: "min" },
-    { id: "headcount", label: "Entries", type: "number", aggregate: "count" },
+    { id: "region", label: "Region", format: "text" },
+    { id: "group", label: "Group", format: "text" },
+    { id: "level", label: "Level", format: "text" },
+    { id: "item", label: "Item", format: "text" },
+    { id: "amount", label: "Amount", format: "currency", aggregate: "sum" },
+    { id: "share", label: "Share", format: "percent", aggregate: "max" },
+    { id: "score", label: "Score", format: "number", aggregate: "min" },
+    { id: "headcount", label: "Entries", format: "number", aggregate: "count" },
   ],
   rows: project(buildRows({ levels: true }), [
     "region",

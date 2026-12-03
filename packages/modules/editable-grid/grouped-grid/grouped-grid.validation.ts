@@ -56,13 +56,19 @@ function requireEnum<const T extends string | number>(
   throw new Error(`${name} must be one of ${allowed.join(", ")}`);
 }
 
-export const GROUPED_GRID_COLUMN_TYPES = ["text", "number", "currency", "percent", "date"] as const;
-export type GroupedGridColumnType = (typeof GROUPED_GRID_COLUMN_TYPES)[number];
+export const GROUPED_GRID_COLUMN_FORMATS = [
+  "text",
+  "number",
+  "currency",
+  "percent",
+  "date",
+] as const;
+export type GroupedGridColumnFormat = (typeof GROUPED_GRID_COLUMN_FORMATS)[number];
 
 export const GROUPED_GRID_AGGREGATES = TABLE_AGGREGATES;
 export type GroupedGridAggregate = TableAggregate;
 
-export const GROUPED_GRID_NUMERIC_TYPES: readonly GroupedGridColumnType[] = [
+export const GROUPED_GRID_NUMERIC_FORMATS: readonly GroupedGridColumnFormat[] = [
   "number",
   "currency",
   "percent",
@@ -83,7 +89,7 @@ export type GroupedGridRow = Record<string, GroupedGridCellValue>;
 export type GroupedGridColumn = {
   id: string;
   label: string;
-  type: GroupedGridColumnType;
+  format: GroupedGridColumnFormat;
   /** Numeric columns only. Group rows and the grand total show this value. */
   aggregate?: GroupedGridAggregate;
   /** ISO 4217 code for a currency column. Defaults to USD. */
@@ -109,8 +115,8 @@ export type GroupedGridSpec = {
 // the id stays a flat identifier.
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
-export function isNumericGroupedGridType(type: GroupedGridColumnType): boolean {
-  return GROUPED_GRID_NUMERIC_TYPES.includes(type);
+export function isNumericGroupedGridFormat(format: GroupedGridColumnFormat): boolean {
+  return GROUPED_GRID_NUMERIC_FORMATS.includes(format);
 }
 
 export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
@@ -214,24 +220,25 @@ export function validateGroupedGridSpec(value: unknown): GroupedGridSpec {
 function validateColumn(item: unknown, index: number): GroupedGridColumn {
   const name = `grouped grid columns[${index}]`;
   const column = requireObject(item, name);
-  rejectUnknownKeys(column, ["id", "label", "type", "aggregate", "currency"], name);
+  rejectUnknownKeys(column, ["id", "label", "format", "aggregate", "currency"], name);
   const id = requireId(column.id, `${name}.id`);
   const label = requireBoundedString(column.label, `${name}.label`);
-  const type = requireEnum(column.type, GROUPED_GRID_COLUMN_TYPES, `${name}.type`);
+  const format = requireEnum(column.format, GROUPED_GRID_COLUMN_FORMATS, `${name}.format`);
 
   let aggregate: GroupedGridAggregate | undefined;
   if (column.aggregate !== undefined) {
     aggregate = requireEnum(column.aggregate, GROUPED_GRID_AGGREGATES, `${name}.aggregate`);
-    if (!isNumericGroupedGridType(type)) {
+    if (!isNumericGroupedGridFormat(format)) {
       throw new Error(
-        `${name}.aggregate needs a number, currency or percent column; "${id}" is ${type}`,
+        `${name}.aggregate needs a number, currency or percent column; "${id}" is ${format}`,
       );
     }
   }
 
   let currency: string | undefined;
   if (column.currency !== undefined) {
-    if (type !== "currency") throw new Error(`${name}.currency applies only to a currency column`);
+    if (format !== "currency")
+      throw new Error(`${name}.currency applies only to a currency column`);
     const code = requireString(column.currency, `${name}.currency`);
     if (!isKnownCurrencyCode(code))
       throw new Error(`${name}.currency must be an ISO 4217 code such as USD`);
@@ -241,7 +248,7 @@ function validateColumn(item: unknown, index: number): GroupedGridColumn {
   return {
     id,
     label,
-    type,
+    format,
     ...(aggregate ? { aggregate } : {}),
     ...(currency ? { currency } : {}),
   };
@@ -269,13 +276,13 @@ function validateCell(
   name: string,
 ): GroupedGridCellValue {
   if (value === null) return null;
-  if (isNumericGroupedGridType(column.type)) {
+  if (isNumericGroupedGridFormat(column.format)) {
     if (typeof value !== "number" || !Number.isFinite(value)) {
       throw new Error(`${name} must be a finite number or null`);
     }
     return value;
   }
-  if (column.type === "date") {
+  if (column.format === "date") {
     if (typeof value !== "string" || !parseIsoCalendarDate(value)) {
       throw new Error(`${name} must be an ISO date such as 2026-01-31, or null`);
     }

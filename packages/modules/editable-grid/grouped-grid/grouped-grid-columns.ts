@@ -13,7 +13,7 @@ import {
 } from "../../../engines/format/table";
 
 import {
-  isNumericGroupedGridType,
+  isNumericGroupedGridFormat,
   type GroupedGridAggregate,
   type GroupedGridColumn,
   type GroupedGridRow,
@@ -57,7 +57,7 @@ export function columnFractionDigits(
   column: GroupedGridColumn,
   rows: readonly GroupedGridRow[],
 ): number {
-  if (column.type === "percent") return 1;
+  if (column.format === "percent") return 1;
   let digits = 0;
   for (const row of rows) {
     const value = row[column.id];
@@ -79,13 +79,13 @@ export function createGroupedGridFormatter(
   rows: readonly GroupedGridRow[],
   locale = "en-US",
 ): GroupedGridFormatter {
-  if (column.type === "date") {
+  if (column.format === "date") {
     return (value) => {
       if (typeof value !== "string") return GROUPED_GRID_EMPTY_VALUE;
       return formatTableDate(value, { dateStyle: "medium", locale, timeZone: "UTC" });
     };
   }
-  if (column.type === "text") {
+  if (column.format === "text") {
     return (value) => {
       if (value === null || value === undefined || value === "") return GROUPED_GRID_EMPTY_VALUE;
       if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -94,7 +94,7 @@ export function createGroupedGridFormatter(
   }
 
   const digits = columnFractionDigits(column, rows);
-  const numericType = column.type;
+  const numericFormat = column.format;
   return (value, aggregated = false) => {
     const number = aggregateNumber(value);
     if (number === null) return GROUPED_GRID_EMPTY_VALUE;
@@ -107,15 +107,15 @@ export function createGroupedGridFormatter(
     }
     if (aggregated && column.aggregate === "average" && !Number.isInteger(number)) {
       return formatTableNumber(number, {
-        type: numericType,
+        type: numericFormat,
         currency: column.currency,
-        minimumFractionDigits: numericType === "currency" ? Math.max(digits, 2) : digits,
+        minimumFractionDigits: numericFormat === "currency" ? Math.max(digits, 2) : digits,
         maximumFractionDigits: Math.max(digits, 2),
         locale,
       });
     }
     return formatTableNumber(number, {
-      type: numericType,
+      type: numericFormat,
       currency: column.currency,
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
@@ -139,7 +139,7 @@ export function buildGroupedGridColumnDefs(
   const groupIndex = new Map(spec.groupBy.map((id, index) => [id, index]));
   return spec.columns.map((column) => {
     const format = createGroupedGridFormatter(column, spec.rows, locale);
-    const numeric = isNumericGroupedGridType(column.type);
+    const numeric = isNumericGroupedGridFormat(column.format);
     const rowGroupIndex = groupIndex.get(column.id);
     const grouped = rowGroupIndex !== undefined;
 
@@ -173,7 +173,7 @@ export function buildGroupedGridColumnDefs(
       def.aggFunc = toAgGridAggFunc(column.aggregate);
       def.headerTooltip = AGGREGATE_DESCRIPTION[column.aggregate];
     }
-    if (column.type === "date") {
+    if (column.format === "date") {
       def.comparator = (a, b) => {
         const left = String(a ?? "");
         const right = String(b ?? "");

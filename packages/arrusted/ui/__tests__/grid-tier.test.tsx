@@ -93,8 +93,8 @@ describe("@arrusted/ui analytics tier enforcement", () => {
   test("GroupedGrid requires bootstrapAdvancedGrid() and renders cleanly once unlocked", () => {
     const groupedProps: GroupedGridProps = {
       columns: [
-        { id: "region", label: "Region", type: "text" },
-        { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
+        { id: "region", label: "Region", format: "text" },
+        { id: "amount", label: "Amount", format: "currency", aggregate: "sum" },
       ],
       rows: [
         { region: "North", amount: 1200 },

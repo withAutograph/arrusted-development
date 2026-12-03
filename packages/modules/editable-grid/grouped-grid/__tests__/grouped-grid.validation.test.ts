@@ -11,11 +11,11 @@ import {
 function baseSpec(): Record<string, unknown> {
   return {
     columns: [
-      { id: "region", label: "Region", type: "text" },
-      { id: "group", label: "Group", type: "text" },
-      { id: "amount", label: "Amount", type: "currency", aggregate: "sum", currency: "EUR" },
-      { id: "score", label: "Score", type: "number", aggregate: "average" },
-      { id: "start", label: "Start", type: "date" },
+      { id: "region", label: "Region", format: "text" },
+      { id: "group", label: "Group", format: "text" },
+      { id: "amount", label: "Amount", format: "currency", aggregate: "sum", currency: "EUR" },
+      { id: "score", label: "Score", format: "number", aggregate: "average" },
+      { id: "start", label: "Start", format: "date" },
     ],
     rows: [
       { region: "North", group: "Group A", amount: 100, score: 3.5, start: "2026-01-31" },
@@ -37,7 +37,7 @@ describe("validateGroupedGridSpec", () => {
     expect(spec.columns[2]).toEqual({
       id: "amount",
       label: "Amount",
-      type: "currency",
+      format: "currency",
       aggregate: "sum",
       currency: "EUR",
     });
@@ -66,33 +66,36 @@ describe("validateGroupedGridSpec", () => {
 
   it("rejects duplicate column ids", () => {
     const spec = baseSpec();
-    spec.columns = [...(spec.columns as unknown[]), { id: "region", label: "Again", type: "text" }];
+    spec.columns = [
+      ...(spec.columns as unknown[]),
+      { id: "region", label: "Again", format: "text" },
+    ];
     expect(() => validateGroupedGridSpec(spec)).toThrow(/"region" is duplicated/);
   });
 
   it("rejects an aggregate on a text or date column", () => {
-    for (const type of ["text", "date"]) {
+    for (const format of ["text", "date"]) {
       const spec = baseSpec();
       spec.columns = [
         ...(spec.columns as unknown[]),
-        { id: "extra", label: "Extra", type, aggregate: "count" },
+        { id: "extra", label: "Extra", format, aggregate: "count" },
       ];
       expect(() => validateGroupedGridSpec(spec)).toThrow(/aggregate needs a number/);
     }
   });
 
-  it("rejects an unknown aggregate and an unknown column type", () => {
+  it("rejects an unknown aggregate and an unknown column format", () => {
     const badAggregate = baseSpec();
     badAggregate.columns = [
-      { id: "n", label: "N", type: "number", aggregate: "median" },
-      { id: "g", label: "G", type: "text" },
+      { id: "n", label: "N", format: "number", aggregate: "median" },
+      { id: "g", label: "G", format: "text" },
     ];
     badAggregate.groupBy = ["g"];
     badAggregate.rows = [];
     expect(() => validateGroupedGridSpec(badAggregate)).toThrow(/aggregate must be one of/);
 
-    const badType = { ...badAggregate, columns: [{ id: "g", label: "G", type: "badge" }] };
-    expect(() => validateGroupedGridSpec(badType)).toThrow(/type must be one of/);
+    const badFormat = { ...badAggregate, columns: [{ id: "g", label: "G", format: "badge" }] };
+    expect(() => validateGroupedGridSpec(badFormat)).toThrow(/format must be one of/);
   });
 
   it("rejects a column that both groups and aggregates", () => {
@@ -104,7 +107,7 @@ describe("validateGroupedGridSpec", () => {
   it("rejects a spec where every column is a group column", () => {
     expect(() =>
       validateGroupedGridSpec({
-        columns: [{ id: "region", label: "Region", type: "text" }],
+        columns: [{ id: "region", label: "Region", format: "text" }],
         rows: [],
         groupBy: ["region"],
       }),
@@ -114,7 +117,7 @@ describe("validateGroupedGridSpec", () => {
   it("rejects ids that AG Grid would read as a nested path or that are unsafe keys", () => {
     for (const id of ["a.b", "__proto__", "1st", ""]) {
       const spec = baseSpec();
-      spec.columns = [...(spec.columns as unknown[]), { id, label: "X", type: "text" }];
+      spec.columns = [...(spec.columns as unknown[]), { id, label: "X", format: "text" }];
       expect(() => validateGroupedGridSpec(spec)).toThrow();
     }
   });
@@ -149,8 +152,8 @@ describe("validateGroupedGridSpec", () => {
   it("rejects a currency code on a non-currency column and a malformed code", () => {
     const onNumber = baseSpec();
     onNumber.columns = [
-      { id: "g", label: "G", type: "text" },
-      { id: "n", label: "N", type: "number", currency: "USD" },
+      { id: "g", label: "G", format: "text" },
+      { id: "n", label: "N", format: "number", currency: "USD" },
     ];
     onNumber.groupBy = ["g"];
     onNumber.rows = [];
@@ -159,8 +162,8 @@ describe("validateGroupedGridSpec", () => {
     const lower = {
       ...onNumber,
       columns: [
-        { id: "g", label: "G", type: "text" },
-        { id: "n", label: "N", type: "currency", currency: "usd" },
+        { id: "g", label: "G", format: "text" },
+        { id: "n", label: "N", format: "currency", currency: "usd" },
       ],
     };
     expect(() => validateGroupedGridSpec(lower)).toThrow(/ISO 4217/);
@@ -189,8 +192,8 @@ describe("validateGroupedGridSpec", () => {
     );
     const spec = baseSpec();
     spec.columns = [
-      { id: "region", label: "Region", type: "text", cellRenderer: "x" },
-      { id: "amount", label: "Amount", type: "number" },
+      { id: "region", label: "Region", format: "text", cellRenderer: "x" },
+      { id: "amount", label: "Amount", format: "number" },
     ];
     spec.groupBy = ["region"];
     spec.rows = [];
