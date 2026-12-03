@@ -14,7 +14,7 @@ function baseSpec(): Record<string, unknown> {
       { id: "region", label: "Region", type: "text" },
       { id: "group", label: "Group", type: "text" },
       { id: "amount", label: "Amount", type: "currency", aggregate: "sum", currency: "EUR" },
-      { id: "score", label: "Score", type: "number", aggregate: "avg" },
+      { id: "score", label: "Score", type: "number", aggregate: "average" },
       { id: "start", label: "Start", type: "date" },
     ],
     rows: [

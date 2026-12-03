@@ -17,7 +17,7 @@ const spec = validateGroupedGridSpec({
     { id: "region", label: "Region", type: "text" },
     { id: "group", label: "Group", type: "text" },
     { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
-    { id: "score", label: "Score", type: "number", aggregate: "avg" },
+    { id: "score", label: "Score", type: "number", aggregate: "average" },
     { id: "share", label: "Share", type: "percent", aggregate: "max" },
     { id: "entries", label: "Entries", type: "number", aggregate: "count" },
     { id: "start", label: "Start", type: "date" },
@@ -93,6 +93,7 @@ describe("buildGroupedGridColumnDefs", () => {
 
     const start = def("start").valueFormatter as FormatterFn;
     expect(start({ value: "2026-01-31", node: {} })).toBe("Jan 31, 2026");
+    expect(start({ value: "2026-01-31T23:30:00Z", node: {} })).toBe("Jan 31, 2026");
     expect(start({ value: null, node: {} })).toBe(GROUPED_GRID_EMPTY_VALUE);
   });
 
@@ -143,18 +144,20 @@ describe("group column and helpers", () => {
 
   it("preserves fractional precision for averages of whole-number inputs", () => {
     const numberFormat = createGroupedGridFormatter(
-      { id: "n", label: "N", type: "number", aggregate: "avg" },
+      { id: "n", label: "N", type: "number", aggregate: "average" },
       [{ n: 1 }, { n: 2 }],
     );
     expect(numberFormat(1, false)).toBe("1");
+    expect(numberFormat(-1, false)).toBe("−1");
     expect(numberFormat({ value: 1.5, count: 2 }, true)).toBe("1.5");
     expect(numberFormat({ value: 2, count: 2 }, true)).toBe("2");
 
     const currencyFormat = createGroupedGridFormatter(
-      { id: "c", label: "C", type: "currency", currency: "USD", aggregate: "avg" },
+      { id: "c", label: "C", type: "currency", currency: "USD", aggregate: "average" },
       [{ c: 1 }, { c: 2 }],
     );
     expect(currencyFormat(1, false)).toBe("$1");
+    expect(currencyFormat(-940, false)).toBe("−$940");
     expect(currencyFormat({ value: 1.5, count: 2 }, true)).toBe("$1.50");
   });
 

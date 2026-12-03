@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ActivityFeedComposition } from "./ActivityFeed";
 import { validateActivityFeedSpec } from "./ActivityFeed.validation";
 import { ChartComposition, KpiStripComposition } from "./Charts";
@@ -5,18 +6,15 @@ import { validateChartSpec, validateKpiStripSpec } from "./Charts.validation";
 import { DataTableComposition } from "./DataTable";
 import { validateDataTableSpec } from "./DataTable.validation";
 import { FilterSpecComposition, validateFilterSpec } from "./filters/FilterSpecAdapter";
-import { ReadOnlyTableComposition } from "./ReadOnlyTable";
-import { validateReadOnlyTableSpec } from "./ReadOnlyTable.validation";
 import { RecordDetailComposition } from "./RecordDetailPanel";
 import { validateRecordDetailSpec } from "./RecordDetailPanel.validation";
 import { RelationNavigatorComposition } from "./relations/RelationNavigator";
 import { validateRelationNavigatorSpec } from "./relations/RelationNavigator.validation";
-import { CompositionRegistry, type CompositionRenderer, type CompositionSpec } from "./spec";
 import { SchemaFormComposition } from "./SchemaForm";
 import { validateSchemaFormSpec } from "./SchemaForm.validation";
+import { CompositionRegistry, type CompositionRenderer, type CompositionSpec } from "./spec";
 import { StepRailComposition } from "./StepRail";
 import { validateStepRailSpec } from "./StepRail.validation";
-import type { ReactNode } from "react";
 
 export const compositionRegistry = new CompositionRegistry();
 
@@ -39,44 +37,59 @@ compositionRegistry.register({
 
 compositionRegistry.register({
   type: "data_table",
-  description: "Presentational table from serializable row and column specs.",
+  description:
+    "Static table for reports, snapshots, and record detail, with typed formats, footer totals, sticky headers, and client sort.",
   validate: validateDataTableSpec,
   render: renderValidated(DataTableComposition),
   capabilities: {
     importName: "DataTableComposition",
-    storyId: "design-system-compositions-table-controls--controlled-table",
-    tests: [
-      "packages/design-systems/core/compositions/__tests__/DataTable.test.tsx",
-      "packages/design-systems/core/compositions/__tests__/TableControls.test.tsx",
-    ],
-    knownConsumers: ["packages/design-systems/core/stories/table-controls.stories.tsx"],
     description:
-      "Render a serializable table snapshot. Use OperationalDataTable and TableControls for host-controlled search, filters, columns, and slots.",
-    interactions: ["onRowSelect"],
+      'Render a serializable table snapshot or report. Columns support optional format: text, number, currency (ISO code), percent (fractions by default; set percentBasis "hundred" for 12.5 = 12.5%), date (ISO), badge (badgeTones), or link (relative or https). Footer cells take a label, number, or { aggregate }. Mark columns sortable for client sort. Use OperationalDataTable and TableControls for host-controlled search, filters, columns, and saved views.',
+    interactions: ["onRowSelect", "sort", "link"],
     example: {
       type: "data_table",
-      config: { columns: [{ id: "name", label: "Name" }], rows: [{ name: "Acme" }] },
+      config: {
+        caption: "Budget by group",
+        columns: [
+          { id: "group", label: "Group", format: "text", sortable: true },
+          {
+            id: "status",
+            label: "Status",
+            format: "badge",
+            badgeTones: { "On track": "success", Over: "danger" },
+          },
+          {
+            id: "budget",
+            label: "Budget",
+            format: "currency",
+            currency: "USD",
+            decimals: 0,
+            sortable: true,
+          },
+          { id: "used", label: "Used", format: "percent" },
+        ],
+        rows: [
+          { group: "Group A", status: "On track", budget: 120000, used: 0.82 },
+          { group: "Group B", status: "Over", budget: 64000, used: 1.033 },
+        ],
+        footer: [{ id: "total", cells: { group: "Total", budget: { aggregate: "sum" } } }],
+      },
     },
   },
 });
 
 compositionRegistry.register({
-  type: "filter_toolbar",
-  description: "Validated filter fields and applied conditions for a host-controlled table.",
+  type: "filter_summary",
+  description: "Read-only summary of validated filter fields and applied conditions.",
   validate: validateFilterSpec,
   render: renderValidated(FilterSpecComposition),
   capabilities: {
-    importName: "FilterSpecAdapter",
-    storyId: "design-system-compositions-table-controls--controlled-table",
-    tests: [
-      "packages/design-systems/core/compositions/filters/__tests__/FilterSpecAdapter.test.tsx",
-    ],
-    knownConsumers: ["packages/design-systems/core/stories/table-controls.stories.tsx"],
+    importName: "FilterSpecComposition",
     description:
-      "Render a read-only snapshot from JSON. Trusted hosts bind onFiltersChange. Supplied options enable searchable value checklists; in matches any selected value.",
-    interactions: ["onFiltersChange"],
+      "Render a read-only summary of applied filters from JSON. Trusted hosts bind interactive filtering with FilterSpecAdapter and onFiltersChange; supplied options enable searchable value checklists and in matches any selected value.",
+    interactions: [],
     example: {
-      type: "filter_toolbar",
+      type: "filter_summary",
       config: {
         fields: [
           {
@@ -135,65 +148,12 @@ compositionRegistry.register({
 });
 
 compositionRegistry.register({
-  type: "read_only_table",
-  description: "A static table for reports and record detail, with typed formats and totals.",
-  validate: validateReadOnlyTableSpec,
-  render: renderValidated(ReadOnlyTableComposition),
-  capabilities: {
-    importName: "ReadOnlyTableComposition",
-    storyId: "design-system-compositions-read-only-table--formats",
-    tests: ["packages/design-systems/core/compositions/__tests__/ReadOnlyTable.test.tsx"],
-    description:
-      'Give a caption or ariaLabel. Each column has a format: text, number, currency (ISO code), percent (fractions by default; set percentBasis "hundred" for 12.5 = 12.5%), date (ISO), badge (badgeTones), or link (relative or https). Footer cells take a label, a number, or { aggregate }. Mark columns sortable for client sort.',
-    interactions: ["sort", "link"],
-    example: {
-      type: "read_only_table",
-      config: {
-        caption: "Budget by group",
-        density: "regular",
-        stickyHeader: false,
-        stickyFirstColumn: false,
-        nullLabel: "Not set",
-        columns: [
-          { id: "group", label: "Group", format: "text", sortable: true },
-          {
-            id: "status",
-            label: "Status",
-            format: "badge",
-            badgeTones: { "On track": "success", Over: "danger" },
-          },
-          {
-            id: "budget",
-            label: "Budget",
-            format: "currency",
-            currency: "USD",
-            decimals: 0,
-            sortable: true,
-          },
-          { id: "used", label: "Used", format: "percent" },
-        ],
-        rows: [
-          { id: "a", values: { group: "Group A", status: "On track", budget: 120000, used: 0.82 } },
-          { id: "b", values: { group: "Group B", status: "Over", budget: 64000, used: 1.033 } },
-        ],
-        footer: [{ id: "total", cells: { group: "Total", budget: { aggregate: "sum" } } }],
-      },
-    },
-  },
-});
-
-compositionRegistry.register({
   type: "relation_navigator",
   description: "Follow links between records through stacked panels with breadcrumbs.",
   validate: validateRelationNavigatorSpec,
   render: renderValidated(RelationNavigatorComposition),
   capabilities: {
     importName: "RelationNavigatorComposition",
-    storyId: "design-system-compositions-relation-navigator--generic-graph",
-    tests: [
-      "packages/design-systems/core/compositions/relations/__tests__/RelationNavigator.test.tsx",
-      "packages/design-systems/core/compositions/relations/__tests__/RelationNavigator.validation.test.ts",
-    ],
     description:
       "Supply a graph of records with display-ready fields and named relations, and a root id. Every relation id must exist. An initial path must follow relations from the root.",
     interactions: ["open_related", "return", "escape_close"],

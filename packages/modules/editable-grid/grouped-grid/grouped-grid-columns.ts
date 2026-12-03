@@ -6,6 +6,13 @@
 import type { ColDef, ValueFormatterParams } from "ag-grid-community";
 
 import {
+  formatTableDate,
+  formatTableNumber,
+  parseIsoCalendarDate,
+  toAgGridAggFunc,
+} from "../../../engines/format/table";
+
+import {
   isNumericGroupedGridType,
   type GroupedGridAggregate,
   type GroupedGridColumn,
@@ -17,7 +24,7 @@ export const GROUPED_GRID_EMPTY_VALUE = "Not set";
 
 const AGGREGATE_HEADER_SUFFIX: Record<GroupedGridAggregate, string | null> = {
   sum: null,
-  avg: "avg",
+  average: "avg",
   min: "min",
   max: "max",
   count: "count",
@@ -25,7 +32,7 @@ const AGGREGATE_HEADER_SUFFIX: Record<GroupedGridAggregate, string | null> = {
 
 const AGGREGATE_DESCRIPTION: Record<GroupedGridAggregate, string> = {
   sum: "Group rows show the sum",
-  avg: "Group rows show the average",
+  average: "Group rows show the average",
   min: "Group rows show the lowest value",
   max: "Group rows show the highest value",
   count: "Group rows show the row count",
@@ -73,11 +80,9 @@ export function createGroupedGridFormatter(
   locale = "en-US",
 ): GroupedGridFormatter {
   if (column.type === "date") {
-    const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" });
     return (value) => {
       if (typeof value !== "string") return GROUPED_GRID_EMPTY_VALUE;
-      const time = Date.parse(value);
-      return Number.isNaN(time) ? value : format.format(time);
+      return formatTableDate(value, { dateStyle: "medium", locale, timeZone: "UTC" });
     };
   }
   if (column.type === "text") {
@@ -89,34 +94,33 @@ export function createGroupedGridFormatter(
   }
 
   const digits = columnFractionDigits(column, rows);
-  const options: Intl.NumberFormatOptions =
-    column.type === "currency"
-      ? { style: "currency", currency: column.currency ?? "USD" }
-      : column.type === "percent"
-        ? { style: "percent" }
-        : {};
-  const numberFormat = new Intl.NumberFormat(locale, {
-    ...options,
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
-  // A count is a whole number of rows, whatever the column scale.
-  const countFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
-  // Averages of whole-number inputs can produce fractional results (e.g. avg(1, 2) = 1.5);
-  // preserve up to 2 fraction digits rather than silently rounding to an integer.
-  const avgFormat = new Intl.NumberFormat(locale, {
-    ...options,
-    minimumFractionDigits: column.type === "currency" ? Math.max(digits, 2) : digits,
-    maximumFractionDigits: Math.max(digits, 2),
-  });
+  const numericType = column.type;
   return (value, aggregated = false) => {
     const number = aggregateNumber(value);
     if (number === null) return GROUPED_GRID_EMPTY_VALUE;
-    if (aggregated && column.aggregate === "count") return countFormat.format(number);
-    if (aggregated && column.aggregate === "avg" && !Number.isInteger(number)) {
-      return avgFormat.format(number);
+    if (aggregated && column.aggregate === "count") {
+      return formatTableNumber(number, {
+        type: "number",
+        maximumFractionDigits: 0,
+        locale,
+      });
     }
-    return numberFormat.format(number);
+    if (aggregated && column.aggregate === "average" && !Number.isInteger(number)) {
+      return formatTableNumber(number, {
+        type: numericType,
+        currency: column.currency,
+        minimumFractionDigits: numericType === "currency" ? Math.max(digits, 2) : digits,
+        maximumFractionDigits: Math.max(digits, 2),
+        locale,
+      });
+    }
+    return formatTableNumber(number, {
+      type: numericType,
+      currency: column.currency,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      locale,
+    });
   };
 }
 
@@ -166,15 +170,15 @@ export function buildGroupedGridColumnDefs(
       def.headerClass = ["ag-right-aligned-header", GROUPED_GRID_NUMBER_CELL_CLASS];
     }
     if (column.aggregate) {
-      def.aggFunc = column.aggregate;
+      def.aggFunc = toAgGridAggFunc(column.aggregate);
       def.headerTooltip = AGGREGATE_DESCRIPTION[column.aggregate];
     }
     if (column.type === "date") {
       def.comparator = (a, b) => {
         const left = String(a ?? "");
         const right = String(b ?? "");
-        const leftTime = left ? Date.parse(left) : Number.NaN;
-        const rightTime = right ? Date.parse(right) : Number.NaN;
+        const leftTime = left ? (parseIsoCalendarDate(left)?.time ?? Number.NaN) : Number.NaN;
+        const rightTime = right ? (parseIsoCalendarDate(right)?.time ?? Number.NaN) : Number.NaN;
         if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
           return leftTime - rightTime;
         }

@@ -50,7 +50,7 @@ describe("filter spec adapter", () => {
         }),
       ),
     );
-    render(<FilterSpecComposition spec={{ type: "filter_toolbar", config: validated }} />);
+    render(<FilterSpecComposition spec={{ type: "filter_summary", config: validated }} />);
     expect(screen.getByText("Owner is Casey or Morgan")).toBeVisible();
   });
 
@@ -66,7 +66,7 @@ describe("filter spec adapter", () => {
         }),
       ),
     );
-    render(<FilterSpecComposition spec={{ type: "filter_toolbar", config: validated }} />);
+    render(<FilterSpecComposition spec={{ type: "filter_summary", config: validated }} />);
     expect(screen.getByText("Amount is greater than 100")).toBeVisible();
     expect(screen.getByText("Amount is less than 500")).toBeVisible();
   });
@@ -75,7 +75,7 @@ describe("filter spec adapter", () => {
     const roundTrip = JSON.parse(JSON.stringify(filterSpec));
     const validated = validateFilterSpec(roundTrip);
 
-    render(<FilterSpecComposition spec={{ type: "filter_toolbar", config: validated }} />);
+    render(<FilterSpecComposition spec={{ type: "filter_summary", config: validated }} />);
 
     expect(validated).toEqual(filterSpec);
     expect(screen.getByRole("region", { name: "Plan filters" })).toHaveTextContent(

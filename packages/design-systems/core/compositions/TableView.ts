@@ -1,4 +1,5 @@
 import type { DataTableFilter, DataTableSort } from "./DataTable";
+import { validateStandaloneFilters } from "./filters/filter-contract";
 import { requireArray, requireObject, requireString } from "./spec";
 
 export type TableViewState = {
@@ -27,12 +28,9 @@ export class TableViewPreferenceStorageError extends Error {
 }
 
 const MAX_SAVED_VIEWS = 100;
-const MAX_FILTERS = 50;
 const MAX_VISIBLE_COLUMNS = 200;
 const MAX_ID_LENGTH = 200;
 const MAX_NAME_LENGTH = 120;
-const MAX_FILTER_TEXT_LENGTH = 1_000;
-const MAX_FILTER_VALUES = 500;
 const MAX_STORED_BYTES = 100_000;
 
 export function validateTableViewState(value: unknown): TableViewState {
@@ -41,8 +39,7 @@ export function validateTableViewState(value: unknown): TableViewState {
     "sort",
     "visibleColumnIds",
   ]);
-  const filters = requireArray(object.filters, "table_view.state.filters", validateFilter);
-  requireMaximumLength(filters, MAX_FILTERS, "table_view.state.filters");
+  const filters = validateStandaloneFilters(object.filters, "table_view.state.filters");
   // Preserve condition order and repeated fields. Consumers combine them with AND.
   const visibleColumnIds = requireArray(
     object.visibleColumnIds,
@@ -158,65 +155,6 @@ export function createBrowserTableViewAdapter(options: {
   };
 }
 
-function validateFilter(value: unknown, index: number): DataTableFilter {
-  const path = `table_view.state.filters[${index}]`;
-  const object = requireExactObject(value, path, ["columnId", "operator", "value"]);
-  const columnId = requireBoundedString(object.columnId, `${path}.columnId`, MAX_ID_LENGTH);
-  if (object.operator === "in") {
-    if (!Array.isArray(object.value)) throw new Error(`${path}.value must be an array`);
-    requireMaximumLength(object.value, MAX_FILTER_VALUES, `${path}.value`);
-    if (object.value.length === 0) throw new Error(`${path}.value must contain at least one item`);
-    const values = Array.from(object.value, (item, valueIndex) =>
-      validateMembershipValue(item, `${path}.value[${valueIndex}]`),
-    );
-    const valueType = typeof values[0];
-    if (values.some((item) => typeof item !== valueType)) {
-      throw new Error(`${path}.value must contain one primitive type`);
-    }
-    assertUniquePrimitive(values, `${path}.value`);
-    return { columnId, operator: "in", value: values };
-  }
-  if (typeof object.value === "string") {
-    if (object.value.trim().length === 0) {
-      throw new Error(`${path}.value must be non-empty`);
-    }
-    if (object.value.length > MAX_FILTER_TEXT_LENGTH) {
-      throw new Error(`${path}.value must contain at most ${MAX_FILTER_TEXT_LENGTH} characters`);
-    }
-    if (object.operator !== "contains" && object.operator !== "equals") {
-      throw new Error(`${path}.operator is unsupported for a text filter`);
-    }
-    return { columnId, operator: object.operator, value: object.value };
-  }
-  if (typeof object.value === "number" && Number.isFinite(object.value)) {
-    if (
-      object.operator !== "equals" &&
-      object.operator !== "greater_than" &&
-      object.operator !== "less_than"
-    ) {
-      throw new Error(`${path}.operator is unsupported for a number filter`);
-    }
-    return { columnId, operator: object.operator, value: object.value };
-  }
-  if (typeof object.value === "boolean" && object.operator === "equals") {
-    return { columnId, operator: "equals", value: object.value };
-  }
-  throw new Error(`${path}.value must be a string, finite number, or boolean`);
-}
-
-function validateMembershipValue(value: unknown, path: string): string | number | boolean {
-  if (typeof value === "string") {
-    if (value.trim().length === 0) throw new Error(`${path} must be non-empty`);
-    if (value.length > MAX_FILTER_TEXT_LENGTH) {
-      throw new Error(`${path} must contain at most ${MAX_FILTER_TEXT_LENGTH} characters`);
-    }
-    return value;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "boolean") return value;
-  throw new Error(`${path} must be a string, finite number, or boolean`);
-}
-
 function validateSort(value: unknown): DataTableSort {
   const object = requireExactObject(value, "table_view.state.sort", ["columnId", "direction"]);
   if (object.direction !== "ascending" && object.direction !== "descending") {
@@ -244,14 +182,6 @@ function assertUnique(values: readonly string[], path: string) {
   const seen = new Set<string>();
   for (const value of values) {
     if (seen.has(value)) throw new Error(`${path} must be unique: ${value}`);
-    seen.add(value);
-  }
-}
-
-function assertUniquePrimitive(values: readonly (string | number | boolean)[], path: string) {
-  const seen = new Set<string | number | boolean>();
-  for (const value of values) {
-    if (seen.has(value)) throw new Error(`${path} must be unique: ${String(value)}`);
     seen.add(value);
   }
 }

@@ -5,20 +5,9 @@ export {
 export {
   GroupedGrid,
   GroupedGridComposition,
-  groupedGridRowClass,
   type GroupedGridProps,
 } from "../../../modules/editable-grid/grouped-grid/GroupedGrid";
-export {
-  buildGroupedGridAutoGroupColumnDef,
-  buildGroupedGridColumnDefs,
-  countTopLevelGroups,
-  GROUPED_GRID_EMPTY_VALUE,
-} from "../../../modules/editable-grid/grouped-grid/grouped-grid-columns";
-export {
-  GROUPED_GRID_COMPOSITION_TYPE,
-  groupedGridCompositionDefinition,
-  registerGroupedGridComposition,
-} from "../../../modules/editable-grid/grouped-grid/grouped-grid.registry";
+export { registerGroupedGridComposition } from "../../../modules/editable-grid/grouped-grid/grouped-grid.registry";
 export {
   GROUPED_GRID_AGGREGATES,
   GROUPED_GRID_COLUMN_TYPES,

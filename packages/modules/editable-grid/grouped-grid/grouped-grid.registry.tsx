@@ -29,13 +29,8 @@ export const groupedGridCompositionDefinition: CompositionDefinition<GroupedGrid
     importName: "GroupedGridComposition",
     importPath: "@arrusted/ui/grid-advanced",
     description:
-      "Group serializable rows by an ordered list of column ids. Numeric columns take sum, avg, min, max or count. The host must call bootstrapAdvancedGrid() from @arrusted/ui/grid-advanced first.",
+      "Group serializable rows by an ordered list of column ids. Numeric columns take sum, average, min, max or count. The host must call bootstrapAdvancedGrid() from @arrusted/ui/grid-advanced first.",
     interactions: ["expandAll", "collapseAll", "sort"],
-    storyId: "editable-grid-grouped-grid--two-levels",
-    tests: [
-      "packages/modules/editable-grid/grouped-grid/__tests__/grouped-grid.validation.test.ts",
-      "packages/modules/editable-grid/grouped-grid/__tests__/grouped-grid-columns.test.ts",
-    ],
     example: {
       type: GROUPED_GRID_COMPOSITION_TYPE,
       config: {

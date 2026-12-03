@@ -18,20 +18,20 @@ export type FilterSpec = {
 };
 
 export function validateFilterSpec(value: unknown): FilterSpec {
-  const object = requireObject(value, "filter_toolbar.config");
-  rejectUnknownKeys(object, new Set(["fields", "filters", "ariaLabel"]), "filter_toolbar.config");
+  const object = requireObject(value, "filter_summary.config");
+  rejectUnknownKeys(object, new Set(["fields", "filters", "ariaLabel"]), "filter_summary.config");
   const fields = validateFilterFields(object.fields);
   const filters = validateFiltersForFields(object.filters, fields);
   return {
     fields,
     filters,
-    ariaLabel: optionalString(object.ariaLabel, "filter_toolbar.ariaLabel"),
+    ariaLabel: optionalString(object.ariaLabel, "filter_summary.ariaLabel"),
   };
 }
 
-/** Renders validated filter state without implying that a JSON spec owns callbacks. */
+/** Renders validated filter state as a read-only summary without implying that a JSON spec owns callbacks. */
 export function FilterSpecComposition(props: {
-  spec: CompositionSpec<"filter_toolbar", FilterSpec>;
+  spec: CompositionSpec<"filter_summary", FilterSpec>;
 }) {
   const { fields, filters, ariaLabel = "Applied filters" } = props.spec.config;
   return (

@@ -107,6 +107,63 @@ export function validateFiltersForFields(
   return filters;
 }
 
+/**
+ * Validates serialized filter conditions without a live field schema (for saved views).
+ * Shares the same bounds, operator compatibility, non-blank text, and membership
+ * uniqueness rules as `validateFiltersForFields`.
+ */
+export function validateStandaloneFilters(value: unknown, path = "filters"): DataTableFilter[] {
+  if (!Array.isArray(value)) throw new Error(`${path} must be an array`);
+  requireMaximumLength(value, MAX_FILTERS, path);
+  return Array.from(value, (item, index) => validateStandaloneFilter(item, `${path}[${index}]`));
+}
+
+function validateStandaloneFilter(value: unknown, path: string): DataTableFilter {
+  const object = requireExactObject(value, path, ["columnId", "operator", "value"]);
+  const columnId = requireBoundedString(object.columnId, `${path}.columnId`, MAX_ID_LENGTH, true);
+  if (object.operator === "in") {
+    if (!Array.isArray(object.value)) throw new Error(`${path}.value must be an array`);
+    requireMaximumLength(object.value, MAX_OPTIONS, `${path}.value`);
+    if (object.value.length === 0) throw new Error(`${path}.value must contain at least one item`);
+    const values = Array.from(object.value, (item, valueIndex) =>
+      validateUnboundMembershipValue(item, `${path}.value[${valueIndex}]`),
+    );
+    const valueType = typeof values[0];
+    if (values.some((item) => typeof item !== valueType)) {
+      throw new Error(`${path}.value must contain one primitive type`);
+    }
+    assertUniquePrimitive(values, `${path}.value`);
+    return { columnId, operator: "in", value: values };
+  }
+  if (typeof object.value === "string") {
+    const text = requireBoundedString(object.value, `${path}.value`, MAX_FILTER_TEXT_LENGTH, true);
+    const operator = requireCompatibleOperator(object.operator, "text", `${path}.operator`);
+    return { columnId, operator: operator as "contains" | "equals", value: text };
+  }
+  if (typeof object.value === "number" && Number.isFinite(object.value)) {
+    const operator = requireCompatibleOperator(object.operator, "number", `${path}.operator`);
+    return {
+      columnId,
+      operator: operator as "equals" | "greater_than" | "less_than",
+      value: object.value,
+    };
+  }
+  if (typeof object.value === "boolean") {
+    requireCompatibleOperator(object.operator, "boolean", `${path}.operator`);
+    return { columnId, operator: "equals", value: object.value };
+  }
+  throw new Error(`${path}.value must be a string, finite number, or boolean`);
+}
+
+function validateUnboundMembershipValue(value: unknown, path: string): string | number | boolean {
+  if (typeof value === "string") {
+    return requireBoundedString(value, path, MAX_FILTER_TEXT_LENGTH, true);
+  }
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "boolean") return value;
+  throw new Error(`${path} must be a string, finite number, or boolean`);
+}
+
 export function getFilterOperators(field: FilterField): DataTableFilter["operator"][] {
   if (field.operators) return [...field.operators];
   if (field.options) return ["equals", "in"];

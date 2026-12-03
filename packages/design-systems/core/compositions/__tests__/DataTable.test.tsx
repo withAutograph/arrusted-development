@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  DataTable,
   DataTableComposition,
   OperationalDataTable,
   type DataTableFilter,
   type DataTableSort,
   type DataTableSpec,
 } from "../DataTable";
+import { validateDataTableSpec } from "../DataTable.validation";
+import type { CompositionSpec } from "../spec";
 
 afterEach(cleanup);
 const config: DataTableSpec = {
@@ -76,6 +79,321 @@ it("renders an actionable empty-state explanation supplied by the app and a defa
     />,
   );
   expect(screen.getByText(/Clear the filter/)).toBeInTheDocument();
+});
+
+const reportConfig = {
+  caption: "Acme items",
+  columns: [
+    { id: "item", label: "Item", format: "text", sortable: true },
+    { id: "status", label: "Status", format: "badge", badgeTones: { Active: "success" } },
+    { id: "units", label: "Units", format: "number", sortable: true },
+    { id: "amount", label: "Amount", format: "currency", currency: "USD" },
+    { id: "change", label: "Change", format: "percent", signed: true },
+    { id: "updated", label: "Updated", format: "date", sortable: true },
+    { id: "record", label: "Record", format: "link" },
+  ],
+  rows: [
+    {
+      id: "alpha",
+      item: "Item Alpha",
+      status: "Active",
+      units: 1240,
+      amount: 18250.5,
+      change: 0.124,
+      updated: "2026-09-12",
+      record: { label: "ACM-1001", href: "/records/1001" },
+    },
+    {
+      id: "beta",
+      item: "Item Beta",
+      status: "Paused",
+      units: 86,
+      amount: -940,
+      change: -0.031,
+      updated: "2026-08-30",
+      record: { label: "ACM-1002", href: "https://example.com/1002" },
+    },
+    {
+      id: "gamma",
+      item: "Item Gamma",
+      status: null,
+      units: null,
+      amount: null,
+      change: null,
+      updated: null,
+      record: null,
+    },
+  ],
+};
+
+function renderReportSpec(configInput: unknown = reportConfig, title?: string) {
+  const spec: CompositionSpec<"data_table", DataTableSpec> = {
+    type: "data_table",
+    ...(title ? { title } : {}),
+    config: validateDataTableSpec(configInput),
+  };
+  return render(<DataTableComposition spec={spec} />);
+}
+
+function cellsOf(row: HTMLElement) {
+  return Array.from(row.querySelectorAll<HTMLElement>("th, td"));
+}
+
+function bodyRowTexts() {
+  const [, body] = screen.getAllByRole("rowgroup");
+  return within(body!)
+    .getAllByRole("row")
+    .map((row) => cellsOf(row)[0]!.textContent);
+}
+
+describe("DataTable report features", () => {
+  it("names the table by its caption or outer spec title", () => {
+    renderReportSpec();
+    expect(screen.getByRole("table", { name: "Acme items" })).toBeTruthy();
+
+    cleanup();
+    const { caption: _caption, ...unnamed } = reportConfig;
+    renderReportSpec(unnamed, "Outer report title");
+    expect(screen.getByRole("table", { name: "Outer report title" })).toBeTruthy();
+  });
+
+  it("formats each column type with tabular figures and Unicode minus", () => {
+    renderReportSpec();
+    const alpha = screen.getByRole("row", { name: /Item Alpha/ });
+    const cells = cellsOf(alpha);
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      "Item Alpha",
+      "Active",
+      "1,240",
+      "$18,250.50",
+      "+12.4%",
+      "Sep 12, 2026",
+      "ACM-1001",
+    ]);
+    expect(within(cells[1]!).getByText("Active").className).toContain("color-status-success");
+    expect(within(cells[5]!).getByText("Sep 12, 2026").getAttribute("dateTime")).toBe("2026-09-12");
+    expect(within(cells[6]!).getByRole("link", { name: "ACM-1001" }).getAttribute("href")).toBe(
+      "/records/1001",
+    );
+
+    const amount = screen.getByText("$18,250.50");
+    expect(amount.className).toContain("text-right");
+    expect(amount.className).toContain("tabular-nums");
+    expect(screen.getByRole("columnheader", { name: "Amount" }).className).toContain("text-right");
+
+    const beta = within(screen.getByRole("row", { name: /Item Beta/ })).getAllByRole("cell");
+    expect(within(beta[0]!).getByText("Paused").className).toContain("color-text-secondary");
+    expect(beta[2]!.textContent).toBe("−$940.00");
+    expect(beta[3]!.textContent).toBe("−3.1%");
+  });
+
+  it("shows the null placeholder and supports table and per-column custom null labels", () => {
+    renderReportSpec();
+    const gamma = screen.getByRole("row", { name: /Item Gamma/ });
+    expect(
+      within(gamma)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(Array(6).fill("Not set"));
+
+    cleanup();
+    render(
+      <DataTable
+        ariaLabel="Items"
+        nullLabel="None"
+        columns={[
+          { id: "a", label: "A", format: "text" },
+          { id: "b", label: "B", format: "number", nullLabel: "Pending" },
+        ]}
+        rows={[{ id: "r", a: "Item Alpha", b: null }, { id: "s" }]}
+      />,
+    );
+    expect(screen.getAllByText("Pending")).toHaveLength(2);
+    expect(screen.getAllByText("None")).toHaveLength(1);
+  });
+
+  it("renders footer labels, fixed values and totals", () => {
+    renderReportSpec({
+      ...reportConfig,
+      footer: [
+        {
+          id: "total",
+          cells: {
+            item: "Total",
+            units: { aggregate: "sum" },
+            amount: { aggregate: "sum" },
+            change: { aggregate: "average" },
+            record: { aggregate: "count" },
+          },
+        },
+        { id: "target", cells: { item: "Target", amount: 20000 } },
+      ],
+    });
+    const [, , foot] = screen.getAllByRole("rowgroup");
+    const [total, target] = within(foot!).getAllByRole("row");
+    expect(cellsOf(total!).map((cell) => cell.textContent)).toEqual([
+      "Total",
+      "",
+      "1,326",
+      "$17,310.50",
+      "+4.7%",
+      "",
+      "2",
+    ]);
+    expect(within(target!).getByText("$20,000.00")).toBeTruthy();
+  });
+
+  it("sorts marked columns, reports aria-sort, sorts dates, and supports controlled sort", () => {
+    renderReportSpec();
+    const units = screen.getByRole("columnheader", { name: "Units" });
+    expect(units.getAttribute("aria-sort")).toBe("none");
+    expect(screen.getByRole("columnheader", { name: "Amount" }).hasAttribute("aria-sort")).toBe(
+      false,
+    );
+
+    fireEvent.click(within(units).getByRole("button", { name: "Units" }));
+    expect(units.getAttribute("aria-sort")).toBe("ascending");
+    expect(bodyRowTexts()).toEqual(["Item Beta", "Item Alpha", "Item Gamma"]);
+    expect(screen.getByRole("status").textContent).toBe("Sorted by Units, ascending");
+
+    fireEvent.click(within(units).getByRole("button", { name: "Units" }));
+    expect(units.getAttribute("aria-sort")).toBe("descending");
+    expect(bodyRowTexts()).toEqual(["Item Alpha", "Item Beta", "Item Gamma"]);
+
+    fireEvent.click(within(units).getByRole("button", { name: "Units" }));
+    expect(units.getAttribute("aria-sort")).toBe("none");
+
+    cleanup();
+    renderReportSpec({
+      ...reportConfig,
+      defaultSort: { columnId: "updated", direction: "ascending" },
+    });
+    expect(screen.getByRole("columnheader", { name: "Updated" }).getAttribute("aria-sort")).toBe(
+      "ascending",
+    );
+    expect(bodyRowTexts()).toEqual(["Item Beta", "Item Alpha", "Item Gamma"]);
+
+    cleanup();
+    const onSortChange = vi.fn();
+    render(
+      <DataTable
+        ariaLabel="Items"
+        sort={null}
+        onSortChange={onSortChange}
+        columns={[{ id: "a", label: "Name", format: "text", sortable: true }]}
+        rows={[
+          { id: "1", a: "Item Beta" },
+          { id: "2", a: "Item Alpha" },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    expect(onSortChange).toHaveBeenCalledWith({ columnId: "a", direction: "ascending" });
+    expect(bodyRowTexts()).toEqual(["Item Beta", "Item Alpha"]);
+  });
+
+  it("shows rich empty state under headers and marks density and sticky options", () => {
+    renderReportSpec({ ...reportConfig, rows: [], emptyTitle: "No items yet" });
+    expect(screen.getByRole("heading", { name: "No items yet" })).toBeTruthy();
+    expect(screen.getAllByRole("columnheader")).toHaveLength(7);
+
+    cleanup();
+    const { container } = renderReportSpec({
+      ...reportConfig,
+      density: "compact",
+      stickyHeader: true,
+      stickyFirstColumn: true,
+    });
+    expect(container.querySelector("[data-density='compact']")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Item" }).className).toContain("sticky");
+    expect(screen.getByRole("rowheader", { name: "Item Alpha" }).className).toContain("left-0");
+  });
+
+  it("rebinds overflow measurement across empty -> populated -> empty -> populated transitions", () => {
+    const observed: Element[] = [];
+    const disconnected = vi.fn();
+    let triggerResize: (() => void) | undefined;
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        triggerResize = () => this.callback([], this as unknown as ResizeObserver);
+      }
+      observe(target: Element) {
+        observed.push(target);
+      }
+      unobserve() {}
+      disconnect() {
+        disconnected();
+      }
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    try {
+      const { rerender } = render(
+        <DataTable ariaLabel="Wide" columns={[{ id: "name", label: "Name" }]} rows={[]} />,
+      );
+      expect(observed).toHaveLength(0);
+
+      rerender(
+        <DataTable
+          ariaLabel="Wide"
+          columns={[{ id: "name", label: "Name" }]}
+          rows={[{ id: "a", name: "Item Alpha" }]}
+        />,
+      );
+      const scrollBox = screen.getByRole("table", { name: "Wide" }).parentElement!;
+      expect(observed).toContain(scrollBox);
+      Object.defineProperty(scrollBox, "scrollWidth", { configurable: true, value: 800 });
+      Object.defineProperty(scrollBox, "clientWidth", { configurable: true, value: 300 });
+      act(() => {
+        triggerResize?.();
+      });
+      expect(screen.getByRole("region", { name: "Wide" })).toHaveAttribute("tabindex", "0");
+
+      rerender(<DataTable ariaLabel="Wide" columns={[{ id: "name", label: "Name" }]} rows={[]} />);
+      expect(disconnected).toHaveBeenCalledTimes(1);
+
+      observed.length = 0;
+      rerender(
+        <DataTable
+          ariaLabel="Wide"
+          columns={[{ id: "name", label: "Name" }]}
+          rows={[{ id: "b", name: "Item Beta" }]}
+        />,
+      );
+      const nextScrollBox = screen.getByRole("table", { name: "Wide" }).parentElement!;
+      expect(observed).toContain(nextScrollBox);
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+    }
+  });
+
+  it("keeps row keys unambiguous when row ids repeat and contain colons", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(
+        <DataTable
+          ariaLabel="Ambiguous ids"
+          columns={[
+            { id: "item", label: "Item", format: "text", sortable: true },
+            { id: "units", label: "Units", format: "number", sortable: true },
+          ]}
+          rows={[
+            { id: "a", item: "First", units: 2 },
+            { id: "a", item: "Second", units: 1 },
+            { id: "a:1", item: "Third", units: 3 },
+          ]}
+        />,
+      );
+      expect(bodyRowTexts()).toEqual(["First", "Second", "Third"]);
+      fireEvent.click(screen.getByRole("button", { name: "Units" }));
+      expect(bodyRowTexts()).toEqual(["Second", "First", "Third"]);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
 });
 
 const operationalRows = [

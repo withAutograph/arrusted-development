@@ -5,8 +5,6 @@ export * from "./Charts.validation";
 export * from "./DataTable";
 export * from "./DataTable.validation";
 export * from "./filters";
-export * from "./ReadOnlyTable";
-export * from "./ReadOnlyTable.validation";
 export * from "./RecordDetailPanel";
 export * from "./RecordDetailPanel.validation";
 export * from "./RecordListDetailLayout";

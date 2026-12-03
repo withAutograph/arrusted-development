@@ -69,7 +69,7 @@ const twoLevelSpec = validateGroupedGridSpec({
     { id: "item", label: "Item", type: "text" },
     { id: "amount", label: "Amount", type: "currency", aggregate: "sum" },
     { id: "headcount", label: "Headcount", type: "number", aggregate: "sum" },
-    { id: "score", label: "Score", type: "number", aggregate: "avg" },
+    { id: "score", label: "Score", type: "number", aggregate: "average" },
     { id: "start", label: "Start", type: "date" },
   ],
   rows: project(buildRows({ levels: false }), TWO_LEVEL_IDS),

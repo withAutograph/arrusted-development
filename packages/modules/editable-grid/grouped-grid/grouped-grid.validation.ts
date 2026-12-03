@@ -7,6 +7,13 @@
 // characters a string); the composition registry also enforces the tier on
 // the whole spec.
 
+import {
+  isKnownCurrencyCode,
+  parseIsoCalendarDate,
+  TABLE_AGGREGATES,
+  type TableAggregate,
+} from "../../../engines/format/table";
+
 // Local pure spec-validation primitives so importing `grouped-grid.validation`
 // (for example via `@arrusted/ui/grid-advanced`) does not pull in the full
 // `@autograph/compositions` registry barrel (and its charting dependencies).
@@ -52,8 +59,8 @@ function requireEnum<const T extends string | number>(
 export const GROUPED_GRID_COLUMN_TYPES = ["text", "number", "currency", "percent", "date"] as const;
 export type GroupedGridColumnType = (typeof GROUPED_GRID_COLUMN_TYPES)[number];
 
-export const GROUPED_GRID_AGGREGATES = ["sum", "avg", "min", "max", "count"] as const;
-export type GroupedGridAggregate = (typeof GROUPED_GRID_AGGREGATES)[number];
+export const GROUPED_GRID_AGGREGATES = TABLE_AGGREGATES;
+export type GroupedGridAggregate = TableAggregate;
 
 export const GROUPED_GRID_NUMERIC_TYPES: readonly GroupedGridColumnType[] = [
   "number",
@@ -101,8 +108,6 @@ export type GroupedGridSpec = {
 // A column id becomes an AG Grid `field`. Dots would read as a nested path, so
 // the id stays a flat identifier.
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2})?)?$/;
-const CURRENCY_CODE = /^[A-Z]{3}$/;
 
 export function isNumericGroupedGridType(type: GroupedGridColumnType): boolean {
   return GROUPED_GRID_NUMERIC_TYPES.includes(type);
@@ -228,7 +233,7 @@ function validateColumn(item: unknown, index: number): GroupedGridColumn {
   if (column.currency !== undefined) {
     if (type !== "currency") throw new Error(`${name}.currency applies only to a currency column`);
     const code = requireString(column.currency, `${name}.currency`);
-    if (!CURRENCY_CODE.test(code))
+    if (!isKnownCurrencyCode(code))
       throw new Error(`${name}.currency must be an ISO 4217 code such as USD`);
     currency = code;
   }
@@ -271,7 +276,7 @@ function validateCell(
     return value;
   }
   if (column.type === "date") {
-    if (typeof value !== "string" || !isValidIsoCalendarDate(value)) {
+    if (typeof value !== "string" || !parseIsoCalendarDate(value)) {
       throw new Error(`${name} must be an ISO date such as 2026-01-31, or null`);
     }
     return value;
@@ -285,24 +290,6 @@ function validateCell(
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "boolean") return value;
   throw new Error(`${name} must be a string, number, boolean or null`);
-}
-
-function isValidIsoCalendarDate(value: string): boolean {
-  if (!ISO_DATE.test(value)) return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const calendar = new Date(Date.UTC(year, month - 1, day));
-  if (
-    calendar.getUTCFullYear() !== year ||
-    calendar.getUTCMonth() !== month - 1 ||
-    calendar.getUTCDate() !== day
-  ) {
-    return false;
-  }
-  return !Number.isNaN(Date.parse(value));
 }
 
 function requireId(value: unknown, name: string): string {
