@@ -183,12 +183,54 @@ describe("Tabs", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("tablist", { name: "Sections" })).toBeVisible();
+    expect(screen.getByRole("tablist", { name: "Sections" })).toHaveAttribute(
+      "aria-orientation",
+      "horizontal",
+    );
     const first = screen.getByRole("tab", { name: "One" });
     expect(first).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(first, { key: "ArrowLeft" });
     expect(onChange).toHaveBeenLastCalledWith("two");
     fireEvent.keyDown(first, { key: "End" });
     expect(onChange).toHaveBeenLastCalledWith("two");
+  });
+
+  it("moves focus only after controlled value confirmation and skips disabled tabs", () => {
+    const onChange = vi.fn();
+    const items = [
+      { id: "one", label: "One" },
+      { id: "disabled", label: "Disabled", disabled: true },
+      { id: "two", label: "Two" },
+    ];
+    const { rerender } = render(
+      <Tabs
+        variant="full"
+        ariaLabel="Sections"
+        idPrefix="sections"
+        value="one"
+        onValueChange={onChange}
+        items={items}
+      />,
+    );
+    const one = screen.getByRole("tab", { name: "One" });
+    const two = screen.getByRole("tab", { name: "Two" });
+    expect(one).toHaveAttribute("aria-controls", "sections-panel-one");
+    one.focus();
+
+    fireEvent.keyDown(one, { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("two");
+    expect(one).toHaveFocus();
+
+    rerender(
+      <Tabs
+        variant="full"
+        ariaLabel="Sections"
+        idPrefix="sections"
+        value="two"
+        onValueChange={onChange}
+        items={items}
+      />,
+    );
+    expect(two).toHaveFocus();
   });
 });

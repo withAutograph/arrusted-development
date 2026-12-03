@@ -344,4 +344,36 @@ describe("draft-review canvas options", () => {
     await screen.findByText("Threads for draft 3");
     expect(document.querySelectorAll("[data-card-footer]")).toHaveLength(3);
   });
+
+  it("renders core EmptyState for empty drafts and load errors", async () => {
+    const emptyClient = fakeClient();
+    emptyClient.getJson.mockImplementation(async (path: string) => {
+      if (path === "/api/drafts") return [];
+      throw new Error(`unexpected ${path}`);
+    });
+    const onCta = vi.fn();
+    const view = mount(emptyClient, {
+      surface: {
+        emptyStateDrafts: {
+          title: "Nothing to review",
+          body: "Stage edits first.",
+          cta: { label: "Back to work", onClick: onCta },
+        },
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Nothing to review" });
+    expect(document.querySelector("[data-empty-state]")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getByText("Stage edits first.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to work" }));
+    expect(onCta).toHaveBeenCalledOnce();
+    view.unmount();
+
+    const failingClient = fakeClient();
+    failingClient.getJson.mockRejectedValueOnce(new Error("Network down"));
+    mount(failingClient);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-tone", "danger");
+    expect(alert.textContent).toContain("Could not load: Network down");
+  });
 });
