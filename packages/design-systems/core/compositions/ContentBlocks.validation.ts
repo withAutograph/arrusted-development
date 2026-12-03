@@ -3,8 +3,6 @@ import type { DescriptionListItem } from "../components/DescriptionList";
 import { optionalString, requireArray, requireEnum, requireObject, requireString } from "./spec";
 import { isSafeSpecHref, requireScalarText, requireUniqueId } from "./validation-helpers";
 
-export { isSafeSpecHref as isSafeHref };
-
 /** A link an agent may attach to a block. Only relative and https targets pass. */
 export type ContentBlockLink = { label: string; href: string };
 

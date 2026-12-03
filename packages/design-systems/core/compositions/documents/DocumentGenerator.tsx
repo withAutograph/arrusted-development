@@ -3,14 +3,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "../../components/Button";
+import { FieldFrame, Select, TextArea, TextField } from "../../components/FormControls";
 import { InlineBanner } from "../../components/InlineBanner";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { cx, focusRing } from "../../components/utils";
-import {
-  SchemaFormComposition,
-  type SchemaFormFieldSpec,
-  type SchemaFormValue,
-} from "../SchemaForm";
 import type { CompositionSpec } from "../spec";
 import { DocumentView, documentHeaderProps, type DocumentViewProps } from "./DocumentView";
 import type { DocumentGeneratorSpec } from "./DocumentGenerator.validation";
@@ -54,16 +50,6 @@ export type DocumentGeneratorProps = {
   className?: string;
 };
 
-const CONTROL_FOR_TYPE: Record<MergeFieldSpec["type"], SchemaFormFieldSpec["control"]> = {
-  text: "text",
-  textarea: "textarea",
-  number: "number",
-  currency: "number",
-  percent: "number",
-  date: "date",
-  select: "select",
-};
-
 /**
  * A field form beside a live document preview. The preview highlights each
  * unfilled field; activating a highlight moves focus to its form control.
@@ -92,7 +78,7 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
   const values = controlledValues ?? ownValues;
   const [panel, setPanel] = useState<DocumentGeneratorPanel>(defaultPanel);
   const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
-  const formRef = useRef<HTMLDivElement>(null);
+  const controlIdPrefix = useId();
   const formHeadingId = useId();
   const previewHeadingId = useId();
   const formPanelId = useId();
@@ -127,26 +113,10 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
     onChangeRef.current?.(result);
   }, [result, resultKey]);
 
-  const schemaFields = useMemo<SchemaFormFieldSpec[]>(
-    () =>
-      fields.map((field) => ({
-        id: field.id,
-        label: field.label,
-        control: CONTROL_FOR_TYPE[field.type],
-        value: toSchemaValue(Object.hasOwn(values, field.id) ? values[field.id] : undefined),
-        required: field.required,
-        placeholder: field.placeholder,
-        helper: field.helper ?? defaultHelper(field),
-        error: result.invalid.includes(field.id) ? invalidMessage(field) : undefined,
-        options: field.type === "select" ? field.options : undefined,
-      })),
-    [fields, values, result.invalid],
-  );
-
-  function updateValue(fieldId: string, value: SchemaFormValue) {
+  function updateValue(fieldId: string, value: MergeValue) {
     const next: Record<string, MergeValue> = {
       ...toRecord(values),
-      [fieldId]: typeof value === "boolean" ? String(value) : value,
+      [fieldId]: value,
     };
     if (controlledValues === undefined) setOwnValues(next);
     onValuesChange?.(next);
@@ -158,14 +128,9 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
   }
 
   useEffect(() => {
-    if (!focusRequest) return;
-    const index = fields.findIndex((field) => field.id === focusRequest.id);
-    if (index < 0) return;
-    // SchemaForm renders one grid child per visible field, in field order.
-    const cell = formRef.current?.querySelectorAll("form > div:first-child > *")[index];
-    const control = cell?.querySelector<HTMLElement>("input, select, textarea");
-    control?.focus();
-  }, [focusRequest, fields]);
+    if (!focusRequest || !fields.some((field) => field.id === focusRequest.id)) return;
+    globalThis.document.getElementById(`${controlIdPrefix}-${focusRequest.id}`)?.focus();
+  }, [controlIdPrefix, focusRequest, fields]);
 
   const fieldLabel = (id: string) => fields.find((field) => field.id === id)?.label ?? id;
   const attention = [
@@ -214,11 +179,35 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
           >
             {formTitle}
           </h2>
-          <div ref={formRef}>
-            <SchemaFormComposition
-              spec={{ type: "schema_form", config: { fields: schemaFields, layout: "stack" } }}
-              onFieldChange={updateValue}
-            />
+          <div className="grid gap-[var(--space-4)]">
+            {fields.map((field) => {
+              const controlId = `${controlIdPrefix}-${field.id}`;
+              const messageId = `${controlId}-message`;
+              const rawValue = Object.hasOwn(values, field.id) ? values[field.id] : undefined;
+              const helper = field.helper ?? defaultHelper(field);
+              const error = result.invalid.includes(field.id) ? invalidMessage(field) : undefined;
+              const describedBy = helper || error ? messageId : undefined;
+              return (
+                <FieldFrame
+                  key={field.id}
+                  htmlFor={controlId}
+                  messageId={messageId}
+                  label={field.label}
+                  helper={helper}
+                  error={error}
+                  required={field.required}
+                >
+                  {renderGeneratorControl({
+                    field,
+                    controlId,
+                    rawValue,
+                    hasError: Boolean(error),
+                    describedBy,
+                    onChange: (next) => updateValue(field.id, next),
+                  })}
+                </FieldFrame>
+              );
+            })}
           </div>
           <div
             data-generator-footer
@@ -285,16 +274,70 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
   );
 }
 
+function renderGeneratorControl(args: {
+  field: MergeFieldSpec;
+  controlId: string;
+  rawValue: MergeValue | undefined;
+  hasError: boolean;
+  describedBy: string | undefined;
+  onChange: (value: MergeValue) => void;
+}) {
+  const { field, controlId, rawValue, hasError, describedBy, onChange } = args;
+  const shared = {
+    id: controlId,
+    "aria-invalid": hasError || undefined,
+    "aria-describedby": describedBy,
+  };
+  if (field.type === "textarea") {
+    return (
+      <TextArea
+        {...shared}
+        placeholder={field.placeholder}
+        value={typeof rawValue === "string" ? rawValue : ""}
+        onValueChange={onChange}
+      />
+    );
+  }
+  if (field.type === "select") {
+    return (
+      <Select
+        {...shared}
+        value={typeof rawValue === "string" ? rawValue : ""}
+        options={[{ value: "", label: field.placeholder ?? "Select..." }, ...(field.options ?? [])]}
+        onValueChange={(value) => onChange(value === "" ? null : value)}
+      />
+    );
+  }
+  const isNumeric =
+    field.type === "number" || field.type === "currency" || field.type === "percent";
+  return (
+    <TextField
+      {...shared}
+      placeholder={field.placeholder}
+      type={isNumeric ? "number" : field.type === "date" ? "date" : "text"}
+      value={typeof rawValue === "string" || typeof rawValue === "number" ? rawValue : ""}
+      onValueChange={(value) => {
+        if (value === "" && (isNumeric || field.type === "date")) {
+          onChange(null);
+          return;
+        }
+        if (!isNumeric) {
+          onChange(value);
+          return;
+        }
+        const parsed = Number(value);
+        onChange(Number.isFinite(parsed) ? parsed : value);
+      }}
+    />
+  );
+}
+
 function toRecord(values: MergeValues | undefined): Record<string, MergeValue> {
   const record: Record<string, MergeValue> = {};
   for (const [key, value] of Object.entries(values ?? {})) {
     if (value !== undefined) record[key] = value;
   }
   return record;
-}
-
-function toSchemaValue(value: MergeValue | undefined): SchemaFormValue {
-  return value === undefined ? null : value;
 }
 
 function defaultHelper(field: MergeFieldSpec): string | undefined {

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { CompositionRegistry } from "../../spec";
+import { isSafeSpecHref } from "../../validation-helpers";
 import { validateDocumentGeneratorSpec } from "../DocumentGenerator.validation";
-import { isSafeSpecHref, validateDocumentViewSpec } from "../DocumentView.validation";
+import { validateDocumentViewSpec } from "../DocumentView.validation";
 
 const documentConfig = {
   title: "Services agreement",
@@ -186,21 +187,30 @@ describe("validateDocumentGeneratorSpec", () => {
       },
       /duplicate id: go/,
     ],
-    [
-      "two primary actions",
-      {
-        ...generatorConfig,
-        actions: [
-          { id: "a", label: "A", intent: "primary" },
-          { id: "b", label: "B", intent: "primary" },
-        ],
-      },
-      /at most one primary/,
-    ],
     ["no fields", { ...generatorConfig, fields: [], template: "Plain." }, /must not be empty/],
     ["a missing document header", { ...generatorConfig, document: undefined }, /must be an object/],
   ])("rejects %s", (_name, config, message) => {
     expect(() => validateDocumentGeneratorSpec(config)).toThrow(message);
+  });
+
+  it("allows arbitrary action counts, multiple primary actions, and >6 signatures", () => {
+    const signatures = Array.from({ length: 8 }, (_, index) => ({
+      id: `sig_${index}`,
+      role: `Signatory ${index}`,
+    }));
+    const actions = Array.from({ length: 5 }, (_, index) => ({
+      id: `act_${index}`,
+      label: `Action ${index}`,
+      intent: index < 2 ? ("primary" as const) : ("secondary" as const),
+    }));
+    const spec = validateDocumentGeneratorSpec({
+      ...generatorConfig,
+      document: { title: "Multi-party agreement", signatures },
+      actions,
+    });
+    expect(spec.document.signatures).toHaveLength(8);
+    expect(spec.actions).toHaveLength(5);
+    expect(spec.actions.filter((action) => action.intent === "primary")).toHaveLength(2);
   });
 });
 

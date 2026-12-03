@@ -146,7 +146,7 @@ columns.
 ```
 
 The `document_generator` spec holds the template, the typed fields with
-optional seed values, the document header, and up to four actions.
+optional seed values, the document header, and optional actions.
 `validateDocumentGeneratorSpec` rejects undeclared tokens, tokens inside a
 link, raw HTML, unsafe links, duplicate ids and values that do not fit their
 field type. `DocumentGeneratorComposition` renders spec actions only when the

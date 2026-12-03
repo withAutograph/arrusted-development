@@ -1,4 +1,5 @@
 import { requireArray, requireObject, requireString } from "./spec";
+import { rejectUnknownKeys } from "./validation-helpers";
 import type {
   BreakdownChartConfig,
   ChartCommonConfig,
@@ -639,11 +640,6 @@ function optionalPalette(value: unknown, path: string): ChartPaletteColor | unde
     throw new Error(`${path} must be a semantic chart palette color`);
   }
   return value as ChartPaletteColor;
-}
-
-function rejectUnknownKeys(object: Record<string, unknown>, allowed: Set<string>, path: string) {
-  const unknown = Object.keys(object).find((key) => !allowed.has(key));
-  if (unknown) throw new Error(`${path}.${unknown} is not supported`);
 }
 
 export function validateKpiStripSpec(value: unknown): KpiStripSpec {

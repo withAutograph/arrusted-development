@@ -2,7 +2,6 @@ import type { BadgeTone } from "../../components/Display";
 import { optionalString, requireArray, requireEnum, requireObject, requireString } from "../spec";
 import {
   BADGE_TONES,
-  isIsoDate,
   isSafeSpecHref,
   optionalIsoDate,
   optionalLocale,
@@ -10,8 +9,6 @@ import {
   requireUniqueId,
 } from "../validation-helpers";
 import { validateDocumentMarkdown } from "./document-safety";
-
-export { isIsoDate, isSafeSpecHref, optionalIsoDate, optionalLocale };
 
 export type DocumentStatusSpec = { label: string; tone: BadgeTone };
 
@@ -41,8 +38,6 @@ export type DocumentViewSpec = DocumentHeaderSpec & {
   body: string;
   locale?: string;
 };
-
-const MAX_SIGNATURES = 6;
 
 export function validateDocumentViewSpec(value: unknown): DocumentViewSpec {
   const object = requireObject(value, "document.config");
@@ -86,9 +81,6 @@ export function validateDocumentHeaderSpec(
             signedOn: optionalIsoDate(entry.signedOn, `${name}.signedOn`),
           };
         });
-  if (signatures.length > MAX_SIGNATURES) {
-    throw new Error(`${prefix}.signatures must have at most ${MAX_SIGNATURES} entries`);
-  }
 
   return {
     title: requireString(object.title, `${prefix}.title`),

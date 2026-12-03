@@ -1,28 +1,9 @@
 import type { ReactNode } from "react";
 
 import { cx } from "../components/utils";
-import { ActivityFeedComposition, type ActivityFeedSpec } from "./ActivityFeed";
-import { validateActivityFeedSpec } from "./ActivityFeed.validation";
-import { ChartComposition, KpiStripComposition, type KpiStripSpec } from "./Charts";
-import { validateChartSpec, validateKpiStripSpec } from "./Charts.validation";
-import {
-  BannerComposition,
-  DescriptionListComposition,
-  EmptyStateComposition,
-} from "./ContentBlocks";
-import {
-  validateBannerSpec,
-  validateDescriptionListSpec,
-  validateEmptyStateSpec,
-  type BannerSpec,
-  type DescriptionListSpec,
-  type EmptyStateSpec,
-} from "./ContentBlocks.validation";
-import { DataTableComposition, type DataTableSpec } from "./DataTable";
-import { validateDataTableSpec } from "./DataTable.validation";
-import { RecordDetailComposition, type RecordDetailSpec } from "./RecordDetailPanel";
-import { validateRecordDetailSpec } from "./RecordDetailPanel.validation";
+import { ChartComposition } from "./Charts";
 import type { ChartConfig, ChartSegmentClick } from "./charting/types";
+import { compositionRegistry } from "./registry";
 import type { CompositionRegistry, CompositionSpec, CompositionTrust } from "./spec";
 import { optionalString, requireArray, requireEnum, requireObject } from "./spec";
 import { requireUniqueId } from "./validation-helpers";
@@ -58,30 +39,10 @@ export type PageSection = {
 
 export type PageSectionsSpec = { sections: PageSection[] };
 
-const DEFAULT_BLOCK_VALIDATORS: Record<
-  PageSectionBlockType,
-  (config: unknown, spec: CompositionSpec) => unknown
-> = {
-  banner: validateBannerSpec,
-  kpi_strip: validateKpiStripSpec,
-  chart: validateChartSpec,
-  data_table: validateDataTableSpec,
-  record_detail: validateRecordDetailSpec,
-  activity_feed: validateActivityFeedSpec,
-  description_list: validateDescriptionListSpec,
-  empty_state: validateEmptyStateSpec,
-};
-
-function defaultValidateBlock(spec: CompositionSpec): CompositionSpec {
-  const validator = DEFAULT_BLOCK_VALIDATORS[spec.type as PageSectionBlockType];
-  if (!validator) throw new Error(`unknown composition: ${spec.type}`);
-  return { ...spec, config: validator(spec.config, spec) };
-}
-
 export function validatePageSectionList(
   value: unknown,
   pathPrefix = "page_sections.sections",
-  validateBlock: CompositionRegistry["validate"] = defaultValidateBlock,
+  validateBlock: CompositionRegistry["validate"] = (spec) => compositionRegistry.validate(spec),
   options?: { requireNonEmpty?: boolean },
 ): PageSection[] {
   const ids = new Set<string>();
@@ -148,6 +109,8 @@ export type PageSectionsProps = {
   title?: string;
   description?: string;
   sections: readonly PageSection[];
+  registry?: Pick<CompositionRegistry, "render">;
+  trust?: CompositionTrust;
   onChartControlChange?: (chartId: string, controlId: string, value: string) => void;
   onChartSegmentClick?: (chartId: string, segment: ChartSegmentClick) => void;
   onChartSegmentAction?: (chartId: string, actionId: string, segment: ChartSegmentClick) => void;
@@ -160,12 +123,18 @@ export function PageSections(props: PageSectionsProps) {
     title,
     description,
     sections,
+    registry,
+    trust,
     onChartControlChange,
     onChartSegmentClick,
     onChartSegmentAction,
     renderBlock,
     className,
   } = props;
+  const activeRegistry = registry ?? compositionRegistry;
+  const hasChartCallbacks = Boolean(
+    onChartControlChange || onChartSegmentClick || onChartSegmentAction,
+  );
 
   return (
     <div data-page-sections className={cx("grid min-w-0 gap-[var(--space-4)]", className)}>
@@ -191,90 +160,40 @@ export function PageSections(props: PageSectionsProps) {
             data-span={section.span}
             className={cx("grid min-w-0 md:col-span-6", spanClass[section.span])}
           >
-            {renderBlock
-              ? renderBlock(section)
-              : renderDefaultSectionBlock(section, {
-                  onChartControlChange,
-                  onChartSegmentClick,
-                  onChartSegmentAction,
-                })}
+            {renderBlock ? (
+              renderBlock(section)
+            ) : section.type === "chart" && hasChartCallbacks ? (
+              <ChartComposition
+                spec={{
+                  type: "chart",
+                  title: section.title,
+                  description: section.description,
+                  config: section.config as ChartConfig,
+                }}
+                onControlChange={(controlId, value) =>
+                  onChartControlChange?.(section.id, controlId, value)
+                }
+                onSegmentClick={(segment) => onChartSegmentClick?.(section.id, segment)}
+                onSegmentAction={(actionId, segment) =>
+                  onChartSegmentAction?.(section.id, actionId, segment)
+                }
+              />
+            ) : (
+              activeRegistry.render(
+                {
+                  type: section.type,
+                  title: section.title,
+                  description: section.description,
+                  config: section.config,
+                },
+                trust,
+              )
+            )}
           </div>
         ))}
       </div>
     </div>
   );
-}
-
-function renderDefaultSectionBlock(
-  section: PageSection,
-  callbacks: {
-    onChartControlChange?: (chartId: string, controlId: string, value: string) => void;
-    onChartSegmentClick?: (chartId: string, segment: ChartSegmentClick) => void;
-    onChartSegmentAction?: (chartId: string, actionId: string, segment: ChartSegmentClick) => void;
-  },
-): ReactNode {
-  const base = { title: section.title, description: section.description };
-  switch (section.type) {
-    case "banner":
-      return (
-        <BannerComposition
-          spec={{ ...base, type: "banner", config: section.config as BannerSpec }}
-        />
-      );
-    case "kpi_strip":
-      return (
-        <KpiStripComposition
-          spec={{ ...base, type: "kpi_strip", config: section.config as KpiStripSpec }}
-        />
-      );
-    case "chart":
-      return (
-        <ChartComposition
-          spec={{ ...base, type: "chart", config: section.config as ChartConfig }}
-          onControlChange={(controlId, value) =>
-            callbacks.onChartControlChange?.(section.id, controlId, value)
-          }
-          onSegmentClick={(segment) => callbacks.onChartSegmentClick?.(section.id, segment)}
-          onSegmentAction={(actionId, segment) =>
-            callbacks.onChartSegmentAction?.(section.id, actionId, segment)
-          }
-        />
-      );
-    case "data_table":
-      return (
-        <DataTableComposition
-          spec={{ ...base, type: "data_table", config: section.config as DataTableSpec }}
-        />
-      );
-    case "record_detail":
-      return (
-        <RecordDetailComposition
-          spec={{ ...base, type: "record_detail", config: section.config as RecordDetailSpec }}
-        />
-      );
-    case "activity_feed":
-      return (
-        <ActivityFeedComposition
-          spec={{ ...base, type: "activity_feed", config: section.config as ActivityFeedSpec }}
-        />
-      );
-    case "description_list":
-      return (
-        <DescriptionListComposition
-          spec={{
-            ...base,
-            type: "description_list",
-            config: section.config as DescriptionListSpec,
-          }}
-        />
-      );
-    case "empty_state":
-      return (
-        <EmptyStateComposition
-          spec={{ ...base, type: "empty_state", config: section.config as EmptyStateSpec }}
-        />
-      );
-  }
 }
 
 export function PageSectionsComposition(props: {
@@ -288,20 +207,8 @@ export function PageSectionsComposition(props: {
       title={spec.title}
       description={spec.description}
       sections={spec.config.sections}
-      renderBlock={
-        registry
-          ? (section) =>
-              registry.render(
-                {
-                  type: section.type,
-                  title: section.title,
-                  description: section.description,
-                  config: section.config,
-                },
-                trust,
-              )
-          : undefined
-      }
+      registry={registry}
+      trust={trust}
     />
   );
 }

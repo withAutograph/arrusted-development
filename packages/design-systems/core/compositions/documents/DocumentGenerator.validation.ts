@@ -44,7 +44,6 @@ const fieldTypes: readonly MergeFieldType[] = [
   "select",
 ];
 const NUMERIC_TYPES: readonly MergeFieldType[] = ["number", "currency", "percent"];
-const MAX_ACTIONS = 4;
 // A whole inline link, so a token inside its text or its target is caught.
 const INLINE_LINK_SOURCE = /!?\[[^\]\n]*\]\([^)\n]*\)/g;
 const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:.*$/gm;
@@ -95,12 +94,6 @@ export function validateDocumentGeneratorSpec(value: unknown): DocumentGenerator
             requiresComplete: entry.requiresComplete !== false,
           };
         });
-  if (actions.length > MAX_ACTIONS) {
-    throw new Error(`document_generator.actions must have at most ${MAX_ACTIONS} entries`);
-  }
-  if (actions.filter((action) => action.intent === "primary").length > 1) {
-    throw new Error("document_generator.actions must have at most one primary action");
-  }
 
   return {
     template,

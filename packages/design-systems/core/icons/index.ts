@@ -38,7 +38,6 @@ export {
   ExclamationCircleIcon as ExclamationCircle,
   ExclamationTriangleIcon as ExclamationTriangle,
   InformationCircleIcon as InformationCircle,
-  Cog6ToothIcon as Settings,
   CurrencyDollarIcon as CurrencyDollar,
   FingerPrintIcon as FingerPrint,
   InboxIcon as Inbox,

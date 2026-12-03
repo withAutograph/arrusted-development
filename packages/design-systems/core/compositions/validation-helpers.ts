@@ -66,19 +66,20 @@ export function requireUniqueId(
 }
 
 export function assertUniqueIds(items: ReadonlyArray<{ id: string }>, path: string): void {
-  const ids = new Set<string>();
-  for (const item of items) {
-    if (ids.has(item.id)) throw new Error(`${path} ids must be unique: ${item.id}`);
-    ids.add(item.id);
+  const seen = new Set<string>();
+  for (const [index, item] of items.entries()) {
+    const id = requireString(item.id, `${path}[${index}].id`);
+    if (seen.has(id)) throw new Error(`${path} ids must be unique: ${id}`);
+    seen.add(id);
   }
 }
 
 export function rejectUnknownKeys(
   object: Record<string, unknown>,
-  allowed: readonly string[],
+  allowed: ReadonlySet<string> | readonly string[],
   path: string,
 ): void {
-  const allowedSet = new Set(allowed);
+  const allowedSet = allowed instanceof Set ? allowed : new Set(allowed);
   const unknown = Object.keys(object).find((key) => !allowedSet.has(key));
   if (unknown) throw new Error(`${path}.${unknown} is not supported`);
 }

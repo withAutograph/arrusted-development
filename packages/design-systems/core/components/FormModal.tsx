@@ -76,20 +76,18 @@ export function FormModal(props: FormModalProps) {
   const formId = useId();
   const promptId = useId();
   const footerRef = useRef<HTMLDivElement | null>(null);
-  const [session, setSession] = useState(0);
-  const [submittingSession, setSubmittingSession] = useState<number | null>(null);
-  const [errorState, setErrorState] = useState<{ session: number; message: string } | null>(null);
+  const sessionRef = useRef(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    setSession((current) => current + 1);
-    setSubmittingSession(null);
-    setErrorState(null);
+
+  useEffect(() => {
+    sessionRef.current += 1;
+    setSubmitting(false);
+    setSubmitError(null);
     setConfirmingDiscard(false);
-  }
-  const submitting = submittingSession === session;
-  const submitError = errorState?.session === session ? errorState.message : null;
+  }, [open]);
+
   const pending = hostPending || submitting;
   const showDiscard = confirmingDiscard && dirty && !pending;
 
@@ -121,29 +119,21 @@ export function FormModal(props: FormModalProps) {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (pending || submitDisabled) return;
-    const submitSession = session;
+    const submitSession = ++sessionRef.current;
     setConfirmingDiscard(false);
-    setErrorState(null);
+    setSubmitError(null);
+    setSubmitting(true);
     const formData = new FormData(event.currentTarget);
-    let result: void | Promise<void>;
     try {
-      result = onSubmit(formData, event);
-    } catch (error) {
-      setErrorState({ session: submitSession, message: errorMessage(error) });
-      return;
-    }
-    if (!isPromise(result)) return;
-    setSubmittingSession(submitSession);
-    try {
-      await result;
-    } catch (error) {
-      setErrorState((current) =>
-        current && current.session > submitSession
-          ? current
-          : { session: submitSession, message: errorMessage(error) },
-      );
+      await onSubmit(formData, event);
+    } catch (caught) {
+      if (sessionRef.current === submitSession) {
+        setSubmitError(errorMessage(caught));
+      }
     } finally {
-      setSubmittingSession((current) => (current === submitSession ? null : current));
+      if (sessionRef.current === submitSession) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -234,16 +224,8 @@ export function FormModal(props: FormModalProps) {
   );
 }
 
-function isPromise(value: unknown): value is Promise<void> {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { then?: unknown }).then === "function"
-  );
-}
-
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === "string" && error) return error;
-  return "Try again. If the problem continues, contact support.";
+  return "Try again.";
 }
