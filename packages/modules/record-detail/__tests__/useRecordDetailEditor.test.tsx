@@ -370,6 +370,36 @@ describe("useRecordDetailEditor", () => {
     expect(result.current.mode).toBe("edit");
     expect(result.current.isDirty).toBe(true);
   });
+
+  it("reconciles a clean draft with host updates received during an unsuccessful save", async () => {
+    let resolveSave!: (result: RecordDetailSaveResult) => void;
+    const onSave = vi.fn(
+      () =>
+        new Promise<RecordDetailSaveResult>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const { result, rerender } = renderEditor({ onSave });
+
+    act(() => result.current.beginEdit());
+    let savePromise!: Promise<RecordDetailSaveResult>;
+    act(() => {
+      savePromise = result.current.save();
+    });
+
+    rerender({ recordKey: "record-a", values: { ...INITIAL_VALUES, name: "Host update" } });
+    await act(async () => undefined);
+
+    await act(async () => {
+      resolveSave({ status: "conflict", message: "Version changed." });
+      await savePromise;
+    });
+
+    expect(result.current.status).toBe("conflict");
+    expect(result.current.values.name).toBe("Host update");
+    expect(result.current.originalValues.name).toBe("Host update");
+    expect(result.current.isDirty).toBe(false);
+  });
 });
 
 function renderEditor(overrides?: {

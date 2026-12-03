@@ -246,21 +246,25 @@ export function useRecordDetailEditor(
         }
 
         if (result.status === "invalid") {
-          advance({
-            ...live,
-            status: "invalid",
-            fieldErrors: { ...result.fieldErrors },
-            message: result.message,
-          });
+          advance(
+            reconcileCleanDraft({
+              ...live,
+              status: "invalid",
+              fieldErrors: { ...result.fieldErrors },
+              message: result.message,
+            }),
+          );
           return result;
         }
 
-        advance({
-          ...live,
-          status: result.status,
-          fieldErrors: EMPTY_ERRORS,
-          message: result.message,
-        });
+        advance(
+          reconcileCleanDraft({
+            ...live,
+            status: result.status,
+            fieldErrors: EMPTY_ERRORS,
+            message: result.message,
+          }),
+        );
         return result;
       })
       .finally(() => {

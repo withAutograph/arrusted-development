@@ -843,9 +843,10 @@ current runtimes do not emit it.
 Trusted `RecordDetailPanel` callers own the active tab. They supply
 `activeTabId` and apply each opaque ID from `onTabChange`.
 
-Serializable `record_detail` specs supply tab labels and section content.
-Each tab requires matching `tabSections`, and the registry owns local tab
-selection. Plain `sections` and tabbed content are mutually exclusive.
+Serializable `record_detail` specs supply `tabs` and `tabSections` (each section
+references a configured tab; tabs with no matching section remain valid empty
+tabs), and the registry owns local tab selection. Plain `sections` and tabbed
+content are mutually exclusive.
 
 ## Authoring And Compilation
 

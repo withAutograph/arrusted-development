@@ -287,9 +287,6 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
         setOpen(false);
         onEmptyActivation?.();
       }
-    } else if (event.key === "Escape" && open) {
-      event.preventDefault();
-      setOpen(false);
     }
   }
 
@@ -392,6 +389,12 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
     <div
       ref={rootRef}
       className={cx("flex w-full flex-col gap-[var(--space-2)]", className)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          setOpen(false);
+        }
+      }}
       onFocusCapture={() => {
         if (!disabled) setOpen(true);
       }}

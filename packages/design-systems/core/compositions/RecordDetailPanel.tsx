@@ -1016,9 +1016,8 @@ function RecordDetailSelectEditor(props: {
       onBlurCapture={() => setQuery(selectedLabel)}
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") {
-          const popupOpen =
-            event.target instanceof HTMLElement &&
-            event.target.getAttribute("aria-expanded") === "true";
+          const combobox = event.currentTarget.querySelector("[role='combobox']");
+          const popupOpen = combobox?.getAttribute("aria-expanded") === "true";
           escapeConsumedRef.current = popupOpen || query !== selectedLabel;
           setQuery(selectedLabel);
         }
@@ -1033,7 +1032,7 @@ function RecordDetailSelectEditor(props: {
     >
       <SearchableListbox
         options={options}
-        value={props.value}
+        value={props.value === "" ? null : props.value}
         query={query}
         onQueryChange={setQuery}
         onValueChange={(next) => {

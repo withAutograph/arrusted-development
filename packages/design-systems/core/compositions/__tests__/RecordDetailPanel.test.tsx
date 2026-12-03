@@ -937,9 +937,48 @@ describe("RecordDetailPanel", () => {
     expect(onSheetClose).not.toHaveBeenCalled();
     expect(choice).toHaveAttribute("aria-expanded", "false");
 
+    // Re-opening and Tabbing to the Clear search button still closes only the popup on Escape.
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Clear search" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+
     // A subsequent Escape while popup and search are already idle closes Sheet.
     await user.keyboard("{Escape}");
     expect(onSheetClose).toHaveBeenCalledWith("escape");
+  });
+
+  it("treats an empty string controlled value as invalid for required selects", () => {
+    const requiredSelectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "",
+              control: "select",
+              required: true,
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    render(<RecordDetailPanel {...requiredSelectSpec} mode="edit" onValueChange={() => {}} />);
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    expect(choice).toHaveAttribute("aria-required", "true");
+    expect(choice).toBeInvalid();
   });
 
   it("preserves invalid number drafts and emits only empty or valid parsed values", () => {
