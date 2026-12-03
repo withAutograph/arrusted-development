@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { Sheet } from "../../components/sheet";
 import { compositionRegistry } from "../registry";
 import { RecordDetailPanel, type RecordDetailSpec } from "../RecordDetailPanel";
 import { validateRecordDetailSpec } from "../RecordDetailPanel.validation";
 
 afterEach(cleanup);
 
-const spec: RecordDetailSpec = {
+const spec = {
   title: "Item Alpha",
   status: { label: "Enabled", tone: "success" },
   sections: [
@@ -45,7 +47,7 @@ const spec: RecordDetailSpec = {
       ],
     },
   ],
-};
+} satisfies RecordDetailSpec;
 
 describe("RecordDetailPanel", () => {
   it("separates long primary labels from values without changing vertical spacing", () => {
@@ -225,6 +227,9 @@ describe("RecordDetailPanel", () => {
         },
       ],
     });
+    if (!defaultLayout.sections || !stackedLayout.sections) {
+      throw new Error("section specs must validate as section layouts");
+    }
     expect(defaultLayout.sections[0]?.items[0]).not.toHaveProperty("layout");
     expect(stackedLayout.sections[0]?.items[0]).toMatchObject({ layout: "stacked" });
     expect(() =>
@@ -241,21 +246,208 @@ describe("RecordDetailPanel", () => {
     ).toThrow("record_detail.sections[0].items[0].layout must be inline or stacked");
   });
 
-  it("renders controlled tabs and emits opaque tab ids", () => {
+  it("renders controlled content-owning tabs and emits opaque tab ids", () => {
     const onTabChange = vi.fn();
-    render(
+    const tabs = [
+      { id: "summary", label: "Summary", content: <p>Summary content</p> },
+      { id: "activity", label: "Activity", content: <p>Activity content</p> },
+    ];
+    const { rerender } = render(
       <RecordDetailPanel
-        {...spec}
-        tabs={[
-          { id: "summary", label: "Summary" },
-          { id: "activity", label: "Activity" },
-        ]}
+        title="Item Alpha"
+        tabs={tabs}
         activeTabId="summary"
         onTabChange={onTabChange}
       />,
     );
-    fireEvent.click(screen.getByRole("radio", { name: "Activity" }));
+    expect(screen.getByRole("tablist", { name: "Record detail views" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Summary", selected: true })).toHaveAttribute(
+      "aria-controls",
+    );
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Summary");
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(document.getElementById(tab.getAttribute("aria-controls") ?? "")).toHaveAttribute(
+        "role",
+        "tabpanel",
+      );
+    }
+    expect(screen.getAllByRole("tabpanel", { hidden: true })).toHaveLength(2);
+    expect(screen.getByText("Summary content")).toBeVisible();
+    expect(screen.queryByText("Activity content")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(onTabChange).toHaveBeenCalledWith("activity");
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="activity"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByRole("tabpanel")).toHaveAccessibleName("Activity");
+    expect(screen.queryByText("Summary content")).not.toBeInTheDocument();
+    expect(screen.getByText("Activity content")).toBeVisible();
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(document.getElementById(tab.getAttribute("aria-controls") ?? "")).toHaveAttribute(
+        "role",
+        "tabpanel",
+      );
+    }
+  });
+
+  it("uses roving focus and automatic keyboard activation for tabs only after controlled confirmation", () => {
+    const onTabChange = vi.fn();
+    const tabs = [
+      { id: "summary", label: "Summary", content: <p>Summary</p> },
+      { id: "activity", label: "Activity", content: <p>Activity</p> },
+      { id: "history", label: "History", content: <p>History</p> },
+    ];
+    const { rerender } = render(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="summary"
+        onTabChange={onTabChange}
+      />,
+    );
+    const summary = screen.getByRole("tab", { name: "Summary" });
+    const activity = screen.getByRole("tab", { name: "Activity" });
+    expect(summary).toHaveAttribute("tabindex", "0");
+    expect(activity).toHaveAttribute("tabindex", "-1");
+
+    summary.focus();
+    fireEvent.keyDown(summary, { key: "ArrowRight" });
+    expect(onTabChange).toHaveBeenLastCalledWith("activity");
+    // Until the host updates activeTabId, focus remains on the selected tab.
+    expect(summary).toHaveFocus();
+
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="activity"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(activity).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Activity" }), { key: "End" });
+    expect(onTabChange).toHaveBeenLastCalledWith("history");
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="history"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "History" })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "History" }), { key: "ArrowRight" });
+    expect(onTabChange).toHaveBeenLastCalledWith("summary");
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="summary"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Summary" }), { key: "ArrowLeft" });
+    expect(onTabChange).toHaveBeenLastCalledWith("history");
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="history"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "History" })).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "History" }), { key: "Home" });
+    expect(onTabChange).toHaveBeenLastCalledWith("summary");
+    rerender(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="summary"
+        onTabChange={onTabChange}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus();
+  });
+
+  it("keeps edit context and field revert behavior inside a sections tab", () => {
+    const onValueChange = vi.fn();
+    const onRevertField = vi.fn();
+    render(
+      <RecordDetailPanel
+        title="Item Alpha"
+        mode="edit"
+        tabs={[
+          {
+            id: "details",
+            label: "Details",
+            contentType: "sections",
+            sections: spec.sections,
+          },
+          { id: "custom", label: "Custom", content: <p>Custom content</p> },
+        ]}
+        activeTabId="details"
+        onTabChange={() => {}}
+        values={{ name: "Item Beta" }}
+        originalValues={{ name: "Item Alpha" }}
+        onValueChange={onValueChange}
+        onRevertField={onRevertField}
+      />,
+    );
+
+    fireEvent.change(screen.getByDisplayValue("Item Beta"), { target: { value: "Item Gamma" } });
+    expect(onValueChange).toHaveBeenCalledWith("name", "Item Gamma");
+    fireEvent.click(screen.getByRole("button", { name: "Revert Name" }));
+    expect(onRevertField).toHaveBeenCalledWith("name", "Item Alpha");
+  });
+
+  it("uses a single scroll/focus region for sections tabs and drops it when embedded", () => {
+    const tabs = [
+      {
+        id: "details",
+        label: "Details",
+        contentType: "sections" as const,
+        sections: spec.sections,
+      },
+      { id: "custom", label: "Custom", content: <p>Custom content</p> },
+    ];
+    const { rerender } = render(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="details"
+        onTabChange={() => {}}
+      />,
+    );
+
+    const standalonePanel = screen.getByRole("tabpanel", { name: "Details" });
+    expect(standalonePanel).toHaveAttribute("tabindex", "0");
+    expect(standalonePanel).toHaveClass("overflow-y-auto");
+    expect(screen.queryByRole("region")).toBeNull();
+
+    rerender(
+      <RecordDetailPanel
+        embedded
+        title="Item Alpha"
+        tabs={tabs}
+        activeTabId="details"
+        onTabChange={() => {}}
+      />,
+    );
+    const embeddedPanel = screen.getByRole("tabpanel", { name: "Details" });
+    expect(embeddedPanel).not.toHaveAttribute("tabindex");
+    expect(embeddedPanel).not.toHaveClass("overflow-y-auto");
+    expect(screen.queryByRole("region")).toBeNull();
   });
 
   it("renders labeled values and collapsible sections without app semantics", () => {
@@ -502,7 +694,8 @@ describe("RecordDetailPanel", () => {
     expect(screen.queryByRole("button", { name: /Revert Name/ })).not.toBeInTheDocument();
   });
 
-  it("lets optional selects clear to null while required selects retain a placeholder", () => {
+  it("uses the shared searchable listbox while preserving optional and required empty values", async () => {
+    const user = userEvent.setup();
     const onValueChange = vi.fn();
     const selectSpec: RecordDetailSpec = {
       title: "Selects",
@@ -517,7 +710,10 @@ describe("RecordDetailPanel", () => {
               label: "Optional choice",
               value: "one",
               control: "select",
-              options: [{ value: "one", label: "One" }],
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
             },
             {
               type: "field",
@@ -541,13 +737,248 @@ describe("RecordDetailPanel", () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Optional choice" }), {
-      target: { value: "" },
-    });
+    const optionalChoice = screen.getByRole("combobox", { name: "Optional choice" });
+    expect(optionalChoice.tagName).toBe("INPUT");
+    await user.click(optionalChoice);
+    expect(screen.getByRole("option", { name: "Two" })).toBeVisible();
+    await user.click(screen.getByRole("option", { name: "Choose one" }));
     expect(onValueChange).toHaveBeenCalledWith("optional-choice", null);
-    expect(
-      screen.getByRole("combobox", { name: /Required choice/ }).querySelector('option[value=""]'),
-    ).toBeDisabled();
+
+    const requiredChoice = screen.getByRole("combobox", { name: /Required choice/ });
+    await user.click(requiredChoice);
+    expect(screen.getByRole("option", { name: "Choose one" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.type(requiredChoice, "unmatched search");
+    expect(requiredChoice).toBeInvalid();
+  });
+
+  it("restores the controlled select label when a search is abandoned", async () => {
+    const user = userEvent.setup();
+    const selectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "one",
+              control: "select",
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    render(<RecordDetailPanel {...selectSpec} mode="edit" onValueChange={() => {}} />);
+
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    await user.clear(choice);
+    await user.type(choice, "unselected text");
+    await user.tab();
+
+    expect(choice).toHaveValue("One");
+
+    await user.click(choice);
+    await user.clear(choice);
+    await user.type(choice, "another draft");
+    await user.keyboard("{Escape}");
+
+    expect(choice).toHaveValue("One");
+  });
+
+  it("waits for a controlled value update before displaying a selected option", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    const selectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "one",
+              control: "select",
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { rerender } = render(
+      <RecordDetailPanel {...selectSpec} mode="edit" onValueChange={onValueChange} />,
+    );
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+
+    await user.click(choice);
+    await user.click(screen.getByRole("option", { name: "Two" }));
+    expect(onValueChange).toHaveBeenCalledWith("choice", "two");
+    expect(choice).toHaveValue("One");
+
+    rerender(
+      <RecordDetailPanel
+        {...selectSpec}
+        mode="edit"
+        values={{ choice: "two" }}
+        onValueChange={onValueChange}
+      />,
+    );
+    expect(choice).toHaveValue("Two");
+  });
+
+  it("resyncs the select query when the controlled value changes without changing the label", async () => {
+    const user = userEvent.setup();
+    const selectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "first",
+              control: "select",
+              options: [
+                { value: "first", label: "Shared" },
+                { value: "second", label: "Shared" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { rerender } = render(
+      <RecordDetailPanel
+        {...selectSpec}
+        mode="edit"
+        values={{ choice: "first" }}
+        onValueChange={() => {}}
+      />,
+    );
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    await user.clear(choice);
+    await user.type(choice, "stale filter");
+
+    rerender(
+      <RecordDetailPanel
+        {...selectSpec}
+        mode="edit"
+        values={{ choice: "second" }}
+        onValueChange={() => {}}
+      />,
+    );
+    expect(choice).toHaveValue("Shared");
+  });
+
+  it("consumes Escape when dismissing or abandoning a select inside Sheet without closing the Sheet", async () => {
+    const user = userEvent.setup();
+    const onSheetClose = vi.fn();
+    const selectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "one",
+              control: "select",
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    render(
+      <Sheet open title="Inspect record" onClose={onSheetClose}>
+        <RecordDetailPanel {...selectSpec} mode="edit" onValueChange={() => {}} />
+      </Sheet>,
+    );
+
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.clear(choice);
+    await user.type(choice, "tw");
+    await user.keyboard("{Escape}");
+
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+    expect(choice).toHaveValue("One");
+
+    // Re-opening without typing and pressing Escape closes only the popup, not Sheet.
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+
+    // Re-opening and Tabbing to the Clear search button still closes only the popup on Escape.
+    await user.click(choice);
+    expect(choice).toHaveAttribute("aria-expanded", "true");
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Clear search" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(choice).toHaveAttribute("aria-expanded", "false");
+
+    // A subsequent Escape while popup and search are already idle closes Sheet.
+    await user.keyboard("{Escape}");
+    expect(onSheetClose).toHaveBeenCalledWith("escape");
+  });
+
+  it("treats an empty string controlled value as invalid for required selects", () => {
+    const requiredSelectSpec: RecordDetailSpec = {
+      title: "Select",
+      sections: [
+        {
+          id: "fields",
+          title: "Fields",
+          items: [
+            {
+              type: "field",
+              id: "choice",
+              label: "Choice",
+              value: "",
+              control: "select",
+              required: true,
+              options: [
+                { value: "one", label: "One" },
+                { value: "two", label: "Two" },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    render(<RecordDetailPanel {...requiredSelectSpec} mode="edit" onValueChange={() => {}} />);
+    const choice = screen.getByRole("combobox", { name: "Choice" });
+    expect(choice).toHaveAttribute("aria-required", "true");
+    expect(choice).toBeInvalid();
   });
 
   it("preserves invalid number drafts and emits only empty or valid parsed values", () => {
@@ -673,23 +1104,233 @@ describe("RecordDetailPanel read-mode change cues", () => {
 });
 
 describe("record_detail composition spec", () => {
-  it("validates agent-safe tabs and requires the active id to match", () => {
+  it("validates bounded agent-safe tab content and requires the active id to match", () => {
     const validated = validateRecordDetailSpec({
-      ...spec,
+      title: spec.title,
       tabs: [
         { id: "summary", label: "Summary" },
         { id: "activity", label: "Activity" },
       ],
+      tabSections: spec.sections.map((section) => ({ ...section, tabId: "summary" })),
       activeTabId: "activity",
     });
     expect(validated.activeTabId).toBe("activity");
     expect(() =>
       validateRecordDetailSpec({
-        ...spec,
+        title: spec.title,
         tabs: [{ id: "summary", label: "Summary" }],
+        tabSections: [],
         activeTabId: "missing",
       }),
     ).toThrow("activeTabId must match a configured tab");
+  });
+
+  it("lets a serialized tab composition switch locally without executable actions", () => {
+    render(
+      compositionRegistry.render(
+        {
+          type: "record_detail",
+          config: {
+            title: "Item Alpha",
+            tabs: [
+              { id: "summary", label: "Summary" },
+              { id: "activity", label: "Activity" },
+            ],
+            tabSections: [
+              ...spec.sections.map((section) => ({ ...section, tabId: "summary" })),
+              {
+                tabId: "activity",
+                id: "activity-section",
+                title: "Recent activity",
+                items: [{ type: "note", id: "activity-note", body: "A value changed." }],
+              },
+            ],
+          },
+        },
+        "agent",
+      ),
+    );
+    expect(screen.getByText("Overview")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.queryByText("Overview")).not.toBeInTheDocument();
+    expect(screen.getByText("Recent activity")).toBeVisible();
+  });
+
+  it("keeps a useful serialized tabbed field spec within the depth-eight agent limit", () => {
+    expect(() =>
+      compositionRegistry.render(
+        {
+          type: "record_detail",
+          config: {
+            title: "Item Alpha",
+            tabs: [{ id: "details", label: "Details" }],
+            tabSections: [
+              {
+                tabId: "details",
+                id: "overview",
+                title: "Overview",
+                items: [
+                  {
+                    type: "field",
+                    id: "category",
+                    label: "Category",
+                    control: "select",
+                    value: "group-a",
+                    options: [{ value: "group-a", label: "Group A" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        "agent",
+      ),
+    ).not.toThrow();
+  });
+
+  it("rejects mixed, empty, excessive, and unsupported tab shapes", () => {
+    const tab = {
+      id: "summary",
+      label: "Summary",
+    };
+    expect(() => validateRecordDetailSpec({ ...spec, tabs: [tab], tabSections: [] })).toThrow(
+      "must define sections or tabs, not both",
+    );
+    expect(() => validateRecordDetailSpec({ title: "Item", tabs: [], tabSections: [] })).toThrow(
+      "tabs must not be empty",
+    );
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: Array.from({ length: 9 }, (_, index) => ({ ...tab, id: `tab-${index}` })),
+        tabSections: [],
+      }),
+    ).toThrow("tabs must contain at most 8 tabs");
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [{ ...tab, content: "unsafe" }],
+        tabSections: [],
+      }),
+    ).toThrow("content is not supported");
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [tab],
+        tabSections: [{ tabId: "missing", id: "one", title: "One", items: [] }],
+      }),
+    ).toThrow("tabId must match a configured tab");
+  });
+
+  it("caps aggregate sections, items, and table cells across tabs", () => {
+    const makeTab = (id = "tab") => ({ id, label: id });
+    const assignTab = (sections: unknown[], tabId: string) =>
+      sections.map((section) => ({ ...(section as object), tabId }));
+    const makeSection = (id: string, items: unknown[] = []) => ({ id, title: id, items });
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [makeTab("first"), makeTab("second")],
+        tabSections: [
+          ...assignTab(
+            Array.from({ length: 17 }, (_, index) => makeSection(`first-section-${index}`)),
+            "first",
+          ),
+          ...assignTab(
+            Array.from({ length: 16 }, (_, index) => makeSection(`second-section-${index}`)),
+            "second",
+          ),
+        ],
+      }),
+    ).toThrow("at most 32 sections in aggregate");
+
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [makeTab("first"), makeTab("second")],
+        tabSections: [
+          ...assignTab(
+            [
+              makeSection(
+                "first-items",
+                Array.from({ length: 101 }, (_, index) => ({
+                  type: "note",
+                  id: `first-note-${index}`,
+                  body: "Note",
+                })),
+              ),
+            ],
+            "first",
+          ),
+          ...assignTab(
+            [
+              makeSection(
+                "second-items",
+                Array.from({ length: 100 }, (_, index) => ({
+                  type: "note",
+                  id: `second-note-${index}`,
+                  body: "Note",
+                })),
+              ),
+            ],
+            "second",
+          ),
+        ],
+      }),
+    ).toThrow("at most 200 section items in aggregate");
+
+    const makeTable = (id: string, rowCount: number) => ({
+      type: "table",
+      id,
+      columns: Array.from({ length: 100 }, (_, index) => ({
+        id: `column-${index}`,
+        label: `Column ${index}`,
+      })),
+      rows: Array.from({ length: rowCount }, () => ({})),
+    });
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [makeTab("first"), makeTab("second")],
+        tabSections: [
+          ...assignTab(
+            [makeSection("first-table-section", [makeTable("first-table", 51)])],
+            "first",
+          ),
+          ...assignTab(
+            [makeSection("second-table-section", [makeTable("second-table", 50)])],
+            "second",
+          ),
+        ],
+      }),
+    ).toThrow("at most 10000 cells in aggregate");
+  });
+
+  it("scopes section ids to their tab", () => {
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [
+          { id: "summary", label: "Summary" },
+          { id: "activity", label: "Activity" },
+        ],
+        tabSections: [
+          { tabId: "summary", id: "overview", title: "Overview", items: [] },
+          { tabId: "activity", id: "overview", title: "Overview", items: [] },
+        ],
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      validateRecordDetailSpec({
+        title: "Item",
+        tabs: [{ id: "summary", label: "Summary" }],
+        tabSections: [
+          { tabId: "summary", id: "overview", title: "Overview", items: [] },
+          { tabId: "summary", id: "overview", title: "Overview", items: [] },
+        ],
+      }),
+    ).toThrow("record_detail.tabSections for tab summary ids must be unique");
   });
 
   it("validates and renders the supported agent-safe vocabulary", () => {

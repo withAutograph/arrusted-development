@@ -11,12 +11,6 @@ const defaultDetailSpec: RecordDetailPanelProps = {
   title: "Item Alpha",
   subtitle: "Primary record in Group A",
   status: { label: "Enabled", tone: "success" },
-  tabs: [
-    { id: "summary", label: "Summary" },
-    { id: "activity", label: "Activity" },
-    { id: "audit", label: "Audit log" },
-  ],
-  activeTabId: "summary",
   metadata: [
     { id: "record-key", label: "Record key", value: "item-alpha-001" },
     { id: "updated", label: "Updated", value: "Today at 10:42" },

@@ -9,6 +9,7 @@ import type {
   RecordDetailSectionSpec,
   RecordDetailSpec,
   RecordDetailTabSpec,
+  RecordDetailTabSectionSpec,
   RecordDetailValue,
 } from "./RecordDetailPanel";
 import type { StatusPillTone } from "../components/StatusPill";
@@ -25,6 +26,7 @@ export function validateRecordDetailSpec(value: unknown): RecordDetailSpec {
       "sections",
       "emptyValueLabel",
       "tabs",
+      "tabSections",
       "activeTabId",
     ]),
     "record_detail.config",
@@ -33,40 +35,107 @@ export function validateRecordDetailSpec(value: unknown): RecordDetailSpec {
     object.metadata === undefined
       ? undefined
       : requireArray(object.metadata, "record_detail.metadata", validateMetadata);
-  const sections = requireArray(object.sections, "record_detail.sections", validateSection);
+  if (object.sections !== undefined && object.tabs !== undefined) {
+    throw new Error("record_detail.config must define sections or tabs, not both");
+  }
+  if (object.sections === undefined && object.tabs === undefined) {
+    throw new Error("record_detail.config must define sections or tabs");
+  }
+  if (object.tabs === undefined && object.activeTabId !== undefined) {
+    throw new Error("record_detail.activeTabId requires tabs");
+  }
+  if (object.tabs === undefined && object.tabSections !== undefined) {
+    throw new Error("record_detail.tabSections requires tabs");
+  }
+  if (object.tabs !== undefined && object.tabSections === undefined) {
+    throw new Error("record_detail.tabs requires tabSections");
+  }
+  const sections =
+    object.sections === undefined
+      ? undefined
+      : requireArray(object.sections, "record_detail.sections", (section, index) =>
+          validateSection(section, `record_detail.sections[${index}]`),
+        );
   const tabs =
     object.tabs === undefined
       ? undefined
       : requireArray(object.tabs, "record_detail.tabs", validateTab);
+  const tabSections =
+    object.tabSections === undefined
+      ? undefined
+      : requireArray(object.tabSections, "record_detail.tabSections", validateTabSection);
+  if (tabs?.length === 0) throw new Error("record_detail.tabs must not be empty");
+  if (tabs && tabs.length > 8) {
+    throw new Error("record_detail.tabs must contain at most 8 tabs");
+  }
   assertUniqueIds(metadata ?? [], "record_detail.metadata");
-  assertUniqueIds(sections, "record_detail.sections");
+  assertUniqueIds(sections ?? [], "record_detail.sections");
   assertUniqueIds(tabs ?? [], "record_detail.tabs");
-  assertUniqueIds(
-    sections.flatMap((section) => section.items),
-    "record_detail section items",
+  for (const section of tabSections ?? []) {
+    if (!tabs?.some((tab) => tab.id === section.tabId)) {
+      throw new Error("record_detail.tabSections[].tabId must match a configured tab");
+    }
+  }
+  for (const tab of tabs ?? []) {
+    assertUniqueIds(
+      (tabSections ?? []).filter((section) => section.tabId === tab.id),
+      `record_detail.tabSections for tab ${tab.id}`,
+    );
+  }
+  const allSections = sections ?? tabSections ?? [];
+  if (allSections.length > 32) {
+    throw new Error("record_detail must contain at most 32 sections in aggregate");
+  }
+  const allItems = allSections.flatMap((section) => section.items);
+  if (allItems.length > 200) {
+    throw new Error("record_detail must contain at most 200 section items in aggregate");
+  }
+  const tableCellCount = allItems.reduce(
+    (total, item) =>
+      item.type === "table" ? total + item.rows.length * Math.max(1, item.columns.length) : total,
+    0,
   );
-  return {
+  if (tableCellCount > 10_000) {
+    throw new Error("record_detail tables must contain at most 10000 cells in aggregate");
+  }
+  assertUniqueIds(allItems, "record_detail section items");
+  const base = {
     title: requireString(object.title, "record_detail.title"),
     subtitle: optionalString(object.subtitle, "record_detail.subtitle"),
     status: validateStatus(object.status),
     metadata,
-    sections,
     emptyValueLabel:
       object.emptyValueLabel === undefined
         ? "Not provided"
         : requireString(object.emptyValueLabel, "record_detail.emptyValueLabel"),
-    tabs,
-    activeTabId: validateActiveTabId(object.activeTabId, tabs),
   };
+  if (tabs) {
+    return {
+      ...base,
+      tabs,
+      tabSections: tabSections ?? [],
+      activeTabId: validateActiveTabId(object.activeTabId, tabs),
+    };
+  }
+  return { ...base, sections: sections ?? [] };
 }
 
 function validateTab(value: unknown, index: number): RecordDetailTabSpec {
-  const object = requireObject(value, `record_detail.tabs[${index}]`);
-  rejectUnknownKeys(object, new Set(["id", "label"]), `record_detail.tabs[${index}]`);
+  const path = `record_detail.tabs[${index}]`;
+  const object = requireObject(value, path);
+  rejectUnknownKeys(object, new Set(["id", "label"]), path);
   return {
-    id: requireString(object.id, `record_detail.tabs[${index}].id`),
-    label: requireString(object.label, `record_detail.tabs[${index}].label`),
+    id: requireString(object.id, `${path}.id`),
+    label: requireString(object.label, `${path}.label`),
   };
+}
+
+function validateTabSection(value: unknown, index: number): RecordDetailTabSectionSpec {
+  const path = `record_detail.tabSections[${index}]`;
+  const object = requireObject(value, path);
+  const tabId = requireString(object.tabId, `${path}.tabId`);
+  const { tabId: _tabId, ...section } = object;
+  return { ...validateSection(section, path), tabId };
 }
 
 function validateActiveTabId(
@@ -102,8 +171,7 @@ function validateMetadata(value: unknown, index: number): RecordDetailMetadataSp
   };
 }
 
-function validateSection(value: unknown, index: number): RecordDetailSectionSpec {
-  const path = `record_detail.sections[${index}]`;
+function validateSection(value: unknown, path: string): RecordDetailSectionSpec {
   const object = requireObject(value, path);
   rejectUnknownKeys(object, new Set(["id", "title", "collapsible", "defaultOpen", "items"]), path);
   return {
@@ -112,17 +180,12 @@ function validateSection(value: unknown, index: number): RecordDetailSectionSpec
     collapsible: optionalBoolean(object.collapsible, `${path}.collapsible`, true),
     defaultOpen: optionalBoolean(object.defaultOpen, `${path}.defaultOpen`, true),
     items: requireArray(object.items, `${path}.items`, (item, itemIndex) =>
-      validateItem(item, index, itemIndex),
+      validateItem(item, `${path}.items[${itemIndex}]`),
     ),
   };
 }
 
-function validateItem(
-  value: unknown,
-  sectionIndex: number,
-  itemIndex: number,
-): RecordDetailItemSpec {
-  const path = `record_detail.sections[${sectionIndex}].items[${itemIndex}]`;
+function validateItem(value: unknown, path: string): RecordDetailItemSpec {
   const object = requireObject(value, path);
   if (object.type === "field") return validateField(object, path);
   if (object.type === "table") {

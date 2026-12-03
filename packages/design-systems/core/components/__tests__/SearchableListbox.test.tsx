@@ -38,6 +38,28 @@ function renderListbox(
 }
 
 describe("SearchableListbox", () => {
+  it("validates a required selection from the controlled value", () => {
+    const requiredProps: React.ComponentProps<typeof SearchableListbox<string>> = {
+      options,
+      value: null,
+      query: "unmatched search",
+      onQueryChange: () => {},
+      onValueChange: () => {},
+      getOptionKey: (value) => value,
+      ariaLabel: "Project",
+      placeholder: "Search projects",
+      required: true,
+    };
+    const { rerender } = render(<SearchableListbox {...requiredProps} />);
+    const combobox = screen.getByRole("combobox", { name: "Project" });
+
+    expect(combobox).toHaveAttribute("aria-required", "true");
+    expect(combobox).toBeInvalid();
+
+    rerender(<SearchableListbox {...requiredProps} value="alpha" query="" />);
+    expect(combobox).toBeValid();
+  });
+
   it("keeps input focus while a controlled query grows beyond one character", async () => {
     const user = userEvent.setup();
     function ControlledListbox() {
@@ -297,7 +319,12 @@ describe("SearchableListbox", () => {
     const combobox = screen.getByRole("combobox", { name: "Project" });
     fireEvent.keyDown(combobox, { key: "Escape" });
     fireEvent.keyDown(combobox, { key: "Tab" });
-    expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(["Escape", "Tab"]);
+
+    fireEvent.click(combobox);
+    expect(combobox).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(combobox, { key: "Escape" });
+    expect(combobox).toHaveAttribute("aria-expanded", "false");
+    expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(["Escape", "Tab", "Escape"]);
   });
 
   it("closes on Escape but preserves closed input and form keyboard behavior", () => {

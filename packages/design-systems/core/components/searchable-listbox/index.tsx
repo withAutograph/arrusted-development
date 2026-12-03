@@ -159,6 +159,13 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
     activeCallbackRef.current = onActiveValueChange;
   }, [onActiveValueChange]);
 
+  useEffect(() => {
+    const input = rootRef.current?.querySelector("input");
+    if (!input) return;
+    input.setCustomValidity(required && value === null && !disabled ? "Select an option." : "");
+    return () => input.setCustomValidity("");
+  }, [disabled, required, value]);
+
   useLayoutEffect(() => {
     if (!open || disabled) {
       setPopupPosition(null);
@@ -280,8 +287,6 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
         setOpen(false);
         onEmptyActivation?.();
       }
-    } else if (event.key === "Escape" && open) {
-      setOpen(false);
     }
   }
 
@@ -384,6 +389,12 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
     <div
       ref={rootRef}
       className={cx("flex w-full flex-col gap-[var(--space-2)]", className)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          setOpen(false);
+        }
+      }}
       onFocusCapture={() => {
         if (!disabled) setOpen(true);
       }}
@@ -406,7 +417,7 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
         disabled={disabled}
         id={id ?? inputId}
         placeholder={placeholder}
-        required={required}
+        aria-required={required || undefined}
         role="combobox"
         size="sm"
         value={query}

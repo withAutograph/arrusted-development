@@ -522,10 +522,14 @@ region instead of widening the panel or its host.
 The panel uses one canonical flat-section treatment with divided, full-width
 sections. Surface variants are intentionally absent from the serializable
 contract so apps and agents produce the same predictable hierarchy.
-An optional validated tab list supplies opaque IDs and labels plus the active
-tab. Trusted hosts receive tab IDs through `onTabChange` and remain responsible
-for changing the active tab and its record data; display-only agent specs can
-describe the selected view without acquiring executable behavior.
+An optional tab list supplies opaque IDs, labels, and content. Trusted hosts
+provide each tab as section content or a React node. They own `activeTabId` and
+apply each opaque ID from `onTabChange`.
+
+Serializable specs use `tabs` with `tabSections`. Each section names its owner
+with `tabId`. Section IDs must be unique within one tab and may repeat across
+tabs. The registry owns local tab selection and uses `activeTabId` as its
+initial selection. A spec supplies `sections` or tabbed content, never both.
 
 Collapsible sections use the shared design-system `Disclosure` primitive so
 caret glyph, tokenized size and color, motion, focus behavior, and native
@@ -559,7 +563,7 @@ empty value, so partially typed input does not masquerade as a cleared field.
 Saved, shared, and agent callers use the validated serializable `record_detail`
 composition spec. Storybook documents both that boundary-safe adapter and the
 trusted props API. The serializable vocabulary is deliberately smaller: fields,
-neutral notes, and the existing `data_table` shape. It does not admit React
+neutral notes, content-owning tabs, and the existing `data_table` shape. It does not admit React
 nodes, functions, arbitrary CSS, or unknown block/control types. Agent specs are
 display-only at the registry boundary; they cannot define executable mutation
 callbacks. A future agent-assisted mutation action needs a separate
@@ -944,12 +948,15 @@ lifecycle into a module before continuing.
 The tree below shows what currently exists. Shipped modules today:
 `editable-grid` (AG Grid surface + edit buffer + apply orchestration),
 `draft-review` (two-tab Drafts/Published review surface over change_sets),
-and `kernel-client` (cross-app substrate hooks like `useActiveSchema`, sibling of
-`modules/` because it serves both modules and pages). The four earlier
-modules (`schema-browser`, `record-editor`, `draft-inbox`, `activity-feed`)
-were deleted in the AG Grid pivot once their sole consumer
-(`apps/dev/frontend`) was removed; reintroduce only when a real second
-consumer needs them.
+`org-chart` (read-only hierarchy canvas and relation graph),
+`record-detail` (`useRecordDetailEditor` domain-neutral inspect/edit session
+controller), and `kernel-client` (cross-app substrate hooks like
+`useActiveSchema`, sibling of `modules/` because it serves both modules and
+pages). The four earlier spike modules (`schema-browser`, `record-editor`,
+`draft-inbox`, `activity-feed`) were deleted in the AG Grid pivot because they
+were coupled to `apps/dev/frontend`; as an OSS package repository, new
+domain-neutral modules ship with documented contracts and test proof for
+external app builders without requiring an internal in-repo consumer first.
 
 ```
 packages/
@@ -982,10 +989,10 @@ packages/
       components/               ← CardView, DiffCell, FilterBar, EmptyState
       helpers/                  ← card grouping, column normalization, format helpers
     org-chart/                  ← read-only hierarchy canvas, RelationGraph neighbourhood + generic chrome; apps supply data adapters
-    # Future modules (introduce when a real consumer needs them — the
-    # earlier record-editor / activity-feed / draft-inbox / schema-browser
-    # modules existed for the now-deleted apps/dev/frontend exemplar and
-    # were removed alongside it):
+    record-detail/              ← useRecordDetailEditor lifecycle hook (drafts, dirty tracking, save outcomes, session isolation)
+    # Future modules (introduce when external app builders or in-repo apps need
+    # generic substrate/lifecycle plumbing — the earlier spike modules were
+    # removed because they coupled directly to apps/dev/frontend):
     # reconciliation-workbench/
     # integration-sync/
   kernel-client/                ← cross-app substrate hooks

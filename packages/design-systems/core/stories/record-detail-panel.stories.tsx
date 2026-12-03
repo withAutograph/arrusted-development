@@ -27,16 +27,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const detailSpec: RecordDetailSpec = {
+const detailSpec = {
   title: "Item Alpha",
   subtitle: "Primary record in Group A",
   status: { label: "Enabled", tone: "success" },
-  tabs: [
-    { id: "summary", label: "Summary" },
-    { id: "activity", label: "Activity" },
-    { id: "audit", label: "Audit log" },
-  ],
-  activeTabId: "summary",
   metadata: [
     { id: "record-key", label: "Record key", value: "item-alpha-001" },
     { id: "updated", label: "Updated", value: "Today at 10:42" },
@@ -56,6 +50,16 @@ const detailSpec: RecordDetailSpec = {
           options: [
             { value: "group-a", label: "Group A" },
             { value: "group-b", label: "Group B" },
+            { value: "group-c", label: "Group C" },
+            { value: "group-d", label: "Group D" },
+            { value: "group-e", label: "Group E" },
+            { value: "group-f", label: "Group F" },
+            { value: "group-g", label: "Group G" },
+            { value: "group-h", label: "Group H" },
+            { value: "group-i", label: "Group I" },
+            { value: "group-j", label: "Group J" },
+            { value: "group-k", label: "Group K" },
+            { value: "group-legacy", label: "Legacy programs", disabled: true },
           ],
         },
         {
@@ -110,9 +114,9 @@ const detailSpec: RecordDetailSpec = {
       ],
     },
   ],
-};
+} satisfies RecordDetailSpec;
 
-const narrowDetailSpec: RecordDetailSpec = {
+const narrowDetailSpec = {
   ...detailSpec,
   metadata: [
     {
@@ -137,16 +141,16 @@ const narrowDetailSpec: RecordDetailSpec = {
               rows: item.rows.map((row, index) => ({
                 ...row,
                 reference: `external-reference-${index + 1}-with-a-long-unbroken-identifier`,
-                owner: index === 0 ? "Operations East" : "Operations West",
+                owner: index === 0 ? "Group A1" : "Group A2",
               })),
             }
           : item,
       ),
     };
   }),
-};
+} satisfies RecordDetailSpec;
 
-const scrollableDetailSpec: RecordDetailSpec = {
+const scrollableDetailSpec = {
   ...detailSpec,
   sections: [
     ...detailSpec.sections.map((section) => ({ ...section, defaultOpen: true })),
@@ -161,7 +165,7 @@ const scrollableDetailSpec: RecordDetailSpec = {
       })),
     },
   ],
-};
+} satisfies RecordDetailSpec;
 
 export const ReadOnly: Story = {
   args: detailSpec,
@@ -230,11 +234,15 @@ export const InSheet: Story = {
   ),
 };
 
-export const AgentSpec: Story = {
+export const WithTabs: Story = {
   args: detailSpec,
-  render: (args) => (
+  render: (args) => <TabbedFixture spec={args as typeof detailSpec} />,
+};
+
+export const AgentSpec: Story = {
+  render: () => (
     <div className="mx-auto w-full max-w-[640px]">
-      <RecordDetailComposition spec={{ type: "record_detail", config: args as RecordDetailSpec }} />
+      <RecordDetailComposition spec={{ type: "record_detail", config: tabbedDetailSpec }} />
     </div>
   ),
 };
@@ -256,6 +264,64 @@ export const Scrollable: Story = {
     </div>
   ),
 };
+
+const tabbedDetailSpec: RecordDetailSpec = {
+  title: detailSpec.title,
+  subtitle: detailSpec.subtitle,
+  status: detailSpec.status,
+  metadata: detailSpec.metadata,
+  tabs: [
+    { id: "summary", label: "Summary" },
+    { id: "activity", label: "Activity" },
+  ],
+  tabSections: [
+    ...detailSpec.sections.map((section) => ({ ...section, tabId: "summary" })),
+    {
+      tabId: "activity",
+      id: "recent-activity",
+      title: "Recent activity",
+      items: [
+        {
+          type: "note",
+          id: "activity-note",
+          body: "A reviewer confirmed the current values today.",
+          tone: "info",
+        },
+      ],
+    },
+  ],
+};
+
+function TabbedFixture({ spec }: { spec: typeof detailSpec }) {
+  const [activeTabId, setActiveTabId] = useState("summary");
+  return (
+    <div className="mx-auto w-full max-w-[640px]">
+      <RecordDetailPanel
+        title={spec.title}
+        subtitle="Content-owning tabs supplied by a trusted host"
+        tabs={[
+          {
+            id: "summary",
+            label: "Summary",
+            contentType: "sections",
+            sections: spec.sections,
+          },
+          {
+            id: "activity",
+            label: "Activity",
+            content: (
+              <div className="p-[var(--space-6)]">
+                <p className="m-0">Activity content remains host supplied.</p>
+              </div>
+            ),
+          },
+        ]}
+        activeTabId={activeTabId}
+        onTabChange={setActiveTabId}
+      />
+    </div>
+  );
+}
 
 function ChangedFieldsFixture({ spec = detailSpec }: { spec?: RecordDetailPanelProps }) {
   const initialValues: Record<string, RecordDetailValue> = {

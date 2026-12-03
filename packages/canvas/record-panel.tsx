@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button, Sheet, Tag } from "@autograph/components";
-import { RecordDetailPanel, type RecordDetailPanelProps } from "@autograph/compositions";
+import {
+  RecordDetailPanel,
+  type RecordDetailPanelProps,
+  type RecordDetailPanelSectionSpec,
+} from "@autograph/compositions";
 import { Spinner } from "@autograph/icons";
 import {
   createLabelIndex,
@@ -178,7 +182,10 @@ type RecordView = {
   modelName: string;
   /** The column the record is named by. */
   titleFieldId: string | undefined;
-  detail: Omit<RecordDetailPanelProps, "title" | "subtitle" | "onClose" | "className">;
+  detail: Omit<
+    Extract<RecordDetailPanelProps, { sections: RecordDetailPanelSectionSpec[] }>,
+    "title" | "subtitle" | "onClose" | "className"
+  >;
 };
 
 function useRecordView({ client, session, modelId, recordId }: RecordSource): RecordView | null {
