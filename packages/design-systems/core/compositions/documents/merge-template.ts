@@ -107,7 +107,8 @@ export function escapeMarkdownText(value: string): string {
 export function isMergeValueEmpty(value: MergeValue | undefined): boolean {
   if (value === null || value === undefined) return true;
   if (typeof value === "number") return Number.isNaN(value);
-  return value.trim() === "";
+  // oxlint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f]/g, "").trim() === "";
 }
 
 /**
@@ -187,17 +188,20 @@ export function mergeTemplate(
   const used = tokens.filter((id) => byId.has(id));
   const unknown = tokens.filter((id) => !byId.has(id));
 
-  const formatted = new Map<string, string | null>();
+  const rendered = new Map<string, string>();
   const missing: string[] = [];
   const missingRequired: string[] = [];
   const invalid: string[] = [];
   for (const field of fields) {
     const value = Object.hasOwn(values, field.id) ? values[field.id] : undefined;
     const text = formatMergeValue(field, value, locale);
-    formatted.set(field.id, text);
+    const escaped = text === null ? "" : escapeMarkdownText(text);
     const empty = isMergeValueEmpty(value);
     if (!empty && text === null) invalid.push(field.id);
-    if (text !== null) continue;
+    if (escaped !== "") {
+      rendered.set(field.id, escaped);
+      continue;
+    }
     if (field.required) missingRequired.push(field.id);
     if (field.required || used.includes(field.id)) missing.push(field.id);
   }
@@ -206,10 +210,8 @@ export function mergeTemplate(
     const field = byId.get(id);
     // An unknown token stays visible as literal text, never as a live token.
     if (!field) return escapeMarkdownText(token);
-    const text = formatted.get(id);
-    if (text !== null && text !== undefined && text.trim() !== "") {
-      return escapeMarkdownText(text);
-    }
+    const escaped = rendered.get(id);
+    if (escaped !== undefined) return escaped;
     const label = `\\[${escapeMarkdownText(field.label)}\\]`;
     return placeholders === "link" ? `[${label}](${MERGE_PLACEHOLDER_PREFIX}${id})` : label;
   });

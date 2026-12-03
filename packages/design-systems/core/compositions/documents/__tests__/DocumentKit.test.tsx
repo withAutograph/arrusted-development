@@ -227,6 +227,18 @@ describe("RichTextEditor", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onValidationChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: true }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Link" }));
+    const reopenedInput = screen.getByRole("textbox", { name: "Link URL" });
+    await userEvent.clear(reopenedInput);
+    await userEvent.type(reopenedInput, "javascript:alert(1)");
+    await userEvent.click(screen.getByRole("button", { name: "Apply link" }));
+    expect(onValidationChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: false }));
+
+    await userEvent.clear(reopenedInput);
+    await userEvent.type(reopenedInput, "https://example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Apply link" }));
+    expect(onValidationChange).toHaveBeenLastCalledWith(expect.objectContaining({ valid: true }));
   });
 
   it("moves focus into the link control and returns it on Escape", async () => {

@@ -314,6 +314,24 @@ describe("FormModal", () => {
     expect(screen.getByRole("button", { name: "Edit" })).toHaveFocus();
   });
 
+  it("clears the discard confirmation when the form becomes clean again", async () => {
+    const user = userEvent.setup();
+    render(<FormHarness onSubmit={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const input = screen.getByRole("textbox", { name: "Name" });
+    await user.type(input, "!");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Discard changes?")).toBeVisible();
+
+    await user.type(input, "{Backspace}");
+    expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument();
+    expect(input).toHaveFocus();
+
+    await user.type(input, "?");
+    expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument();
+    expect(input).toHaveFocus();
+  });
+
   it("shows pending while the save runs and a banner when it fails", async () => {
     const user = userEvent.setup();
     let reject: (error: Error) => void = () => {};

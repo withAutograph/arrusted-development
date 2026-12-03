@@ -213,11 +213,15 @@ export function RichTextEditor(props: RichTextEditorProps) {
     setLinkEditorOpen(true);
   }
 
-  function closeLinkEditor() {
-    setLinkEditorOpen(false);
+  function emitCurrentValidation() {
     const markdown = editor?.getMarkdown() ?? normalizedValue;
     lastValidatedMarkdownRef.current = markdown;
     callbacksRef.current.onValidationChange?.(validateDocumentMarkdown(markdown));
+  }
+
+  function closeLinkEditor() {
+    setLinkEditorOpen(false);
+    emitCurrentValidation();
     window.requestAnimationFrame(() => linkButtonRef.current?.focus());
   }
 
@@ -236,7 +240,9 @@ export function RichTextEditor(props: RichTextEditorProps) {
       return;
     }
     editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+    setLinkError(null);
     setLinkEditorOpen(false);
+    emitCurrentValidation();
   }
 
   return (

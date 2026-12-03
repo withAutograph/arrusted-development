@@ -75,6 +75,7 @@ export function FormModal(props: FormModalProps) {
   } = props;
   const formId = useId();
   const promptId = useId();
+  const formRef = useRef<HTMLFormElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
@@ -87,6 +88,10 @@ export function FormModal(props: FormModalProps) {
     setSubmitError(null);
     setConfirmingDiscard(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!dirty) setConfirmingDiscard(false);
+  }, [dirty]);
 
   const pending = hostPending || submitting;
   const showDiscard = confirmingDiscard && dirty && !pending;
@@ -112,8 +117,11 @@ export function FormModal(props: FormModalProps) {
     if (previousShowDiscard.current === showDiscard) return;
     previousShowDiscard.current = showDiscard;
     if (!open) return;
-    const selector = showDiscard ? "[data-form-modal-keep]" : "[data-form-modal-cancel]";
-    footerRef.current?.querySelector<HTMLElement>(selector)?.focus();
+    if (showDiscard) {
+      footerRef.current?.querySelector<HTMLElement>("[data-form-modal-keep]")?.focus();
+    } else if (!formRef.current?.contains(document.activeElement)) {
+      footerRef.current?.querySelector<HTMLElement>("[data-form-modal-cancel]")?.focus();
+    }
   }, [open, showDiscard]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -209,6 +217,7 @@ export function FormModal(props: FormModalProps) {
       }
     >
       <form
+        ref={formRef}
         id={formId}
         onSubmit={(event) => void handleSubmit(event)}
         aria-busy={pending || undefined}

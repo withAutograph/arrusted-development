@@ -4,24 +4,32 @@ import { cx } from "./utils";
 
 export type ProgressTone = "brand" | "info" | "success" | "warning" | "danger" | "neutral";
 
-export type ProgressBarProps = {
+type ProgressBarBaseProps = {
   /** The visible label. It is also the accessible name. */
   label: ReactNode;
-  /** Omit for an indeterminate task with no known end. */
-  value?: number;
   max?: number;
   tone?: ProgressTone;
   size?: "sm" | "md";
-  /**
-   * `progress` is a task moving toward done, such as an import.
-   * `meter` is a measure inside a known range, such as capacity used.
-   */
-  kind?: "progress" | "meter";
   /** The text at the end of the label row. Defaults to the percentage. */
   valueLabel?: ReactNode;
   hint?: ReactNode;
   className?: string;
 };
+
+export type ProgressBarProps =
+  | (ProgressBarBaseProps & {
+      /**
+       * `progress` is a task moving toward done, such as an import.
+       * Omit `value` for an indeterminate task with no known end.
+       */
+      kind?: "progress";
+      value?: number;
+    })
+  | (ProgressBarBaseProps & {
+      /** `meter` is a measure inside a known range, such as capacity used. */
+      kind: "meter";
+      value: number;
+    });
 
 const fillClass: Record<ProgressTone, string> = {
   brand: "bg-[var(--color-action-primary)]",
@@ -50,11 +58,11 @@ export function ProgressBar(props: ProgressBarProps) {
     className,
   } = props;
   const labelId = useId();
-  const determinate = typeof value === "number";
+  const determinate = kind === "meter" || typeof value === "number";
   const safeMax = Number.isFinite(max) && max > 0 ? max : 100;
   const safeValue =
-    determinate && Number.isFinite(value) ? Math.min(safeMax, Math.max(0, value)) : 0;
-  const percent = determinate ? clampPercent(value, max) : 0;
+    typeof value === "number" && Number.isFinite(value) ? Math.min(safeMax, Math.max(0, value)) : 0;
+  const percent = determinate ? clampPercent(safeValue, safeMax) : 0;
   const labelText = determinate ? (valueLabel ?? `${Math.round(percent)}%`) : valueLabel;
 
   return (

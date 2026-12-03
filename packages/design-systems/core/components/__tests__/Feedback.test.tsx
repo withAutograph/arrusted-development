@@ -79,6 +79,20 @@ describe("ProgressBar", () => {
     expect(screen.getByRole("progressbar", { name: "Preparing" })).not.toHaveAttribute(
       "aria-valuenow",
     );
+
+    if (false) {
+      // @ts-expect-error meter requires a numeric current value
+      render(<ProgressBar kind="meter" label="Capacity" />);
+    }
+  });
+
+  it("computes percentage against the normalized range when max is non-positive", () => {
+    const { container } = render(<ProgressBar label="Quota" value={50} max={0} />);
+    const bar = screen.getByRole("progressbar", { name: "Quota" });
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+    expect(bar).toHaveAttribute("aria-valuemax", "100");
+    expect(screen.getByText("50%")).toBeVisible();
+    expect(container.querySelector("[data-progress-fill]")).toHaveStyle({ width: "50%" });
   });
 });
 

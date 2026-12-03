@@ -22,7 +22,6 @@ export * from "./editors/relation-picker";
 export * from "./editors/text-cell-editor";
 export * from "./editors/text-list-editor";
 export * from "./editors/value-select";
-export * from "./EmptyState";
 export * from "./FormControls";
 export * from "./FormModal";
 export * from "./InlineBanner";

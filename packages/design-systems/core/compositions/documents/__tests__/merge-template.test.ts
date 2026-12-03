@@ -137,6 +137,17 @@ describe("mergeTemplate", () => {
     expect(result.missingRequired).toEqual(["constructor"]);
     expect(result.complete).toBe(false);
   });
+
+  it("treats values that sanitize to empty as missing and incomplete", () => {
+    const result = mergeTemplate("Dear {{client_name}},", [fields[0]!], {
+      client_name: "\u0001\u0002",
+    });
+    expect(result.markdown).toBe("Dear \\[Client name\\],");
+    expect(result.missing).toEqual(["client_name"]);
+    expect(result.missingRequired).toEqual(["client_name"]);
+    expect(result.invalid).toEqual([]);
+    expect(result.complete).toBe(false);
+  });
 });
 
 describe("escapeMarkdownText", () => {
