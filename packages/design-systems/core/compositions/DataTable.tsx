@@ -306,17 +306,19 @@ function staticSortValue(
   return value;
 }
 
+type KeyedRow = { key: string; row: DataTableRow };
+
 function sortDataTableRows(
-  rows: readonly DataTableRow[],
+  rows: readonly KeyedRow[],
   column: DataTableColumnSpec | undefined,
   direction: DataTableSort["direction"],
   locale: string,
-): readonly DataTableRow[] {
+): readonly KeyedRow[] {
   if (!column) return rows;
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
   const factor = direction === "ascending" ? 1 : -1;
   return rows
-    .map((row, index) => ({ row, index, key: staticSortValue(row[column.id], column) }))
+    .map((entry, index) => ({ entry, index, key: staticSortValue(entry.row[column.id], column) }))
     .sort((a, b) => {
       // Empty values stay at the bottom in both directions.
       if (a.key === null || b.key === null) {
@@ -329,7 +331,7 @@ function sortDataTableRows(
           : collator.compare(String(a.key), String(b.key));
       return order === 0 ? a.index - b.index : order * factor;
     })
-    .map((entry) => entry.row);
+    .map((item) => item.entry);
 }
 
 function aggregateColumn(
@@ -347,9 +349,9 @@ function aggregateColumn(
     case "average":
       return numbers.reduce((total, value) => total + value, 0) / numbers.length;
     case "min":
-      return Math.min(...numbers);
+      return numbers.reduce((lowest, value) => Math.min(lowest, value));
     case "max":
-      return Math.max(...numbers);
+      return numbers.reduce((highest, value) => Math.max(highest, value));
   }
 }
 
@@ -417,13 +419,13 @@ export function DataTable(props: DataTableProps) {
   );
   const sort = props.sort !== undefined ? props.sort : uncontrolledSort;
   const sortColumn = sort ? columns.find((column) => column.id === sort.columnId) : undefined;
-  const sortedRows = useMemo(
-    () => sortDataTableRows(rows, sortColumn, sort?.direction ?? "ascending", locale),
-    [rows, sortColumn, sort?.direction, locale],
+  const keyedInputRows = useMemo(
+    () => keyedRows(rows, columns, getRowId),
+    [rows, columns, getRowId],
   );
   const rowsWithKeys = useMemo(
-    () => keyedRows(sortedRows, columns, getRowId),
-    [sortedRows, columns, getRowId],
+    () => sortDataTableRows(keyedInputRows, sortColumn, sort?.direction ?? "ascending", locale),
+    [keyedInputRows, sortColumn, sort?.direction, locale],
   );
 
   const changeSort = useCallback(
@@ -483,7 +485,7 @@ export function DataTable(props: DataTableProps) {
   const hasRichEmpty = Boolean(emptyState || emptyTitle || emptyDescription);
   const totalColSpan = Math.max(1, columns.length + (selectable ? 1 : 0));
 
-  if (sortedRows.length === 0 && (columns.length === 0 || (!hasRichEmpty && !hasCaption))) {
+  if (rowsWithKeys.length === 0 && (columns.length === 0 || (!hasRichEmpty && !hasCaption))) {
     return (
       <div
         data-data-table

@@ -88,7 +88,10 @@ export function Breadcrumbs(props: BreadcrumbsProps) {
   if (entries.length === 0) return null;
   if (!showSingle && entries.length <= 1) return null;
 
-  const limit = maxVisible === undefined ? undefined : Math.max(3, maxVisible);
+  const limit =
+    maxVisible !== undefined && Number.isFinite(maxVisible)
+      ? Math.max(3, Math.trunc(maxVisible))
+      : undefined;
   const collapse = limit !== undefined && entries.length > limit;
   // Keep the root, then the last `limit - 2` entries after the overflow menu.
   const tailStart = collapse ? entries.length - (limit - 2) : 1;
@@ -118,8 +121,8 @@ export function Breadcrumbs(props: BreadcrumbsProps) {
           const isCurrent = item.kind === "crumb" && item.index === entries.length - 1;
           const key =
             item.kind === "menu"
-              ? "menu"
-              : (entry!.id ?? `${entry!.label}:${entry!.href ?? item.index}`);
+              ? "overflow-menu"
+              : `crumb:${entry!.id ?? `${entry!.label}:${entry!.href ?? item.index}`}`;
           return (
             <li key={key} className={cx("flex min-w-0 items-center", gapClass)}>
               {position > 0 ? (

@@ -147,6 +147,7 @@ export function buildGroupedGridColumnDefs(
       colId: column.id,
       field: column.id,
       headerName: groupedGridHeaderName(column),
+      ...(column.format === "text" ? { cellDataType: false } : {}),
       valueFormatter: (params: ValueFormatterParams<GroupedGridRow>) => {
         // A group row has no value for a column without an aggregate; keep
         // that cell blank rather than print the placeholder on every group.

@@ -501,6 +501,10 @@ describe("TableViewManager", () => {
     expect(screen.queryByRole("button", { name: "Manage view" })).not.toBeInTheDocument();
     expect(adapter.delete).toHaveBeenCalledTimes(1);
 
+    // Deleted view must be removed from cached options even before refresh succeeds.
+    await user.click(combobox);
+    expect(screen.queryByRole("option", { name: "To delete" })).not.toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "Refresh views" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(adapter.delete).toHaveBeenCalledTimes(1);

@@ -34,7 +34,10 @@ export type DataTableFilter =
       value: (string | number | boolean)[];
     };
 
-export type OperationalDataTableColumn = DataTableColumnSpec & {
+export type OperationalDataTableColumn = Pick<
+  DataTableColumnSpec,
+  "id" | "label" | "align" | "width"
+> & {
   description?: string;
   filterType?: "text" | "number" | "boolean";
   sortable?: boolean;

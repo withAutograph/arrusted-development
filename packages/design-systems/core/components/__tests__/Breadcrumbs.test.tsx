@@ -84,4 +84,22 @@ describe("Breadcrumbs", () => {
     expect(screen.getByRole("link", { name: "Section" })).toHaveAttribute("href", "/section");
     expect(screen.getByRole("link", { name: "Group" })).toHaveAttribute("href", "/section/group");
   });
+
+  it("normalizes fractional maxVisible and avoids key collision with entry id 'menu'", () => {
+    render(
+      <Breadcrumbs
+        maxVisible={3.5}
+        entries={[
+          { id: "menu", label: "Home", href: "/" },
+          { id: "b", label: "Section", href: "/section" },
+          { id: "c", label: "Group", href: "/section/group" },
+          { id: "d", label: "Current item" },
+        ]}
+        renderLink={renderLink}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("button", { name: "Show 2 hidden items" })).toBeTruthy();
+    expect(screen.getByText("Current item")).toHaveAttribute("aria-current", "page");
+  });
 });

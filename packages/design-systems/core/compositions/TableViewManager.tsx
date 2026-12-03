@@ -356,10 +356,12 @@ export function TableViewManager(props: TableViewManagerProps) {
               confirmLabel="Confirm delete?"
               onConfirm={() => {
                 if (!selected) return;
+                const deletedId = selected.id;
                 void runMutation(
-                  () => props.adapter.delete(selected.id),
+                  () => props.adapter.delete(deletedId),
                   "View deleted.",
                   () => {
+                    setViews((current) => current.filter((view) => view.id !== deletedId));
                     setSelectedId("");
                     setViewQuery("");
                     closeManage();

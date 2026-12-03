@@ -369,14 +369,30 @@ describe("DataTable report features", () => {
     }
   });
 
-  it("keeps row keys unambiguous when row ids repeat and contain colons", () => {
+  it("keeps row keys unambiguous and preserves cell state when duplicate ids are sorted", () => {
+    function StatefulCell(props: { label: string }) {
+      const [tagged, setTagged] = useState(false);
+      return (
+        <button type="button" onClick={() => setTagged(true)}>
+          {props.label}
+          {tagged ? " (tagged)" : ""}
+        </button>
+      );
+    }
+
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       render(
         <DataTable
           ariaLabel="Ambiguous ids"
           columns={[
-            { id: "item", label: "Item", format: "text", sortable: true },
+            {
+              id: "item",
+              label: "Item",
+              format: "text",
+              sortable: true,
+              renderCell: (value) => <StatefulCell label={String(value)} />,
+            },
             { id: "units", label: "Units", format: "number", sortable: true },
           ]}
           rows={[
@@ -387,8 +403,10 @@ describe("DataTable report features", () => {
         />,
       );
       expect(bodyRowTexts()).toEqual(["First", "Second", "Third"]);
+      fireEvent.click(screen.getByRole("button", { name: "First" }));
+      expect(bodyRowTexts()).toEqual(["First (tagged)", "Second", "Third"]);
       fireEvent.click(screen.getByRole("button", { name: "Units" }));
-      expect(bodyRowTexts()).toEqual(["Second", "First", "Third"]);
+      expect(bodyRowTexts()).toEqual(["Second", "First (tagged)", "Third"]);
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();

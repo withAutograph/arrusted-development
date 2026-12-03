@@ -68,10 +68,11 @@ describe("buildGroupedGridColumnDefs", () => {
     expect(def("score").headerTooltip).toMatch(/average/);
   });
 
-  it("right-aligns numeric columns with tabular figures", () => {
+  it("right-aligns numeric columns with tabular figures and disables AG Grid type inference on text columns", () => {
     expect(def("amount").cellClass).toEqual(["ag-right-aligned-cell", "grouped-grid-number"]);
     expect(def("amount").headerClass).toEqual(["ag-right-aligned-header", "grouped-grid-number"]);
     expect(def("region").cellClass).toBeUndefined();
+    expect(def("region").cellDataType).toBe(false);
   });
 
   it("formats leaf values, aggregate objects and blanks", () => {

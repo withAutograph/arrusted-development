@@ -175,6 +175,12 @@ describe("validateDataTableSpec", () => {
         rows: [{ id: "r", updated: "2028-02-29" }],
       }).rows[0]!.updated,
     ).toBe("2028-02-29");
+    expect(
+      validateDataTableSpec({
+        ...reportConfig,
+        rows: [{ id: "r", updated: "0099-01-01" }],
+      }).rows[0]!.updated,
+    ).toBe("0099-01-01");
   });
 
   it("checks footer cells and the default sort", () => {
