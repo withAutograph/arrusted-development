@@ -380,6 +380,35 @@ describe("RecordDetailPanel", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus();
   });
 
+  it("preserves tab-to-panel ARIA association when tab IDs contain whitespace", () => {
+    render(
+      <RecordDetailPanel
+        title="Item Alpha"
+        tabs={[
+          {
+            id: "account details",
+            label: "Account details",
+            contentType: "sections",
+            sections: spec.sections,
+          },
+          {
+            id: "audit log",
+            label: "Audit log",
+            content: <p>No audit events yet.</p>,
+          },
+        ]}
+        activeTabId="account details"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    const activeTab = screen.getByRole("tab", { name: "Account details" });
+    const panel = screen.getByRole("tabpanel", { name: "Account details" });
+    expect(activeTab.getAttribute("aria-controls")).toBe(panel.id);
+    expect(panel.id).not.toMatch(/\s/);
+    expect(activeTab.id).not.toMatch(/\s/);
+  });
+
   it("keeps edit context and field revert behavior inside a sections tab", () => {
     const onValueChange = vi.fn();
     const onRevertField = vi.fn();

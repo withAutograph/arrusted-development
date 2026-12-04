@@ -118,6 +118,18 @@ export type TabItem = { id: string; label: ReactNode; disabled?: boolean };
 export type TabsVariant = "inline" | "full";
 
 /**
+ * Derives whitespace-free, collision-free tab and panel DOM IDs from a shared
+ * prefix and arbitrary tab identifier.
+ */
+export function tabDomIds(idPrefix: string, tabId: string): { tabId: string; panelId: string } {
+  const safeId = encodeURIComponent(tabId);
+  return {
+    tabId: `${idPrefix}-tab-${safeId}`,
+    panelId: `${idPrefix}-panel-${safeId}`,
+  };
+}
+
+/**
  * In-page view switcher. Arrow keys move between tabs and select them, which
  * follows the WAI-ARIA tabs pattern with automatic activation once the
  * controlled `value` confirms. Pair each tab with a panel through `idPrefix`
@@ -200,6 +212,7 @@ export function Tabs(props: {
       ) : null}
       {items.map((item, index) => {
         const active = item.id === value;
+        const domIds = idPrefix ? tabDomIds(idPrefix, item.id) : undefined;
         return (
           <button
             key={item.id}
@@ -208,8 +221,8 @@ export function Tabs(props: {
             }}
             type="button"
             role="tab"
-            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
-            aria-controls={idPrefix ? `${idPrefix}-panel-${item.id}` : undefined}
+            id={domIds?.tabId}
+            aria-controls={domIds?.panelId}
             aria-selected={active}
             tabIndex={active ? 0 : -1}
             disabled={item.disabled}

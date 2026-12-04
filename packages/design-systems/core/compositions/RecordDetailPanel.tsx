@@ -2,7 +2,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 
 import { Button, type ButtonIntent } from "../components/Button";
 import { Disclosure } from "../components/Disclosure";
-import { Tabs } from "../components/Display";
+import { tabDomIds, Tabs } from "../components/Display";
 import { Checkbox, FieldFrame, TextArea, TextField } from "../components/FormControls";
 import { SearchableListbox } from "../components/searchable-listbox";
 import { StatusPill, type StatusPillTone } from "../components/StatusPill";
@@ -406,12 +406,13 @@ function RecordDetailTabs(props: {
       </div>
       {props.tabs.map((tab) => {
         const selected = tab.id === activeTab.id;
+        const domIds = tabDomIds(tabsId, tab.id);
         return (
           <div
             key={tab.id}
-            id={`${tabsId}-panel-${tab.id}`}
+            id={domIds.panelId}
             role="tabpanel"
-            aria-labelledby={`${tabsId}-tab-${tab.id}`}
+            aria-labelledby={domIds.tabId}
             tabIndex={selected && !props.embedded ? 0 : undefined}
             hidden={!selected}
             className={
