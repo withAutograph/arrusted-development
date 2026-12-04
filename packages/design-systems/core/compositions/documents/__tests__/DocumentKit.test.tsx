@@ -352,6 +352,31 @@ describe("MarkdownDocument", () => {
     await screen.findByText(/A.*B/);
     expect(container.querySelector("table")).toBeNull();
   });
+
+  it("matches RichTextEditor block and inline structure on the supported Markdown subset", async () => {
+    const sample = [
+      "# Title",
+      "",
+      "## Section",
+      "",
+      "Paragraph with **bold**, *italic*, ***[bold italic link](https://example.com/docs)***, and [**mixed** *link*](/documents/item-alpha).",
+      "",
+      "1. First step",
+      "2. Second step",
+      "",
+      "- Bullet item",
+    ].join("\n");
+
+    const readView = render(<MarkdownDocument value={sample} ariaLabel="Read view" />);
+    const readDoc = screen.getByRole("document", { name: "Read view" });
+
+    const editView = render(<RichTextEditor value={sample} readOnly ariaLabel="Editor view" />);
+    const editorDoc = await screen.findByRole("document", { name: "Editor view" });
+
+    expect(readDoc.innerHTML).toBe(editorDoc.innerHTML);
+    readView.unmount();
+    editView.unmount();
+  });
 });
 
 describe("DocumentCard", () => {

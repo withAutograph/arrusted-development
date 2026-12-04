@@ -2,8 +2,6 @@
 
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
-import { Markdown } from "@tiptap/markdown";
-import StarterKit from "@tiptap/starter-kit";
 
 import { Button } from "../../components/Button";
 import { NativeSelect } from "../../components/Listbox";
@@ -14,6 +12,7 @@ import {
   validateDocumentMarkdown,
   type DocumentValidation,
 } from "./document-safety";
+import { DOCUMENT_PROSE_CLASS, documentExtensions } from "./document-schema";
 
 export type RichTextEditorProps = {
   value: string;
@@ -26,39 +25,6 @@ export type RichTextEditorProps = {
   onValidationChange?: (validation: DocumentValidation) => void;
   className?: string;
 };
-
-function documentExtensions(openLinks: boolean) {
-  return [
-    StarterKit.configure({
-      blockquote: false,
-      code: false,
-      codeBlock: false,
-      hardBreak: false,
-      horizontalRule: false,
-      strike: false,
-      trailingNode: false,
-      underline: false,
-      heading: { levels: [1, 2, 3] },
-      link: {
-        autolink: false,
-        linkOnPaste: false,
-        openOnClick: openLinks,
-        defaultProtocol: "https",
-        isAllowedUri: (url) => isSafeDocumentUrl(url),
-        HTMLAttributes: {
-          rel: "noopener noreferrer",
-          target: "_blank",
-        },
-      },
-    }),
-    Markdown.configure({
-      indentation: { style: "space", size: 2 },
-      // GFM tables are outside this kit. Disabling GFM preserves their source
-      // as ordinary text instead of parsing a node the editor cannot represent.
-      markedOptions: { gfm: false, breaks: false },
-    }),
-  ];
-}
 
 function canonicalizeWithEditor(editor: Editor, markdown: string): string {
   if (!editor.markdown) return markdown;
@@ -128,8 +94,7 @@ export function RichTextEditor(props: RichTextEditorProps) {
         attributes: {
           "aria-label": ariaLabel,
           ...(readOnly ? { role: "document" } : { role: "textbox", "aria-multiline": "true" }),
-          class:
-            "min-h-[180px] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-body)] leading-[var(--leading-prose)] text-[var(--color-text-primary)] outline-none [&_a]:text-[var(--color-action-primary-ink)] [&_a]:underline [&_h1]:mb-[var(--space-4)] [&_h1]:text-[length:var(--text-page-title)] [&_h1]:font-[var(--font-weight-semibold)] [&_h2]:mb-[var(--space-3)] [&_h2]:text-[length:var(--text-section-title)] [&_h2]:font-[var(--font-weight-semibold)] [&_h3]:mb-[var(--space-2)] [&_h3]:text-[length:var(--text-title)] [&_h3]:font-[var(--font-weight-semibold)] [&_ol]:list-decimal [&_ol]:pl-[var(--space-6)] [&_p]:mb-[var(--space-3)] [&_ul]:list-disc [&_ul]:pl-[var(--space-6)]",
+          class: DOCUMENT_PROSE_CLASS,
         },
         handlePaste(view, event) {
           const text = event.clipboardData?.getData("text/plain");

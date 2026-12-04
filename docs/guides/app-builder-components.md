@@ -1,27 +1,34 @@
 # Compose an app with the component kit
 
-## Choose a page
+## Choose a page or data surface
 
-Import shared UI from `@autograph/components` and `@autograph/compositions`.
-The repository TypeScript and frontend configuration resolve these public aliases.
-They are source aliases in this repository, not independently published packages.
+Import shared UI from `@autograph/components` and `@autograph/compositions`,
+record-editing state from `@modules/record-detail`, and grouped enterprise grids
+from `@arrusted/ui/grid-advanced`. The repository TypeScript and frontend
+configuration resolve `@autograph/components`, `@autograph/compositions`, and
+`@modules/*` as source aliases; `@arrusted/ui` exposes packaged entrypoints that
+keep optional enterprise grid modules out of the base bundle.
 
-| User task            | Composition          | Host responsibility                                |
-| -------------------- | -------------------- | -------------------------------------------------- |
-| Browse records       | `ListWorkspace`      | Supply data, selection, custom table, and actions  |
-| Review one record    | `ReviewWorkspace`    | Change the selected record and handle decisions    |
-| Monitor metrics      | `DashboardWorkspace` | Supply normalized chart and KPI data               |
-| Lay out a summary    | `page_sections`      | Supply block specs; each block validates on its own |
-| Edit a document      | `RichTextEditor`     | Keep the value, handle save, show save failures    |
-| Read a document      | `MarkdownDocument`   | Supply the supported Markdown content              |
-| Open a PDF           | `DocumentCard`       | Supply authorized open/download callbacks          |
-| Show a document page | `document`           | Supply the title block and the Markdown body       |
-| Fill a template      | `document_generator` | Handle the actions and store the filled Markdown   |
-| Track a pipeline     | `kanban_board`       | Apply each `onMoveCard` move to app data           |
+| User task                       | Surface or composition                       | Host responsibility                                             |
+| ------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |
+| Browse records                  | `ListWorkspace`                              | Supply data, selection, table or `tableSlot`, and actions       |
+| Filter, sort, and pick columns  | `OperationalDataTable`, `TableControls`      | Own controlled filter, sort, search, and visible-column state   |
+| Save per-user table preferences | `TableViewManager`                           | Supply a `TableViewAdapter` and apply selected `TableViewState` |
+| Group rows with subtotals       | `GroupedGrid` (`@arrusted/ui/grid-advanced`) | Call `bootstrapAdvancedGrid()` once and supply `groupBy` specs  |
+| Review a queue of records       | `ReviewWorkspace`                            | Change the selected item and handle review decisions            |
+| Inspect or edit one record      | `RecordDetailPanel`, `useRecordDetailEditor` | Own reads, validation, conflict handling, and persistence       |
+| Traverse linked records         | `RelationNavigator`                          | Supply authorized record nodes and control `path` state         |
+| Monitor metrics                 | `DashboardWorkspace`                         | Supply normalized KPI, chart, and table or section specs        |
+| Lay out a summary page          | `page_sections`                              | Supply validated content block specs                            |
+| Track a pipeline                | `KanbanBoard`, `kanban_board`                | Apply each `onMoveCard` move (for example `applyKanbanMove`)    |
+| Edit a document                 | `RichTextEditor`                             | Own Markdown state, baseline tracking, and persistence          |
+| Read a document (SSR-capable)   | `MarkdownDocument`, `DocumentView`           | Supply supported Markdown content, metadata, and signatures     |
+| Open or preview a PDF           | `DocumentCard`                               | Supply authorized open/download handlers or preview URLs        |
+| Fill a document template        | `DocumentGenerator`, `document_generator`    | Handle host actions and store the merged Markdown               |
 
-Use `RecordDetailComposition` (or `RecordDetailPanel`) inside `ReviewWorkspace`,
-which composes `RecordListDetailLayout` for side-by-side desktop review and
-narrow-viewport `Back` navigation.
+Use `RecordDetailComposition` (or `RecordDetailPanel` via `detailSlot`) inside
+`ReviewWorkspace`, which composes `RecordListDetailLayout` for side-by-side
+desktop review and narrow-viewport `Back` navigation.
 `DashboardWorkspace` composes `PageSections` directly inside workspace chrome
 (pass `sections` for arbitrary content blocks or the `kpis`, `charts`, and
 `table` shorthand); use `page_sections` when embedding a section grid without
@@ -38,14 +45,66 @@ if (!entry?.example) throw new Error("Missing list workspace example");
 const page = compositionRegistry.render(entry.example, "agent");
 ```
 
-Catalog examples are serializable snapshots. Validate generated specs through
-the registry before rendering. Keep callbacks and React slots in trusted app
-code. The host resolves record identifiers into authorized operations.
+Catalog examples are serializable snapshots covering `activity_feed`, `banner`,
+`chart`, `dashboard_workspace`, `data_table`, `description_list`, `document`,
+`document_generator`, `empty_state`, `filter_summary`, `kanban_board`,
+`kpi_strip`, `list_workspace`, `page_sections`, `record_detail`,
+`relation_navigator`, `review_workspace`, `schema_form`, and `step_rail`.
+Validate generated specs through the registry before rendering. Keep callbacks
+and React slots in trusted app code. The host resolves record identifiers into
+authorized operations.
+
+## Build tables, filters, saved views, and grouped grids
+
+Choose the table surface that matches the level of interactivity:
+
+1. **Snapshot and report tables (`DataTable` / `data_table`):**
+   - Columns support typed `format` values: `text`, `number`, `currency` (requires ISO 4217 `currency`), `percent` (`percentBasis` defaults to `"fraction"`, or `"hundred"` when `12.5` means `12.5%`), `date` (ISO calendar date), `badge` (with `badgeTones`), and `link` (relative path or `https` URL).
+   - Pass `footer` rows with fixed labels/numbers or `{ aggregate: "sum" | "avg" | "min" | "max" | "count" }` to compute column totals.
+   - Enable `sortable` on columns for client sort (or control `sort` / `onSortChange`), and use `stickyHeader` or `stickyFirstColumn` on dense report tables.
+2. **Controlled operational lists (`OperationalDataTable` and `TableControls`):**
+   - `OperationalDataTable` pairs multi-row selection (`selectedRowIds`), sorting (`sort`), filtering (`filters`), column visibility (`visibleColumnIds`), search (`search`), and row `actions` with built-in `TableControls`. Set `filteringMode="manual"` when the server executes filters and sorts.
+   - Use standalone `TableControls` (which composes `FilterToolbar` and `ColumnVisibilityControl`) when wiring custom toolbar slots around `DataTable` or another list view. Pass `requiredColumnIds` so primary identifier columns stay visible.
+3. **Structured filters (`FilterToolbar` and `filter_summary`):**
+   - Declare `FilterField` items (`text`, `number`, or `boolean`) with optional `priority` ordering and `options` for searchable multi-select `in` checklists.
+   - Use `FilterSpecComposition` (`type: "filter_summary"`) to render a validated, read-only summary of active filters from JSON, or `FilterSpecAdapter` when binding `onFiltersChange` in trusted host code.
+4. **Saved table views (`TableViewManager`):**
+   - Pass a `TableViewAdapter` (`list`, `save`, `rename`, `delete`), current `TableViewState` (`filters`, `sort`, `visibleColumnIds`), and `onStateChange`.
+   - `createBrowserTableViewAdapter({ storage, appScope, userScope, tableId })` stores per-device preferences in browser storage; pass a host API adapter when views are shared on the server.
+5. **Grouped analytical grids (`GroupedGrid` from `@arrusted/ui/grid-advanced`):**
+   - Import `bootstrapAdvancedGrid` and `GroupedGrid` (or `registerGroupedGridComposition`) from `@arrusted/ui/grid-advanced` so `ag-grid-enterprise` stays out of the base `@arrusted/ui` bundle.
+   - Call `bootstrapAdvancedGrid()` once at app startup (passing your license key or `{ allowTrial: true }` in local development) before rendering `GroupedGrid` with `columns`, `rows`, `groupBy`, and optional `showGrandTotal`.
+
+See `packages/design-systems/core/stories/operational-table-views.stories.tsx`,
+`packages/design-systems/core/stories/table-controls.stories.tsx`, and
+`packages/modules/editable-grid/grouped-grid/grouped-grid.stories.tsx`.
+
+## Inspect, edit, and traverse records
+
+Combine `ListWorkspace`, `OperationalDataTable` (or `DataTable` via `tableSlot`
+with `getRowId`, `selectedRowId`, and `onRowSelect`), `RecordDetailPanel`,
+`RelationNavigator`, and `Sheet`:
+
+1. **Non-modal detail drawers (`Sheet` + `RecordDetailPanel`):**
+   - Keep list selection and filter state in the host alongside the open record ID so closing the `Sheet` preserves table context. `Sheet` is non-modal: it restores focus on close and permits interaction with the list unless `backdrop` is enabled.
+   - Pass `embedded` to `RecordDetailPanel` inside a `Sheet` so the drawer owns the header, card frame, and scroll container.
+2. **Tabbed record details (`tabs`):**
+   - In trusted host code, pass `tabs`, `activeTabId`, and `onTabChange` to `RecordDetailPanel`. Each tab can render structured field/table/note sections (`contentType: "sections"`, `sections`) or custom React content (`content`, such as a `RelationNavigator` or activity timeline).
+   - In serializable `record_detail` specs, supply `tabs: [{ id, label }]` and `tabSections: [{ ...section, tabId }]` with an optional `activeTabId`.
+3. **Draft editing controller (`useRecordDetailEditor`):**
+   - Import `useRecordDetailEditor` from `@modules/record-detail` to manage `read` / `edit` mode, field-level dirty tracking (`isDirty`, `dirtyFieldIds`), per-field revert (`revertField`, `revertAll`), and async `onSave` outcomes (`saved`, `invalid` with `fieldErrors`, `conflict`, or `error`) keyed by `recordKey`.
+4. **Related-record traversal (`RelationNavigator`):**
+   - Supply `records` (`id`, `type`, `title`, `fields`, and named `relations`) plus `rootId`. Bind `path` and `onPathChange` to keep stacked panels and `RecordBreadcrumbs` synchronized with host router state, or render read-only graphs from JSON via `relation_navigator`.
+
+See `packages/design-systems/core/stories/list-detail-drawer.stories.tsx`,
+`packages/design-systems/core/stories/record-detail-panel.stories.tsx`, and
+`packages/design-systems/core/stories/relation-navigator.stories.tsx`.
 
 ## Compose a page from content blocks
 
-Use the `page_sections` spec when a page is a column of blocks with no host
-callbacks. Each section names a block `type`, a `span` and the block `config`.
+Use the `page_sections` spec when a page is a grid of validated content blocks
+with no host callbacks. Each section names a block `type`, a `span`, and the
+block `config`.
 
 ```json
 {
@@ -77,77 +136,65 @@ callbacks. Each section names a block `type`, a `span` and the block `config`.
 }
 ```
 
-1. Use `full`, `half` or `third` for `span`. Every section is full width below the `md` breakpoint.
-2. Place only these block types: `banner`, `kpi_strip`, `chart`, `data_table`, `record_detail`, `activity_feed`, `description_list` and `empty_state`.
-3. Put workspaces, filters and forms in trusted app code. They need host callbacks, so `page_sections` refuses them.
+1. Use `full`, `half`, or `third` for `span`. Every section is full width below the `md` breakpoint.
+2. Place only these block types: `banner`, `kpi_strip`, `chart`, `data_table`, `record_detail`, `activity_feed`, `description_list`, and `empty_state`.
+3. Put workspaces, filters, and forms in trusted app code. They need host callbacks, so `page_sections` refuses them.
 4. Expect the registry to validate every block before the page renders. One bad block rejects the page.
 5. Expect each block to render under the trust tier of the page.
-6. Give `banner` and `empty_state` links a relative path or an `https` URL. The validator refuses any other scheme.
+6. Give `banner`, `data_table`, and `empty_state` links a relative path or an `https` URL. The validator refuses any other scheme.
 
 Keep a page spec flat. The agent trust tier allows a nesting depth of 8, and a
-chart block inside a section already reaches that depth.
+chart block or scalar `data_table` footer inside a `page_sections` block already
+reaches that depth (use top-level `data_table` or `dashboard_workspace.table`
+when an agent-tier footer needs `{ aggregate }`).
 
-## Connect interactions
+## Connect workspace interactions
 
 Use a client component when the page owns React state or event callbacks.
 Keep state above the workspace so navigation and rerenders preserve it.
 
-1. Pass `onSelectedItemChange` to `ReviewWorkspace`.
-2. Update `selectedItemId` and `detail` together from the same host record.
-3. Put host decision buttons in `actions` or the trusted `detailSlot`.
-4. Show pending, success, and failed states for each asynchronous action.
-5. Pass a `DataTableSpec` to `table` on `ListWorkspace` for snapshot display, or pass `tableSlot` when the host supplies a custom interactive table.
-6. Supply stable row identifiers from the host data.
-7. Pass `onChartControlChange`, `onChartSegmentClick`, and `onChartSegmentAction` to `DashboardWorkspace` to connect interactive charts to host state.
+1. Pass `onSelectedItemChange` to `ReviewWorkspace`, updating `selectedItemId` and `detail` together from the same host record.
+2. Put host decision buttons in `actions` or the trusted `detailSlot`.
+3. Show pending, success, and failed states for each asynchronous action.
+4. Pass a `DataTableSpec` to `table` on `ListWorkspace` for snapshot display, or pass `tableSlot` when supplying `OperationalDataTable` or `TableControls` + `DataTable`.
+5. Supply stable row identifiers from the host data.
+6. Pass `onChartControlChange`, `onChartSegmentClick`, and `onChartSegmentAction` to `DashboardWorkspace` or `PageSections` to connect interactive charts to host filters and navigation.
 
 The host must expose only records and metadata that the current user can read,
 and the server must enforce the same permissions for every query and action. UI
 visibility does not grant access to a field or record.
 
-The workspace template examples live in
+End-to-end multi-view and workspace examples live in
+`packages/design-systems/core/stories/app-builder-kit.stories.tsx` and
 `packages/design-systems/core/stories/workspace-templates.stories.tsx`.
-They demonstrate list, review, dashboard, and resource-state workspaces with deterministic data.
 
-## Inspect a record without leaving the list
+## Compose document tools and templates
 
-Combine `ListWorkspace`, `DataTableComposition` (via `tableSlot` with `getRowId`, `selectedRowId`, and `onRowSelect`), `RecordDetailComposition`, and `Sheet` through the public packages.
-Keep selection state in the host alongside the open detail ID so closing the sheet preserves list state.
-The existing sheet is non-modal: it restores focus on close and permits interaction with the list.
-This pattern adds no persistence, authorization, or new composition spec.
+Keep the document contract to headings (`h1`–`h3`), paragraphs, ordered and
+bulleted lists, bold, italic, and safe links:
 
-## Compose document tools
-
-Keep the first document contract to headings, paragraphs, lists, emphasis, and
-links. Use `RichTextEditor` with `value` and `onChange` for controlled editing.
-Persist content only through an app-owned save flow.
-
-Markdown conversion uses TipTap's Markdown extension. Supported-subset tests
-define the conversion guarantee. Arbitrary Markdown may not round-trip unchanged.
-The editor treats pasted content as text and restricts link protocols.
-
-PDF display uses the browser's native surface with an open-link fallback.
-The host must supply authorized PDF resources. The component does not inspect
-file contents, upload files, or enforce resource authorization.
-
-## Generate a document from a template
-
-Use `document_generator` for letters and agreements that a person fills in.
-Write the template in the supported Markdown subset with `{{field_id}}` tokens.
-
-1. Name a field for every token. The validator rejects an unknown token.
-2. The merge escapes each value, so a value cannot add a link, a heading or a list.
-3. The preview highlights each unfilled field. The form lists missing required fields before the primary action.
-4. The host owns generate, copy and download. `DocumentGenerator` gives the filled Markdown through `onChange`.
-
-Use `document` to show the result as a read-only page with signatures. The page prints without the app chrome.
+1. **Controlled editing (`RichTextEditor`):**
+   - Pass `value`, `baselineValue`, `onChange`, `onDirtyChange`, and `onValidationChange`. Persist content only through an app-owned save flow.
+   - Markdown conversion uses TipTap's Markdown extension (`gfm: false`, `breaks: false`). Raw HTML displays as literal text, pasted content inserts plain text, and link URLs are checked by `isSafeDocumentUrl`.
+2. **Static and SSR reading (`MarkdownDocument` and `DocumentView`):**
+   - `MarkdownDocument` parses Markdown through the exact same TipTap schema and `MarkdownManager` as `RichTextEditor` and emits semantic React elements directly, so `MarkdownDocument`, `DocumentView` (`document`), and `DocumentGenerator` previews render complete HTML during server-side rendering (`renderToStaticMarkup`) without a browser DOM or extra dependencies.
+   - `DocumentView` adds a printed-page header, `DescriptionList` metadata, signature blocks, and print styles that hide action chrome.
+3. **PDF cards and previews (`DocumentCard`):**
+   - `DocumentCard` displays host-supplied metadata and delegates open/download actions to the host. `pdfPreviewUrl` uses a sandboxed native browser frame with an open-link fallback for authorized HTTP, HTTPS, blob, or relative URLs.
+4. **Template merging (`DocumentGenerator`, `document_generator`, and `mergeTemplate`):**
+   - Write templates in the supported Markdown subset with `{{field_id}}` tokens. Every token must match a declared `MergeFieldSpec` (`text`, `textarea`, `number`, `currency`, `percent`, `date`, or `select`).
+   - `mergeTemplate` escapes every merged value so user input cannot inject links, headings, lists, or HTML. Unfilled fields highlight in the live `DocumentView` preview and jump focus back to the corresponding form control when activated.
 
 ## Move cards on a board
 
-`KanbanBoard` reports each move through `onMoveCard({ cardId, fromColumnId, toColumnId, toIndex })`. The host applies the move, for example with `applyKanbanMove`. A board with no `onMoveCard` is read-only. The `kanban_board` spec is always read-only.
+`KanbanBoard` reports each move through `onMoveCard({ cardId, fromColumnId, toColumnId, toIndex })`.
+The host applies the move, for example with `applyKanbanMove`. A board with no
+`onMoveCard` is read-only, and the `kanban_board` spec is always read-only.
+Columns support optional `tone` accents and WIP `limit` indicators. Cards move
+by pointer drag, by keyboard (Space lifts, arrow keys move, Space drops, Escape
+cancels), or by the card's "Move to" menu.
 
-A card moves by pointer drag, by keyboard (Space lifts, the arrow keys move, Space drops, Escape cancels) or by its "Move to" menu.
-
-## Ask before a destructive action
+## Ask before a destructive action or bounded prompt
 
 | Situation                                                                 | Component       |
 | ------------------------------------------------------------------------- | --------------- |
@@ -156,9 +203,9 @@ A card moves by pointer drag, by keyboard (Space lifts, the arrow keys move, Spa
 | Collect a bounded interrupt prompt (rename, export options, quick create) | `FormModal`     |
 | Show other interrupt content over the current page                        | `Modal`         |
 
-1. Prefer `ConfirmButton` (two-click inline arming with a 5-second auto-revert) for lightweight or row-level actions that stay in context and need no consequence prose. Reach for `ConfirmDialog` (blocking modal `alertdialog`) when the blast radius is high or the action cannot be undone, adding a consequence line and `requireText` where appropriate.
-2. Pass `dirty` to `FormModal` for bounded interrupt prompts (rename, export options, quick create); it asks inside the footer before discarding changes. Not for record editing — use `Sheet` or inline grid editing (`docs/frontend-architecture.md`).
-3. Escape closes an open popup inside a modal first. The next Escape closes the modal. A `Sheet` under an open modal ignores Escape.
+1. Prefer `ConfirmButton` (two-click inline arming with a 5-second auto-revert) for lightweight or row-level actions that stay in context and need no consequence prose. Reach for `ConfirmDialog` (blocking modal `alertdialog`) when the blast radius is high or the action cannot be undone, adding a `consequence` callout and `requireText` where appropriate.
+2. Pass `dirty` to `FormModal` for bounded interrupt prompts (rename, export options, quick create); it asks inside the footer before discarding unsaved input. Do not use `FormModal` for full record editing — use `Sheet` with `RecordDetailPanel` or inline grid editing (`docs/frontend-architecture.md`).
+3. Escape closes an open popup inside a modal first; the next Escape closes the modal. A `Sheet` beneath an open modal ignores Escape.
 
 ## Show state and feedback
 
@@ -183,7 +230,7 @@ Pick the component from what the reader must do next.
 5. Give every `IconButton` a `label`. The label is the accessible name and the tooltip.
 6. Use a soft `Badge` for status and an outline `Badge` next to other filled elements.
 
-`AppWorkspace` resource states use these components. The loading state shows
+`AppWorkspace` resource states use these components: the loading state shows
 skeleton blocks, and the failed state shows a danger `EmptyState` with a retry
 button.
 
@@ -205,12 +252,12 @@ selection indicators retain their semantic colors.
 
 ## Verify the generated app
 
-1. Check all imports against the public catalog.
-2. Validate generated specs with the agent trust tier.
-3. Test navigation and host action callbacks.
-4. Test empty, loading, and failed states.
+1. Check all imports against the public catalog and entrypoints (`@autograph/components`, `@autograph/compositions`, `@modules/record-detail`, `@arrusted/ui/grid-advanced`).
+2. Validate generated specs with the `agent` trust tier (or `saved_view` for persisted view payloads).
+3. Test navigation, filter/sort/view state transitions, and host action callbacks.
+4. Test empty, loading, and failed states, plus SSR markup when rendering documents on the server.
 5. Check keyboard interaction and narrow layout in a browser.
-6. Run the generated workspace's checks and build.
+6. Run the generated workspace's typechecks, tests, and Storybook/app build.
 
 The scaffold includes the design-system theme and Tailwind source discovery.
 Hosted builder integration requires that builder to consume this repository
