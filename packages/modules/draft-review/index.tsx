@@ -28,7 +28,7 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
-import { Button, EmptyState, useToast } from "@autograph/components";
+import { Button, EmptyState, Surface, Typography, useToast } from "@autograph/components";
 import { customFieldDefinitionAsField } from "../../engines/custom-field-projection/index";
 import type {
   AppId,
@@ -588,7 +588,15 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
         style={{ background: "var(--color-bg-page)", minHeight: 0 }}
       >
         {isLoading ? (
-          <EmptyState title="Loading…" />
+          <Surface
+            role="status"
+            aria-busy="true"
+            className="flex flex-col items-center justify-center gap-[var(--space-3)] p-[var(--space-6)] text-center"
+          >
+            <Typography variant="title" tone="primary">
+              Loading…
+            </Typography>
+          </Surface>
         ) : loadError ? (
           <EmptyState
             tone="danger"
