@@ -28,7 +28,7 @@
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
-import { useToast } from "@autograph/components";
+import { Button, EmptyState, Surface, Typography, useToast } from "@autograph/components";
 import { customFieldDefinitionAsField } from "../../engines/custom-field-projection/index";
 import type {
   AppId,
@@ -58,7 +58,6 @@ import {
   type RenderDiffCell,
   type RenderPrimaryCell,
 } from "./components/card-view";
-import { EmptyState, type EmptyStateProps } from "./components/empty-state";
 
 // Re-export the helpers + hook + component types so apps consuming the
 // barrel don't have to dig.
@@ -91,7 +90,12 @@ export type {
   RenderDiffCell,
 } from "./components/card-view";
 export type { ReviewTab } from "./components/filter-bar";
-export type { EmptyStateProps } from "./components/empty-state";
+
+export type EmptyStateProps = {
+  title: string;
+  body?: string;
+  cta?: { label: string; onClick: () => void } | null;
+};
 
 // ---------------------------------------------------------------------------
 // Controller API
@@ -584,11 +588,38 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
         style={{ background: "var(--color-bg-page)", minHeight: 0 }}
       >
         {isLoading ? (
-          <EmptyState title="Loading…" />
+          <Surface
+            role="status"
+            aria-busy="true"
+            className="flex flex-col items-center justify-center gap-[var(--space-3)] p-[var(--space-6)] text-center"
+          >
+            <Typography variant="title" tone="primary">
+              Loading…
+            </Typography>
+          </Surface>
         ) : loadError ? (
-          <EmptyState title={`Could not load: ${describeError(loadError)}`} />
+          <EmptyState
+            tone="danger"
+            role="alert"
+            title={`Could not load: ${describeError(loadError)}`}
+          />
         ) : controller.cards.length === 0 ? (
-          <EmptyState {...emptyState} />
+          <EmptyState
+            title={emptyState.title}
+            description={emptyState.body}
+            actions={
+              emptyState.cta ? (
+                <Button
+                  intent="secondary"
+                  size="sm"
+                  data-empty-state-cta
+                  onClick={emptyState.cta.onClick}
+                >
+                  {emptyState.cta.label}
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <div className="grid gap-[var(--space-3)]">
             {controller.cards.map((card) => (

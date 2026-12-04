@@ -7,8 +7,9 @@
 // flash every bubble in at once.
 
 import { describe, expect, it } from "vite-plus/test";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 
+import { AgentChatPanel } from "../AgentChatPanel";
 import { MessageThread } from "../Message";
 import type { ChatMessageView } from "../types";
 
@@ -87,5 +88,30 @@ describe("MessageThread mount motion", () => {
 
     // Exactly the newly-appended turn animates; the two history turns stay put.
     await waitFor(() => expect(animatedCount(container)).toBe(1));
+  });
+});
+
+describe("AgentChatPanel empty state", () => {
+  it("renders shared EmptyState when there are no messages", () => {
+    render(
+      <AgentChatPanel
+        anchor={{ surface: "Projects grid" }}
+        messages={[]}
+        isRunning={false}
+        proposal={null}
+        clarification={null}
+        continuation={null}
+        error={null}
+        onSend={() => {}}
+        onStage={() => {}}
+        onDiscard={() => {}}
+        onAnswerClarification={() => {}}
+        onContinueRun={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { name: "Ask about this view, or describe a change." }),
+    ).toBeTruthy();
+    expect(document.querySelector("[data-empty-state]")).toHaveAttribute("data-tone", "neutral");
   });
 });
