@@ -1,3 +1,5 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { getSchema, type JSONContent } from "@tiptap/react";
 import { MarkdownManager } from "@tiptap/markdown";
@@ -26,8 +28,6 @@ type InlineRun = {
   marks: readonly ActiveMark[];
 };
 
-const cachedMarkRank = new Map<string, number>();
-
 let cachedParser: {
   schema: ReturnType<typeof getSchema>;
   markdown: MarkdownManager;
@@ -36,13 +36,8 @@ let cachedParser: {
 function getDocumentParser() {
   if (!cachedParser) {
     const extensions = documentExtensions(true);
-    const schema = getSchema(extensions);
-    cachedMarkRank.clear();
-    Object.keys(schema.marks).forEach((name, index) => {
-      cachedMarkRank.set(name, index);
-    });
     cachedParser = {
-      schema,
+      schema: getSchema(extensions),
       markdown: new MarkdownManager({
         extensions,
         ...DOCUMENT_MARKDOWN_OPTIONS,
@@ -74,6 +69,7 @@ function parseDocumentMarkdown(value: string): JSONContent {
 function resolveMarks(marks: JSONContent["marks"]): ActiveMark[] {
   if (!marks?.length) return [];
   const resolved: ActiveMark[] = [];
+  // `schema.nodeFromJSON` already orders marks by ProseMirror `type.rank`.
   for (const mark of marks) {
     if (mark.type === "link") {
       const href = typeof mark.attrs?.href === "string" ? mark.attrs.href.trim() : "";
@@ -86,9 +82,7 @@ function resolveMarks(marks: JSONContent["marks"]): ActiveMark[] {
       resolved.push({ kind: "italic", key: "italic" });
     }
   }
-  return resolved.sort(
-    (a, b) => (cachedMarkRank.get(a.kind) ?? 99) - (cachedMarkRank.get(b.kind) ?? 99),
-  );
+  return resolved;
 }
 
 function collectInlineRuns(

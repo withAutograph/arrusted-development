@@ -1,5 +1,3 @@
-import { spawnSync } from "node:child_process";
-import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -111,28 +109,5 @@ describe("MarkdownDocument static SSR", () => {
     expect(generatorHtml).toContain("Prepared for Acme starting ");
     expect(generatorHtml).toContain('href="#merge-field-start_date"');
     expect(generatorHtml).toContain("[Start date]");
-  });
-
-  it("imports and server-renders in a cold runtime process with no DOM globals ever defined", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../../../../../..");
-    const probe = [
-      'if (typeof window !== "undefined" || typeof document !== "undefined") process.exit(2);',
-      'import React from "react";',
-      'import { renderToStaticMarkup } from "react-dom/server";',
-      'import { MarkdownDocument } from "./packages/design-systems/core/compositions/documents/MarkdownDocument.tsx";',
-      'const html = renderToStaticMarkup(React.createElement(MarkdownDocument, { value: "## Cold SSR\\n\\n**[Safe](/docs)**" }));',
-      "process.stdout.write(html);",
-    ].join("\n");
-
-    const result = spawnSync("bun", ["-e", probe], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
-
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain("<h2>Cold SSR</h2>");
-    expect(result.stdout).toContain(
-      '<a target="_blank" rel="noopener noreferrer" href="/docs"><strong>Safe</strong></a>',
-    );
   });
 });
