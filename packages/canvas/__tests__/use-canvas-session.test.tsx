@@ -232,6 +232,45 @@ describe("useCanvasSession: reading", () => {
     await waitFor(() => expect(result.current.revision).toBe(2));
     expect(result.current.entries).toHaveLength(1);
   });
+
+  test("discards in-flight reads and revision callbacks after unmount", async () => {
+    const m = memory();
+    let releaseReload: (() => void) | null = null;
+    let getCalls = 0;
+    let pushRevision: ((revision: number) => void) | undefined;
+    const client: CanvasClient = {
+      ...m.client,
+      subscribe: (session, events) => {
+        pushRevision = events.onRevision;
+        return m.client.subscribe(session, events);
+      },
+      session: {
+        request: async (input) => {
+          if (input.operation === "get") {
+            getCalls += 1;
+            if (getCalls === 2) {
+              await new Promise<void>((resolve) => {
+                releaseReload = resolve;
+              });
+            }
+          }
+          return m.client.session.request(input);
+        },
+      },
+    };
+    const hook = renderHook(() => useCanvasSession(client, ids.session));
+    await waitFor(() => expect(hook.result.current.revision).toBe(1));
+
+    const pendingReload = hook.result.current.reload();
+    await waitFor(() => expect(releaseReload).not.toBeNull());
+    pushRevision?.(3);
+
+    hook.unmount();
+    releaseReload!();
+    await pendingReload;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getCalls).toBe(2);
+  });
 });
 
 describe("useCanvasSession: reverting", () => {
