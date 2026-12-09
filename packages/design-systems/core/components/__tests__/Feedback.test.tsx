@@ -233,4 +233,28 @@ describe("Tabs", () => {
     );
     expect(two).toHaveFocus();
   });
+
+  it("navigates relative to the focused tab when controlled value lags and encodes non-URI tab IDs safely", () => {
+    const onChange = vi.fn();
+    render(
+      <Tabs
+        ariaLabel="Sections"
+        idPrefix="sections"
+        value="one"
+        onValueChange={onChange}
+        items={[
+          { id: "one", label: "One" },
+          { id: "bad\ud800id", label: "Two" },
+          { id: "three", label: "Three" },
+        ]}
+      />,
+    );
+
+    const two = screen.getByRole("tab", { name: "Two" });
+    const three = screen.getByRole("tab", { name: "Three" });
+    expect(two.getAttribute("aria-controls")).toBe("sections-panel-bad~d800_id");
+    three.focus();
+    fireEvent.keyDown(three, { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("bad\ud800id");
+  });
 });

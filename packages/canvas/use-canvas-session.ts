@@ -235,7 +235,7 @@ export function useCanvasSession(
           let next: { shown: Shown | null; error: unknown };
           try {
             const read = await readState();
-            if (mounted.current && live.current === sessionId) {
+            if (live.current === sessionId) {
               headerRef.current = read.header;
               entriesRef.current = read.entries;
             }

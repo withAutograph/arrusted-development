@@ -122,7 +122,7 @@ export type TabsVariant = "inline" | "full";
  * prefix and arbitrary tab identifier.
  */
 export function tabDomIds(idPrefix: string, tabId: string): { tabId: string; panelId: string } {
-  const safeId = encodeURIComponent(tabId);
+  const safeId = tabId.replace(/[^A-Za-z0-9_-]/g, (ch) => `~${ch.charCodeAt(0).toString(16)}_`);
   return {
     tabId: `${idPrefix}-tab-${safeId}`,
     panelId: `${idPrefix}-panel-${safeId}`,
@@ -161,7 +161,15 @@ export function Tabs(props: {
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
     if (!keys.includes(event.key) || enabled.length === 0) return;
     event.preventDefault();
-    const index = enabled.findIndex((item) => item.id === value);
+    const focusedTabIndex = tabRefs.current.findIndex(
+      (node) => node !== null && node.contains(event.target as Node),
+    );
+    const focusedItem = focusedTabIndex >= 0 ? items[focusedTabIndex] : undefined;
+    const focusedEnabledIndex = focusedItem ? enabled.indexOf(focusedItem) : -1;
+    const index =
+      focusedEnabledIndex >= 0
+        ? focusedEnabledIndex
+        : enabled.findIndex((item) => item.id === value);
     const last = enabled.length - 1;
     const nextIndex =
       event.key === "Home"
