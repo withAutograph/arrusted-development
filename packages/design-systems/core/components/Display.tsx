@@ -185,6 +185,13 @@ export function Tabs(props: {
               : index - 1;
     const next = enabled[nextIndex];
     if (!next) return;
+    if (next.id === value) {
+      pendingFocusTabIdRef.current = null;
+      const destinationIndex = items.findIndex((item) => item.id === next.id && !item.disabled);
+      if (destinationIndex >= 0) tabRefs.current[destinationIndex]?.focus();
+      onValueChange(next.id);
+      return;
+    }
     pendingFocusTabIdRef.current = next.id;
     onValueChange(next.id);
   }

@@ -243,29 +243,31 @@ export function useCanvasSession(
           } catch (failure) {
             next = { shown: null, error: failure };
           }
-          if (!mounted.current || live.current !== sessionId) {
+          if (live.current !== sessionId) {
             if (reading.current === run) reading.current = null;
             return;
           }
-          const update = next;
-          const quietRun = run.quiet;
-          setState((before) =>
-            // A quiet re-read that finds the session as shown changes nothing.
-            quietRun &&
-            update.shown !== null &&
-            before.sessionId === sessionId &&
-            before.shown !== null &&
-            JSON.stringify(before.shown) === JSON.stringify(update.shown)
-              ? before
-              : {
-                  sessionId,
-                  shown: update.shown ?? (before.sessionId === sessionId ? before.shown : null),
-                  error: update.error,
-                  generation:
-                    (before.sessionId === sessionId ? before.generation : 0) +
-                    (update.shown === null ? 0 : 1),
-                },
-          );
+          if (mounted.current) {
+            const update = next;
+            const quietRun = run.quiet;
+            setState((before) =>
+              // A quiet re-read that finds the session as shown changes nothing.
+              quietRun &&
+              update.shown !== null &&
+              before.sessionId === sessionId &&
+              before.shown !== null &&
+              JSON.stringify(before.shown) === JSON.stringify(update.shown)
+                ? before
+                : {
+                    sessionId,
+                    shown: update.shown ?? (before.sessionId === sessionId ? before.shown : null),
+                    error: update.error,
+                    generation:
+                      (before.sessionId === sessionId ? before.generation : 0) +
+                      (update.shown === null ? 0 : 1),
+                  },
+            );
+          }
         } while (run.again);
         // Cleared in the same tick as the last check, so a read asked for
         // after it starts a new run instead of joining one that is ending.

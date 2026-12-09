@@ -250,11 +250,17 @@ describe("Tabs", () => {
       />,
     );
 
+    const one = screen.getByRole("tab", { name: "One" });
     const two = screen.getByRole("tab", { name: "Two" });
     const three = screen.getByRole("tab", { name: "Three" });
     expect(two.getAttribute("aria-controls")).toBe("sections-panel-bad~d800_id");
     three.focus();
     fireEvent.keyDown(three, { key: "ArrowLeft" });
     expect(onChange).toHaveBeenLastCalledWith("bad\ud800id");
+
+    three.focus();
+    fireEvent.keyDown(three, { key: "Home" });
+    expect(onChange).toHaveBeenLastCalledWith("one");
+    expect(document.activeElement).toBe(one);
   });
 });
