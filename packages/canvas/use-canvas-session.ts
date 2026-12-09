@@ -168,6 +168,13 @@ export function useCanvasSession(
   /** The session reads apply to; a read of another session is discarded. */
   const live = useRef(sessionId);
   live.current = sessionId;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const reading = useRef<{
     sessionId: string;
     again: boolean;
@@ -240,25 +247,27 @@ export function useCanvasSession(
             if (reading.current === run) reading.current = null;
             return;
           }
-          const update = next;
-          const quietRun = run.quiet;
-          setState((before) =>
-            // A quiet re-read that finds the session as shown changes nothing.
-            quietRun &&
-            update.shown !== null &&
-            before.sessionId === sessionId &&
-            before.shown !== null &&
-            JSON.stringify(before.shown) === JSON.stringify(update.shown)
-              ? before
-              : {
-                  sessionId,
-                  shown: update.shown ?? (before.sessionId === sessionId ? before.shown : null),
-                  error: update.error,
-                  generation:
-                    (before.sessionId === sessionId ? before.generation : 0) +
-                    (update.shown === null ? 0 : 1),
-                },
-          );
+          if (mounted.current) {
+            const update = next;
+            const quietRun = run.quiet;
+            setState((before) =>
+              // A quiet re-read that finds the session as shown changes nothing.
+              quietRun &&
+              update.shown !== null &&
+              before.sessionId === sessionId &&
+              before.shown !== null &&
+              JSON.stringify(before.shown) === JSON.stringify(update.shown)
+                ? before
+                : {
+                    sessionId,
+                    shown: update.shown ?? (before.sessionId === sessionId ? before.shown : null),
+                    error: update.error,
+                    generation:
+                      (before.sessionId === sessionId ? before.generation : 0) +
+                      (update.shown === null ? 0 : 1),
+                  },
+            );
+          }
         } while (run.again);
         // Cleared in the same tick as the last check, so a read asked for
         // after it starts a new run instead of joining one that is ending.
@@ -327,7 +336,12 @@ export function useCanvasSession(
         void (async () => {
           await Promise.all(edits.current);
           await reading.current?.done;
-          if (live.current !== sessionId || headerRef.current?.revision === revision) return;
+          if (
+            !mounted.current ||
+            live.current !== sessionId ||
+            headerRef.current?.revision === revision
+          )
+            return;
           void reload();
         })();
       },
@@ -415,6 +429,7 @@ export function useCanvasSession(
         const header = headerRef.current;
         if (
           patch !== undefined &&
+          mounted.current &&
           live.current === sessionId &&
           header?.id === sessionId &&
           revision === header.revision + 1 &&
@@ -528,11 +543,13 @@ export function useCanvasSession(
       try {
         return await edit({ operation: "stage", changes }, touchedPatch);
       } finally {
-        setInFlight((current) => {
-          const next = [...current];
-          for (const key of keys) next.splice(next.indexOf(key), 1);
-          return next;
-        });
+        if (mounted.current) {
+          setInFlight((current) => {
+            const next = [...current];
+            for (const key of keys) next.splice(next.indexOf(key), 1);
+            return next;
+          });
+        }
       }
     },
     /**
@@ -750,12 +767,12 @@ export function useCanvasSession(
         return { ok: false, code: "layout_invalid", message: "The canvas layout can't be read." };
       // A grid layout always stores the placement its order and spans derive.
       const layout = placedLayout(change(current));
-      if (!gesture.current) setLocalLayout(layout);
+      if (mounted.current && !gesture.current) setLocalLayout(layout);
       const outcome = await edit({ operation: "update", patch: { layout } }, (shown) => ({
         header: { ...shown.header, layout: layout as unknown as WorkJson },
         entries: shown.entries,
       }));
-      if (!gesture.current) setLocalLayout(null);
+      if (mounted.current && !gesture.current) setLocalLayout(null);
       return outcome;
     },
   };

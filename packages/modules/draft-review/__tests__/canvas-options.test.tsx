@@ -344,4 +344,50 @@ describe("draft-review canvas options", () => {
     await screen.findByText("Threads for draft 3");
     expect(document.querySelectorAll("[data-card-footer]")).toHaveLength(3);
   });
+
+  it("renders a status loading state before transitioning to EmptyState for empty drafts and load errors", async () => {
+    let resolveDrafts!: (rows: unknown[]) => void;
+    const emptyClient = fakeClient();
+    emptyClient.getJson.mockImplementation((path: string) => {
+      if (path === "/api/drafts") {
+        return new Promise((resolve) => {
+          resolveDrafts = resolve;
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${path}`));
+    });
+    const onCta = vi.fn();
+    const view = mount(emptyClient, {
+      surface: {
+        emptyStateDrafts: {
+          title: "Nothing to review",
+          body: "Stage edits first.",
+          cta: { label: "Back to work", onClick: onCta },
+        },
+      },
+    });
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("Loading…");
+    expect(status).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector("[data-empty-state]")).toBeNull();
+    expect(screen.queryByRole("heading")).toBeNull();
+
+    resolveDrafts([]);
+
+    await screen.findByRole("heading", { name: "Nothing to review" });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(document.querySelector("[data-empty-state]")).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getByText("Stage edits first.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to work" }));
+    expect(onCta).toHaveBeenCalledOnce();
+    view.unmount();
+
+    const failingClient = fakeClient();
+    failingClient.getJson.mockRejectedValueOnce(new Error("Network down"));
+    mount(failingClient);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveAttribute("data-tone", "danger");
+    expect(alert.textContent).toContain("Could not load: Network down");
+  });
 });

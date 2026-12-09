@@ -19,8 +19,8 @@
 // `useAgentChatSession` at the app call site). The panel owns no conversation
 // truth, no backend, no domain semantics.
 
-import { Close } from "@autograph/icons";
-import { Button, cx } from "@autograph/components";
+import { Close, Sparkles } from "@autograph/icons";
+import { Button, EmptyState, cx } from "@autograph/components";
 
 import { AgentAvatar } from "./AgentAvatar";
 import { AnchorChip } from "./AnchorChip";
@@ -36,21 +36,6 @@ import type {
   StageProposalView,
 } from "./types";
 import type { SessionErrorAction } from "./useAgentChatSession";
-
-function EmptyState() {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-[var(--space-2)] px-[var(--space-4)] text-center">
-      <AgentAvatar />
-      <p className="text-[length:var(--text-control-md)] font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
-        Ask about this view, or describe a change.
-      </p>
-      <p className="max-w-[var(--size-editor-options-max-height)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
-        The agent reads what&apos;s on screen and drafts changes for you to review. Nothing is
-        applied until you Save.
-      </p>
-    </div>
-  );
-}
 
 export type AgentChatPanelProps = {
   /** The grounding anchor chip contents (what the conversation is anchored to). */
@@ -160,7 +145,15 @@ export function AgentChatPanel(props: AgentChatPanelProps) {
         gap="var(--space-5)"
         messages={messages}
         isRunning={isRunning}
-        emptyState={<EmptyState />}
+        emptyState={
+          <EmptyState
+            appearance="plain"
+            className="flex-1"
+            icon={Sparkles}
+            title="Ask about this view, or describe a change."
+            description="The agent reads what's on screen and drafts changes for you to review. Nothing is applied until you Save."
+          />
+        }
       >
         {clarification ? (
           <ClarificationCard

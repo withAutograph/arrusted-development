@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Surface, type SurfaceAppearance } from "./Surface";
 import { cx, focusRing } from "./utils";
 
@@ -115,11 +115,25 @@ export function Badge(props: {
 }
 
 export type TabItem = { id: string; label: ReactNode; disabled?: boolean };
+export type TabsVariant = "inline" | "full";
+
+/**
+ * Derives whitespace-free, collision-free tab and panel DOM IDs from a shared
+ * prefix and arbitrary tab identifier.
+ */
+export function tabDomIds(idPrefix: string, tabId: string): { tabId: string; panelId: string } {
+  const safeId = tabId.replace(/[^A-Za-z0-9_-]/g, (ch) => `~${ch.charCodeAt(0).toString(16)}_`);
+  return {
+    tabId: `${idPrefix}-tab-${safeId}`,
+    panelId: `${idPrefix}-panel-${safeId}`,
+  };
+}
 
 /**
  * In-page view switcher. Arrow keys move between tabs and select them, which
- * follows the WAI-ARIA tabs pattern with automatic activation. Pair each tab
- * with a panel through `idPrefix` when the switcher controls a region.
+ * follows the WAI-ARIA tabs pattern with automatic activation once the
+ * controlled `value` confirms. Pair each tab with a panel through `idPrefix`
+ * when the switcher controls a region.
  */
 export function Tabs(props: {
   items: TabItem[];
@@ -127,15 +141,35 @@ export function Tabs(props: {
   onValueChange: (value: string) => void;
   ariaLabel?: string;
   idPrefix?: string;
+  variant?: TabsVariant;
+  className?: string;
 }) {
-  const { items, value, onValueChange, ariaLabel, idPrefix } = props;
+  const { items, value, onValueChange, ariaLabel, idPrefix, variant = "inline", className } = props;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const pendingFocusTabIdRef = useRef<string | null>(null);
   const enabled = items.filter((item) => !item.disabled);
+  const activeIndex = items.findIndex((item) => item.id === value);
+
+  useEffect(() => {
+    if (pendingFocusTabIdRef.current !== value) return;
+    pendingFocusTabIdRef.current = null;
+    const confirmedIndex = items.findIndex((item) => item.id === value && !item.disabled);
+    if (confirmedIndex >= 0) tabRefs.current[confirmedIndex]?.focus();
+  }, [items, value]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
     if (!keys.includes(event.key) || enabled.length === 0) return;
     event.preventDefault();
-    const index = enabled.findIndex((item) => item.id === value);
+    const focusedTabIndex = tabRefs.current.findIndex(
+      (node) => node !== null && node.contains(event.target as Node),
+    );
+    const focusedItem = focusedTabIndex >= 0 ? items[focusedTabIndex] : undefined;
+    const focusedEnabledIndex = focusedItem ? enabled.indexOf(focusedItem) : -1;
+    const index =
+      focusedEnabledIndex >= 0
+        ? focusedEnabledIndex
+        : enabled.findIndex((item) => item.id === value);
     const last = enabled.length - 1;
     const nextIndex =
       event.key === "Home"
@@ -151,37 +185,78 @@ export function Tabs(props: {
               : index - 1;
     const next = enabled[nextIndex];
     if (!next) return;
+    if (next.id === value) {
+      pendingFocusTabIdRef.current = null;
+      const destinationIndex = items.findIndex((item) => item.id === next.id && !item.disabled);
+      if (destinationIndex >= 0) tabRefs.current[destinationIndex]?.focus();
+      onValueChange(next.id);
+      return;
+    }
+    pendingFocusTabIdRef.current = next.id;
     onValueChange(next.id);
-    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    buttons[items.indexOf(next)]?.focus();
   }
 
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
+      aria-orientation="horizontal"
       onKeyDown={move}
-      className="inline-flex max-w-full gap-[var(--space-0-5)] overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-[var(--space-0-5)]"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          pendingFocusTabIdRef.current = null;
+        }
+      }}
+      className={cx(
+        "rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-[var(--space-0-5)]",
+        variant === "full"
+          ? "relative flex w-full min-w-max items-center"
+          : "inline-flex max-w-full gap-[var(--space-0-5)] overflow-x-auto",
+        className,
+      )}
     >
-      {items.map((item) => {
+      {variant === "full" && items.length > 0 ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-[var(--space-0-5)] left-[var(--space-0-5)] rounded-[var(--radius-control)] bg-[var(--color-bg-surface)] transition-transform duration-200 ease-out motion-reduce:transition-none"
+          style={{
+            width: `calc((100% - (2 * var(--space-0-5))) / ${items.length})`,
+            transform: `translateX(${Math.max(0, activeIndex) * 100}%)`,
+          }}
+        />
+      ) : null}
+      {items.map((item, index) => {
         const active = item.id === value;
+        const domIds = idPrefix ? tabDomIds(idPrefix, item.id) : undefined;
         return (
           <button
             key={item.id}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
             type="button"
             role="tab"
-            id={idPrefix ? `${idPrefix}-tab-${item.id}` : undefined}
-            aria-controls={idPrefix ? `${idPrefix}-panel-${item.id}` : undefined}
+            id={domIds?.tabId}
+            aria-controls={domIds?.panelId}
             aria-selected={active}
             tabIndex={active ? 0 : -1}
             disabled={item.disabled}
-            onClick={() => onValueChange(item.id)}
+            onClick={() => {
+              pendingFocusTabIdRef.current = null;
+              onValueChange(item.id);
+            }}
             className={cx(
-              "whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-[var(--space-3)] py-[var(--space-1)] text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] transition-colors duration-[var(--duration-fast)]",
+              variant === "full"
+                ? "relative min-w-[var(--size-control-lg)] flex-1 rounded-[var(--radius-control)] bg-transparent px-[var(--space-3)] py-[var(--space-2)] text-center text-[length:var(--text-body)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] transition-colors"
+                : "whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-[var(--space-3)] py-[var(--space-1)] text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] transition-colors duration-[var(--duration-fast)]",
               focusRing,
-              active
-                ? "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-subtle)]"
-                : "text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
+              variant === "full"
+                ? active
+                  ? "text-[var(--color-text-primary)]"
+                  : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+                : active
+                  ? "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-subtle)]"
+                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
               item.disabled && "cursor-not-allowed opacity-50",
             )}
           >
