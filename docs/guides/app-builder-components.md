@@ -33,7 +33,7 @@ desktop review and narrow-viewport `Back` navigation.
 (pass `sections` for arbitrary content blocks or the `kpis`, `charts`, and
 `table` shorthand); use `page_sections` when embedding a section grid without
 workspace page chrome, and use `KpiCardGrid` when placing custom `KpiCard`
-elements outside `kpi_strip` (each card spans one of four desktop grid columns).
+elements outside `kpi_strip` (cards auto-fit cleanly across desktop grid columns).
 
 ## Discover validated examples
 
