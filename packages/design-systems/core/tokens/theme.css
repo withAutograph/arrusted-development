@@ -71,6 +71,7 @@
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);
   --color-chart-4: var(--color-chart-coral);
+  --color-chart-line: #087463;
 
   /* Editable-grid surface tokens. The row-meta strip beneath any row with
    * stages renders in `edit-strip-bg` (slate, distinct from the lavender of
@@ -754,17 +755,19 @@
   }
 }
 
-/* Native <select> reset: strip browser/WebKit disclosure arrows (including
- * Chromium's customizable-select ::picker-icon) and vertically center the
- * selected label inside fixed-height inputs. */
-select.appearance-none {
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  appearance: none;
-  background-image: none;
-  align-content: center;
-}
+@layer base {
+  /* Native <select> reset: strip browser/WebKit disclosure arrows (including
+   * Chromium's customizable-select ::picker-icon) and vertically center the
+   * selected label inside fixed-height inputs. */
+  select.appearance-none {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: none;
+    align-content: center;
+  }
 
-select.appearance-none::picker-icon {
-  display: none;
+  select.appearance-none::picker-icon {
+    display: none;
+  }
 }

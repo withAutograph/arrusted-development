@@ -40,7 +40,7 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
           ? "border-l border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-1)] first:border-l-0 first:pl-[var(--space-0)]"
           : layout === "container"
             ? "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-4)] py-[var(--space-3)]"
-            : "bg-[var(--color-bg-surface)] px-[var(--space-5)] py-[var(--space-4)]",
+            : "-ml-px -mt-px border-l border-t border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-5)] py-[var(--space-4)]",
         layout === "container" && maxColumns === 2 && item.span === "full" && "col-span-full",
       )}
     >
@@ -95,7 +95,7 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
   }
 
   return (
-    <div className="grid grid-cols-1 gap-[var(--space-px)] overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-border-subtle)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+    <div className="grid grid-cols-1 overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
       {items}
     </div>
   );

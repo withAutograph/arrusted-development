@@ -386,7 +386,7 @@ const STATUS_TOKENS: Record<CardStatus, { label: string; bg: string; ink: string
   draft: {
     label: "Draft",
     bg: "var(--color-status-warning-bg)",
-    ink: "var(--color-status-warning)",
+    ink: "var(--color-status-warning-ink)",
   },
   published: {
     label: "Published",

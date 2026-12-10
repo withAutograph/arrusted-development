@@ -58,7 +58,7 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
         axisText: resolved("color", "--color-text-secondary"),
         gridLine: resolved("color", "--color-border-subtle"),
         surface: resolved("background-color", "--color-bg-surface") || "#fefefe",
-        lineAccent: resolved("color", "--color-status-success-ink") || palette["chart-2"],
+        lineAccent: resolved("color", "--color-chart-line") || palette["chart-2"],
         fontFamily: resolved("font-family", "--font-sans"),
         fontSize: cssPixels(resolved("font-size", "--text-caption")),
         cornerRadius: cssPixels(resolved("border-top-left-radius", "--radius-xs")),
