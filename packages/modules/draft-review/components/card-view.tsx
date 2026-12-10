@@ -66,7 +66,7 @@ const META_PILL_STYLE: React.CSSProperties = {
   padding: "var(--space-0-5) var(--space-2)",
   background: "var(--color-bg-subtle)",
   border: "1px solid var(--color-border-subtle)",
-  borderRadius: "var(--radius-pill)",
+  borderRadius: "var(--radius-badge)",
   color: "var(--color-text-secondary)",
   fontWeight: "var(--font-weight-medium)" as React.CSSProperties["fontWeight"],
 };
@@ -391,12 +391,12 @@ const STATUS_TOKENS: Record<CardStatus, { label: string; bg: string; ink: string
   published: {
     label: "Published",
     bg: "var(--color-status-success-bg)",
-    ink: "var(--color-status-success)",
+    ink: "var(--color-status-success-ink)",
   },
   rejected: {
     label: "Rejected",
     bg: "var(--color-status-danger-bg)",
-    ink: "var(--color-status-danger)",
+    ink: "var(--color-status-danger-ink)",
   },
 };
 
@@ -404,13 +404,11 @@ function StatusPillToken(props: { status: CardStatus }): ReactNode {
   const tokens = STATUS_TOKENS[props.status];
   const style: React.CSSProperties = {
     padding: "var(--space-0-5) var(--space-2)",
-    borderRadius: "var(--radius-pill)",
+    borderRadius: "var(--radius-badge)",
     background: tokens.bg,
     color: tokens.ink,
     fontWeight: "var(--font-weight-medium)" as React.CSSProperties["fontWeight"],
-    fontSize: "var(--text-micro)",
-    textTransform: "uppercase",
-    letterSpacing: "var(--tracking-label)",
+    fontSize: "var(--text-caption)",
   };
   return <span style={style}>{tokens.label}</span>;
 }

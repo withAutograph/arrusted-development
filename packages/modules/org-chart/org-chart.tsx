@@ -145,10 +145,15 @@ export function OrgChart(props: OrgChartProps) {
           ) : null}
         </div>
         <div className="org-chart-chrome-right">
-          <Button size="sm" intent="ghost" onClick={handleExpandAll} data-org-chart-expand-all>
+          <Button size="sm" intent="secondary" onClick={handleExpandAll} data-org-chart-expand-all>
             Expand all
           </Button>
-          <Button size="sm" intent="ghost" onClick={handleCollapseAll} data-org-chart-collapse-all>
+          <Button
+            size="sm"
+            intent="secondary"
+            onClick={handleCollapseAll}
+            data-org-chart-collapse-all
+          >
             Collapse all
           </Button>
         </div>

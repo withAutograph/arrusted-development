@@ -65,9 +65,9 @@ export function AppWorkspace(props: AppWorkspaceProps) {
       {navigation?.length ? (
         <nav
           aria-label={navigationLabel}
-          className="border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-4)] sm:px-[var(--space-6)]"
+          className="border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]"
         >
-          <ul className="m-0 flex list-none gap-[var(--space-1)] overflow-x-auto p-0">
+          <ul className="mx-auto m-0 flex w-full max-w-[1440px] list-none gap-[var(--space-1)] overflow-x-auto px-[var(--space-4)] py-0 sm:px-[var(--space-6)] lg:px-[var(--space-8)]">
             {navigation.map((item) => (
               <li key={item.id}>
                 <a
