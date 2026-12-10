@@ -614,15 +614,15 @@ describe("RecordDetailPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Previous: Item Alpha")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Revert Name" }).parentElement).toHaveTextContent(
+      "was Item Alpha",
+    );
     expect(screen.getByRole("button", { name: "Revert Name" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Revert Count" })).toBeVisible();
     const dirtyDescriptionId = screen
       .getByRole("textbox", { name: /Name/ })
       .getAttribute("aria-describedby");
-    expect(document.getElementById(dirtyDescriptionId ?? "")).toHaveTextContent(
-      "Previous: Item Alpha",
-    );
+    expect(document.getElementById(dirtyDescriptionId ?? "")).toHaveTextContent("was Item Alpha");
     fireEvent.click(screen.getByRole("button", { name: "Revert Name" }));
     expect(onRevertField).toHaveBeenCalledWith("name", "Item Alpha");
   });
@@ -644,7 +644,9 @@ describe("RecordDetailPanel", () => {
     );
 
     expect(screen.getByText("Custom editor")).toBeVisible();
-    expect(screen.getByText("Previous: Item Alpha")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Revert Name" }).parentElement).toHaveTextContent(
+      "was Item Alpha",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Revert Name" }));
     expect(onRevertField).toHaveBeenCalledWith("name", "Item Alpha");
   });
@@ -1037,7 +1039,7 @@ describe("RecordDetailPanel", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Revert Name" }).parentElement).toHaveTextContent(
-      "Previous: —",
+      "was —",
     );
   });
 });
@@ -1113,7 +1115,9 @@ describe("RecordDetailPanel read-mode change cues", () => {
         onRevertField={vi.fn()}
       />,
     );
-    expect(screen.getByText("Previous: Item Alpha")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Revert Name" }).parentElement).toHaveTextContent(
+      "was Item Alpha",
+    );
     expect(document.querySelector("[data-previous-value]")).toBeNull();
   });
 

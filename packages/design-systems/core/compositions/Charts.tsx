@@ -31,13 +31,16 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
   const layout = props.spec.config.layout ?? "responsive";
   const labelEmphasis = props.spec.config.labelEmphasis;
   const maxColumns = props.spec.config.maxColumns ?? 3;
+  const flat = Boolean(props.spec.config.flat);
   const items = props.spec.config.items.map((item) => (
     <div
       key={item.id}
       className={cx(
-        props.spec.config.flat
+        flat
           ? "border-l border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-1)] first:border-l-0 first:pl-[var(--space-0)]"
-          : "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-4)]",
+          : layout === "container"
+            ? "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-4)] py-[var(--space-3)]"
+            : "bg-[var(--color-bg-surface)] px-[var(--space-5)] py-[var(--space-4)]",
         layout === "container" && maxColumns === 2 && item.span === "full" && "col-span-full",
       )}
     >
@@ -50,15 +53,21 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
           {item.label}
         </div>
       )}
-      <div className="mt-[var(--space-1)] text-[length:var(--text-page-title)] font-[var(--font-weight-semibold)]">
-        {item.value}
+      <div className="mt-[var(--space-1-5)] flex flex-wrap items-baseline gap-[var(--space-2)]">
+        <span className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]">
+          {item.value}
+        </span>
+        {item.delta ? (
+          <Badge size="xs" tone={item.tone}>
+            {item.delta}
+          </Badge>
+        ) : null}
       </div>
       {item.description ? (
         <Typography as="div" variant="body" tone="primary" className="mt-[var(--space-1)]">
           {item.description}
         </Typography>
       ) : null}
-      {item.delta ? <Badge tone={item.tone}>{item.delta}</Badge> : null}
     </div>
   ));
 
@@ -77,5 +86,17 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
     );
   }
 
-  return <div className="grid gap-[var(--space-3)] sm:grid-cols-2 lg:grid-cols-4">{items}</div>;
+  if (flat) {
+    return (
+      <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        {items}
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-[var(--space-px)] overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-border-subtle)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+      {items}
+    </div>
+  );
 }

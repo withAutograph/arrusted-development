@@ -16,7 +16,9 @@ describe("Record detail editable story", () => {
     fireEvent.change(screen.getByDisplayValue("Item Alpha"), {
       target: { value: "Canceled rename" },
     });
-    expect(screen.getByText("Previous: Item Alpha")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Revert Name" }).parentElement).toHaveTextContent(
+      "was Item Alpha",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Revert Name" }));
     expect(screen.getByDisplayValue("Item Alpha")).toBeVisible();
     fireEvent.change(screen.getByDisplayValue("Item Alpha"), {

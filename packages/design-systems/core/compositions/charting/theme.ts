@@ -5,6 +5,8 @@ export type ChartCanvasTheme = {
   palette: Record<ChartPaletteColor, string>;
   axisText: string;
   gridLine: string;
+  surface: string;
+  lineAccent: string;
   fontFamily: string;
   fontSize: number;
   cornerRadius: number;
@@ -55,6 +57,8 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
         palette,
         axisText: resolved("color", "--color-text-secondary"),
         gridLine: resolved("color", "--color-border-subtle"),
+        surface: resolved("background-color", "--color-bg-surface") || "#fefefe",
+        lineAccent: resolved("color", "--color-status-success-ink") || palette["chart-2"],
         fontFamily: resolved("font-family", "--font-sans"),
         fontSize: cssPixels(resolved("font-size", "--text-caption")),
         cornerRadius: cssPixels(resolved("border-top-left-radius", "--radius-xs")),

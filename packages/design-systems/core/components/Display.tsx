@@ -66,14 +66,15 @@ export type BadgeVariant = "soft" | "outline";
  */
 const badgeClass: Record<BadgeVariant, Record<BadgeTone, string>> = {
   soft: {
-    neutral: "border-transparent bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]",
+    neutral:
+      "border-[var(--color-border-subtle)] bg-[var(--color-bg-muted)] text-[var(--color-text-secondary)]",
     success:
-      "border-transparent bg-[var(--color-status-success-bg)] text-[var(--color-status-success-ink)]",
+      "border-[var(--color-status-success)]/20 bg-[var(--color-status-success-bg)] text-[var(--color-status-success-ink)]",
     warning:
-      "border-transparent bg-[var(--color-status-warning-bg)] text-[var(--color-status-warning-ink)]",
+      "border-[var(--color-status-warning)]/20 bg-[var(--color-status-warning-bg)] text-[var(--color-status-warning-ink)]",
     danger:
-      "border-transparent bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-ink)]",
-    info: "border-transparent bg-[var(--color-status-info-bg)] text-[var(--color-status-info-ink)]",
+      "border-[var(--color-status-danger)]/20 bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-ink)]",
+    info: "border-[var(--color-status-info)]/20 bg-[var(--color-status-info-bg)] text-[var(--color-status-info-ink)]",
   },
   outline: {
     neutral:
@@ -101,7 +102,7 @@ export function Badge(props: {
       data-badge={variant}
       data-tone={tone}
       className={cx(
-        "inline-flex items-center whitespace-nowrap rounded-[var(--radius-pill)] border font-[var(--font-weight-medium)] [font-variant-numeric:tabular-nums]",
+        "inline-flex items-center whitespace-nowrap rounded-[var(--radius-badge)] border font-[var(--font-weight-medium)] [font-variant-numeric:tabular-nums]",
         size === "xs"
           ? "px-[var(--space-1-5)] py-[var(--space-px)] text-[length:var(--text-micro)] leading-[var(--leading-badge-xs)]"
           : "px-[var(--space-2)] py-[var(--space-px)] text-[length:var(--text-caption)] leading-[var(--leading-caption)]",

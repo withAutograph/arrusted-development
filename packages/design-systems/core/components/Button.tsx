@@ -54,13 +54,23 @@ export function buttonClassName(options?: {
   intent?: ButtonIntent;
   size?: ButtonSize;
   disabled?: boolean;
+  loading?: boolean;
   className?: string;
 }): string {
-  const { intent = "secondary", size = "md", disabled, className } = options ?? {};
-  return cx(baseButtonClass(intent, disabled), sizeClass[size], bareIconClass[size], className);
+  const { intent = "secondary", size = "md", disabled, loading, className } = options ?? {};
+  return cx(
+    baseButtonClass(intent, disabled, loading),
+    sizeClass[size],
+    bareIconClass[size],
+    className,
+  );
 }
 
-function baseButtonClass(intent: ButtonIntent, disabled: boolean | undefined): string {
+function baseButtonClass(
+  intent: ButtonIntent,
+  disabled: boolean | undefined,
+  loading?: boolean,
+): string {
   return cx(
     // Family, weight, and line-height are stated here rather than left to
     // inherit: `button` elements do not inherit type from the page the way an
@@ -75,7 +85,7 @@ function baseButtonClass(intent: ButtonIntent, disabled: boolean | undefined): s
     "inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-sans)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-tight)] enabled:active:translate-y-px",
     focusRing,
     intentClass[intent],
-    disabled && "cursor-not-allowed opacity-50",
+    loading ? "cursor-wait opacity-85" : disabled && "cursor-not-allowed opacity-50",
   );
 }
 
@@ -106,7 +116,8 @@ export function Button(props: ButtonProps) {
       className={buttonClassName({
         intent,
         size,
-        disabled: disabled || loading,
+        disabled,
+        loading,
         className,
       })}
       {...rest}
@@ -181,7 +192,7 @@ export function IconButton(props: IconButtonProps) {
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cx(
-        baseButtonClass(intent, disabled || loading),
+        baseButtonClass(intent, disabled, loading),
         iconButtonSizeClass[size],
         size === "xs" ? "[&>svg]:size-[var(--size-icon-sm)]" : "[&>svg]:size-[var(--size-icon-md)]",
         className,

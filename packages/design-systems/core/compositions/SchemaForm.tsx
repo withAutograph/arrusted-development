@@ -209,7 +209,7 @@ function PreviousValue(props: {
   const {
     field,
     onFieldRevert,
-    previousLabel = "Previous",
+    previousLabel = "was",
     revertLabel = "Revert",
     emptyValueLabel = "Empty",
     trueValueLabel = "Yes",
@@ -218,16 +218,17 @@ function PreviousValue(props: {
   if (field.previousValue === undefined || valuesMatch(field.value, field.previousValue)) {
     return null;
   }
+  const previousText =
+    field.previousValueLabel ??
+    formatSchemaFormValue(field.previousValue, {
+      emptyValueLabel,
+      trueValueLabel,
+      falseValueLabel,
+    });
   return (
-    <span className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+    <span className="mt-[var(--space-1)] flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
       <span>
-        {previousLabel}:{" "}
-        {field.previousValueLabel ??
-          formatSchemaFormValue(field.previousValue, {
-            emptyValueLabel,
-            trueValueLabel,
-            falseValueLabel,
-          })}
+        {previousLabel} <s className="decoration-[var(--color-text-disabled)]">{previousText}</s>
       </span>
       {onFieldRevert ? (
         <button
