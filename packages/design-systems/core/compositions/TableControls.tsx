@@ -186,7 +186,7 @@ export function TableControls(props: TableControlsProps) {
       <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
         {props.viewSlot}
         {props.search ? (
-          <div className="w-[min(16rem,calc(100vw-3rem))] shrink-0">
+          <div className="w-[min(16rem,100%)] max-w-full">
             <TextField
               size="sm"
               type="search"

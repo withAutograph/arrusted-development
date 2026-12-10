@@ -75,7 +75,7 @@ describe("chart compositions", () => {
     const { container, rerender } = render(<KpiStripComposition spec={spec} />);
     expect(container.firstElementChild).toHaveClass(
       "grid-cols-1",
-      "sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]",
+      "sm:grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]",
     );
     expect(container.firstElementChild).not.toHaveClass("@container/kpi-strip");
 

@@ -88,14 +88,14 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
 
   if (flat) {
     return (
-      <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+      <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]">
         {items}
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+    <div className="grid grid-cols-1 overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] sm:grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]">
       {items}
     </div>
   );

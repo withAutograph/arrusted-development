@@ -15,7 +15,7 @@ describe("KpiCardGrid", () => {
       </KpiCardGrid>,
     );
     const grid = screen.getByText("Spend").closest("[class*='grid-cols-1']");
-    expect(grid).toHaveClass("sm:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]");
+    expect(grid).toHaveClass("sm:grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]");
     expect(grid?.querySelectorAll("[data-kpi-card]")).toHaveLength(2);
   });
 });

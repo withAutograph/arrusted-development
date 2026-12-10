@@ -106,7 +106,7 @@ export function KpiCard(props: KpiCardProps) {
 
 export function KpiCardGrid({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+    <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
       {children}
     </div>
   );

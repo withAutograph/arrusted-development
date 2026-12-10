@@ -245,7 +245,7 @@ button.
 
 Use `Surface` for standalone card panels. Both appearances use `--radius-panel`
 (10px) and a subtle 1px border; `raised` adds a shadow without removing the border.
-Use `--radius-control` (8px) for inputs and buttons. Keep pills on `--radius-pill`.
+Use `--radius-control` (6px) for inputs and buttons, `--radius-badge` (6px) for badges and tags, and `--radius-pill` for circular dots/chips.
 Do not select larger legacy radius tokens for ordinary panels.
 Explicit flat frames belong inside an already framed parent. Status borders and
 selection indicators retain their semantic colors.
