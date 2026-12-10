@@ -25,7 +25,14 @@ const columns: OperationalDataTableColumn[] = [
     label: "Spend",
     description: "Current period",
     filterType: "number",
-    format: { kind: "currency", currency: "USD" },
+    renderCell: (value) =>
+      typeof value === "number"
+        ? new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency: "USD",
+            maximumFractionDigits: 0,
+          }).format(value)
+        : String(value ?? ""),
     sortable: true,
     align: "right",
   },
