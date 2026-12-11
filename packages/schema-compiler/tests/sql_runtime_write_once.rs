@@ -624,20 +624,76 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
         assert_eq!(mig_draft_b["ok"], true, "{mig_draft_b:#}");
         let mig_draft_b_id = mig_draft_b["data"]["id"].as_i64().unwrap();
 
+        // Also stage a backdated cross-draft update under v1 (draft A1 at 2026-01-10
+        // with `mig_acc1`, draft B1 backdated to 2026-01-05 with `mig_acc2`) so we
+        // verify direct mainline apply after v2 selects A1's creation baseline rather
+        // than B1's earlier effective_start.
+        let mig_backdate_order = Uuid::new_v4();
+        let mig_backdate_a = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-bd-a",
+                "writes": [{
+                    "model_id": "purchase",
+                    "new_record_id": mig_backdate_order,
+                    "effective_start": "2026-01-10",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc1 } },
+                        "code": { "type": "text", "value": "MIG-BD" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_backdate_a["ok"], true, "{mig_backdate_a:#}");
+
+        let mig_backdate_b = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-bd-b",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": mig_backdate_order },
+                    "effective_start": "2026-01-05",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc2 } },
+                        "code": { "type": "text", "value": "MIG-BD" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_backdate_b["ok"], true, "{mig_backdate_b:#}");
+
         // Activate v2 (`account` is now `mutable: false`).
         client.execute(
             "update schema_revision set activated_at = null where id = $1",
             &[&v1_rev_id],
         )?;
-        client.execute(
-            r#"
-            insert into schema_revision (
-              app_id, customer_id, version, base_schema, customer_overlay,
-              schema, schema_hash, activated_at, materialized_at
-            ) values ($1, $2, $3, $4, '{}'::jsonb, $4, repeat('c', 64), now(), now())
-            "#,
-            &[&APP_ID, &tenant_mig, &"0.2.1", &v2_json],
-        )?;
+        let v2_rev_id: i64 = client
+            .query_one(
+                r#"
+                insert into schema_revision (
+                  app_id, customer_id, version, base_schema, customer_overlay,
+                  schema, schema_hash, activated_at, materialized_at
+                ) values ($1, $2, $3, $4, '{}'::jsonb, $4, repeat('c', 64), now(), now())
+                returning id
+                "#,
+                &[&APP_ID, &tenant_mig, &"0.2.1", &v2_json],
+            )?
+            .get(0);
 
         let mig_bad_approve = call_sql(
             &mut client,
@@ -691,6 +747,34 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
             }),
         );
         assert_eq!(mig_draft_a_approve["ok"], true, "{mig_draft_a_approve:#}");
+
+        // Direct mainline apply against `mig_backdate_order` using draft B1's
+        // backdated value (`mig_acc2`) must be refused because draft A1 created
+        // the record with `mig_acc1`.
+        let mig_bd_mainline = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v2_rev_id,
+                "mode": "mainline",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-bd-mainline",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": mig_backdate_order },
+                    "effective_start": "2026-01-06",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc2 } },
+                        "code": { "type": "text", "value": "MIG-BD" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_bd_mainline["ok"], false, "{mig_bd_mainline:#}");
+        assert_eq!(mig_bd_mainline["error"]["code"], "immutable_field");
 
         Ok(())
     })();

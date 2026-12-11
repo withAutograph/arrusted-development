@@ -3998,13 +3998,14 @@ begin
             and ((v.stage='mainline' and cs.status='mainline' and cs.applied_order is not null)
               or (v.stage='draft' and cs.status='draft' and cs.applied_order is null))
           order by case when v.stage='mainline' then 0 else 1 end asc,
+            case when v.stage='mainline' then 0::bigint else cs.created_order end asc,
             v.effective_start asc,
             case when v.stage='mainline' then cs.applied_order else cs.created_order end asc,
             v.id asc
           limit 1;
         else
           execute format(
-            'select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and not v.tombstones_record and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null) or (v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null)) order by case when v.stage=''mainline'' then 0 else 1 end asc, v.effective_start asc, case when v.stage=''mainline'' then cs.applied_order else cs.created_order end asc, v.id asc limit 1',
+            'select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and not v.tombstones_record and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null) or (v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null)) order by case when v.stage=''mainline'' then 0 else 1 end asc, case when v.stage=''mainline'' then 0::bigint else cs.created_order end asc, v.effective_start asc, case when v.stage=''mainline'' then cs.applied_order else cs.created_order end asc, v.id asc limit 1',
             version_table
           ) using record_id, app_id, customer_id into immutable_baseline_json;
         end if;
