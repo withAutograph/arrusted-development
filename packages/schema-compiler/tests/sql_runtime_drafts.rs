@@ -1483,6 +1483,29 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(seed["ok"], true, "{seed:#}");
 
+        // Record the agent runs referenced by agent-authored drafts in this test.
+        for run_id in [
+            "run-discard",
+            "run-replace",
+            "run-competing",
+            "run-competing-2",
+        ] {
+            let recorded = call_sql!(
+                client,
+                "kernel_record_agent_run",
+                json!({
+                    "app_id": "draft_app",
+                    "customer_id": "tenant_a",
+                    "schema_revision_id": revision_id,
+                    "run_id": run_id,
+                    "actor_id": "draft-reviewer",
+                    "agent_identity_id": "test-agent",
+                    "execution_profile_id": "test-profile"
+                })
+            )?;
+            assert_eq!(recorded["ok"], true, "{recorded:#}");
+        }
+
         // 1. Discard with reason stores discard_reason without overwriting notes.
         let draft_to_discard = call_sql!(
             client,
@@ -1765,7 +1788,7 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
                 "actor_id": "draft-reviewer",
                 "source_kind": "agent",
                 "source_ref": "run-competing-2",
-                "idempotency_key": "replace-competing-orig-2",
+                "idempotency_key": "replace-draft-2",
                 "writes": [{
                     "model_id": "company",
                     "record_key": {"type": "record_id", "value": company_id},
