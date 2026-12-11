@@ -215,7 +215,7 @@ describe("grouped_grid registry adapter", () => {
         expect.objectContaining({
           type: "grouped_grid",
           importName: "GroupedGridComposition",
-          importPath: "@arrusted/ui/grid-advanced",
+          importPath: "arrusted/ui/grid-advanced",
         }),
       ]),
     );

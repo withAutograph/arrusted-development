@@ -52,12 +52,12 @@ export function TieredEditableRowVersionGrid(props: TieredEditableRowVersionGrid
   }
   if (analytics === "advanced" && !isAdvancedGridBootstrapped()) {
     throw new Error(
-      "EditableRowVersionGrid with analytics='advanced' requires bootstrapAdvancedGrid() from '@arrusted/ui/grid-advanced' before rendering.",
+      "EditableRowVersionGrid with analytics='advanced' requires bootstrapAdvancedGrid() from 'arrusted/ui/grid-advanced' before rendering.",
     );
   }
   if (analytics === "basic" && !isBasicGridBootstrapped() && !isAdvancedGridBootstrapped()) {
     throw new Error(
-      "EditableRowVersionGrid with analytics='basic' requires bootstrapBasicGrid() from '@arrusted/ui' (or '@arrusted/ui/grid-basic') before rendering.",
+      "EditableRowVersionGrid with analytics='basic' requires bootstrapBasicGrid() from 'arrusted/ui' (or 'arrusted/ui/grid-basic') before rendering.",
     );
   }
 

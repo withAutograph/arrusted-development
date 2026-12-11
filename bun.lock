@@ -109,60 +109,34 @@
         "vitest": "catalog:",
       },
     },
-    "packages/arrusted/auth": {
-      "name": "@arrusted/auth",
-      "version": "0.1.0-alpha.4",
-      "bin": {
-        "arrusted-auth": "./bin/arrusted-auth.mjs",
-      },
-      "devDependencies": {
-        "@arrusted/core": "workspace:*",
-        "@autograph/typescript-config": "workspace:*",
-        "@autograph/vite-config": "workspace:*",
-        "@types/node": "catalog:",
-        "@types/pg": "catalog:",
-        "@types/react": "catalog:",
-        "better-auth": "catalog:",
-        "pg": "catalog:",
-        "typescript": "catalog:",
-        "vite-plus": "catalog:",
-        "vitest": "catalog:",
-      },
-      "peerDependencies": {
-        "@arrusted/core": ">=0.1.0-alpha.4 <0.2.0",
-        "better-auth": "^1.7.28",
-        "pg": "^8.0.0",
-        "react": ">=19.0.0 <20.0.0",
-      },
-      "optionalPeers": [
-        "react",
-      ],
-    },
-    "packages/arrusted/cli-darwin-arm64": {
-      "name": "@arrusted/cli-darwin-arm64",
-      "version": "0.1.0-alpha.4",
-    },
-    "packages/arrusted/cli-linux-x64": {
-      "name": "@arrusted/cli-linux-x64",
-      "version": "0.1.0-alpha.4",
-    },
-    "packages/arrusted/core": {
-      "name": "@arrusted/core",
-      "version": "0.1.0-alpha.4",
+    "packages/arrusted/arrusted": {
+      "name": "arrusted",
+      "version": "0.2.0-alpha.1",
       "bin": {
         "arrusted": "./bin/arrusted.mjs",
       },
       "dependencies": {
+        "@heroicons/react": "catalog:",
         "@libpg-query/parser": "catalog:",
+        "ag-grid-community": "catalog:",
+        "ag-grid-react": "catalog:",
         "pg": "catalog:",
+        "react-day-picker": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
         "@autograph/typescript-config": "workspace:*",
         "@autograph/vite-config": "workspace:*",
+        "@testing-library/react": "catalog:",
         "@types/node": "catalog:",
         "@types/pg": "catalog:",
         "@types/react": "catalog:",
+        "@types/react-dom": "catalog:",
+        "ag-grid-enterprise": "catalog:",
+        "better-auth": "catalog:",
+        "jsdom": "catalog:",
+        "react": "catalog:",
+        "react-dom": "catalog:",
         "typescript": "catalog:",
         "vite-plus": "catalog:",
         "vitest": "catalog:",
@@ -172,46 +146,27 @@
         "@arrusted/cli-linux-x64": "workspace:*",
       },
       "peerDependencies": {
-        "next": ">=16.0.0 <17.0.0",
-        "react": ">=19.0.0 <20.0.0",
-      },
-      "optionalPeers": [
-        "next",
-        "react",
-      ],
-    },
-    "packages/arrusted/ui": {
-      "name": "@arrusted/ui",
-      "version": "0.1.0-alpha.4",
-      "dependencies": {
-        "@heroicons/react": "catalog:",
-        "ag-grid-community": "catalog:",
-        "ag-grid-react": "catalog:",
-        "react-day-picker": "catalog:",
-      },
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
-        "@autograph/vite-config": "workspace:*",
-        "@testing-library/react": "catalog:",
-        "@types/node": "catalog:",
-        "@types/react": "catalog:",
-        "@types/react-dom": "catalog:",
-        "ag-grid-enterprise": "catalog:",
-        "jsdom": "catalog:",
-        "react": "catalog:",
-        "react-dom": "catalog:",
-        "typescript": "catalog:",
-        "vite-plus": "catalog:",
-        "vitest": "catalog:",
-      },
-      "peerDependencies": {
         "ag-grid-enterprise": "33.3.0",
+        "better-auth": "^1.7.28",
+        "next": ">=16.0.0 <17.0.0",
         "react": ">=19.0.0 <20.0.0",
         "react-dom": ">=19.0.0 <20.0.0",
       },
       "optionalPeers": [
         "ag-grid-enterprise",
+        "better-auth",
+        "next",
+        "react",
+        "react-dom",
       ],
+    },
+    "packages/arrusted/cli-darwin-arm64": {
+      "name": "@arrusted/cli-darwin-arm64",
+      "version": "0.2.0-alpha.1",
+    },
+    "packages/arrusted/cli-linux-x64": {
+      "name": "@arrusted/cli-linux-x64",
+      "version": "0.2.0-alpha.1",
     },
     "packages/auth": {
       "name": "@autograph/auth",
@@ -642,15 +597,9 @@
 
     "@alloc/quick-lru": ["@alloc/quick-lru@5.3.0", "", {}, "sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA=="],
 
-    "@arrusted/auth": ["@arrusted/auth@workspace:packages/arrusted/auth"],
-
     "@arrusted/cli-darwin-arm64": ["@arrusted/cli-darwin-arm64@workspace:packages/arrusted/cli-darwin-arm64"],
 
     "@arrusted/cli-linux-x64": ["@arrusted/cli-linux-x64@workspace:packages/arrusted/cli-linux-x64"],
-
-    "@arrusted/core": ["@arrusted/core@workspace:packages/arrusted/core"],
-
-    "@arrusted/ui": ["@arrusted/ui@workspace:packages/arrusted/ui"],
 
     "@asamuzakjp/css-color": ["@asamuzakjp/css-color@6.0.7", "", { "dependencies": { "@csstools/css-calc": "^3.3.0", "@csstools/css-color-parser": "^4.1.10", "@csstools/css-parser-algorithms": "^4.0.0", "@csstools/css-tokenizer": "^4.0.0", "lru-cache": "^11.5.2" } }, "sha512-vC/bk1Lz7Tn/EfU9/apOTBk80/8dyGyWMowPoV1tJ52muDGsDqt2HPT2klrFUiY60MQmQv9q8yIht15JnBgDGw=="],
 
@@ -1741,6 +1690,8 @@
     "aria-hidden": ["aria-hidden@1.2.6", "", { "dependencies": { "tslib": "^2.0.0" } }, "sha512-ik3ZgC9dY/lYVVM++OISsaYDeg1tb0VtP5uL3ouh1koGOaUMDPpbFIei4JkFimWUFPn90sbMNMXQAIVOlnYKJA=="],
 
     "aria-query": ["aria-query@5.3.2", "", {}, "sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw=="],
+
+    "arrusted": ["arrusted@workspace:packages/arrusted/arrusted"],
 
     "asn1js": ["asn1js@3.0.10", "", { "dependencies": { "pvtsutils": "^1.3.6", "pvutils": "^1.1.5", "tslib": "^2.8.1" } }, "sha512-S2s3aOytiKdFRdulw2qPE51MzjzVOisppcVv7jVFR+Kw0kxwvFrDcYA0h7Ndqbmj0HkMIXYWaoj7fli8kgx1eg=="],
 

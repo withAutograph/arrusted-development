@@ -1,1 +1,1 @@
-export const migrationLock = "autograph:deployment:migrate";
+export * from "../../packages/arrusted/arrusted/src/migration-lock";

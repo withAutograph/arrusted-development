@@ -79,21 +79,21 @@ describe("pack-arrusted-packages", () => {
 
   test("stripWorkspaceManifestForPublish removes source conditions, scripts, and devDependencies while rejecting unresolved workspace or catalog pins", () => {
     const cleaned = stripWorkspaceManifestForPublish({
-      name: "@arrusted/core",
-      version: "0.1.0-alpha.1",
+      name: "arrusted",
+      version: "0.2.0-alpha.1",
       private: false,
       license: "MIT",
       repository: {
         type: "git",
         url: "git+https://github.com/withAutograph/arrusted-development.git",
-        directory: "packages/arrusted/core",
+        directory: "packages/arrusted/arrusted",
       },
       scripts: { build: "bun scripts/build.ts" },
       devDependencies: { "@autograph/typescript-config": "workspace:*" },
       dependencies: { pg: "8.23.0" },
       optionalDependencies: {
-        "@arrusted/cli-darwin-arm64": "0.1.0-alpha.1",
-        "@arrusted/cli-linux-x64": "0.1.0-alpha.1",
+        "@arrusted/cli-darwin-arm64": "0.2.0-alpha.1",
+        "@arrusted/cli-linux-x64": "0.2.0-alpha.1",
       },
       exports: {
         ".": {
@@ -102,9 +102,9 @@ describe("pack-arrusted-packages", () => {
           import: "./dist/index.js",
           default: "./dist/index.js",
         },
-        "./styles.css": {
-          source: "./src/styles.css",
-          default: "./dist/styles.css",
+        "./ui/styles.css": {
+          source: "./src/ui/styles.css",
+          default: "./dist/ui/styles.css",
         },
       },
     });
@@ -117,15 +117,15 @@ describe("pack-arrusted-packages", () => {
         import: "./dist/index.js",
         default: "./dist/index.js",
       },
-      "./styles.css": {
-        default: "./dist/styles.css",
+      "./ui/styles.css": {
+        default: "./dist/ui/styles.css",
       },
     });
 
     expect(() =>
       stripWorkspaceManifestForPublish({
-        name: "@arrusted/core",
-        version: "0.1.0-alpha.1",
+        name: "arrusted",
+        version: "0.2.0-alpha.1",
         private: false,
         license: "MIT",
         repository: {
@@ -138,8 +138,8 @@ describe("pack-arrusted-packages", () => {
 
     expect(() =>
       stripWorkspaceManifestForPublish({
-        name: "@arrusted/core",
-        version: "0.1.0-alpha.1",
+        name: "arrusted",
+        version: "0.2.0-alpha.1",
         private: false,
         license: "MIT",
         repository: {
@@ -153,7 +153,7 @@ describe("pack-arrusted-packages", () => {
     expect(() =>
       stripWorkspaceManifestForPublish({
         name: "@arrusted/cli-linux-x64",
-        version: "0.1.0-alpha.1",
+        version: "0.2.0-alpha.1",
         private: false,
         license: "MIT",
         repository: {
@@ -165,8 +165,8 @@ describe("pack-arrusted-packages", () => {
 
     expect(() =>
       stripWorkspaceManifestForPublish({
-        name: "@arrusted/core",
-        version: "0.1.0-alpha.1",
+        name: "arrusted",
+        version: "0.2.0-alpha.1",
         private: false,
         license: "MIT",
       }),

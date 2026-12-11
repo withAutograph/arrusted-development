@@ -152,7 +152,7 @@ depends = ["test:app", "test:kernel"]
 
 [tasks."test:app"]
 description = "Run package tests"
-run = "turbo run test --filter='@arrusted/*' --filter='@autograph/*' --filter='@domain-libs/*' --filter='!@autograph/starter' && vp test --config packages/vite.config.ts --run"
+run = "turbo run test --filter='arrusted' --filter='@arrusted/*' --filter='@autograph/*' --filter='@domain-libs/*' --filter='!@autograph/starter' && vp test --config packages/vite.config.ts --run"
 
 [tasks."test:app:platform"]
 description = "Run retained platform safety fixtures"
