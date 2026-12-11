@@ -1,0 +1,102 @@
+# Drafts and Agent Runs
+
+Arrusted separates **staging** a proposed change (`mode: "draft"`) from **committing** it to mainline (`drafts.approve`). Agents default to draft-only writes and attach provenance via `sourceRef` (an agent run ID), while people inspect typed diffs, refine or replace pending drafts, and approve or discard them.
+
+## Immutable Draft Replacement Model
+
+Pending drafts are **immutable** in their writes so every proposal remains auditable:
+
+- You can update a pending draft's review notes with `ops.drafts.updateNotes(changeSetId, notes)`.
+- To change a pending draft's writes before approval, **replace** it with `ops.drafts.replace(changeSetId, { writes, reason, notes, effectiveStart, idempotencyKey })`.
+- Under the hood, `kernel_replace_draft_change_set` runs in a single atomic transaction:
+  1. Discards the original draft, preserving its `notes`, recording `discard_reason`, and linking `replaced_by_change_set_id` to the new draft.
+  2. Stages the replacement draft with `mode: "draft"`.
+  3. If the replacement fails validation or conflicts, rolls back the discard completely so the original draft remains pending and untouched.
+  4. Exact retries with the same `idempotencyKey` return the original replacement receipt.
+- Discarding a draft with `ops.drafts.discard(changeSetId, { reason })` stores `discard_reason` on `change_set` without overwriting the draft's original `notes`.
+
+## End-to-End Example: Agent Proposes, Person Reviews & Approves
+
+```ts
+import { randomUUID } from "node:crypto";
+import { createOperations } from "./.generated/data-operations";
+import { runtime } from "./runtime";
+
+const asOf = new Date().toISOString().slice(0, 10);
+
+// 1. Agent records a run and proposes a typed draft using the generated write builders.
+const runId = randomUUID();
+const agentOps = createOperations(
+  runtime.dataContext({
+    actorId: "triage-agent",
+    sourceKind: "agent",
+    sourceRef: runId,
+    authorize: async () => {},
+  }),
+);
+
+const run = await agentOps.agentRuns.record({
+  runId,
+  status: "recorded",
+  sourceArtifacts: [{ messageId: "msg-123" }],
+});
+
+const existingOrder = await agentOps.order.get({
+  key: { type: "record_id", value: orderId },
+  asOf,
+});
+
+const draft = await agentOps.apply({
+  writes: [
+    agentOps.order.writes.update(existingOrder!, {
+      status: "confirmed",
+    }),
+  ],
+  mode: "draft",
+  sourceRef: run.run_id,
+  notes: "Customer confirmed via message msg-123",
+  effectiveStart: asOf,
+  idempotencyKey: `agent-draft-${runId}`,
+});
+
+await agentOps.agentRuns.updateStatus({
+  runId: run.run_id,
+  status: "completed",
+  finalOutputs: { draftChangeSetId: draft.id },
+});
+
+// 2. Person lists pending agent drafts and inspects the typed, labeled diff.
+const reviewerOps = createOperations(
+  runtime.dataContext({
+    actorId: currentUser.id,
+    sourceKind: "human",
+    authorize: async () => {},
+  }),
+);
+
+const pending = await reviewerOps.drafts.list({ sourceKind: "agent" });
+const diff = await reviewerOps.drafts.diff(draft.id);
+// diff.records[0].fields includes decoded `before`/`after`, enum `beforeLabel`/`afterLabel`,
+// and relation `targetModel`.
+
+// 3a. Approve as-is:
+await reviewerOps.drafts.approve(draft.id);
+
+// 3b. Or atomically replace with corrected writes before approving:
+const replaced = await reviewerOps.drafts.replace(draft.id, {
+  writes: [
+    reviewerOps.order.writes.update(existingOrder!, {
+      status: "confirmed",
+      notes: "Confirmed with updated delivery date",
+    }),
+  ],
+  reason: "Added delivery note",
+  notes: "Reviewed and adjusted by operator",
+  effectiveStart: asOf,
+  idempotencyKey: `replace-${draft.id}`,
+});
+await reviewerOps.drafts.approve(replaced.id);
+
+// 3c. Or discard with a reason (preserving the agent's original `notes`):
+await reviewerOps.drafts.discard(draft.id, { reason: "Wrong customer record" });
+```

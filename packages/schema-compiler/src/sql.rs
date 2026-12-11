@@ -801,6 +801,8 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
   request_fingerprint text,
   change_type_id text,
   notes text,
+  discard_reason text,
+  replaced_by_change_set_id bigint,
   threads jsonb not null default '{}',
   thread_receipts jsonb not null default '{}',
   entry_notes jsonb,
@@ -852,6 +854,18 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
         SqlArtifactKind::Column,
         "change_set.notes",
         "alter table change_set add column if not exists notes text",
+    );
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::Column,
+        "change_set.discard_reason",
+        "alter table change_set add column if not exists discard_reason text",
+    );
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::Column,
+        "change_set.replaced_by_change_set_id",
+        "alter table change_set add column if not exists replaced_by_change_set_id bigint",
     );
     // A draft's review threads, copied from its work session on draft Save,
     // and the request receipts of thread replies and resolutions.
@@ -2121,6 +2135,7 @@ fn is_runtime_boundary(signature: &str) -> bool {
             | "kernel_read_draft_change_set(jsonb)"
             | "kernel_update_draft_notes(jsonb)"
             | "kernel_discard_draft_change_set(jsonb)"
+            | "kernel_replace_draft_change_set(jsonb)"
             | "kernel_approve_draft_change_set(jsonb)"
             | "kernel_draft_threads(jsonb)"
             | "kernel_revert_change_set(jsonb)"
@@ -3880,6 +3895,10 @@ fn runtime_api_capabilities(artifacts: &[SqlArtifact]) -> Vec<SqlRuntimeApiCapab
         (
             "discard_draft_change_set",
             &["kernel_discard_draft_change_set(jsonb)"],
+        ),
+        (
+            "replace_draft_change_set",
+            &["kernel_replace_draft_change_set(jsonb)"],
         ),
         ("draft_threads", &["kernel_draft_threads(jsonb)"]),
         (

@@ -18,6 +18,10 @@ const MUTATIONS: &[(&str, &str)] = &[
         "kernel_http_body_discard_draft_change_set(jsonb)",
     ),
     (
+        "kernel_replace_draft_change_set(jsonb)",
+        "kernel_http_body_replace_draft_change_set(jsonb)",
+    ),
+    (
         "kernel_approve_draft_change_set(jsonb)",
         "kernel_http_body_approve_draft_change_set(jsonb)",
     ),
@@ -61,6 +65,16 @@ pub(super) fn wrap(functions: Vec<RuntimeSqlFunction>) -> Vec<RuntimeSqlFunction
                     "return kernel_apply_change_set(apply_request);",
                     "return kernel_http_body_apply_change_set(apply_request);",
                 )
+            } else if function.signature == "kernel_replace_draft_change_set(jsonb)" {
+                body_sql
+                    .replace(
+                        "kernel_discard_draft_change_set(",
+                        "kernel_http_body_discard_draft_change_set(",
+                    )
+                    .replace(
+                        "kernel_apply_change_set(",
+                        "kernel_http_body_apply_change_set(",
+                    )
             } else {
                 body_sql
             };

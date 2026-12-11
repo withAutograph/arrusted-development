@@ -1093,6 +1093,7 @@ fn coverage_metadata_matches_every_current_facade_operation() {
         "data_query",
         "work_session",
         "draft_threads",
+        "replace_draft_change_set",
         "apply_seed_defaults",
         "commit_tenant_schema_revision",
         "dry_run_tenant_schema_revision",
