@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import type { FieldValue, Schema, VisibleRecord } from "@contracts";
 import { required, type FieldValidator } from "@engines/field-validation/index";
 
+import { EDITABLE_GRID_TEMP_ROW_KEY_PREFIX } from "../temp-row-key";
 import {
   buildSchemaColumnDefs,
   isEditableGridField,
@@ -706,6 +707,55 @@ describe("schema-driven editable-grid columns", () => {
     expect(ctx.fieldSetter).toHaveBeenCalledWith("is_open", "bool", {
       validate: undefined,
     });
+  });
+
+  it("locks mutable: false fields on saved rows while keeping them editable on new temp rows", () => {
+    const ctx = makeCtx();
+    const columns = buildSchemaColumnDefs(
+      ctx,
+      schemaWithFields([
+        {
+          id: "account",
+          label: "Account",
+          type: "relation",
+          target_model: "account",
+          required: true,
+          mutable: false,
+        },
+        { id: "code", label: "Code", type: "text", required: false, mutable: false },
+        { id: "notes", label: "Notes", type: "text", required: false },
+      ]),
+      "position",
+      {
+        relationOptionsByModel: {
+          account: [{ key: { type: "record_id", value: "acc-1" }, label: "Acme" }],
+        },
+      },
+    );
+
+    const savedRow = {
+      record_id: "01950000-0000-7000-8000-000000000001",
+      effective_start: "2026-01-01",
+      effective_end: null,
+      values: {},
+      custom_fields: [],
+    };
+    const newRow = {
+      record_id: `${EDITABLE_GRID_TEMP_ROW_KEY_PREFIX}temp-1`,
+      effective_start: "2026-01-01",
+      effective_end: null,
+      values: {},
+      custom_fields: [],
+    };
+
+    for (const colId of ["account", "code"]) {
+      const col = columns.find((c) => c.colId === colId);
+      expect(typeof col?.editable).toBe("function");
+      const check = col!.editable as (params: { data?: typeof savedRow }) => boolean;
+      expect(check({ data: savedRow })).toBe(false);
+      expect(check({ data: newRow })).toBe(true);
+    }
+    expect(columns.find((c) => c.colId === "notes")?.editable).toBe(true);
   });
 
   it("shows date-times in UTC without an app formatter", () => {

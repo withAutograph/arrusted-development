@@ -18,10 +18,12 @@
 
 import type {
   ColDef,
+  EditableCallbackParams,
   ValueFormatterParams,
   ValueGetterParams,
   ValueSetterParams,
 } from "ag-grid-community";
+import { isEditableGridTempRowKey } from "./temp-row-key";
 
 import {
   parseDatetimeText,
@@ -437,7 +439,13 @@ export function buildSchemaColumnDef(
   override: FieldOverride | undefined,
 ): ColDef<VisibleRecord> {
   const headerName = override?.headerName ?? field.label;
-  const editable = resolveEditable(override, ctx.mode) && isEditableGridField(field, override);
+  const baseEditable = resolveEditable(override, ctx.mode) && isEditableGridField(field, override);
+  const isWriteOnce = field.mutable === false;
+  const editable: ColDef<VisibleRecord>["editable"] =
+    baseEditable && isWriteOnce
+      ? (params: EditableCallbackParams<VisibleRecord>) =>
+          params.data != null && isEditableGridTempRowKey(params.data.record_id)
+      : baseEditable;
   const formatValue =
     override?.formatValue ??
     (field.type === "money_rate"
@@ -513,7 +521,7 @@ export function buildSchemaColumnDef(
     // Clear. Required links and read mode stay closed.
     const currentValue = ctx.fieldValueGetter(field.id);
     const relationEditable: ColDef<VisibleRecord>["editable"] =
-      !editable && !field.required && resolveEditable(override, ctx.mode)
+      !baseEditable && !field.required && !isWriteOnce && resolveEditable(override, ctx.mode)
         ? (params) =>
             params.data != null &&
             currentValue({ data: params.data } as ValueGetterParams<VisibleRecord>) != null

@@ -194,7 +194,11 @@ as $kernel$
     'origin', coalesce(field_value->>'origin', 'app'),
     'management', coalesce(field_value->>'management', 'fixed'),
     'lifecycle', coalesce(field_value->>'lifecycle', 'active')
-  )
+  ) || case
+    when coalesce((field_value->>'mutable')::boolean, true) = false
+      then jsonb_build_object('mutable', false)
+    else '{}'::jsonb
+  end
 $kernel$;
 "#;
 

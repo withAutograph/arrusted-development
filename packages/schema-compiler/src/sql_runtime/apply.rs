@@ -2295,6 +2295,10 @@ declare
   custom_by_id jsonb;
   custom_output jsonb;
   predecessor_json jsonb;
+  predecessor_snapshot jsonb;
+  immutable_baseline_json jsonb;
+  before_immutable jsonb;
+  after_immutable jsonb;
   predecessor_id uuid;
   predecessor_start date;
   predecessor_end date;
@@ -3503,7 +3507,8 @@ begin
     predecessor_tombstone := coalesce((predecessor_json->>'tombstones_record')::boolean,false);
     end if;
     if predecessor_tombstone and not tombstone then perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start); end if;
-    snapshot := kernel_apply_snapshot(predecessor_json,model);
+    predecessor_snapshot := kernel_apply_snapshot(predecessor_json,model);
+    snapshot := predecessor_snapshot;
     for field_id in select jsonb_array_elements_text(clear_fields_json) loop
       if exists(
         select 1 from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) definition(value)
@@ -3889,6 +3894,76 @@ begin
     end if;
 
     if not tombstone then
+      -- Write-once (`mutable: false`) fields are checked after policy authorization
+      -- and version-precondition checks so unauthorized actors cannot probe stored
+      -- values and stale guarded writes preserve `version_conflict` precedence.
+      immutable_baseline_json := predecessor_json;
+      if immutable_baseline_json is null and not (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) then
+        if is_lookup then
+          select to_jsonb(v) into immutable_baseline_json
+          from lookup_version v
+          join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+          where v.record_id=apply_runtime.record_id and v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
+            and v.model_id=apply_runtime.model_id
+            and not v.tombstones_record
+            and ((v.stage='mainline' and cs.status='mainline' and cs.applied_order is not null)
+              or (request_mode='draft' and v.change_set_id=apply_runtime.change_set_id and v.stage='draft' and cs.status='draft' and cs.applied_order is null))
+          order by v.effective_start asc, case when v.stage='mainline' then cs.applied_order else cs.created_order end asc, v.id asc limit 1;
+        else
+          execute format(
+            'select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and not v.tombstones_record and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null) or ($4::bigint is not null and v.change_set_id=$4 and v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null)) order by v.effective_start asc, case when v.stage=''mainline'' then cs.applied_order else cs.created_order end asc, v.id asc limit 1',
+            version_table
+          ) using record_id, app_id, customer_id, case when request_mode='draft' then change_set_id end into immutable_baseline_json;
+        end if;
+      end if;
+      if immutable_baseline_json is not null then
+        if predecessor_json is null then
+          predecessor_snapshot := kernel_apply_snapshot(immutable_baseline_json, model);
+        end if;
+        for field in
+          select value from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) item(value)
+          where coalesce((item.value->>'mutable')::boolean, true) = false
+            and coalesce(item.value->>'lifecycle', 'active') = 'active'
+        loop
+          field_id := field->>'id';
+          before_immutable := predecessor_snapshot->field_id;
+          after_immutable := snapshot->field_id;
+          if before_immutable is distinct from after_immutable
+             and not (
+               before_immutable is not null
+               and after_immutable is not null
+               and field->>'type' = 'number'
+               and (before_immutable->>'value')::numeric = (after_immutable->>'value')::numeric
+             )
+             and not (
+               before_immutable is not null
+               and after_immutable is not null
+               and field->>'type' = 'datetime'
+               and (before_immutable->>'value')::timestamptz = (after_immutable->>'value')::timestamptz
+             )
+             and not (
+               before_immutable is not null
+               and after_immutable is not null
+               and field->>'type' = 'money_rate'
+               and (before_immutable#>>'{value,amount}')::numeric = (after_immutable#>>'{value,amount}')::numeric
+               and (before_immutable#>>'{value,currency}') = (after_immutable#>>'{value,currency}')
+               and (before_immutable#>>'{value,period}') = (after_immutable#>>'{value,period}')
+             )
+          then
+            raise exception using
+              errcode = 'P0001',
+              message = 'kernel_apply:' || jsonb_build_object(
+                'code', 'immutable_field',
+                'message', 'Field `' || field_id || '` cannot be changed after creation',
+                'details', jsonb_build_array(
+                  jsonb_build_object('path', 'model', 'code', 'immutable_field', 'message', model_id),
+                  jsonb_build_object('path', 'field', 'code', 'immutable_field', 'message', field_id)
+                )
+              )::text;
+          end if;
+        end loop;
+      end if;
+
       select jsonb_agg(
         jsonb_build_object(
           'path', 'writes[' || write_index || '].values.' || (item.value->>'id'),

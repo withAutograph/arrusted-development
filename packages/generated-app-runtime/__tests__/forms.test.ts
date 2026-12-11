@@ -519,3 +519,76 @@ test("version conflict is fieldless safe state only for an exact empty envelope"
     capableOperations.asset.toFormError(detailed, { fields: ["cost"] as const }),
   ).toBeUndefined();
 });
+
+test("toFormError maps immutable_field only for declared mutable: false fields", () => {
+  const immutableOps = createDataClient(
+    {
+      formatVersion: 1,
+      schemaVersion: "immutable-proof",
+      models: [
+        {
+          id: "order",
+          name: "order",
+          relations: [],
+          fields: [
+            {
+              id: "account",
+              name: "account",
+              type: "relation",
+              target_model: "account",
+              required: true,
+              mutable: false,
+              readOnly: false,
+            },
+            {
+              id: "notes",
+              name: "notes",
+              type: "text",
+              required: false,
+              readOnly: false,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      scope: { appId: "immutable-proof", customerId: "parser-proof" },
+      authorize: async () => {},
+      transaction: async () => {
+        throw new Error("Unexpected persistence");
+      },
+    },
+  );
+  const immutableErr = new KernelFailure({
+    code: "immutable_field",
+    message: "Field `account` cannot be changed after creation",
+    details: [
+      { path: "model", code: "immutable_field", message: "order" },
+      { path: "field", code: "immutable_field", message: "account" },
+    ],
+  });
+  expect(
+    immutableOps.order.toFormError(immutableErr, { fields: ["account", "notes"] as const }),
+  ).toEqual({
+    ok: false,
+    code: "invalid_input",
+    message: "This field cannot be changed after creation",
+    fieldErrors: {
+      account: {
+        code: "invalid_input",
+        message: "This field cannot be changed after creation",
+      },
+    },
+  });
+  const mutableErr = new KernelFailure({
+    code: "immutable_field",
+    message: "Field `notes` cannot be changed after creation",
+    details: [
+      { path: "model", code: "immutable_field", message: "order" },
+      { path: "field", code: "immutable_field", message: "notes" },
+    ],
+  });
+  expect(
+    immutableOps.order.toFormError(mutableErr, { fields: ["account", "notes"] as const }),
+  ).toBeUndefined();
+});
