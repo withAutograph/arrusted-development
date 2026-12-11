@@ -917,9 +917,12 @@ begin
   -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
   perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
-exception when others then
-  if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
-  return kernel_draft_error('database_error', 'Database operation failed');
+exception
+  when serialization_failure then
+    raise;
+  when others then
+    if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
+    return kernel_draft_error('database_error', 'Database operation failed');
 end
 $kernel$;
 "#;

@@ -351,8 +351,11 @@ export function SessionDraftThreads({
 }) {
   // A draft shows when it has threads, or when it was rejected with a reason/note:
   // the author reads why where they work, not only in Review's Rejected tab.
-  const draftDisplayNote = (draft: CanvasSessionDraft) =>
-    draft.status === "discarded" ? (draft.discard_reason ?? draft.notes) : draft.notes;
+  const draftDisplayNote = (draft: CanvasSessionDraft) => {
+    const reason = draft.discard_reason?.trim();
+    if (draft.status === "discarded" && reason) return reason;
+    return draft.notes;
+  };
   const withThreads = saved.filter(
     (draft) =>
       draft.threads.length > 0 ||

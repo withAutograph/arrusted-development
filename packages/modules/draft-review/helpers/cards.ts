@@ -273,15 +273,18 @@ export function buildDraftCards(args: {
             ? (entry.draft.notes ?? "").trim()
             : null,
       });
-    } else if (isNamedDraft(entry.draft.notes)) {
+    } else if (isNamedDraft(entry.draft.discard_reason) || isNamedDraft(entry.draft.notes)) {
       const ct = changeTypeById.get(ctId) ?? null;
+      const displayTitle = isNamedDraft(entry.draft.discard_reason)
+        ? (entry.draft.discard_reason ?? "").trim()
+        : (entry.draft.notes ?? "").trim();
       named.push({
         kind: "named",
         key: `named:${draftId}`,
         change_set_id: draftId,
         change_type_id: ctId,
         change_type_label: ct ? ct.label : ctId,
-        title: (entry.draft.notes ?? "").trim(),
+        title: displayTitle,
         status: "draft",
         columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
         rows: records

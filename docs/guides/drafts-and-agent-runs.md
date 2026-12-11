@@ -2,6 +2,8 @@
 
 Arrusted separates **staging** a proposed change (`mode: "draft"`) from **committing** it to mainline (`drafts.approve`). Agents default to draft-only writes and attach provenance via `sourceRef` (an agent run ID), while people inspect typed diffs, refine or replace pending drafts, and approve or discard them.
 
+> **Note:** Draft staging and lifecycle APIs apply to policy-absent schemas today; policy-enabled draft staging follows in `#29`.
+
 ## Immutable Draft Replacement Model
 
 Pending drafts are **immutable** in their writes so every proposal remains auditable:
@@ -31,7 +33,10 @@ const agentOps = createOperations(
     actorId: "triage-agent",
     sourceKind: "agent",
     sourceRef: runId,
-    authorize: async () => {},
+    authorize: async (capability) => {
+      // Enforce your app's agent capability policy (e.g. allow read + draft writes).
+      assertAgentCapability(capability);
+    },
   }),
 );
 
@@ -70,7 +75,10 @@ const reviewerOps = createOperations(
   runtime.dataContext({
     actorId: currentUser.id,
     sourceKind: "human",
-    authorize: async () => {},
+    authorize: async (capability) => {
+      // Enforce your app's reviewer capability policy (e.g. allow drafts.* + writes).
+      assertReviewerCapability(currentUser, capability);
+    },
   }),
 );
 
@@ -79,10 +87,14 @@ const diff = await reviewerOps.drafts.diff(draft.id);
 // diff.records[0].fields includes decoded `before`/`after`, enum `beforeLabel`/`afterLabel`,
 // and relation `targetModel`.
 
-// 3a. Approve as-is:
-await reviewerOps.drafts.approve(draft.id);
+// 3. Choose one review outcome for the pending draft:
 
-// 3b. Or atomically replace with corrected writes before approving:
+// Option A — Approve as-is:
+await reviewerOps.drafts.approve(draft.id);
+```
+
+```ts
+// Option B — Atomically replace with corrected writes before approving:
 const replaced = await reviewerOps.drafts.replace(draft.id, {
   writes: [
     reviewerOps.order.writes.update(existingOrder!, {
@@ -96,7 +108,9 @@ const replaced = await reviewerOps.drafts.replace(draft.id, {
   idempotencyKey: `replace-${draft.id}`,
 });
 await reviewerOps.drafts.approve(replaced.id);
+```
 
-// 3c. Or discard with a reason (preserving the agent's original `notes`):
+```ts
+// Option C — Discard with a reason (preserving the agent's original `notes`):
 await reviewerOps.drafts.discard(draft.id, { reason: "Wrong customer record" });
 ```
