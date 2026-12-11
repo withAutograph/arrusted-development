@@ -15,7 +15,7 @@ mod support;
 const APP_ID: &str = "write_once_app";
 const TENANT_A: &str = "tenant_a";
 
-fn write_once_manifest_json(mutable_order_account: bool) -> String {
+fn write_once_manifest_json(customer_id: &str, mutable_order_account: bool) -> String {
     let mut account_field = json!({
         "id": "account",
         "label": "Account",
@@ -28,7 +28,7 @@ fn write_once_manifest_json(mutable_order_account: bool) -> String {
     }
     json!({
         "app_id": APP_ID,
-        "customer_id": TENANT_A,
+        "customer_id": customer_id,
         "version": "0.2.0",
         "models": [
             {
@@ -64,8 +64,10 @@ fn call_sql(client: &mut Client, function: &str, request: Value) -> Value {
 
 #[test]
 fn manifest_compiles_mutable_false_and_allows_migration_enabling_write_once() {
-    let before = compile_manifest_json(&write_once_manifest_json(true)).expect("compile before");
-    let after = compile_manifest_json(&write_once_manifest_json(false)).expect("compile after");
+    let before =
+        compile_manifest_json(&write_once_manifest_json(TENANT_A, true)).expect("compile before");
+    let after =
+        compile_manifest_json(&write_once_manifest_json(TENANT_A, false)).expect("compile after");
 
     let order_before = before
         .schema
@@ -115,8 +117,8 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
         Err(error) => panic!("KERNEL_TEST_DATABASE_URL is invalid: {error}"),
     };
 
-    let compiled =
-        compile_manifest_json(&write_once_manifest_json(false)).expect("compile manifest");
+    let compiled = compile_manifest_json(&write_once_manifest_json(TENANT_A, false))
+        .expect("compile manifest");
     let sql_manifest = compile_sql_artifact_manifest(&compiled).expect("compile SQL artifacts");
 
     let mut client = connect_postgres(&database_url).expect("connect to PostgreSQL");
@@ -352,7 +354,7 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
         assert_eq!(draft_change["ok"], false, "{draft_change:#}");
         assert_eq!(draft_change["error"]["code"], "immutable_field");
 
-        // 6. Draft create + approval succeeds with write-once fields set.
+        // 6. Draft create + cross-change-set protection + approval.
         let draft_order_id = Uuid::new_v4();
         let draft_create = call_sql(
             &mut client,
@@ -378,6 +380,59 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
         );
         assert_eq!(draft_create["ok"], true, "{draft_create:#}");
         let draft_cs_id = draft_create["data"]["id"].as_i64().unwrap();
+
+        // 6a. A separate mainline or draft change set targeting the draft-created
+        // subject with a different write-once value is refused with `immutable_field`.
+        let cross_cs_mainline = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": TENANT_A,
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-cross-mainline",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": draft_order_id },
+                    "effective_start": "2026-01-15",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": acc2 } },
+                        "code": { "type": "text", "value": "ORD-HIJACK" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(cross_cs_mainline["ok"], false, "{cross_cs_mainline:#}");
+        assert_eq!(cross_cs_mainline["error"]["code"], "immutable_field");
+
+        let cross_cs_draft = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": TENANT_A,
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-cross-draft",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": draft_order_id },
+                    "effective_start": "2026-01-15",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": acc2 } },
+                        "code": { "type": "text", "value": "ORD-HIJACK-2" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(cross_cs_draft["ok"], false, "{cross_cs_draft:#}");
+        assert_eq!(cross_cs_draft["error"]["code"], "immutable_field");
+
         let approved = call_sql(
             &mut client,
             "kernel_approve_draft_change_set",
@@ -388,6 +443,175 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
             }),
         );
         assert_eq!(approved["ok"], true, "{approved:#}");
+
+        // 7. Pending draft staged before an additive `mutable: false` migration
+        // cannot bypass write-once enforcement when approved under the new revision.
+        let tenant_mig = "tenant_wo_mig";
+        let v1_compiled =
+            compile_manifest_json(&write_once_manifest_json(tenant_mig, true)).expect("compile v1");
+        let v2_compiled = compile_manifest_json(&write_once_manifest_json(tenant_mig, false))
+            .expect("compile v2");
+        let v1_json = serde_json::to_value(&v1_compiled.schema)?;
+        let v2_json = serde_json::to_value(&v2_compiled.schema)?;
+
+        // Activate v1 (`account` mutable) for a fresh tenant so we can stage a legal
+        // draft change to `account`, then activate v2 (`account` `mutable: false`) and try approving.
+        trusted_human::bind(&mut client, APP_ID, tenant_mig, "tester");
+        let v1_rev_id: i64 = client
+            .query_one(
+                r#"
+                insert into schema_revision (
+                  app_id, customer_id, version, base_schema, customer_overlay,
+                  schema, schema_hash, activated_at, materialized_at
+                ) values ($1, $2, $3, $4, '{}'::jsonb, $4, repeat('b', 64), now(), now())
+                returning id
+                "#,
+                &[
+                    &APP_ID,
+                    &tenant_mig,
+                    &v1_compiled.schema.version.as_str(),
+                    &v1_json,
+                ],
+            )?
+            .get(0);
+
+        let mig_acc1 = Uuid::new_v4();
+        let mig_acc2 = Uuid::new_v4();
+        let mig_order = Uuid::new_v4();
+        let seed_mig = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "mainline",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-seed",
+                "writes": [
+                    {
+                        "model_id": "account",
+                        "new_record_id": mig_acc1,
+                        "effective_start": "2026-01-01",
+                        "values": { "name": { "type": "text", "value": "MigCo 1" } }
+                    },
+                    {
+                        "model_id": "account",
+                        "new_record_id": mig_acc2,
+                        "effective_start": "2026-01-01",
+                        "values": { "name": { "type": "text", "value": "MigCo 2" } }
+                    },
+                    {
+                        "model_id": "purchase",
+                        "new_record_id": mig_order,
+                        "effective_start": "2026-01-10",
+                        "values": {
+                            "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc1 } },
+                            "code": { "type": "text", "value": "MIG-1" },
+                            "notes": { "type": "text", "value": "initial" }
+                        }
+                    }
+                ]
+            }),
+        );
+        assert_eq!(seed_mig["ok"], true, "{seed_mig:#}");
+
+        // Under v1 (`account` mutable), stage a draft that changes `account`, plus a second
+        // draft that only changes `notes` while keeping `account` equal.
+        let mig_bad_draft = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-bad-draft",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": mig_order },
+                    "effective_start": "2026-01-11",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc2 } }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_bad_draft["ok"], true, "{mig_bad_draft:#}");
+        let mig_bad_cs_id = mig_bad_draft["data"]["id"].as_i64().unwrap();
+
+        let mig_ok_draft = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-ok-draft",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": mig_order },
+                    "effective_start": "2026-01-11",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc1 } },
+                        "notes": { "type": "text", "value": "updated" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_ok_draft["ok"], true, "{mig_ok_draft:#}");
+        let mig_ok_cs_id = mig_ok_draft["data"]["id"].as_i64().unwrap();
+
+        // Activate v2 (`account` is now `mutable: false`).
+        client.execute(
+            "update schema_revision set activated_at = null where id = $1",
+            &[&v1_rev_id],
+        )?;
+        client.execute(
+            r#"
+            insert into schema_revision (
+              app_id, customer_id, version, base_schema, customer_overlay,
+              schema, schema_hash, activated_at, materialized_at
+            ) values ($1, $2, $3, $4, '{}'::jsonb, $4, repeat('c', 64), now(), now())
+            "#,
+            &[&APP_ID, &tenant_mig, &"0.2.1", &v2_json],
+        )?;
+
+        let mig_bad_approve = call_sql(
+            &mut client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "change_set_id": mig_bad_cs_id
+            }),
+        );
+        assert_eq!(mig_bad_approve["ok"], false, "{mig_bad_approve:#}");
+        assert_eq!(mig_bad_approve["error"]["code"], "immutable_field");
+        assert_eq!(
+            mig_bad_approve["error"]["details"],
+            json!([
+                { "path": "model", "code": "immutable_field", "message": "purchase" },
+                { "path": "field", "code": "immutable_field", "message": "account" }
+            ])
+        );
+
+        let mig_ok_approve = call_sql(
+            &mut client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "change_set_id": mig_ok_cs_id
+            }),
+        );
+        assert_eq!(mig_ok_approve["ok"], true, "{mig_ok_approve:#}");
 
         Ok(())
     })();
