@@ -199,7 +199,7 @@ function getAuthTables(): string[] {
     restorePointsModuleDir,
     "../../../../packages/auth/schema.sql",
   );
-  const targetPath = existsSync(bundledAuthSchemaPath) ? bundledAuthSchemaPath : repoAuthSchemaPath;
+  const targetPath = existsSync(repoAuthSchemaPath) ? repoAuthSchemaPath : bundledAuthSchemaPath;
   cachedAuthTables = [...readFileSync(targetPath, "utf8").matchAll(/create table "([^"]+)"/g)].map(
     (match) => match[1]!,
   );

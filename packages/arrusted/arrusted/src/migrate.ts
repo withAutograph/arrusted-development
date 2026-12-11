@@ -35,6 +35,10 @@ const root = path.resolve(moduleDir, "../../../..");
 const isMonorepoCheckout = existsSync(path.join(root, "Cargo.toml"));
 
 function resolveMigrateAsset(bundledName: string, repoRelativePath: string): string {
+  if (isMonorepoCheckout) {
+    const repoPath = path.join(root, repoRelativePath);
+    if (existsSync(repoPath)) return repoPath;
+  }
   const bundled = path.resolve(moduleDir, "../assets", bundledName);
   if (existsSync(bundled)) return bundled;
   return path.join(root, repoRelativePath);
