@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 export type SupportedCliTarget = "darwin-arm64" | "linux-x64";
 
-export type ArrustedPackageId = "core" | "auth" | "ui" | "cli-darwin-arm64" | "cli-linux-x64";
+export type ArrustedPackageId = "arrusted" | "cli-darwin-arm64" | "cli-linux-x64";
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
@@ -311,7 +311,7 @@ if (import.meta.main) {
   const outDir = parseCliFlag(args, "--out-dir");
   if (!outDir) {
     throw new Error(
-      "Usage: bun pack-arrusted-packages.ts --out-dir <dir> [--packages core,auth,ui] [--stage-host-cli] [--stage-cli <darwin-arm64|linux-x64> --compiler-bin <path> --cue-bin <path>]",
+      "Usage: bun pack-arrusted-packages.ts --out-dir <dir> [--packages arrusted] [--stage-host-cli] [--stage-cli <darwin-arm64|linux-x64> --compiler-bin <path> --cue-bin <path>]",
     );
   }
 
@@ -343,7 +343,7 @@ if (import.meta.main) {
     }
 
     const rawPackages = parseCliFlag(args, "--packages");
-    const defaultPackages: ArrustedPackageId[] = ["core", "auth", "ui"];
+    const defaultPackages: ArrustedPackageId[] = ["arrusted"];
     if (args.includes("--stage-host-cli")) {
       const hostTarget = detectHostCliTarget();
       if (hostTarget) defaultPackages.unshift(`cli-${hostTarget}`);

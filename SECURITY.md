@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-During the `0.1.x` alpha/pre-release series, security fixes are applied to the latest published `0.1.x` release of `@arrusted/*` (`@arrusted/core`, `@arrusted/auth`, `@arrusted/ui`, `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`.
+During the `0.2.x` pre-release series, security fixes are applied to the latest published `arrusted` package (and `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`.
 
 ## Reporting a Vulnerability
 

@@ -59,7 +59,7 @@ export type GroupedGridProps = GroupedGridSpec & {
 export function GroupedGrid(props: GroupedGridProps) {
   if (!isAdvancedGridBootstrapped()) {
     throw new Error(
-      "GroupedGrid requires bootstrapAdvancedGrid() from '@arrusted/ui/grid-advanced' before rendering.",
+      "GroupedGrid requires bootstrapAdvancedGrid() from 'arrusted/ui/grid-advanced' before rendering.",
     );
   }
   const {

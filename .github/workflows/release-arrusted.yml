@@ -137,23 +137,21 @@ jobs:
             echo "Refusing publish=true from '${CURRENT_REF}'; npm publishing is permitted only from refs/heads/main." >&2
             exit 1
           fi
-      - name: Pack @arrusted/{core,auth,ui} tarballs
+      - name: Pack arrusted tarball
         run: |
           mise exec -- bun .config/mise/scripts/repository/pack-arrusted-packages.ts \
             --out-dir dist-npm/release \
-            --packages core,auth,ui
+            --packages arrusted
           count="$(find dist-npm/release -maxdepth 1 -name '*.tgz' | wc -l | tr -d ' ')"
-          if [[ "${count}" -ne 5 ]]; then
-            echo "Expected 5 packed tarballs in dist-npm/release, found ${count}" >&2
+          if [[ "${count}" -ne 3 ]]; then
+            echo "Expected 3 packed tarballs in dist-npm/release, found ${count}" >&2
             ls -la dist-npm/release >&2
             exit 1
           fi
           ls -lh dist-npm/release/*.tgz
-      - name: Run @arrusted/{core,auth,ui} unit tests
+      - name: Run arrusted unit tests
         run: |
-          mise exec -- vp test --config packages/arrusted/core/vite.config.ts --run
-          mise exec -- vp test --config packages/arrusted/auth/vite.config.ts --run
-          mise exec -- vp test --config packages/arrusted/ui/vite.config.ts --run
+          mise exec -- vp test --config packages/arrusted/arrusted/vite.config.ts --run
       - name: Verify prebuilt tarballs in clean-machine consumer test
         env:
           ARRUSTED_PREBUILT_TARBALL_DIR: ${{ github.workspace }}/dist-npm/release
@@ -186,17 +184,17 @@ jobs:
         with:
           name: arrusted-npm-release-tarballs
           path: dist-npm/release
-      - name: Verify @arrusted/core + @arrusted/cli-darwin-arm64 compile on macOS
+      - name: Verify arrusted + @arrusted/cli-darwin-arm64 compile on macOS
         run: |
           set -euo pipefail
-          core_matches=(dist-npm/release/arrusted-core-*.tgz)
+          pkg_matches=(dist-npm/release/arrusted-[0-9]*.tgz)
           cli_matches=(dist-npm/release/arrusted-cli-darwin-arm64-*.tgz)
-          if [[ "${#core_matches[@]}" -ne 1 || ! -f "${core_matches[0]}" || "${#cli_matches[@]}" -ne 1 || ! -f "${cli_matches[0]}" ]]; then
-            echo "Expected unique core and darwin-arm64 tarballs in dist-npm/release" >&2
+          if [[ "${#pkg_matches[@]}" -ne 1 || ! -f "${pkg_matches[0]}" || "${#cli_matches[@]}" -ne 1 || ! -f "${cli_matches[0]}" ]]; then
+            echo "Expected unique arrusted and darwin-arm64 tarballs in dist-npm/release" >&2
             ls -la dist-npm/release >&2
             exit 1
           fi
-          core_tgz="${GITHUB_WORKSPACE}/${core_matches[0]}"
+          pkg_tgz="${GITHUB_WORKSPACE}/${pkg_matches[0]}"
           cli_tgz="${GITHUB_WORKSPACE}/${cli_matches[0]}"
           bun_bin="$(mise which bun)"
           node_dir="$(dirname "$(mise which node)")"
@@ -209,7 +207,7 @@ jobs:
             "private": true,
             "type": "module",
             "dependencies": {
-              "@arrusted/core": "file:${core_tgz}",
+              "arrusted": "file:${pkg_tgz}",
               "@arrusted/cli-darwin-arm64": "file:${cli_tgz}"
             },
             "overrides": {
@@ -301,7 +299,7 @@ jobs:
           set -euo pipefail
           mise exec --no-deps -- npm install -g npm@12.2.3
           mise exec --no-deps -- npm --version
-      - name: Publish @arrusted/* tarballs in dependency order
+      - name: Publish arrusted tarballs in dependency order
         env:
           DIST_TAG: ${{ inputs.dist_tag }}
           PROMOTE_LATEST: ${{ inputs.promote_latest }}
@@ -317,10 +315,16 @@ jobs:
           export NPM_CONFIG_USERCONFIG="${npmrc}"
           published_specs=()
           skipped_existing="false"
-          for slug in cli-darwin-arm64 cli-linux-x64 core auth ui; do
-            matches=(dist-npm/release/*"arrusted-${slug}-"*.tgz)
+          for slug in cli-darwin-arm64 cli-linux-x64 arrusted; do
+            if [[ "${slug}" == "arrusted" ]]; then
+              matches=(dist-npm/release/arrusted-[0-9]*.tgz)
+              label="arrusted"
+            else
+              matches=(dist-npm/release/*"arrusted-${slug}-"*.tgz)
+              label="@arrusted/${slug}"
+            fi
             if [[ "${#matches[@]}" -ne 1 || ! -f "${matches[0]}" ]]; then
-              echo "Missing unique tarball for @arrusted/${slug}" >&2
+              echo "Missing unique tarball for ${label}" >&2
               ls -la dist-npm/release >&2
               exit 1
             fi

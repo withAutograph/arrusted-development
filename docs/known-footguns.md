@@ -696,7 +696,7 @@ unsaved rows by `tmp:<uuid>` and omits both `record_key` and `new_record_id`
 unless `options.newRecordId` is supplied (`docs/contracts.md`), while
 idempotent replay of policy-enabled creates (`replay_request_subject_missing` in
 `packages/schema-compiler/src/sql_runtime/apply.rs`) requires `new_record_id`.
-`@arrusted/core` `applyPOST` bridges both by deriving a deterministic
+`arrusted` `applyPOST` bridges both by deriving a deterministic
 `new_record_id` from `(appId, customerId, idempotency_key, writeIndex)` when a
 create omits both subject fields.
 

@@ -4,9 +4,9 @@
 
 Import shared UI from `@autograph/components` and `@autograph/compositions`,
 record-editing state from `@modules/record-detail`, and grouped enterprise grids
-from `@arrusted/ui/grid-advanced`. The repository TypeScript and frontend
+from `arrusted/ui/grid-advanced`. The repository TypeScript and frontend
 configuration resolve `@autograph/components`, `@autograph/compositions`, and
-`@modules/*` as source aliases; `@arrusted/ui` exposes packaged entrypoints that
+`@modules/*` as source aliases; `arrusted/ui` exposes packaged entrypoints that
 keep optional enterprise grid modules out of the base bundle.
 
 | User task                       | Surface or composition                       | Host responsibility                                             |
@@ -14,7 +14,7 @@ keep optional enterprise grid modules out of the base bundle.
 | Browse records                  | `ListWorkspace`                              | Supply data, selection, table or `tableSlot`, and actions       |
 | Filter, sort, and pick columns  | `OperationalDataTable`, `TableControls`      | Own controlled filter, sort, search, and visible-column state   |
 | Save per-user table preferences | `TableViewManager`                           | Supply a `TableViewAdapter` and apply selected `TableViewState` |
-| Group rows with subtotals       | `GroupedGrid` (`@arrusted/ui/grid-advanced`) | Call `bootstrapAdvancedGrid()` once and supply `groupBy` specs  |
+| Group rows with subtotals       | `GroupedGrid` (`arrusted/ui/grid-advanced`) | Call `bootstrapAdvancedGrid()` once and supply `groupBy` specs  |
 | Review a queue of records       | `ReviewWorkspace`                            | Change the selected item and handle review decisions            |
 | Inspect or edit one record      | `RecordDetailPanel`, `useRecordDetailEditor` | Own reads, validation, conflict handling, and persistence       |
 | Traverse linked records         | `RelationNavigator`                          | Supply authorized record nodes and control `path` state         |
@@ -71,8 +71,8 @@ Choose the table surface that matches the level of interactivity:
 4. **Saved table views (`TableViewManager`):**
    - Pass a `TableViewAdapter` (`list`, `save`, `rename`, `delete`), current `TableViewState` (`filters`, `sort`, `visibleColumnIds`), and `onStateChange`.
    - `createBrowserTableViewAdapter({ storage, appScope, userScope, tableId })` stores per-device preferences in browser storage; pass a host API adapter when views are shared on the server.
-5. **Grouped analytical grids (`GroupedGrid` from `@arrusted/ui/grid-advanced`):**
-   - Import `bootstrapAdvancedGrid` and `GroupedGrid` (or `registerGroupedGridComposition`) from `@arrusted/ui/grid-advanced` so `ag-grid-enterprise` stays out of the base `@arrusted/ui` bundle.
+5. **Grouped analytical grids (`GroupedGrid` from `arrusted/ui/grid-advanced`):**
+   - Import `bootstrapAdvancedGrid` and `GroupedGrid` (or `registerGroupedGridComposition`) from `arrusted/ui/grid-advanced` so `ag-grid-enterprise` stays out of the base `arrusted/ui` bundle.
    - Call `bootstrapAdvancedGrid()` once at app startup (passing your license key or `{ allowTrial: true }` in local development) before rendering `GroupedGrid` with `columns`, `rows`, `groupBy`, and optional `showGrandTotal`.
 
 See `packages/design-systems/core/stories/operational-table-views.stories.tsx`,
@@ -252,7 +252,7 @@ selection indicators retain their semantic colors.
 
 ## Verify the generated app
 
-1. Check all imports against the public catalog and entrypoints (`@autograph/components`, `@autograph/compositions`, `@modules/record-detail`, `@arrusted/ui/grid-advanced`).
+1. Check all imports against the public catalog and entrypoints (`@autograph/components`, `@autograph/compositions`, `@modules/record-detail`, `arrusted/ui/grid-advanced`).
 2. Validate generated specs with the `agent` trust tier (or `saved_view` for persisted view payloads).
 3. Test navigation, filter/sort/view state transitions, and host action callbacks.
 4. Test empty, loading, and failed states, plus SSR markup when rendering documents on the server.

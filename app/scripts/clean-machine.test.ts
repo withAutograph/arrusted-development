@@ -211,21 +211,21 @@ manifest: #AppManifest & {
 function consumerPageTsx(tier: "basic" | "advanced"): string {
   const bootstrapImport =
     tier === "advanced"
-      ? 'import { bootstrapAdvancedGrid } from "@arrusted/ui/grid-advanced";\n'
+      ? 'import { bootstrapAdvancedGrid } from "arrusted/ui/grid-advanced";\n'
       : "";
   const uiBootstrapExport = tier === "basic" ? "  bootstrapBasicGrid,\n" : "";
   const bootstrapCall = tier === "advanced" ? "bootstrapAdvancedGrid();" : "bootstrapBasicGrid();";
   return `"use client";
 
 import { useMemo } from "react";
-import { useSession } from "@arrusted/auth/client";
-${bootstrapImport}import { createFetchKernelClient, useActiveSchema } from "@arrusted/core/client";
+import { useSession } from "arrusted/auth/client";
+${bootstrapImport}import { createFetchKernelClient, useActiveSchema } from "arrusted/client";
 import {
 ${uiBootstrapExport}  Button,
   EditableRowVersionGrid,
   useEditableRowVersionGrid,
   useRecordReads,
-} from "@arrusted/ui";
+} from "arrusted/ui";
 
 ${bootstrapCall}
 
@@ -293,7 +293,7 @@ beforeAll(async () => {
       cueBinary: whichBinary("cue"),
     });
     try {
-      for (const pkg of [`cli-${hostCliTarget}`, "core", "auth", "ui"] as const) {
+      for (const pkg of [`cli-${hostCliTarget}`, "arrusted"] as const) {
         packArrustedPackage({ repoRoot, packageName: pkg, outDir: tarballDir });
       }
     } finally {
@@ -331,7 +331,7 @@ suite(
 
     // 2. Inspect packed tarballs to guarantee zero leaked workspace:*, catalog:, or source export conditions
     const tgzFiles = readdirSync(tarballDir).filter((f) => f.endsWith(".tgz"));
-    expect(tgzFiles.length).toBeGreaterThanOrEqual(4);
+    expect(tgzFiles.length).toBeGreaterThanOrEqual(2);
     const tarballByPkg: Record<string, string> = {};
     const hostCliPkgName = `@arrusted/cli-${hostCliTarget}`;
     const otherCliPkgName = `@arrusted/cli-${otherCliTarget}`;
@@ -360,7 +360,7 @@ suite(
         peerDependencies?: Record<string, string>;
         optionalDependencies?: Record<string, string>;
       };
-      expect(manifest.version).toBe("0.1.0-alpha.4");
+      expect(manifest.version).toBe("0.2.0-alpha.1");
       expect(manifest.license).toBe(
         manifest.name.startsWith("@arrusted/cli-") ? "MIT AND Apache-2.0" : "MIT",
       );
@@ -384,26 +384,21 @@ suite(
         }
       }
 
-      if (manifest.name === "@arrusted/core") {
+      if (manifest.name === "arrusted") {
         expect(manifest.optionalDependencies).toEqual({
-          "@arrusted/cli-darwin-arm64": "0.1.0-alpha.4",
-          "@arrusted/cli-linux-x64": "0.1.0-alpha.4",
+          "@arrusted/cli-darwin-arm64": "0.2.0-alpha.1",
+          "@arrusted/cli-linux-x64": "0.2.0-alpha.1",
         });
+        expect(manifest.dependencies).not.toHaveProperty("ag-grid-enterprise");
+        expect(manifest.peerDependencies?.["ag-grid-enterprise"]).toBe("33.3.0");
       }
       if (manifest.name.startsWith("@arrusted/cli-")) {
         expect(archiveEntries).toContain("package/bin/schema-compiler");
         expect(archiveEntries).toContain("package/bin/cue");
         expect(archiveEntries).toContain("package/THIRD_PARTY_NOTICES.md");
       }
-      if (manifest.name === "@arrusted/auth") {
-        expect(manifest.peerDependencies?.["@arrusted/core"]).toBe(">=0.1.0-alpha.4 <0.2.0");
-        expect(manifest.dependencies).toBeUndefined();
-      }
-      if (manifest.name === "@arrusted/ui") {
-        expect(manifest.dependencies).not.toHaveProperty("ag-grid-enterprise");
-        expect(manifest.peerDependencies?.["ag-grid-enterprise"]).toBe("33.3.0");
-      }
     }
+    expect(tarballByPkg.arrusted).toBeTruthy();
     expect(tarballByPkg[hostCliPkgName]).toBeTruthy();
 
     // 3. Scaffold a brand-new standalone Next.js 16 + Tailwind v4 app outside the monorepo
@@ -430,9 +425,7 @@ suite(
             build: "next build",
           },
           dependencies: {
-            "@arrusted/core": `file:${tarballByPkg["@arrusted/core"]}`,
-            "@arrusted/auth": `file:${tarballByPkg["@arrusted/auth"]}`,
-            "@arrusted/ui": `file:${tarballByPkg["@arrusted/ui"]}`,
+            arrusted: `file:${tarballByPkg.arrusted}`,
             "better-auth": rootCatalog["better-auth"],
             next: rootCatalog.next,
             pg: rootCatalog.pg,
@@ -451,7 +444,6 @@ suite(
             typescript: rootCatalog.typescript,
           },
           overrides: {
-            "@arrusted/core": `file:${tarballByPkg["@arrusted/core"]}`,
             [hostCliPkgName]: `file:${tarballByPkg[hostCliPkgName]}`,
           },
         },
@@ -486,7 +478,7 @@ suite(
 
     writeFileSync(
       path.join(consumerDir, "next.config.ts"),
-      `import { nextAppConfig } from "@arrusted/core/next";
+      `import { nextAppConfig } from "arrusted/next";
 export default nextAppConfig();
 `,
     );
@@ -529,8 +521,8 @@ export default nextAppConfig();
     writeFileSync(
       path.join(consumerDir, "lib/server.ts"),
       `import path from "node:path";
-import { createAppAuth } from "@arrusted/auth/server";
-import { createAppRoutes, createGeneratedAppRuntime, ResilientPool } from "@arrusted/core";
+import { createAppAuth } from "arrusted/auth/server";
+import { createAppRoutes, createGeneratedAppRuntime, ResilientPool } from "arrusted";
 import { definition } from "../.generated/release/data-operations";
 
 const releaseDirectory = path.join(process.cwd(), ".generated/release");
@@ -581,7 +573,7 @@ export function getRoutes() {
     mkdirSync(path.join(consumerDir, "app/api/auth/[...all]"), { recursive: true });
     writeFileSync(
       path.join(consumerDir, "app/api/auth/[...all]/route.ts"),
-      `import { toNextJsHandler } from "@arrusted/auth/server";
+      `import { toNextJsHandler } from "arrusted/auth/server";
 import { appAuth } from "../../../../lib/server";
 
 export const { GET, POST } = toNextJsHandler(appAuth.auth);
@@ -660,7 +652,7 @@ export default async function CompaniesServerPage() {
     writeFileSync(
       path.join(consumerDir, "app/globals.css"),
       `@import "tailwindcss";
-@import "@arrusted/ui/styles.css";
+@import "arrusted/ui/styles.css";
 `,
     );
 
@@ -694,7 +686,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     const buildMeta = JSON.parse(
       readFileSync(path.join(consumerDir, ".generated/build.json"), "utf8"),
     ) as { packageVersion?: string };
-    expect(buildMeta.packageVersion).toBe("0.1.0-alpha.4");
+    expect(buildMeta.packageVersion).toBe("0.2.0-alpha.1");
 
     const migrationEnv = {
       MIGRATION_DATABASE_URL: ownerDatabaseUrl,
@@ -755,10 +747,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       });
       expect(openSignUpRes.ok).toBe(false);
 
-      // Provision Alice via `arrusted-auth people add` (secret written to 0600 auth_crm--alice@acme.test.txt)
+      // Provision Alice via `arrusted auth people add` (secret written to 0600 auth_crm--alice@acme.test.txt)
       const addOut = runClean(
-        path.join(consumerDir, "node_modules/.bin/arrusted-auth"),
+        path.join(consumerDir, "node_modules/.bin/arrusted"),
         [
+          "auth",
           "people",
           "add",
           "alice@acme.test",
@@ -786,8 +779,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
       // Provision Bob: secret is written to a 0600 file and never echoed to stdout
       const bobAddOut = runClean(
-        path.join(consumerDir, "node_modules/.bin/arrusted-auth"),
+        path.join(consumerDir, "node_modules/.bin/arrusted"),
         [
+          "auth",
           "people",
           "add",
           "bob@acme.test",
@@ -905,10 +899,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       const companiesHtml = await companiesHtmlRes.text();
       expect(companiesHtml).toContain("Acme Labs");
 
-      // `arrusted-auth people remove` revokes session & kernel membership immediately
+      // `arrusted auth people remove` revokes session & kernel membership immediately
       const removeOut = runClean(
-        path.join(consumerDir, "node_modules/.bin/arrusted-auth"),
-        ["people", "remove", "alice@acme.test", "--org", "acme", "--schema", "auth_crm"],
+        path.join(consumerDir, "node_modules/.bin/arrusted"),
+        ["auth", "people", "remove", "alice@acme.test", "--org", "acme", "--schema", "auth_crm"],
         {
           cwd: consumerDir,
           env: { AUTH_DATABASE_URL: crmDatabaseUrl },
@@ -927,8 +921,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
     // 7. Re-add Alice, evolve schema additively (v2), migrate, then undo back to v1!
     runClean(
-      path.join(consumerDir, "node_modules/.bin/arrusted-auth"),
-      ["people", "add", "alice@acme.test", "--org", "acme", "--schema", "auth_crm"],
+      path.join(consumerDir, "node_modules/.bin/arrusted"),
+      ["auth", "people", "add", "alice@acme.test", "--org", "acme", "--schema", "auth_crm"],
       { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
     );
 
