@@ -1443,8 +1443,147 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
   ).rejects.toThrow("contract_validation_failed");
 
   const discardedList = await reviewerOps.drafts.list({ status: "discarded" });
-  expect(discardedList.find((entry) => entry.id === draft2.id)?.notes).toBe("Wrong target");
+  const discardedEntry = discardedList.find((entry) => entry.id === draft2.id);
+  expect(discardedEntry?.notes).toBe("Initial proposal");
+  expect(discardedEntry?.discard_reason).toBe("Wrong target");
   expect((await reviewerOps.employee.get({ key: recordKey, asOf }))?.name).toBe("Drafted Employee");
+});
+
+test("drafts.diff returns typed and labeled changes and drafts.replace atomically replaces or rolls back", async () => {
+  const runId = randomUUID();
+  const agentOps = createOperations(
+    runtime.dataContext({
+      actorId: "triage-agent",
+      sourceKind: "agent",
+      sourceRef: runId,
+      authorize: async () => {},
+    }),
+  );
+  const reviewerOps = createOperations(
+    runtime.dataContext({
+      actorId: "reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+
+  await agentOps.agentRuns.record({ runId, status: "recorded" });
+
+  // Create a baseline employee and asset on mainline so diff shows text, enum, and relation changes.
+  const ownerCreate = reviewerOps.employee.writes.create({ name: "Baseline Owner" });
+  const assetCreate = reviewerOps.asset.writes.create({
+    title: "Original Laptop",
+    status: "available",
+  });
+  await reviewerOps.apply({
+    writes: [ownerCreate, assetCreate],
+    effectiveStart: asOf,
+    idempotencyKey: `diff-baseline-${randomUUID()}`,
+  });
+  const ownerKey = { type: "record_id" as const, value: ownerCreate.recordId };
+  const assetKey = { type: "record_id" as const, value: assetCreate.recordId };
+  const owner = (await reviewerOps.employee.get({ key: ownerKey, asOf }))!;
+  const baseline = (await reviewerOps.asset.get({ key: assetKey, asOf }))!;
+
+  // Stage a draft updating text, enum, and relation fields, then inspect drafts.diff().
+  const draft1 = await agentOps.apply({
+    writes: [
+      agentOps.asset.writes.update(baseline, {
+        title: "Proposed Laptop",
+        status: "assigned",
+        owner,
+      }),
+    ],
+    mode: "draft",
+    notes: "Original agent proposal",
+    effectiveStart: asOf,
+    idempotencyKey: `diff-draft-1-${randomUUID()}`,
+  });
+  const diff = await reviewerOps.drafts.diff(draft1.id);
+  expect(diff.changeSetId).toBe(draft1.id);
+  expect(diff.records).toHaveLength(1);
+  const recDiff = diff.records[0]!;
+  expect(recDiff.modelId).toBe("asset");
+  expect(recDiff.modelName).toBe("asset");
+  expect(recDiff.recordId).toBe(assetCreate.recordId);
+  expect(recDiff.stage).toBe("draft");
+  const titleDiff = recDiff.fields.find((f) => f.fieldName === "title");
+  expect(titleDiff?.before).toBe("Original Laptop");
+  expect(titleDiff?.after).toBe("Proposed Laptop");
+  const statusDiff = recDiff.fields.find((f) => f.fieldName === "status");
+  expect(statusDiff?.before).toBe("available");
+  expect(statusDiff?.after).toBe("assigned");
+  expect(statusDiff?.beforeLabel).toBeTruthy();
+  expect(statusDiff?.afterLabel).toBeTruthy();
+  const ownerDiff = recDiff.fields.find((f) => f.fieldName === "owner");
+  expect(ownerDiff?.before).toBeNull();
+  expect(ownerDiff?.after).toBe(ownerCreate.recordId);
+  expect(ownerDiff?.targetModel).toBe("employee");
+
+  // Replacing with a failing write rolls back the discard atomically so draft1 stays pending.
+  await expect(
+    reviewerOps.drafts.replace(draft1.id, {
+      writes: [
+        reviewerOps.asset.writes.update(randomUUID(), {
+          title: "Missing target",
+        }),
+      ],
+      reason: "Should roll back",
+      notes: "Should not persist",
+      effectiveStart: asOf,
+      idempotencyKey: `replace-fail-${randomUUID()}`,
+    }),
+  ).rejects.toThrow();
+  const stillPending = await reviewerOps.drafts.list();
+  expect(stillPending.some((entry) => entry.id === draft1.id)).toBe(true);
+
+  // Atomically replace draft1 with corrected writes.
+  const replaceKey = `replace-ok-${randomUUID()}`;
+  const replaced = await reviewerOps.drafts.replace(draft1.id, {
+    writes: [
+      reviewerOps.asset.writes.update(baseline, {
+        title: "Corrected Laptop",
+        status: "assigned",
+        owner,
+      }),
+    ],
+    reason: "Fixed typo in proposed title",
+    notes: "Corrected by reviewer",
+    effectiveStart: asOf,
+    idempotencyKey: replaceKey,
+  });
+  expect(replaced.discarded_change_set_id).toBe(draft1.id);
+  expect(replaced.id).toBeGreaterThan(draft1.id);
+
+  // Exact idempotent replay returns the same replacement receipt.
+  const replayed = await reviewerOps.drafts.replace(draft1.id, {
+    writes: [
+      reviewerOps.asset.writes.update(baseline, {
+        title: "Corrected Laptop",
+        status: "assigned",
+        owner,
+      }),
+    ],
+    reason: "Fixed typo in proposed title",
+    notes: "Corrected by reviewer",
+    effectiveStart: asOf,
+    idempotencyKey: replaceKey,
+  });
+  expect(replayed).toEqual(replaced);
+
+  // Original draft is discarded with discard_reason & replaced_by_change_set_id while notes are preserved.
+  const discardedAfterReplace = await reviewerOps.drafts.list({ status: "discarded" });
+  const original = discardedAfterReplace.find((entry) => entry.id === draft1.id);
+  expect(original?.notes).toBe("Original agent proposal");
+  expect(original?.discard_reason).toBe("Fixed typo in proposed title");
+  expect(original?.replaced_by_change_set_id).toBe(replaced.id);
+
+  // Approve replacement and verify mainline reflects the corrected values.
+  await reviewerOps.drafts.approve(replaced.id);
+  const finalAsset = await reviewerOps.asset.get({ key: assetKey, asOf });
+  expect(finalAsset?.title).toBe("Corrected Laptop");
+  expect(finalAsset?.status).toBe("assigned");
+  expect(finalAsset?.owner).toEqual(ownerKey);
 });
 
 test("agent dataContext requires sourceRef at creation and carries it on create, update, delete, and apply with per-call override", async () => {

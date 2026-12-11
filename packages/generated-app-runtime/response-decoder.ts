@@ -1,11 +1,19 @@
 import type {
   AppliedChangeSet,
+  ChangeSetDiff,
+  CustomFieldDiff,
+  CustomFieldValue,
   DraftSummary,
+  EnumAuditHydratedValue,
+  FieldDiff,
   FieldHistoryEntry,
   FieldValue,
   MoneyRatePeriod,
+  RecordDiff,
   RecordKey,
+  SchemaRevisionId,
   StoredAgentRun,
+  VersionStage,
 } from "../contracts";
 import { isIso3166Alpha2Code, isIso4217TenderCurrencyCode } from "../engines/reference-data/index";
 import type { DataField, DataModel } from "./data";
@@ -866,6 +874,201 @@ export function createResponseDecoder({
 
 export const decodeAppliedChangeSet = responseAppliedChangeSet;
 
+export type ReplacedDraftChangeSet = {
+  id: number;
+  schema_revision_id: SchemaRevisionId;
+  discarded_change_set_id: number;
+};
+
+export function decodeReplacedDraftChangeSet(
+  value: unknown,
+  operation = "kernel_replace_draft_change_set",
+): ReplacedDraftChangeSet {
+  const receipt = responseObject(operation, "response", value);
+  responseKeys(operation, "response", receipt, [
+    "id",
+    "schema_revision_id",
+    "discarded_change_set_id",
+  ]);
+  for (const property of ["id", "schema_revision_id", "discarded_change_set_id"]) {
+    if (!responseHas(receipt, property))
+      responseFailure(operation, `response.${property}`, "present property");
+  }
+  return {
+    id: responseSafeInteger(operation, "response.id", receipt.id),
+    schema_revision_id: responseHistorySchemaRevisionId(
+      operation,
+      "response.schema_revision_id",
+      receipt.schema_revision_id,
+    ),
+    discarded_change_set_id: responseSafeInteger(
+      operation,
+      "response.discarded_change_set_id",
+      receipt.discarded_change_set_id,
+    ),
+  };
+}
+
+function responseEnumAudit(
+  operation: string,
+  path: string,
+  value: unknown,
+): EnumAuditHydratedValue {
+  const hydrated = responseObject(operation, path, value);
+  responseKeys(operation, path, hydrated, [
+    "option_id",
+    "event_schema_revision_id",
+    "event_label",
+    "current_label",
+  ]);
+  for (const property of ["option_id", "event_schema_revision_id", "event_label"]) {
+    if (!responseHas(hydrated, property))
+      responseFailure(operation, `${path}.${property}`, "present property");
+  }
+  return {
+    option_id: responseString(operation, `${path}.option_id`, hydrated.option_id),
+    event_schema_revision_id: responseHistorySchemaRevisionId(
+      operation,
+      `${path}.event_schema_revision_id`,
+      hydrated.event_schema_revision_id,
+    ),
+    event_label: responseString(operation, `${path}.event_label`, hydrated.event_label),
+    ...responseOptionalNullable(hydrated, "current_label", (v) =>
+      responseString(operation, `${path}.current_label`, v),
+    ),
+  };
+}
+
+export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
+  const operation = "kernel_change_set_diff";
+  const row = responseObject(operation, "response", value);
+  responseKeys(operation, "response", row, ["change_set_id", "source_change_set_id", "records"]);
+  for (const property of ["change_set_id", "source_change_set_id", "records"]) {
+    if (!responseHas(row, property))
+      responseFailure(operation, `response.${property}`, "present property");
+  }
+  if (!Array.isArray(row.records)) responseFailure(operation, "response.records", "array");
+  const decodeFieldDiff = (
+    entry: unknown,
+    path: string,
+    custom: boolean,
+  ): FieldDiff | CustomFieldDiff => {
+    const diff = responseObject(operation, path, entry);
+    responseKeys(operation, path, diff, [
+      "field_id",
+      "before",
+      "after",
+      "before_enum",
+      "after_enum",
+    ]);
+    if (!responseHas(diff, "field_id"))
+      responseFailure(operation, `${path}.field_id`, "present property");
+    const decodeSide = (side: "before" | "after") => {
+      const raw = diff[side];
+      if (raw === undefined || raw === null) return raw;
+      const decoded = responseFieldValue(operation, `${path}.${side}`, raw);
+      if (custom && ["relation_list", "json", "schema_lifecycle"].includes(decoded.type)) {
+        responseFailure(operation, `${path}.${side}.type`, "custom field value type");
+      }
+      return decoded;
+    };
+    const before = decodeSide("before");
+    const after = decodeSide("after");
+    return {
+      field_id: responseString(operation, `${path}.field_id`, diff.field_id),
+      ...(before === undefined ? {} : { before: before as FieldValue | CustomFieldValue | null }),
+      ...(after === undefined ? {} : { after: after as FieldValue | CustomFieldValue | null }),
+      ...responseOptionalNullable(diff, "before_enum", (v) =>
+        responseEnumAudit(operation, `${path}.before_enum`, v),
+      ),
+      ...responseOptionalNullable(diff, "after_enum", (v) =>
+        responseEnumAudit(operation, `${path}.after_enum`, v),
+      ),
+    } as FieldDiff | CustomFieldDiff;
+  };
+  const records: RecordDiff[] = row.records.map((entry, index) => {
+    const path = `response.records[${index}]`;
+    const rec = responseObject(operation, path, entry);
+    responseKeys(operation, path, rec, [
+      "model_id",
+      "record_id",
+      "external_key",
+      "version_id",
+      "change_set_id",
+      "stage",
+      "effective_start",
+      "effective_end",
+      "before_tombstones_record",
+      "after_tombstones_record",
+      "before_untombstones_record",
+      "after_untombstones_record",
+      "fields",
+      "custom_fields",
+    ]);
+    const stage = responseString(operation, `${path}.stage`, rec.stage);
+    if (stage !== "mainline" && stage !== "draft" && stage !== "discarded" && stage !== "reverted")
+      responseFailure(operation, `${path}.stage`, "version stage");
+    if (!Array.isArray(rec.fields)) responseFailure(operation, `${path}.fields`, "array");
+    if (!Array.isArray(rec.custom_fields))
+      responseFailure(operation, `${path}.custom_fields`, "array");
+    return {
+      model_id: responseString(operation, `${path}.model_id`, rec.model_id),
+      record_id: responseUuid(operation, `${path}.record_id`, rec.record_id),
+      ...responseOptionalNullable(rec, "external_key", (v) =>
+        responseString(operation, `${path}.external_key`, v),
+      ),
+      version_id: responseUuid(operation, `${path}.version_id`, rec.version_id),
+      change_set_id: responseSafeInteger(operation, `${path}.change_set_id`, rec.change_set_id),
+      stage: stage as VersionStage,
+      effective_start: responseDate(operation, `${path}.effective_start`, rec.effective_start),
+      ...responseOptionalNullable(rec, "effective_end", (v) =>
+        responseDate(operation, `${path}.effective_end`, v),
+      ),
+      before_tombstones_record: responseBoolean(
+        operation,
+        `${path}.before_tombstones_record`,
+        rec.before_tombstones_record,
+      ),
+      after_tombstones_record: responseBoolean(
+        operation,
+        `${path}.after_tombstones_record`,
+        rec.after_tombstones_record,
+      ),
+      before_untombstones_record: responseBoolean(
+        operation,
+        `${path}.before_untombstones_record`,
+        rec.before_untombstones_record,
+      ),
+      after_untombstones_record: responseBoolean(
+        operation,
+        `${path}.after_untombstones_record`,
+        rec.after_untombstones_record,
+      ),
+      fields: rec.fields.map(
+        (fieldEntry, fieldIndex) =>
+          decodeFieldDiff(fieldEntry, `${path}.fields[${fieldIndex}]`, false) as FieldDiff,
+      ),
+      custom_fields: rec.custom_fields.map(
+        (fieldEntry, fieldIndex) =>
+          decodeFieldDiff(
+            fieldEntry,
+            `${path}.custom_fields[${fieldIndex}]`,
+            true,
+          ) as CustomFieldDiff,
+      ),
+    };
+  });
+  return {
+    change_set_id: responseSafeInteger(operation, "response.change_set_id", row.change_set_id),
+    source_change_set_id: responseSafeInteger(
+      operation,
+      "response.source_change_set_id",
+      row.source_change_set_id,
+    ),
+    records,
+  };
+}
+
 export function decodeDraftList(value: unknown): DraftSummary[] {
   const operation = "kernel_list_draft_change_sets";
   if (!Array.isArray(value)) responseFailure(operation, "response", "array");
@@ -880,6 +1083,8 @@ export function decodeDraftList(value: unknown): DraftSummary[] {
       "source_ref",
       "change_type_id",
       "notes",
+      "discard_reason",
+      "replaced_by_change_set_id",
       "entry_notes",
       "created_at",
     ]);
@@ -906,6 +1111,12 @@ export function decodeDraftList(value: unknown): DraftSummary[] {
       ),
       ...responseOptionalNullable(row, "notes", (v) =>
         responseString(operation, `${path}.notes`, v),
+      ),
+      ...responseOptionalNullable(row, "discard_reason", (v) =>
+        responseString(operation, `${path}.discard_reason`, v),
+      ),
+      ...responseOptionalNullable(row, "replaced_by_change_set_id", (v) =>
+        responseSafeInteger(operation, `${path}.replaced_by_change_set_id`, v),
       ),
       created_at: responseDateTime(operation, `${path}.created_at`, row.created_at),
     };

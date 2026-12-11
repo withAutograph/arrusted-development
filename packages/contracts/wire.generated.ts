@@ -656,6 +656,8 @@ export type DraftSummary = {
   source_ref?: string | null;
   change_type_id?: ChangeTypeId | null;
   notes?: string | null;
+  discard_reason?: string | null;
+  replaced_by_change_set_id?: number | null;
   created_at: string;
 };
 

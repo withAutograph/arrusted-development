@@ -1067,6 +1067,10 @@ pub struct DraftSummary {
     pub source_ref: Option<String>,
     pub change_type_id: Option<ChangeTypeId>,
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by_change_set_id: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -2584,7 +2588,7 @@ pub fn list_draft_change_sets(
     let mut tx = tenant_transaction(client, app_id, customer_id)?;
     let rows = tx.query(
         r#"
-        select id, schema_revision_id, actor_id, source_kind, source_ref, change_type_id, notes, created_at
+        select id, schema_revision_id, actor_id, source_kind, source_ref, change_type_id, notes, discard_reason, replaced_by_change_set_id, created_at
         from change_set
         where app_id = $1 and customer_id = $2 and status = 'draft'
         order by created_order desc, id desc
@@ -2603,6 +2607,8 @@ pub fn list_draft_change_sets(
                 .get::<_, Option<String>>("change_type_id")
                 .map(ChangeTypeId::from),
             notes: row.get("notes"),
+            discard_reason: row.get("discard_reason"),
+            replaced_by_change_set_id: row.get("replaced_by_change_set_id"),
             created_at: row.get("created_at"),
         })
         .collect();
@@ -10642,6 +10648,8 @@ fn ensure_substrate_tables(
           request_fingerprint text,
           change_type_id text,
           notes text,
+          discard_reason text,
+          replaced_by_change_set_id bigint,
           created_order bigint not null,
           applied_order bigint,
           created_at timestamptz not null default now(),
@@ -10694,6 +10702,7 @@ fn ensure_substrate_tables(
 
     ensure_schema_revision_metadata_columns(client)?;
     ensure_agent_run_status_column(client)?;
+    ensure_change_set_replacement_columns(client)?;
 
     reject_removed_change_set_contract(client, postgres_catalog)?;
     if mode == MaterializationMode::ValidateExisting {
@@ -11140,6 +11149,16 @@ fn ensure_agent_run_status_column(client: &mut impl GenericClient) -> Result<(),
     client.batch_execute(
         r#"
         alter table agent_run add column if not exists status text not null default 'recorded';
+        "#,
+    )?;
+    Ok(())
+}
+
+fn ensure_change_set_replacement_columns(client: &mut impl GenericClient) -> Result<(), DbError> {
+    client.batch_execute(
+        r#"
+        alter table change_set add column if not exists discard_reason text;
+        alter table change_set add column if not exists replaced_by_change_set_id bigint;
         "#,
     )?;
     Ok(())
@@ -13877,6 +13896,8 @@ fn change_set_columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("request_fingerprint", "text", false),
         ColumnSpec::new("change_type_id", "text", false),
         ColumnSpec::new("notes", "text", false),
+        ColumnSpec::new("discard_reason", "text", false),
+        ColumnSpec::new("replaced_by_change_set_id", "bigint", false),
         ColumnSpec::new("created_order", "bigint", true),
         ColumnSpec::new("applied_order", "bigint", false),
         ColumnSpec::new("created_at", "timestamp with time zone", true).with_default("now()"),

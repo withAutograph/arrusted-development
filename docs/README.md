@@ -40,6 +40,7 @@ These docs are the source of truth for Autograph.
 
 ## Other References
 
+- [Drafts and Agent Runs](guides/drafts-and-agent-runs.md): immutable draft replacement model (`drafts.replace` / `kernel_replace_draft_change_set`) and end-to-end typed agent-proposes, person-approves guide.
 - [Vendor Review Queue](vendor-review.md): app contract for server-owned
   review projections, durable decisions, and interaction semantics.
 

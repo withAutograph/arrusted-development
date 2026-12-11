@@ -23,6 +23,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             sql: DISCARD_DRAFT_CHANGE_SET.to_string(),
         },
         RuntimeSqlFunction {
+            signature: "kernel_replace_draft_change_set(jsonb)",
+            sql: REPLACE_DRAFT_CHANGE_SET.to_string(),
+        },
+        RuntimeSqlFunction {
             signature: "kernel_approve_draft_change_set(jsonb)",
             sql: APPROVE_DRAFT_CHANGE_SET.to_string(),
         },
@@ -782,7 +786,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', id, 'schema_revision_id', schema_revision_id, 'actor_id', actor_id,
     'source_kind', source_kind, 'source_ref', source_ref, 'change_type_id', change_type_id,
-    'notes', notes, 'entry_notes', entry_notes, 'created_at', created_at
+    'notes', notes, 'discard_reason', discard_reason, 'replaced_by_change_set_id', replaced_by_change_set_id,
+    'entry_notes', entry_notes, 'created_at', created_at
   ) order by created_order desc, id desc), '[]'::jsonb) into result
   from change_set where change_set.app_id = kernel_draft_api.app_id
     and change_set.customer_id = kernel_draft_api.customer_id and status = listed_status;
@@ -883,13 +888,17 @@ create or replace function kernel_discard_draft_change_set(request jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
 <<kernel_draft_api>>
-declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
+declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; reason text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
   if app_id is null or btrim(app_id) = '' then return kernel_draft_contract_error('app_id', 'required', 'app_id is required'); end if;
   if customer_id is null or btrim(customer_id) = '' then return kernel_draft_contract_error('customer_id', 'required', 'customer_id is required'); end if;
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
+  if request ? 'reason' and jsonb_typeof(request->'reason') not in ('string', 'null') then
+    return kernel_draft_contract_error('reason', 'invalid', 'reason must be a string or null');
+  end if;
+  reason := request->>'reason';
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
   select schema_revision_id, status into revision_id, current_status from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
@@ -904,13 +913,158 @@ begin
     execute format('update %I set stage=''discarded'' where change_set_id=$1 and app_id=$2 and customer_id=$3 and stage=''draft''%s', version_table, version_filter) using change_set_id, app_id, customer_id;
     execute format('update %I r set external_key=null where r.app_id=$1 and r.customer_id=$2%s and r.external_key is not null and exists (select 1 from %I d where d.record_id=r.id and d.app_id=r.app_id and d.customer_id=r.customer_id%s and d.change_set_id=$3 and d.stage=''discarded'') and not exists (select 1 from %I a where a.record_id=r.id and a.app_id=r.app_id and a.customer_id=r.customer_id%s and a.stage in (''draft'',''mainline''))', record_table, record_filter, version_table, kernel_draft_model_filter(model,'d'), version_table, kernel_draft_model_filter(model,'a')) using app_id, customer_id, change_set_id;
   end loop;
-  update change_set set status='discarded' where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
+  update change_set set status='discarded', discard_reason=reason where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
   -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
   perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
-exception when others then
-  if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
-  return kernel_draft_error('database_error', 'Database operation failed');
+exception
+  when serialization_failure then
+    raise;
+  when others then
+    if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
+    return kernel_draft_error('database_error', 'Database operation failed');
+end
+$kernel$;
+"#;
+
+const REPLACE_DRAFT_CHANGE_SET: &str = r#"
+create or replace function kernel_replace_draft_change_set(request jsonb)
+returns jsonb language plpgsql volatile security invoker set search_path from current
+as $kernel$
+<<kernel_draft_api>>
+declare
+  app_id text;
+  customer_id text;
+  change_set_id bigint;
+  reason text;
+  replacement jsonb;
+  current_status text;
+  existing_discard_reason text;
+  existing_replaced_by bigint;
+  replacement_key text;
+  discard_request jsonb;
+  discard_result jsonb;
+  apply_request jsonb;
+  apply_result jsonb;
+  replacement_id bigint;
+  replacement_revision_id bigint;
+begin
+  if request is null or jsonb_typeof(request) <> 'object' then
+    return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object');
+  end if;
+  app_id := request->>'app_id';
+  customer_id := request->>'customer_id';
+  if app_id is null or btrim(app_id) = '' then
+    return kernel_draft_contract_error('app_id', 'required', 'app_id is required');
+  end if;
+  if customer_id is null or btrim(customer_id) = '' then
+    return kernel_draft_contract_error('customer_id', 'required', 'customer_id is required');
+  end if;
+  begin
+    change_set_id := (request->>'change_set_id')::bigint;
+  exception when others then
+    return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer');
+  end;
+  if request ? 'reason' and jsonb_typeof(request->'reason') not in ('string', 'null') then
+    return kernel_draft_contract_error('reason', 'invalid', 'reason must be a string or null');
+  end if;
+  reason := request->>'reason';
+  replacement := request->'replacement';
+  if replacement is null or jsonb_typeof(replacement) <> 'object' then
+    return kernel_draft_contract_error('replacement', 'required', 'replacement must be a JSON object');
+  end if;
+  if replacement ? 'mode' and replacement->>'mode' <> 'draft' then
+    return kernel_draft_contract_error('replacement.mode', 'invalid', 'replacement mode must be draft');
+  end if;
+  replacement_key := replacement->>'idempotency_key';
+  perform kernel_draft_require_scope(app_id, customer_id);
+  perform set_config('kernel.app_id', app_id, true);
+  perform set_config('kernel.customer_id', customer_id, true);
+  if replacement_key is not null then
+    perform pg_advisory_xact_lock(hashtext('idempotency:' || app_id || ':' || customer_id || ':' || replacement_key)::bigint);
+  end if;
+  apply_request := replacement || jsonb_build_object(
+    'app_id', app_id,
+    'customer_id', customer_id,
+    'mode', 'draft'
+  );
+  select status, discard_reason, replaced_by_change_set_id
+  into current_status, existing_discard_reason, existing_replaced_by
+  from change_set
+  where id = change_set_id
+    and change_set.app_id = kernel_draft_api.app_id
+    and change_set.customer_id = kernel_draft_api.customer_id
+  for update;
+  if not found then
+    perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id));
+  end if;
+  if current_status = 'discarded'
+     and existing_replaced_by is not null
+     and replacement_key is not null
+     and existing_discard_reason is not distinct from reason
+     and exists (
+       select 1 from change_set r
+       where r.id = existing_replaced_by
+         and r.app_id = kernel_draft_api.app_id
+         and r.customer_id = kernel_draft_api.customer_id
+         and r.idempotency_key = replacement_key
+     ) then
+    apply_result := kernel_apply_change_set(apply_request);
+    if coalesce((apply_result->>'ok')::boolean, false)
+       and (apply_result->'data'->>'id')::bigint = existing_replaced_by then
+      return kernel_draft_ok(jsonb_build_object(
+        'id', existing_replaced_by,
+        'schema_revision_id', (apply_result->'data'->>'schema_revision_id')::bigint,
+        'discarded_change_set_id', change_set_id
+      ));
+    end if;
+    if not coalesce((apply_result->>'ok')::boolean, false) then
+      raise exception using errcode = 'AR001', message = apply_result::text;
+    end if;
+    perform kernel_draft_fail('draft_status_conflict', format('cannot replace change_set `%s` with status `%s`', change_set_id, current_status));
+  end if;
+  if current_status <> 'draft' then
+    perform kernel_draft_fail('draft_status_conflict', format('cannot replace change_set `%s` with status `%s`', change_set_id, current_status));
+  end if;
+  if replacement_key is not null and exists (
+    select 1 from change_set c
+    where c.app_id = kernel_draft_api.app_id
+      and c.customer_id = kernel_draft_api.customer_id
+      and c.idempotency_key = replacement_key
+  ) then
+    perform kernel_draft_fail('idempotency_conflict', format('idempotency_key `%s` is already used by another change_set', replacement_key));
+  end if;
+  discard_request := jsonb_build_object(
+    'app_id', app_id,
+    'customer_id', customer_id,
+    'change_set_id', change_set_id
+  ) || case when reason is null then '{}'::jsonb else jsonb_build_object('reason', reason) end;
+  discard_result := kernel_discard_draft_change_set(discard_request);
+  if not coalesce((discard_result->>'ok')::boolean, false) then
+    raise exception using errcode = 'AR001', message = discard_result::text;
+  end if;
+  apply_result := kernel_apply_change_set(apply_request);
+  if not coalesce((apply_result->>'ok')::boolean, false) then
+    raise exception using errcode = 'AR001', message = apply_result::text;
+  end if;
+  replacement_id := (apply_result->'data'->>'id')::bigint;
+  replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
+  update change_set
+  set replaced_by_change_set_id = replacement_id
+  where id = change_set_id
+    and change_set.app_id = kernel_draft_api.app_id
+    and change_set.customer_id = kernel_draft_api.customer_id;
+  return kernel_draft_ok(jsonb_build_object(
+    'id', replacement_id,
+    'schema_revision_id', replacement_revision_id,
+    'discarded_change_set_id', change_set_id
+  ));
+exception
+  when serialization_failure then
+    raise;
+  when others then
+    if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
+    return kernel_draft_error('database_error', 'Database operation failed');
 end
 $kernel$;
 "#;
@@ -963,7 +1117,7 @@ begin
       perform kernel_draft_fail('authorization_denied', 'session is unavailable');
     end if;
     select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes,
-        'entry_notes', c.entry_notes, 'created_at', c.created_at, 'threads', c.threads) order by c.created_order desc, c.id desc), '[]'::jsonb)
+        'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at, 'threads', c.threads) order by c.created_order desc, c.id desc), '[]'::jsonb)
     into result
     from change_set c
     where c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
@@ -973,7 +1127,7 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   if change_set_id is null then return kernel_draft_contract_error('change_set_id', 'required', 'change_set_id is required'); end if;
   if op = 'get' then
-    select jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes, 'entry_notes', c.entry_notes, 'created_at', c.created_at,
+    select jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes, 'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at,
         'source_kind', c.source_kind, 'source_ref', c.source_ref, 'threads', c.threads)
     into result
     from change_set c

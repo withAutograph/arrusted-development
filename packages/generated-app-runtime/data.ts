@@ -15,16 +15,22 @@ import { isDeepStrictEqual } from "node:util";
 import {
   createResponseDecoder,
   decodeAppliedChangeSet,
+  decodeChangeSetDiff,
   decodeDraftList,
+  decodeReplacedDraftChangeSet,
   decodeStoredAgentRun,
   responseFailure,
+  type ReplacedDraftChangeSet,
 } from "./response-decoder";
 import { KernelFailure } from "../kernel-client/postgres";
 import type { FormError } from "./errors";
 import type {
   AgentRunStatus,
   AppliedChangeSet,
+  CustomFieldDiff,
   DraftSummary,
+  EnumAuditHydratedValue,
+  FieldDiff,
   FieldHistoryEntry,
   FieldValue,
   MoneyRatePeriod,
@@ -32,8 +38,10 @@ import type {
   RecordKey,
   RowVersionWrite,
   StoredAgentRun,
+  VersionStage,
   VisibleRecord,
 } from "../contracts";
+export type { ReplacedDraftChangeSet };
 
 /** The generated manifest is a projection of the normalized compiler contract. */
 export type DataField = {
@@ -473,14 +481,59 @@ export type DraftListInput = {
   sourceKind?: string;
 };
 export type DraftDiscardOptions = {
-  /** Optional discard reason; recorded in the draft's notes in the same transaction before discarding. */
+  /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
   reason?: string;
+};
+export type DraftDiffField = {
+  fieldId: string;
+  fieldName: string;
+  fieldType: string;
+  before: unknown;
+  after: unknown;
+  beforeRaw?: FieldValue | null;
+  afterRaw?: FieldValue | null;
+  beforeLabel?: string | null;
+  afterLabel?: string | null;
+  beforeEnum?: EnumAuditHydratedValue | null;
+  afterEnum?: EnumAuditHydratedValue | null;
+  targetModel?: string | null;
+};
+export type DraftDiffRecord = {
+  modelId: string;
+  modelName: string;
+  recordId: string;
+  externalKey?: string | null;
+  versionId: string;
+  changeSetId: number;
+  stage: VersionStage;
+  effectiveStart: string;
+  effectiveEnd?: string | null;
+  beforeTombstonesRecord: boolean;
+  afterTombstonesRecord: boolean;
+  beforeUntombstonesRecord: boolean;
+  afterUntombstonesRecord: boolean;
+  fields: DraftDiffField[];
+  customFields: DraftDiffField[];
+};
+export type DraftDiff = {
+  changeSetId: number;
+  sourceChangeSetId: number;
+  records: DraftDiffRecord[];
+};
+export type ReplaceDraftInput = WriteOptions & {
+  writes: readonly DataWrite[];
+  /** Optional reason recorded on the discarded original draft's discard_reason column. */
+  reason?: string;
+  changeTypeId?: string;
 };
 export type DraftsClient = {
   list(input?: DraftListInput): Promise<DraftSummary[]>;
+  diff(changeSetId: number): Promise<DraftDiff>;
   approve(changeSetId: number): Promise<AppliedChangeSet>;
   discard(changeSetId: number, options?: DraftDiscardOptions): Promise<AppliedChangeSet>;
   updateNotes(changeSetId: number, notes: string | null): Promise<void>;
+  /** Atomically discards a pending draft and stages a replacement draft in one transaction. */
+  replace(changeSetId: number, input: ReplaceDraftInput): Promise<ReplacedDraftChangeSet>;
 };
 export type RecordAgentRunInput = {
   runId?: string;
@@ -1507,21 +1560,11 @@ export function createDataClient<const D extends DataDefinition>(
     await context.authorize(`${model.id}.${kind}`);
     return context.transaction(run);
   };
-  const apply = async (
+  const prepareApplyIntents = (
     input: ApplyOptions & { writes: readonly DataWrite[] },
-  ): Promise<AppliedChangeSet> => {
-    keys(object(input), [
-      "effectiveStart",
-      "idempotencyKey",
-      "notes",
-      "writes",
-      "mode",
-      "sourceRef",
-      "changeTypeId",
-    ]);
+    mode: "mainline" | "draft",
+  ) => {
     date(input.effectiveStart);
-    const mode = input.mode ?? "mainline";
-    if (mode !== "mainline" && mode !== "draft") invalid("mode must be mainline or draft");
     if (
       input.sourceRef !== undefined &&
       (typeof input.sourceRef !== "string" || !input.sourceRef.trim())
@@ -1558,8 +1601,7 @@ export function createDataClient<const D extends DataDefinition>(
         if (!writeSet.has(dependency as DataWrite))
           invalid("pending create reference must be included in the same atomic batch");
     const capabilities = new Set(intents.map((intent) => `${intent.model}.${intent.kind}`));
-    await Promise.all([...capabilities].map((capability) => context.authorize(capability)));
-    return context.transaction(async (db) => {
+    const buildRequest = async (db: DataSession) => {
       const { active, omitSchemaRevisionId, addedField } = await activeSchemaForOperation(db);
       const writes: RowVersionWrite[] = [];
       for (const intent of intents) {
@@ -1674,6 +1716,28 @@ export function createDataClient<const D extends DataDefinition>(
       };
       if (new TextEncoder().encode(JSON.stringify(request)).length > 1048576)
         invalid("payload exceeds 1 MiB");
+      return request;
+    };
+    return { capabilities, buildRequest };
+  };
+  const apply = async (
+    input: ApplyOptions & { writes: readonly DataWrite[] },
+  ): Promise<AppliedChangeSet> => {
+    keys(object(input), [
+      "effectiveStart",
+      "idempotencyKey",
+      "notes",
+      "writes",
+      "mode",
+      "sourceRef",
+      "changeTypeId",
+    ]);
+    const mode = input.mode ?? "mainline";
+    if (mode !== "mainline" && mode !== "draft") invalid("mode must be mainline or draft");
+    const { capabilities, buildRequest } = prepareApplyIntents(input, mode);
+    await Promise.all([...capabilities].map((capability) => context.authorize(capability)));
+    return context.transaction(async (db) => {
+      const request = await buildRequest(db);
       return decodeReceipt(await db.call("kernel_apply_change_set", request));
     });
   };
@@ -1681,6 +1745,55 @@ export function createDataClient<const D extends DataDefinition>(
     if (typeof changeSetId !== "number" || !Number.isSafeInteger(changeSetId) || changeSetId <= 0)
       invalid("changeSetId must be a positive integer");
     return changeSetId;
+  };
+  const unwrapDiffValue = (value: FieldValue | null | undefined): unknown => {
+    if (value === undefined || value === null) return null;
+    if (value.type === "relation") return value.value.value;
+    if (value.type === "relation_list") return value.value.map((entry) => entry.value);
+    return value.value;
+  };
+  const resolveEnumLabel = (
+    field: DataField | undefined,
+    raw: FieldValue | null | undefined,
+    hydrated: EnumAuditHydratedValue | null | undefined,
+  ): string | null | undefined => {
+    if (hydrated) return hydrated.current_label ?? hydrated.event_label;
+    if (raw?.type === "enum" && field?.option_set) {
+      const option = field.option_set.find((entry) => entry.id === raw.value);
+      if (option && typeof option.label === "string") return option.label;
+    }
+    return undefined;
+  };
+  const enrichDiffField = (
+    model: DataModel | undefined,
+    entry: FieldDiff | CustomFieldDiff,
+  ): DraftDiffField => {
+    const field = model?.fields.find((candidate) => candidate.id === entry.field_id);
+    const beforeRaw = (entry.before ?? null) as FieldValue | null;
+    const afterRaw = (entry.after ?? null) as FieldValue | null;
+    const fieldType = field?.type ?? afterRaw?.type ?? beforeRaw?.type ?? "unknown";
+    const beforeLabel = resolveEnumLabel(field, beforeRaw, entry.before_enum);
+    const afterLabel = resolveEnumLabel(field, afterRaw, entry.after_enum);
+    const targetModel =
+      field?.target_model !== undefined
+        ? field.target_model
+        : fieldType === "relation" || fieldType === "relation_list"
+          ? null
+          : undefined;
+    return {
+      fieldId: entry.field_id,
+      fieldName: field?.name ?? entry.field_id,
+      fieldType,
+      before: unwrapDiffValue(beforeRaw),
+      after: unwrapDiffValue(afterRaw),
+      beforeRaw,
+      afterRaw,
+      ...(beforeLabel !== undefined ? { beforeLabel } : {}),
+      ...(afterLabel !== undefined ? { afterLabel } : {}),
+      ...(entry.before_enum !== undefined ? { beforeEnum: entry.before_enum } : {}),
+      ...(entry.after_enum !== undefined ? { afterEnum: entry.after_enum } : {}),
+      ...(targetModel !== undefined ? { targetModel } : {}),
+    };
   };
   const drafts: DraftsClient = {
     list: async (input) => {
@@ -1706,6 +1819,39 @@ export function createDataClient<const D extends DataDefinition>(
           : summaries.filter((entry) => entry.source_kind === input.sourceKind);
       });
     },
+    diff: async (changeSetId) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      await context.authorize("drafts.diff");
+      return context.transaction(async (db) => {
+        const wire = decodeChangeSetDiff(
+          await db.call("kernel_change_set_diff", { change_set_id: idValue }),
+        );
+        return {
+          changeSetId: wire.change_set_id,
+          sourceChangeSetId: wire.source_change_set_id,
+          records: wire.records.map((record) => {
+            const model = models.get(record.model_id);
+            return {
+              modelId: record.model_id,
+              modelName: model?.name ?? record.model_id,
+              recordId: record.record_id,
+              ...(record.external_key !== undefined ? { externalKey: record.external_key } : {}),
+              versionId: record.version_id,
+              changeSetId: record.change_set_id,
+              stage: record.stage,
+              effectiveStart: record.effective_start,
+              ...(record.effective_end !== undefined ? { effectiveEnd: record.effective_end } : {}),
+              beforeTombstonesRecord: record.before_tombstones_record,
+              afterTombstonesRecord: record.after_tombstones_record,
+              beforeUntombstonesRecord: record.before_untombstones_record,
+              afterUntombstonesRecord: record.after_untombstones_record,
+              fields: record.fields.map((entry) => enrichDiffField(model, entry)),
+              customFields: record.custom_fields.map((entry) => enrichDiffField(model, entry)),
+            };
+          }),
+        };
+      });
+    },
     approve: async (changeSetId) => {
       const idValue = positiveChangeSetId(changeSetId);
       await context.authorize("drafts.approve");
@@ -1724,21 +1870,15 @@ export function createDataClient<const D extends DataDefinition>(
           invalid("reason must be a string");
       }
       await context.authorize("drafts.discard");
-      return context.transaction(async (db) => {
-        if (options?.reason !== undefined) {
-          const pending = decodeDraftList(await db.call("kernel_list_draft_change_sets", {}));
-          if (pending.some((entry) => entry.id === idValue)) {
-            await db.call("kernel_update_draft_notes", {
-              change_set_id: idValue,
-              notes: options.reason,
-            });
-          }
-        }
-        return decodeAppliedChangeSet(
-          await db.call("kernel_discard_draft_change_set", { change_set_id: idValue }),
+      return context.transaction(async (db) =>
+        decodeAppliedChangeSet(
+          await db.call("kernel_discard_draft_change_set", {
+            change_set_id: idValue,
+            ...(options?.reason === undefined ? {} : { reason: options.reason }),
+          }),
           "kernel_discard_draft_change_set",
-        );
-      });
+        ),
+      );
     },
     updateNotes: async (changeSetId, notes) => {
       const idValue = positiveChangeSetId(changeSetId);
@@ -1746,6 +1886,35 @@ export function createDataClient<const D extends DataDefinition>(
       await context.authorize("drafts.updateNotes");
       await context.transaction(async (db) => {
         await db.call("kernel_update_draft_notes", { change_set_id: idValue, notes });
+      });
+    },
+    replace: async (changeSetId, input) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      keys(object(input), [
+        "effectiveStart",
+        "idempotencyKey",
+        "notes",
+        "writes",
+        "sourceRef",
+        "changeTypeId",
+        "reason",
+      ]);
+      if (input.reason !== undefined && typeof input.reason !== "string")
+        invalid("reason must be a string");
+      const { capabilities, buildRequest } = prepareApplyIntents(input, "draft");
+      await Promise.all([
+        context.authorize("drafts.replace"),
+        ...[...capabilities].map((capability) => context.authorize(capability)),
+      ]);
+      return context.transaction(async (db) => {
+        const replacement = await buildRequest(db);
+        return decodeReplacedDraftChangeSet(
+          await db.call("kernel_replace_draft_change_set", {
+            change_set_id: idValue,
+            ...(input.reason === undefined ? {} : { reason: input.reason }),
+            replacement,
+          }),
+        );
       });
     },
   };

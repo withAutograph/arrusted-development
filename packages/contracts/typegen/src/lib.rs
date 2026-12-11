@@ -1701,6 +1701,8 @@ fn render_draft_types(
             optional_field("source_ref", "string | null"),
             optional_field("change_type_id", &format!("{change_type_id_type} | null")),
             optional_field("notes", "string | null"),
+            optional_field("discard_reason", "string | null"),
+            optional_field("replaced_by_change_set_id", "number | null"),
             field("created_at", "string"),
         ],
     );
@@ -3243,6 +3245,8 @@ fn assert_contract_shapes() {
             source_ref: _,
             change_type_id: _,
             notes: _,
+            discard_reason: _,
+            replaced_by_change_set_id: _,
             created_at: _,
         } = value;
     }

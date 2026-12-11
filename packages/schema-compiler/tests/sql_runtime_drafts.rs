@@ -1454,3 +1454,386 @@ fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
         .expect("drop fixture");
     result.unwrap();
 }
+
+#[test]
+fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let company_id = Uuid::new_v4();
+        let seed = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "draft-reviewer",
+                "source_kind": "user",
+                "idempotency_key": "replace-seed",
+                "writes": [{
+                    "model_id": "company",
+                    "new_record_id": company_id,
+                    "effective_start": "2026-01-01",
+                    "values": {"name": {"type": "text", "value": "Baseline Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(seed["ok"], true, "{seed:#}");
+
+        // Record the agent runs referenced by agent-authored drafts in this test.
+        for run_id in [
+            "run-discard",
+            "run-replace",
+            "run-competing",
+            "run-competing-2",
+        ] {
+            let recorded = call_sql!(
+                client,
+                "kernel_record_agent_run",
+                json!({
+                    "app_id": "draft_app",
+                    "customer_id": "tenant_a",
+                    "schema_revision_id": revision_id,
+                    "run_id": run_id,
+                    "actor_id": "draft-reviewer",
+                    "agent_identity_id": "test-agent",
+                    "execution_profile_id": "test-profile"
+                })
+            )?;
+            assert_eq!(recorded["ok"], true, "{recorded:#}");
+        }
+
+        // 1. Discard with reason stores discard_reason without overwriting notes.
+        let draft_to_discard = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-discard",
+                "notes": "Agent reasoning stays intact",
+                "idempotency_key": "discard-reason-draft",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-02",
+                    "values": {"name": {"type": "text", "value": "Wrong Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(draft_to_discard["ok"], true, "{draft_to_discard:#}");
+        let discard_id = draft_to_discard["data"]["id"].as_i64().unwrap();
+        let discarded = call_sql!(
+            client,
+            "kernel_discard_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": discard_id,
+                "reason": "Wrong target company"
+            })
+        )?;
+        assert_eq!(discarded["ok"], true, "{discarded:#}");
+        let listed_discarded = call_sql!(
+            client,
+            "kernel_list_draft_change_sets",
+            json!({"app_id": "draft_app", "customer_id": "tenant_a", "status": "discarded"})
+        )?;
+        assert_eq!(listed_discarded["ok"], true, "{listed_discarded:#}");
+        let entry = listed_discarded["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"].as_i64() == Some(discard_id))
+            .expect("discarded draft listed");
+        assert_eq!(entry["notes"], "Agent reasoning stays intact");
+        assert_eq!(entry["discard_reason"], "Wrong target company");
+        assert!(entry["replaced_by_change_set_id"].is_null());
+
+        // 2. Replace draft: failing replacement rolls back the discard atomically.
+        let draft_to_replace = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-replace",
+                "notes": "Original proposal",
+                "idempotency_key": "replace-orig-draft",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Typo Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(draft_to_replace["ok"], true, "{draft_to_replace:#}");
+        let orig_id = draft_to_replace["data"]["id"].as_i64().unwrap();
+
+        let failed_replace = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": orig_id,
+                "reason": "Must roll back",
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": "replace-fail-key",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": Uuid::new_v4()},
+                        "effective_start": "2026-01-03",
+                        "values": {"name": {"type": "text", "value": "Missing"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(failed_replace["ok"], false, "{failed_replace:#}");
+        assert_eq!(failed_replace["error"]["code"], "record_target_missing");
+        let (orig_status, orig_reason, orig_replaced_by): (String, Option<String>, Option<i64>) =
+            client
+                .query_one(
+                    "select status, discard_reason, replaced_by_change_set_id from change_set where id = $1",
+                    &[&orig_id],
+                )
+                .map(|row| (row.get(0), row.get(1), row.get(2)))?;
+        assert_eq!(orig_status, "draft");
+        assert_eq!(orig_reason, None);
+        assert_eq!(orig_replaced_by, None);
+
+        // 3. Atomic replacement succeeds, links replaced_by_change_set_id, and supports idempotent replay.
+        let replace_payload = json!({
+            "app_id": "draft_app",
+            "customer_id": "tenant_a",
+            "change_set_id": orig_id,
+            "reason": "Corrected company name",
+            "replacement": {
+                "schema_revision_id": revision_id,
+                "actor_id": "draft-reviewer",
+                "source_kind": "user",
+                "notes": "Corrected proposal",
+                "idempotency_key": "replace-ok-key",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-03",
+                    "values": {"name": {"type": "text", "value": "Corrected Co"}}
+                }]
+            }
+        });
+        let replaced = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            replace_payload.clone()
+        )?;
+        assert_eq!(replaced["ok"], true, "{replaced:#}");
+        let replacement_id = replaced["data"]["id"].as_i64().unwrap();
+        assert_eq!(
+            replaced["data"]["discarded_change_set_id"].as_i64(),
+            Some(orig_id)
+        );
+        assert!(replacement_id > orig_id);
+
+        // Exact idempotent replay returns the same receipt.
+        let replayed = call_sql!(client, "kernel_replace_draft_change_set", replace_payload)?;
+        assert_eq!(replayed, replaced);
+
+        // Replacing with a different idempotency key fails with draft_status_conflict.
+        let conflict = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": orig_id,
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": "replace-second-key",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-03",
+                        "values": {"name": {"type": "text", "value": "Another Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(conflict["ok"], false, "{conflict:#}");
+        assert_eq!(conflict["error"]["code"], "draft_status_conflict");
+
+        let (orig_status, orig_notes, orig_reason, orig_replaced_by): (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        ) = client
+            .query_one(
+                "select status, notes, discard_reason, replaced_by_change_set_id from change_set where id = $1",
+                &[&orig_id],
+            )
+            .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)))?;
+        assert_eq!(orig_status, "discarded");
+        assert_eq!(orig_notes.as_deref(), Some("Original proposal"));
+        assert_eq!(orig_reason.as_deref(), Some("Corrected company name"));
+        assert_eq!(orig_replaced_by, Some(replacement_id));
+
+        // 4. Reusing a replacement's idempotency_key on a different pending draft fails with
+        //    idempotency_conflict and leaves the competing original draft pending.
+        let competing_draft = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-competing",
+                "notes": "Competing proposal",
+                "idempotency_key": "replace-competing-orig",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-04",
+                    "values": {"name": {"type": "text", "value": "Competing Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(competing_draft["ok"], true, "{competing_draft:#}");
+        let competing_id = competing_draft["data"]["id"].as_i64().unwrap();
+        let reused_key_conflict = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id,
+                "reason": "Reused key must fail",
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "notes": "Corrected proposal",
+                    "idempotency_key": "replace-ok-key",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-03",
+                        "values": {"name": {"type": "text", "value": "Corrected Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(reused_key_conflict["ok"], false, "{reused_key_conflict:#}");
+        assert_eq!(reused_key_conflict["error"]["code"], "idempotency_conflict");
+        let competing_status: String = client
+            .query_one(
+                "select status from change_set where id = $1",
+                &[&competing_id],
+            )?
+            .get(0);
+        assert_eq!(competing_status, "draft");
+
+        // 5. Whitespace-only idempotency_key uses the same non-null key semantics as apply:
+        //    a second competing draft cannot reuse it to silently discard itself.
+        let blank_replace = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id,
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": " ",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-04",
+                        "values": {"name": {"type": "text", "value": "Blank Key Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(blank_replace["ok"], true, "{blank_replace:#}");
+        let competing_draft_2 = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-competing-2",
+                "idempotency_key": "replace-draft-2",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-05",
+                    "values": {"name": {"type": "text", "value": "Competing Co 2"}}
+                }]
+            })
+        )?;
+        assert_eq!(competing_draft_2["ok"], true, "{competing_draft_2:#}");
+        let competing_id_2 = competing_draft_2["data"]["id"].as_i64().unwrap();
+        let blank_conflict = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id_2,
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": " ",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-04",
+                        "values": {"name": {"type": "text", "value": "Blank Key Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(blank_conflict["ok"], false, "{blank_conflict:#}");
+        assert_eq!(blank_conflict["error"]["code"], "idempotency_conflict");
+        let competing_status_2: String = client
+            .query_one(
+                "select status from change_set where id = $1",
+                &[&competing_id_2],
+            )?
+            .get(0);
+        assert_eq!(competing_status_2, "draft");
+
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}

@@ -838,14 +838,14 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     }),
   );
   as(boss);
-  const rejected = await ok<{ id: number; notes: string | null }[]>(
+  const rejected = await ok<{ id: number; notes: string | null; discard_reason?: string | null }[]>(
     reads.drafts("/api/drafts/rejected"),
   );
   assert.deepEqual(
     rejected.map((draft) => Number(draft.id)),
     [Number(second.change_set.id)],
   );
-  assert.equal(rejected[0]!.notes, "Not this quarter.");
+  assert.equal(rejected[0]!.discard_reason, "Not this quarter.");
   as(boss);
   const rejectedDiff = await ok<{ records: unknown[] }>(
     reads.drafts("/api/diff", { change_set_id: second.change_set.id }),

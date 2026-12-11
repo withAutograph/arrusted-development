@@ -72,6 +72,7 @@ const httpMutations = new Set([
   "kernel_apply_change_set_in_transaction",
   "kernel_update_draft_notes",
   "kernel_discard_draft_change_set",
+  "kernel_replace_draft_change_set",
   "kernel_approve_draft_change_set",
   "kernel_revert_change_set",
   "kernel_lookup_set_availability",

@@ -18,6 +18,10 @@ const MUTATIONS: &[(&str, &str)] = &[
         "kernel_http_body_discard_draft_change_set(jsonb)",
     ),
     (
+        "kernel_replace_draft_change_set(jsonb)",
+        "kernel_http_body_replace_draft_change_set(jsonb)",
+    ),
+    (
         "kernel_approve_draft_change_set(jsonb)",
         "kernel_http_body_approve_draft_change_set(jsonb)",
     ),
@@ -61,6 +65,16 @@ pub(super) fn wrap(functions: Vec<RuntimeSqlFunction>) -> Vec<RuntimeSqlFunction
                     "return kernel_apply_change_set(apply_request);",
                     "return kernel_http_body_apply_change_set(apply_request);",
                 )
+            } else if function.signature == "kernel_replace_draft_change_set(jsonb)" {
+                body_sql
+                    .replace(
+                        "kernel_discard_draft_change_set(",
+                        "kernel_http_body_discard_draft_change_set(",
+                    )
+                    .replace(
+                        "kernel_apply_change_set(",
+                        "kernel_http_body_apply_change_set(",
+                    )
             } else {
                 body_sql
             };
@@ -225,6 +239,10 @@ begin
       if coalesce(request->>'change_set_id','') !~ '^[0-9]{1,18}$' or not exists(select 1 from change_set c where c.app_id=app and c.customer_id=customer and c.id=(request->>'change_set_id')::bigint and c.thread_receipts->(request->>'request_id')->>'fingerprint'=kernel_draft_thread_fingerprint(actor,request)) then
         return kernel_installer_error('authorization_denied','Request nonce was consumed','request','http_request_replayed','this mutation has no exact durable replay receipt');
       end if;
+    elsif operation_value='kernel_replace_draft_change_set' then
+      if replay_id is null or not exists(select 1 from change_set c where c.id=replay_id and c.app_id=app and c.customer_id=customer and c.idempotency_key=request->'replacement'->>'idempotency_key') then
+        return kernel_installer_error('authorization_denied','Request nonce was consumed','request','http_request_replayed','this mutation has no exact durable replay receipt');
+      end if;
     elsif replay_id is null or operation_value not in ('kernel_apply_change_set','kernel_apply_change_set_in_transaction','kernel_lookup_set_availability') or not exists(select 1 from change_set c where c.id=replay_id and c.app_id=app and c.customer_id=customer and c.idempotency_key=request->>'idempotency_key') then return kernel_installer_error('authorization_denied','Request nonce was consumed','request','http_request_replayed','this mutation has no exact durable replay receipt'); end if;
   end if;
   update kernel_http_request_consumption set executing=true,executing_xid=pg_current_xact_id() where principal_name=session_user::name and app_id=app and customer_id=customer and jti=nonce;
@@ -241,7 +259,8 @@ declare app text:=request->>'app_id'; customer text:=request->>'customer_id'; no
 begin
   update kernel_http_request_consumption set executing=false,executing_xid=null where principal_name=session_user::name and app_id=app and customer_id=customer and jti=nonce;
   if (guard->>'fresh')::boolean then
-    if guard->>'operation' in ('kernel_apply_change_set','kernel_apply_change_set_in_transaction','kernel_lookup_set_availability') and result->'ok'='true'::jsonb and coalesce(btrim(request->>'idempotency_key'),'')<>'' then receipt_id:=(result->'data'->>'id')::bigint; end if;
+    if guard->>'operation' in ('kernel_apply_change_set','kernel_apply_change_set_in_transaction','kernel_lookup_set_availability') and result->'ok'='true'::jsonb and coalesce(btrim(request->>'idempotency_key'),'')<>'' then receipt_id:=(result->'data'->>'id')::bigint;
+    elsif guard->>'operation'='kernel_replace_draft_change_set' and result->'ok'='true'::jsonb and coalesce(btrim(request->'replacement'->>'idempotency_key'),'')<>'' then receipt_id:=(result->'data'->>'id')::bigint; end if;
     insert into kernel_http_operation_receipt(principal_name,app_id,customer_id,jti,sequence,change_set_id) values(session_user::name,app,customer,nonce,(guard->>'sequence')::bigint,receipt_id) on conflict do nothing;
   end if;
 end;

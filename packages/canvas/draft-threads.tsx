@@ -349,10 +349,17 @@ export function SessionDraftThreads({
   unitTitle?: (unitId: string) => string | undefined;
   onChanged: () => Promise<void>;
 }) {
-  // A draft shows when it has threads, or when it was rejected with a note:
+  // A draft shows when it has threads, or when it was rejected with a reason/note:
   // the author reads why where they work, not only in Review's Rejected tab.
+  const draftDisplayNote = (draft: CanvasSessionDraft) => {
+    const reason = draft.discard_reason?.trim();
+    if (draft.status === "discarded" && reason) return reason;
+    return draft.notes;
+  };
   const withThreads = saved.filter(
-    (draft) => draft.threads.length > 0 || (draft.status === "discarded" && Boolean(draft.notes)),
+    (draft) =>
+      draft.threads.length > 0 ||
+      (draft.status === "discarded" && Boolean(draftDisplayNote(draft))),
   );
   const recordName = useRecordNames(
     client,
@@ -389,7 +396,9 @@ export function SessionDraftThreads({
                     : "danger"
               }
             />
-            {draft.notes ? <span className="line-clamp-2">“{draft.notes}”</span> : null}
+            {draftDisplayNote(draft) ? (
+              <span className="line-clamp-2">“{draftDisplayNote(draft)}”</span>
+            ) : null}
           </div>
           <DraftThreadList
             client={client}

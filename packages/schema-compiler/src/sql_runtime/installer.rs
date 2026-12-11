@@ -4755,6 +4755,7 @@ begin
     'kernel_read_draft_change_set(jsonb)',
     'kernel_update_draft_notes(jsonb)',
     'kernel_discard_draft_change_set(jsonb)',
+    'kernel_replace_draft_change_set(jsonb)',
     'kernel_approve_draft_change_set(jsonb)',
     'kernel_draft_threads(jsonb)',
     'kernel_revert_change_set(jsonb)',

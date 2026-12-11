@@ -56,6 +56,7 @@ type ThreadedDraft = {
   id: number;
   status: "draft" | "mainline" | "discarded";
   notes: string | null;
+  discard_reason?: string | null;
   threads: Record<string, unknown> | null;
   /** On `get` only: whether this viewer may resolve the draft's threads. */
   can_resolve?: boolean;
@@ -751,6 +752,7 @@ function canvasClientOver(
           change_set_id: draft.id,
           status: draft.status,
           notes: draft.notes,
+          discard_reason: draft.discard_reason ?? null,
           threads: threadList(draft.threads),
         })),
       // One request id per gesture: a retried action replays, never repeats.
