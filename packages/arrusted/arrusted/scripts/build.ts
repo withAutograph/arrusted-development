@@ -266,6 +266,14 @@ function assertNoEnterpriseLeak(entryFile: string): void {
 }
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
 
+// Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
+const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
+if (cliJs.includes("better-auth")) {
+  throw new Error(
+    "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
+  );
+}
+
 // 5. Ensure "use client" directive on client entrypoints.
 for (const relPath of ["client.js", "auth/client.js", "ui/index.js"]) {
   const fullPath = path.join(distDir, relPath);

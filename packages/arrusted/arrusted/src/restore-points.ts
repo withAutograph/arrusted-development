@@ -195,11 +195,10 @@ let cachedAuthTables: string[] | undefined;
 function getAuthTables(): string[] {
   if (cachedAuthTables) return cachedAuthTables;
   const bundledAuthSchemaPath = resolve(restorePointsModuleDir, "../assets/schema.sql");
-  const repoAuthSchemaPath =
-    ["../../../../packages/auth/schema.sql", "../../packages/auth/schema.sql"]
-      .map((rel) => resolve(restorePointsModuleDir, rel))
-      .find((candidate) => existsSync(candidate)) ??
-    resolve(restorePointsModuleDir, "../../../../packages/auth/schema.sql");
+  const repoAuthSchemaPath = resolve(
+    restorePointsModuleDir,
+    "../../../../packages/auth/schema.sql",
+  );
   const targetPath = existsSync(bundledAuthSchemaPath) ? bundledAuthSchemaPath : repoAuthSchemaPath;
   cachedAuthTables = [...readFileSync(targetPath, "utf8").matchAll(/create table "([^"]+)"/g)].map(
     (match) => match[1]!,

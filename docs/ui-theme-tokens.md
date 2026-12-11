@@ -1,21 +1,21 @@
-# `@arrusted/ui` Public Theme Token Contract
+# `arrusted/ui` Public Theme Token Contract
 
-This document defines the public CSS custom property contract shipped by `@arrusted/ui/styles.css` (a Tailwind v4 stylesheet fragment built from `packages/design-systems/core/tokens/theme.css` and `packages/modules/editable-grid/*.css`).
+This document defines the public CSS custom property contract shipped by `arrusted/ui/styles.css` (a Tailwind v4 stylesheet fragment built from `packages/design-systems/core/tokens/theme.css` and `packages/modules/editable-grid/*.css`).
 
 ## Stability Guarantee
 
-- **Public tokens:** Every CSS custom property listed in this reference is part of the public `@arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. Because `@arrusted/ui/styles.css` declares tokens in a Tailwind v4 `@theme` block, Tailwind emits each variable into the compiled CSS when referenced by a generated utility or consumer rule.
+- **Public tokens:** Every CSS custom property listed in this reference is part of the public `arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. Because `arrusted/ui/styles.css` declares tokens in a Tailwind v4 `@theme` block, Tailwind emits each variable into the compiled CSS when referenced by a generated utility or consumer rule.
 - **Additive changes:** New public tokens may be added in minor/alpha releases with sensible defaults.
 - **Private / unlisted tokens:** Any CSS custom property not listed here (including internal AG Grid `--ag-*` bridge mappings or component-local helper properties) is private and may change between releases without notice.
 
 ## Applying a Custom Theme
 
-`@arrusted/ui/styles.css` ships Tailwind v4 `@source` and `@theme` directives. Import it inside your application's CSS entrypoint **after** `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
+`arrusted/ui/styles.css` ships Tailwind v4 `@source` and `@theme` directives. Import it inside your application's CSS entrypoint **after** `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
 
 ```css
 /* app/globals.css */
 @import "tailwindcss";
-@import "@arrusted/ui/styles.css";
+@import "arrusted/ui/styles.css";
 @import "./theme.css";
 ```
 
@@ -260,6 +260,6 @@ These component-level sizing and grid-track tokens are also stable across non-br
 ## Deferred Follow-Ups (Tracked in #52)
 
 - Compact ~30-token semantic tier with derived component defaults.
-- Built-in theme presets (`@arrusted/ui/themes/<name>.css`) and formal CSS `@layer` ordering.
+- Built-in theme presets (`arrusted/ui/themes/<name>.css`) and formal CSS `@layer` ordering.
 - Dark mode / `data-theme` & `prefers-color-scheme` hooks.
 - CI lint guard preventing raw colors/sizes outside the token layer.

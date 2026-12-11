@@ -70,7 +70,7 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   `aggregate`, `history` field values) and mainline `apply` writes; `draft`
   staging, `revert`, recent-activity feeds, change-set diff/comparison, and
   actor/notes disclosure in `history` are deferred to `0.2`. For
-  `@arrusted/ui`, `EditableRowVersionGrid` with `analytics="advanced"` requires
+  `arrusted/ui`, `EditableRowVersionGrid` with `analytics="advanced"` requires
   an AG Grid Enterprise license key via `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or
   `bootstrapAdvancedGrid({ licenseKey })` in production builds
   (`NODE_ENV=production`).
@@ -100,24 +100,23 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
 - `migrate:undo` restores `public` from the pre-migration restore point while
   preserving all marked `auth_*` schemas and re-syncing post-backup sign-ups and
   membership revocations into `public.kernel_actor_membership`.
-- Standalone external Next.js consumers install `@arrusted/core`,
-  `@arrusted/auth`, and `@arrusted/ui` (`0.1.0-alpha.2`, MIT): `arrusted compile`
-  rewrites generated `data-operations.ts` imports to `@arrusted/core/*` and stamps
+- Standalone external Next.js consumers install `arrusted` (MIT): `arrusted compile`
+  rewrites generated `data-operations.ts` imports to `arrusted/*` and stamps
   `build-<buildHash>` schema versions (computed from normalized CUE/SQL/TypeScript
   outputs so comment-only edits and sibling patch versions do not force
   re-migration) using bundled CUE/SQL assets and `@arrusted/cli-<platform>-<arch>` (or
   `ARRUSTED_SCHEMA_COMPILER_BIN` / `ARRUSTED_CUE_BIN`); `arrusted migrate`, `arrusted migrate:undo`, and
   `arrusted migrate:rehearse` drive database provisioning and rollback;
-  `@arrusted/core/routes` (`createAppRoutes`) exposes `/api/schema/active`,
+  `arrusted/routes` (`createAppRoutes`) exposes `/api/schema/active`,
   `/api/records`, and `/api/apply` over policy-enforced `createDataClient` and
   human mainline change-sets (`/api/apply` requires a matching `Origin` header
   against `createAppRoutes({ origin })`, `BETTER_AUTH_URL`, or the request
   origin when cookies or `Origin` are sent — returning `403` `forbidden`
   otherwise — and accepts only `mode: "mainline"` without `dry_run`, rejecting
   other modes or `dry_run` requests with `400` `unsupported_capability`);
-  `@arrusted/core/next` (`nextAppConfig`) configures Next.js 16 tracing and
-  external packages; and `@arrusted/auth` (`createAppAuth` with
-  `allowSignUp: false` by default, plus `arrusted-auth people add|reset-password|remove`)
+  `arrusted/next` (`nextAppConfig`) configures Next.js 16 tracing and
+  external packages; and `arrusted/auth` (`createAppAuth` with
+  `allowSignUp: false` by default, plus `arrusted auth people add|reset-password|reset-link|remove`)
   provisions isolated per-app Better Auth memberships without OAuth/infra/email
   provider bloat.
 

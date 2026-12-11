@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileSchema } from "../../../generated-app-runtime/compile-schema";
-import { runAuthCli } from "./auth/cli";
 import { migrate, rehearse, runtimeRoles, undo, type MigrationInput } from "./migrate";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -63,6 +62,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   }
 
   if (subcommand === "auth") {
+    const { runAuthCli } = await import("./auth/cli");
     await runAuthCli(rest);
     return;
   }

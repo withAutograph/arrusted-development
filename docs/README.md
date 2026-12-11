@@ -11,7 +11,7 @@ These docs are the source of truth for Autograph.
 5. [Generated Data Operations](generated-data-operations.md): typed model operations, server-only reads, app-owned Next Server Actions, and database-backed proof.
 6. [Field Atlas](field-atlas.md): canonical map of records, identity (`uuid`/`external_key`/`ref`/`known_aliases`), the field-type vocabulary, and model-vs-enum-vs-reference-data. Tags concepts `[current]`, `[current gap]`, `[planned]`, or `[future]`.
 7. [Frontend Architecture](frontend-architecture.md): UI layering, module/composition contracts, and AG2 port-over decisions.
-8. [`@arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `@arrusted/ui/styles.css`.
+8. [`arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `arrusted/ui/styles.css`.
 9. [Component Port Tracker](component-port-tracker.md): reconciled component inventory, AG2 port status, acceptance gates, and AI-composition proof strategy.
 10. [Agent Foundation](agent-foundation.md): canonical agent architecture, current-main implementation status, and ownership boundaries.
 11. [AG2 Reference](ag2-reference.md): product lessons and explicit non-port list.
@@ -54,7 +54,7 @@ These docs are the source of truth for Autograph.
 - `schema-compiler.md` is the lasting reference for compiler inputs, generated
   artifacts and runtime APIs, integrated features, verification, and rollout sequencing.
 - `frontend-architecture.md` is the lasting reference doc for UI layering and the design-system port.
-- `ui-theme-tokens.md` is the public CSS custom property contract and stability guarantee for `@arrusted/ui/styles.css`.
+- `ui-theme-tokens.md` is the public CSS custom property contract and stability guarantee for `arrusted/ui/styles.css`.
 - `ag2-reference.md` is the only place for AG2-specific rejected terms.
 - `ag2-baseline-vocabulary.md` records AG2 baseline vocabulary, the `packages/domain-libs/` headcount domain libraries, and the explicit Autograph departures.
 - `import-principles.md` is the current contract for the agent-led CSV

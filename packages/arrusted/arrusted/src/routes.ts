@@ -568,7 +568,7 @@ export function createAppRoutes(config: AppRoutesConfig) {
           return Response.json(
             {
               code: "unsupported_capability",
-              message: "dry_run is not supported on /api/apply in @arrusted/core 0.1.",
+              message: "dry_run is not supported on /api/apply in arrusted.",
               details: [],
             },
             { status: 400 },
@@ -583,7 +583,7 @@ export function createAppRoutes(config: AppRoutesConfig) {
           return Response.json(
             {
               code: "unsupported_capability",
-              message: "Only mode='mainline' is supported in @arrusted/core 0.1.",
+              message: "Only mode='mainline' is supported on /api/apply in arrusted.",
               details: [],
             },
             { status: 400 },

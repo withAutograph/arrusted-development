@@ -31,11 +31,7 @@ import { migrationLock } from "./migration-lock";
 export { migrationLock } from "./migration-lock";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-const root =
-  ["../../../..", "../.."]
-    .map((rel) => path.resolve(moduleDir, rel))
-    .find((candidate) => existsSync(path.join(candidate, "Cargo.toml"))) ??
-  path.resolve(moduleDir, "../../../..");
+const root = path.resolve(moduleDir, "../../../..");
 const isMonorepoCheckout = existsSync(path.join(root, "Cargo.toml"));
 
 function resolveMigrateAsset(bundledName: string, repoRelativePath: string): string {
