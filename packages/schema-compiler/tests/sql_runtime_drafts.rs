@@ -1730,6 +1730,83 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             .get(0);
         assert_eq!(competing_status, "draft");
 
+        // 5. Whitespace-only idempotency_key uses the same non-null key semantics as apply:
+        //    a second competing draft cannot reuse it to silently discard itself.
+        let blank_replace = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id,
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": " ",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-04",
+                        "values": {"name": {"type": "text", "value": "Blank Key Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(blank_replace["ok"], true, "{blank_replace:#}");
+        let competing_draft_2 = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-competing-2",
+                "idempotency_key": "replace-competing-orig-2",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-05",
+                    "values": {"name": {"type": "text", "value": "Competing Co 2"}}
+                }]
+            })
+        )?;
+        assert_eq!(competing_draft_2["ok"], true, "{competing_draft_2:#}");
+        let competing_id_2 = competing_draft_2["data"]["id"].as_i64().unwrap();
+        let blank_conflict = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id_2,
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "idempotency_key": " ",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-04",
+                        "values": {"name": {"type": "text", "value": "Blank Key Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(blank_conflict["ok"], false, "{blank_conflict:#}");
+        assert_eq!(blank_conflict["error"]["code"], "idempotency_conflict");
+        let competing_status_2: String = client
+            .query_one(
+                "select status from change_set where id = $1",
+                &[&competing_id_2],
+            )?
+            .get(0);
+        assert_eq!(competing_status_2, "draft");
+
         Ok::<_, Box<dyn std::error::Error>>(())
     })();
     client

@@ -330,7 +330,7 @@ describe("Review mode", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard draft" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.mei)).toBe("discarded"));
-    expect(memory.changeSetNotes(ids.mei)).toBe("Ravi's figure is the signed one.");
+    expect(memory.changeSetDiscardReason(ids.mei)).toBe("Ravi's figure is the signed one.");
 
     // The rejected draft stays readable on the Rejected tab, with its note.
     fireEvent.click(await screen.findByRole("radio", { name: /^Rejected/ }));

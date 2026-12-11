@@ -973,11 +973,7 @@ begin
   if replacement ? 'mode' and replacement->>'mode' <> 'draft' then
     return kernel_draft_contract_error('replacement.mode', 'invalid', 'replacement mode must be draft');
   end if;
-  replacement_key := case
-    when replacement ? 'idempotency_key' and btrim(coalesce(replacement->>'idempotency_key', '')) <> ''
-      then replacement->>'idempotency_key'
-    else null
-  end;
+  replacement_key := replacement->>'idempotency_key';
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
@@ -1118,7 +1114,7 @@ begin
       perform kernel_draft_fail('authorization_denied', 'session is unavailable');
     end if;
     select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes,
-        'entry_notes', c.entry_notes, 'created_at', c.created_at, 'threads', c.threads) order by c.created_order desc, c.id desc), '[]'::jsonb)
+        'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at, 'threads', c.threads) order by c.created_order desc, c.id desc), '[]'::jsonb)
     into result
     from change_set c
     where c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
@@ -1128,7 +1124,7 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   if change_set_id is null then return kernel_draft_contract_error('change_set_id', 'required', 'change_set_id is required'); end if;
   if op = 'get' then
-    select jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes, 'entry_notes', c.entry_notes, 'created_at', c.created_at,
+    select jsonb_build_object('id', c.id, 'status', c.status, 'notes', c.notes, 'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at,
         'source_kind', c.source_kind, 'source_ref', c.source_ref, 'threads', c.threads)
     into result
     from change_set c

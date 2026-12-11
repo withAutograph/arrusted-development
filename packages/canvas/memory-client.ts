@@ -75,6 +75,7 @@ type ChangeSet = {
   source_ref: string | null;
   status: CanvasDraftStatus;
   notes: string | null;
+  discard_reason?: string | null;
   created_at: string;
   applied_at: string | null;
   as_of: string;
@@ -1477,6 +1478,7 @@ export function createMemoryCanvasClient(options: {
     source_ref: set.source_ref,
     change_type_id: null,
     notes: set.notes,
+    discard_reason: set.discard_reason ?? null,
     created_at: set.created_at,
   });
   /** Each record a change set touches: its field changes, creation and deletion. */
@@ -1592,8 +1594,11 @@ export function createMemoryCanvasClient(options: {
         }
         case "/api/draft/discard": {
           const set = pending(changeSet(body));
-          // A rejection's note is saved with the discard, or not at all.
-          if (typeof input.notes === "string" && input.notes.trim() !== "") set.notes = input.notes;
+          // A rejection's reason is stored on discard_reason without overwriting notes.
+          const rawReason = typeof input.reason === "string" ? input.reason : input.notes;
+          if (typeof rawReason === "string" && rawReason.trim() !== "") {
+            set.discard_reason = rawReason.trim();
+          }
           set.status = "discarded";
           // As the kernel: open review surfaces hear the scope's drafts changed.
           notifyData();
@@ -1696,6 +1701,7 @@ export function createMemoryCanvasClient(options: {
                   change_set_id: set.id,
                   status: set.status,
                   notes: set.notes,
+                  discard_reason: set.discard_reason ?? null,
                   threads: parseThreads(structuredClone(set.threads)),
                 }));
             },
@@ -1876,6 +1882,8 @@ export function createMemoryCanvasClient(options: {
     changeSetStatus: (id: number) => changeSets.get(id)?.status,
     /** A change set's notes, for tests. */
     changeSetNotes: (id: number) => changeSets.get(id)?.notes ?? null,
+    /** A change set's discard reason, for tests. */
+    changeSetDiscardReason: (id: number) => changeSets.get(id)?.discard_reason ?? null,
   };
 }
 export type MemoryCanvas = ReturnType<typeof createMemoryCanvasClient>;

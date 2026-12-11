@@ -141,6 +141,7 @@ export type CanvasSessionDraft = {
   change_set_id: number;
   status: CanvasDraftStatus;
   notes: string | null;
+  discard_reason?: string | null;
   threads: CanvasThread[];
 };
 
