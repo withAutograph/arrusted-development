@@ -568,6 +568,62 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
         assert_eq!(mig_ok_draft["ok"], true, "{mig_ok_draft:#}");
         let mig_ok_cs_id = mig_ok_draft["data"]["id"].as_i64().unwrap();
 
+        // Also under v1 (`account` mutable), create a draft-only record in draft A
+        // with `account = mig_acc1`, then stage draft B targeting that same record
+        // with `account = mig_acc2`. After v2 activates `mutable: false`, approving
+        // draft B first must be refused with `immutable_field`, while approving draft A
+        // (the original creator) must still succeed.
+        let mig_draft_order = Uuid::new_v4();
+        let mig_draft_a = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-draft-a",
+                "writes": [{
+                    "model_id": "purchase",
+                    "new_record_id": mig_draft_order,
+                    "effective_start": "2026-01-12",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc1 } },
+                        "code": { "type": "text", "value": "MIG-DRAFT" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_draft_a["ok"], true, "{mig_draft_a:#}");
+        let mig_draft_a_id = mig_draft_a["data"]["id"].as_i64().unwrap();
+
+        let mig_draft_b = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "schema_revision_id": v1_rev_id,
+                "mode": "draft",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "wo-mig-draft-b",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": mig_draft_order },
+                    "effective_start": "2026-01-13",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": mig_acc2 } },
+                        "code": { "type": "text", "value": "MIG-DRAFT" }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(mig_draft_b["ok"], true, "{mig_draft_b:#}");
+        let mig_draft_b_id = mig_draft_b["data"]["id"].as_i64().unwrap();
+
         // Activate v2 (`account` is now `mutable: false`).
         client.execute(
             "update schema_revision set activated_at = null where id = $1",
@@ -612,6 +668,29 @@ fn kernel_enforces_write_once_fields_across_mainline_draft_clear_and_backdate() 
             }),
         );
         assert_eq!(mig_ok_approve["ok"], true, "{mig_ok_approve:#}");
+
+        let mig_draft_b_approve = call_sql(
+            &mut client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "change_set_id": mig_draft_b_id
+            }),
+        );
+        assert_eq!(mig_draft_b_approve["ok"], false, "{mig_draft_b_approve:#}");
+        assert_eq!(mig_draft_b_approve["error"]["code"], "immutable_field");
+
+        let mig_draft_a_approve = call_sql(
+            &mut client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": tenant_mig,
+                "change_set_id": mig_draft_a_id
+            }),
+        );
+        assert_eq!(mig_draft_a_approve["ok"], true, "{mig_draft_a_approve:#}");
 
         Ok(())
     })();

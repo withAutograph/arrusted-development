@@ -1421,9 +1421,9 @@ begin
       end if;
       if immutable_baseline_row is null then
         execute format(
-          'select to_jsonb(v) from %I v where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and not v.tombstones_record and v.change_set_id=$4 and v.stage=''draft'' and (v.effective_start < $5 or (v.effective_start = $5 and v.id < $6)) order by v.effective_start desc, v.id desc limit 1',
+          'select to_jsonb(v) from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and not v.tombstones_record and v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null and (cs.created_order, v.effective_start, v.id) < ($4, $5, $6) order by cs.created_order asc, v.effective_start asc, v.id asc limit 1',
           version_table, version_filter
-        ) into immutable_baseline_row using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, (row_data->>'effective_start')::date, (row_data->>'id')::uuid;
+        ) into immutable_baseline_row using (row_data->>'record_id')::uuid, app_id, customer_id, draft_created_order, (row_data->>'effective_start')::date, (row_data->>'id')::uuid;
       end if;
       if immutable_baseline_row is not null then
         immutable_violation_field := kernel_apply_immutable_field_violation(
