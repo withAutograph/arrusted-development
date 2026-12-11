@@ -400,10 +400,12 @@ const draftBodies = {
     source_kinds: z.array(z.string().min(1)).optional(),
   }),
   "/api/revert": draftAction,
-  // A rejection may carry its note, saved in the same transaction as the discard.
+  // A rejection may carry a reason (`reason` or legacy `notes`), stored in
+  // `change_set.discard_reason` without overwriting the draft author's `notes`.
   "/api/draft/discard": z.strictObject({
     ...ignoredScope,
     change_set_id: changeSetId,
+    reason: z.string().max(4000).optional(),
     notes: z.string().max(4000).optional(),
   }),
   "/api/draft/approve": draftAction,
@@ -791,20 +793,14 @@ export function createCanvasHost(config: CanvasHostConfig) {
           };
         }
         case "/api/draft/discard": {
-          const { change_set_id, notes } = draftBodies[path].parse(body);
-          const note = notes?.trim() ?? "";
+          const { change_set_id, reason, notes } = draftBodies[path].parse(body);
+          const discardReason = (reason ?? notes)?.trim() ?? "";
           return {
             operation: "kernel_discard_draft_change_set",
-            payload: { change_set_id },
-            before:
-              note === ""
-                ? undefined
-                : [
-                    {
-                      operation: "kernel_update_draft_notes",
-                      payload: { change_set_id, notes: note },
-                    },
-                  ],
+            payload: {
+              change_set_id,
+              ...(discardReason === "" ? {} : { reason: discardReason }),
+            },
             write: true,
             wrap: true,
           };

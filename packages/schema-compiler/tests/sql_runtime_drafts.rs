@@ -1672,6 +1672,64 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         assert_eq!(orig_reason.as_deref(), Some("Corrected company name"));
         assert_eq!(orig_replaced_by, Some(replacement_id));
 
+        // 4. Reusing a replacement's idempotency_key on a different pending draft fails with
+        //    idempotency_conflict and leaves the competing original draft pending.
+        let competing_draft = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "actor_id": "draft-reviewer",
+                "source_kind": "agent",
+                "source_ref": "run-competing",
+                "notes": "Competing proposal",
+                "idempotency_key": "replace-competing-orig",
+                "writes": [{
+                    "model_id": "company",
+                    "record_key": {"type": "record_id", "value": company_id},
+                    "effective_start": "2026-01-04",
+                    "values": {"name": {"type": "text", "value": "Competing Co"}}
+                }]
+            })
+        )?;
+        assert_eq!(competing_draft["ok"], true, "{competing_draft:#}");
+        let competing_id = competing_draft["data"]["id"].as_i64().unwrap();
+        let reused_key_conflict = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": competing_id,
+                "reason": "Reused key must fail",
+                "replacement": {
+                    "schema_revision_id": revision_id,
+                    "actor_id": "draft-reviewer",
+                    "source_kind": "user",
+                    "notes": "Corrected proposal",
+                    "idempotency_key": "replace-ok-key",
+                    "writes": [{
+                        "model_id": "company",
+                        "record_key": {"type": "record_id", "value": company_id},
+                        "effective_start": "2026-01-03",
+                        "values": {"name": {"type": "text", "value": "Corrected Co"}}
+                    }]
+                }
+            })
+        )?;
+        assert_eq!(reused_key_conflict["ok"], false, "{reused_key_conflict:#}");
+        assert_eq!(reused_key_conflict["error"]["code"], "idempotency_conflict");
+        let competing_status: String = client
+            .query_one(
+                "select status from change_set where id = $1",
+                &[&competing_id],
+            )?
+            .get(0);
+        assert_eq!(competing_status, "draft");
+
         Ok::<_, Box<dyn std::error::Error>>(())
     })();
     client

@@ -973,10 +973,17 @@ begin
   if replacement ? 'mode' and replacement->>'mode' <> 'draft' then
     return kernel_draft_contract_error('replacement.mode', 'invalid', 'replacement mode must be draft');
   end if;
-  replacement_key := nullif(btrim(coalesce(replacement->>'idempotency_key', '')), '');
+  replacement_key := case
+    when replacement ? 'idempotency_key' and btrim(coalesce(replacement->>'idempotency_key', '')) <> ''
+      then replacement->>'idempotency_key'
+    else null
+  end;
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
+  if replacement_key is not null then
+    perform pg_advisory_xact_lock(hashtext('idempotency:' || app_id || ':' || customer_id || ':' || replacement_key)::bigint);
+  end if;
   apply_request := replacement || jsonb_build_object(
     'app_id', app_id,
     'customer_id', customer_id,

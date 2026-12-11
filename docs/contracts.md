@@ -1568,6 +1568,8 @@ change_set (
   request_fingerprint text,
   change_type_id text,
   notes text,
+  discard_reason text,
+  replaced_by_change_set_id bigint,
   threads jsonb not null default '{}',          -- review threads, keyed by thread id
   thread_receipts jsonb not null default '{}',  -- thread reply/resolve request receipts
   created_order bigint not null,
@@ -2312,8 +2314,23 @@ the protected-request guard like other draft mutations; agent contexts write
 replies without one, as with work sessions.
 
 `kernel_list_draft_change_sets` takes an optional `status`: `draft` (default)
-lists pending drafts, and `discarded` lists rejected drafts with their notes;
-each row carries `entry_notes`.
+lists pending drafts, and `discarded` lists rejected drafts with their original
+`notes`, `discard_reason`, `replaced_by_change_set_id`, and `entry_notes`.
+
+`kernel_discard_draft_change_set` accepts an optional `reason` string and stores
+it in `change_set.discard_reason` without overwriting `change_set.notes`.
+
+Pending drafts are immutable in their writes: editing a pending draft before
+approval replaces it via `kernel_replace_draft_change_set`, which atomically
+discards the original draft (recording optional `discard_reason`), stages the
+replacement with `mode = 'draft'` via `kernel_apply_change_set`, and links
+`replaced_by_change_set_id` on the discarded original. Any failure in staging
+the replacement rolls back the discard in the same subtransaction so the
+original draft stays pending. Exact retries with the same replacement
+`idempotency_key` and `reason` replay the original replacement receipt;
+mismatched statuses fail with `draft_status_conflict`, and reusing an
+`idempotency_key` owned by another change set fails with
+`idempotency_conflict`.
 
 Drafts are a per-write mode, not an app-level capability toggle. Declared-policy revisions continue to reject draft apply and draft lifecycle APIs; their field and record write-policy checks apply to mainline writes. Saving a draft validates and reserves its complete write set, locks written subjects and required relation targets canonically, rechecks the ordered mainline baseline, and only then records `created_order`. It writes `stage = 'draft'` version rows and a `status = 'draft'` change set with null `applied_order`; it does **not** close, reopen, supersede, or otherwise mutate mainline version rows. Same-date draft values may overlay the ordered mainline winner, but duplicate ordinary `(change_set_id, record_id, effective_start)` snapshots remain invalid.
 

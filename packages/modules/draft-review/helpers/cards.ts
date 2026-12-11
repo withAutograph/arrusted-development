@@ -267,7 +267,11 @@ export function buildDraftCards(args: {
           .sort(compareRows),
         author_id: entry.draft.actor_id ?? null,
         created_at: entry.draft.created_at,
-        note: isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null,
+        note: isNamedDraft(entry.draft.discard_reason)
+          ? (entry.draft.discard_reason ?? "").trim()
+          : isNamedDraft(entry.draft.notes)
+            ? (entry.draft.notes ?? "").trim()
+            : null,
       });
     } else if (isNamedDraft(entry.draft.notes)) {
       const ct = changeTypeById.get(ctId) ?? null;
