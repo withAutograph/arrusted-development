@@ -15,7 +15,7 @@
     "test": "vp test --run index.test.ts"
   },
   "dependencies": {
-    "ultracite": "7.11.1"
+    "ultracite": "8.3.2"
   },
   "devDependencies": {
     "vite-plus": "catalog:"
