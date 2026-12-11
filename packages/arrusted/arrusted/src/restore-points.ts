@@ -190,20 +190,21 @@ function restoredGuard(expectedRestoredHash: string | null) {
 // Auth is an independent lifetime: exclude its objects from backups and preserve
 // the live tables (including indexes, constraints, ACLs and row identities) on undo.
 const restorePointsModuleDir = dirname(fileURLToPath(import.meta.url));
-let cachedAuthTables: string[] | undefined;
+const restorePointsRepoRoot = resolve(restorePointsModuleDir, "../../../..");
+const isMonorepoCheckout =
+  existsSync(resolve(restorePointsRepoRoot, "Cargo.toml")) &&
+  existsSync(resolve(restorePointsRepoRoot, "packages/arrusted/arrusted/package.json"));
 
 function getAuthTables(): string[] {
-  if (cachedAuthTables) return cachedAuthTables;
   const bundledAuthSchemaPath = resolve(restorePointsModuleDir, "../assets/schema.sql");
-  const repoAuthSchemaPath = resolve(
-    restorePointsModuleDir,
-    "../../../../packages/auth/schema.sql",
-  );
-  const targetPath = existsSync(repoAuthSchemaPath) ? repoAuthSchemaPath : bundledAuthSchemaPath;
-  cachedAuthTables = [...readFileSync(targetPath, "utf8").matchAll(/create table "([^"]+)"/g)].map(
+  const repoAuthSchemaPath = resolve(restorePointsRepoRoot, "packages/auth/schema.sql");
+  const targetPath =
+    isMonorepoCheckout && existsSync(repoAuthSchemaPath)
+      ? repoAuthSchemaPath
+      : bundledAuthSchemaPath;
+  return [...readFileSync(targetPath, "utf8").matchAll(/create table "([^"]+)"/g)].map(
     (match) => match[1]!,
   );
-  return cachedAuthTables;
 }
 
 const buildPreserveAuthSql = () => `
@@ -305,6 +306,7 @@ DO $$ DECLARE t text; BEGIN
       WHERE fence_generation > 0 OR actor_kind <> ''human''';
   END IF;
   IF (SELECT present FROM autograph_undo_access_catalog) THEN
+    EXECUTE 'LOCK TABLE public.kernel_actor_access IN SHARE MODE';
     EXECUTE 'INSERT INTO autograph_undo_actor_access
       SELECT principal_name, app_id, customer_id, actor_id, active, actor_kind, fence_generation, bound_at
       FROM public.kernel_actor_access';
@@ -492,10 +494,8 @@ function assertGitIgnoredIfInRepo(
 export class PgDumpRestorePoints implements RestorePoints {
   readonly directory: string;
   constructor(options: { directory?: string } = {}) {
-    const defaultDir = existsSync(
-      resolve(restorePointsModuleDir, "../../../../packages/auth/schema.sql"),
-    )
-      ? resolve(restorePointsModuleDir, "../../../../app/.local/restore-points")
+    const defaultDir = isMonorepoCheckout
+      ? resolve(restorePointsRepoRoot, "app/.local/restore-points")
       : resolve(process.cwd(), ".local/restore-points");
     this.directory = resolve(options.directory ?? defaultDir);
   }

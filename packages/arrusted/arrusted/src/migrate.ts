@@ -32,7 +32,9 @@ export { migrationLock } from "./migration-lock";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(moduleDir, "../../../..");
-const isMonorepoCheckout = existsSync(path.join(root, "Cargo.toml"));
+const isMonorepoCheckout =
+  existsSync(path.join(root, "Cargo.toml")) &&
+  existsSync(path.join(root, "packages/arrusted/arrusted/package.json"));
 
 function resolveMigrateAsset(bundledName: string, repoRelativePath: string): string {
   if (isMonorepoCheckout) {
