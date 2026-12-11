@@ -9,7 +9,7 @@ export function KpiPill({ label, emphasis }: { label: ReactNode; emphasis?: bool
     <span
       data-kpi-pill
       className={cx(
-        "inline-flex rounded-[var(--radius-pill)] px-[var(--space-1-5)] py-[var(--space-1)] text-[length:var(--text-micro)] leading-[var(--leading-micro)] text-[var(--color-text-muted)]",
+        "inline-flex rounded-[var(--radius-badge)] px-[var(--space-1-5)] py-[var(--space-0-5)] text-[length:var(--text-micro)] leading-[var(--leading-micro)] text-[var(--color-text-muted)]",
         emphasis ? "bg-[var(--color-bg-accent-soft)]" : "bg-[var(--color-bg-pill-subtle)]",
       )}
     >
@@ -45,23 +45,23 @@ export function KpiCard(props: KpiCardProps) {
   return (
     <Surface
       as="section"
-      appearance="raised"
+      appearance="outlined"
       data-kpi-card
       className={cx(
-        "flex min-w-[var(--space-0)] flex-col gap-[var(--space-2)] p-[var(--space-6)]",
+        "flex min-w-[var(--space-0)] flex-col gap-[var(--space-1-5)] px-[var(--space-5)] py-[var(--space-4)]",
         className,
       )}
     >
-      <div className="flex items-start gap-[var(--space-1)]">
+      <div className="flex items-start gap-[var(--space-1-5)]">
         {Icon ? (
           // A bare glyph, not a chip: the icon is a bullet for the title, and a
           // filled tile beside it would compete with the number below.
-          <span className="flex shrink-0 items-center px-[var(--space-0-5)] py-[var(--space-px)] text-[var(--color-text-muted)]">
-            <Icon aria-hidden="true" className="size-[var(--size-icon-md)]" />
+          <span className="flex shrink-0 items-center py-[var(--space-0-5)] text-[var(--color-text-muted)]">
+            <Icon aria-hidden="true" className="size-[var(--size-icon-sm)]" />
           </span>
         ) : null}
         <span className="min-w-[var(--space-0)]">
-          <span className="block text-[length:var(--text-control-md)] font-[var(--font-weight-semibold)] leading-[var(--leading-body)] text-[var(--color-text-secondary)]">
+          <span className="block text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
             {title}
           </span>
           {description ? (
@@ -71,15 +71,15 @@ export function KpiCard(props: KpiCardProps) {
           ) : null}
         </span>
       </div>
-      <div className="flex items-end gap-[var(--space-1-5)] pt-[var(--space-2)]">
+      <div className="flex items-baseline gap-[var(--space-1-5)] pt-[var(--space-1)]">
         <span
           data-kpi-value
-          className="text-[length:var(--text-display-sm)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]"
+          className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]"
         >
           {value}
         </span>
         {valueLabel ? (
-          <span className="text-[length:var(--text-section-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)] tracking-[var(--tracking-tight)] text-[var(--color-text-secondary)]">
+          <span className="text-[length:var(--text-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)] tracking-[var(--tracking-tight)] text-[var(--color-text-secondary)]">
             {valueLabel}
           </span>
         ) : null}
@@ -106,7 +106,7 @@ export function KpiCard(props: KpiCardProps) {
 
 export function KpiCardGrid({ children }: { children: ReactNode }) {
   return (
-    <div className="grid grid-cols-1 gap-[var(--space-4)] sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-[var(--space-3)] sm:grid-cols-[repeat(auto-fit,minmax(min(100%,200px),1fr))]">
       {children}
     </div>
   );

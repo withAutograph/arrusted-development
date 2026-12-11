@@ -33,7 +33,7 @@ desktop review and narrow-viewport `Back` navigation.
 (pass `sections` for arbitrary content blocks or the `kpis`, `charts`, and
 `table` shorthand); use `page_sections` when embedding a section grid without
 workspace page chrome, and use `KpiCardGrid` when placing custom `KpiCard`
-elements outside `kpi_strip` (each card spans one of four desktop grid columns).
+elements outside `kpi_strip` (cards auto-fit cleanly across desktop grid columns).
 
 ## Discover validated examples
 
@@ -245,7 +245,7 @@ button.
 
 Use `Surface` for standalone card panels. Both appearances use `--radius-panel`
 (10px) and a subtle 1px border; `raised` adds a shadow without removing the border.
-Use `--radius-control` (8px) for inputs and buttons. Keep pills on `--radius-pill`.
+Use `--radius-control` (6px) for inputs and buttons, `--radius-badge` (6px) for badges and tags, and `--radius-pill` for circular dots/chips.
 Do not select larger legacy radius tokens for ordinary panels.
 Explicit flat frames belong inside an already framed parent. Status borders and
 selection indicators retain their semantic colors.

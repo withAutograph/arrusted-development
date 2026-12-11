@@ -73,7 +73,10 @@ describe("chart compositions", () => {
       },
     };
     const { container, rerender } = render(<KpiStripComposition spec={spec} />);
-    expect(container.firstElementChild).toHaveClass("sm:grid-cols-2", "lg:grid-cols-4");
+    expect(container.firstElementChild).toHaveClass(
+      "grid-cols-1",
+      "sm:grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))]",
+    );
     expect(container.firstElementChild).not.toHaveClass("@container/kpi-strip");
 
     rerender(
@@ -165,7 +168,7 @@ describe("chart compositions", () => {
       "text-[length:var(--text-body)]",
       "text-[var(--color-text-primary)]",
     );
-    expect(screen.getByText("96 units").nextElementSibling).toHaveTextContent(
+    expect(screen.getByText("96 units").parentElement?.nextElementSibling).toHaveTextContent(
       "24 cases × 4 units · supplier minimum",
     );
     expect(screen.getByText("114 units").nextElementSibling).toBeNull();

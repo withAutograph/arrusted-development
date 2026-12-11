@@ -186,15 +186,16 @@ export function TableControls(props: TableControlsProps) {
       <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
         {props.viewSlot}
         {props.search ? (
-          <TextField
-            size="sm"
-            type="search"
-            aria-label="Search table"
-            placeholder={props.search.placeholder ?? "Search records"}
-            value={props.search.value}
-            onValueChange={props.search.onChange}
-            className="w-[min(16rem,calc(100vw-3rem))]"
-          />
+          <div className="w-[min(16rem,100%)] max-w-full">
+            <TextField
+              size="sm"
+              type="search"
+              aria-label="Search table"
+              placeholder={props.search.placeholder ?? "Search records"}
+              value={props.search.value}
+              onValueChange={props.search.onChange}
+            />
+          </div>
         ) : null}
         <FilterToolbar
           fields={props.fields}

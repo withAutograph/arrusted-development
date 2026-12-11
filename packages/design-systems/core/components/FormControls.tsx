@@ -174,6 +174,13 @@ export type SelectProps = Omit<
   onValueChange?: (value: string) => void;
 };
 
+const selectLineHeightClass: Record<Size, string> = {
+  xs: "leading-[calc(var(--size-input-xs)-2px)]",
+  sm: "leading-[calc(var(--size-input-sm)-2px)]",
+  md: "leading-[calc(var(--size-input-md)-2px)]",
+  lg: "leading-[calc(var(--size-input-lg)-2px)]",
+};
+
 export function Select(props: SelectProps) {
   const { size = "md", options, onValueChange, className, ...rest } = props;
   const rootSizingClasses =
@@ -194,6 +201,7 @@ export function Select(props: SelectProps) {
           controlClass,
           focusRing,
           sizeClass[size],
+          selectLineHeightClass[size],
           "appearance-none pr-[var(--space-8)]",
           className,
         )}

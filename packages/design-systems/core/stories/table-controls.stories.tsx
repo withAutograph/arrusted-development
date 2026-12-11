@@ -25,6 +25,14 @@ const columns: OperationalDataTableColumn[] = [
     label: "Spend",
     description: "Current period",
     filterType: "number",
+    renderCell: (value) =>
+      typeof value === "number"
+        ? new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency: "USD",
+            maximumFractionDigits: 0,
+          }).format(value)
+        : String(value ?? ""),
     sortable: true,
     align: "right",
   },
@@ -74,7 +82,7 @@ function ControlledWorkspace() {
           requiredColumnIds={["vendor"]}
           search={{ value: query, onChange: setQuery, placeholder: "Search vendors" }}
           viewSlot={
-            <span className="text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
+            <span className="text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] text-[var(--color-text-primary)]">
               All vendors
             </span>
           }

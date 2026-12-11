@@ -576,7 +576,7 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
         panelHeight > 0
           ? window.innerHeight - panelHeight - viewportPadding
           : window.innerHeight - viewportPadding;
-      const top = Math.max(viewportPadding, Math.min(rect.bottom + 4, maxTop));
+      const top = Math.max(viewportPadding, Math.min(rect.bottom + 6, maxTop));
       const left = Math.max(viewportPadding, Math.min(preferredLeft, maxLeft));
       setPosition((current) =>
         current?.top === top && current.left === left ? current : { top, left },

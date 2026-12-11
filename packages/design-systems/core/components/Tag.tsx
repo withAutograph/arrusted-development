@@ -22,7 +22,7 @@ export function Tag(props: {
       data-tag
       data-tone={tone}
       className={cx(
-        "inline-flex whitespace-nowrap rounded-[var(--radius-pill)] font-[var(--font-weight-medium)]",
+        "inline-flex whitespace-nowrap rounded-[var(--radius-badge)] font-[var(--font-weight-medium)]",
         size === "md"
           ? "px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-body)] leading-[var(--leading-body)]"
           : "px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-micro)]",

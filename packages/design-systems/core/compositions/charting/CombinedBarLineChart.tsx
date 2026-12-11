@@ -27,7 +27,7 @@ export function CombinedBarLineChart(props: ChartRuntimeProps<CombinedBarLineCha
       animation: { enabled: false },
       background: { visible: false },
       legend: { enabled: false },
-      padding: { top: 8, right: 16, bottom: 8, left: 16 },
+      padding: { top: 12, right: 16, bottom: 8, left: 20 },
       axes: {
         x: { type: "category", position: "bottom", ...chartAxis(theme) },
         y: {
@@ -43,6 +43,7 @@ export function CombinedBarLineChart(props: ChartRuntimeProps<CombinedBarLineCha
           type: "number",
           position: "right",
           ...chartAxis(theme),
+          gridLine: { enabled: false },
           label: {
             ...chartAxis(theme).label,
             formatter: ({ value }: { value: number }) => formatLine(value),
@@ -56,7 +57,9 @@ export function CombinedBarLineChart(props: ChartRuntimeProps<CombinedBarLineCha
           yKey: "barValue",
           yName: props.barLabel,
           fill: theme.palette["chart-1"],
+          fillOpacity: 0.24,
           stroke: theme.palette["chart-1"],
+          strokeWidth: 1,
           cornerRadius: theme.cornerRadius,
         },
         {
@@ -65,12 +68,14 @@ export function CombinedBarLineChart(props: ChartRuntimeProps<CombinedBarLineCha
           yKey: "lineValue",
           yName: props.lineLabel,
           yKeyAxis: "y2",
-          stroke: theme.palette["chart-2"],
+          stroke: theme.lineAccent,
+          strokeWidth: 2.5,
           marker: {
             enabled: true,
-            size: 7,
-            fill: theme.palette["chart-2"],
-            stroke: theme.palette["chart-2"],
+            size: 8,
+            fill: theme.lineAccent,
+            stroke: theme.surface,
+            strokeWidth: 2,
           },
         },
       ],
@@ -118,7 +123,7 @@ export function CombinedBarLineChart(props: ChartRuntimeProps<CombinedBarLineCha
         <ChartLegend
           items={[
             { id: "bar", label: props.barLabel, color: theme?.palette["chart-1"] ?? "" },
-            { id: "line", label: props.lineLabel, color: theme?.palette["chart-2"] ?? "" },
+            { id: "line", label: props.lineLabel, color: theme?.lineAccent ?? "" },
           ]}
         />
       ) : null}

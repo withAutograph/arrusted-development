@@ -261,7 +261,7 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
   return (
     <article
       className={cx(
-        "@container/record-detail flex min-h-[var(--space-0)] min-w-[var(--space-0)] w-full max-w-full flex-col overflow-hidden rounded-[var(--radius-record-detail-panel)] border-0 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-card-soft)]",
+        "@container/record-detail flex min-h-[var(--space-0)] min-w-[var(--space-0)] w-full max-w-full flex-col overflow-hidden rounded-[var(--radius-record-detail-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-card-soft)]",
         className,
       )}
       data-appearance="flat"
@@ -269,8 +269,13 @@ export function RecordDetailPanel(props: RecordDetailPanelProps) {
     >
       <header
         className={cx(
-          "border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
-          hasHeaderActions ? "px-[var(--space-6)] py-[var(--space-4)]" : "p-[var(--space-6)]",
+          "bg-[var(--color-bg-surface)]",
+          !(props.tabs && props.tabs.length > 0) && "border-b border-[var(--color-border-subtle)]",
+          hasHeaderActions
+            ? "px-[var(--space-6)] py-[var(--space-4)]"
+            : props.tabs && props.tabs.length > 0
+              ? "px-[var(--space-6)] pt-[var(--space-5)] pb-[var(--space-3)]"
+              : "p-[var(--space-6)]",
         )}
       >
         <div className="flex flex-wrap items-start justify-between gap-[var(--space-3)]">
@@ -394,7 +399,7 @@ function RecordDetailTabs(props: {
   if (!activeTab) return null;
   return (
     <>
-      <div className="overflow-x-auto border-b border-[var(--color-border-subtle)] px-[var(--space-6)] py-[var(--space-4)]">
+      <div className="overflow-x-auto border-b border-[var(--color-border-subtle)] px-[var(--space-6)] pt-[var(--space-0)] pb-[var(--space-3)]">
         <Tabs
           variant="full"
           idPrefix={tabsId}
@@ -781,12 +786,14 @@ function RecordDetailItem(props: {
               {changed ? (
                 <span data-previous-value>
                   was{" "}
-                  {props.panelProps.previousValueLabel?.(props.item, originalValue) ??
-                    renderFieldValue(
-                      props.item,
-                      originalValue,
-                      props.item.emptyLabel ?? props.emptyValueLabel,
-                    )}
+                  <s className="decoration-[var(--color-text-disabled)]">
+                    {props.panelProps.previousValueLabel?.(props.item, originalValue) ??
+                      renderFieldValue(
+                        props.item,
+                        originalValue,
+                        props.item.emptyLabel ?? props.emptyValueLabel,
+                      )}
+                  </s>
                 </span>
               ) : null}
             </span>
@@ -811,9 +818,11 @@ function DirtyFieldNotice(props: {
   return (
     <div
       id={props.id}
-      className="flex min-w-[var(--space-0)] items-center justify-between gap-[var(--space-2)] rounded-[var(--radius-control)] bg-[var(--color-status-warning-bg)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
+      className="mt-[var(--space-1-5)] flex min-w-[var(--space-0)] items-center justify-between gap-[var(--space-2)] rounded-[var(--radius-control)] border border-[var(--color-status-warning)]/20 bg-[var(--color-status-warning-bg)]/60 px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
     >
-      <span className="min-w-[var(--space-0)] truncate">Previous: {previous}</span>
+      <span className="min-w-[var(--space-0)] truncate">
+        was <s className="decoration-[var(--color-text-disabled)]">{previous}</s>
+      </span>
       <Button
         intent="ghost"
         size="xs"

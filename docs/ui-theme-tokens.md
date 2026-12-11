@@ -56,10 +56,10 @@ Base color values that semantic tokens reference by default. Overriding these at
 
 | Token | Default | Role |
 |---|---|---|
-| `--color-blue-500` | `#8192ff` | Primary accent base |
-| `--color-blue-600` | `#6b7de2` | Primary accent hover |
-| `--color-blue-700` | `#4d5fc2` | Primary accent dark ink |
-| `--color-blue-50` | `#f5f4ff` | Primary accent soft tint |
+| `--color-blue-500` | `#4f5bd5` | Primary accent base |
+| `--color-blue-600` | `#414cc2` | Primary accent hover |
+| `--color-blue-700` | `#3640a8` | Primary accent dark ink |
+| `--color-blue-50` | `#eef0ff` | Primary accent soft tint |
 | `--color-ink-900` | `#292929` | Primary ink / foreground |
 | `--color-ink-700` | `#4e5253` | Secondary ink |
 | `--color-ink-500` | `#747778` | Muted ink |
@@ -124,9 +124,10 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-status-danger-bg` | `var(--color-danger-bg)` | Error banner / invalid cell fill |
 | `--color-status-danger-ink` | `var(--color-danger-ink)` | Error text |
 | `--color-chart-1` | `var(--color-chart-blue)` | Chart series 1 |
-| `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 |
+| `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 (categorical / secondary series) |
 | `--color-chart-3` | `var(--color-chart-yellow)` | Chart series 3 |
 | `--color-chart-4` | `var(--color-chart-coral)` | Chart series 4 |
+| `--color-chart-line` | `#087463` | High-contrast overlaid line series (e.g. `CombinedBarLineChart`) |
 
 ---
 
@@ -210,15 +211,16 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token | Default | Role |
 |---|---|---|
-| `--radius-xs` | `4px` | Badges, tags, tight controls |
-| `--radius-control` | `8px` | Buttons, inputs, selects |
+| `--radius-xs` | `4px` | Tight controls & inline chips |
+| `--radius-badge` | `6px` | Badges, status pills, tags, and KPI pills |
+| `--radius-control` | `6px` | Buttons, inputs, selects |
 | `--radius-panel` | `10px` | Popovers, menus |
 | `--radius-shell` | `12px` | App shell containers |
-| `--radius-card` | `14px` | Standard cards |
-| `--radius-banner` | `16px` | Status & summary banners |
-| `--radius-card-lg` | `20px` | Large dashboard cards |
-| `--radius-record-detail-panel` | `24px` | Record detail drawer / panel |
-| `--radius-pill` | `9999px` | Pill badges & chips |
+| `--radius-card` | `10px` | Standard cards |
+| `--radius-banner` | `12px` | Status & summary banners |
+| `--radius-card-lg` | `14px` | Large dashboard cards |
+| `--radius-record-detail-panel` | `12px` | Record detail drawer / panel |
+| `--radius-pill` | `9999px` | Circular dots, avatars, switches, and rounded pill chips |
 
 ### Shadows
 

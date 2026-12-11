@@ -2,10 +2,10 @@
 
 @theme {
   /* Value tokens. Apps may remap these without changing component code. */
-  --color-blue-500: #8192ff;
-  --color-blue-600: #6b7de2;
-  --color-blue-700: #4d5fc2;
-  --color-blue-50: #f5f4ff;
+  --color-blue-500: #4f5bd5;
+  --color-blue-600: #414cc2;
+  --color-blue-700: #3640a8;
+  --color-blue-50: #eef0ff;
   --color-ink-900: #292929;
   --color-ink-700: #4e5253;
   --color-ink-500: #747778;
@@ -71,6 +71,7 @@
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);
   --color-chart-4: var(--color-chart-coral);
+  --color-chart-line: #087463;
 
   /* Editable-grid surface tokens. The row-meta strip beneath any row with
    * stages renders in `edit-strip-bg` (slate, distinct from the lavender of
@@ -138,15 +139,16 @@
   --space-8: 32px;
 
   --radius-xs: 4px;
-  --radius-control: 8px;
+  --radius-badge: 6px;
+  --radius-control: 6px;
   --radius-panel: 10px;
   --radius-shell: 12px;
-  --radius-card: 14px;
+  --radius-card: 10px;
   /* Legacy accent radii remain available for existing consumers. Ordinary
      card surfaces use --radius-panel and retain their subtle border. */
-  --radius-banner: 16px;
-  --radius-card-lg: 20px;
-  --radius-record-detail-panel: 24px;
+  --radius-banner: 12px;
+  --radius-card-lg: 14px;
+  --radius-record-detail-panel: 12px;
   --radius-pill: 9999px;
   --shadow-raised: 0 4px 24px rgba(0, 0, 0, 0.08);
   --shadow-control: 0 2px 8px rgba(99, 102, 241, 0.2);
@@ -750,5 +752,22 @@
   [data-document-body] a[href^="#merge-field-"] {
     background: none;
     color: inherit;
+  }
+}
+
+@layer base {
+  /* Native <select> reset: strip browser/WebKit disclosure arrows (including
+   * Chromium's customizable-select ::picker-icon) and vertically center the
+   * selected label inside fixed-height inputs. */
+  select.appearance-none {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-image: none;
+    align-content: center;
+  }
+
+  select.appearance-none::picker-icon {
+    display: none;
   }
 }

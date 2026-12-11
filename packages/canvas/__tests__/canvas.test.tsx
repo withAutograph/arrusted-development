@@ -1325,7 +1325,7 @@ describe("Canvas", () => {
     fireEvent.click(pin);
     const beside = await screen.findByRole("dialog", { name: "Thread" });
     // Just below the cell, at its left edge.
-    await waitFor(() => expect(beside.style.top).toBe("96px"));
+    await waitFor(() => expect(beside.style.top).toBe("98px"));
     expect(within(beside).getByText(/Customer portal · Budget/u)).toBeInTheDocument();
 
     const user = userEvent.setup();
@@ -1338,7 +1338,7 @@ describe("Canvas", () => {
     const centred = await screen.findByRole("dialog", { name: "Thread" });
     await within(centred).findByText("About the whole plan");
     // Below the centred placeholder.
-    await waitFor(() => expect(centred.style.top).toBe("204px"));
+    await waitFor(() => expect(centred.style.top).toBe("206px"));
     rects.mockRestore();
   });
 
