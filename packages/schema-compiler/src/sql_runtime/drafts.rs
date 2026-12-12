@@ -1213,6 +1213,7 @@ declare
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
   unique_set jsonb; set_values jsonb;
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
+  current_active_schema jsonb; active_model jsonb; immutable_baseline_row jsonb; immutable_violation_field text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
@@ -1383,6 +1384,66 @@ begin
     end if;
   end loop;
   if cardinality(stale_details)>0 then select array_agg(distinct value order by value) into stale_details from unnest(stale_details) value; perform kernel_draft_fail('stale_draft', array_to_string(stale_details, '; ')); end if;
+
+  -- Enforce the currently active schema's write-once (`mutable: false`) fields
+  -- before promoting a draft staged under an earlier revision.
+  select schema into current_active_schema
+  from schema_revision
+  where schema_revision.app_id = kernel_draft_api.app_id
+    and schema_revision.customer_id = kernel_draft_api.customer_id
+    and activated_at is not null;
+  if current_active_schema is not null then
+    for item in
+      select value from jsonb_array_elements(draft_rows)
+      order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id'
+    loop
+      model := item->'model'; row_data := item->'row'; version_table := item->>'version_table';
+      if (row_data->>'tombstones_record')::boolean then continue; end if;
+      select value into active_model
+      from jsonb_array_elements(coalesce(current_active_schema->'models', '[]'::jsonb)) candidate(value)
+      where candidate.value->>'id' = model->>'id';
+      if active_model is null or not exists (
+        select 1 from jsonb_array_elements(coalesce(active_model->'fields', '[]'::jsonb)) f(value)
+        where coalesce((f.value->>'mutable')::boolean, true) = false
+          and coalesce(f.value->>'lifecycle', 'active') = 'active'
+      ) then continue; end if;
+      version_filter := kernel_draft_model_filter(model, 'v');
+      immutable_baseline_row := null;
+      execute format(
+        'select to_jsonb(v) from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and not v.tombstones_record and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and v.effective_start<=$4 order by v.effective_start desc, cs.applied_order desc, v.id desc limit 1',
+        version_table, version_filter
+      ) into immutable_baseline_row using (row_data->>'record_id')::uuid, app_id, customer_id, (row_data->>'effective_start')::date;
+      if immutable_baseline_row is null then
+        execute format(
+          'select to_jsonb(v) from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and not v.tombstones_record and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null order by v.effective_start asc, cs.applied_order asc, v.id asc limit 1',
+          version_table, version_filter
+        ) into immutable_baseline_row using (row_data->>'record_id')::uuid, app_id, customer_id;
+      end if;
+      if immutable_baseline_row is null then
+        execute format(
+          'select to_jsonb(v) from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and not v.tombstones_record and v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null and (cs.created_order, v.effective_start, v.id) < ($4, $5, $6) order by cs.created_order asc, v.effective_start asc, v.id asc limit 1',
+          version_table, version_filter
+        ) into immutable_baseline_row using (row_data->>'record_id')::uuid, app_id, customer_id, draft_created_order, (row_data->>'effective_start')::date, (row_data->>'id')::uuid;
+      end if;
+      if immutable_baseline_row is not null then
+        immutable_violation_field := kernel_apply_immutable_field_violation(
+          active_model,
+          kernel_apply_snapshot(immutable_baseline_row, active_model),
+          kernel_apply_snapshot(row_data, active_model)
+        );
+        if immutable_violation_field is not null then
+          perform kernel_draft_fail(
+            'immutable_field',
+            'Field `' || immutable_violation_field || '` cannot be changed after creation',
+            jsonb_build_array(
+              jsonb_build_object('path', 'model', 'code', 'immutable_field', 'message', active_model->>'id'),
+              jsonb_build_object('path', 'field', 'code', 'immutable_field', 'message', immutable_violation_field)
+            )
+          );
+        end if;
+      end if;
+    end loop;
+  end if;
 
   applied_order := nextval('change_set_lifecycle_order_seq');
   update change_set set status='mainline', applied_order=kernel_draft_api.applied_order, applied_at=now()

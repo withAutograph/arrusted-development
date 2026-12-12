@@ -1358,6 +1358,7 @@ Field {
   type
   required
   is_unique?
+  mutable?                       -- defaults to true; false marks write-once fields (omitted when true)
   target_model?
   option_set?
   origin
@@ -1444,6 +1445,8 @@ artifact preserves definition identity, model and field identity, type,
 relation target, enum options, and archive timestamp before SQL installation.
 
 Within a schema, a custom `field_id` is permanently reserved for its `(model_id, field_id)` pair, including archived definitions; archived field ids cannot be reused for a new custom field. An active custom field, derived or stored, may not use a declared field or many-relation id of its model, retired declared fields included, compared after identifier normalization (`custom_field_declared_field_collision`). The compiler rejects every collision. Tenant schema revisions reject one they would add (creating or restoring a custom field, or creating a lookup field), and installer readiness (`schema_revision_not_ready`) rejects an app release that newly declares an id an active custom field uses. A collision the active revision already holds is tolerated rather than locking the tenant out: recomposition never fails on it, reads resolve the id to the declared element, and a tenant revision can retire the custom field.
+
+`mutable` is optional field metadata that defaults to `true` (and is omitted from persisted schema JSON when `true`). Setting `mutable: false` marks a field as **write-once**: it may be set on record creation (mainline or draft), but any subsequent update (mainline, draft, backdated, or targeting a draft-created subject from another change set) that changes its value or clears it is refused by `kernel_apply_change_set` with `immutable_field` (`details` naming `model` and `field`). Re-sending the exact current value (including numeric equivalents such as `10.00` for `10`, instant-equivalent `datetime` values, or a resolved relation target) is a no-op, not an error. Turning `mutable: false` on for an existing field is an additive metadata migration; existing values stay as they are, and `kernel_approve_draft_change_set` validates pending drafts against the currently active schema's write-once fields before promotion. The active schema exposes `mutable: false`, so `EditableRowVersionGrid` keeps write-once cells editable only on unsaved new rows and `toFormError` maps `immutable_field` to a field-level form error.
 
 `is_unique` is optional schema metadata that defaults to `false`. It is supported on single-column scalar fields (`text`, `number`, `bool`, `date`, `datetime`, `iso_country`, and `iso_currency`) and single `relation` fields. Ordinary `relation` fields remain many-to-one when `is_unique` is omitted or `false`; opting into `is_unique: true` on a single `relation` field enforces at-most-one live open-ended child per canonical target record (not exactly-one). Many-relations (`many_relations`), custom fields, list (`text_list`, `known_aliases`), JSON, `money_rate`, and `enum` fields do not support `is_unique` and are rejected at schema validation; enum is a controlled vocabulary, and per-option uniqueness is not a V0 capability.
 

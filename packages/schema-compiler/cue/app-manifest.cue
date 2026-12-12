@@ -137,6 +137,7 @@ package schema
 	type:          #FieldType
 	required?:     bool
 	is_unique?:    bool
+	mutable?:      bool
 	notes?:        string
 	target_model?: #NonEmptyString
 	option_set?: [...#EnumOptionManifest]

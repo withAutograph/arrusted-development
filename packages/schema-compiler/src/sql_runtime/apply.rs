@@ -27,6 +27,14 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         function("kernel_apply_unique_fail(text,text,text)", UNIQUE_FAIL_SQL),
         function(
+            "kernel_apply_immutable_fail(text,text)",
+            IMMUTABLE_FAIL_SQL,
+        ),
+        function(
+            "kernel_apply_immutable_field_violation(jsonb,jsonb,jsonb)",
+            IMMUTABLE_FIELD_VIOLATION_SQL,
+        ),
+        function(
             "kernel_apply_unique_set_fail(text,jsonb,jsonb)",
             UNIQUE_SET_FAIL_SQL,
         ),
@@ -1523,6 +1531,86 @@ end;
 $kernel_apply$;
 "#;
 
+const IMMUTABLE_FAIL_SQL: &str = r#"
+create or replace function kernel_apply_immutable_fail(model_id text, field_id text)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path from current
+as $kernel_apply$
+declare envelope jsonb;
+begin
+  envelope := jsonb_build_object(
+    'code', 'immutable_field',
+    'message', 'Field `' || field_id || '` cannot be changed after creation',
+    'details', jsonb_build_array(
+      jsonb_build_object('path', 'model', 'code', 'immutable_field', 'message', model_id),
+      jsonb_build_object('path', 'field', 'code', 'immutable_field', 'message', field_id)
+    )
+  );
+  raise exception using errcode = 'P0001', message = 'kernel_apply:' || envelope::text;
+end;
+$kernel_apply$;
+"#;
+
+const IMMUTABLE_FIELD_VIOLATION_SQL: &str = r#"
+create or replace function kernel_apply_immutable_field_violation(
+  model jsonb,
+  before_snapshot jsonb,
+  after_snapshot jsonb
+)
+returns text
+language plpgsql
+stable
+parallel safe
+security invoker
+set search_path from current
+as $kernel_apply$
+declare
+  field jsonb;
+  field_id text;
+  before_val jsonb;
+  after_val jsonb;
+begin
+  for field in
+    select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) item(value)
+    where coalesce((item.value->>'mutable')::boolean, true) = false
+      and coalesce(item.value->>'lifecycle', 'active') = 'active'
+  loop
+    field_id := field->>'id';
+    before_val := before_snapshot->field_id;
+    after_val := after_snapshot->field_id;
+    if before_val is distinct from after_val
+       and not (
+         before_val is not null
+         and after_val is not null
+         and field->>'type' = 'number'
+         and (before_val->>'value')::numeric = (after_val->>'value')::numeric
+       )
+       and not (
+         before_val is not null
+         and after_val is not null
+         and field->>'type' = 'datetime'
+         and (before_val->>'value')::timestamptz = (after_val->>'value')::timestamptz
+       )
+       and not (
+         before_val is not null
+         and after_val is not null
+         and field->>'type' = 'money_rate'
+         and (before_val#>>'{value,amount}')::numeric = (after_val#>>'{value,amount}')::numeric
+         and (before_val#>>'{value,currency}') = (after_val#>>'{value,currency}')
+         and (before_val#>>'{value,period}') = (after_val#>>'{value,period}')
+       )
+    then
+      return field_id;
+    end if;
+  end loop;
+  return null;
+end;
+$kernel_apply$;
+"#;
+
 const UNIQUE_FAIL_SQL: &str = r#"
 create or replace function kernel_apply_unique_fail(model_id text, field_id text, field_value text)
 returns void
@@ -2295,6 +2383,9 @@ declare
   custom_by_id jsonb;
   custom_output jsonb;
   predecessor_json jsonb;
+  predecessor_snapshot jsonb;
+  immutable_baseline_json jsonb;
+  immutable_violation_field text;
   predecessor_id uuid;
   predecessor_start date;
   predecessor_end date;
@@ -3503,7 +3594,8 @@ begin
     predecessor_tombstone := coalesce((predecessor_json->>'tombstones_record')::boolean,false);
     end if;
     if predecessor_tombstone and not tombstone then perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start); end if;
-    snapshot := kernel_apply_snapshot(predecessor_json,model);
+    predecessor_snapshot := kernel_apply_snapshot(predecessor_json,model);
+    snapshot := predecessor_snapshot;
     for field_id in select jsonb_array_elements_text(clear_fields_json) loop
       if exists(
         select 1 from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) definition(value)
@@ -3889,6 +3981,47 @@ begin
     end if;
 
     if not tombstone then
+      -- Write-once (`mutable: false`) fields are checked after policy authorization
+      -- and version-precondition checks so unauthorized actors cannot probe stored
+      -- values and stale guarded writes preserve `version_conflict` precedence.
+      -- When no prior version exists at or before `effective_start`, fall back to
+      -- the earliest live non-tombstone version (preferring mainline, then active
+      -- drafts) so backdated writes and cross-change-set writes targeting a
+      -- draft-created subject cannot bypass creation-time immutability.
+      immutable_baseline_json := predecessor_json;
+      if immutable_baseline_json is null then
+        if is_lookup then
+          select to_jsonb(v) into immutable_baseline_json
+          from lookup_version v
+          join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+          where v.record_id=apply_runtime.record_id and v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
+            and v.model_id=apply_runtime.model_id
+            and not v.tombstones_record
+            and ((v.stage='mainline' and cs.status='mainline' and cs.applied_order is not null)
+              or (v.stage='draft' and cs.status='draft' and cs.applied_order is null))
+          order by case when v.stage='mainline' then 0 else 1 end asc,
+            case when v.stage='mainline' then 0::bigint else cs.created_order end asc,
+            v.effective_start asc,
+            case when v.stage='mainline' then cs.applied_order else cs.created_order end asc,
+            v.id asc
+          limit 1;
+        else
+          execute format(
+            'select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and not v.tombstones_record and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null) or (v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null)) order by case when v.stage=''mainline'' then 0 else 1 end asc, case when v.stage=''mainline'' then 0::bigint else cs.created_order end asc, v.effective_start asc, case when v.stage=''mainline'' then cs.applied_order else cs.created_order end asc, v.id asc limit 1',
+            version_table
+          ) using record_id, app_id, customer_id into immutable_baseline_json;
+        end if;
+      end if;
+      if immutable_baseline_json is not null then
+        if predecessor_json is null then
+          predecessor_snapshot := kernel_apply_snapshot(immutable_baseline_json, model);
+        end if;
+        immutable_violation_field := kernel_apply_immutable_field_violation(model, predecessor_snapshot, snapshot);
+        if immutable_violation_field is not null then
+          perform kernel_apply_immutable_fail(model_id, immutable_violation_field);
+        end if;
+      end if;
+
       select jsonb_agg(
         jsonb_build_object(
           'path', 'writes[' || write_index || '].values.' || (item.value->>'id'),

@@ -153,6 +153,7 @@ export type Field = {
   type: FieldType;
   required: boolean;
   is_unique?: boolean;
+  mutable?: boolean;
   target_model?: ModelId | null;
   option_set?: EnumOption[];
   origin?: SchemaElementOrigin;

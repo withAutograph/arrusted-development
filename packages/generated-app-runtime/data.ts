@@ -49,6 +49,7 @@ export type DataField = {
   name: string;
   type: string;
   is_unique?: boolean;
+  mutable?: boolean;
   storage?: string;
   required: boolean;
   readOnly: boolean;
@@ -2269,6 +2270,12 @@ export function createDataClient<const D extends DataDefinition>(
       const ids = fields.map((item) => item.message);
       const fieldIds = new Set(ids);
       if (fieldIds.size !== ids.length) return undefined;
+      if (envelope.code === "immutable_field" && fields.length === 1) {
+        const field = model.fields.find((candidate) => candidate.id === ids[0]);
+        return field?.mutable === false
+          ? formError("invalid_input", "This field cannot be changed after creation", ids)
+          : undefined;
+      }
       if (envelope.code === "unique_field_conflict" && fields.length === 1) {
         const field = model.fields.find((candidate) => candidate.id === ids[0]);
         return field?.is_unique === true

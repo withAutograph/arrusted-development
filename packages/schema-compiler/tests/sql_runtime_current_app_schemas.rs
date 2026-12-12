@@ -950,6 +950,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
                 field_type: field.field_type,
                 required: source.kind == ManifestModelKind::Lookup && field_id == "name",
                 is_unique: field.is_unique,
+                mutable: true,
                 notes: field.notes.clone(),
                 target_model: field.target_model.clone(),
                 option_set: field.option_set.clone(),

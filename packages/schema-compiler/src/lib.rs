@@ -185,6 +185,14 @@ pub enum ManifestModelKind {
     Lookup,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldManifest {
@@ -200,6 +208,8 @@ pub struct FieldManifest {
     pub required: bool,
     #[serde(default)]
     pub is_unique: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub mutable: bool,
     #[serde(default)]
     pub notes: Option<String>,
     #[serde(default)]
@@ -3255,6 +3265,7 @@ fn compile_model(model: &ModelManifest) -> Model {
                 field_type: compile_field_type(field.field_type),
                 required: field.required,
                 is_unique: field.is_unique,
+                mutable: field.mutable,
                 target_model: field.target_model.as_deref().map(ModelId::from),
                 option_set: field
                     .option_set

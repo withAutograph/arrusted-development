@@ -430,6 +430,14 @@ impl Default for ManyRelationDefinition {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -440,6 +448,8 @@ pub struct Field {
     pub required: bool,
     #[serde(default)]
     pub is_unique: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub mutable: bool,
     #[serde(default)]
     pub target_model: Option<ModelId>,
     #[serde(default)]
@@ -460,6 +470,7 @@ impl Default for Field {
             field_type: FieldType::Text,
             required: false,
             is_unique: false,
+            mutable: true,
             target_model: None,
             option_set: Vec::new(),
             origin: SchemaElementOrigin::default(),
