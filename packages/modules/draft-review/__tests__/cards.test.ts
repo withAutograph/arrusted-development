@@ -1,6 +1,7 @@
 import {
   avatarInitials,
   buildDraftCards,
+  buildPublishedCards,
   columnsForCard,
   formatEffectiveDate,
   formatFieldValue,
@@ -405,6 +406,60 @@ function testDraftReviewHelpers() {
     const ids = new Set(unnamedCard.rows.map((row) => row.change_set_id));
     assert(ids.has(101) && ids.has(102), "unnamed rows carry their source change_set_id");
   }
+
+  // Rejected unnamed draft with discard_reason preserves its reason as an individual named card
+  // even when cardPerDraft is omitted, while pending drafts ignore discard_reason.
+  const draftWithReasonEntry = {
+    draft: {
+      id: 201,
+      change_type_id: "rate_change",
+      notes: null,
+      discard_reason: "Not this quarter",
+      created_at: "2026-05-15T00:00:00Z",
+      source_kind: "user" as const,
+      actor_id: "alice",
+    },
+    records: [
+      {
+        ...noOpRecord,
+        record_id: "r-9",
+        change_set_id: 201,
+        fields: [
+          {
+            field_id: "title",
+            before: null,
+            after: { type: "text", value: "Updated" } as FieldValue,
+          },
+        ],
+      },
+    ],
+  };
+  const rejectedCards = buildPublishedCards({
+    entries: [draftWithReasonEntry],
+    primaryModel: model,
+    changeTypes: [titleChangeType, closeType, rateType],
+    defaultChangeTypeId: "record_update",
+    status: "rejected",
+  });
+  assertEqual(rejectedCards.length, 1, "rejected draft with reason gets its own card");
+  const rejectedCard = rejectedCards[0]!;
+  assertEqual(rejectedCard.kind, "named", "rejected draft with reason is a named card");
+  if (rejectedCard.kind === "named") {
+    assertEqual(rejectedCard.status, "rejected", "card status is rejected");
+    assertEqual(rejectedCard.note, "Not this quarter", "rejected card surfaces discard_reason");
+  }
+  const pendingCards = buildDraftCards({
+    drafts: [draftWithReasonEntry],
+    primaryModel: model,
+    changeTypes: [titleChangeType, closeType, rateType],
+    defaultChangeTypeId: "record_update",
+  });
+  assertEqual(pendingCards.length, 1, "pending draft produces one card");
+  assertEqual(
+    pendingCards[0]!.kind,
+    "unnamed-by-type",
+    "pending draft ignores discard_reason and stays unnamed",
+  );
 }
 
 describe("draft review cards", () => {
