@@ -799,7 +799,8 @@ export type ConstraintExpr =
   | { type: "field_set_contains"; field: string; value: string }
   | { type: "text_length"; field: string; min?: number | null; max?: number | null }
   | { type: "text_starts_with"; field: string; value: string }
-  | { type: "non_overlapping_intervals"; start: string; end: string; subjects: string[][] };
+  | { type: "non_overlapping_intervals"; start: string; end: string; subjects: string[][] }
+  | { type: "relation_paths_equal"; paths: string[][] };
 
 /**
  * `inverse_aggregate` is not evaluated at runtime. `parameter` is valid only in
@@ -3130,6 +3131,7 @@ fn assert_contract_shapes() {
                 end: _,
                 subjects: _,
             } => {}
+            ConstraintExpr::RelationPathsEqual { paths: _ } => {}
         }
     }
     fn aggregate(value: &Aggregate) {

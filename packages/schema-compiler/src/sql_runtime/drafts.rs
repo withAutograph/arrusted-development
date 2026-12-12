@@ -1292,10 +1292,14 @@ begin
     select value->'model'->>'id' as model_id, jsonb_agg(distinct value->'row'->>'record_id') as record_ids
     from jsonb_array_elements(draft_rows) group by value->'model'->>'id'
   ) scoped;
-  -- Interval-rule model locks precede the canonical subject locks.
-  interval_violation := kernel_constraint_interval_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
+  -- Cross-record constraint locks precede the canonical subject locks.
+  interval_violation := coalesce(
+    kernel_constraint_interval_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope))),
+    kernel_constraint_relation_path_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)))
+  );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   perform kernel_constraint_interval_lock(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
+  perform kernel_constraint_relation_path_lock(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
 
   -- Canonical subject locks precede validation and causal-order allocation.
   for item in select value from (select distinct value from jsonb_array_elements(lock_set)) locks order by value->>'model_id', value->>'record_id' loop
@@ -1479,7 +1483,10 @@ begin
       );
     end if;
   end loop;
-  interval_violation := kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope);
+  interval_violation := coalesce(
+    kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope),
+    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope, null)
+  );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
 exception when unique_violation then
@@ -1596,10 +1603,14 @@ begin
     select value->'model'->>'id' as model_id, jsonb_agg(distinct value->>'record_id') as record_ids
     from jsonb_each(target_subjects) subject(key, value) group by value->'model'->>'id'
   ) scoped;
-  -- Interval-rule model locks precede the canonical subject locks.
-  interval_violation := kernel_constraint_interval_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
+  -- Cross-record constraint locks precede the canonical subject locks.
+  interval_violation := coalesce(
+    kernel_constraint_interval_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope))),
+    kernel_constraint_relation_path_isolation_error(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)))
+  );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   perform kernel_constraint_interval_lock(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
+  perform kernel_constraint_relation_path_lock(app_id, customer_id, null, array(select jsonb_object_keys(interval_scope)));
 
   for item in select value from jsonb_each(target_subjects) order by key loop
     model:=item->'model'; version_table:=item->>'version_table'; version_filter:=kernel_draft_model_filter(model,'v');
@@ -1675,7 +1686,10 @@ begin
     record_table:=kernel_draft_record_table(model); record_filter:=kernel_draft_model_filter(model,'r');
     execute format('update %I r set external_key=null where r.id=$1 and r.app_id=$2 and r.customer_id=$3%s and r.external_key is not null and not exists(select 1 from %I v where v.record_id=r.id and v.app_id=r.app_id and v.customer_id=r.customer_id%s and v.stage in (''draft'',''mainline''))',record_table,record_filter,version_table,kernel_draft_model_filter(model,'v')) using (item->>'record_id')::uuid,app_id,customer_id;
   end loop;
-  interval_violation := kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope);
+  interval_violation := coalesce(
+    kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope),
+    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope, null)
+  );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id',revert_id,'schema_revision_id',revision_id));
 exception when unique_violation then

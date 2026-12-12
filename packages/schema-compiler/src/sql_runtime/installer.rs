@@ -136,6 +136,22 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             KERNEL_CONSTRAINT_INTERVAL_VIOLATION,
         ),
         function(
+            "kernel_constraint_relation_path_rules(text,text,bigint)",
+            KERNEL_CONSTRAINT_RELATION_PATH_RULES,
+        ),
+        function(
+            "kernel_constraint_relation_path_isolation_error(text,text,bigint,text[])",
+            KERNEL_CONSTRAINT_RELATION_PATH_ISOLATION_ERROR,
+        ),
+        function(
+            "kernel_constraint_relation_path_lock(text,text,bigint,text[])",
+            KERNEL_CONSTRAINT_RELATION_PATH_LOCK,
+        ),
+        function(
+            "kernel_constraint_relation_path_violation(text,text,bigint,jsonb,bigint)",
+            KERNEL_CONSTRAINT_RELATION_PATH_VIOLATION,
+        ),
+        function(
             "kernel_install_runtime_privileges()",
             KERNEL_INSTALL_RUNTIME_PRIVILEGES,
         ),
@@ -2056,10 +2072,12 @@ begin
       'details', custom_field_issues
     ));
   end if;
-  -- Cross-record interval rules validate existing live rows before activation.
+  -- Cross-record interval and relation-path rules validate existing live rows before activation.
   interval_violation := coalesce(
     kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
-    kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null)
+    kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
+    kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
+    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
   );
   if interval_violation is not null then
     return jsonb_build_object('ok', false, 'error', jsonb_build_object(
@@ -4511,11 +4529,13 @@ begin
   if prepared.ready_at is null then
     return kernel_installer_error('schema_revision_not_ready', 'Schema revision is not ready', 'schema_revision_id', 'readiness_required', 'the prepared revision must pass readiness validation before activation');
   end if;
-  -- Re-validate interval rules under the tenant activation lock so no write
-  -- admitted after readiness can activate an overlapping state.
+  -- Re-validate interval and relation-path rules under the tenant activation lock so no write
+  -- admitted after readiness can activate a violating state.
   interval_violation := coalesce(
     kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
-    kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null)
+    kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
+    kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
+    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
   );
   if interval_violation is not null then
     return jsonb_build_object('ok', false, 'error', jsonb_build_object(
@@ -4957,6 +4977,25 @@ begin
       end if;
       continue;
     end if;
+    if identity_value->>'kind' = 'relation_paths_equal' then
+      if exists (
+        select 1
+        from jsonb_array_elements(identity_value->'paths') as path_item(steps)
+        cross join lateral jsonb_array_elements(path_item.steps) as step_item(step)
+        where not exists (
+          select 1 from pg_attribute as attribute
+          join pg_class as relation on relation.oid = attribute.attrelid
+          join pg_namespace as namespace on namespace.oid = relation.relnamespace
+          where namespace.nspname = current_schema()
+            and relation.relname = kernel_physical_identifier(kernel_physical_identifier(step_item.step->>'model_id') || '_version')
+            and attribute.attname = kernel_physical_identifier(step_item.step->>'field_id')
+            and attribute.attnum > 0 and not attribute.attisdropped
+        )
+      ) then
+        return kernel_installer_schema_drift('schema_constraint_identity', 'declared relation_paths_equal rule references a missing version column');
+      end if;
+      continue;
+    end if;
     if not exists (
       select 1 from pg_constraint as constraint_value
       join pg_class as relation on relation.oid = constraint_value.conrelid
@@ -5210,6 +5249,312 @@ begin
         )
       );
     end loop;
+  end loop;
+  return null;
+end;
+$kernel$;
+"#;
+
+// Cross-record relation-path equality rules are compiler-declared
+// `relation_paths_equal` entries in a revision's constraint catalog. A null
+// revision means the tenant's active revision.
+const KERNEL_CONSTRAINT_RELATION_PATH_RULES: &str = r#"
+create or replace function kernel_constraint_relation_path_rules(
+  app_id text,
+  customer_id text,
+  schema_revision_id bigint
+)
+returns jsonb
+language sql
+stable
+security invoker
+set search_path from current
+as $kernel$
+  select jsonb_build_object(
+    'schema', revision.schema,
+    'rules', coalesce((
+      select jsonb_agg(entry.value order by entry.value->>'model_id', entry.value->>'constraint_id')
+      from schema_constraint_identity as snapshot
+      cross join lateral jsonb_array_elements(snapshot.catalog) as entry(value)
+      where snapshot.schema_revision_id = revision.id
+        and snapshot.app_id = revision.app_id
+        and snapshot.customer_id = revision.customer_id
+        and entry.value->>'kind' = 'relation_paths_equal'
+    ), '[]'::jsonb)
+  )
+  from schema_revision as revision
+  where revision.app_id = $1
+    and revision.customer_id = $2
+    and (($3 is null and revision.activated_at is not null) or revision.id = $3)
+$kernel$;
+"#;
+
+const KERNEL_CONSTRAINT_RELATION_PATH_ISOLATION_ERROR: &str = r#"
+create or replace function kernel_constraint_relation_path_isolation_error(
+  app_id text,
+  customer_id text,
+  schema_revision_id bigint,
+  model_ids text[]
+)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path from current
+as $kernel$
+begin
+  if current_setting('transaction_isolation') = 'read committed' or not exists (
+    select 1
+    from jsonb_array_elements(
+      coalesce(kernel_constraint_relation_path_rules(app_id, customer_id, schema_revision_id)->'rules', '[]'::jsonb)
+    ) as rule(value)
+    where model_ids is null or exists (
+      select 1
+      from jsonb_array_elements_text(coalesce(rule.value->'watched_models', '[]'::jsonb)) as watched(model_id)
+      where watched.model_id = any(model_ids)
+    )
+  ) then
+    return null;
+  end if;
+  return jsonb_build_object(
+    'code', 'contract_validation_failed',
+    'message', 'Contract validation failed',
+    'details', jsonb_build_array(jsonb_build_object(
+      'path', 'transaction',
+      'code', 'relation_path_rule_requires_read_committed',
+      'message', 'cross-record relation path constraints require a READ COMMITTED transaction'
+    ))
+  );
+end;
+$kernel$;
+"#;
+
+const KERNEL_CONSTRAINT_RELATION_PATH_LOCK: &str = r#"
+create or replace function kernel_constraint_relation_path_lock(
+  app_id text,
+  customer_id text,
+  schema_revision_id bigint,
+  model_ids text[]
+)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path from current
+as $kernel$
+declare
+  locked_constraint_id text;
+begin
+  for locked_constraint_id in
+    select distinct rule.value->>'constraint_id'
+    from jsonb_array_elements(
+      coalesce(kernel_constraint_relation_path_rules(app_id, customer_id, schema_revision_id)->'rules', '[]'::jsonb)
+    ) as rule(value)
+    where exists (
+      select 1
+      from jsonb_array_elements_text(coalesce(rule.value->'watched_models', '[]'::jsonb)) as watched(model_id)
+      where watched.model_id = any(model_ids)
+    )
+    order by 1
+  loop
+    if current_setting('transaction_isolation') <> 'read committed' then
+      raise exception using errcode = 'P0001', message = 'kernel_apply:' || jsonb_build_object(
+        'code', 'contract_validation_failed',
+        'message', 'Contract validation failed',
+        'details', jsonb_build_array(jsonb_build_object(
+          'path', 'transaction',
+          'code', 'relation_path_rule_requires_read_committed',
+          'message', 'writes to a model with a cross-record relation path constraint require a READ COMMITTED transaction'
+        ))
+      )::text;
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended(
+      'relation-paths-equal' || E'\x1f' || app_id || E'\x1f' || customer_id || E'\x1f' || locked_constraint_id, 0
+    ));
+  end loop;
+end;
+$kernel$;
+"#;
+
+const KERNEL_CONSTRAINT_RELATION_PATH_VIOLATION: &str = r#"
+create or replace function kernel_constraint_relation_path_violation(
+  app_id text,
+  customer_id text,
+  schema_revision_id bigint,
+  record_scope jsonb,
+  draft_change_set_id bigint default null
+)
+returns jsonb
+language plpgsql
+volatile
+security invoker
+set search_path from current
+as $kernel$
+declare
+  loaded jsonb;
+  rule jsonb;
+  watched_models text[];
+  root_idx integer;
+  m_idx integer;
+  model_id_iter text;
+  version_table text;
+  ctes_parts text[];
+  joins_sql text;
+  scope_parts text[];
+  leaf_exprs text[];
+  mismatch_parts text[];
+  path_item jsonb;
+  path_idx integer;
+  steps_len integer;
+  step_idx integer;
+  step jsonb;
+  prev_alias text;
+  hop_alias text;
+  target_model text;
+  target_idx integer;
+  hop_col text;
+  leaf_col text;
+  i integer;
+  j integer;
+  query_sql text;
+  violated_record_id uuid;
+  message text;
+begin
+  loaded := kernel_constraint_relation_path_rules(app_id, customer_id, schema_revision_id);
+  for rule in
+    select value from jsonb_array_elements(coalesce(loaded->'rules', '[]'::jsonb)) as item(value)
+    order by value->>'model_id', value->>'constraint_id'
+  loop
+    select array_agg(item.value order by item.ordinal) into watched_models
+    from jsonb_array_elements_text(coalesce(rule->'watched_models', '[]'::jsonb)) with ordinality as item(value, ordinal);
+    if watched_models is null or cardinality(watched_models) = 0 then
+      continue;
+    end if;
+    if record_scope is not null and not exists (
+      select 1 from unnest(watched_models) as w(model_id)
+      where record_scope ? w.model_id
+        and jsonb_typeof(record_scope->w.model_id) = 'array'
+        and jsonb_array_length(record_scope->w.model_id) > 0
+    ) then
+      continue;
+    end if;
+
+    ctes_parts := '{}';
+    root_idx := null;
+    for m_idx in 1..cardinality(watched_models) loop
+      model_id_iter := watched_models[m_idx];
+      if model_id_iter = rule->>'model_id' then
+        root_idx := m_idx;
+      end if;
+      version_table := quote_ident(kernel_physical_identifier(kernel_physical_identifier(model_id_iter) || '_version'));
+      if draft_change_set_id is null then
+        ctes_parts := array_append(ctes_parts, format(
+          'live_m%s as (select v.* from %s v join change_set cs on cs.id = v.change_set_id and cs.app_id = v.app_id and cs.customer_id = v.customer_id where v.app_id = $1 and v.customer_id = $2 and v.stage = ''mainline'' and v.effective_end is null and not v.tombstones_record and not v.untombstones_record and cs.status = ''mainline'' and cs.applied_order is not null)',
+          m_idx, version_table
+        ));
+      else
+        ctes_parts := array_append(ctes_parts, format(
+          'live_m%s as (select * from (select distinct on (v.record_id) v.* from %s v join change_set cs on cs.id = v.change_set_id and cs.app_id = v.app_id and cs.customer_id = v.customer_id where v.app_id = $1 and v.customer_id = $2 and ((v.stage = ''draft'' and v.change_set_id = $4 and cs.status = ''draft'' and cs.applied_order is null) or (v.stage = ''mainline'' and v.effective_end is null and not v.tombstones_record and not v.untombstones_record and cs.status = ''mainline'' and cs.applied_order is not null)) order by v.record_id, v.effective_start desc, case when v.stage = ''draft'' then 0 else 1 end asc, v.tombstones_record desc, v.untombstones_record desc, v.id desc) eff where not eff.tombstones_record)',
+          m_idx, version_table
+        ));
+      end if;
+    end loop;
+    if root_idx is null then
+      continue;
+    end if;
+
+    joins_sql := '';
+    scope_parts := '{}';
+    leaf_exprs := '{}';
+    if record_scope is not null
+      and record_scope ? (rule->>'model_id')
+      and jsonb_typeof(record_scope->(rule->>'model_id')) = 'array'
+      and jsonb_array_length(record_scope->(rule->>'model_id')) > 0
+    then
+      scope_parts := array_append(scope_parts, format(
+        'r.record_id = any(array(select value::uuid from jsonb_array_elements_text($3->%L) as s(value)))',
+        rule->>'model_id'
+      ));
+    end if;
+
+    path_idx := 0;
+    for path_item in select value from jsonb_array_elements(rule->'paths') as p(value) loop
+      steps_len := jsonb_array_length(path_item);
+      prev_alias := 'r';
+      for step_idx in 0..(steps_len - 1) loop
+        step := path_item->step_idx;
+        if step_idx < steps_len - 1 then
+          target_model := step->>'target_model_id';
+          target_idx := array_position(watched_models, target_model);
+          hop_alias := format('p%s_h%s', path_idx, step_idx);
+          hop_col := quote_ident(kernel_physical_identifier(step->>'field_id'));
+          joins_sql := joins_sql || format(
+            ' left join live_m%s %I on %I.record_id = %I.%s',
+            target_idx, hop_alias, hop_alias, prev_alias, hop_col
+          );
+          if record_scope is not null
+            and record_scope ? target_model
+            and jsonb_typeof(record_scope->target_model) = 'array'
+            and jsonb_array_length(record_scope->target_model) > 0
+          then
+            scope_parts := array_append(scope_parts, format(
+              '%I.record_id = any(array(select value::uuid from jsonb_array_elements_text($3->%L) as s(value)))',
+              hop_alias, target_model
+            ));
+          end if;
+          prev_alias := hop_alias;
+        else
+          leaf_col := quote_ident(kernel_physical_identifier(step->>'field_id'));
+          leaf_exprs := array_append(leaf_exprs, format('%I.%s', prev_alias, leaf_col));
+        end if;
+      end loop;
+      path_idx := path_idx + 1;
+    end loop;
+
+    mismatch_parts := '{}';
+    for i in 1..(cardinality(leaf_exprs) - 1) loop
+      for j in (i + 1)..cardinality(leaf_exprs) loop
+        mismatch_parts := array_append(mismatch_parts, format(
+          '(%1$s is not null and %2$s is not null and %1$s <> %2$s)',
+          leaf_exprs[i], leaf_exprs[j]
+        ));
+      end loop;
+    end loop;
+    if cardinality(mismatch_parts) = 0 then
+      continue;
+    end if;
+
+    query_sql := format(
+      'with %s select r.record_id from live_m%s r%s where (%s) and (%s) order by r.record_id asc limit 1',
+      array_to_string(ctes_parts, ', '),
+      root_idx,
+      joins_sql,
+      case when record_scope is null then 'true' else array_to_string(scope_parts, ' or ') end,
+      array_to_string(mismatch_parts, ' or ')
+    );
+    violated_record_id := null;
+    execute query_sql using app_id, customer_id, record_scope, draft_change_set_id into violated_record_id;
+    if violated_record_id is null then
+      continue;
+    end if;
+
+    message := coalesce(
+      nullif(btrim(rule->>'message'), ''),
+      format('%s: related records do not match', coalesce(rule->>'label', rule->>'constraint_id'))
+    );
+    return jsonb_build_object(
+      'code', 'constraint_violation',
+      'message', message,
+      'details', jsonb_build_array(
+        jsonb_build_object('path', 'model', 'code', 'constraint_violation', 'message', rule->>'model_id'),
+        jsonb_build_object('path', 'constraint', 'code', 'constraint_violation', 'message', rule->>'constraint_id')
+      ) || coalesce((
+        select jsonb_agg(jsonb_build_object('path', 'field', 'code', 'constraint_violation', 'message', item.value) order by item.ordinal)
+        from jsonb_array_elements_text(rule->'field_ids') with ordinality as item(value, ordinal)
+      ), '[]'::jsonb) || jsonb_build_array(
+        jsonb_build_object('path', 'record', 'code', 'constraint_violation', 'message', violated_record_id::text)
+      )
+    );
   end loop;
   return null;
 end;

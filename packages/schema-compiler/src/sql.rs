@@ -621,10 +621,36 @@ struct IntervalExclusionIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct RelationPathStepIdentity {
+    model_id: String,
+    field_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_model_id: Option<String>,
+}
+
+/// The generated write-path identity of a cross-record `relation_paths_equal`
+/// rule. It has no physical CHECK; generated apply, draft staging/approval,
+/// revert, and installer readiness read it from the revision's constraint
+/// catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct RelationPathsEqualIdentity {
+    kind: &'static str,
+    model_id: String,
+    constraint_id: String,
+    label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    field_ids: Vec<String>,
+    watched_models: Vec<String>,
+    paths: Vec<Vec<RelationPathStepIdentity>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 enum ConstraintCatalogEntry {
     Check(ConstraintIdentity),
     IntervalExclusion(IntervalExclusionIdentity),
+    RelationPathsEqual(RelationPathsEqualIdentity),
 }
 
 #[derive(Debug)]
@@ -693,6 +719,13 @@ pub(crate) fn constraint_expression_field_ids(expression: &ConstraintExpr) -> Ve
                 add(end, fields);
                 for field in subjects.iter().flatten() {
                     add(field, fields);
+                }
+            }
+            ConstraintExpr::RelationPathsEqual { paths } => {
+                for path in paths {
+                    if let Some(first) = path.first() {
+                        add(first, fields);
+                    }
                 }
             }
         }
@@ -1848,6 +1881,90 @@ fn constraint_artifacts(
             ));
             continue;
         }
+        if let ConstraintExpr::RelationPathsEqual { paths } = &constraint.expression {
+            if model.kind != ModelKind::Entity {
+                return Err(SqlCompileError::new(
+                    "unsupported_relation_path_constraint_model",
+                    format!("{constraint_path}.model"),
+                    "relation_paths_equal is supported only on entity models",
+                ));
+            }
+            let mut watched = BTreeSet::new();
+            watched.insert(model.id.to_string());
+            let mut resolved_paths = Vec::with_capacity(paths.len());
+            for (path_index, segments) in paths.iter().enumerate() {
+                let mut current_model = *model;
+                let mut steps: Vec<RelationPathStepIdentity> = Vec::with_capacity(segments.len());
+                for (seg_index, segment) in segments.iter().enumerate() {
+                    let seg_path =
+                        format!("{constraint_path}.expression.paths[{path_index}][{seg_index}]");
+                    let field = constraint_field(current_model, segment, &seg_path)?;
+                    constraint_single_column(field, &seg_path)?;
+                    let is_last = seg_index + 1 == segments.len();
+                    let target_model_id = if !is_last {
+                        let target_id = field.target_model.as_ref().ok_or_else(|| {
+                            SqlCompileError::new(
+                                "invalid_relation_path",
+                                &seg_path,
+                                format!("intermediate segment `{segment}` must be a relation"),
+                            )
+                        })?;
+                        let next_model = models.get(target_id.as_str()).ok_or_else(|| {
+                            SqlCompileError::new(
+                                "unknown_relation_target",
+                                &seg_path,
+                                format!("relation target model `{target_id}` is not declared"),
+                            )
+                        })?;
+                        if next_model.kind != ModelKind::Entity {
+                            return Err(SqlCompileError::new(
+                                "unsupported_relation_path_target_model",
+                                &seg_path,
+                                format!(
+                                    "intermediate model `{target_id}` in relation_paths_equal must be an entity model"
+                                ),
+                            ));
+                        }
+                        watched.insert(next_model.id.to_string());
+                        current_model = next_model;
+                        Some(target_id.to_string())
+                    } else {
+                        field.target_model.as_ref().map(|id| id.to_string())
+                    };
+                    steps.push(RelationPathStepIdentity {
+                        model_id: if seg_index == 0 {
+                            model.id.to_string()
+                        } else {
+                            steps[seg_index - 1]
+                                .target_model_id
+                                .clone()
+                                .unwrap_or_default()
+                        },
+                        field_id: field.id.to_string(),
+                        target_model_id,
+                    });
+                }
+                resolved_paths.push(steps);
+            }
+            identities.push(ConstraintCatalogEntry::RelationPathsEqual(
+                RelationPathsEqualIdentity {
+                    kind: "relation_paths_equal",
+                    model_id: model.id.to_string(),
+                    constraint_id: constraint.id.clone(),
+                    label: constraint.label.clone(),
+                    message: constraint
+                        .message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|m| !m.is_empty())
+                        .map(str::to_string),
+                    field_ids: constraint_expression_field_ids(&constraint.expression),
+                    watched_models: watched.into_iter().collect(),
+                    paths: resolved_paths,
+                },
+            ));
+            continue;
+        }
         let identity = authoritative_constraint_identity(constraint, model, physical_models)?;
         let artifact_name = format!("{}.{}", identity.table_name, identity.constraint_name);
         if !artifact_names.insert(artifact_name.clone())
@@ -2709,6 +2826,22 @@ fn constraint_expression_coverage(compiled: &CompiledManifest) -> SqlFeatureCove
             "; authoritative cross-record non_overlapping_intervals rules have no CHECK and are enforced by generated mainline apply, draft approval, revert, installer readiness, and app-base and tenant-overlay activation",
         );
     }
+    if compiled.extras.constraints.iter().any(|constraint| {
+        constraint.authority == ConstraintAuthority::Authoritative
+            && matches!(
+                constraint.expression,
+                ConstraintExpr::RelationPathsEqual { .. }
+            )
+    }) {
+        detail = detail.replacen(
+            "constraint expressions are lowered",
+            "row constraint expressions are lowered",
+            1,
+        );
+        detail.push_str(
+            "; authoritative cross-record relation_paths_equal rules have no CHECK and are enforced by generated mainline apply, draft staging and approval, revert, installer readiness, and app-base and tenant-overlay activation",
+        );
+    }
     SqlFeatureCoverage {
         implemented: gaps.is_empty(),
         source_items,
@@ -2955,7 +3088,8 @@ fn constraint_expression_sql(
             let column = constraint_single_column(field, &format!("{path}.field"))?;
             Ok(text_starts_with_sql(&quote_identifier(&column.name), value))
         }
-        ConstraintExpr::NonOverlappingIntervals { .. } => Err(non_row_constraint_error(path)),
+        ConstraintExpr::NonOverlappingIntervals { .. }
+        | ConstraintExpr::RelationPathsEqual { .. } => Err(non_row_constraint_error(path)),
     }
 }
 
@@ -3197,7 +3331,8 @@ fn constraint_expression_json_sql(
             }
             Ok(text_starts_with_sql(&lookup_json_field_sql(field), value))
         }
-        ConstraintExpr::NonOverlappingIntervals { .. } => Err(non_row_constraint_error(path)),
+        ConstraintExpr::NonOverlappingIntervals { .. }
+        | ConstraintExpr::RelationPathsEqual { .. } => Err(non_row_constraint_error(path)),
     }
 }
 

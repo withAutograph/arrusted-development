@@ -79,7 +79,10 @@ export type DataConstraint = {
   id: string;
   model: string;
   authority: "authoritative" | "advisory";
+  message?: string | null;
+  expression?: { type?: string; [key: string]: unknown };
   referencedFieldIds?: readonly string[];
+  watchedModelFields?: Readonly<Record<string, readonly string[]>>;
   [key: string]: unknown;
 };
 /** Machine-readable authorization behavior emitted only for policy-enabled definitions. */
@@ -2261,7 +2264,6 @@ export function createDataClient<const D extends DataDefinition>(
       const fields = details.filter((item) => item.path === "field");
       if (
         models.length !== 1 ||
-        models[0]?.message !== model.id ||
         models[0]?.code !== envelope.code ||
         fields.length === 0 ||
         !fields.every((item) => item.code === envelope.code)
@@ -2270,6 +2272,42 @@ export function createDataClient<const D extends DataDefinition>(
       const ids = fields.map((item) => item.message);
       const fieldIds = new Set(ids);
       if (fieldIds.size !== ids.length) return undefined;
+      if (models[0]?.message !== model.id) {
+        if (envelope.code !== "constraint_violation") return undefined;
+        const constraintDetails = details.filter((item) => item.path === "constraint");
+        if (
+          constraintDetails.length !== 1 ||
+          constraintDetails[0]?.code !== envelope.code ||
+          !constraintDetails[0]?.message
+        )
+          return undefined;
+        const declared = (definition.constraints ?? []).filter(
+          (constraint) =>
+            constraint.id === constraintDetails[0]?.message &&
+            constraint.model === models[0]?.message &&
+            constraint.authority === "authoritative" &&
+            constraint.expression?.type === "relation_paths_equal",
+        );
+        if (declared.length !== 1) return undefined;
+        const matched = declared[0]!;
+        const declaredIds = matched.referencedFieldIds;
+        const watchedFields = matched.watchedModelFields?.[model.id];
+        if (
+          !declaredIds ||
+          declaredIds.length === 0 ||
+          new Set(declaredIds).size !== declaredIds.length ||
+          declaredIds.length !== ids.length ||
+          !declaredIds.every((fieldId) => fieldIds.has(fieldId)) ||
+          !watchedFields ||
+          watchedFields.length === 0
+        )
+          return undefined;
+        const message =
+          typeof matched.message === "string" && matched.message.trim().length > 0
+            ? matched.message.trim()
+            : "This value does not satisfy the required rules";
+        return formError("constraint_violation", message, watchedFields);
+      }
       if (envelope.code === "immutable_field" && fields.length === 1) {
         const field = model.fields.find((candidate) => candidate.id === ids[0]);
         return field?.mutable === false
@@ -2307,7 +2345,8 @@ export function createDataClient<const D extends DataDefinition>(
           constraint.authority === "authoritative",
       );
       if (declared.length !== 1) return undefined;
-      const declaredIds = declared[0]?.referencedFieldIds;
+      const matched = declared[0]!;
+      const declaredIds = matched.referencedFieldIds;
       if (
         !declaredIds ||
         declaredIds.length === 0 ||
@@ -2316,11 +2355,13 @@ export function createDataClient<const D extends DataDefinition>(
         !declaredIds.every((fieldId) => fieldIds.has(fieldId))
       )
         return undefined;
-      return formError(
-        "constraint_violation",
-        "This value does not satisfy the required rules",
-        declaredIds,
-      );
+      const message =
+        matched.expression?.type === "relation_paths_equal" &&
+        typeof matched.message === "string" &&
+        matched.message.trim().length > 0
+          ? matched.message.trim()
+          : "This value does not satisfy the required rules";
+      return formError("constraint_violation", message, declaredIds);
     };
     result[model.name] = {
       fieldActivation: async (input: { field: string; operation: "create" | "update" }) => {

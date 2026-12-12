@@ -55,6 +55,33 @@ pub fn compile_with_predecessors(
                     &constraint.expression
                 )),
             );
+            if let kernel::ConstraintExpr::RelationPathsEqual { paths } = &constraint.expression {
+                let mut watched_fields = BTreeMap::<String, Vec<String>>::new();
+                for segments in paths {
+                    let mut current_model_id = constraint.model.as_str();
+                    for (seg_index, segment) in segments.iter().enumerate() {
+                        let entry = watched_fields
+                            .entry(current_model_id.to_string())
+                            .or_default();
+                        if !entry.iter().any(|existing| existing == segment) {
+                            entry.push(segment.clone());
+                        }
+                        if seg_index + 1 < segments.len() {
+                            if let Some(next_id) = compiled
+                                .schema
+                                .models
+                                .iter()
+                                .find(|m| m.id.as_str() == current_model_id)
+                                .and_then(|m| m.fields.iter().find(|f| f.id.as_str() == segment))
+                                .and_then(|f| f.target_model.as_ref())
+                            {
+                                current_model_id = next_id.as_str();
+                            }
+                        }
+                    }
+                }
+                object.insert("watchedModelFields".to_string(), json!(watched_fields));
+            }
             Ok(value)
         })
         .collect::<Result<Vec<_>, String>>()?;
