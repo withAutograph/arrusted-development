@@ -104,6 +104,25 @@ fn manifest_compiles_mutable_false_and_allows_migration_enabling_write_once() {
     let transition = compile_schema_transition_contract(&[before], &after)
         .expect("transition enabling mutable: false");
     assert_eq!(transition.version, "0.2.0");
+
+    // Derived fields are read-only formulas and reject `mutable` at compile time.
+    let mut derived_manifest: Value =
+        serde_json::from_str(&write_once_manifest_json(TENANT_A, false)).unwrap();
+    derived_manifest["models"][1]["derived_fields"] = json!([{
+        "id": "code_copy",
+        "label": "Code Copy",
+        "type": "text",
+        "expression": { "type": "field", "field": "code" }
+    }]);
+    compile_manifest_json(&derived_manifest.to_string())
+        .expect("baseline derived field without `mutable` must compile");
+    derived_manifest["models"][1]["derived_fields"][0]["mutable"] = json!(false);
+    let err = compile_manifest_json(&derived_manifest.to_string())
+        .expect_err("derived fields must reject `mutable: false` at compile time");
+    assert!(
+        err.to_string().contains("mutable"),
+        "expected error mentioning `mutable`, got: {err}"
+    );
 }
 
 #[test]

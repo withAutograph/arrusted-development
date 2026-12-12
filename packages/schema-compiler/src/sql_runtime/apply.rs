@@ -1564,6 +1564,8 @@ returns text
 language plpgsql
 stable
 parallel safe
+security invoker
+set search_path from current
 as $kernel_apply$
 declare
   field jsonb;
