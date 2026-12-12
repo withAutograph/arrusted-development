@@ -400,13 +400,12 @@ const draftBodies = {
     source_kinds: z.array(z.string().min(1)).optional(),
   }),
   "/api/revert": draftAction,
-  // A rejection may carry a reason (`reason` or legacy `notes`), stored in
-  // `change_set.discard_reason` without overwriting the draft author's `notes`.
+  // A rejection may carry a `reason`, stored in `change_set.discard_reason`
+  // without overwriting the draft author's `notes`.
   "/api/draft/discard": z.strictObject({
     ...ignoredScope,
     change_set_id: changeSetId,
     reason: z.string().max(4000).optional(),
-    notes: z.string().max(4000).optional(),
   }),
   "/api/draft/approve": draftAction,
   "/api/draft/notes": z.strictObject({
@@ -793,8 +792,8 @@ export function createCanvasHost(config: CanvasHostConfig) {
           };
         }
         case "/api/draft/discard": {
-          const { change_set_id, reason, notes } = draftBodies[path].parse(body);
-          const discardReason = (reason ?? notes)?.trim() ?? "";
+          const { change_set_id, reason } = draftBodies[path].parse(body);
+          const discardReason = reason?.trim() ?? "";
           return {
             operation: "kernel_discard_draft_change_set",
             payload: {

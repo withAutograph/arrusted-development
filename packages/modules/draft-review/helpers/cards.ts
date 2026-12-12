@@ -267,24 +267,17 @@ export function buildDraftCards(args: {
           .sort(compareRows),
         author_id: entry.draft.actor_id ?? null,
         created_at: entry.draft.created_at,
-        note: isNamedDraft(entry.draft.discard_reason)
-          ? (entry.draft.discard_reason ?? "").trim()
-          : isNamedDraft(entry.draft.notes)
-            ? (entry.draft.notes ?? "").trim()
-            : null,
+        note: isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null,
       });
-    } else if (isNamedDraft(entry.draft.discard_reason) || isNamedDraft(entry.draft.notes)) {
+    } else if (isNamedDraft(entry.draft.notes)) {
       const ct = changeTypeById.get(ctId) ?? null;
-      const displayTitle = isNamedDraft(entry.draft.discard_reason)
-        ? (entry.draft.discard_reason ?? "").trim()
-        : (entry.draft.notes ?? "").trim();
       named.push({
         kind: "named",
         key: `named:${draftId}`,
         change_set_id: draftId,
         change_type_id: ctId,
         change_type_label: ct ? ct.label : ctId,
-        title: displayTitle,
+        title: (entry.draft.notes ?? "").trim(),
         status: "draft",
         columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
         rows: records
@@ -353,7 +346,17 @@ export function buildPublishedCards(args: {
 }): ApprovalCard[] {
   const { entries, status = "published", ...rest } = args;
   const cards = buildDraftCards({ ...rest, drafts: entries });
-  return cards.map((c) => ({ ...c, status }));
+  if (status !== "rejected") return cards.map((c) => ({ ...c, status }));
+  const reasonById = new Map(
+    entries.map((e) => [
+      e.draft.id,
+      isNamedDraft(e.draft.discard_reason) ? (e.draft.discard_reason ?? "").trim() : null,
+    ]),
+  );
+  return cards.map((c) => {
+    const reason = c.kind === "named" ? (reasonById.get(c.change_set_id) ?? null) : null;
+    return { ...c, status, ...(reason !== null ? { note: reason } : {}) };
+  });
 }
 
 function buildCardRow(

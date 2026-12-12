@@ -27,18 +27,18 @@ import type { FormError } from "./errors";
 import type {
   AgentRunStatus,
   AppliedChangeSet,
+  ChangeSetDiff,
   CustomFieldDiff,
   DraftSummary,
-  EnumAuditHydratedValue,
   FieldDiff,
   FieldHistoryEntry,
   FieldValue,
+  RecordDiff,
   MoneyRatePeriod,
   MoneyRateValue,
   RecordKey,
   RowVersionWrite,
   StoredAgentRun,
-  VersionStage,
   VisibleRecord,
 } from "../contracts";
 export type { ReplacedDraftChangeSet };
@@ -488,41 +488,22 @@ export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
   reason?: string;
 };
-export type DraftDiffField = {
-  fieldId: string;
-  fieldName: string;
-  fieldType: string;
-  before: unknown;
-  after: unknown;
-  beforeRaw?: FieldValue | null;
-  afterRaw?: FieldValue | null;
-  beforeLabel?: string | null;
-  afterLabel?: string | null;
-  beforeEnum?: EnumAuditHydratedValue | null;
-  afterEnum?: EnumAuditHydratedValue | null;
-  targetModel?: string | null;
+export type DraftFieldDiff = FieldDiff & {
+  before_label?: string | null;
+  after_label?: string | null;
+  target_model?: string | null;
 };
-export type DraftDiffRecord = {
-  modelId: string;
-  modelName: string;
-  recordId: string;
-  externalKey?: string | null;
-  versionId: string;
-  changeSetId: number;
-  stage: VersionStage;
-  effectiveStart: string;
-  effectiveEnd?: string | null;
-  beforeTombstonesRecord: boolean;
-  afterTombstonesRecord: boolean;
-  beforeUntombstonesRecord: boolean;
-  afterUntombstonesRecord: boolean;
-  fields: DraftDiffField[];
-  customFields: DraftDiffField[];
+export type DraftCustomFieldDiff = CustomFieldDiff & {
+  before_label?: string | null;
+  after_label?: string | null;
+  target_model?: string | null;
 };
-export type DraftDiff = {
-  changeSetId: number;
-  sourceChangeSetId: number;
-  records: DraftDiffRecord[];
+export type DraftRecordDiff = Omit<RecordDiff, "fields" | "custom_fields"> & {
+  fields: DraftFieldDiff[];
+  custom_fields: DraftCustomFieldDiff[];
+};
+export type DraftChangeSetDiff = Omit<ChangeSetDiff, "records"> & {
+  records: DraftRecordDiff[];
 };
 export type ReplaceDraftInput = WriteOptions & {
   writes: readonly DataWrite[];
@@ -532,7 +513,7 @@ export type ReplaceDraftInput = WriteOptions & {
 };
 export type DraftsClient = {
   list(input?: DraftListInput): Promise<DraftSummary[]>;
-  diff(changeSetId: number): Promise<DraftDiff>;
+  diff(changeSetId: number): Promise<DraftChangeSetDiff>;
   approve(changeSetId: number): Promise<AppliedChangeSet>;
   discard(changeSetId: number, options?: DraftDiscardOptions): Promise<AppliedChangeSet>;
   updateNotes(changeSetId: number, notes: string | null): Promise<void>;
@@ -1750,53 +1731,26 @@ export function createDataClient<const D extends DataDefinition>(
       invalid("changeSetId must be a positive integer");
     return changeSetId;
   };
-  const unwrapDiffValue = (value: FieldValue | null | undefined): unknown => {
-    if (value === undefined || value === null) return null;
-    if (value.type === "relation") return value.value.value;
-    if (value.type === "relation_list") return value.value.map((entry) => entry.value);
-    return value.value;
-  };
-  const resolveEnumLabel = (
-    field: DataField | undefined,
-    raw: FieldValue | null | undefined,
-    hydrated: EnumAuditHydratedValue | null | undefined,
-  ): string | null | undefined => {
-    if (hydrated) return hydrated.current_label ?? hydrated.event_label;
-    if (raw?.type === "enum" && field?.option_set) {
-      const option = field.option_set.find((entry) => entry.id === raw.value);
-      if (option && typeof option.label === "string") return option.label;
-    }
-    return undefined;
-  };
-  const enrichDiffField = (
+  const enrichDiffEntry = <T extends FieldDiff | CustomFieldDiff>(
     model: DataModel | undefined,
-    entry: FieldDiff | CustomFieldDiff,
-  ): DraftDiffField => {
+    entry: T,
+  ): T & {
+    before_label?: string | null;
+    after_label?: string | null;
+    target_model?: string | null;
+  } => {
     const field = model?.fields.find((candidate) => candidate.id === entry.field_id);
-    const beforeRaw = (entry.before ?? null) as FieldValue | null;
-    const afterRaw = (entry.after ?? null) as FieldValue | null;
-    const fieldType = field?.type ?? afterRaw?.type ?? beforeRaw?.type ?? "unknown";
-    const beforeLabel = resolveEnumLabel(field, beforeRaw, entry.before_enum);
-    const afterLabel = resolveEnumLabel(field, afterRaw, entry.after_enum);
-    const targetModel =
-      field?.target_model !== undefined
-        ? field.target_model
-        : fieldType === "relation" || fieldType === "relation_list"
-          ? null
-          : undefined;
+    const beforeLabel = entry.before_enum
+      ? (entry.before_enum.current_label ?? entry.before_enum.event_label)
+      : undefined;
+    const afterLabel = entry.after_enum
+      ? (entry.after_enum.current_label ?? entry.after_enum.event_label)
+      : undefined;
     return {
-      fieldId: entry.field_id,
-      fieldName: field?.name ?? entry.field_id,
-      fieldType,
-      before: unwrapDiffValue(beforeRaw),
-      after: unwrapDiffValue(afterRaw),
-      beforeRaw,
-      afterRaw,
-      ...(beforeLabel !== undefined ? { beforeLabel } : {}),
-      ...(afterLabel !== undefined ? { afterLabel } : {}),
-      ...(entry.before_enum !== undefined ? { beforeEnum: entry.before_enum } : {}),
-      ...(entry.after_enum !== undefined ? { afterEnum: entry.after_enum } : {}),
-      ...(targetModel !== undefined ? { targetModel } : {}),
+      ...entry,
+      ...(beforeLabel !== undefined ? { before_label: beforeLabel } : {}),
+      ...(afterLabel !== undefined ? { after_label: afterLabel } : {}),
+      ...(field?.target_model !== undefined ? { target_model: field.target_model } : {}),
     };
   };
   const drafts: DraftsClient = {
@@ -1831,26 +1785,13 @@ export function createDataClient<const D extends DataDefinition>(
           await db.call("kernel_change_set_diff", { change_set_id: idValue }),
         );
         return {
-          changeSetId: wire.change_set_id,
-          sourceChangeSetId: wire.source_change_set_id,
+          ...wire,
           records: wire.records.map((record) => {
             const model = models.get(record.model_id);
             return {
-              modelId: record.model_id,
-              modelName: model?.name ?? record.model_id,
-              recordId: record.record_id,
-              ...(record.external_key !== undefined ? { externalKey: record.external_key } : {}),
-              versionId: record.version_id,
-              changeSetId: record.change_set_id,
-              stage: record.stage,
-              effectiveStart: record.effective_start,
-              ...(record.effective_end !== undefined ? { effectiveEnd: record.effective_end } : {}),
-              beforeTombstonesRecord: record.before_tombstones_record,
-              afterTombstonesRecord: record.after_tombstones_record,
-              beforeUntombstonesRecord: record.before_untombstones_record,
-              afterUntombstonesRecord: record.after_untombstones_record,
-              fields: record.fields.map((entry) => enrichDiffField(model, entry)),
-              customFields: record.custom_fields.map((entry) => enrichDiffField(model, entry)),
+              ...record,
+              fields: record.fields.map((entry) => enrichDiffEntry(model, entry)),
+              custom_fields: record.custom_fields.map((entry) => enrichDiffEntry(model, entry)),
             };
           }),
         };

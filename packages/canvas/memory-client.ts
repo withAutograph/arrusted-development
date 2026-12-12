@@ -1595,9 +1595,8 @@ export function createMemoryCanvasClient(options: {
         case "/api/draft/discard": {
           const set = pending(changeSet(body));
           // A rejection's reason is stored on discard_reason without overwriting notes.
-          const rawReason = typeof input.reason === "string" ? input.reason : input.notes;
-          if (typeof rawReason === "string" && rawReason.trim() !== "") {
-            set.discard_reason = rawReason.trim();
+          if (typeof input.reason === "string" && input.reason.trim() !== "") {
+            set.discard_reason = input.reason.trim();
           }
           set.status = "discarded";
           // As the kernel: open review surfaces hear the scope's drafts changed.

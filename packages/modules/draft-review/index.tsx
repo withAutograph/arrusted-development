@@ -412,13 +412,13 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
 
   const onDiscard = useCallback(
     async (change_set_id: number, note?: string): Promise<boolean> => {
-      const notes = note?.trim() ?? "";
+      const reason = note?.trim() ?? "";
       try {
-        // The note travels with the discard, so it is saved only if the
-        // discard lands; without a note the body is as before.
+        // The reason travels with the discard, so it is saved only if the
+        // discard lands; without a reason the body is as before.
         await client.postJson<{ ok: true }>(
           "/api/draft/discard",
-          notes === "" ? { change_set_id } : { change_set_id, notes },
+          reason === "" ? { change_set_id } : { change_set_id, reason },
         );
       } catch (e) {
         toast.error(`Discard failed: ${describeError(e)}`);

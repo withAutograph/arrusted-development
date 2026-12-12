@@ -222,7 +222,7 @@ describe("draft-review canvas options", () => {
     );
     const posts = client.postJson.mock.calls.filter((call) => call[0].startsWith("/api/draft/"));
     // One call, so the note is saved only if the discard lands.
-    expect(posts).toEqual([["/api/draft/discard", { change_set_id: 1, notes: "Use Mei's." }]]);
+    expect(posts).toEqual([["/api/draft/discard", { change_set_id: 1, reason: "Use Mei's." }]]);
   });
 
   it("shows a row's rule note under the value it set", async () => {

@@ -84,8 +84,8 @@ const reviewerOps = createOperations(
 
 const pending = await reviewerOps.drafts.list({ sourceKind: "agent" });
 const diff = await reviewerOps.drafts.diff(draft.id);
-// diff.records[0].fields includes decoded `before`/`after`, enum `beforeLabel`/`afterLabel`,
-// and relation `targetModel`.
+// Returns the canonical snake_case ChangeSetDiff enriched with enum
+// `before_label`/`after_label` and relation `target_model`.
 
 // 3. Choose one review outcome for the pending draft:
 
