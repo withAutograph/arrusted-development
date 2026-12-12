@@ -592,3 +592,131 @@ test("toFormError maps immutable_field only for declared mutable: false fields",
     immutableOps.order.toFormError(mutableErr, { fields: ["account", "notes"] as const }),
   ).toBeUndefined();
 });
+
+test("toFormError maps relation_paths_equal constraints on both root and watched models", () => {
+  const crossRecordOps = createDataClient(
+    {
+      formatVersion: 1,
+      schemaVersion: "cross-record-proof",
+      constraints: [
+        {
+          id: "link_same_account",
+          model: "link",
+          authority: "authoritative",
+          message: "An order and a batch on one link must belong to the same account",
+          expression: {
+            type: "relation_paths_equal",
+            paths: [
+              ["order", "account"],
+              ["batch", "account"],
+            ],
+          },
+          referencedFieldIds: ["order", "batch"],
+          watchedModelFields: {
+            link: ["order", "batch"],
+            order: ["account"],
+            batch: ["account"],
+          },
+        },
+      ],
+      models: [
+        {
+          id: "link",
+          name: "link",
+          kind: "entity",
+          relations: [],
+          fields: [
+            {
+              id: "order",
+              name: "order",
+              type: "relation",
+              required: true,
+              target_model: "order",
+              readOnly: false,
+            },
+            {
+              id: "batch",
+              name: "batch",
+              type: "relation",
+              required: true,
+              target_model: "batch",
+              readOnly: false,
+            },
+          ],
+        },
+        {
+          id: "batch",
+          name: "batch",
+          kind: "entity",
+          relations: [],
+          fields: [
+            {
+              id: "account",
+              name: "account",
+              type: "relation",
+              required: true,
+              target_model: "account",
+              readOnly: false,
+            },
+            { id: "name", name: "name", type: "text", required: false, readOnly: false },
+          ],
+        },
+        {
+          id: "account",
+          name: "account",
+          kind: "entity",
+          relations: [],
+          fields: [{ id: "name", name: "name", type: "text", required: true, readOnly: false }],
+        },
+      ],
+    },
+    {
+      scope: { appId: "cross-record-proof", customerId: "parser-proof" },
+      authorize: async () => {},
+      transaction: async () => {
+        throw new Error("Unexpected persistence");
+      },
+    },
+  );
+  const violation = new KernelFailure({
+    code: "constraint_violation",
+    message: "raw server text",
+    details: [
+      { path: "model", code: "constraint_violation", message: "link" },
+      { path: "constraint", code: "constraint_violation", message: "link_same_account" },
+      { path: "field", code: "constraint_violation", message: "order" },
+      { path: "field", code: "constraint_violation", message: "batch" },
+      {
+        path: "record",
+        code: "constraint_violation",
+        message: "00000000-0000-0000-0000-000000000001",
+      },
+    ],
+  });
+  const expectedMessage = "An order and a batch on one link must belong to the same account";
+  expect(
+    crossRecordOps.link.toFormError(violation, { fields: ["order", "batch"] as const }),
+  ).toEqual({
+    ok: false,
+    code: "constraint_violation",
+    message: expectedMessage,
+    fieldErrors: {
+      order: { code: "constraint_violation", message: expectedMessage },
+      batch: { code: "constraint_violation", message: expectedMessage },
+    },
+  });
+  expect(
+    crossRecordOps.batch.toFormError(violation, { fields: ["account", "name"] as const }),
+  ).toEqual({
+    ok: false,
+    code: "constraint_violation",
+    message: expectedMessage,
+    fieldErrors: {
+      account: { code: "constraint_violation", message: expectedMessage },
+    },
+  });
+  // Unrelated model does not claim the violation.
+  expect(
+    crossRecordOps.account.toFormError(violation, { fields: ["name"] as const }),
+  ).toBeUndefined();
+});

@@ -1579,15 +1579,20 @@ fn validate_constraints(
             )
         })?;
         let path = format!("constraints.{}.expression", constraint.id);
-        if let ConstraintExpr::NonOverlappingIntervals {
-            start,
-            end,
-            subjects,
-        } = &constraint.expression
-        {
-            validate_non_overlapping_intervals(model, fields, start, end, subjects, &path)?;
-        } else {
-            validate_constraint_expr(&constraint.expression, fields, &path)?;
+        match &constraint.expression {
+            ConstraintExpr::NonOverlappingIntervals {
+                start,
+                end,
+                subjects,
+            } => {
+                validate_non_overlapping_intervals(model, fields, start, end, subjects, &path)?;
+            }
+            ConstraintExpr::RelationPathsEqual { paths } => {
+                validate_relation_paths_equal(model, fields, index, paths, &path)?;
+            }
+            other => {
+                validate_constraint_expr(other, fields, &path)?;
+            }
         }
     }
     Ok(())
@@ -1748,6 +1753,155 @@ fn validate_non_overlapping_intervals(
                         "subject field `{field_id}` must be a single-column scalar field other than the interval bounds"
                     ),
                 ));
+            }
+        }
+    }
+    Ok(())
+}
+
+const MAX_RELATION_PATH_DEPTH: usize = 8;
+
+fn validate_relation_paths_equal(
+    model: &ModelManifest,
+    fields: &BTreeMap<&str, &FieldManifest>,
+    index: &ModelIndex<'_>,
+    paths: &[Vec<String>],
+    path: &str,
+) -> Result<(), CompileError> {
+    if model.kind != ManifestModelKind::Entity {
+        return Err(CompileError::new(
+            "unsupported_relation_path_constraint_model",
+            path,
+            "relation_paths_equal is supported only on entity models",
+        ));
+    }
+    if model.lifecycle != SchemaElementLifecycle::Active {
+        return Err(CompileError::new(
+            "retired_relation_path_model",
+            path,
+            "relation_paths_equal root model must be active",
+        ));
+    }
+    if paths.len() < 2 {
+        return Err(CompileError::new(
+            "invalid_relation_path_constraint",
+            format!("{path}.paths"),
+            "relation_paths_equal must name at least two paths",
+        ));
+    }
+    let mut seen_paths = BTreeSet::new();
+    let mut expected_leaf: Option<(ManifestFieldType, Option<&str>)> = None;
+    for (path_index, segments) in paths.iter().enumerate() {
+        let entry_path = format!("{path}.paths[{path_index}]");
+        if segments.is_empty() || segments.len() > MAX_RELATION_PATH_DEPTH {
+            return Err(CompileError::new(
+                "invalid_relation_path",
+                entry_path,
+                format!(
+                    "each relation_paths_equal path must have between 1 and {MAX_RELATION_PATH_DEPTH} segments"
+                ),
+            ));
+        }
+        if !seen_paths.insert(segments.as_slice()) {
+            return Err(CompileError::new(
+                "duplicate_relation_path",
+                entry_path,
+                "relation_paths_equal paths must be distinct",
+            ));
+        }
+        let mut current_fields = fields;
+        for (seg_index, segment) in segments.iter().enumerate() {
+            let seg_path = format!("{entry_path}[{seg_index}]");
+            let field = require_field(current_fields, segment, &seg_path)?;
+            if field.lifecycle != SchemaElementLifecycle::Active {
+                return Err(CompileError::new(
+                    "retired_relation_path_field",
+                    seg_path,
+                    format!("field `{segment}` in relation_paths_equal must be active"),
+                ));
+            }
+            let is_last = seg_index + 1 == segments.len();
+            if !is_last {
+                if field.field_type != ManifestFieldType::Relation {
+                    return Err(type_error(
+                        seg_path,
+                        format!(
+                            "intermediate segment `{segment}` in relation_paths_equal must be a relation field"
+                        ),
+                    ));
+                }
+                let target_id = field.target_model.as_deref().ok_or_else(|| {
+                    type_error(
+                        &seg_path,
+                        format!("relation field `{segment}` is missing target_model"),
+                    )
+                })?;
+                let (target_model, target_fields) = index.get(target_id).ok_or_else(|| {
+                    CompileError::new(
+                        "unknown_relation_target",
+                        &seg_path,
+                        format!("relation target model `{target_id}` is not declared"),
+                    )
+                })?;
+                if target_model.kind != ManifestModelKind::Entity {
+                    return Err(CompileError::new(
+                        "unsupported_relation_path_target_model",
+                        seg_path,
+                        format!(
+                            "intermediate model `{target_id}` in relation_paths_equal must be an entity model"
+                        ),
+                    ));
+                }
+                if target_model.lifecycle != SchemaElementLifecycle::Active {
+                    return Err(CompileError::new(
+                        "retired_relation_path_model",
+                        seg_path,
+                        format!(
+                            "intermediate model `{target_id}` in relation_paths_equal must be active"
+                        ),
+                    ));
+                }
+                current_fields = target_fields;
+            } else {
+                if matches!(
+                    field.field_type,
+                    ManifestFieldType::TextList
+                        | ManifestFieldType::KnownAliases
+                        | ManifestFieldType::Json
+                        | ManifestFieldType::MoneyRate
+                ) {
+                    return Err(type_error(
+                        seg_path,
+                        format!(
+                            "leaf field `{segment}` in relation_paths_equal must be a single-column comparable field"
+                        ),
+                    ));
+                }
+                let leaf = (field.field_type, field.target_model.as_deref());
+                match expected_leaf {
+                    None => expected_leaf = Some(leaf),
+                    Some((exp_type, exp_target)) => {
+                        if leaf.0 != exp_type {
+                            return Err(type_error(
+                                seg_path,
+                                format!(
+                                    "relation_paths_equal leaf field `{segment}` has type {:?}, expected {:?}",
+                                    leaf.0, exp_type
+                                ),
+                            ));
+                        }
+                        if leaf.0 == ManifestFieldType::Relation && leaf.1 != exp_target {
+                            return Err(type_error(
+                                seg_path,
+                                format!(
+                                    "relation_paths_equal leaf relation `{segment}` targets `{}` instead of `{}`",
+                                    leaf.1.unwrap_or(""),
+                                    exp_target.unwrap_or("")
+                                ),
+                            ));
+                        }
+                    }
+                }
             }
         }
     }
@@ -1923,6 +2077,13 @@ fn validate_constraint_expr(
                 "non_root_interval_constraint",
                 path,
                 "non_overlapping_intervals must be the root expression of a model constraint",
+            ));
+        }
+        ConstraintExpr::RelationPathsEqual { .. } => {
+            return Err(CompileError::new(
+                "non_root_relation_path_constraint",
+                path,
+                "relation_paths_equal must be the root expression of a model constraint",
             ));
         }
     }

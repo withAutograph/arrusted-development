@@ -3400,16 +3400,26 @@ begin
     );
   end if;
 
-  -- Interval-rule model locks precede the canonical subject and relation locks.
+  -- Cross-record constraint locks precede the canonical subject and relation locks.
   if request_mode = 'mainline' then
-    interval_violation := kernel_constraint_interval_isolation_error(
-      app_id, customer_id, active_revision,
-      array(select distinct value->>'model_id' from jsonb_array_elements(writes) item(value))
+    interval_violation := coalesce(
+      kernel_constraint_interval_isolation_error(
+        app_id, customer_id, active_revision,
+        array(select distinct value->>'model_id' from jsonb_array_elements(writes) item(value))
+      ),
+      kernel_constraint_relation_path_isolation_error(
+        app_id, customer_id, active_revision,
+        array(select distinct value->>'model_id' from jsonb_array_elements(writes) item(value))
+      )
     );
     if interval_violation is not null then
       raise exception using errcode='P0001', message='kernel_apply:' || interval_violation::text;
     end if;
     perform kernel_constraint_interval_lock(
+      app_id, customer_id, active_revision,
+      array(select distinct value->>'model_id' from jsonb_array_elements(writes) item(value))
+    );
+    perform kernel_constraint_relation_path_lock(
       app_id, customer_id, active_revision,
       array(select distinct value->>'model_id' from jsonb_array_elements(writes) item(value))
     );
@@ -4201,7 +4211,7 @@ begin
     where change_set.id=apply_runtime.change_set_id and change_set.app_id=apply_runtime.app_id
       and change_set.customer_id=apply_runtime.customer_id;
   end if;
-  -- Cross-record interval rules evaluate the complete planned mainline state.
+  -- Cross-record constraints evaluate the complete planned mainline state.
   if request_mode = 'mainline' then
     select jsonb_object_agg(scoped.model_id, scoped.record_ids) into interval_scope
     from (
@@ -4210,7 +4220,10 @@ begin
       from jsonb_array_elements(writes) with ordinality item(value, ordinal)
       group by item.value->>'model_id'
     ) scoped;
-    interval_violation := kernel_constraint_interval_violation(app_id, customer_id, active_revision, interval_scope);
+    interval_violation := coalesce(
+      kernel_constraint_interval_violation(app_id, customer_id, active_revision, interval_scope),
+      kernel_constraint_relation_path_violation(app_id, customer_id, active_revision, interval_scope)
+    );
     if interval_violation is not null then
       raise exception using errcode='P0001', message='kernel_apply:' || interval_violation::text;
     end if;

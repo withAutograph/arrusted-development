@@ -236,7 +236,8 @@ package schema
 	close({type: "field_set_contains", field: #NonEmptyString, value: string}) |
 	close({type: "text_length", field: #NonEmptyString, min?: uint, max?: uint}) |
 	close({type: "text_starts_with", field: #NonEmptyString, value: #NonEmptyString}) |
-	close({type: "non_overlapping_intervals", start: #NonEmptyString, end: #NonEmptyString, subjects: [...[...#NonEmptyString]]})
+	close({type: "non_overlapping_intervals", start: #NonEmptyString, end: #NonEmptyString, subjects: [...[...#NonEmptyString]]}) |
+	close({type: "relation_paths_equal", paths: [...[...#NonEmptyString]]})
 
 #Comparison: "eq" | "not_eq" | "lt" | "lte" | "gt" | "gte"
 
