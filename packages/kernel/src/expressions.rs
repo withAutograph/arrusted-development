@@ -69,6 +69,14 @@ pub enum ConstraintExpr {
         end: String,
         subjects: Vec<Vec<String>>,
     },
+    /// Cross-record rule: for every live row of the constrained entity model,
+    /// every relation path in `paths` must resolve to the same value (when
+    /// non-null). Valid only as the root expression of an entity-model
+    /// constraint; lowers to generated write-path enforcement on all
+    /// participating models rather than a row CHECK.
+    RelationPathsEqual {
+        paths: Vec<Vec<String>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

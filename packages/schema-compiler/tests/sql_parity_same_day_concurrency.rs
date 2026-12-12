@@ -67,6 +67,7 @@ impl TestDatabase {
                 || artifact.name.starts_with("kernel_request_")
                 || artifact.name.starts_with("kernel_apply_")
                 || artifact.name.starts_with("kernel_constraint_interval_")
+                || artifact.name.starts_with("kernel_constraint_relation_path_")
                 // Public mutation wrappers preserve the original apply body and require
                 // their fixed HTTP guard/receipt dependency closure even in legacy parity.
                 || artifact.name.starts_with("kernel_http_")

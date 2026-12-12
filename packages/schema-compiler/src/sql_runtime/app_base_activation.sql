@@ -113,13 +113,15 @@ begin
     if prepared.ready_at is null then
       return kernel_installer_error('schema_revision_not_ready', 'Schema revision is not ready', 'targets.' || customer_id, 'readiness_required', 'every target must pass readiness validation before app-base activation');
     end if;
-    -- Re-validate interval rules under the exclusive activation lock so no
-    -- write admitted after readiness can activate an overlapping state.
+    -- Re-validate interval and relation-path rules under the exclusive activation lock so no
+    -- write admitted after readiness can activate a violating state.
     perform set_config('kernel.app_id', app_id, true);
     perform set_config('kernel.customer_id', customer_id, true);
     interval_violation := coalesce(
       kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
-      kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null)
+      kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
+      kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
+      kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
     );
     if interval_violation is not null then
       return jsonb_build_object('ok', false, 'error', jsonb_build_object(

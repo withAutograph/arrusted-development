@@ -895,7 +895,7 @@ Unknown expression kinds, extra SQL properties, empty prefixes, and non-text
 fields fail compilation. Generated clients expose the referenced field ID from
 the same validated AST.
 
-A `non_overlapping_intervals` constraint is the one cross-record expression.
+A `non_overlapping_intervals` constraint is a cross-record expression.
 It names a required date `start` field, a distinct date `end` field and one or
 more `subjects` field sets on an entity model. Two live mainline rows (stage
 `mainline`, open version, not tombstoned) whose values for every field of one
@@ -920,6 +920,32 @@ and app-base and tenant-overlay activation reject existing overlapping live rows
 field labels. Its first detail (`path: "interval"`) repeats that message,
 followed by the usual `model`, `constraint` and `field` IDs and a `record`
 detail naming the conflicting record.
+
+A `relation_paths_equal` constraint is a cross-record expression on an entity
+model that names two or more distinct relation paths (`paths: [[...], [...]]`,
+1 to 8 segments each) resolving to the same comparable single-column field type
+(and, for relation leaves, the same `target_model`). Every intermediate segment
+must be an active `relation` field targeting an entity model; nesting it,
+declaring it on a lookup model, repeating a path, or using a list, JSON, or
+money-rate leaf fails compilation. It lowers to a `relation_paths_equal` entry
+in the revision's constraint catalog (not a row CHECK) recording the resolved
+paths and every participating `watched_models` id. A live root row violates the
+rule when two paths both resolve to non-null values that are not equal; rows
+where any hop or leaf along a path is null are unconstrained (use
+`required: true` on path fields to forbid nulls). Generated mainline apply and
+dry-run, draft staging (evaluated over mainline overlaid with the draft), draft
+approval, and revert evaluate the rule after all writes in the change set have
+been staged, so a combined change set that moves both sides together passes.
+Mainline writes, draft approval, and revert touching any watched model acquire
+a per-tenant, per-constraint advisory transaction lock in sorted constraint-id
+order before canonical subject locks and require READ COMMITTED
+(`relation_path_rule_requires_read_committed`). Installer readiness and
+activation reject existing violating live rows. Violations return
+`constraint_violation` with the constraint's declared `message` (or a default
+from `label`) and `model`, `constraint`, `field` (root path segments), and
+`record` details; `toFormError` maps the violation to the root model's
+referenced fields or to a watched model's path fields using the constraint's
+declared `message`.
 
 Inverse relations are generated read surfaces over authoritative scalar
 relations. They do not create arrays or duplicate persisted relationship state.

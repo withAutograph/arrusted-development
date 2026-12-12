@@ -248,6 +248,7 @@ macro_rules! test_database {
                 || artifact.name.starts_with("kernel_request_")
                 || artifact.name.starts_with("kernel_apply_")
                 || artifact.name.starts_with("kernel_constraint_interval_")
+                || artifact.name.starts_with("kernel_constraint_relation_path_")
                 // Public wrappers require the real private bodies and fixed HTTP helpers,
                 // even when this selective fixture exercises explicit legacy scopes.
                 || artifact.name.starts_with("kernel_http_")
