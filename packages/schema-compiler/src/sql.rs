@@ -2833,13 +2833,15 @@ fn constraint_expression_coverage(compiled: &CompiledManifest) -> SqlFeatureCove
                 ConstraintExpr::RelationPathsEqual { .. }
             )
     }) {
-        detail = detail.replacen(
-            "constraint expressions are lowered",
-            "row constraint expressions are lowered",
-            1,
-        );
+        if !detail.contains("row constraint expressions are lowered") {
+            detail = detail.replacen(
+                "constraint expressions are lowered",
+                "row constraint expressions are lowered",
+                1,
+            );
+        }
         detail.push_str(
-            "; authoritative cross-record relation_paths_equal rules have no CHECK and are enforced by generated mainline apply, draft staging and approval, revert, installer readiness, and app-base and tenant-overlay activation",
+            "; authoritative cross-record relation_paths_equal rules have no CHECK and are enforced by generated mainline apply, draft approval, revert, installer readiness, and app-base and tenant-overlay activation",
         );
     }
     SqlFeatureCoverage {

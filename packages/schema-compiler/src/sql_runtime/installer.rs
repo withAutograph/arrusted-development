@@ -148,7 +148,7 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             KERNEL_CONSTRAINT_RELATION_PATH_LOCK,
         ),
         function(
-            "kernel_constraint_relation_path_violation(text,text,bigint,jsonb,bigint)",
+            "kernel_constraint_relation_path_violation(text,text,bigint,jsonb)",
             KERNEL_CONSTRAINT_RELATION_PATH_VIOLATION,
         ),
         function(
@@ -2077,7 +2077,7 @@ begin
     kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
     kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
     kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
-    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
+    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null)
   );
   if interval_violation is not null then
     return jsonb_build_object('ok', false, 'error', jsonb_build_object(
@@ -4535,7 +4535,7 @@ begin
     kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
     kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
     kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
-    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
+    kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null)
   );
   if interval_violation is not null then
     return jsonb_build_object('ok', false, 'error', jsonb_build_object(
@@ -5381,8 +5381,7 @@ create or replace function kernel_constraint_relation_path_violation(
   app_id text,
   customer_id text,
   schema_revision_id bigint,
-  record_scope jsonb,
-  draft_change_set_id bigint default null
+  record_scope jsonb
 )
 returns jsonb
 language plpgsql
@@ -5447,17 +5446,10 @@ begin
         root_idx := m_idx;
       end if;
       version_table := quote_ident(kernel_physical_identifier(kernel_physical_identifier(model_id_iter) || '_version'));
-      if draft_change_set_id is null then
-        ctes_parts := array_append(ctes_parts, format(
-          'live_m%s as (select v.* from %s v join change_set cs on cs.id = v.change_set_id and cs.app_id = v.app_id and cs.customer_id = v.customer_id where v.app_id = $1 and v.customer_id = $2 and v.stage = ''mainline'' and v.effective_end is null and not v.tombstones_record and not v.untombstones_record and cs.status = ''mainline'' and cs.applied_order is not null)',
-          m_idx, version_table
-        ));
-      else
-        ctes_parts := array_append(ctes_parts, format(
-          'live_m%s as (select * from (select distinct on (v.record_id) v.* from %s v join change_set cs on cs.id = v.change_set_id and cs.app_id = v.app_id and cs.customer_id = v.customer_id where v.app_id = $1 and v.customer_id = $2 and ((v.stage = ''draft'' and v.change_set_id = $4 and cs.status = ''draft'' and cs.applied_order is null) or (v.stage = ''mainline'' and v.effective_end is null and not v.tombstones_record and not v.untombstones_record and cs.status = ''mainline'' and cs.applied_order is not null)) order by v.record_id, v.effective_start desc, case when v.stage = ''draft'' then 0 else 1 end asc, v.tombstones_record desc, v.untombstones_record desc, v.id desc) eff where not eff.tombstones_record)',
-          m_idx, version_table
-        ));
-      end if;
+      ctes_parts := array_append(ctes_parts, format(
+        'live_m%s as (select v.* from %s v join change_set cs on cs.id = v.change_set_id and cs.app_id = v.app_id and cs.customer_id = v.customer_id where v.app_id = $1 and v.customer_id = $2 and v.stage = ''mainline'' and v.effective_end is null and not v.tombstones_record and not v.untombstones_record and cs.status = ''mainline'' and cs.applied_order is not null)',
+        m_idx, version_table
+      ));
     end loop;
     if root_idx is null then
       continue;
@@ -5533,7 +5525,7 @@ begin
       array_to_string(mismatch_parts, ' or ')
     );
     violated_record_id := null;
-    execute query_sql using app_id, customer_id, record_scope, draft_change_set_id into violated_record_id;
+    execute query_sql using app_id, customer_id, record_scope into violated_record_id;
     if violated_record_id is null then
       continue;
     end if;

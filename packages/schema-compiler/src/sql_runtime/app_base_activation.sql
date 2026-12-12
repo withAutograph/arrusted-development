@@ -121,7 +121,7 @@ begin
       kernel_constraint_interval_isolation_error(app_id, customer_id, schema_revision_id, null),
       kernel_constraint_interval_violation(app_id, customer_id, schema_revision_id, null),
       kernel_constraint_relation_path_isolation_error(app_id, customer_id, schema_revision_id, null),
-      kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null, null)
+      kernel_constraint_relation_path_violation(app_id, customer_id, schema_revision_id, null)
     );
     if interval_violation is not null then
       return jsonb_build_object('ok', false, 'error', jsonb_build_object(

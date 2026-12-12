@@ -302,8 +302,8 @@ The manifest compiler supports:
   and literal text-prefix constraint expressions;
 - root-level cross-record `non_overlapping_intervals` and
   `relation_paths_equal` constraints, enforced by generated mainline apply,
-  draft staging/approval, revert, and installer readiness rather than a row
-  CHECK (see [contracts](contracts.md#authoring-and-compilation));
+  draft approval, revert, and installer readiness rather than a row CHECK
+  (see [contracts](contracts.md#authoring-and-compilation));
 - typed derived expressions, evaluated at read time by the generated runtime,
   including comparisons, `if`, `min`/`max`/`clamp` and authorized
   `relation_field` lookups (`inverse_aggregate`, and `parameter` outside

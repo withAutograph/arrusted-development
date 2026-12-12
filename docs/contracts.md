@@ -933,14 +933,13 @@ paths and every participating `watched_models` id. A live root row violates the
 rule when two paths both resolve to non-null values that are not equal; rows
 where any hop or leaf along a path is null are unconstrained (use
 `required: true` on path fields to forbid nulls). Generated mainline apply and
-dry-run, draft staging (evaluated over mainline overlaid with the draft), draft
-approval, and revert evaluate the rule after all writes in the change set have
-been staged, so a combined change set that moves both sides together passes.
-Mainline writes, draft approval, and revert touching any watched model acquire
-a per-tenant, per-constraint advisory transaction lock in sorted constraint-id
-order before canonical subject locks and require READ COMMITTED
-(`relation_path_rule_requires_read_committed`). Installer readiness and
-activation reject existing violating live rows. Violations return
+dry-run, draft approval, and revert evaluate the rule after all writes in the
+change set are complete, so a combined change set that moves both sides
+together passes. Mainline writes, draft approval, and revert touching any
+watched model acquire a per-tenant, per-constraint advisory transaction lock in
+sorted constraint-id order before canonical subject locks and require READ
+COMMITTED (`relation_path_rule_requires_read_committed`). Installer readiness
+and activation reject existing violating live rows. Violations return
 `constraint_violation` with the constraint's declared `message` (or a default
 from `label`) and `model`, `constraint`, `field` (root path segments), and
 `record` details; `toFormError` maps the violation to the root model's

@@ -1485,7 +1485,7 @@ begin
   end loop;
   interval_violation := coalesce(
     kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope),
-    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope, null)
+    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope)
   );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
@@ -1688,7 +1688,7 @@ begin
   end loop;
   interval_violation := coalesce(
     kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope),
-    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope, null)
+    kernel_constraint_relation_path_violation(app_id, customer_id, null, interval_scope)
   );
   if interval_violation is not null then perform kernel_draft_fail(interval_violation->>'code', interval_violation->>'message', interval_violation->'details'); end if;
   return kernel_draft_ok(jsonb_build_object('id',revert_id,'schema_revision_id',revision_id));

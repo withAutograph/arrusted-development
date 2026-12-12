@@ -314,7 +314,7 @@ fn kernel_enforces_relation_paths_equal_across_apply_draft_revert_and_concurrenc
         );
         assert_eq!(good_create["ok"], true, "{good_create:#}");
 
-        // 4. Moving batch.account alone while link exists is refused.
+        // 4. Moving either batch.account or purchase.account alone while link exists is refused.
         let move_batch = call_sql(
             &mut client,
             "kernel_apply_change_set",
@@ -338,6 +338,30 @@ fn kernel_enforces_relation_paths_equal_across_apply_draft_revert_and_concurrenc
         );
         assert_eq!(move_batch["ok"], false, "{move_batch:#}");
         assert_eq!(move_batch["error"]["code"], "constraint_violation");
+
+        let move_purchase = call_sql(
+            &mut client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": TENANT_A,
+                "schema_revision_id": revision_id,
+                "mode": "mainline",
+                "actor_id": "tester",
+                "source_kind": "user",
+                "idempotency_key": "rpe-move-purchase",
+                "writes": [{
+                    "model_id": "purchase",
+                    "record_key": { "type": "record_id", "value": p1 },
+                    "effective_start": "2026-01-03",
+                    "values": {
+                        "account": { "type": "relation", "value": { "type": "record_id", "value": acc2 } }
+                    }
+                }]
+            }),
+        );
+        assert_eq!(move_purchase["ok"], false, "{move_purchase:#}");
+        assert_eq!(move_purchase["error"]["code"], "constraint_violation");
 
         // 5. Moving BOTH purchase.account and batch.account in one change set passes.
         let move_both = call_sql(
@@ -369,32 +393,8 @@ fn kernel_enforces_relation_paths_equal_across_apply_draft_revert_and_concurrenc
         );
         assert_eq!(move_both["ok"], true, "{move_both:#}");
 
-        // 6. Draft staging refuses mismatched link immediately.
-        let bad_draft = call_sql(
-            &mut client,
-            "kernel_apply_change_set",
-            json!({
-                "app_id": APP_ID,
-                "customer_id": TENANT_A,
-                "schema_revision_id": revision_id,
-                "mode": "draft",
-                "actor_id": "tester",
-                "source_kind": "user",
-                "idempotency_key": "rpe-bad-draft",
-                "writes": [{
-                    "model_id": "link",
-                    "new_record_id": Uuid::new_v4(),
-                    "effective_start": "2026-01-05",
-                    "values": {
-                        "purchase": { "type": "relation", "value": { "type": "record_id", "value": p1 } },
-                        "batch": { "type": "relation", "value": { "type": "record_id", "value": b1 } }
-                    }
-                }]
-            }),
-        );
-        // p1 and b1 are both on acc2 now, so create a fresh purchase p3 on acc1 first.
-        assert_eq!(bad_draft["ok"], true, "{bad_draft:#}");
-
+        // 6. Mismatched drafts may be staged (matching interval/unique rules)
+        // and are refused on approval.
         let p3 = Uuid::new_v4();
         let b3 = Uuid::new_v4();
         let seed3 = call_sql(
@@ -438,8 +438,19 @@ fn kernel_enforces_relation_paths_equal_across_apply_draft_revert_and_concurrenc
                 }]
             }),
         );
-        assert_eq!(mismatch_draft["ok"], false, "{mismatch_draft:#}");
-        assert_eq!(mismatch_draft["error"]["code"], "constraint_violation");
+        assert_eq!(mismatch_draft["ok"], true, "{mismatch_draft:#}");
+        let mismatch_draft_id = mismatch_draft["data"]["id"].as_i64().unwrap();
+        let mismatch_approve = call_sql(
+            &mut client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": TENANT_A,
+                "change_set_id": mismatch_draft_id
+            }),
+        );
+        assert_eq!(mismatch_approve["ok"], false, "{mismatch_approve:#}");
+        assert_eq!(mismatch_approve["error"]["code"], "constraint_violation");
 
         // 7. Draft valid when saved (p3 & b3 both on acc1), then mainline moves b3
         // to acc2 (no live link yet!), then approving the draft is refused!
