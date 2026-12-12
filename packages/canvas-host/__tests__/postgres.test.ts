@@ -644,7 +644,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   );
   for (const [path, body] of [
     ["/api/draft/approve", { change_set_id: draftId }],
-    ["/api/draft/discard", { change_set_id: draftId, notes: "No." }],
+    ["/api/draft/discard", { change_set_id: draftId, reason: "No." }],
     ["/api/draft/notes", { change_set_id: draftId, notes: "Mine now" }],
     ["/api/revert", { change_set_id: draftId }],
   ] as const) {
@@ -821,7 +821,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   // was already published is refused and leaves its note as it was.
   as(boss);
   await refused(
-    host.mutations.drafts("/api/draft/discard", { change_set_id: draftId, notes: "Too late." }),
+    host.mutations.drafts("/api/draft/discard", { change_set_id: draftId, reason: "Too late." }),
     "draft_status_conflict",
   );
   as(boss);
@@ -834,7 +834,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   await ok(
     host.mutations.drafts("/api/draft/discard", {
       change_set_id: second.change_set.id,
-      notes: "Not this quarter.",
+      reason: "Not this quarter.",
     }),
   );
   as(boss);

@@ -1500,25 +1500,27 @@ test("drafts.diff returns typed and labeled changes and drafts.replace atomicall
     idempotencyKey: `diff-draft-1-${randomUUID()}`,
   });
   const diff = await reviewerOps.drafts.diff(draft1.id);
-  expect(diff.changeSetId).toBe(draft1.id);
+  expect(diff.change_set_id).toBe(draft1.id);
   expect(diff.records).toHaveLength(1);
   const recDiff = diff.records[0]!;
-  expect(recDiff.modelId).toBe("asset");
-  expect(recDiff.modelName).toBe("asset");
-  expect(recDiff.recordId).toBe(assetCreate.recordId);
+  expect(recDiff.model_id).toBe("asset");
+  expect(recDiff.record_id).toBe(assetCreate.recordId);
   expect(recDiff.stage).toBe("draft");
-  const titleDiff = recDiff.fields.find((f) => f.fieldName === "title");
-  expect(titleDiff?.before).toBe("Original Laptop");
-  expect(titleDiff?.after).toBe("Proposed Laptop");
-  const statusDiff = recDiff.fields.find((f) => f.fieldName === "status");
-  expect(statusDiff?.before).toBe("available");
-  expect(statusDiff?.after).toBe("assigned");
-  expect(statusDiff?.beforeLabel).toBeTruthy();
-  expect(statusDiff?.afterLabel).toBeTruthy();
-  const ownerDiff = recDiff.fields.find((f) => f.fieldName === "owner");
-  expect(ownerDiff?.before).toBeNull();
-  expect(ownerDiff?.after).toBe(ownerCreate.recordId);
-  expect(ownerDiff?.targetModel).toBe("employee");
+  const titleDiff = recDiff.fields.find((f) => f.field_id === "title");
+  expect(titleDiff?.before).toEqual({ type: "text", value: "Original Laptop" });
+  expect(titleDiff?.after).toEqual({ type: "text", value: "Proposed Laptop" });
+  const statusDiff = recDiff.fields.find((f) => f.field_id === "status");
+  expect(statusDiff?.before).toEqual({ type: "enum", value: "available" });
+  expect(statusDiff?.after).toEqual({ type: "enum", value: "assigned" });
+  expect(statusDiff?.before_label).toBeTruthy();
+  expect(statusDiff?.after_label).toBeTruthy();
+  const ownerDiff = recDiff.fields.find((f) => f.field_id === "owner");
+  expect(ownerDiff?.before ?? null).toBeNull();
+  expect(ownerDiff?.after).toEqual({
+    type: "relation",
+    value: { type: "record_id", value: ownerCreate.recordId },
+  });
+  expect(ownerDiff?.target_model).toBe("employee");
 
   // Replacing with a failing write rolls back the discard atomically so draft1 stays pending.
   await expect(

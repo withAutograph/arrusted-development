@@ -236,8 +236,11 @@ export function buildDraftCards(args: {
   // One card per draft, never grouped by change type, carrying its author,
   // time and note. Two drafts touching the same cell stay apart.
   cardPerDraft?: boolean;
+  status?: CardStatus;
 }): ApprovalCard[] {
   const { drafts, primaryModel, changeTypes, defaultChangeTypeId, models } = args;
+  const cardStatus: CardStatus = args.status ?? "draft";
+  const isRejected = cardStatus === "rejected";
   const fieldMap = (diffs: ReadonlyArray<RecordDiff>) => buildFieldMap(primaryModel, models, diffs);
   const changeTypeById = new Map<string, ChangeType>();
   for (const ct of changeTypes) changeTypeById.set(ct.id, ct);
@@ -250,6 +253,11 @@ export function buildDraftCards(args: {
     const records = entry.records.filter(isMaterialDiff);
     if (records.length === 0) continue;
     const ctId = entry.draft.change_type_id ?? defaultChangeTypeId;
+    const rejectionReason =
+      isRejected && isNamedDraft(entry.draft.discard_reason)
+        ? (entry.draft.discard_reason ?? "").trim()
+        : null;
+    const authorNotes = isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null;
     if (args.cardPerDraft) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
@@ -260,36 +268,30 @@ export function buildDraftCards(args: {
         // No pill for a change type the schema does not declare.
         change_type_label: ct ? ct.label : "",
         title: modelsTitle(records, models),
-        status: "draft",
+        status: cardStatus,
         columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
         author_id: entry.draft.actor_id ?? null,
         created_at: entry.draft.created_at,
-        note: isNamedDraft(entry.draft.discard_reason)
-          ? (entry.draft.discard_reason ?? "").trim()
-          : isNamedDraft(entry.draft.notes)
-            ? (entry.draft.notes ?? "").trim()
-            : null,
+        note: rejectionReason ?? authorNotes,
       });
-    } else if (isNamedDraft(entry.draft.discard_reason) || isNamedDraft(entry.draft.notes)) {
+    } else if (authorNotes !== null || rejectionReason !== null) {
       const ct = changeTypeById.get(ctId) ?? null;
-      const displayTitle = isNamedDraft(entry.draft.discard_reason)
-        ? (entry.draft.discard_reason ?? "").trim()
-        : (entry.draft.notes ?? "").trim();
       named.push({
         kind: "named",
         key: `named:${draftId}`,
         change_set_id: draftId,
         change_type_id: ctId,
         change_type_label: ct ? ct.label : ctId,
-        title: displayTitle,
-        status: "draft",
+        title: authorNotes ?? modelsTitle(records, models),
+        status: cardStatus,
         columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
+        ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {
       const bucket = unnamedByType.get(ctId);
@@ -324,7 +326,7 @@ export function buildDraftCards(args: {
       key: `unnamed:${ctId}`,
       change_type_id: ctId,
       title: pluralizeChangeTypeLabel(ct ? ct.label : ctId),
-      status: "draft",
+      status: cardStatus,
       columns: columnsForCard({
         changeType: ct,
         fieldsById: fieldMap(allRecords),
@@ -352,8 +354,7 @@ export function buildPublishedCards(args: {
   status?: Exclude<CardStatus, "draft">;
 }): ApprovalCard[] {
   const { entries, status = "published", ...rest } = args;
-  const cards = buildDraftCards({ ...rest, drafts: entries });
-  return cards.map((c) => ({ ...c, status }));
+  return buildDraftCards({ ...rest, drafts: entries, status });
 }
 
 function buildCardRow(
