@@ -294,7 +294,7 @@ try {
   packDts(coreEntries, "dist", "node", nodeExternals);
   packDts(authEntries, "dist/auth", "node", nodeExternals);
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
-  packDts(canvasClientEntries, "dist/canvas", "neutral", uiExternals);
+  packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
   packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
 } finally {
   rmSync(tmpDtsDir, { recursive: true, force: true });
