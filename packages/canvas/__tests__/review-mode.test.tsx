@@ -320,6 +320,7 @@ describe("Review mode", () => {
     fireEvent.click(within(statusCard!).getByRole("button", { name: "Confirm approve" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.status)).toBe("mainline"));
     await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(await screen.findByText("Approved draft.")).toBeTruthy();
 
     const [meiCard] = cards();
     fireEvent.click(within(meiCard!).getByRole("button", { name: "Reject draft" }));
@@ -333,6 +334,7 @@ describe("Review mode", () => {
     fireEvent.click(within(meiCard!).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.mei)).toBe("discarded"));
     expect(memory.changeSetDiscardReason(ids.mei)).toBe("Ravi's figure is the signed one.");
+    expect(await screen.findByText("Rejected draft.")).toBeTruthy();
 
     // The rejected draft stays readable on the Rejected tab, with its note.
     fireEvent.click(await screen.findByRole("radio", { name: /^Rejected/ }));

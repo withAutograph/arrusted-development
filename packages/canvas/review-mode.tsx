@@ -62,6 +62,7 @@ export function useReview(
     // Every Save is a draft: pending and rejected drafts always have their tabs.
     pending: true,
     rejected: true,
+    compactActions: true,
   });
   const reload = useRef(controller.reload);
   useLayoutEffect(() => {
