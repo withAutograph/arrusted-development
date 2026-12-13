@@ -778,6 +778,62 @@ fn entity_many_relations_mainline_drafts_reads_diff_history_and_where_contains()
     );
     assert_eq!(masked_tombstone["error"]["code"], "record_target_missing");
 
+    // Draft tombstone of a note carrying a stale link to a deleted deal (d3) must still approve
+    let tomb_d3 = call_jsonb(
+        &mut client,
+        "kernel_apply_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "idempotency_key": "tombstone_d3_for_stale_link_01",
+            "source_kind": "test",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "deal",
+                "record_key": { "type": "record_id", "value": d3 },
+                "effective_start": "2026-01-08",
+                "tombstones_record": true
+            }]
+        }),
+    );
+    assert_eq!(tomb_d3["ok"], true, "tombstone d3 failed: {tomb_d3}");
+    let draft_tomb_n3 = call_jsonb(
+        &mut client,
+        "kernel_apply_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "idempotency_key": "draft_tombstone_n3_stale_01",
+            "source_kind": "test",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "note",
+                "record_key": { "type": "record_id", "value": n3 },
+                "effective_start": "2026-01-08",
+                "tombstones_record": true
+            }]
+        }),
+    );
+    assert_eq!(
+        draft_tomb_n3["ok"], true,
+        "draft tombstone n3 failed: {draft_tomb_n3}"
+    );
+    let approve_tomb_n3 = call_jsonb(
+        &mut client,
+        "kernel_approve_draft_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "change_set_id": draft_tomb_n3["data"]["id"].clone()
+        }),
+    );
+    assert_eq!(
+        approve_tomb_n3["ok"], true,
+        "approving draft tombstone with stale many_relations must succeed: {approve_tomb_n3}"
+    );
+
     let _ = client.batch_execute(&format!(
         "set search_path to public; drop schema if exists \"{schema}\" cascade;"
     ));
