@@ -170,7 +170,7 @@ fn generated_apply_uses_snapshot_extension_wire_contract() {
     assert!(source.contains("snapshot := snapshot-field_id"));
     assert!(source.contains("custom_by_id := custom_by_id-field_id"));
     assert!(source.contains("kernel_apply_metadata_patch("));
-    assert!(source.contains("insert_columns := insert_columns || ',metadata'"));
+    assert!(source.contains("insert_columns := insert_columns || ',metadata,many_relations'"));
     assert!(source.contains(
         "array['metadata','lookup_availability','many_relations','clear_many_relations']"
     ));
