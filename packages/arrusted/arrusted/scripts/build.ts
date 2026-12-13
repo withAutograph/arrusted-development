@@ -90,7 +90,6 @@ const uiExternals = [
   "react",
   "react/jsx-runtime",
   "react-dom",
-  "zod",
   "@heroicons/react",
   "@heroicons/react/24/outline",
   "@heroicons/react/24/solid",
@@ -98,6 +97,14 @@ const uiExternals = [
   "ag-grid-enterprise",
   "ag-grid-react",
   "react-day-picker",
+];
+
+const canvasClientExternals = [
+  ...uiExternals,
+  "zod",
+  "ag-charts-community",
+  "ag-charts-enterprise",
+  "ag-charts-react",
 ];
 
 function runChecked(cmd: string, args: string[]) {
@@ -185,7 +192,7 @@ runChecked("bunx", [
   "dist/canvas",
   "--no-config",
   "--no-fail-on-warn",
-  ...uiExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
+  ...canvasClientExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 rmSync(path.join(distDir, "canvas/style.css"), { force: true });
 
@@ -348,7 +355,7 @@ const barePackageName = (specifier: string): string =>
 const dtsSpecifierPattern =
   /(?:(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+|(?:^|\n)\s*import\s+|import\s*\(\s*)["']([^"']+)["']/gu;
 const jsSpecifierPattern =
-  /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']/gu;
+  /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/gu;
 for (const file of readdirSync(path.join(distDir, "canvas"))) {
   const fullPath = path.join(distDir, "canvas", file);
   const source = readFileSync(fullPath, "utf8");
@@ -370,8 +377,18 @@ for (const file of readdirSync(path.join(distDir, "canvas"))) {
       }
     }
   } else if (file.endsWith(".js")) {
+    if (
+      source.includes("ag-grid-enterprise") ||
+      source.includes("ag-charts-enterprise@") ||
+      source.includes("node_modules/.bun/ag-charts-enterprise") ||
+      source.includes("node_modules/ag-charts-enterprise")
+    ) {
+      throw new Error(
+        `Build invariant violated: dist/canvas/${file} bundles commercial enterprise code.`,
+      );
+    }
     for (const match of source.matchAll(jsSpecifierPattern)) {
-      const spec = match[1] ?? match[2];
+      const spec = match[1] ?? match[2] ?? match[3];
       if (!spec || spec.startsWith(".") || spec.startsWith("node:")) continue;
       const pkgName = barePackageName(spec);
       if (!allowedPackages.has(pkgName)) {

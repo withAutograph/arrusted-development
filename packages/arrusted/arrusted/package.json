@@ -164,6 +164,8 @@
     "@heroicons/react": "catalog:",
     "@libpg-query/parser": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
+    "ag-charts-community": "catalog:",
+    "ag-charts-react": "catalog:",
     "ag-grid-community": "catalog:",
     "ag-grid-react": "catalog:",
     "pg": "catalog:",
@@ -178,6 +180,7 @@
     "@types/pg": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
+    "ag-charts-enterprise": "catalog:",
     "ag-grid-enterprise": "catalog:",
     "better-auth": "catalog:",
     "jsdom": "catalog:",
@@ -188,6 +191,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "ag-charts-enterprise": "14.1.0",
     "ag-grid-enterprise": "33.3.0",
     "better-auth": "^1.7.28",
     "next": ">=16.0.0 <17.0.0",
@@ -195,6 +199,9 @@
     "react-dom": ">=19.0.0 <20.0.0"
   },
   "peerDependenciesMeta": {
+    "ag-charts-enterprise": {
+      "optional": true
+    },
     "ag-grid-enterprise": {
       "optional": true
     },
