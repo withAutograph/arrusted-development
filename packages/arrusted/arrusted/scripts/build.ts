@@ -22,6 +22,7 @@ rmSync(assetsDir, { recursive: true, force: true });
 mkdirSync(assetsDir, { recursive: true });
 mkdirSync(path.join(distDir, "auth"), { recursive: true });
 mkdirSync(path.join(distDir, "ui"), { recursive: true });
+mkdirSync(path.join(distDir, "canvas"), { recursive: true });
 
 cpSync(
   path.join(repoRoot, "packages/schema-compiler/cue/app-manifest.cue"),
@@ -60,10 +61,19 @@ const authEntries = [
 
 const uiEntries = ["src/ui/index.tsx", "src/ui/grid-basic.ts", "src/ui/grid-advanced.ts"];
 
+const canvasClientEntries = [
+  "src/canvas/index.ts",
+  "src/canvas/client.ts",
+  "src/canvas/protocol.ts",
+];
+
+const canvasServerEntries = ["src/canvas/server.ts"];
+
 const nodeExternals = [
   "pg",
   "zod",
   "@libpg-query/parser",
+  "@modelcontextprotocol/server",
   "next",
   "react",
   "server-only",
@@ -80,6 +90,7 @@ const uiExternals = [
   "react",
   "react/jsx-runtime",
   "react-dom",
+  "zod",
   "@heroicons/react",
   "@heroicons/react/24/outline",
   "@heroicons/react/24/solid",
@@ -158,6 +169,44 @@ runChecked("bunx", [
 ]);
 rmSync(path.join(distDir, "ui/style.css"), { force: true });
 
+// 2b. Pack Canvas client entries (neutral) and server entry (node) into dist/canvas/.
+runChecked("bunx", [
+  "vp",
+  "pack",
+  ...canvasClientEntries,
+  "--format",
+  "esm",
+  "--platform",
+  "neutral",
+  "--no-fixed-extension",
+  "--no-dts",
+  "--no-clean",
+  "--out-dir",
+  "dist/canvas",
+  "--no-config",
+  "--no-fail-on-warn",
+  ...uiExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
+]);
+rmSync(path.join(distDir, "canvas/style.css"), { force: true });
+
+runChecked("bunx", [
+  "vp",
+  "pack",
+  ...canvasServerEntries,
+  "--format",
+  "esm",
+  "--platform",
+  "node",
+  "--no-fixed-extension",
+  "--no-dts",
+  "--no-clean",
+  "--out-dir",
+  "dist/canvas",
+  "--no-config",
+  "--no-fail-on-warn",
+  ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
+]);
+
 // 3. Emit and bundle declaration files.
 const tmpDtsDir = mkdtempSync(path.join(tmpdir(), "arrusted-dts-"));
 try {
@@ -186,6 +235,9 @@ try {
           "@kernel-client": ["./packages/kernel-client/index.d.ts"],
           "@autograph/generated-app-runtime": ["./packages/generated-app-runtime/index.d.ts"],
           "@autograph/generated-app-runtime/*": ["./packages/generated-app-runtime/*"],
+          "@autograph/canvas": ["./packages/canvas/index.d.ts"],
+          "@autograph/canvas/*": ["./packages/canvas/*"],
+          "@autograph/platform-microfrontends/*": ["./packages/platform-microfrontends/*"],
           "@autograph/work-session-tools": ["./packages/work-session-tools/index.d.ts"],
           "@autograph/work-session-tools/*": ["./packages/work-session-tools/*"],
           "@autograph/components": ["./packages/design-systems/core/components/index.d.ts"],
@@ -232,6 +284,8 @@ try {
   packDts(coreEntries, "dist", "node", nodeExternals);
   packDts(authEntries, "dist/auth", "node", nodeExternals);
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
+  packDts(canvasClientEntries, "dist/canvas", "neutral", uiExternals);
+  packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
 } finally {
   rmSync(tmpDtsDir, { recursive: true, force: true });
 }
@@ -275,7 +329,13 @@ if (cliJs.includes("better-auth")) {
 }
 
 // 5. Ensure "use client" directive on client entrypoints.
-for (const relPath of ["client.js", "auth/client.js", "ui/index.js"]) {
+for (const relPath of [
+  "client.js",
+  "auth/client.js",
+  "ui/index.js",
+  "canvas/index.js",
+  "canvas/client.js",
+]) {
   const fullPath = path.join(distDir, relPath);
   const content = readFileSync(fullPath, "utf8");
   if (!content.startsWith('"use client"') && !content.startsWith("'use client'")) {
@@ -302,6 +362,7 @@ const gridCssFiles = [
 
 const bundledStyles = [
   '@source "./**/*.js";',
+  '@source "../canvas/**/*.js";',
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),
   "",

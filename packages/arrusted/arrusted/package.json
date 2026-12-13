@@ -129,6 +129,30 @@
     "./ui/styles.css": {
       "source": "./src/ui/styles.css",
       "default": "./dist/ui/styles.css"
+    },
+    "./canvas": {
+      "source": "./src/canvas/index.ts",
+      "types": "./dist/canvas/index.d.ts",
+      "import": "./dist/canvas/index.js",
+      "default": "./dist/canvas/index.js"
+    },
+    "./canvas/client": {
+      "source": "./src/canvas/client.ts",
+      "types": "./dist/canvas/client.d.ts",
+      "import": "./dist/canvas/client.js",
+      "default": "./dist/canvas/client.js"
+    },
+    "./canvas/server": {
+      "source": "./src/canvas/server.ts",
+      "types": "./dist/canvas/server.d.ts",
+      "import": "./dist/canvas/server.js",
+      "default": "./dist/canvas/server.js"
+    },
+    "./canvas/protocol": {
+      "source": "./src/canvas/protocol.ts",
+      "types": "./dist/canvas/protocol.d.ts",
+      "import": "./dist/canvas/protocol.js",
+      "default": "./dist/canvas/protocol.js"
     }
   },
   "scripts": {
@@ -139,6 +163,7 @@
   "dependencies": {
     "@heroicons/react": "catalog:",
     "@libpg-query/parser": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "ag-grid-community": "catalog:",
     "ag-grid-react": "catalog:",
     "pg": "catalog:",

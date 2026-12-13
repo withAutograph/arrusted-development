@@ -118,6 +118,7 @@
       "dependencies": {
         "@heroicons/react": "catalog:",
         "@libpg-query/parser": "catalog:",
+        "@modelcontextprotocol/server": "catalog:",
         "ag-grid-community": "catalog:",
         "ag-grid-react": "catalog:",
         "pg": "catalog:",
@@ -486,7 +487,7 @@
       "dependencies": {
         "@autograph/csv-workspace": "workspace:*",
         "@autograph/generated-app-runtime": "workspace:*",
-        "@modelcontextprotocol/server": "2.3.1",
+        "@modelcontextprotocol/server": "catalog:",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -532,6 +533,7 @@
     "@libpg-query/parser": "17.6.10",
     "@modelcontextprotocol/client": "2.3.1",
     "@modelcontextprotocol/ext-apps": "2.0.3",
+    "@modelcontextprotocol/server": "2.3.1",
     "@tailwindcss/postcss": "4.3.3",
     "@tailwindcss/vite": "4.3.3",
     "@tanstack/react-query": "5.102.8",

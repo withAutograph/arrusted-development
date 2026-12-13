@@ -306,7 +306,7 @@ describe("Review mode", () => {
     expect(document.querySelector("[data-changes-bar]")).not.toBeNull();
   });
 
-  it("publishes after a second click and discards with a note after a dialog", async () => {
+  it("approves with compact inline confirm and rejects with an inline one-line reason", async () => {
     const memory = approveMemory();
     const ids = seedDrafts(memory);
     mount(memory);
@@ -315,20 +315,22 @@ describe("Review mode", () => {
 
     // Newest first: Mei's status draft, Mei's budget, Ravi's budget.
     const [statusCard] = cards();
-    fireEvent.click(within(statusCard!).getByRole("button", { name: "Publish" }));
+    fireEvent.click(within(statusCard!).getByRole("button", { name: "Approve draft" }));
     expect(memory.changeSetStatus(ids.status)).toBe("draft");
-    fireEvent.click(within(statusCard!).getByRole("button", { name: /^Confirm publish\?/ }));
+    fireEvent.click(within(statusCard!).getByRole("button", { name: "Confirm approve" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.status)).toBe("mainline"));
     await waitFor(() => expect(cards()).toHaveLength(2));
 
     const [meiCard] = cards();
-    fireEvent.click(within(meiCard!).getByRole("button", { name: "Discard" }));
-    const dialog = await screen.findByRole("dialog", { name: "Discard this draft?" });
+    fireEvent.click(within(meiCard!).getByRole("button", { name: "Reject draft" }));
     expect(memory.changeSetStatus(ids.mei)).toBe("draft");
-    fireEvent.change(within(dialog).getByRole("textbox"), {
+    const reasonInput = within(meiCard!).getByRole("textbox", {
+      name: "Rejection reason (optional)",
+    });
+    fireEvent.change(reasonInput, {
       target: { value: "Ravi's figure is the signed one." },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(within(meiCard!).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.mei)).toBe("discarded"));
     expect(memory.changeSetDiscardReason(ids.mei)).toBe("Ravi's figure is the signed one.");
 
@@ -336,7 +338,11 @@ describe("Review mode", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /^Rejected/ }));
     await waitFor(() => expect(cards()).toHaveLength(1));
     expect(screen.getByText("Ravi's figure is the signed one.")).toBeTruthy();
-    expect(within(cards()[0]!).queryByRole("button", { name: /Publish|Discard/ })).toBeNull();
+    expect(
+      within(cards()[0]!).queryByRole("button", {
+        name: /Publish|Discard|Approve draft|Reject draft/,
+      }),
+    ).toBeNull();
   });
 
   it("shows a seeded rejected draft with its note", async () => {

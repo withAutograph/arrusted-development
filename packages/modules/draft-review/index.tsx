@@ -519,6 +519,9 @@ export type DraftReviewSurfaceProps = {
   // Discard asks first in a dialog that takes an optional note for the
   // author, saved on the draft before it is discarded.
   discardNote?: boolean;
+  // Compact ✓/✕ icon buttons with inline confirmation and an inline one-line
+  // rejection reason (used in Canvas Review).
+  compactActions?: boolean;
   // Cards without Publish, Discard or Revert, for a viewer who may read the
   // review but not act on it. Off by default.
   readOnly?: boolean;
@@ -636,6 +639,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderFooter={props.renderCardFooter}
                 authorLabel={props.authorLabel}
                 discardNote={props.discardNote}
+                compactActions={props.compactActions}
                 readOnly={props.readOnly}
               />
             ))}
