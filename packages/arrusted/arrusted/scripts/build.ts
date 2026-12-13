@@ -432,11 +432,16 @@ const gridCssFiles = [
   "grouped-grid/grouped-grid.css",
 ].map((file) => readFileSync(path.join(repoRoot, "packages/modules/editable-grid", file), "utf8"));
 
+const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relation-graph.css"].map(
+  (file) => readFileSync(path.join(repoRoot, "packages/modules/org-chart", file), "utf8"),
+);
+
 const bundledStyles = [
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),
+  ...orgChartCssFiles.map((css) => css.trim()),
   "",
 ].join("\n\n");
 
