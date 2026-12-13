@@ -316,12 +316,6 @@ fn authorization_rejects_invalid_references_operations_and_owner_predicates() {
             }),
         ),
         (
-            "unsupported_authorization_field",
-            Box::new(|value| {
-                value["authorization"]["grants"][0]["write_fields"] = json!(["children_many"]);
-            }),
-        ),
-        (
             "invalid_identifier_character",
             Box::new(|value| value["authorization"]["roles"][0]["id"] = json!("reviewer!")),
         ),

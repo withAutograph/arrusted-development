@@ -292,7 +292,8 @@ The policy-enabled `operation-manifest.json` adds an `authorization` contract ob
 Numbers and money-rate amounts are decimal strings. Dates are calendar strings,
 datetimes include a timezone, enums use option IDs, and relations retain explicit
 record-key identity. Known custom fields have `custom<FieldName>` properties;
-persisted lookup many-relation values use record-key arrays. Derived fields
+persisted many-relation values (on lookup and entity models) use record-key
+arrays and support `contains` membership filtering in `where`. Derived fields
 (compiled `derivedFields` and tenant-authored derived custom fields) are
 read-only custom fields: `kernel_data_query` evaluates them over each
 authorized read image and returns them as `custom_fields` entries, omitted when

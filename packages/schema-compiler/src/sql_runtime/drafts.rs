@@ -403,26 +403,24 @@ begin
     end if;
   end loop;
 
-  if model->>'kind'='lookup' then
-    for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
-      for custom_entry in
-        select to_jsonb(value) from jsonb_array_elements_text(
-          coalesce(row_data->'many_relations'->(field->>'id'),'[]'::jsonb)
-        ) item(value)
-      loop
-        target_model := field->>'target_model';
-        target_id := (custom_entry#>>'{}')::uuid;
-        state := kernel_draft_visible_state(
-          schema_json,target_model,app_id,customer_id,target_id,as_of,draft_change_set_id
-        );
-        if state=2 then
-          perform kernel_draft_fail('tombstoned_record',format('record `%s` is tombstoned as of %s',target_id,as_of));
-        elsif state=0 then
-          perform kernel_draft_fail('record_target_missing',format('record `%s` is not visible as of %s',target_id,as_of));
-        end if;
-      end loop;
+  for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
+    for custom_entry in
+      select to_jsonb(value) from jsonb_array_elements_text(
+        coalesce(row_data->'many_relations'->(field->>'id'),'[]'::jsonb)
+      ) item(value)
+    loop
+      target_model := field->>'target_model';
+      target_id := (custom_entry#>>'{}')::uuid;
+      state := kernel_draft_visible_state(
+        schema_json,target_model,app_id,customer_id,target_id,as_of,draft_change_set_id
+      );
+      if state=2 then
+        perform kernel_draft_fail('tombstoned_record',format('record `%s` is tombstoned as of %s',target_id,as_of));
+      elsif state=0 then
+        perform kernel_draft_fail('record_target_missing',format('record `%s` is not visible as of %s',target_id,as_of));
+      end if;
     end loop;
-  end if;
+  end loop;
 
   for custom_entry in select value from jsonb_array_elements(coalesce(row_data->'custom_fields', '[]'::jsonb)) loop
     if custom_entry->>'type' <> 'relation' then continue; end if;
@@ -484,19 +482,17 @@ begin
       end
     ));
   end loop;
-  if model->>'kind' = 'lookup' then
-    for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
-      for custom_entry in
-        select to_jsonb(value) from jsonb_array_elements_text(
-          coalesce(row_data->'many_relations'->(field->>'id'),'[]'::jsonb)
-        ) item(value)
-      loop
-        targets := targets || jsonb_build_array(jsonb_build_object(
-          'model_id',field->>'target_model','record_id',custom_entry#>>'{}'
-        ));
-      end loop;
+  for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
+    for custom_entry in
+      select to_jsonb(value) from jsonb_array_elements_text(
+        coalesce(row_data->'many_relations'->(field->>'id'),'[]'::jsonb)
+      ) item(value)
+    loop
+      targets := targets || jsonb_build_array(jsonb_build_object(
+        'model_id',field->>'target_model','record_id',custom_entry#>>'{}'
+      ));
     end loop;
-  end if;
+  end loop;
   for custom_entry in select value from jsonb_array_elements(coalesce(row_data->'custom_fields','[]'::jsonb)) loop
     if custom_entry->>'type'<>'relation' then continue; end if;
     select value into custom_definition

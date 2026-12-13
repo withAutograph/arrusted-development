@@ -757,6 +757,34 @@ begin
       end loop;
     end loop;
 
+    for relation_field in
+      select value from jsonb_array_elements(coalesce(source_model->'many_relations','[]'::jsonb)) item(value)
+      where value->>'target_model'=kernel_lookup_reference_count.model_id
+    loop
+      query_sql:=format(
+        $query$
+        with visible_versions as (
+          select distinct on (version.record_id) version.*
+          from %I version join change_set changes
+            on changes.id=version.change_set_id and changes.app_id=version.app_id
+           and changes.customer_id=version.customer_id and changes.status='mainline'
+           and changes.applied_order is not null
+          where version.app_id=$1 and version.customer_id=$2 and version.stage='mainline'
+            and version.effective_start<=$3 and (version.effective_end is null or version.effective_end>=$3)
+          order by version.record_id,version.effective_start desc,version.tombstones_record desc,
+            version.untombstones_record desc,changes.applied_order desc,version.id desc
+        )
+        select version.record_id from visible_versions version
+        where not version.tombstones_record and not version.untombstones_record
+          and coalesce(version.many_relations->%L,'[]'::jsonb) ? ($4::text)
+        $query$,
+        version_table,relation_field->>'id'
+      );
+      for source_record_id in execute query_sql using app_id,customer_id,requested_as_of,record_id loop
+        seen:=seen || jsonb_build_object(source_model_id || ':' || source_record_id,true);
+      end loop;
+    end loop;
+
     for custom_definition in
       select value from jsonb_array_elements(coalesce(schema_json->'custom_fields','[]'::jsonb)) item(value)
       where value->>'model_id'=source_model_id and value->>'type'='relation'

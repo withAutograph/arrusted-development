@@ -32,8 +32,7 @@ as $kernel$
       where dv.app_id=$1 and dv.customer_id=$2 and dv.stage='draft' and dv.effective_start<=$5%4$s
       order by dv.record_id,dv.change_set_id,dv.effective_start desc,dv.tombstones_record desc,dv.untombstones_record desc,dv.id desc
 $drafts$,draft_values_sql,draft_custom_sql,version_table,draft_version_filter,
-    -- Only lookup versions store many relations.
-    case when version_table='lookup_version' then 'coalesce(dv.many_relations,''{}''::jsonb)' else '''{}''::jsonb' end)
+    'coalesce(dv.many_relations,''{}''::jsonb)')
 $kernel$;
 
 -- A read row without an empty `pending_draft`: it is kept only when it names

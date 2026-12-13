@@ -1497,12 +1497,12 @@ fn model_artifacts(
         SqlArtifactKind::Table,
         &physical.version_table,
         format!(
-            "create table if not exists {version_table} (\n  id uuid primary key,\n  record_id uuid not null,\n  app_id text not null,\n  customer_id text not null,\n  stage text not null,\n  effective_start date not null,\n  effective_end date,\n  change_set_id bigint not null,\n  created_at timestamptz not null default now(),\n  applied_at timestamptz,\n  tombstones_record boolean not null default false,\n  untombstones_record boolean not null default false,\n  provenance jsonb,\n  custom_fields jsonb not null default '[]',\n  metadata jsonb not null default '{{}}'\n)"
+            "create table if not exists {version_table} (\n  id uuid primary key,\n  record_id uuid not null,\n  app_id text not null,\n  customer_id text not null,\n  stage text not null,\n  effective_start date not null,\n  effective_end date,\n  change_set_id bigint not null,\n  created_at timestamptz not null default now(),\n  applied_at timestamptz,\n  tombstones_record boolean not null default false,\n  untombstones_record boolean not null default false,\n  provenance jsonb,\n  custom_fields jsonb not null default '[]',\n  metadata jsonb not null default '{{}}',\n  many_relations jsonb not null default '{{}}'\n)"
         ),
     );
     // The table definition above only applies to fresh installations. Keep
     // legacy typed version tables compatible before emitting constraints and
-    // generated functions that read `metadata`.
+    // generated functions that read `metadata` and `many_relations`.
     push_artifact(
         artifacts,
         SqlArtifactKind::Column,
@@ -1511,12 +1511,26 @@ fn model_artifacts(
             "alter table {version_table} add column if not exists metadata jsonb not null default '{{}}'"
         ),
     );
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::Column,
+        format!("{}.many_relations", physical.version_table),
+        format!(
+            "alter table {version_table} add column if not exists many_relations jsonb not null default '{{}}'"
+        ),
+    );
 
     push_check(
         artifacts,
         &physical.version_table,
         &constraint_name(&physical.version_table, "metadata_object_check"),
         "jsonb_typeof(metadata) = 'object'",
+    );
+    push_check(
+        artifacts,
+        &physical.version_table,
+        &constraint_name(&physical.version_table, "many_relations_object_check"),
+        "jsonb_typeof(many_relations) = 'object'",
     );
     let metadata_expression = model.extensions.record_metadata.as_ref().map_or_else(
         || "metadata = '{}'::jsonb".to_string(),

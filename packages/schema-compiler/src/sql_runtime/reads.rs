@@ -847,7 +847,8 @@ begin
           'effective_end', case when v.effective_end is null then null else to_char(v.effective_end, 'YYYY-MM-DD') end,
           'values', (%s),
           'custom_fields', kernel_read_custom_fields($5, $3, v.custom_fields),
-          'metadata', coalesce(v.metadata, '{}'::jsonb)
+          'metadata', coalesce(v.metadata, '{}'::jsonb),
+          'many_relations', coalesce(v.many_relations, '{}'::jsonb)
         ) as row_json
       from %I r
       join lateral (
@@ -1238,8 +1239,8 @@ begin
       version_filter:=''; candidate_filter:=''; record_filter:=''; record_join_filter:='';
       values_expression := kernel_read_field_values_expression('v', model_json, '[]'::jsonb);
       previous_values_expression := kernel_read_field_values_expression('p', model_json, '[]'::jsonb);
-      version_many_expression := '''{}''::jsonb';
-      previous_many_expression := '''{}''::jsonb';
+      version_many_expression := 'coalesce(v.many_relations, ''{}''::jsonb)';
+      previous_many_expression := 'coalesce(p.many_relations, ''{}''::jsonb)';
       version_availability_expression := 'null::text';
       previous_availability_expression := 'null::text';
     end if;
@@ -1652,7 +1653,7 @@ begin
     version_table := kernel_read_physical_identifier(model_id || '_version');
     version_filter:='';
     values_expression := kernel_read_field_values_expression('v', model_json, '[]'::jsonb);
-    many_expression := '''{}''::jsonb';
+    many_expression := 'coalesce(v.many_relations, ''{}''::jsonb)';
     availability_expression := 'null::text';
   end if;
   perform kernel_read_assert_mainline_order(version_table, app_id, customer_id);

@@ -403,12 +403,17 @@ begin
       field_type := field_json->>'type';
       expression := case when field_json->>'custom'='true' then format('(kernel_read_custom_field_map($4,$3,r->''custom_fields'')->%L%s)',field_id,case when field_type='relation' then '->''value''->>''value''' else '->>''value''' end) when field_type='relation' then format('r->''values''->%L->''value''->>''value''',field_id)
         else format('r->''values''->%L->>''value''',field_id) end;
+    elsif exists (select 1 from jsonb_array_elements(coalesce(model_json->'many_relations','[]'::jsonb)) item(value) where item.value->>'id'=field_id) then
+      field_type := 'relation_list';
+      expression := format('coalesce(r->''many_relations''->%L,''[]''::jsonb)',field_id);
     else raise exception 'contract_validation_failed: unsupported query field'; end if;
-    if op='isNull' then
+    if op='isNull' and field_type<>'relation_list' then
       predicate := predicate || format(' and (%s) is null',expression);
     elsif op='contains' and field_type='text' and jsonb_typeof(filter->'value')='string' then
       predicate := predicate || format(' and strpos((%s),($11->''where''->%s->>''value''))>0',expression,filter_index);
-    elsif op in ('eq','ne','lt','lte','gt','gte') and jsonb_typeof(filter->'value') in ('string','boolean') then
+    elsif op='contains' and field_type='relation_list' and jsonb_typeof(filter->'value')='string' then
+      predicate := predicate || format(' and (%s) ? ($11->''where''->%s->>''value'')',expression,filter_index);
+    elsif op in ('eq','ne','lt','lte','gt','gte') and field_type<>'relation_list' and jsonb_typeof(filter->'value') in ('string','boolean') then
       if field_type='bool' and op not in ('eq','ne') then raise exception 'contract_validation_failed: bool supports equality only'; end if;
       predicate := predicate || format(' and (%s)::%s %s ($11->''where''->%s->>''value'')::%s',expression,
         case field_type when 'number' then 'numeric' when 'date' then 'date' when 'datetime' then 'timestamptz' when 'bool' then 'boolean' else 'text' end,

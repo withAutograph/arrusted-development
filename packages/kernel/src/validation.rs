@@ -2080,6 +2080,8 @@ fn is_system_column(identifier: &str) -> bool {
             | "tombstones_record"
             | "untombstones_record"
             | "custom_fields"
+            | "metadata"
+            | "many_relations"
             | "provenance"
             | "external_key"
     )

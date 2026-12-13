@@ -2921,9 +2921,6 @@ begin
     if availability is not null and (model->>'kind'<>'lookup' or availability not in ('active','retired')) then
       perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.__lookup_lifecycle','invalid_lookup_lifecycle_value','the reserved lookup lifecycle value is valid only on lookup models and must use type schema_lifecycle');
     end if;
-    if (many_relations_json is not null or clear_many_relations is not null) and model->>'kind'<>'lookup' then
-      perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values','invalid_lookup_many_relation','many relations are only valid for lookup models');
-    end if;
     if many_relations_json is not null and jsonb_typeof(many_relations_json)<>'object' then
       perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values','invalid_lookup_many_relation','relation_list values must contain ordered target arrays');
     end if;
@@ -3622,11 +3619,11 @@ begin
     ) end;
     if is_lookup then
       availability := coalesce(availability,predecessor_json->>'availability','active');
-      many_relations_snapshot := coalesce(predecessor_json->'many_relations','{}'::jsonb);
-      for many_relation_id in select jsonb_array_elements_text(coalesce(clear_many_relations,'[]'::jsonb)) loop
-        many_relations_snapshot := many_relations_snapshot || jsonb_build_object(many_relation_id,'[]'::jsonb);
-      end loop;
     end if;
+    many_relations_snapshot := coalesce(predecessor_json->'many_relations','{}'::jsonb);
+    for many_relation_id in select jsonb_array_elements_text(coalesce(clear_many_relations,'[]'::jsonb)) loop
+      many_relations_snapshot := many_relations_snapshot || jsonb_build_object(many_relation_id,'[]'::jsonb);
+    end loop;
     custom_by_id := '{}'::jsonb;
     if predecessor_json is not null then
       for custom_entry in select value from jsonb_array_elements(coalesce(predecessor_json->'custom_fields','[]'::jsonb)) item(value) loop
@@ -4183,10 +4180,10 @@ begin
           else perform kernel_apply_fail('schema_drift','Schema drift detected','object','schema_drift',model_id || '.' || field_id || ': unsupported field type `' || field_type || '`'); end if;
         end if;
       end loop;
-      insert_columns := insert_columns || ',metadata';
-      insert_values := insert_values || ',$14';
+      insert_columns := insert_columns || ',metadata,many_relations';
+      insert_values := insert_values || ',$14,$15';
       execute format('insert into %s (%s) values (%s)',version_table,insert_columns,insert_values)
-        using version_id,record_id,app_id,customer_id,request_mode,effective_start,effective_end,change_set_id,applied_at,tombstone,case when write ? 'provenance' then write->'provenance' else null end,custom_output,snapshot,metadata_json;
+        using version_id,record_id,app_id,customer_id,request_mode,effective_start,effective_end,change_set_id,applied_at,tombstone,case when write ? 'provenance' then write->'provenance' else null end,custom_output,snapshot,metadata_json,coalesce(many_relations_snapshot,'{}'::jsonb);
     end if;
     -- A draft records the fields each write names (set or cleared, declared
     -- or custom), keyed model, record and effective start: reads with

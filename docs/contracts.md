@@ -950,15 +950,15 @@ Inverse relations are generated read surfaces over authoritative scalar
 relations. They do not create arrays or duplicate persisted relationship state.
 Reusable catalog `is_multi_value` properties lower to read-only inverse
 relations by resolving exactly one authoritative scalar child edge; missing or
-ambiguous edges fail compilation. Explicit app-authored multi-value relations
-lower to compiler-owned junction models with
-stable owner/field-derived identities, pair uniqueness, tenant RLS, and a
-generated collection read surface; they are never stored as array columns.
-Generated apply accepts atomic unordered-set `add`, `remove`, and `replace`
-mutations. Their hidden edge versions inherit the parent change set's effective
-dating, stage, causal order, idempotency, approve/discard, revert, history,
-activity, and tenant rules; generated reads and diffs project them back under
-the authored relation ID rather than exposing hidden models.
+ambiguous edges fail compilation. Explicit app-authored `many_relations` (on both lookup and entity models) are
+stored as ordered, deduplicated target record-ID arrays in the version row's
+`many_relations jsonb` column (`relation_list` replace/clear mutations). Targets
+are validated for existence, liveness, and authorization on mainline apply,
+draft approval, and revert; `kernel_data_query` supports `contains` membership
+filtering in `where` on `many_relations`, while reverse projection tables and
+`inverse_relations` over `many_relations` are out of scope. Associations that
+carry their own fields, require pair uniqueness (`unique_together`), or need
+independent per-edge history use explicit join entity models.
 Derived fields lower to fixed, app-origin derived custom-field definitions in
 the runtime schema, the single runtime representation shared with
 tenant-authored derived fields, and are never accepted as persisted write
@@ -1551,7 +1551,8 @@ schema operations never create tables or indexes.
   provenance jsonb,
   <declared typed columns...>,
   custom_fields jsonb not null default '[]',
-  metadata jsonb not null default '{}'
+  metadata jsonb not null default '{}',
+  many_relations jsonb not null default '{}'
 )
 ```
 
