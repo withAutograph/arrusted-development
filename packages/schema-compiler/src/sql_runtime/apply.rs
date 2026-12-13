@@ -3276,6 +3276,13 @@ begin
         end if;
         target_key := target_model_id || ':' || (relation_value->>'type') || ':' || (relation_value->>'value');
         target_record_id := case when subject_map ? target_key then (subject_map->>target_key)::uuid else null end;
+        if target_record_id is null and relation_value->>'type'='record_id' and exists (
+          select 1 from jsonb_array_elements(writes) planned(value)
+          where value->>'model_id'=target_model_id
+            and value->>'new_record_id'=relation_value->>'value'
+        ) then
+          target_record_id := (relation_value->>'value')::uuid;
+        end if;
         if target_record_id is null then
           if target_is_lookup then
             if relation_value->>'type'='record_id' then

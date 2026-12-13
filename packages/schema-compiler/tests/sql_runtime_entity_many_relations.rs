@@ -596,6 +596,148 @@ fn entity_many_relations_mainline_drafts_reads_diff_history_and_where_contains()
     );
     assert_eq!(approve_fail["error"]["code"], "tombstoned_record");
 
+    // Forward-referenced new_record_id in the same mainline batch (source before target)
+    let d3 = "00000000-0000-0000-0000-000000000203";
+    let n3 = "00000000-0000-0000-0000-000000000303";
+    let forward_batch = call_jsonb(
+        &mut client,
+        "kernel_apply_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "idempotency_key": "forward_ref_note_before_deal_01",
+            "source_kind": "test",
+            "mode": "mainline",
+            "writes": [
+                {
+                    "model_id": "note",
+                    "new_record_id": n3,
+                    "effective_start": "2026-01-06",
+                    "values": {
+                        "title": { "type": "text", "value": "Forward Note" },
+                        "deals": {
+                            "type": "relation_list",
+                            "value": [{ "type": "record_id", "value": d3 }]
+                        }
+                    }
+                },
+                {
+                    "model_id": "deal",
+                    "new_record_id": d3,
+                    "effective_start": "2026-01-06",
+                    "values": { "name": { "type": "text", "value": "Gamma" } }
+                }
+            ]
+        }),
+    );
+    assert_eq!(
+        forward_batch["ok"], true,
+        "source-before-target entity many_relations batch failed: {forward_batch}"
+    );
+    let q_forward = call_jsonb(
+        &mut client,
+        "kernel_data_query",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "model_id": "note",
+            "as_of": "2026-01-06",
+            "kind": "list",
+            "where": [{ "field": "deals", "op": "contains", "value": d3 }]
+        }),
+    );
+    assert_eq!(q_forward["ok"], true);
+    assert_eq!(q_forward["data"].as_array().unwrap().len(), 1);
+    assert_eq!(q_forward["data"][0]["record_id"], n3);
+
+    // Positive draft approval and revert of entity many_relations
+    let good_draft = call_jsonb(
+        &mut client,
+        "kernel_apply_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "idempotency_key": "approve_revert_draft_01",
+            "source_kind": "test",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "note",
+                "record_key": { "type": "record_id", "value": n3 },
+                "effective_start": "2026-01-07",
+                "values": {
+                    "deals": {
+                        "type": "relation_list",
+                        "value": [
+                            { "type": "record_id", "value": d2 },
+                            { "type": "record_id", "value": d3 }
+                        ]
+                    }
+                }
+            }]
+        }),
+    );
+    assert_eq!(good_draft["ok"], true, "good draft failed: {good_draft}");
+    let good_draft_cs = good_draft["data"]["id"].clone();
+    let approved = call_jsonb(
+        &mut client,
+        "kernel_approve_draft_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "change_set_id": good_draft_cs
+        }),
+    );
+    assert_eq!(approved["ok"], true, "approve draft failed: {approved}");
+    let after_approve = call_jsonb(
+        &mut client,
+        "kernel_read_visible_records",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "model_id": "note",
+            "record_ids": [n3],
+            "as_of": "2026-01-07"
+        }),
+    );
+    assert_eq!(
+        after_approve["data"][0]["many_relations"]["deals"],
+        json!([d2, d3])
+    );
+
+    let reverted = call_jsonb(
+        &mut client,
+        "kernel_revert_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "change_set_id": good_draft_cs,
+            "idempotency_key": "revert_entity_many_01",
+            "source_kind": "test"
+        }),
+    );
+    assert_eq!(reverted["ok"], true, "revert failed: {reverted}");
+    let after_revert = call_jsonb(
+        &mut client,
+        "kernel_read_visible_records",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "model_id": "note",
+            "record_ids": [n3],
+            "as_of": "2026-01-07"
+        }),
+    );
+    assert_eq!(
+        after_revert["data"][0]["many_relations"]["deals"],
+        json!([d3])
+    );
+
     let _ = client.batch_execute(&format!(
         "set search_path to public; drop schema if exists \"{schema}\" cascade;"
     ));
