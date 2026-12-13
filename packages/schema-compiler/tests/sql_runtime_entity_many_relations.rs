@@ -738,6 +738,46 @@ fn entity_many_relations_mainline_drafts_reads_diff_history_and_where_contains()
         json!([d3])
     );
 
+    // Backdated planned target update must NOT mask a later persisted tombstone (d1 tombstoned 2026-01-05)
+    let n4 = "00000000-0000-0000-0000-000000000304";
+    let masked_tombstone = call_jsonb(
+        &mut client,
+        "kernel_apply_change_set",
+        &json!({
+            "app_id": APP_ID,
+            "customer_id": CUSTOMER_ID,
+            "schema_version": VERSION,
+            "idempotency_key": "masked_tombstone_many_rel_01",
+            "source_kind": "test",
+            "mode": "mainline",
+            "writes": [
+                {
+                    "model_id": "deal",
+                    "record_key": { "type": "record_id", "value": d1 },
+                    "effective_start": "2026-01-02",
+                    "values": { "name": { "type": "text", "value": "Alpha Backdated" } }
+                },
+                {
+                    "model_id": "note",
+                    "new_record_id": n4,
+                    "effective_start": "2026-01-06",
+                    "values": {
+                        "title": { "type": "text", "value": "Should Fail" },
+                        "deals": {
+                            "type": "relation_list",
+                            "value": [{ "type": "record_id", "value": d1 }]
+                        }
+                    }
+                }
+            ]
+        }),
+    );
+    assert_eq!(
+        masked_tombstone["ok"], false,
+        "backdated target update must not mask later persisted tombstone: {masked_tombstone}"
+    );
+    assert_eq!(masked_tombstone["error"]["code"], "record_target_missing");
+
     let _ = client.batch_execute(&format!(
         "set search_path to public; drop schema if exists \"{schema}\" cascade;"
     ));

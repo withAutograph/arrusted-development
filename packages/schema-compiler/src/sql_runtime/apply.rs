@@ -3811,39 +3811,53 @@ begin
               effective_start, many_target->>'type'='external_key'
             );
           end if;
-          select value into planned_json from jsonb_array_elements(writes) with ordinality planned(value,ordinal)
-          where value->>'model_id'=target_model_id and subject_map->>(ordinal-1)::text=target_record_id::text
-            and (value->>'effective_start')::date <= effective_start
-          order by (value->>'effective_start')::date desc,coalesce((value->>'tombstones_record')::boolean,false) desc limit 1;
-          if planned_json is not null then
-            if target_is_lookup and planned_json#>>'{values,__lookup_lifecycle,value}' is null then
-              select to_jsonb(v) into visible_json from lookup_version v join change_set cs
-                on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
-              where v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
-                and v.model_id=target_model_id and v.record_id=target_record_id and v.stage='mainline'
-                and cs.status='mainline' and cs.applied_order is not null and v.effective_start<=apply_runtime.effective_start
-                and (v.effective_end is null or v.effective_end>=apply_runtime.effective_start)
-              order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1;
-            end if;
+          if target_is_lookup then
+            select to_jsonb(v) || jsonb_build_object('__lifecycle_order',case when v.stage in ('mainline','reverted') then cs.applied_order else cs.created_order end) into visible_json
+            from lookup_version v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+            where v.record_id=target_record_id and v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
+              and v.model_id=target_model_id and v.effective_start <= apply_runtime.effective_start
+              and (v.effective_end is null or v.effective_end>=apply_runtime.effective_start)
+              and ((v.stage='mainline' and cs.status='mainline' and cs.applied_order is not null)
+                or (request_mode='draft' and v.change_set_id=apply_runtime.change_set_id and v.stage='draft' and cs.status='draft' and cs.applied_order is null))
+            order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,
+              case when v.stage='draft' then 1 else 0 end desc,
+              case when v.stage in ('mainline','reverted') then cs.applied_order else cs.created_order end desc,v.id desc limit 1;
+          else
+            target_identifier := kernel_apply_identifier(target_model_id);
+            execute format('select to_jsonb(v) || jsonb_build_object(''__lifecycle_order'',case when v.stage in (''mainline'',''reverted'') then cs.applied_order else cs.created_order end) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4) and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null) or ($5::bigint is not null and v.change_set_id=$5 and v.stage=''draft'' and cs.status=''draft'' and cs.applied_order is null)) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,case when v.stage=''draft'' then 1 else 0 end desc,case when v.stage in (''mainline'',''reverted'') then cs.applied_order else cs.created_order end desc,v.id desc limit 1',quote_ident(kernel_apply_identifier(target_identifier || '_version')))
+              using target_record_id,app_id,customer_id,effective_start,case when request_mode='draft' then change_set_id end into visible_json;
+          end if;
+          planned_json := null;
+          planned_visible := false;
+          if request_mode='mainline' then
+            select value into planned_json
+            from jsonb_array_elements(writes) with ordinality planned(value,ordinal)
+            where value->>'model_id'=target_model_id
+              and subject_map->>(ordinal-1)::text=target_record_id::text
+              and (value->>'effective_start')::date <= effective_start
+            order by (value->>'effective_start')::date desc,coalesce((value->>'tombstones_record')::boolean,false) desc
+            limit 1;
+            planned_visible := planned_json is not null and (
+              visible_json is null or
+              (
+                (planned_json->>'effective_start')::date,
+                case when coalesce((planned_json->>'tombstones_record')::boolean,false) then 2 else 0 end,
+                9223372036854775807::bigint
+              ) >= (
+                (visible_json->>'effective_start')::date,
+                case when coalesce((visible_json->>'tombstones_record')::boolean,false) then 2 when coalesce((visible_json->>'untombstones_record')::boolean,false) then 1 else 0 end,
+                (visible_json->>'__lifecycle_order')::bigint
+              )
+            );
+          end if;
+          if planned_visible then
             if coalesce((planned_json->>'tombstones_record')::boolean,false)
                or (target_is_lookup and coalesce(planned_json#>>'{values,__lookup_lifecycle,value}',visible_json->>'availability','active')<>'active')
             then perform kernel_apply_fail('record_target_missing','record `' || target_record_id || '` is unavailable as of ' || effective_start); end if;
-          elsif target_is_lookup then
-            select to_jsonb(v) into visible_json from lookup_version v join change_set cs
-              on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
-            where v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
-              and v.model_id=target_model_id and v.record_id=target_record_id and v.stage='mainline'
-              and cs.status='mainline' and cs.applied_order is not null and v.effective_start<=apply_runtime.effective_start
-              and (v.effective_end is null or v.effective_end>=apply_runtime.effective_start)
-            order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1;
-            if visible_json is null or coalesce((visible_json->>'tombstones_record')::boolean,false)
-               or coalesce(visible_json->>'availability','active')<>'active'
-            then perform kernel_apply_fail('record_target_missing','record `' || target_record_id || '` is unavailable as of ' || effective_start); end if;
           else
-            target_identifier := kernel_apply_identifier(target_model_id);
-            execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.app_id=$1 and v.customer_id=$2 and v.record_id=$3 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and v.effective_start<=$4 and (v.effective_end is null or v.effective_end>=$4) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1',quote_ident(kernel_apply_identifier(target_identifier || '_version')))
-              using app_id,customer_id,target_record_id,effective_start into visible_json;
-            if visible_json is null or coalesce((visible_json->>'tombstones_record')::boolean,false) then perform kernel_apply_fail('record_target_missing','record `' || target_record_id || '` is unavailable as of ' || effective_start); end if;
+            if visible_json is null or coalesce((visible_json->>'tombstones_record')::boolean,false)
+               or (target_is_lookup and coalesce(visible_json->>'availability','active')<>'active')
+            then perform kernel_apply_fail('record_target_missing','record `' || target_record_id || '` is unavailable as of ' || effective_start); end if;
           end if;
           if many_relation_value @> jsonb_build_array(target_record_id::text) then
             perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || many_relation_id || '.value[' || many_target_index || ']','duplicate_lookup_many_relation_target','many relation targets must not repeat');
