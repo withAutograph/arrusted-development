@@ -5,21 +5,25 @@ import { ChevronRight } from "@autograph/icons";
 import type { DataModel, QueryInput, WorkChange } from "@autograph/generated-app-runtime/data";
 import { createLabelIndex, fieldHeader, modelLabel } from "@autograph/work-session-tools/labels";
 import type { FieldValue, VisibleRecord } from "@contracts";
-import {
-  EditableRowVersionGrid,
-  useEditableRowVersionGridPreview,
-  type CellNote,
-  type CellSelectionChangedEvent,
-  type GridApi,
-  type SelectionChangedEvent,
-  type CellPin,
-  type EditableRowVersionGridSurfaceProps,
-  type FieldOverrides,
-  type HostStagedCell,
-  type RelationOption,
-  type RelationOptionsByModel,
-  type RelationSearchByModel,
+import type {
+  CellSelectionChangedEvent,
+  GridApi,
+  SelectionChangedEvent,
 } from "@modules/editable-grid";
+import { EditableRowVersionGrid } from "@modules/editable-grid/EditableRowVersionGrid";
+import type {
+  FieldOverrides,
+  RelationOption,
+  RelationOptionsByModel,
+  RelationSearchByModel,
+} from "@modules/editable-grid/schema-columns";
+import type {
+  CellNote,
+  CellPin,
+  EditableRowVersionGridSurfaceProps,
+  HostStagedCell,
+} from "@modules/editable-grid/types";
+import { useEditableRowVersionGridPreview } from "@modules/editable-grid/useEditableRowVersionGrid";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { formatMoney, formatNumber } from "./money";

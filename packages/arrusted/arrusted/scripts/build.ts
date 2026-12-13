@@ -169,7 +169,7 @@ runChecked("bunx", [
 ]);
 rmSync(path.join(distDir, "ui/style.css"), { force: true });
 
-// 2b. Pack Canvas client entries (neutral) and server entry (node) into dist/canvas/.
+// 2b. Pack Canvas client entries (browser) and server entry (node) into dist/canvas/.
 runChecked("bunx", [
   "vp",
   "pack",
@@ -177,7 +177,7 @@ runChecked("bunx", [
   "--format",
   "esm",
   "--platform",
-  "neutral",
+  "browser",
   "--no-fixed-extension",
   "--no-dts",
   "--no-clean",
@@ -231,13 +231,16 @@ try {
       compilerOptions: {
         moduleResolution: "bundler",
         paths: {
+          "@/*": ["./packages/arrusted/arrusted/*"],
           "@contracts": ["./packages/contracts/index.d.ts"],
           "@kernel-client": ["./packages/kernel-client/index.d.ts"],
           "@autograph/generated-app-runtime": ["./packages/generated-app-runtime/index.d.ts"],
           "@autograph/generated-app-runtime/*": ["./packages/generated-app-runtime/*"],
           "@autograph/canvas": ["./packages/canvas/index.d.ts"],
           "@autograph/canvas/*": ["./packages/canvas/*"],
-          "@autograph/platform-microfrontends/*": ["./packages/platform-microfrontends/*"],
+          "@autograph/platform-microfrontends/*": [
+            "./packages/platform-microfrontends/src/policy/*.d.ts",
+          ],
           "@autograph/work-session-tools": ["./packages/work-session-tools/index.d.ts"],
           "@autograph/work-session-tools/*": ["./packages/work-session-tools/*"],
           "@autograph/components": ["./packages/design-systems/core/components/index.d.ts"],
@@ -319,6 +322,7 @@ function assertNoEnterpriseLeak(entryFile: string): void {
   }
 }
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "canvas/index.js"));
 
 // Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
 const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
@@ -326,6 +330,57 @@ if (cliJs.includes("better-auth")) {
   throw new Error(
     "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
   );
+}
+
+// Ensure dist/canvas/* bundles have no undeclared runtime dependencies or private @autograph/* declaration leaks.
+const pkgJson = JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+};
+const allowedPackages = new Set([
+  ...Object.keys(pkgJson.dependencies ?? {}),
+  ...Object.keys(pkgJson.peerDependencies ?? {}),
+]);
+const barePackageName = (specifier: string): string =>
+  specifier.startsWith("@")
+    ? specifier.split("/").slice(0, 2).join("/")
+    : (specifier.split("/")[0] ?? specifier);
+const dtsSpecifierPattern =
+  /(?:(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+|(?:^|\n)\s*import\s+|import\s*\(\s*)["']([^"']+)["']/gu;
+const jsSpecifierPattern =
+  /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']/gu;
+for (const file of readdirSync(path.join(distDir, "canvas"))) {
+  const fullPath = path.join(distDir, "canvas", file);
+  const source = readFileSync(fullPath, "utf8");
+  if (file.endsWith(".d.ts")) {
+    for (const match of source.matchAll(dtsSpecifierPattern)) {
+      const spec = match[1];
+      if (!spec || spec.startsWith(".") || spec.startsWith("node:")) continue;
+      if (
+        spec.startsWith("@/") ||
+        spec.startsWith("@autograph/") ||
+        spec.startsWith("@contracts") ||
+        spec.startsWith("@modules/") ||
+        spec.startsWith("@engines/") ||
+        spec.startsWith("@kernel-client")
+      ) {
+        throw new Error(
+          `Build invariant violated: dist/canvas/${file} leaks private workspace declaration import "${spec}".`,
+        );
+      }
+    }
+  } else if (file.endsWith(".js")) {
+    for (const match of source.matchAll(jsSpecifierPattern)) {
+      const spec = match[1] ?? match[2];
+      if (!spec || spec.startsWith(".") || spec.startsWith("node:")) continue;
+      const pkgName = barePackageName(spec);
+      if (!allowedPackages.has(pkgName)) {
+        throw new Error(
+          `Build invariant violated: dist/canvas/${file} imports undeclared runtime dependency "${spec}".`,
+        );
+      }
+    }
+  }
 }
 
 // 5. Ensure "use client" directive on client entrypoints.
