@@ -8,9 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { build as packBuild } from "vite-plus/pack";
 
 const pkgRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(pkgRoot, "../../..");
@@ -156,45 +156,29 @@ runChecked("bunx", [
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 
-// 2. Pack UI entries on platform=neutral into dist/ui/.
-runChecked("bunx", [
-  "vp",
-  "pack",
-  ...uiEntries,
-  "--format",
-  "esm",
-  "--platform",
-  "neutral",
-  "--no-fixed-extension",
-  "--no-dts",
-  "--no-clean",
-  "--out-dir",
-  "dist/ui",
-  "--no-config",
-  "--no-fail-on-warn",
-  ...uiExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
-]);
+// 2. Pack UI + Canvas browser entries together into dist/ so shared design-system
+// components and React contexts (ToastProvider, SheetProvider) live in a single shared chunk.
+// Keep literal `process.env.NODE_ENV` un-folded so downstream Next.js/Webpack builds and
+// runtime checks (e.g. bootstrapAdvancedGrid) evaluate NODE_ENV accurately.
+await packBuild({
+  cwd: pkgRoot,
+  entry: [...uiEntries, ...canvasClientEntries],
+  format: "esm",
+  platform: "browser",
+  fixedExtension: false,
+  dts: false,
+  clean: false,
+  outDir: "dist",
+  config: false,
+  failOnWarn: false,
+  deps: { neverBundle: canvasClientExternals },
+  define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+});
+rmSync(path.join(distDir, "style.css"), { force: true });
 rmSync(path.join(distDir, "ui/style.css"), { force: true });
-
-// 2b. Pack Canvas client entries (browser) and server entry (node) into dist/canvas/.
-runChecked("bunx", [
-  "vp",
-  "pack",
-  ...canvasClientEntries,
-  "--format",
-  "esm",
-  "--platform",
-  "browser",
-  "--no-fixed-extension",
-  "--no-dts",
-  "--no-clean",
-  "--out-dir",
-  "dist/canvas",
-  "--no-config",
-  "--no-fail-on-warn",
-  ...canvasClientExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
-]);
 rmSync(path.join(distDir, "canvas/style.css"), { force: true });
+
+// 2b. Pack Canvas server entry (node) into dist/canvas/.
 
 runChecked("bunx", [
   "vp",
@@ -215,7 +199,7 @@ runChecked("bunx", [
 ]);
 
 // 3. Emit and bundle declaration files.
-const tmpDtsDir = mkdtempSync(path.join(tmpdir(), "arrusted-dts-"));
+const tmpDtsDir = mkdtempSync(path.join(pkgRoot, ".dts-tmp-"));
 try {
   runChecked("bunx", [
     "tsc",
@@ -230,6 +214,8 @@ try {
     "--rootDir",
     repoRoot,
     "--noCheck",
+    "--incremental",
+    "false",
   ]);
   const dtsTsconfigPath = path.join(tmpDtsDir, "tsconfig.dts.json");
   writeFileSync(
@@ -300,51 +286,14 @@ try {
   rmSync(tmpDtsDir, { recursive: true, force: true });
 }
 
-// 4. Enforce ag-grid-enterprise isolation across the entire dist/ui/index.js static import graph.
-function assertNoEnterpriseLeak(entryFile: string): void {
-  const visited = new Set<string>();
-  const queue = [path.resolve(entryFile)];
-  const importPattern = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/gu;
-  while (queue.length > 0) {
-    const current = queue.pop()!;
-    if (visited.has(current)) continue;
-    visited.add(current);
-    const source = readFileSync(current, "utf8");
-    if (source.includes("ag-grid-enterprise")) {
-      throw new Error(
-        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from dist/ui/index.js must not reference ag-grid-enterprise.`,
-      );
-    }
-    for (const match of source.matchAll(importPattern)) {
-      const specifier = match[1];
-      if (!specifier || !specifier.startsWith(".")) continue;
-      const target = path.resolve(path.dirname(current), specifier);
-      if (
-        target.endsWith(".js") &&
-        readdirSync(path.dirname(target)).includes(path.basename(target))
-      ) {
-        queue.push(target);
-      }
-    }
-  }
-}
-assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
-assertNoEnterpriseLeak(path.join(distDir, "canvas/index.js"));
-
-// Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
-const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
-if (cliJs.includes("better-auth")) {
-  throw new Error(
-    "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
-  );
-}
-
-// Ensure dist/canvas/* bundles have no undeclared runtime dependencies or private @autograph/* declaration leaks.
+// 4. Enforce commercial enterprise isolation and declared runtime dependencies across dist/ui and dist/canvas.
 const pkgJson = JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
+  name?: string;
   dependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
 };
 const allowedPackages = new Set([
+  ...(pkgJson.name ? [pkgJson.name] : []),
   ...Object.keys(pkgJson.dependencies ?? {}),
   ...Object.keys(pkgJson.peerDependencies ?? {}),
 ]);
@@ -352,31 +301,17 @@ const barePackageName = (specifier: string): string =>
   specifier.startsWith("@")
     ? specifier.split("/").slice(0, 2).join("/")
     : (specifier.split("/")[0] ?? specifier);
-const dtsSpecifierPattern =
-  /(?:(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+|(?:^|\n)\s*import\s+|import\s*\(\s*)["']([^"']+)["']/gu;
-const jsSpecifierPattern =
-  /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/gu;
-for (const file of readdirSync(path.join(distDir, "canvas"))) {
-  const fullPath = path.join(distDir, "canvas", file);
-  const source = readFileSync(fullPath, "utf8");
-  if (file.endsWith(".d.ts")) {
-    for (const match of source.matchAll(dtsSpecifierPattern)) {
-      const spec = match[1];
-      if (!spec || spec.startsWith(".") || spec.startsWith("node:")) continue;
-      if (
-        spec.startsWith("@/") ||
-        spec.startsWith("@autograph/") ||
-        spec.startsWith("@contracts") ||
-        spec.startsWith("@modules/") ||
-        spec.startsWith("@engines/") ||
-        spec.startsWith("@kernel-client")
-      ) {
-        throw new Error(
-          `Build invariant violated: dist/canvas/${file} leaks private workspace declaration import "${spec}".`,
-        );
-      }
-    }
-  } else if (file.endsWith(".js")) {
+
+function assertNoEnterpriseLeak(entryFile: string): void {
+  const visited = new Set<string>();
+  const queue = [path.resolve(entryFile)];
+  const importPattern =
+    /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/gu;
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const source = readFileSync(current, "utf8");
     if (
       source.includes("ag-grid-enterprise") ||
       source.includes("ag-charts-enterprise@") ||
@@ -384,20 +319,54 @@ for (const file of readdirSync(path.join(distDir, "canvas"))) {
       source.includes("node_modules/ag-charts-enterprise")
     ) {
       throw new Error(
-        `Build invariant violated: dist/canvas/${file} bundles commercial enterprise code.`,
+        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from ${path.relative(pkgRoot, entryFile)} must not bundle commercial enterprise code.`,
       );
     }
-    for (const match of source.matchAll(jsSpecifierPattern)) {
-      const spec = match[1] ?? match[2] ?? match[3];
-      if (!spec || spec.startsWith(".") || spec.startsWith("node:")) continue;
-      const pkgName = barePackageName(spec);
-      if (!allowedPackages.has(pkgName)) {
+    for (const match of source.matchAll(importPattern)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (!specifier || specifier.startsWith("node:")) continue;
+      if (specifier.startsWith(".")) {
+        const target = path.resolve(path.dirname(current), specifier);
+        if (
+          target.endsWith(".js") &&
+          readdirSync(path.dirname(target)).includes(path.basename(target))
+        ) {
+          queue.push(target);
+        }
+      } else if (!allowedPackages.has(barePackageName(specifier))) {
         throw new Error(
-          `Build invariant violated: dist/canvas/${file} imports undeclared runtime dependency "${spec}".`,
+          `Build invariant violated: ${path.relative(pkgRoot, current)} imports undeclared runtime dependency "${specifier}".`,
         );
       }
     }
   }
+}
+assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
+for (const file of readdirSync(path.join(distDir, "canvas"))) {
+  const fullPath = path.join(distDir, "canvas", file);
+  if (file.endsWith(".js")) {
+    assertNoEnterpriseLeak(fullPath);
+  } else if (file.endsWith(".d.ts")) {
+    const dts = readFileSync(fullPath, "utf8");
+    const leak =
+      /(?:from\s+|import\s*\(\s*)["'](@\/|@autograph\/|@contracts|@modules\/|@engines\/|@kernel-client)[^"']*["']/u.exec(
+        dts,
+      );
+    if (leak) {
+      throw new Error(
+        `Build invariant violated: dist/canvas/${file} leaks private workspace declaration import "${leak[0]}".`,
+      );
+    }
+  }
+}
+
+// Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
+const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
+if (cliJs.includes("better-auth")) {
+  throw new Error(
+    "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
+  );
 }
 
 // 5. Ensure "use client" directive on client entrypoints.
@@ -437,6 +406,7 @@ const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relat
 );
 
 const bundledStyles = [
+  '@source "../*.js";',
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
   themeCssBody.trim(),

@@ -11,6 +11,7 @@ import * as canvasProtocol from "../src/canvas/protocol";
 import * as canvasServer from "../src/canvas/server";
 
 const distUiEntry = path.resolve(import.meta.dirname, "../dist/ui/index.js");
+const distUiGridAdvanced = path.resolve(import.meta.dirname, "../dist/ui/grid-advanced.js");
 const distUiStyles = path.resolve(import.meta.dirname, "../dist/ui/styles.css");
 const distCanvasEntry = path.resolve(import.meta.dirname, "../dist/canvas/index.js");
 
@@ -74,6 +75,10 @@ describe("arrusted/canvas subpath exports", () => {
       const styles = readFileSync(distUiStyles, "utf8");
       expect(styles).toContain(".org-chart-canvas");
       expect(styles).toContain(".relation-graph-frame");
+
+      const gridAdvanced = readFileSync(distUiGridAdvanced, "utf8");
+      expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');
+      expect(gridAdvanced).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
     },
   );
 });

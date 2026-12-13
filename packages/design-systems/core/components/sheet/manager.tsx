@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type Context,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -30,26 +29,13 @@ export type SheetManager = {
   isOpen: boolean;
 };
 
-const SHEET_CONTEXT_KEY = Symbol.for("@arrusted/ui/SheetContext");
-const SheetContext: Context<SheetManager | null> =
-  ((globalThis as Record<symbol, unknown>)[SHEET_CONTEXT_KEY] as
-    | Context<SheetManager | null>
-    | undefined) ??
-  (((globalThis as Record<symbol, unknown>)[SHEET_CONTEXT_KEY] = createContext<SheetManager | null>(
-    null,
-  )) as Context<SheetManager | null>);
+const SheetContext = createContext<SheetManager | null>(null);
 
 type SheetState = { open: boolean; payload: SheetPayload | null };
 
 type SheetProviderInternal = SheetManager & { state: SheetState };
 
-const SHEET_STATE_CONTEXT_KEY = Symbol.for("@arrusted/ui/SheetStateContext");
-const SheetStateContext: Context<SheetProviderInternal | null> =
-  ((globalThis as Record<symbol, unknown>)[SHEET_STATE_CONTEXT_KEY] as
-    | Context<SheetProviderInternal | null>
-    | undefined) ??
-  (((globalThis as Record<symbol, unknown>)[SHEET_STATE_CONTEXT_KEY] =
-    createContext<SheetProviderInternal | null>(null)) as Context<SheetProviderInternal | null>);
+const SheetStateContext = createContext<SheetProviderInternal | null>(null);
 
 export function SheetProvider(props: { children: ReactNode }) {
   const [state, setState] = useState<SheetState>({ open: false, payload: null });

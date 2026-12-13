@@ -250,6 +250,7 @@ export function CardView(props: {
                     <Button
                       intent="primary"
                       size="xs"
+                      autoFocus
                       loading={approving}
                       aria-label="Confirm approve"
                       onClick={async () => {
@@ -281,6 +282,7 @@ export function CardView(props: {
                     <Button
                       intent="ghost"
                       size="xs"
+                      disabled={rejecting || approving}
                       aria-label="Reject draft"
                       title="Reject draft"
                       onClick={() => {
@@ -294,6 +296,7 @@ export function CardView(props: {
                     <Button
                       intent="primary"
                       size="xs"
+                      disabled={rejecting || approving}
                       aria-label="Approve draft"
                       title="Approve draft"
                       onClick={() => {
@@ -365,13 +368,17 @@ export function CardView(props: {
         >
           <input
             type="text"
+            autoFocus
             aria-label="Rejection reason (optional)"
             placeholder="Rejection reason (optional)"
             value={rejectReason}
             disabled={rejecting}
             onChange={(event) => setRejectReason(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape") closeInlineReject();
+              if (event.key === "Escape" && !rejecting) {
+                event.stopPropagation();
+                closeInlineReject();
+              }
             }}
             className="min-w-[12rem] flex-1 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-body)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
           />
@@ -390,7 +397,7 @@ export function CardView(props: {
           {rejectFailed ? (
             <p
               role="alert"
-              className="m-[var(--space-0)] w-full text-[length:var(--text-caption)] text-[var(--color-danger)]"
+              className="m-[var(--space-0)] w-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
             >
               Rejection failed. Your reason is still here — try again.
             </p>

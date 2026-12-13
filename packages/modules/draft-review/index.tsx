@@ -155,6 +155,9 @@ export type DraftReviewController = {
   draftsTab: boolean;
   // Whether the Rejected tab is shown.
   rejectedTab: boolean;
+  // Compact ✓/✕ icon actions + Approve/Reject copy (single source of truth
+  // shared by the controller toasts and `DraftReviewSurface`).
+  compactActions: boolean;
   // Cards for the ACTIVE tab, already type-filtered. Apps render these
   // through the surface; reading them directly is fine for custom chrome
   // (e.g. count-only views).
@@ -476,6 +479,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     rejected,
     draftsTab,
     rejectedTab,
+    compactActions,
     cards,
     draftsCount,
     publishedCount,
@@ -526,9 +530,6 @@ export type DraftReviewSurfaceProps = {
   // Discard asks first in a dialog that takes an optional note for the
   // author, saved on the draft before it is discarded.
   discardNote?: boolean;
-  // Compact ✓/✕ icon buttons with inline confirmation and an inline one-line
-  // rejection reason (used in Canvas Review).
-  compactActions?: boolean;
   // Cards without Publish, Discard or Revert, for a viewer who may read the
   // review but not act on it. Off by default.
   readOnly?: boolean;
@@ -646,7 +647,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderFooter={props.renderCardFooter}
                 authorLabel={props.authorLabel}
                 discardNote={props.discardNote}
-                compactActions={props.compactActions}
+                compactActions={controller.compactActions}
                 readOnly={props.readOnly}
               />
             ))}

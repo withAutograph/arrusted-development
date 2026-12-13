@@ -191,7 +191,6 @@ export function ReviewSurface({
     <div className="flex min-h-[var(--space-0)] flex-1 flex-col" data-review-surface>
       <DraftReviewSurface
         authorLabel={(actorId) => drafts.authorName?.(actorId)}
-        compactActions
         controller={controller}
         emptyStateDrafts={{
           title: "No drafts to review",

@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type Context,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -39,14 +38,7 @@ type ToastEntry = {
   duration: number;
 };
 
-const TOAST_API_CONTEXT_KEY = Symbol.for("@arrusted/ui/ToastApiContext");
-const ToastApiContext: Context<ToastApi | null> =
-  ((globalThis as Record<symbol, unknown>)[TOAST_API_CONTEXT_KEY] as
-    | Context<ToastApi | null>
-    | undefined) ??
-  (((globalThis as Record<symbol, unknown>)[TOAST_API_CONTEXT_KEY] = createContext<ToastApi | null>(
-    null,
-  )) as Context<ToastApi | null>);
+const ToastApiContext = createContext<ToastApi | null>(null);
 
 function makeId(): string {
   // No randomness requirement — just needs to be unique within a session
