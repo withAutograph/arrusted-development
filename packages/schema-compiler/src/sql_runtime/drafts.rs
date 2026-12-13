@@ -403,7 +403,7 @@ begin
     end if;
   end loop;
 
-  if model->>'kind'='lookup' then
+  if not coalesce((row_data->>'tombstones_record')::boolean, false) then
     for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
       for custom_entry in
         select to_jsonb(value) from jsonb_array_elements_text(
@@ -484,7 +484,7 @@ begin
       end
     ));
   end loop;
-  if model->>'kind' = 'lookup' then
+  if not coalesce((row_data->>'tombstones_record')::boolean, false) then
     for field in select value from jsonb_array_elements(coalesce(model->'many_relations','[]'::jsonb)) loop
       for custom_entry in
         select to_jsonb(value) from jsonb_array_elements_text(

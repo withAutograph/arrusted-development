@@ -2873,7 +2873,8 @@ begin
         jsonb_build_object('table', version_table_name, 'name', 'untombstones_record', 'type', 'boolean', 'not_null', true),
         jsonb_build_object('table', version_table_name, 'name', 'provenance', 'type', 'jsonb', 'not_null', false),
         jsonb_build_object('table', version_table_name, 'name', 'custom_fields', 'type', 'jsonb', 'not_null', true),
-        jsonb_build_object('table', version_table_name, 'name', 'metadata', 'type', 'jsonb', 'not_null', true)
+        jsonb_build_object('table', version_table_name, 'name', 'metadata', 'type', 'jsonb', 'not_null', true),
+        jsonb_build_object('table', version_table_name, 'name', 'many_relations', 'type', 'jsonb', 'not_null', true)
       ))
     loop
       select format_type(attribute.atttypid, attribute.atttypmod), attribute.attnotnull
@@ -2988,7 +2989,8 @@ begin
       select expected.column_name, expected.default_value
       from (values
         ('custom_fields', '''[]''::jsonb'),
-        ('metadata', '''{}''::jsonb')
+        ('metadata', '''{}''::jsonb'),
+        ('many_relations', '''{}''::jsonb')
       ) as expected(column_name, default_value)
     loop
       select pg_get_expr(column_default.adbin, column_default.adrelid), attribute.attnotnull
@@ -3350,6 +3352,10 @@ begin
         jsonb_build_object(
           'name', kernel_admin_bounded_identifier(version_table_name || '_metadata_object_check'),
           'expression', 'jsonb_typeof(metadata) = ''object''::text'
+        ),
+        jsonb_build_object(
+          'name', kernel_admin_bounded_identifier(version_table_name || '_many_relations_object_check'),
+          'expression', 'jsonb_typeof(many_relations) = ''object''::text'
         ),
         jsonb_build_object(
           'name', kernel_admin_bounded_identifier(version_table_name || '_metadata_limits_check'),

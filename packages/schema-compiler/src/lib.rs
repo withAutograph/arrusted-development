@@ -1275,18 +1275,6 @@ fn validate_authorization_fields(
             .iter()
             .find(|relation| relation.id == *value)
         {
-            if relation.lifecycle == SchemaElementLifecycle::Active
-                && (!writing || model.kind == ManifestModelKind::Lookup)
-            {
-                continue;
-            }
-            if writing {
-                return Err(CompileError::new(
-                    "unsupported_authorization_field",
-                    format!("{path}.{value}"),
-                    "many relation writes are only supported for lookup models",
-                ));
-            }
             if relation.lifecycle == SchemaElementLifecycle::Active {
                 continue;
             }

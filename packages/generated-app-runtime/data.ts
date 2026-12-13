@@ -396,7 +396,9 @@ type FieldFilter<F extends DataField> = F extends { type: Filterable }
           | (F["type"] extends "text" ? "contains" : never);
         value: F["type"] extends "relation" ? string : Extract<Value<F>, string | boolean>;
       }
-  : never;
+  : F extends { type: "relation_list" }
+    ? { field: F["name"]; op: "contains"; value: string }
+    : never;
 type ModelQueryInput<M extends DataModel> = Omit<
   QueryInput,
   "where" | "orderBy" | "select" | "search"
