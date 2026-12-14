@@ -15,7 +15,7 @@ import { createRoot } from "react-dom/client";
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { Button } from "@autograph/components";
 import { Canvas } from "@autograph/canvas";
-import { bootstrapAdvancedCharts } from "@autograph/compositions/charts-advanced";
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 import { bootstrapAgGrid } from "@modules/editable-grid";
 
 import { createCanvasHttpClient } from "../client";

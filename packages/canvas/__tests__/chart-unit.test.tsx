@@ -20,7 +20,7 @@ import { createSelectionStore } from "../selection";
 import { ChartFilters, chartFilterFields } from "../unit-filters";
 import { chartGraphMemory, chartGraphSession, specs } from "../stories/fixtures/chart-graph";
 
-import { bootstrapAdvancedCharts } from "@autograph/compositions/charts-advanced";
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 
 // Enable enterprise chart families (range_marker, heatmap) for chart-unit tests.
 bootstrapAdvancedCharts({ allowMissingLicense: true });

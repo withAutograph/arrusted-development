@@ -52,7 +52,7 @@ import {
   parityUnits,
 } from "../stories/fixtures/parity";
 
-import { bootstrapAdvancedCharts } from "@autograph/compositions/charts-advanced";
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 
 bootstrapAgGrid({ allowMissingLicense: true });
 bootstrapAdvancedCharts({ allowMissingLicense: true });
