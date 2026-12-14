@@ -8,9 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { build as packBuild } from "vite-plus/pack";
 
 const pkgRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(pkgRoot, "../../..");
@@ -22,6 +22,7 @@ rmSync(assetsDir, { recursive: true, force: true });
 mkdirSync(assetsDir, { recursive: true });
 mkdirSync(path.join(distDir, "auth"), { recursive: true });
 mkdirSync(path.join(distDir, "ui"), { recursive: true });
+mkdirSync(path.join(distDir, "canvas"), { recursive: true });
 
 cpSync(
   path.join(repoRoot, "packages/schema-compiler/cue/app-manifest.cue"),
@@ -60,10 +61,19 @@ const authEntries = [
 
 const uiEntries = ["src/ui/index.tsx", "src/ui/grid-basic.ts", "src/ui/grid-advanced.ts"];
 
+const canvasClientEntries = [
+  "src/canvas/index.ts",
+  "src/canvas/client.ts",
+  "src/canvas/protocol.ts",
+];
+
+const canvasServerEntries = ["src/canvas/server.ts"];
+
 const nodeExternals = [
   "pg",
   "zod",
   "@libpg-query/parser",
+  "@modelcontextprotocol/server",
   "next",
   "react",
   "server-only",
@@ -87,6 +97,14 @@ const uiExternals = [
   "ag-grid-enterprise",
   "ag-grid-react",
   "react-day-picker",
+];
+
+const canvasClientExternals = [
+  ...uiExternals,
+  "zod",
+  "ag-charts-community",
+  "ag-charts-enterprise",
+  "ag-charts-react",
 ];
 
 function runChecked(cmd: string, args: string[]) {
@@ -138,28 +156,50 @@ runChecked("bunx", [
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 
-// 2. Pack UI entries on platform=neutral into dist/ui/.
+// 2. Pack UI + Canvas browser entries together into dist/ so shared design-system
+// components and React contexts (ToastProvider, SheetProvider) live in a single shared chunk.
+// Keep literal `process.env.NODE_ENV` un-folded so downstream Next.js/Webpack builds and
+// runtime checks (e.g. bootstrapAdvancedGrid) evaluate NODE_ENV accurately.
+await packBuild({
+  cwd: pkgRoot,
+  entry: [...uiEntries, ...canvasClientEntries],
+  format: "esm",
+  platform: "browser",
+  fixedExtension: false,
+  dts: false,
+  clean: false,
+  outDir: "dist",
+  config: false,
+  failOnWarn: false,
+  deps: { neverBundle: canvasClientExternals },
+  define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
+});
+rmSync(path.join(distDir, "style.css"), { force: true });
+rmSync(path.join(distDir, "ui/style.css"), { force: true });
+rmSync(path.join(distDir, "canvas/style.css"), { force: true });
+
+// 2b. Pack Canvas server entry (node) into dist/canvas/.
+
 runChecked("bunx", [
   "vp",
   "pack",
-  ...uiEntries,
+  ...canvasServerEntries,
   "--format",
   "esm",
   "--platform",
-  "neutral",
+  "node",
   "--no-fixed-extension",
   "--no-dts",
   "--no-clean",
   "--out-dir",
-  "dist/ui",
+  "dist/canvas",
   "--no-config",
   "--no-fail-on-warn",
-  ...uiExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
+  ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
-rmSync(path.join(distDir, "ui/style.css"), { force: true });
 
 // 3. Emit and bundle declaration files.
-const tmpDtsDir = mkdtempSync(path.join(tmpdir(), "arrusted-dts-"));
+const tmpDtsDir = mkdtempSync(path.join(pkgRoot, ".dts-tmp-"));
 try {
   runChecked("bunx", [
     "tsc",
@@ -174,6 +214,8 @@ try {
     "--rootDir",
     repoRoot,
     "--noCheck",
+    "--incremental",
+    "false",
   ]);
   const dtsTsconfigPath = path.join(tmpDtsDir, "tsconfig.dts.json");
   writeFileSync(
@@ -182,10 +224,16 @@ try {
       compilerOptions: {
         moduleResolution: "bundler",
         paths: {
+          "@/*": ["./packages/arrusted/arrusted/*"],
           "@contracts": ["./packages/contracts/index.d.ts"],
           "@kernel-client": ["./packages/kernel-client/index.d.ts"],
           "@autograph/generated-app-runtime": ["./packages/generated-app-runtime/index.d.ts"],
           "@autograph/generated-app-runtime/*": ["./packages/generated-app-runtime/*"],
+          "@autograph/canvas": ["./packages/canvas/index.d.ts"],
+          "@autograph/canvas/*": ["./packages/canvas/*"],
+          "@autograph/platform-microfrontends/*": [
+            "./packages/platform-microfrontends/src/policy/*.d.ts",
+          ],
           "@autograph/work-session-tools": ["./packages/work-session-tools/index.d.ts"],
           "@autograph/work-session-tools/*": ["./packages/work-session-tools/*"],
           "@autograph/components": ["./packages/design-systems/core/components/index.d.ts"],
@@ -232,39 +280,86 @@ try {
   packDts(coreEntries, "dist", "node", nodeExternals);
   packDts(authEntries, "dist/auth", "node", nodeExternals);
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
+  packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
+  packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
 } finally {
   rmSync(tmpDtsDir, { recursive: true, force: true });
 }
 
-// 4. Enforce ag-grid-enterprise isolation across the entire dist/ui/index.js static import graph.
+// 4. Enforce commercial enterprise isolation and declared runtime dependencies across dist/ui and dist/canvas.
+const pkgJson = JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as {
+  name?: string;
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+};
+const allowedPackages = new Set([
+  ...(pkgJson.name ? [pkgJson.name] : []),
+  ...Object.keys(pkgJson.dependencies ?? {}),
+  ...Object.keys(pkgJson.peerDependencies ?? {}),
+]);
+const barePackageName = (specifier: string): string =>
+  specifier.startsWith("@")
+    ? specifier.split("/").slice(0, 2).join("/")
+    : (specifier.split("/")[0] ?? specifier);
+
 function assertNoEnterpriseLeak(entryFile: string): void {
   const visited = new Set<string>();
   const queue = [path.resolve(entryFile)];
-  const importPattern = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/gu;
+  const importPattern =
+    /(?:^|\n)\s*(?:import|export)\b[^\n;]*?\bfrom\s+["']([^"']+)["']|(?:^|\n)\s*import\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/gu;
   while (queue.length > 0) {
     const current = queue.pop()!;
     if (visited.has(current)) continue;
     visited.add(current);
     const source = readFileSync(current, "utf8");
-    if (source.includes("ag-grid-enterprise")) {
+    if (
+      source.includes("ag-grid-enterprise") ||
+      source.includes("ag-charts-enterprise@") ||
+      source.includes("node_modules/.bun/ag-charts-enterprise") ||
+      source.includes("node_modules/ag-charts-enterprise")
+    ) {
       throw new Error(
-        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from dist/ui/index.js must not reference ag-grid-enterprise.`,
+        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from ${path.relative(pkgRoot, entryFile)} must not bundle commercial enterprise code.`,
       );
     }
     for (const match of source.matchAll(importPattern)) {
-      const specifier = match[1];
-      if (!specifier || !specifier.startsWith(".")) continue;
-      const target = path.resolve(path.dirname(current), specifier);
-      if (
-        target.endsWith(".js") &&
-        readdirSync(path.dirname(target)).includes(path.basename(target))
-      ) {
-        queue.push(target);
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (!specifier || specifier.startsWith("node:")) continue;
+      if (specifier.startsWith(".")) {
+        const target = path.resolve(path.dirname(current), specifier);
+        if (
+          target.endsWith(".js") &&
+          readdirSync(path.dirname(target)).includes(path.basename(target))
+        ) {
+          queue.push(target);
+        }
+      } else if (!allowedPackages.has(barePackageName(specifier))) {
+        throw new Error(
+          `Build invariant violated: ${path.relative(pkgRoot, current)} imports undeclared runtime dependency "${specifier}".`,
+        );
       }
     }
   }
 }
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
+for (const file of readdirSync(path.join(distDir, "canvas"))) {
+  const fullPath = path.join(distDir, "canvas", file);
+  if (file.endsWith(".js")) {
+    assertNoEnterpriseLeak(fullPath);
+  } else if (file.endsWith(".d.ts")) {
+    const dts = readFileSync(fullPath, "utf8");
+    const leak =
+      /(?:from\s+|import\s*\(\s*)["'](@\/|@autograph\/|@contracts|@modules\/|@engines\/|@kernel-client)[^"']*["']/u.exec(
+        dts,
+      );
+    if (leak) {
+      throw new Error(
+        `Build invariant violated: dist/canvas/${file} leaks private workspace declaration import "${leak[0]}".`,
+      );
+    }
+  }
+}
 
 // Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
 const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
@@ -275,7 +370,13 @@ if (cliJs.includes("better-auth")) {
 }
 
 // 5. Ensure "use client" directive on client entrypoints.
-for (const relPath of ["client.js", "auth/client.js", "ui/index.js"]) {
+for (const relPath of [
+  "client.js",
+  "auth/client.js",
+  "ui/index.js",
+  "canvas/index.js",
+  "canvas/client.js",
+]) {
   const fullPath = path.join(distDir, relPath);
   const content = readFileSync(fullPath, "utf8");
   if (!content.startsWith('"use client"') && !content.startsWith("'use client'")) {
@@ -300,10 +401,17 @@ const gridCssFiles = [
   "grouped-grid/grouped-grid.css",
 ].map((file) => readFileSync(path.join(repoRoot, "packages/modules/editable-grid", file), "utf8"));
 
+const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relation-graph.css"].map(
+  (file) => readFileSync(path.join(repoRoot, "packages/modules/org-chart", file), "utf8"),
+);
+
 const bundledStyles = [
+  '@source "../*.js";',
   '@source "./**/*.js";',
+  '@source "../canvas/**/*.js";',
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),
+  ...orgChartCssFiles.map((css) => css.trim()),
   "",
 ].join("\n\n");
 

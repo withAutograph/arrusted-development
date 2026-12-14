@@ -80,3 +80,16 @@ it("shows a renamed field once, including review grids that request all fields",
   expect(gridSchema(definition).models[0]!.fields).toHaveLength(1);
   expect(gridSchema(definition, (model) => model.fields).models[0]!.fields).toHaveLength(1);
 });
+
+it("forwards mutable: false on write-once fields in gridSchema", () => {
+  const model = {
+    ...named,
+    fields: [
+      field("f_code", "text", { name: "code", mutable: false }),
+      field("f_name", "text", { name: "name" }),
+    ],
+  };
+  const schema = gridSchema({ formatVersion: 1, schemaVersion: "v1", models: [model] });
+  expect(schema.models[0]!.fields[0]!.mutable).toBe(false);
+  expect(schema.models[0]!.fields[1]!.mutable).toBeUndefined();
+});

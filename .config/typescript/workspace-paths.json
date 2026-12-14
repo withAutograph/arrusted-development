@@ -8,10 +8,14 @@
       "@agent-foundation": ["../../packages/agent-foundation/index.ts"],
       "arrusted": ["../../packages/arrusted/arrusted/src/index.ts"],
       "arrusted/auth": ["../../packages/arrusted/arrusted/src/auth/index.ts"],
+      "arrusted/canvas": ["../../packages/arrusted/arrusted/src/canvas/index.ts"],
       "arrusted/ui": ["../../packages/arrusted/arrusted/src/ui/index.tsx"],
       "arrusted/*": ["../../packages/arrusted/arrusted/src/*"],
       "@autograph/generated-app-runtime": ["../../packages/generated-app-runtime/index.ts"],
       "@autograph/generated-app-runtime/*": ["../../packages/generated-app-runtime/*"],
+      "@autograph/platform-microfrontends/*": [
+        "../../packages/platform-microfrontends/src/policy/*"
+      ],
       "@autograph/work-session-tools": ["../../packages/work-session-tools/index.ts"],
       "@autograph/work-session-tools/*": ["../../packages/work-session-tools/*"],
       "@autograph/components": ["../../packages/design-systems/core/components/index.ts"],

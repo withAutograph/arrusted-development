@@ -124,6 +124,7 @@ export function gridSchema(
           label: fieldHeader(field),
           type: field.type as FieldType,
           required: field.required,
+          ...(field.mutable === false ? { mutable: false } : {}),
           ...(typeof field.target_model === "string" ? { target_model: field.target_model } : {}),
           ...(Array.isArray(field.option_set)
             ? {

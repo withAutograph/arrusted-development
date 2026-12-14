@@ -62,6 +62,7 @@ export function useReview(
     // Every Save is a draft: pending and rejected drafts always have their tabs.
     pending: true,
     rejected: true,
+    compactActions: true,
   });
   const reload = useRef(controller.reload);
   useLayoutEffect(() => {
@@ -191,7 +192,6 @@ export function ReviewSurface({
       <DraftReviewSurface
         authorLabel={(actorId) => drafts.authorName?.(actorId)}
         controller={controller}
-        discardNote
         emptyStateDrafts={{
           title: "No drafts to review",
           body: "Drafts saved from canvas sessions show here.",

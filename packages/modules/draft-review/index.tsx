@@ -140,6 +140,8 @@ export type UseDraftReviewConfig = {
   // default, for apps whose API does not serve it. "when-any" shows it only
   // while rejected drafts exist.
   rejected?: boolean | "when-any";
+  // Use Approve/Reject toast copy matching `DraftReviewSurface` `compactActions`.
+  compactActions?: boolean;
 };
 
 export type DraftReviewController = {
@@ -153,6 +155,9 @@ export type DraftReviewController = {
   draftsTab: boolean;
   // Whether the Rejected tab is shown.
   rejectedTab: boolean;
+  // Compact ✓/✕ icon actions + Approve/Reject copy (single source of truth
+  // shared by the controller toasts and `DraftReviewSurface`).
+  compactActions: boolean;
   // Cards for the ACTIVE tab, already type-filtered. Apps render these
   // through the surface; reading them directly is fine for custom chrome
   // (e.g. count-only views).
@@ -206,6 +211,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     publishedLimit,
     models,
     cardPerDraft,
+    compactActions = false,
   } = config;
   const loadsRejected = config.rejected === true || config.rejected === "when-any";
   const loadsDrafts = config.pending !== false;
@@ -421,19 +427,21 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           reason === "" ? { change_set_id } : { change_set_id, reason },
         );
       } catch (e) {
-        toast.error(`Discard failed: ${describeError(e)}`);
+        toast.error(`${compactActions ? "Reject" : "Discard"} failed: ${describeError(e)}`);
         return false;
       }
       try {
         await refetchAfterAction();
         // No Undo: the kernel has no "restore discarded" endpoint.
-        toast.success("Discarded draft.");
+        toast.success(compactActions ? "Rejected draft." : "Discarded draft.");
       } catch {
-        toast.warning("Discarded, but failed to refresh — try reloading.");
+        toast.warning(
+          `${compactActions ? "Rejected" : "Discarded"}, but failed to refresh — try reloading.`,
+        );
       }
       return true;
     },
-    [client, refetchAfterAction, toast],
+    [client, compactActions, refetchAfterAction, toast],
   );
 
   const onPublish = useCallback(
@@ -443,7 +451,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           change_set_id,
         });
       } catch (e) {
-        toast.error(`Publish failed: ${describeError(e)}`);
+        toast.error(`${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`);
         return false;
       }
       try {
@@ -452,13 +460,15 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
         // change_set, not draft restoration), so calling it from an
         // "Undo" affordance would mislead the user about restorability.
         // Intentional Revert lives on published cards.
-        toast.success("Published draft.");
+        toast.success(compactActions ? "Approved draft." : "Published draft.");
       } catch {
-        toast.warning("Published, but failed to refresh — try reloading.");
+        toast.warning(
+          `${compactActions ? "Approved" : "Published"}, but failed to refresh — try reloading.`,
+        );
       }
       return true;
     },
-    [client, refetchAfterAction, toast],
+    [client, compactActions, refetchAfterAction, toast],
   );
 
   return {
@@ -469,6 +479,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     rejected,
     draftsTab,
     rejectedTab,
+    compactActions,
     cards,
     draftsCount,
     publishedCount,
@@ -636,6 +647,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderFooter={props.renderCardFooter}
                 authorLabel={props.authorLabel}
                 discardNote={props.discardNote}
+                compactActions={controller.compactActions}
                 readOnly={props.readOnly}
               />
             ))}

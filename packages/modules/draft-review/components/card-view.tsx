@@ -8,9 +8,10 @@
 // `renderPrimaryCell(rowKey)` slot — module doesn't know what the primary
 // model's display shape is.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { Button, ConfirmButton, Modal, TextArea } from "@autograph/components";
+import { Check, Close } from "@autograph/icons";
 import type { FieldDiff } from "@contracts";
 
 import {
@@ -152,6 +153,8 @@ export function CardView(props: {
   authorLabel?: AuthorLabel;
   // Discard opens a dialog with an optional note instead of a second click.
   discardNote?: boolean;
+  // Compact ✓/✕ icon buttons with inline confirm and inline one-line reason.
+  compactActions?: boolean;
   // No Publish, Discard or Revert: the viewer reads but does not act.
   readOnly?: boolean;
 }): ReactNode {
@@ -160,6 +163,22 @@ export function CardView(props: {
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
   const [discarding, setDiscarding] = useState(false);
+  const [approveConfirm, setApproveConfirm] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectFailed, setRejectFailed] = useState(false);
+
+  useEffect(() => {
+    if (!approveConfirm || approving) return;
+    const timer = setTimeout(() => setApproveConfirm(false), 5000);
+    return () => clearTimeout(timer);
+  }, [approveConfirm, approving]);
+
+  const closeInlineReject = () => {
+    setRejectFailed(false);
+    setDiscarding(false);
+  };
   const author =
     card.kind === "named" && card.author_id ? (props.authorLabel?.(card.author_id) ?? null) : null;
   const savedAt =
@@ -222,6 +241,73 @@ export function CardView(props: {
                   confirmLabel="Confirm revert?"
                   onConfirm={() => props.onRevert(card.change_set_id)}
                 />
+              ) : props.compactActions ? (
+                approveConfirm ? (
+                  <div className="flex items-center gap-[var(--space-1-5)]">
+                    <span className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
+                      Approve?
+                    </span>
+                    <Button
+                      intent="primary"
+                      size="xs"
+                      autoFocus
+                      loading={approving}
+                      aria-label="Confirm approve"
+                      onClick={async () => {
+                        setApproving(true);
+                        try {
+                          const done = await props.onPublish(card.change_set_id);
+                          if (done !== false) setApproveConfirm(false);
+                        } catch {
+                          // Controller reports the failure; keep confirm row open for retry.
+                        } finally {
+                          setApproving(false);
+                        }
+                      }}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      intent="ghost"
+                      size="xs"
+                      disabled={approving}
+                      aria-label="Cancel approve"
+                      onClick={() => setApproveConfirm(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <Button
+                      intent="ghost"
+                      size="xs"
+                      disabled={rejecting || approving}
+                      aria-label="Reject draft"
+                      title="Reject draft"
+                      onClick={() => {
+                        setApproveConfirm(false);
+                        setRejectFailed(false);
+                        setDiscarding((prev) => !prev);
+                      }}
+                    >
+                      <Close className="size-4" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      intent="primary"
+                      size="xs"
+                      disabled={rejecting || approving}
+                      aria-label="Approve draft"
+                      title="Approve draft"
+                      onClick={() => {
+                        setDiscarding(false);
+                        setApproveConfirm(true);
+                      }}
+                    >
+                      <Check className="size-4" aria-hidden="true" />
+                    </Button>
+                  </>
+                )
               ) : (
                 <>
                   {props.discardNote ? (
@@ -250,6 +336,74 @@ export function CardView(props: {
           )
         ) : null}
       </div>
+      {card.kind === "named" &&
+      props.compactActions &&
+      discarding &&
+      !isPublished &&
+      card.status !== "rejected" &&
+      !props.readOnly ? (
+        <form
+          data-inline-reject
+          className="flex flex-wrap items-center gap-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-[var(--space-4)] py-[var(--space-2)]"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setRejecting(true);
+            setRejectFailed(false);
+            let done = false;
+            try {
+              const result = await props.onDiscard(card.change_set_id, rejectReason);
+              done = result !== false;
+            } catch {
+              done = false;
+            } finally {
+              setRejecting(false);
+            }
+            if (done) {
+              setRejectReason("");
+              setDiscarding(false);
+            } else {
+              setRejectFailed(true);
+            }
+          }}
+        >
+          <input
+            type="text"
+            autoFocus
+            aria-label="Rejection reason (optional)"
+            placeholder="Rejection reason (optional)"
+            value={rejectReason}
+            disabled={rejecting}
+            onChange={(event) => setRejectReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !rejecting) {
+                event.stopPropagation();
+                closeInlineReject();
+              }
+            }}
+            className="min-w-[12rem] flex-1 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-body)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+          />
+          <Button type="submit" intent="danger" size="xs" loading={rejecting}>
+            Reject
+          </Button>
+          <Button
+            type="button"
+            intent="ghost"
+            size="xs"
+            disabled={rejecting}
+            onClick={closeInlineReject}
+          >
+            Cancel
+          </Button>
+          {rejectFailed ? (
+            <p
+              role="alert"
+              className="m-[var(--space-0)] w-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
+            >
+              Rejection failed. Your reason is still here — try again.
+            </p>
+          ) : null}
+        </form>
+      ) : null}
       {note ? (
         <p data-card-note style={{ ...NOTE_STYLE, margin: 0 }}>
           <span style={{ color: "var(--color-text-muted)" }}>
@@ -278,7 +432,7 @@ export function CardView(props: {
           {footer}
         </div>
       )}
-      {card.kind === "named" && props.discardNote && !props.readOnly ? (
+      {card.kind === "named" && props.discardNote && !props.compactActions && !props.readOnly ? (
         <DiscardDialog
           open={discarding}
           onClose={() => setDiscarding(false)}
