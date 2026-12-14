@@ -2,54 +2,51 @@ import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react
 import type { AgChartOptions } from "ag-charts-community";
 import type { AgCharts as AgChartsComponent } from "ag-charts-react";
 
-export type AgChartsBootstrapOptions = {
-  licenseKey?: string;
-  allowMissingLicense?: boolean;
-};
+let communityPromise: Promise<void> | undefined;
+let advancedChartsBootstrapped = false;
 
-let bootstrapOptions: AgChartsBootstrapOptions | undefined;
-let enterprisePromise: Promise<void> | undefined;
-
-export function bootstrapAgCharts(options: AgChartsBootstrapOptions) {
-  if (bootstrapOptions) {
-    const changed =
-      bootstrapOptions.licenseKey !== options.licenseKey ||
-      bootstrapOptions.allowMissingLicense !== options.allowMissingLicense;
-    if (changed) throw new Error("AG Charts has already been bootstrapped with different options");
-    return;
-  }
-  if (!options.licenseKey && !options.allowMissingLicense) {
-    throw new Error(
-      "AG Charts Enterprise license key is missing. Pass a license key or explicitly allow a missing key for non-production proof environments.",
-    );
-  }
-  bootstrapOptions = { ...options };
+export function isAdvancedChartsBootstrapped(): boolean {
+  return advancedChartsBootstrapped;
 }
 
-async function ensureEnterprise() {
-  if (!bootstrapOptions) {
-    throw new Error("Call bootstrapAgCharts before rendering a chart");
-  }
-  enterprisePromise ??= import("ag-charts-enterprise").then((enterprise) => {
-    if (bootstrapOptions?.licenseKey) {
-      enterprise.LicenseManager.setLicenseKey(bootstrapOptions.licenseKey);
-    }
-    // AG Charts renders nothing until its series, axes and features are
-    // registered; the compositions use the whole enterprise set.
-    enterprise.ModuleRegistry.registerModules([enterprise.AllEnterpriseModule]);
+export function markAdvancedChartsBootstrapped(): void {
+  advancedChartsBootstrapped = true;
+}
+
+async function ensureCommunity() {
+  if (advancedChartsBootstrapped) return;
+  communityPromise ??= import("ag-charts-community").then((community) => {
+    community.ModuleRegistry.registerModules([community.AllCommunityModule]);
   });
-  return enterprisePromise;
+  return communityPromise;
 }
 
 type LazyAgChartsType = typeof AgChartsComponent;
 
 const LazyAgCharts = lazy(async () => {
-  await ensureEnterprise();
+  await ensureCommunity();
   const charts = await import("ag-charts-react");
   return { default: charts.AgCharts as LazyAgChartsType };
 }) as unknown as LazyAgChartsType;
 
-export function AgChartsHost(props: { options: AgChartOptions; label: string; height: number }) {
+export function AgChartsHost(props: {
+  options: AgChartOptions;
+  label: string;
+  height: number;
+  requiresEnterprise?: boolean;
+}) {
+  if (props.requiresEnterprise && !advancedChartsBootstrapped) {
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-center rounded-[var(--radius-panel)] bg-[var(--color-bg-muted)] p-[var(--space-4)] text-[length:var(--text-caption)] text-[var(--color-text-secondary)]"
+        style={{ height: props.height }}
+      >
+        Chart unavailable: {props.label} requires AG Charts Enterprise. Call bootstrapAdvancedCharts
+        from &quot;arrusted/canvas/charts-advanced&quot; to enable it.
+      </div>
+    );
+  }
   return (
     <ChartErrorBoundary>
       <div aria-hidden="true" style={{ height: props.height, minWidth: 0, width: "100%" }}>

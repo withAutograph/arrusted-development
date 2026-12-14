@@ -120,7 +120,12 @@ export function WaterfallChart(props: ChartRuntimeProps<WaterfallChartConfig>) {
           {props.emptyState ?? props.emptyLabel ?? "No data available"}
         </ChartEmptyState>
       ) : options ? (
-        <AgChartsHost options={options} label={props.title ?? "waterfall chart"} height={height} />
+        <AgChartsHost
+          options={options}
+          label={props.title ?? "waterfall chart"}
+          height={height}
+          requiresEnterprise
+        />
       ) : (
         <ChartEmptyState height={height}>Loading chart theme…</ChartEmptyState>
       )}

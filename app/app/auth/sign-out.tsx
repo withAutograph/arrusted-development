@@ -1,5 +1,5 @@
 "use client";
-import { authClient } from "@autograph/auth/client";
+import { authClient } from "arrusted/auth/client";
 export function SignOut() {
   return (
     <button

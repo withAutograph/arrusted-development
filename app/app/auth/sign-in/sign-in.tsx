@@ -1,6 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
-import { authClient } from "@autograph/auth/client";
+import { authClient } from "arrusted/auth/client";
 export function SignIn({
   redirectTo,
   oauth,

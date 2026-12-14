@@ -82,7 +82,12 @@ export function HeatmapChart(props: ChartRuntimeProps<HeatmapChartConfig>) {
           {props.emptyState ?? props.emptyLabel ?? "No data available"}
         </ChartEmptyState>
       ) : options ? (
-        <AgChartsHost options={options} label={props.title ?? "heatmap chart"} height={height} />
+        <AgChartsHost
+          options={options}
+          label={props.title ?? "heatmap chart"}
+          height={height}
+          requiresEnterprise
+        />
       ) : (
         <ChartEmptyState height={height}>Loading chart theme…</ChartEmptyState>
       )}

@@ -1,7 +1,10 @@
 import "server-only";
 import { ResilientPool } from "./pool";
-import { createSingleOrganizationAuth } from "@autograph/auth/single-organization";
-import { canvasFrameOrigins, readCanvasFrameOrigins } from "@autograph/auth/canvas-frame";
+import {
+  canvasFrameOrigins,
+  createSingleOrganizationAuth,
+  readCanvasFrameOrigins,
+} from "arrusted/auth/agent";
 
 export const appId = "starter";
 export const organizationId = "starter";

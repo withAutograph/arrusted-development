@@ -5,8 +5,24 @@ me do X" and Canvas alone is not enough: a board, a dashboard, a guided form,
 adding new records (Canvas cannot create records or import CSV yet), or a view
 across tables.
 
-> Not yet confirmed: the shared component library (`packages/design-systems/core`)
-> is not wired into `app/`. Pages use semantic HTML with `app/app/styles.css`.
+> Components & styles: import shared UI primitives and grids from `arrusted/ui`
+> (with `@import "arrusted/ui/styles.css";` in `app/app/styles.css`). See
+> `docs/guides/app-builder-components.md` for available components.
+
+## Custom-page participation (One App, Two Doors)
+
+Custom pages and Canvas are two doors into the **same app and same data**:
+
+- **Shared schema & operations:** Custom pages read and write through the same
+  generated operations (`createOperations(context)`) and kernel rules as Canvas
+  and domain MCP tools. Never duplicate data or bypass the kernel.
+- **Deep links for agent handoff:** Give every custom page and key filter/record
+  view a clean, bookmarkable URL (e.g. `/deals?stage=negotiation` or
+  `/deals/[id]`) so agents and MCP responses can link users straight into the
+  right view rather than rebuilding bespoke UI inside chat.
+- **Shared drafts & approvals:** Agent-proposed changes land as drafts in the
+  same kernel; link users to Canvas or surface pending drafts cleanly rather
+  than inventing a parallel staging mechanism.
 
 ## Follow the Note example
 

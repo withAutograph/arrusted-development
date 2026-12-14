@@ -33,12 +33,6 @@ import {
 } from "../stories/fixtures/canvas";
 import { change, money, personId, projectId, stageAs } from "../stories/fixtures/grid";
 
-import { bootstrapAgCharts } from "@autograph/compositions";
-
-// As the app's session view: charts render with AG Charts registered, so a
-// chart test can never pass on the "Call bootstrapAgCharts" error boundary.
-bootstrapAgCharts({ allowMissingLicense: true });
-
 bootstrapAgGrid({ allowMissingLicense: true });
 
 /** Counts the session operations the canvas sends, by operation. */

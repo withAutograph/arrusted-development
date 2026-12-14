@@ -1,5 +1,4 @@
-import { withCanvasFrameCors } from "@autograph/auth/canvas-frame";
-import { CANVAS_AUTH_ENDPOINTS } from "@autograph/auth/agent-grant-policy";
+import { CANVAS_AUTH_ENDPOINTS, withCanvasFrameCors } from "arrusted/auth/agent";
 import { frameOrigins, getIdentity } from "../../../data/auth";
 function handle(request: Request) {
   return withCanvasFrameCors(

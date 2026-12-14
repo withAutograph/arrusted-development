@@ -108,6 +108,18 @@
       "import": "./dist/auth/cli.js",
       "default": "./dist/auth/cli.js"
     },
+    "./auth/agent": {
+      "source": "./src/auth/agent.ts",
+      "types": "./dist/auth/agent.d.ts",
+      "import": "./dist/auth/agent.js",
+      "default": "./dist/auth/agent.js"
+    },
+    "./auth/ui": {
+      "source": "./src/auth/ui.tsx",
+      "types": "./dist/auth/ui.d.ts",
+      "import": "./dist/auth/ui.js",
+      "default": "./dist/auth/ui.js"
+    },
     "./ui": {
       "source": "./src/ui/index.tsx",
       "types": "./dist/ui/index.d.ts",
@@ -153,6 +165,12 @@
       "types": "./dist/canvas/protocol.d.ts",
       "import": "./dist/canvas/protocol.js",
       "default": "./dist/canvas/protocol.js"
+    },
+    "./canvas/charts-advanced": {
+      "source": "./src/canvas/charts-advanced.ts",
+      "types": "./dist/canvas/charts-advanced.d.ts",
+      "import": "./dist/canvas/charts-advanced.js",
+      "default": "./dist/canvas/charts-advanced.js"
     }
   },
   "scripts": {
@@ -164,6 +182,8 @@
     "@heroicons/react": "catalog:",
     "@libpg-query/parser": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
+    "ag-charts-community": "catalog:",
+    "ag-charts-react": "catalog:",
     "ag-grid-community": "catalog:",
     "ag-grid-react": "catalog:",
     "pg": "catalog:",
@@ -173,14 +193,14 @@
   "devDependencies": {
     "@autograph/typescript-config": "workspace:*",
     "@autograph/vite-config": "workspace:*",
+    "@better-auth/cimd": "catalog:",
+    "@better-auth/oauth-provider": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "ag-charts-community": "catalog:",
     "ag-charts-enterprise": "catalog:",
-    "ag-charts-react": "catalog:",
     "ag-grid-enterprise": "catalog:",
     "better-auth": "catalog:",
     "jsdom": "catalog:",
@@ -191,9 +211,9 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "ag-charts-community": "14.1.0",
+    "@better-auth/cimd": "^1.7.28",
+    "@better-auth/oauth-provider": "^1.7.28",
     "ag-charts-enterprise": "14.1.0",
-    "ag-charts-react": "14.1.0",
     "ag-grid-enterprise": "33.3.0",
     "better-auth": "^1.7.28",
     "next": ">=16.0.0 <17.0.0",
@@ -201,13 +221,13 @@
     "react-dom": ">=19.0.0 <20.0.0"
   },
   "peerDependenciesMeta": {
-    "ag-charts-community": {
+    "@better-auth/cimd": {
+      "optional": true
+    },
+    "@better-auth/oauth-provider": {
       "optional": true
     },
     "ag-charts-enterprise": {
-      "optional": true
-    },
-    "ag-charts-react": {
       "optional": true
     },
     "ag-grid-enterprise": {

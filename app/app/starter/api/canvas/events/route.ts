@@ -1,6 +1,6 @@
 import { canvas } from "../../../../data/canvas";
 import { frameOrigins } from "../../../../data/auth";
-import { withCanvasFrameCors } from "@autograph/auth/canvas-frame";
+import { withCanvasFrameCors } from "arrusted/auth/agent";
 function handle(request: Request) {
   return withCanvasFrameCors(
     request,

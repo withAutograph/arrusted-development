@@ -1,7 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { DataModel } from "@autograph/generated-app-runtime/data";
+import type { DataModel } from "arrusted/data";
 import type { RecordImport } from "@autograph/work-session-tools/records";
 import {
   externalKeyColumn,

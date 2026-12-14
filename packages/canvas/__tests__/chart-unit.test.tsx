@@ -20,11 +20,10 @@ import { createSelectionStore } from "../selection";
 import { ChartFilters, chartFilterFields } from "../unit-filters";
 import { chartGraphMemory, chartGraphSession, specs } from "../stories/fixtures/chart-graph";
 
-import { bootstrapAgCharts } from "@autograph/compositions";
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charts-advanced";
 
-// As the app's session view: charts render with AG Charts registered, so a
-// chart test can never pass on the "Call bootstrapAgCharts" error boundary.
-bootstrapAgCharts({ allowMissingLicense: true });
+// Enable enterprise chart families (range_marker, heatmap) for chart-unit tests.
+bootstrapAdvancedCharts({ allowMissingLicense: true });
 
 function mount(client: CanvasClient, config: unknown, unitId = "chart-1") {
   const store = createSelectionStore(client.definition);
@@ -61,7 +60,7 @@ describe("ChartUnit", () => {
       });
       // jsdom has no canvas, so AG Charts may still fail later; never for registration.
       expect(container.textContent).not.toMatch(
-        /bootstrapAgCharts|No modules have been registered/u,
+        /bootstrapAdvancedCharts|requires AG Charts Enterprise|No modules have been registered/u,
       );
     } finally {
       for (const name of ["--font-sans", "--text-caption", "--radius-xs"])

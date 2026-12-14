@@ -1,5 +1,5 @@
 "use client";
-import { CanvasDevicePage } from "@autograph/auth/ui";
+import { CanvasDevicePage } from "arrusted/auth/ui";
 export default function Page() {
   return <CanvasDevicePage />;
 }

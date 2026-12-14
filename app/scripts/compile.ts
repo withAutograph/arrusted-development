@@ -42,6 +42,7 @@ export function compileApp(
     outDir: output,
     ...(catalogPath ? { catalogPath } : {}),
     ...(options.predecessors ? { predecessors: options.predecessors } : {}),
+    runtimeModuleSpecifier: "arrusted",
     sourceCommit,
     sourceDirty,
   });

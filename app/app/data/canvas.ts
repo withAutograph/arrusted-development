@@ -9,14 +9,17 @@ import {
   createLegacyCanvasPerson,
   runtimeFromDatabaseUrl,
   type CanvasDataOptions,
-} from "@autograph/canvas-host/server";
+} from "arrusted/canvas/server";
 import {
   createPostgresDataContext,
+  verifyCheckedRelease,
   type PostgresDataContext,
-} from "@autograph/generated-app-runtime/postgres";
-import { verifyCheckedRelease } from "@autograph/generated-app-runtime/release-verification";
-import { agentBearerChallenge, agentResourceIdentifier } from "@autograph/auth/agent-grant-policy";
-import { claudeFrameDomain } from "@autograph/auth/canvas-frame";
+} from "arrusted/server";
+import {
+  agentBearerChallenge,
+  agentResourceIdentifier,
+  claudeFrameDomain,
+} from "arrusted/auth/agent";
 import { definition } from "../../.generated/release/data-operations";
 import { appId, getIdentity, requiredEnv } from "./auth";
 
