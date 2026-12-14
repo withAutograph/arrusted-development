@@ -1,6 +1,6 @@
 import { AllEnterpriseModule, LicenseManager, ModuleRegistry } from "ag-charts-enterprise";
 
-import { isAdvancedChartsBootstrapped, markAdvancedChartsBootstrapped } from "./runtime";
+import { isAdvancedChartsBootstrapped, markAdvancedChartsBootstrapped } from "./chart-state";
 
 export type AdvancedChartsBootstrapOptions = {
   licenseKey?: string;

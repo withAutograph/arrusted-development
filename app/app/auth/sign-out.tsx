@@ -1,5 +1,5 @@
 "use client";
-import { authClient } from "arrusted/auth/client";
+import { agentAuthClient as authClient } from "arrusted/auth/ui";
 export function SignOut() {
   return (
     <button

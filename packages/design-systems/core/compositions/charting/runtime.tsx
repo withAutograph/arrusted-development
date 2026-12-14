@@ -2,19 +2,12 @@ import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react
 import type { AgChartOptions } from "ag-charts-community";
 import type { AgCharts as AgChartsComponent } from "ag-charts-react";
 
+import { isAdvancedChartsBootstrapped } from "./chart-state";
+
 let communityPromise: Promise<void> | undefined;
-let advancedChartsBootstrapped = false;
-
-export function isAdvancedChartsBootstrapped(): boolean {
-  return advancedChartsBootstrapped;
-}
-
-export function markAdvancedChartsBootstrapped(): void {
-  advancedChartsBootstrapped = true;
-}
 
 async function ensureCommunity() {
-  if (advancedChartsBootstrapped) return;
+  if (isAdvancedChartsBootstrapped()) return;
   communityPromise ??= import("ag-charts-community").then((community) => {
     community.ModuleRegistry.registerModules([community.AllCommunityModule]);
   });
@@ -35,7 +28,7 @@ export function AgChartsHost(props: {
   height: number;
   requiresEnterprise?: boolean;
 }) {
-  if (props.requiresEnterprise && !advancedChartsBootstrapped) {
+  if (props.requiresEnterprise && !isAdvancedChartsBootstrapped()) {
     return (
       <div
         role="alert"

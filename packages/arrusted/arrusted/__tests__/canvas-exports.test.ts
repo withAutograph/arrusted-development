@@ -43,6 +43,10 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
     expect(typeof authAgent.agentResourceMetadata).toBe("function");
     expect(typeof authUi.AgentGrantPage).toBe("function");
     expect(typeof authUi.CanvasDevicePage).toBe("function");
+    expect(typeof authUi.createAgentAuthClient).toBe("function");
+    expect(typeof authUi.agentAuthClient.signIn.email).toBe("function");
+    // oauthProviderClient() registers the oauth2 namespace on the Better Auth client.
+    expect(typeof authUi.agentAuthClient.oauth2?.consent).toBe("function");
   });
 
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(

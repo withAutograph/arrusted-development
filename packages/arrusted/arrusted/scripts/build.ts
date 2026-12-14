@@ -114,6 +114,9 @@ const canvasClientExternals = [
   "ag-charts-community",
   "ag-charts-enterprise",
   "ag-charts-react",
+  "@better-auth/oauth-provider/client",
+  "better-auth/react",
+  "better-auth/client/plugins",
 ];
 
 function runChecked(cmd: string, args: string[]) {
@@ -289,7 +292,7 @@ try {
 
   packDts(coreEntries, "dist", "node", nodeExternals);
   packDts(authEntries, "dist/auth", "node", nodeExternals);
-  packDts(authUiEntries, "dist/auth", "neutral", uiExternals);
+  packDts(authUiEntries, "dist/auth", "neutral", canvasClientExternals);
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
   packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
   packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
