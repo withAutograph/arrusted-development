@@ -12,6 +12,21 @@
       "@/*": [
         "./*"
       ],
+      "arrusted": [
+        "../packages/arrusted/arrusted/src/index.ts"
+      ],
+      "arrusted/auth": [
+        "../packages/arrusted/arrusted/src/auth/index.ts"
+      ],
+      "arrusted/canvas": [
+        "../packages/arrusted/arrusted/src/canvas/index.ts"
+      ],
+      "arrusted/ui": [
+        "../packages/arrusted/arrusted/src/ui/index.tsx"
+      ],
+      "arrusted/*": [
+        "../packages/arrusted/arrusted/src/*"
+      ],
       "@contracts": [
         "../packages/contracts/index.ts"
       ],

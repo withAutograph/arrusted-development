@@ -20,9 +20,10 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   view a clean, bookmarkable URL (e.g. `/deals?stage=negotiation` or
   `/deals/[id]`) so agents and MCP responses can link users straight into the
   right view rather than rebuilding bespoke UI inside chat.
-- **Shared drafts & approvals:** Agent-proposed changes land as drafts in the
-  same kernel; link users to Canvas or surface pending drafts cleanly rather
-  than inventing a parallel staging mechanism.
+- **Shared drafts & approvals:** On policy-absent schemas (policy-aware drafts
+  are planned for `0.3`), agent-proposed changes land as drafts in the same
+  kernel; link users to Canvas or surface pending drafts cleanly rather than
+  inventing a parallel staging mechanism.
 
 ## Follow the Note example
 

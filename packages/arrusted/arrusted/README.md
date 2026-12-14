@@ -12,8 +12,8 @@ Platform-native `schema-compiler` and `cue` binaries are installed automatically
 
 Optional peer dependencies (install only what your app uses):
 
-- `better-auth` — required when importing `arrusted/auth`, `arrusted/auth/server`, `arrusted/auth/client`, or `arrusted/auth/agent`
-- `@better-auth/oauth-provider` & `@better-auth/cimd` — required only when using `arrusted/auth/agent` (OAuth / agent grants / Canvas MCP framing)
+- `better-auth` — required when importing `arrusted/auth`, `arrusted/auth/server`, `arrusted/auth/client`, `arrusted/auth/agent`, or `arrusted/auth/ui`
+- `@better-auth/oauth-provider` & `@better-auth/cimd` — required when using `arrusted/auth/agent` or `arrusted/auth/ui` (OAuth / agent grants / Canvas MCP framing)
 - `next` — required for `arrusted/next` and `arrusted/routes`
 - `react` & `react-dom` — required for `arrusted/ui`, `arrusted/canvas`, `arrusted/auth/ui`, and `arrusted/client`
 - `ag-grid-enterprise` (`33.3.0`) — optional, required only when using `arrusted/ui/grid-advanced`
@@ -92,7 +92,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
   1. Drop the existing `autograph_member_kernel` trigger on `<authSchema>.member` (`DROP TRIGGER IF EXISTS autograph_member_kernel ON "<authSchema>"."member";`).
   2. Revoke the old login's privileges on `<authSchema>` and its Better Auth tables (`REVOKE ALL ON ALL TABLES IN SCHEMA "<authSchema>" FROM "<old_role>";` and `REVOKE ALL ON SCHEMA "<authSchema>" FROM "<old_role>";`, plus any `ALTER DEFAULT PRIVILEGES` grants if applicable).
   3. Update only the connection URL(s) for the role(s) you are changing: if only the runtime role changed, update `APP_DATABASE_URL` and leave `AUTH_DATABASE_URL` unchanged; if only the auth role changed, update `AUTH_DATABASE_URL` and leave `APP_DATABASE_URL` unchanged; update both to one login only when intentionally switching to a shared login. Then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `autograph_member_kernel` trigger for the new login).
-  4. Redeploy the app with the updated URLs and drop the retired login once traffic has drained.
+  4. Redeploy the app with the updated URLs, and drop the retired login only once traffic has drained and neither `APP_DATABASE_URL` nor `AUTH_DATABASE_URL` still uses it.
 
 ## Typed Drafts & Agent Runs
 

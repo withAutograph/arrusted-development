@@ -165,7 +165,7 @@ export const canvas = createCanvasHost({
         }
       },
       agGridLicenseKey: null,
-      agChartsLicenseKey: null,
+      agChartsLicenseKey: process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY?.trim() || null,
     }),
   },
 });

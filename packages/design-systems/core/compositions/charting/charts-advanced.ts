@@ -27,7 +27,7 @@ export function bootstrapAdvancedCharts(options: AdvancedChartsBootstrapOptions 
   }
 
   if (!licenseKey) {
-    if (isProduction || options.allowMissingLicense === false) {
+    if ((isProduction && !options.allowMissingLicense) || options.allowMissingLicense === false) {
       throw new Error(
         "AG Charts Enterprise license key is required for enterprise chart families in production. " +
           "Set NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY or use MIT community charts (breakdown, donut, stacked timeline, combined bar/line, scatter).",
