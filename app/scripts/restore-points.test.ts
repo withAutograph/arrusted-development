@@ -935,7 +935,7 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     }
   }, 30_000);
 
-  test("create and restore refuse when an extension is installed in public", async () => {
+  test("restore refuses with a clear error when an extension is installed in public (while create still succeeds)", async () => {
     const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
     await admin.connect();
     const database = `restore_ext_${randomUUID().replaceAll("-", "")}`;
@@ -946,23 +946,22 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     try {
       await admin.query(`CREATE DATABASE "${database}"`);
       await client.connect();
+      await client.query("CREATE EXTENSION citext SCHEMA public");
       await client.query(
-        "CREATE TABLE public.items (code text); INSERT INTO public.items VALUES ('before')",
+        "CREATE TABLE public.items (code citext); INSERT INTO public.items VALUES ('before')",
       );
       const adapter = new PgDumpRestorePoints({ directory });
       const point = await adapter.create({ databaseUrl: url.href, id: "before" });
-      await client.query("CREATE EXTENSION citext SCHEMA public");
       await client.query("UPDATE public.items SET code = 'after'");
-      await expect(adapter.create({ databaseUrl: url.href, id: "with-ext" })).rejects.toThrow(
-        /psql failed \(exit 1\); database restore did not complete\./,
-      );
       await expect(adapter.restore({ databaseUrl: url.href, point })).rejects.toThrow(
-        /psql failed \(exit 1\); database restore did not complete\./,
+        /Cannot undo migration: public schema contains extensions \("citext"\) that would be dropped by DROP SCHEMA public CASCADE\./,
       );
       expect(
         (await client.query("SELECT extname FROM pg_extension WHERE extname = 'citext'")).rowCount,
       ).toBe(1);
-      expect((await client.query("SELECT code FROM public.items")).rows[0].code).toBe("after");
+      expect((await client.query("SELECT code::text FROM public.items")).rows[0].code).toBe(
+        "after",
+      );
     } finally {
       await client.end().catch(() => {});
       await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
