@@ -155,6 +155,44 @@ const publicOnly = `DO $$ BEGIN
   END IF;
 END $$;`;
 
+const publicExtensionsQuery = `SELECT coalesce(json_agg(DISTINCT extname ORDER BY extname), '[]'::json)
+  FROM (
+    SELECT e.extname
+      FROM pg_extension e
+      JOIN pg_namespace n ON n.oid = e.extnamespace
+     WHERE n.nspname = 'public'
+    UNION
+    SELECT e.extname
+      FROM pg_depend d_ext
+      JOIN pg_extension e ON e.oid = d_ext.refobjid
+      JOIN pg_depend d_ns
+        ON d_ns.classid = d_ext.classid
+       AND d_ns.objid = d_ext.objid
+     WHERE d_ext.deptype = 'e'
+       AND d_ext.refclassid = 'pg_extension'::regclass
+       AND d_ns.refclassid = 'pg_namespace'::regclass
+       AND d_ns.refobjid = to_regnamespace('public')
+  ) ext`;
+
+const noPublicExtensions = `DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE n.nspname = 'public'
+    UNION ALL
+    SELECT 1 FROM pg_depend d_ext
+    JOIN pg_depend d_ns
+      ON d_ns.classid = d_ext.classid
+     AND d_ns.objid = d_ext.objid
+    WHERE d_ext.deptype = 'e'
+      AND d_ext.refclassid = 'pg_extension'::regclass
+      AND d_ns.refclassid = 'pg_namespace'::regclass
+      AND d_ns.refobjid = to_regnamespace('public')
+  ) THEN
+    RAISE EXCEPTION 'Restore refuses to drop extensions installed in or owning objects in the public schema';
+  END IF;
+END $$;`;
+
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 function restoreGuard(expectedAppliedId?: string) {
   return `DO $$ BEGIN
@@ -643,11 +681,14 @@ export class PgDumpRestorePoints implements RestorePoints {
             "--output",
             rolesFile,
             "--command",
-            "SELECT json_object_agg(rolname, pg_has_role(current_user, oid, 'USAGE')) FROM pg_roles",
+            "SELECT json_object_agg(rolname, json_build_object('usage', pg_has_role(current_user, oid, 'USAGE'), 'member', pg_has_role(current_user, oid, 'MEMBER'))) FROM pg_roles",
           ],
           databaseUrl,
         );
-        const roles = JSON.parse(await readFile(rolesFile, "utf8")) as Record<string, boolean>;
+        const roles = JSON.parse(await readFile(rolesFile, "utf8")) as Record<
+          string,
+          { usage: boolean; member: boolean }
+        >;
         entries = entries.filter((entry) => {
           if (!defaultAcl(entry)) return true;
           // Only schema-local defaults are additive; never skip a global default
@@ -658,7 +699,13 @@ export class PgDumpRestorePoints implements RestorePoints {
           if (owner === undefined || !Object.hasOwn(roles, owner)) {
             throw new Error("Cannot identify an archived DEFAULT ACL owner; restore refused.");
           }
-          if (roles[owner]) return true;
+          const role = roles[owner]!;
+          if (role.usage) return true;
+          if (role.member) {
+            throw new Error(
+              `Cannot restore public DEFAULT ACL for role ${JSON.stringify(owner)}: the restore login administers or belongs to this role without USAGE (inheritance). Grant INHERIT/USAGE on ${JSON.stringify(owner)} or run undo as a role with USAGE.`,
+            );
+          }
           console.warn(
             `Skipped public DEFAULT ACL for role ${JSON.stringify(owner)}: the restore login cannot change its default privileges. These schema-local grants will be absent after undo; a role administrator must reapply them if needed.`,
           );
@@ -688,6 +735,30 @@ export class PgDumpRestorePoints implements RestorePoints {
           point.path,
         ]);
       }
+      // Preflight check for extensions in public so undo gives an actionable error
+      // (noPublicExtensions also runs inside the restore transaction to close any TOCTOU gap).
+      const extensionsFile = join(temporary, "extensions.json");
+      await run(
+        "psql",
+        [
+          "--no-psqlrc",
+          "--no-password",
+          "--set=ON_ERROR_STOP=1",
+          "--tuples-only",
+          "--no-align",
+          "--output",
+          extensionsFile,
+          "--command",
+          publicExtensionsQuery,
+        ],
+        databaseUrl,
+      );
+      const publicExtensions = JSON.parse(await readFile(extensionsFile, "utf8")) as string[];
+      if (publicExtensions.length > 0) {
+        throw new Error(
+          `Cannot undo migration: public schema contains extensions (${publicExtensions.map((name) => JSON.stringify(name)).join(", ")}) that would be dropped by DROP SCHEMA public CASCADE.`,
+        );
+      }
       await beforeRestore?.();
       // psql understands COPY data. Both the drop and complete archive run in ONE
       // transaction; any error rolls everything back, including the applied record.
@@ -701,7 +772,7 @@ export class PgDumpRestorePoints implements RestorePoints {
           "--set=ON_ERROR_STOP=1",
           "--single-transaction",
           "--command",
-          `${restoreGuard(expectedAppliedId)}\n${publicOnly}\n${buildPreserveAuthSql()}\nDROP SCHEMA IF EXISTS public CASCADE;`,
+          `${restoreGuard(expectedAppliedId)}\n${publicOnly}\n${noPublicExtensions}\n${buildPreserveAuthSql()}\nDROP SCHEMA IF EXISTS public CASCADE;`,
           "--file",
           schema,
           // pg_dump emits public's ACL as a delta from its initial privileges.

@@ -873,4 +873,219 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await rm(directory, { recursive: true, force: true });
     }
   }, 30_000);
+
+  test("restore refuses when owner administers an app role without inheriting (USAGE)", async () => {
+    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
+    await admin.connect();
+    const suffix = randomUUID().replaceAll("-", "");
+    const database = `restore_noinherit_${suffix}`;
+    const owner = `restore_owner_${suffix}`;
+    const appRole = `restore_app_${suffix}`;
+    const directory = await mkdtemp(join(tmpdir(), "restore-noinherit-"));
+    const ownerUrl = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    ownerUrl.pathname = `/${database}`;
+    ownerUrl.username = owner;
+    ownerUrl.password = "local-owner-password";
+    const superUrl = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    superUrl.pathname = `/${database}`;
+    const superClient = new pg.Client({ connectionString: superUrl.href });
+    const ownerClient = new pg.Client({ connectionString: ownerUrl.href });
+    try {
+      await admin.query(
+        `CREATE ROLE "${owner}" LOGIN PASSWORD 'local-owner-password' NOSUPERUSER NOINHERIT`,
+      );
+      await admin.query(`CREATE ROLE "${appRole}" NOLOGIN`);
+      await admin.query(`GRANT "${appRole}" TO "${owner}" WITH ADMIN OPTION`);
+      await admin.query(`CREATE DATABASE "${database}" OWNER "${owner}"`);
+      await superClient.connect();
+      await superClient.query(
+        `SET ROLE "${appRole}";
+         ALTER DEFAULT PRIVILEGES FOR ROLE "${appRole}" IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;
+         RESET ROLE;`,
+      );
+      await ownerClient.connect();
+      expect(
+        (
+          await ownerClient.query(
+            "SELECT pg_has_role(current_user, $1, 'USAGE') AS usage, pg_has_role(current_user, $1, 'MEMBER') AS member",
+            [appRole],
+          )
+        ).rows[0],
+      ).toEqual({ usage: false, member: true });
+      await ownerClient.query(
+        "CREATE TABLE public.sentinel (value text); INSERT INTO public.sentinel VALUES ('before')",
+      );
+      const adapter = new PgDumpRestorePoints({ directory });
+      const point = await adapter.create({ databaseUrl: ownerUrl.href, id: "before" });
+      await ownerClient.query("UPDATE public.sentinel SET value = 'after'");
+      await expect(adapter.restore({ databaseUrl: ownerUrl.href, point })).rejects.toThrow(
+        /administers or belongs to this role without USAGE/,
+      );
+      expect((await ownerClient.query("SELECT value FROM public.sentinel")).rows[0].value).toBe(
+        "after",
+      );
+    } finally {
+      await ownerClient.end().catch(() => {});
+      await superClient.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS "${appRole}"`);
+      await admin.query(`DROP ROLE IF EXISTS "${owner}"`);
+      await admin.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("restore refuses with a clear error when an extension is installed in public (while create still succeeds)", async () => {
+    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
+    await admin.connect();
+    const database = `restore_ext_${randomUUID().replaceAll("-", "")}`;
+    const directory = await mkdtemp(join(tmpdir(), "restore-ext-"));
+    const url = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    url.pathname = `/${database}`;
+    const client = new pg.Client({ connectionString: url.href });
+    try {
+      await admin.query(`CREATE DATABASE "${database}"`);
+      await client.connect();
+      await client.query("CREATE EXTENSION citext SCHEMA public");
+      await client.query(
+        "CREATE TABLE public.items (code citext); INSERT INTO public.items VALUES ('before')",
+      );
+      const adapter = new PgDumpRestorePoints({ directory });
+      const point = await adapter.create({ databaseUrl: url.href, id: "before" });
+      await client.query("UPDATE public.items SET code = 'after'");
+      await expect(adapter.restore({ databaseUrl: url.href, point })).rejects.toThrow(
+        /Cannot undo migration: public schema contains extensions \("citext"\) that would be dropped by DROP SCHEMA public CASCADE\./,
+      );
+      expect(
+        (await client.query("SELECT extname FROM pg_extension WHERE extname = 'citext'")).rowCount,
+      ).toBe(1);
+      expect((await client.query("SELECT code::text FROM public.items")).rows[0].code).toBe(
+        "after",
+      );
+    } finally {
+      await client.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      await admin.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("restore preserves policy roles, relforcerowsecurity, column ACLs, and type owners", async () => {
+    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
+    await admin.connect();
+    const suffix = randomUUID().replaceAll("-", "");
+    const database = `restore_acl_${suffix}`;
+    const owner = `restore_owner_${suffix}`;
+    const policyRole = `restore_policy_${suffix}`;
+    const typeOwner = `restore_type_${suffix}`;
+    const directory = await mkdtemp(join(tmpdir(), "restore-acl-"));
+    const ownerUrl = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    ownerUrl.pathname = `/${database}`;
+    ownerUrl.username = owner;
+    ownerUrl.password = "local-owner-password";
+    const client = new pg.Client({ connectionString: ownerUrl.href });
+    const snapshot = async () => ({
+      policies: (
+        await client.query(
+          `SELECT p.polname, c.relname, p.polcmd,
+                  ARRAY(SELECT r.rolname::text FROM pg_roles r WHERE r.oid = ANY(p.polroles) ORDER BY r.rolname) AS roles
+             FROM pg_policy p
+             JOIN pg_class c ON c.oid = p.polrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public'
+            ORDER BY c.relname, p.polname`,
+        )
+      ).rows,
+      rls: (
+        await client.query(
+          `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+             FROM pg_class c
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'guarded'`,
+        )
+      ).rows,
+      columnAcls: (
+        await client.query(
+          `SELECT a.attname, a.attacl::text AS acl
+             FROM pg_attribute a
+             JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relname = 'guarded' AND a.attnum > 0
+            ORDER BY a.attnum`,
+        )
+      ).rows,
+      typeOwners: (
+        await client.query(
+          `SELECT t.typname, pg_get_userbyid(t.typowner) AS owner
+             FROM pg_type t
+             JOIN pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = 'public' AND t.typname = 'status_kind'`,
+        )
+      ).rows,
+    });
+    try {
+      await admin.query(
+        `CREATE ROLE "${owner}" LOGIN PASSWORD 'local-owner-password' NOSUPERUSER BYPASSRLS`,
+      );
+      await admin.query(`CREATE ROLE "${policyRole}" NOLOGIN`);
+      await admin.query(`CREATE ROLE "${typeOwner}" NOLOGIN`);
+      await admin.query(`GRANT "${typeOwner}" TO "${owner}"`);
+      await admin.query(`CREATE DATABASE "${database}" OWNER "${owner}"`);
+      await client.connect();
+      await client.query(`
+        GRANT CREATE ON SCHEMA public TO "${typeOwner}";
+        CREATE TYPE public.status_kind AS ENUM ('open', 'closed');
+        ALTER TYPE public.status_kind OWNER TO "${typeOwner}";
+        CREATE TABLE public.guarded (
+          id int primary key,
+          visible_col text NOT NULL,
+          secret_col text NOT NULL,
+          status public.status_kind NOT NULL
+        );
+        ALTER TABLE public.guarded ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.guarded FORCE ROW LEVEL SECURITY;
+        CREATE POLICY guarded_read ON public.guarded FOR SELECT TO "${policyRole}" USING (true);
+        GRANT SELECT (visible_col) ON public.guarded TO "${policyRole}";
+        INSERT INTO public.guarded VALUES (1, 'v1', 's1', 'open');
+      `);
+      const before = await snapshot();
+      expect(before.policies).toEqual([
+        { polname: "guarded_read", relname: "guarded", polcmd: "r", roles: [policyRole] },
+      ]);
+      expect(before.rls).toEqual([
+        { relname: "guarded", relrowsecurity: true, relforcerowsecurity: true },
+      ]);
+      expect(before.columnAcls.find((row) => row.attname === "visible_col")?.acl).toContain(
+        `${policyRole}=r/${owner}`,
+      );
+      expect(before.columnAcls.find((row) => row.attname === "secret_col")?.acl).toBeNull();
+      expect(before.typeOwners).toEqual([{ typname: "status_kind", owner: typeOwner }]);
+
+      const adapter = new PgDumpRestorePoints({ directory });
+      const point = await adapter.create({ databaseUrl: ownerUrl.href, id: "before" });
+
+      await client.query(`
+        ALTER TABLE public.guarded NO FORCE ROW LEVEL SECURITY;
+        DROP POLICY guarded_read ON public.guarded;
+        REVOKE SELECT (visible_col) ON public.guarded FROM "${policyRole}";
+        ALTER TYPE public.status_kind OWNER TO "${owner}";
+        UPDATE public.guarded SET visible_col = 'mutated';
+      `);
+      expect(await snapshot()).not.toEqual(before);
+
+      await adapter.restore({ databaseUrl: ownerUrl.href, point });
+      expect(await snapshot()).toEqual(before);
+      expect(
+        (await client.query("SELECT visible_col FROM public.guarded")).rows[0].visible_col,
+      ).toBe("v1");
+    } finally {
+      await client.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS "${typeOwner}"`);
+      await admin.query(`DROP ROLE IF EXISTS "${policyRole}"`);
+      await admin.query(`DROP ROLE IF EXISTS "${owner}"`);
+      await admin.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

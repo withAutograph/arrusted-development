@@ -76,6 +76,15 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 | `PRODUCTION_APP_DATABASE_URL` | `migrate:rehearse` only | Production database URL used as a safety guard so rehearsal never runs against production. |
 | `BETTER_AUTH_URL` | Behind a reverse proxy / `reset-link` | Canonical public app origin (e.g. `https://crm.example.com`). |
 
+## Runtime Login Rotation & Rebind Recovery
+
+- **Rotating the runtime password (same role name):** `arrusted migrate` never resets an existing runtime role's password on rerun. Note that `ALTER ROLE "<runtime_role>" WITH PASSWORD '<new_password>';` immediately replaces the password for new connections (so coordinate a brief maintenance window or swap to a new role via the rebind steps below), then update `APP_DATABASE_URL` (and `AUTH_DATABASE_URL` if split) in your hosting environment, redeploy, and verify reads/writes.
+- **Changing the runtime or auth role name (fail-closed `AUTH_SCHEMA` guard):** `arrusted migrate` refuses to rebind an existing `AUTH_SCHEMA` while `<authSchema>.member` still carries an `autograph_member_kernel` trigger bound to the old runtime login or while any other login still holds grants on `<authSchema>` or its Better Auth tables. To intentionally rebind an app to a new login during a maintenance window using the owner connection (`MIGRATION_DATABASE_URL`):
+  1. Drop the existing `autograph_member_kernel` trigger on `<authSchema>.member` (`DROP TRIGGER IF EXISTS autograph_member_kernel ON "<authSchema>"."member";`).
+  2. Revoke the old login's privileges on `<authSchema>` and its Better Auth tables (`REVOKE ALL ON ALL TABLES IN SCHEMA "<authSchema>" FROM "<old_role>";` and `REVOKE ALL ON SCHEMA "<authSchema>" FROM "<old_role>";`, plus any `ALTER DEFAULT PRIVILEGES` grants if applicable).
+  3. Update `APP_DATABASE_URL` (and `AUTH_DATABASE_URL` if split) to the new role name and password, then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `autograph_member_kernel` trigger for the new login).
+  4. Redeploy the app with the updated URLs and drop the retired login once traffic has drained.
+
 ## Typed Drafts & Agent Runs
 
 The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.2`). Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
