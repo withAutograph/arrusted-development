@@ -62,24 +62,34 @@
 - [ ] **Canonical `migrate.ts` / `restore-points.ts` move + starter `app/` cutover to `@arrusted/{core,auth,ui}`** ([#27](https://github.com/withAutograph/arrusted-development/issues/27), closes [#19](https://github.com/withAutograph/arrusted-development/issues/19)):
   - Move `migrate.ts` and `restore-points.ts` canonically into `packages/arrusted/core`.
   - Cut starter `app/` over to `@arrusted/{core,auth,ui}` using the custom-pages + grid pattern validated by early alpha apps (or add a minimal `app/scripts/people.ts` wrapper earlier if needed to close #19 before full cutover).
-- [ ] **`0.1` Runtime & Undo Hardening** ([#26](https://github.com/withAutograph/arrusted-development/issues/26)):
-  - `@arrusted/core` route hardening (`?dry_run=true` not mutating, bounded reads, runtime login rotation recovery docs).
-  - Managed-Postgres undo edge cases (refuse when owner administers without inheriting app role, `public` extensions, policy roles / `relforcerowsecurity` / column ACLs / type owners).
+- [x] **`0.1` Runtime & Undo Hardening** ([#26](https://github.com/withAutograph/arrusted-development/issues/26)):
+  - `arrusted` route hardening (`?dry_run=true` non-mutating, bounded `recordsGET`, runtime login rotation & rebind recovery docs).
+  - Managed-Postgres undo edge cases (refuse when owner administers/belongs to an app role without `USAGE` inheritance, refuse dropping `public` extensions, and Postgres regression tests for policy roles, `relforcerowsecurity`, column ACLs, and type owners).
 - [ ] **Separate Templates Repository (`arrusted-templates`)** ([#28](https://github.com/withAutograph/arrusted-development/issues/28)):
   - Extract `domain-libs/*` starter schemas as copyable CUE templates and optional design-system theme presets into a separate low-risk repo.
 
 ---
 
+## `0.2` UX & Product-Architecture Alignment ("One App, Two Doors")
+
+- **Web-complete invariant:** Every framework workflow (CRUD, Canvas, Draft Review, CSV/Connector Mapping) works 100% end-to-end in the browser with no AI host required.
+- **Shared operational state across hosts:** Every Canvas `work_session` is Postgres-owned by the app, not locked to Claude/Codex/Antigravity/Cursor. All sessions appear in one unified editable web list and can be resumed from any MCP host via a host-agnostic *"Continue in an agent"* handoff (copying a prompt with `session_id` + optional provenance badge), plus a top-nav corner Agent/MCP popover (connect status, pending agent drafts, handoff).
+- **Parity model:** 100% behavioral parity in auto-generated MCP tools (same permissions, validation, drafts, approvals); selective visual parity in bounded, task-shaped MCP App views only (**Canvas**, **Import/Mapping**, **Draft Review**) — never mirror the full Next.js app shell inside an AI host. Custom Next.js pages participate via shared schema/domain MCP tools + deep links.
+- **In-app AI posture:** Keep general `agent-chat` dead (no global chat toggle). Persistent multi-turn agent work lives in external MCP hosts; in-app AI is scoped strictly to bounded, inline one-shot proposals (*"Suggest mapping"*, *"Resolve references"*, *"Explain conflicts"*).
+
+---
+
 ## `0.2` Product Horizon (Explicitly Deferred From `0.1`)
 
-- [ ] **`@arrusted/canvas` + Policy-Aware Drafts & Agent Runs** ([#29](https://github.com/withAutograph/arrusted-development/issues/29)):
-  - Finish `#1812` (policy-enabled draft staging, `change_set_diff`, revert, `recent_activity`, and history `actor`/notes disclosure) + policy-aware `agent_run` recording + `#1825`/`#1847` (`allow_agent_mainline: true`), and package `@arrusted/canvas`.
-- [ ] **Hosted `/reset-password` UI + one-time invite links** in `@arrusted/auth` / `@arrusted/ui` ([#30](https://github.com/withAutograph/arrusted-development/issues/30)).
-- [ ] **MCP-App CSV/Data Importer & Retire `external_key`** ([#31](https://github.com/withAutograph/arrusted-development/issues/31)):
-  - Build an MCP App rendered inside the user's host coding agent, reusing deterministic `csv-workspace`, preview UI, and `agents/reference-resolution`.
+- [x] **`arrusted/canvas` + Lighter Draft Approvals** (PR #93, closes [#45](https://github.com/withAutograph/arrusted-development/issues/45), part of [#29](https://github.com/withAutograph/arrusted-development/issues/29)):
+  - Exported `arrusted/canvas`, `arrusted/canvas/client`, `arrusted/canvas/server`, and `arrusted/canvas/protocol` alongside `agent_writes.allow_mainline` and `$historyActorId`/`$historyNotes`.
+  - Policy-enabled SQL runtime support for drafts, `change_set_diff`, `revert`, `recent_activity`, and `agent_run` recording (`#29` remaining tail) is deferred to `0.3` (full design spec saved on [#29](https://github.com/withAutograph/arrusted-development/issues/29)).
+- [x] **Hosted `/reset-password` UI + one-time invite links** in `arrusted/auth` / `arrusted/ui` ([#30](https://github.com/withAutograph/arrusted-development/issues/30)).
+- [ ] **Web-First Ingestion & Mapping Component + Retire `external_key`** ([#31](https://github.com/withAutograph/arrusted-development/issues/31)):
+  - Build a web-first, host-agnostic Ingestion & Mapping component (also mounted as a bounded MCP App) shared by both one-off CSV uploads (`#31`) and recurring connectors (`#32`), with **Mapping** as a first-class saved artifact (`source → map → preview diff → commit`), deterministic browser preparation, and a *"needs mapping"* queue for connector drift.
   - Retire `records:import --key` and legacy `external_key` in favor of `is_unique` field matching + client-generated UUIDs (`new_record_id`).
 - [ ] **Lightweight Integration Convention (`importRecords()`)** ([#32](https://github.com/withAutograph/arrusted-development/issues/32)):
-  - Provider-neutral `importRecords({ table, source, records })` helper + starter `connections` / `sync_log` table template + `add-integration` skill for MCP-pull crons and webhook-push routes.
+  - Provider-neutral `importRecords({ table, source, records })` helper sharing the `#31` Mapping artifact + starter `connections` / `sync_log` table template + `add-integration` skill for MCP-pull crons and webhook-push routes.
 - [ ] **Managed-Postgres Undo Without Local `libpq` & Restore Conversational Pre-Build Design Flow** ([#33](https://github.com/withAutograph/arrusted-development/issues/33)):
   - Option to use Neon branch snapshots via API without local `pg_dump`/`pg_restore`.
   - Bring forward the conversational pre-build design workflow from `app-builder` / `arrusted-development-v1`.

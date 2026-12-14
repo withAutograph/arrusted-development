@@ -139,7 +139,8 @@ async function sync(path: string) {
   }
 }
 
-// Only public and marked Better Auth app schemas (auth_*) are permitted; unmarked schemas fail closed.
+// Only public and marked Better Auth app schemas (auth_*) are permitted; unmarked schemas
+// and extensions that would be dropped by `DROP SCHEMA public CASCADE` fail closed.
 const publicOnly = `DO $$ BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_namespace
@@ -152,6 +153,23 @@ const publicOnly = `DO $$ BEGIN
       )
   ) THEN
     RAISE EXCEPTION 'Restore requires a database dedicated to the public schema';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE n.nspname = 'public'
+    UNION ALL
+    SELECT 1 FROM pg_depend d_ext
+    JOIN pg_depend d_ns
+      ON d_ns.classid = d_ext.classid
+     AND d_ns.objid = d_ext.objid
+     AND d_ns.objsubid = d_ext.objsubid
+    WHERE d_ext.deptype = 'e'
+      AND d_ext.refclassid = 'pg_extension'::regclass
+      AND d_ns.refclassid = 'pg_namespace'::regclass
+      AND d_ns.refobjid = 'public'::regnamespace
+  ) THEN
+    RAISE EXCEPTION 'Restore refuses to drop extensions installed in or owning objects in the public schema';
   END IF;
 END $$;`;
 
@@ -643,11 +661,14 @@ export class PgDumpRestorePoints implements RestorePoints {
             "--output",
             rolesFile,
             "--command",
-            "SELECT json_object_agg(rolname, pg_has_role(current_user, oid, 'USAGE')) FROM pg_roles",
+            "SELECT json_object_agg(rolname, json_build_object('usage', pg_has_role(current_user, oid, 'USAGE'), 'member', pg_has_role(current_user, oid, 'MEMBER'))) FROM pg_roles",
           ],
           databaseUrl,
         );
-        const roles = JSON.parse(await readFile(rolesFile, "utf8")) as Record<string, boolean>;
+        const roles = JSON.parse(await readFile(rolesFile, "utf8")) as Record<
+          string,
+          { usage: boolean; member: boolean }
+        >;
         entries = entries.filter((entry) => {
           if (!defaultAcl(entry)) return true;
           // Only schema-local defaults are additive; never skip a global default
@@ -658,7 +679,13 @@ export class PgDumpRestorePoints implements RestorePoints {
           if (owner === undefined || !Object.hasOwn(roles, owner)) {
             throw new Error("Cannot identify an archived DEFAULT ACL owner; restore refused.");
           }
-          if (roles[owner]) return true;
+          const role = roles[owner]!;
+          if (role.usage) return true;
+          if (role.member) {
+            throw new Error(
+              `Cannot restore public DEFAULT ACL for role ${JSON.stringify(owner)}: the restore login administers or belongs to this role without USAGE (inheritance). Grant INHERIT/USAGE on ${JSON.stringify(owner)} or run undo as a role with USAGE.`,
+            );
+          }
           console.warn(
             `Skipped public DEFAULT ACL for role ${JSON.stringify(owner)}: the restore login cannot change its default privileges. These schema-local grants will be absent after undo; a role administrator must reapply them if needed.`,
           );
