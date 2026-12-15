@@ -693,7 +693,7 @@ fn apply_contract_round_trips_through_json_match_generated_sql_client() {
 
     let mut malformed = serde_json::to_value(&request).unwrap();
     malformed["idempotency_key"] = json!("numeric-number");
-    malformed["writes"][0]["record_key"]["value"] = json!("record-2");
+    malformed["writes"][0]["new_record_id"] = json!(fixture_record_id("record-2").to_string());
     malformed["writes"][0]["values"]["quantity"]["value"] = json!(12.5);
     let envelope = error(
         fixture

@@ -11354,10 +11354,9 @@ fn ensure_record_table(
         .tables
         .contains(&physical_model.record_table)
     {
-        validate_columns_against(
+        validate_record_table_columns(
             postgres_catalog,
             &physical_model.record_table,
-            &record_table_columns(),
             postgres_catalog.columns(&physical_model.record_table),
         )?;
     }
@@ -11606,10 +11605,9 @@ fn validate_record_table_contract(
     let pkey_name = constraint_name(&physical_model.record_table, "pkey");
     let tenant_key_name = constraint_name(&physical_model.record_table, "tenant_id_key");
     postgres_catalog.validate_table_exists(&physical_model.record_table)?;
-    validate_columns_against(
+    validate_record_table_columns(
         postgres_catalog,
         &physical_model.record_table,
-        &record_table_columns(),
         postgres_catalog.columns(&physical_model.record_table),
     )?;
     validate_key_constraint(
@@ -13654,6 +13652,32 @@ fn agent_run_columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("compiled_preview_ids", "jsonb", true).with_default("'[]'"),
         ColumnSpec::new("created_at", "timestamp with time zone", true).with_default("now()"),
     ]
+}
+
+fn validate_record_table_columns(
+    postgres_catalog: &PostgresCatalogSnapshot,
+    table_name: &str,
+    actual: &[ActualColumn],
+) -> Result<(), DbError> {
+    // Non-destructive upgrades from pre-0.2 schemas retain a nullable `external_key` column
+    // on `{model}_record`. Accept that legacy column while still rejecting unrelated columns.
+    let filtered: Vec<ActualColumn> = actual
+        .iter()
+        .filter(|column| {
+            !(column.name == "external_key"
+                && column.data_type == "text"
+                && !column.not_null
+                && column.default.is_none()
+                && column.owned_sequence.is_none())
+        })
+        .cloned()
+        .collect();
+    validate_columns_against(
+        postgres_catalog,
+        table_name,
+        &record_table_columns(),
+        &filtered,
+    )
 }
 
 fn record_table_columns() -> Vec<ColumnSpec> {

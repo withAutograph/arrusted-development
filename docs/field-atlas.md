@@ -19,7 +19,7 @@ Every model is stored as **two tables**, app- and customer-scoped:
 - **`{model}_record`** — record identity. Columns: `id` (uuid, PK), `app_id`, `customer_id`. One row per record, ever.
 - **`{model}_version`** — effective-dated full snapshots. Columns include `record_id` → record, `change_set_id`, `stage` (`draft` | `mainline` | `discarded` | `reverted`), `effective_start` / `effective_end` (inclusive business-effective boundaries), `created_at` / `applied_at` (lifecycle audit timestamps, not a transaction-validity interval), `tombstones_record` / `untombstones_record`, `custom_fields` (jsonb), `provenance`, plus one column per declared field. A write overlays the prior snapshot (omitted fields inherit).
 
-Records are addressed by **`RecordKey`** = `RecordId(uuid)`.
+Records are addressed by **`RecordKey`** = `RecordId(uuid)` (permanent UUID addressing) or `LookupOrCreate` (label-based lookup relation resolution).
 
 All models use effective-dated row versions. The kernel does not expose
 transaction-validity intervals or an "as recorded at" system-time query, so

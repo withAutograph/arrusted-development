@@ -250,6 +250,14 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         );
     }
 
+    let version_count_before: i64 = database
+        .client
+        .query_one(
+            "select count(*) from record_version where record_id = $1",
+            &[&fixture_record_id("record", "guarded")],
+        )
+        .expect("inspect guarded version count before conflict")
+        .get(0);
     let missing = json!({
         "app_id": APP_ID, "customer_id": customer_id, "schema_revision_id": 1,
         "actor_id": "tester",
@@ -271,17 +279,29 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
             details: vec![],
         }
     );
-    let persisted: i64 = database
+    let version_count_after: i64 = database
         .client
         .query_one(
-            "select count(*) from record_record where id = $1",
-            &[&fixture_record_id("record", "missing-guarded")],
+            "select count(*) from record_version where record_id = $1",
+            &[&fixture_record_id("record", "guarded")],
         )
-        .expect("inspect rolled-back subject reservation")
+        .expect("inspect guarded version count after conflict")
         .get(0);
     assert_eq!(
-        persisted, 0,
-        "guard failure must not create an external-key subject"
+        version_count_after, version_count_before,
+        "guard failure must not persist a new version on the targeted record"
+    );
+    let receipt_count: i64 = database
+        .client
+        .query_one(
+            "select count(*) from change_set where app_id = $1 and customer_id = $2 and idempotency_key = $3",
+            &[&APP_ID, &customer_id, &"version-missing"],
+        )
+        .expect("inspect rolled-back change_set receipt")
+        .get(0);
+    assert_eq!(
+        receipt_count, 0,
+        "guard failure must not leave a change_set receipt"
     );
 }
 
