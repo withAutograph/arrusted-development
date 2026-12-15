@@ -1,8 +1,8 @@
 import "server-only";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ResilientPool } from "./pool";
 import { headers } from "next/headers";
+import { readCanvasMcpAppHtml } from "arrusted/canvas/mcp-app";
 import {
   createCanvasHost,
   createLegacyAgentSession,
@@ -154,16 +154,7 @@ export const canvas = createCanvasHost({
       claudeDomain: claudeFrameDomain(
         agentResourceIdentifier(requiredEnv("BETTER_AUTH_URL"), appId),
       ),
-      html: async () => {
-        try {
-          return readFileSync(
-            path.resolve(process.cwd(), "../packages/canvas-host/dist/mcp-app.html"),
-            "utf8",
-          );
-        } catch {
-          return null;
-        }
-      },
+      html: readCanvasMcpAppHtml,
       agGridLicenseKey: null,
       agChartsLicenseKey: process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY?.trim() || null,
     }),

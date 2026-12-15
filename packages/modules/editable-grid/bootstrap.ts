@@ -9,6 +9,7 @@
 import { LicenseManager } from "ag-grid-enterprise";
 import { ModuleRegistry } from "ag-grid-community";
 import { AllEnterpriseModule } from "ag-grid-enterprise";
+import { markAdvancedGridBootstrapped } from "./grid-state";
 
 let bootstrapped = false;
 
@@ -32,5 +33,6 @@ export function bootstrapAgGrid(options: {
   }
   LicenseManager.setLicenseKey(licenseKey ?? "");
   ModuleRegistry.registerModules([AllEnterpriseModule]);
+  markAdvancedGridBootstrapped();
   bootstrapped = true;
 }

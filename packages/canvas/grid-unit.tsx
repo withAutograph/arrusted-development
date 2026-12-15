@@ -11,6 +11,11 @@ import type {
   SelectionChangedEvent,
 } from "@modules/editable-grid";
 import { EditableRowVersionGrid } from "@modules/editable-grid/EditableRowVersionGrid";
+import { TieredEditableRowVersionGrid } from "@modules/editable-grid/TieredEditableRowVersionGrid";
+import {
+  isAdvancedGridBootstrapped,
+  isBasicGridBootstrapped,
+} from "@modules/editable-grid/grid-state";
 import type {
   FieldOverrides,
   RelationOption,
@@ -1216,6 +1221,7 @@ export function GridUnit({
     !beyondOffset;
   const canLoadMoreRef = useRef(canLoadMore);
   canLoadMoreRef.current = canLoadMore;
+  const useBasicGrid = !isAdvancedGridBootstrapped() && isBasicGridBootstrapped();
   const onGridReady: EditableRowVersionGridSurfaceProps["onGridReady"] = (event) => {
     api.current = event.api as unknown as GridApi;
     // Row checkboxes stay centred in taller (staged-with-note) rows.
@@ -1228,7 +1234,9 @@ export function GridUnit({
       resizable: false,
       suppressHeaderMenuButton: true,
     });
-    event.api.addEventListener("cellSelectionChanged", onCellSelection);
+    if (!useBasicGrid) {
+      event.api.addEventListener("cellSelectionChanged", onCellSelection);
+    }
     // Scrolling to the last rows reads the next page.
     event.api.addEventListener("bodyScrollEnd", () => {
       const last = event.api.getLastDisplayedRowIndex();
@@ -1288,6 +1296,33 @@ export function GridUnit({
           <Message>
             {where.length > 0 ? "No records match this filter." : `No ${noun} records yet.`}
           </Message>
+        ) : useBasicGrid ? (
+          <TieredEditableRowVersionGrid
+            analytics="basic"
+            {...surfaceProps}
+            columnDefs={columnDefs}
+            getRowHeight={getRowHeight}
+            onGridReady={onGridReady}
+            rowSelection={{
+              mode: "multiRow",
+              checkboxes: true,
+              headerCheckbox: true,
+              enableClickSelection: false,
+            }}
+            onSelectionChanged={onSelectionChanged}
+            onCellClicked={({ rowKey, fieldId }) => {
+              // The open control is its own button; a cell click only selects or edits.
+              if (fieldId === openColumnId) return;
+              const { unitId: own, modelId: ownModel } = selectRef.current;
+              selectRef.current.select({
+                kind: "cells",
+                unit_id: own,
+                model_id: ownModel,
+                cells: [{ record_id: rowKey, field_id: fieldId }],
+              });
+              onCellClicked?.({ recordId: rowKey, fieldId });
+            }}
+          />
         ) : (
           <EditableRowVersionGrid
             {...surfaceProps}

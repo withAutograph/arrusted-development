@@ -38,6 +38,31 @@ cpSync(
   path.join(assetsDir, "single-organization-membership.sql"),
 );
 
+// Build the MIT community-only Canvas MCP App HTML bundle and copy into assets/.
+const canvasHostDir = path.join(repoRoot, "packages/canvas-host");
+const mcpAppBuild = spawnSync("bun", ["run", "build"], {
+  cwd: canvasHostDir,
+  encoding: "utf8",
+  stdio: "inherit",
+});
+if (mcpAppBuild.status !== 0) {
+  process.exit(mcpAppBuild.status ?? 1);
+}
+const builtMcpAppPath = path.join(canvasHostDir, "dist/mcp-app.html");
+const mcpAppHtml = readFileSync(builtMcpAppPath, "utf8");
+if (mcpAppHtml.includes("LicenseManager") || mcpAppHtml.includes("AllEnterpriseModule")) {
+  throw new Error(
+    "Build invariant violated: assets/mcp-app.html must not bundle commercial AG Grid/Charts Enterprise code.",
+  );
+}
+const maxMcpAppBytes = 4_500_000;
+if (Buffer.byteLength(mcpAppHtml, "utf8") > maxMcpAppBytes) {
+  throw new Error(
+    `Build invariant violated: assets/mcp-app.html (${Buffer.byteLength(mcpAppHtml, "utf8")} bytes) exceeds the ${maxMcpAppBytes}-byte response budget.`,
+  );
+}
+cpSync(builtMcpAppPath, path.join(assetsDir, "mcp-app.html"));
+
 const coreEntries = [
   "src/index.ts",
   "src/data.ts",
@@ -71,7 +96,7 @@ const canvasClientEntries = [
   "src/canvas/charts-advanced.ts",
 ];
 
-const canvasServerEntries = ["src/canvas/server.ts"];
+const canvasServerEntries = ["src/canvas/server.ts", "src/canvas/mcp-app.ts"];
 
 const nodeExternals = [
   "pg",

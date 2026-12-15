@@ -965,6 +965,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           revision: session.revision,
           status: session.status,
           pinned: session.pinned,
+          updated_at: session.updated_at,
         }));
       }
       case "create_session": {

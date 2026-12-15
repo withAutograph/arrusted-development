@@ -11,6 +11,7 @@ import {
 import { ChevronDown, Plus, Search } from "@autograph/icons";
 import type { WorkSessionRequest } from "@autograph/generated-app-runtime/data";
 
+import { CopySessionButton } from "./agent-handoff";
 import {
   failureMessage,
   type CanvasClient,
@@ -330,6 +331,13 @@ export function SessionsMenu({
                           >
                             Duplicate
                           </Button>
+                          <CopySessionButton
+                            intent="secondary"
+                            sessionId={item.id}
+                            size="xs"
+                            title={item.title}
+                            onCopied={() => setRow(null)}
+                          />
                           <Button
                             intent="secondary"
                             size="xs"

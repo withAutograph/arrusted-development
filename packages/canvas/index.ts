@@ -70,6 +70,11 @@ export type { UnitSession } from "./use-canvas-session";
 // The assembled canvas a host mounts.
 export { Canvas, unitModelId, type CanvasProps } from "./canvas";
 export {
+  CopySessionButton,
+  formatAgentSessionPrompt,
+  type AgentSessionPromptInput,
+} from "./agent-handoff";
+export {
   CanvasPlane,
   fitScale,
   type PlaneFocus,
