@@ -190,11 +190,10 @@ listed above.
 
 ## Source Identity
 
-Do not use model `external_key` for provider ids. It is within-batch authoring
-plumbing, not integration identity. Hashing or prefixing an Ampersand
-installation id, QuickBooks id, source record ref, or recipe source ref does not
-change that; compiler-emitted `RecordKey::ExternalKey` for provider/source
-identity is still a boundary violation.
+Do not overload kernel record identity with provider ids. The kernel addresses
+records only by UUID (`RecordKey::RecordId`), not by provider/source strings.
+Hashing or prefixing an Ampersand installation id, QuickBooks id, source record
+ref, or recipe source ref does not turn it into a generic integration identity.
 
 Ampersand supports installation identity: each webhook carries installation and
 group context, and Ampersand APIs can fetch installation state. Multiple
@@ -214,8 +213,7 @@ reference to an existing canonical record. They must not target the canonical
 record unless the app recipe both enables the mutation and provides a
 deterministic app-owned match. Create-only recipes should either compile
 keyless writes that the app-owned persistence bridge rejects as duplicate source
-identity, or return a structured no-op/conflict before kernel apply. They must
-not turn the provider id into model `external_key` to make repeats addressable.
+identity, or return a structured no-op/conflict before kernel apply.
 
 For QuickBooks read deliveries, the vendor app policy persists the stable
 source identity in write-row provenance: `source_record_ref` names the app-owned
@@ -226,7 +224,7 @@ mainline version provenance, reads the visible row `FOR UPDATE`, and only then
 supplies a kernel `record_id` target for a matched update in the same
 transaction as provider-clear checks and kernel apply. New source refs remain
 keyless creates. Caller-supplied kernel `record_key` values are rejected for
-trusted integration writes, so QuickBooks ids never enter model `external_key`.
+trusted integration writes.
 
 Reject update/delete events when the app recipe cannot deterministically match
 the affected canonical record.

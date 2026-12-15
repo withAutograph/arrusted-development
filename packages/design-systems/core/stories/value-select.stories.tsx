@@ -8,7 +8,7 @@ const OPTIONS = ["Enabled", "Pending", "Archived"] as const;
 
 function editorContext(valueOptions: readonly string[]): EditorContext {
   return {
-    rowKey: { type: "external_key", value: "item-alpha" },
+    rowKey: { type: "record_id", value: "item-alpha" },
     fieldId: "status",
     fieldType: { type: "text", label: "Status", valueOptions: [...valueOptions] },
     asOf: "2026-09-01",

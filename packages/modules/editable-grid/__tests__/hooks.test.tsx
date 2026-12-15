@@ -1031,7 +1031,7 @@ describe("editable-grid library hooks", () => {
                   level: { type: "text", value: "L4" },
                 },
                 {
-                  recordKey: { type: "external_key", value: "imp-position-1" },
+                  recordKey: { type: "record_id", value: "imp-position-1" },
                 },
               );
             }}
@@ -1062,7 +1062,7 @@ describe("editable-grid library hooks", () => {
     const payload = client.postJson.mock.calls[0]![1] as ApplyChangeSet;
     expect(payload.writes).toHaveLength(1);
     const write = payload.writes[0]!;
-    expect(write.record_key).toEqual({ type: "external_key", value: "imp-position-1" });
+    expect(write.record_key).toEqual({ type: "record_id", value: "imp-position-1" });
     expect(write.values!.title).toEqual({ type: "text", value: "Edited After Stage" });
   });
 

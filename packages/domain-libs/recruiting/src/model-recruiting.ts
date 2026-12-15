@@ -11,69 +11,69 @@ function managedField<T extends FieldDefinition>(field: T): T {
 
 const JOB_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "open",
+    seed_id: "open",
     values: { name: "Open", known_aliases: ["active"] },
   },
   {
-    external_key: "archived",
+    seed_id: "archived",
     values: { name: "Archived", known_aliases: ["closed"] },
   },
 ];
 
 const OPENING_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "open",
+    seed_id: "open",
     values: { name: "Open", known_aliases: ["active"] },
   },
   {
-    external_key: "closed",
+    seed_id: "closed",
     values: {
       name: "Closed",
       known_aliases: ["filled", "closed"],
     },
   },
   {
-    external_key: "draft",
+    seed_id: "draft",
     values: { name: "Draft", known_aliases: ["draft"] },
   },
   {
-    external_key: "archived",
+    seed_id: "archived",
     values: {
       name: "Archived",
       known_aliases: ["archived"],
     },
   },
   {
-    external_key: "pending",
+    seed_id: "pending",
     values: { name: "Pending", known_aliases: ["pending"] },
   },
 ];
 
 const CANDIDATE_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "prospect",
+    seed_id: "prospect",
     values: {
       name: "Prospect",
       known_aliases: ["prospect"],
     },
   },
   {
-    external_key: "active",
+    seed_id: "active",
     values: { name: "Active", known_aliases: ["active"] },
   },
   {
-    external_key: "hired",
+    seed_id: "hired",
     values: { name: "Hired", known_aliases: ["hired"] },
   },
   {
-    external_key: "rejected",
+    seed_id: "rejected",
     values: {
       name: "Rejected",
       known_aliases: ["rejected"],
     },
   },
   {
-    external_key: "withdrawn",
+    seed_id: "withdrawn",
     values: {
       name: "Withdrawn",
       known_aliases: ["withdrawn"],
@@ -83,58 +83,58 @@ const CANDIDATE_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const CANDIDATE_SOURCE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "inbound",
+    seed_id: "inbound",
     values: { name: "Inbound", known_aliases: ["inbound"] },
   },
   {
-    external_key: "referral",
+    seed_id: "referral",
     values: {
       name: "Referral",
       known_aliases: ["referral"],
     },
   },
   {
-    external_key: "outbound",
+    seed_id: "outbound",
     values: {
       name: "Outbound",
       known_aliases: ["outbound"],
     },
   },
   {
-    external_key: "agency",
+    seed_id: "agency",
     values: { name: "Agency", known_aliases: ["agency"] },
   },
   {
-    external_key: "job_board",
+    seed_id: "job_board",
     values: {
       name: "Job Board",
       known_aliases: ["job_board", "job-board"],
     },
   },
   {
-    external_key: "campus",
+    seed_id: "campus",
     values: { name: "Campus", known_aliases: ["campus"] },
   },
 ];
 
 const APPLICATION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "active",
+    seed_id: "active",
     values: { name: "Active", known_aliases: ["active"] },
   },
   {
-    external_key: "rejected",
+    seed_id: "rejected",
     values: {
       name: "Rejected",
       known_aliases: ["rejected"],
     },
   },
   {
-    external_key: "hired",
+    seed_id: "hired",
     values: { name: "Hired", known_aliases: ["hired"] },
   },
   {
-    external_key: "withdrawn",
+    seed_id: "withdrawn",
     values: {
       name: "Withdrawn",
       known_aliases: ["withdrawn"],
@@ -144,40 +144,40 @@ const APPLICATION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const APPLICATION_STAGE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "applied",
+    seed_id: "applied",
     values: { name: "Applied", known_aliases: ["applied"] },
   },
   {
-    external_key: "screen",
+    seed_id: "screen",
     values: {
       name: "Screen",
       known_aliases: ["screen", "screening"],
     },
   },
   {
-    external_key: "interview",
+    seed_id: "interview",
     values: {
       name: "Interview",
       known_aliases: ["interview"],
     },
   },
   {
-    external_key: "decision",
+    seed_id: "decision",
     values: {
       name: "Decision",
       known_aliases: ["decision"],
     },
   },
   {
-    external_key: "offer",
+    seed_id: "offer",
     values: { name: "Offer", known_aliases: ["offer"] },
   },
   {
-    external_key: "hired",
+    seed_id: "hired",
     values: { name: "Hired", known_aliases: ["hired"] },
   },
   {
-    external_key: "rejected",
+    seed_id: "rejected",
     values: {
       name: "Rejected",
       known_aliases: ["rejected"],
@@ -187,143 +187,143 @@ const APPLICATION_STAGE_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const APPLICATION_SOURCE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "inbound",
+    seed_id: "inbound",
     values: { name: "Inbound", known_aliases: ["inbound"] },
   },
   {
-    external_key: "referral",
+    seed_id: "referral",
     values: {
       name: "Referral",
       known_aliases: ["referral"],
     },
   },
   {
-    external_key: "outbound",
+    seed_id: "outbound",
     values: {
       name: "Outbound",
       known_aliases: ["outbound"],
     },
   },
   {
-    external_key: "agency",
+    seed_id: "agency",
     values: { name: "Agency", known_aliases: ["agency"] },
   },
   {
-    external_key: "job_board",
+    seed_id: "job_board",
     values: {
       name: "Job Board",
       known_aliases: ["job_board", "job-board"],
     },
   },
   {
-    external_key: "campus",
+    seed_id: "campus",
     values: { name: "Campus", known_aliases: ["campus"] },
   },
 ];
 
 const APPLICATION_REJECTION_REASON_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "experience",
+    seed_id: "experience",
     values: {
       name: "Experience Mismatch",
       known_aliases: ["experience", "experience_mismatch"],
     },
   },
   {
-    external_key: "compensation",
+    seed_id: "compensation",
     values: {
       name: "Compensation",
       known_aliases: ["compensation", "salary"],
     },
   },
   {
-    external_key: "location",
+    seed_id: "location",
     values: {
       name: "Location",
       known_aliases: ["location"],
     },
   },
   {
-    external_key: "culture",
+    seed_id: "culture",
     values: {
       name: "Culture Fit",
       known_aliases: ["culture", "culture_fit"],
     },
   },
   {
-    external_key: "other",
+    seed_id: "other",
     values: { name: "Other", known_aliases: ["other"] },
   },
 ];
 
 const INTERVIEW_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "scheduled",
+    seed_id: "scheduled",
     values: {
       name: "Scheduled",
       known_aliases: ["scheduled"],
     },
   },
   {
-    external_key: "completed",
+    seed_id: "completed",
     values: {
       name: "Completed",
       known_aliases: ["completed"],
     },
   },
   {
-    external_key: "cancelled",
+    seed_id: "cancelled",
     values: {
       name: "Cancelled",
       known_aliases: ["cancelled"],
     },
   },
   {
-    external_key: "no_show",
+    seed_id: "no_show",
     values: { name: "No Show", known_aliases: ["no_show"] },
   },
 ];
 
 const INTERVIEW_STAGE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "screen",
+    seed_id: "screen",
     values: {
       name: "Screen",
       known_aliases: ["screen", "screening"],
     },
   },
   {
-    external_key: "technical",
+    seed_id: "technical",
     values: {
       name: "Technical",
       known_aliases: ["technical"],
     },
   },
   {
-    external_key: "onsite",
+    seed_id: "onsite",
     values: { name: "Onsite", known_aliases: ["onsite"] },
   },
   {
-    external_key: "final",
+    seed_id: "final",
     values: { name: "Final", known_aliases: ["final"] },
   },
 ];
 
 const INTERVIEW_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "phone",
+    seed_id: "phone",
     values: { name: "Phone", known_aliases: ["phone"] },
   },
   {
-    external_key: "video",
+    seed_id: "video",
     values: { name: "Video", known_aliases: ["video"] },
   },
   {
-    external_key: "onsite",
+    seed_id: "onsite",
     values: { name: "Onsite", known_aliases: ["onsite"] },
   },
   {
-    external_key: "take_home",
+    seed_id: "take_home",
     values: {
       name: "Take Home",
       known_aliases: ["take_home"],
@@ -333,29 +333,29 @@ const INTERVIEW_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const OFFER_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "draft",
+    seed_id: "draft",
     values: { name: "Draft", known_aliases: ["draft"] },
   },
   {
-    external_key: "sent",
+    seed_id: "sent",
     values: { name: "Sent", known_aliases: ["sent"] },
   },
   {
-    external_key: "accepted",
+    seed_id: "accepted",
     values: {
       name: "Accepted",
       known_aliases: ["accepted"],
     },
   },
   {
-    external_key: "declined",
+    seed_id: "declined",
     values: {
       name: "Declined",
       known_aliases: ["declined"],
     },
   },
   {
-    external_key: "expired",
+    seed_id: "expired",
     values: { name: "Expired", known_aliases: ["expired"] },
   },
 ];

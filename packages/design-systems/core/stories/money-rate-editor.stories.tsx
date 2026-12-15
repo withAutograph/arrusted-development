@@ -13,7 +13,7 @@ import {
 } from "../components";
 
 const editorContext: EditorContext = {
-  rowKey: { type: "external_key", value: "row-staff-engineer" },
+  rowKey: { type: "record_id", value: "row-staff-engineer" },
   fieldId: "compensation",
   fieldType: {
     type: "money_rate",

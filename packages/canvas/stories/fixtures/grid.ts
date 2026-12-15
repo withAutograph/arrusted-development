@@ -181,7 +181,6 @@ export function gridRows(count = 12): Record<string, MemoryRow[]> {
     m_project: projectRows(count),
     m_person: people.map(([name, role], index) => ({
       id: personId(index + 1),
-      externalKey: `P-${index + 1}`,
       values: { f_person_name: text(name), f_role: text(role) },
     })),
   };

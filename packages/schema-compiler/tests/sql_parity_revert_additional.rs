@@ -6,9 +6,9 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeSetDiff,
-    ChangeSetDiffRequest, CustomerId, ErrorEnvelope, ExternalKey, Field, FieldId, FieldType,
-    FieldValue, KernelError, Model, ModelId, ModelKind, RecordKey, RevertChangeSet,
-    RowVersionWrite, Schema, SchemaVersion, VisibleRecord,
+    ChangeSetDiffRequest, CustomerId, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
+    KernelError, Model, ModelId, ModelKind, RecordKey, RevertChangeSet, RowVersionWrite, Schema,
+    SchemaVersion, VisibleRecord,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -224,23 +224,75 @@ fn employee_values(
     if let Some(employer) = employer {
         result.insert(
             FieldId::from("employer"),
-            FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+            FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
         );
     }
     result
 }
 
-fn write(
+fn fixture_record_id(model_id: &str, label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
     model_id: &str,
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        true,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write(
+    model_id: &str,
+    label: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        false,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write_inner(
+    model_id: &str,
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = fixture_record_id(model_id, label);
     RowVersionWrite {
         model_id: ModelId::from(model_id),
-        new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        new_record_id: if is_new { Some(id) } else { None },
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -298,7 +350,7 @@ fn revert_mainline_update_marks_target_rows_and_restores_previous_snapshot_match
         .apply(
             ApplyMode::Mainline,
             "revert-update-original",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -393,7 +445,7 @@ fn revert_multi_date_multi_record_target_normalizes_as_one_group_match_generated
             .apply(
                 ApplyMode::Mainline,
                 &format!("revert-multi-base-{key}"),
-                vec![write(
+                vec![write_new(
                     "company",
                     key,
                     "2026-04-01",
@@ -472,7 +524,7 @@ fn revert_relation_validation_rolls_back_the_complete_group_match_generated_sql(
             .apply(
                 ApplyMode::Mainline,
                 &format!("revert-invalid-company-{key}"),
-                vec![write(
+                vec![write_new(
                     "company",
                     key,
                     "2026-05-01",
@@ -485,16 +537,20 @@ fn revert_relation_validation_rolls_back_the_complete_group_match_generated_sql(
     let acme_id: Uuid = fixture
         .client
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("company", "acme")],
         )
         .unwrap()
         .get(0);
     let zenith_id: Uuid = fixture
         .client
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='zenith'",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3",
+            &[
+                &APP_ID,
+                &CUSTOMER_ID,
+                &fixture_record_id("company", "zenith"),
+            ],
         )
         .unwrap()
         .get(0);
@@ -502,7 +558,7 @@ fn revert_relation_validation_rolls_back_the_complete_group_match_generated_sql(
         .apply(
             ApplyMode::Mainline,
             "revert-invalid-employee-acme",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "alice",
                 "2026-05-01",
@@ -579,7 +635,7 @@ fn revert_tombstone_reopens_previous_mainline_row_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "revert-tombstone-original",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -619,7 +675,7 @@ fn revert_allows_multi_write_targets_from_the_same_change_set_match_generated_sq
         .apply(
             ApplyMode::Mainline,
             "revert-multi-row-original",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-04-01",
@@ -668,7 +724,7 @@ fn revert_record_creation_hides_the_created_record_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "revert-creation-target",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -679,37 +735,11 @@ fn revert_record_creation_hides_the_created_record_match_generated_sql() {
         .unwrap();
     let created_visible = fixture.visible("company", "2026-05-15");
     assert_eq!(created_visible.len(), 1);
-    let created_record_id = created_visible[0].record_id;
     let revert = fixture.revert(creation.id, "revert-creation-key").unwrap();
     let diff = fixture.diff(revert.id);
     assert!(!diff.records[0].before_tombstones_record);
     assert!(diff.records[0].after_tombstones_record);
     assert!(fixture.visible("company", "2026-05-15").is_empty());
-    let external_key_rows: i64 = fixture
-        .client
-        .query_one(
-            "select count(*) from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key_rows, 0);
-    fixture
-        .apply(
-            ApplyMode::Mainline,
-            "revert-creation-new-record-after-release",
-            vec![write(
-                "company",
-                "acme",
-                "2026-06-01",
-                Some(text_values("Acme Fresh")),
-                false,
-            )],
-        )
-        .unwrap();
-    let fresh_visible = fixture.visible("company", "2026-06-15");
-    assert_eq!(fresh_visible[0].external_key.as_deref(), Some("acme"));
-    assert_ne!(fresh_visible[0].record_id, created_record_id);
 }
 
 #[test]
@@ -721,7 +751,7 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "revert-conflict-original",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -759,8 +789,8 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets_match_generated_sql() {
     let record_id: Uuid = fixture
         .client
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("company", "acme")],
         )
         .unwrap()
         .get(0);
@@ -811,7 +841,7 @@ fn revert_rejects_same_day_tip_conflicts_and_key_reuse_after_revert_match_genera
         .apply(
             ApplyMode::Mainline,
             "revert-same-day-target",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -830,8 +860,8 @@ fn revert_rejects_same_day_tip_conflicts_and_key_reuse_after_revert_match_genera
     let record_id: Uuid = fixture
         .client
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("company", "acme")],
         )
         .unwrap()
         .get(0);
@@ -881,7 +911,7 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted_match_generated_
         .apply(
             ApplyMode::Mainline,
             "revert-stales-draft-base",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -906,8 +936,8 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted_match_generated_
     let record_id: Uuid = fixture
         .client
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("company", "acme")],
         )
         .unwrap()
         .get(0);
@@ -930,7 +960,7 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "revert-unique-a-1",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "employee_a",
                 "2026-01-01",
@@ -956,7 +986,7 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "revert-unique-b",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "employee_b",
                 "2026-03-01",
@@ -986,7 +1016,7 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts_match_generated_sql() {
     let visible = fixture.visible("employee", "2026-03-15");
     let employee_a = visible
         .iter()
-        .find(|record| record.external_key.as_deref() == Some("employee_a"))
+        .find(|record| record.record_id == fixture_record_id("employee", "employee_a"))
         .unwrap();
     assert_eq!(
         employee_a.values.get(&FieldId::from("ref")),

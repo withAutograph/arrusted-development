@@ -33,7 +33,6 @@ const policyDefinition = {
     unsupported: [
       "legacy_raw_sql",
       "legacy_prepared_query",
-      "legacy_external_key_write_subjects",
       "native_request_endpoints",
       "draft_lifecycle",
       "revert_lifecycle",

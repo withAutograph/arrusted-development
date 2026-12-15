@@ -100,10 +100,10 @@ fn generated_cue_bundle_installs_idempotently_without_activating_a_revision() {
                   'company_directory', 'example', 1, 'mainline', 'mainline',
                   'fixture', 1, 1, now()
                 );
-                insert into company_record (id, app_id, customer_id, external_key)
+                insert into company_record (id, app_id, customer_id)
                 values (
                   '00000000-0000-0000-0000-000000000001',
-                  'company_directory', 'example', 'invalid-revenue'
+                  'company_directory', 'example'
                 );
                 "#,
             )

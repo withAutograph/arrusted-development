@@ -18,7 +18,6 @@ const PENDING_CHILD: &str = "00000000-0000-0000-0000-000000000021";
 const ROLLBACK_SIBLING: &str = "00000000-0000-0000-0000-000000000030";
 const ROLLBACK_DENIED: &str = "00000000-0000-0000-0000-000000000031";
 const ID_CHILD: &str = "00000000-0000-0000-0000-000000000040";
-const EXTERNAL_CHILD: &str = "00000000-0000-0000-0000-000000000041";
 const REPLAY_CHILD: &str = "00000000-0000-0000-0000-000000000050";
 const CUSTOM_REPLAY_CHILD: &str = "00000000-0000-0000-0000-000000000051";
 const MANY_REPLAY_DEPARTMENT: &str = "00000000-0000-0000-0000-000000000052";
@@ -128,9 +127,9 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', 1, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into company_record (id,app_id,customer_id,external_key) values
-                  ('{EXISTING_TARGET}','{APP_ID}','{CUSTOMER_ID}','existing-target'),
-                  ('{SECOND_TARGET}','{APP_ID}','{CUSTOMER_ID}','second-target');
+                insert into company_record (id,app_id,customer_id) values
+                  ('{EXISTING_TARGET}','{APP_ID}','{CUSTOMER_ID}'),
+                  ('{SECOND_TARGET}','{APP_ID}','{CUSTOMER_ID}');
                 insert into company_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,name
                 ) values
@@ -174,17 +173,6 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
             ),
         )?;
         assert_denied(&denied_existing);
-
-        let unsupported_subject = apply(
-            &mut runtime,
-            external_subject_write("external-subject-unsupported"),
-        )?;
-        assert_unsupported(&unsupported_subject);
-        assert_eq!(
-            change_set_count(&mut client, "external-subject-unsupported")?,
-            0,
-            "unsupported policy subjects must not persist an idempotency receipt"
-        );
 
         let unsupported_lifecycle = apply(
             &mut runtime,
@@ -241,31 +229,6 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
         assert_ok(&apply(&mut runtime, two_update_replay)?);
         set_membership(&mut client, &principal, "updater", false)?;
         set_membership(&mut client, &principal, "writer", true)?;
-
-        let external_without_key = relation_create(
-            "external-key-denied",
-            "00000000-0000-0000-0000-000000000042",
-            external_key("existing-target"),
-        );
-        assert_denied(&apply(&mut runtime, external_without_key)?);
-
-        set_membership(&mut client, &principal, "target_external_key_reader", true)?;
-        let external_replay = relation_create(
-            "external-key-authorized",
-            EXTERNAL_CHILD,
-            external_key("existing-target"),
-        );
-        assert_ok(&apply(&mut runtime, external_replay.clone())?);
-        client
-            .batch_execute(&format!(
-                "update company_record set external_key = case id when '{EXISTING_TARGET}'::uuid then 'retired-target' when '{SECOND_TARGET}'::uuid then 'existing-target' else external_key end where id in ('{EXISTING_TARGET}'::uuid, '{SECOND_TARGET}'::uuid)"
-            ))
-            .map_err(|error| format!("transfer fixture external key: {error}"))?;
-        assert_ok(&apply(&mut runtime, external_replay.clone())?);
-        set_membership(&mut client, &principal, "target_id_reader", false)?;
-        set_membership(&mut client, &principal, "target_external_key_reader", false)?;
-        assert_denied(&apply(&mut runtime, external_replay)?);
-        set_membership(&mut client, &principal, "target_id_reader", true)?;
 
         let replay = relation_create(
             "target-permission-replay",
@@ -324,13 +287,6 @@ fn lookup_lifecycle_write(idempotency_key: &str) -> Value {
     }]})
 }
 
-fn external_subject_write(idempotency_key: &str) -> Value {
-    json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":idempotency_key,"mode":"mainline","writes":[{
-      "model_id":"company","record_key":{"type":"external_key","value":"existing-target"},"effective_start":"2026-01-02",
-      "values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"unsupported subject"}}
-    }]})
-}
-
 fn record_update(
     idempotency_key: &str,
     child_id: &str,
@@ -374,10 +330,6 @@ fn many_relation_create(idempotency_key: &str, child_id: &str) -> Value {
 
 fn record_id(id: &str) -> Value {
     json!({"type":"record_id","value":id})
-}
-
-fn external_key(key: &str) -> Value {
-    json!({"type":"external_key","value":key})
 }
 
 fn apply(client: &mut postgres::Client, request: Value) -> Result<Value, String> {
@@ -451,13 +403,12 @@ fn policy_manifest() -> Value {
         ],"many_relations":[{"id":"related_companies","label":"Related targets","target_model":"company"}]}
       ],
       "custom_fields":[{"id":"child_home_company","model":"child","field":"home_company","label":"Home target","type":"relation","target_model":"company"}],
-      "authorization":{"roles":[{"id":"writer"},{"id":"updater"},{"id":"target_id_reader"},{"id":"target_external_key_reader"}],"grants":[
+      "authorization":{"roles":[{"id":"writer"},{"id":"updater"},{"id":"target_id_reader"}],"grants":[
         {"role":"writer","model":"company","operations":["create"],"write_fields":["owner","name"],"record":{"kind":"all"}},
         {"role":"writer","model":"child","operations":["create"],"write_fields":["owner","name","company","home_company"],"record":{"kind":"all"}},
         {"role":"updater","model":"child","operations":["update"],"write_fields":["name"],"record":{"kind":"all"}},
         {"role":"writer","model":"department","operations":["create"],"write_fields":["name","related_companies"],"record":{"kind":"all"}},
-        {"role":"target_id_reader","model":"company","operations":["read"],"read_fields":["$id"],"record":{"kind":"actor_equals_field","field":"owner"}},
-        {"role":"target_external_key_reader","model":"company","operations":["read"],"read_fields":["$externalKey"],"record":{"kind":"actor_equals_field","field":"owner"}}
+        {"role":"target_id_reader","model":"company","operations":["read"],"read_fields":["$id"],"record":{"kind":"actor_equals_field","field":"owner"}}
       ]}
     })
 }

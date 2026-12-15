@@ -6,7 +6,7 @@ import {
 
 const REQUISITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "draft",
+    seed_id: "draft",
     values: {
       name: "Draft",
       sort_order: 1,
@@ -14,7 +14,7 @@ const REQUISITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "approved",
+    seed_id: "approved",
     values: {
       name: "Approved",
       sort_order: 2,
@@ -22,7 +22,7 @@ const REQUISITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "recruiting",
+    seed_id: "recruiting",
     values: {
       name: "Recruiting",
       sort_order: 3,
@@ -30,7 +30,7 @@ const REQUISITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "filled",
+    seed_id: "filled",
     values: {
       name: "Filled",
       sort_order: 4,
@@ -41,28 +41,28 @@ const REQUISITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const REQUISITION_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "new_headcount",
+    seed_id: "new_headcount",
     values: {
       name: "New Headcount",
       known_aliases: ["New Position", "Growth"],
     },
   },
   {
-    external_key: "backfill",
+    seed_id: "backfill",
     values: {
       name: "Backfill",
       known_aliases: ["Replacement", "Attrition"],
     },
   },
   {
-    external_key: "conversion",
+    seed_id: "conversion",
     values: {
       name: "Conversion",
       known_aliases: ["Contractor to FTE", "Intern Conversion"],
     },
   },
   {
-    external_key: "upgrade",
+    seed_id: "upgrade",
     values: {
       name: "Upgrade",
       known_aliases: ["Level Increase", "Promotion Hire"],
@@ -72,11 +72,11 @@ const REQUISITION_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const REQUISITION_PRIORITY_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "low",
+    seed_id: "low",
     values: { name: "Low", sort_order: 1, known_aliases: [] },
   },
   {
-    external_key: "medium",
+    seed_id: "medium",
     values: {
       name: "Medium",
       sort_order: 2,
@@ -84,7 +84,7 @@ const REQUISITION_PRIORITY_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "high",
+    seed_id: "high",
     values: {
       name: "High",
       sort_order: 3,
@@ -92,7 +92,7 @@ const REQUISITION_PRIORITY_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "critical",
+    seed_id: "critical",
     values: {
       name: "Critical",
       sort_order: 4,
@@ -103,11 +103,11 @@ const REQUISITION_PRIORITY_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const POSITION_REQUEST_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "requested",
+    seed_id: "requested",
     values: { name: "Requested", known_aliases: [] },
   },
   {
-    external_key: "rejected",
+    seed_id: "rejected",
     values: { name: "Rejected", known_aliases: [] },
   },
 ];

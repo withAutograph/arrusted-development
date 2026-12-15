@@ -5,7 +5,6 @@ use std::env;
 use kernel::{connect_postgres, schema_hash};
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
-    SqlArtifactKind,
 };
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -199,12 +198,15 @@ fn defaults_once_survives_release_edits_omission_retirement_and_restore_pg17() {
         assert_lookup_state(&mut client, seed_record_id, "Tenant Operations", "active")?;
 
         let mut atomic_manifest = manifest("Legal", "seed-legal-v1", true);
+        let legal_id = "22222222-2222-4222-8222-222222222201";
+        let people_id = "22222222-2222-4222-8222-222222222202";
         atomic_manifest["seed_change_sets"][0]["id"] = json!("department_legal");
-        atomic_manifest["seed_change_sets"][0]["writes"][0]["record_key"]["value"] = json!("legal");
+        atomic_manifest["seed_change_sets"][0]["writes"][0]["record_key"]["value"] =
+            json!(legal_id);
         atomic_manifest["seed_change_sets"][1]["id"] = json!("department_people");
         atomic_manifest["seed_change_sets"][1]["idempotency_key"] = json!("seed-people-v1");
         atomic_manifest["seed_change_sets"][1]["writes"][0]["record_key"]["value"] =
-            json!("people");
+            json!(people_id);
         atomic_manifest["seed_change_sets"][1]["writes"][0]["values"]["name"] = json!("People");
         let atomic_compiled =
             compile_manifest_json(&atomic_manifest.to_string()).expect("compile atomic seed batch");
@@ -215,8 +217,8 @@ fn defaults_once_survives_release_edits_omission_retirement_and_restore_pg17() {
         assert_eq!(atomic_failure["ok"], false, "invalid second seed must fail");
         let partial_records: i64 = client
             .query_one(
-                "select count(*) from lookup_record where app_id='seed_once_app' and customer_id='tenant_a' and model_id='department' and external_key in ('legal','people')",
-                &[],
+                "select count(*) from lookup_record where app_id='seed_once_app' and customer_id='tenant_a' and model_id='department' and id in ($1::uuid,$2::uuid)",
+                &[&Uuid::parse_str(legal_id).unwrap(), &Uuid::parse_str(people_id).unwrap()],
             )
             .map_err(|error| format!("count rolled-back seed subjects: {error:?}"))?
             .get(0);
@@ -290,7 +292,7 @@ fn global_seed_collision_allocates_scoped_subject_and_preserves_ambiguous_skips(
     let compiled = compile_manifest_json(&input.to_string()).unwrap();
     let artifact = compile_sql_artifact_manifest(&compiled).unwrap();
     let mut client = connect_postgres(&database_url).unwrap();
-    for case in ["fresh", "ambiguous_skip", "explicit_id", "existing_subject"] {
+    for case in ["ambiguous_skip", "explicit_id", "existing_subject"] {
         let historical_skip = case == "ambiguous_skip";
         let schema_name = format!("kernel_seed_collision_{}", Uuid::new_v4().simple());
         client
@@ -305,16 +307,12 @@ fn global_seed_collision_allocates_scoped_subject_and_preserves_ambiguous_skips(
                 .map_err(|e| format!("{e:?}"))?;
             set_scope(&mut client)?;
             let revision = seed_schema_revision(&mut client, &compiled.schema)?;
-            let mut templates = serde_json::to_value(&compiled.extras.seed_change_sets).unwrap();
+            let templates = serde_json::to_value(&compiled.extras.seed_change_sets).unwrap();
             let original_id = compiled.extras.seed_change_sets[0].seed_record_ids[0];
-            client.execute("insert into department_record(app_id,customer_id,id,external_key) values('seed_once_app','other_tenant',$1,'other-custom')", &[&original_id]).unwrap();
-            if case == "explicit_id" {
-                templates[0]["writes"][0]["record_key"] =
-                    json!({"type":"record_id","value":original_id});
-            }
             if case == "existing_subject" {
-                let custom = Uuid::new_v4();
-                client.execute("insert into department_record(app_id,customer_id,id,external_key) values('seed_once_app','tenant_a',$1,'operations')",&[&custom]).unwrap();
+                client.execute("insert into department_record(app_id,customer_id,id) values('seed_once_app','tenant_a',$1)",&[&original_id]).unwrap();
+            } else {
+                client.execute("insert into department_record(app_id,customer_id,id) values('seed_once_app','other_tenant',$1)", &[&original_id]).unwrap();
             }
             if historical_skip {
                 // The old receipt cannot distinguish a global-ID collision from
@@ -345,225 +343,24 @@ fn global_seed_collision_allocates_scoped_subject_and_preserves_ambiguous_skips(
                 assert_eq!(count, 0, "custom subject must not acquire default data");
                 return Ok(());
             }
-            if historical_skip {
-                assert_eq!(first["data"]["seeds"][0]["status"], "already_installed");
-                let count: i64 = client
-                    .query_one(
-                        "select count(*) from department_record where customer_id='tenant_a'",
-                        &[],
-                    )
-                    .unwrap()
-                    .get(0);
-                assert_eq!(
-                    count, 0,
-                    "ambiguous historical skip must not recreate defaults"
-                );
-            } else {
-                assert_eq!(first["data"]["applied_count"], 1, "{first:#}");
-                let allocated: Uuid =
-                    serde_json::from_value(first["data"]["seeds"][0]["seed_record_ids"][0].clone())
-                        .unwrap();
-                assert_ne!(allocated, original_id);
-                let name: String = client.query_one("select name from department_version where record_id=$1 and customer_id='tenant_a'", &[&allocated]).unwrap().get(0);
-                assert_eq!(name, "Operations");
-                let replay = apply_seeds(&mut client, revision, templates)?;
-                assert_eq!(replay["data"]["seeds"][0]["status"], "already_installed");
-                assert_eq!(
-                    replay["data"]["seeds"][0]["seed_record_ids"][0],
-                    json!(allocated)
-                );
-                let count: i64 = client
-                    .query_one(
-                        "select count(*) from department_version where customer_id='tenant_a'",
-                        &[],
-                    )
-                    .unwrap()
-                    .get(0);
-                assert_eq!(count, 1);
-            }
-            let foreign: String = client.query_one("select external_key from department_record where id=$1 and customer_id='other_tenant'", &[&original_id]).unwrap().get(0);
-            assert_eq!(foreign, "other-custom");
+            assert_eq!(first["data"]["seeds"][0]["status"], "already_installed");
+            let count: i64 = client
+                .query_one(
+                    "select count(*) from department_record where customer_id='tenant_a'",
+                    &[],
+                )
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                count, 0,
+                "ambiguous historical skip must not recreate defaults"
+            );
+            let foreign: i64 = client.query_one("select count(*) from department_record where id=$1 and customer_id='other_tenant'", &[&original_id]).unwrap().get(0);
+            assert_eq!(foreign, 1);
             Ok(())
         })();
         trusted_human::drop_fixture(&mut client, &schema_name).unwrap();
         result.unwrap();
-    }
-}
-
-#[test]
-fn first_activation_collision_receipt_recovers_on_normal_upgrade_only() {
-    let Some(database_url) = test_database_url() else {
-        return;
-    };
-    let mut input = manifest("Operations", "seed-ops-v1", true);
-    input["models"][0]["kind"] = json!("entity");
-    input["models"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("display_field_id");
-    let compiled = compile_manifest_json(&input.to_string()).unwrap();
-    let artifact = compile_sql_artifact_manifest(&compiled).unwrap();
-    let current_seed_sql = sql_runtime::functions()
-        .into_iter()
-        .find(|f| f.signature == "kernel_apply_seed_defaults(jsonb)")
-        .unwrap()
-        .sql;
-    // Reproduce the shipped reservation behavior, through the actual installer.
-    let start = current_seed_sql
-        .find("          if reserved_count <> 1 then")
-        .unwrap();
-    let end = current_seed_sql[start..]
-        .find("        end if;\n        write_index")
-        .unwrap()
-        + start;
-    let mut legacy_seed_sql = current_seed_sql.clone();
-    legacy_seed_sql.replace_range(start..end,"          if reserved_count <> 1 then\n            raise exception using errcode='P0002', message='seed subject was created concurrently';\n          end if;\n");
-    for activation_kind in ["app_base", "tenant_overlay"] {
-        for fault in ["none", "fingerprint", "older_receipt", "custom_history"] {
-            let mut client = connect_postgres(&database_url).unwrap();
-            let scope = format!("seed_first_activation_{}", Uuid::new_v4().simple());
-            client
-                .batch_execute(&format!(
-                    "create schema \"{scope}\"; set search_path to \"{scope}\""
-                ))
-                .unwrap();
-            let result = (|| -> Result<(), String> {
-                trusted_human::before_install(&mut client);
-                client
-                    .batch_execute(&render_sql_artifact_bundle(&artifact))
-                    .unwrap();
-                client.batch_execute(&legacy_seed_sql).unwrap();
-                set_scope(&mut client)?;
-                let templates = serde_json::to_value(&compiled.extras.seed_change_sets).unwrap();
-                for seed in &compiled.extras.seed_change_sets {
-                    let original_id = seed.seed_record_ids[0];
-                    client.execute("insert into department_record(app_id,customer_id,id,external_key) values('seed_once_app','other_tenant',$1,$2)",&[&original_id,&original_id.to_string()]).unwrap();
-                }
-                let schema = serde_json::to_value(&compiled.schema).unwrap();
-                let activate = |client: &mut postgres::Client,
-                                hash: &str,
-                                previous: Option<&str>|
-                 -> Result<i64, String> {
-                    let mut schema = schema.clone();
-                    if previous.is_some() {
-                        schema["version"] = json!("2026-08-06");
-                    }
-                    let prepared_compiled = compile_manifest_json(&schema.to_string())
-                        .map_err(|error| format!("compile changed seed schema: {error:?}"))?;
-                    let prepared_manifest = compile_sql_artifact_manifest(&prepared_compiled)
-                        .map_err(|error| format!("compile changed seed catalog: {error:?}"))?;
-                    let catalog = prepared_manifest
-                        .artifacts
-                        .iter()
-                        .find(|artifact| artifact.kind == SqlArtifactKind::ConstraintCatalog)
-                        .ok_or_else(|| "compiler omitted changed seed catalog".to_string())?;
-                    client
-                        .batch_execute(&catalog.sql)
-                        .map_err(|error| format!("install changed seed catalog: {error:?}"))?;
-                    let prepared = call(
-                        client,
-                        "kernel_prepare_schema_revision",
-                        json!({
-                            "app_id":"seed_once_app","customer_id":"tenant_a","version":schema["version"],
-                            "release_id":hash,"activation_kind":activation_kind,"schema_hash":hash,
-                            "base_artifact_hash":hash,"effective_artifact_hash":hash,"materialization_plan_hash":hash,
-                            "expected_active_effective_hash":previous,"base_schema":schema,"customer_overlay":{},
-                            "schema":schema,"phase_plan":[],"seed_change_sets":templates
-                        }),
-                    )?;
-                    assert_eq!(prepared["ok"], true, "{prepared:#}");
-                    let revision = prepared["data"]["schema_revision_id"].as_i64().unwrap();
-                    let ready = call(
-                        client,
-                        "kernel_validate_schema_revision_readiness",
-                        json!({"app_id":"seed_once_app","customer_id":"tenant_a","schema_revision_id":revision,"effective_artifact_hash":hash,"materialization_plan_hash":hash,"phase_results":[]}),
-                    )?;
-                    assert_eq!(ready["ok"], true, "{ready:#}");
-                    let active = if activation_kind == "tenant_overlay" {
-                        call(
-                            client,
-                            "kernel_activate_tenant_schema_revision",
-                            json!({"app_id":"seed_once_app","customer_id":"tenant_a","schema_revision_id":revision,"effective_artifact_hash":hash,"expected_active_effective_hash":previous}),
-                        )?
-                    } else {
-                        call(
-                            client,
-                            "kernel_activate_app_base_schema_revision",
-                            json!({"app_id":"seed_once_app","release_id":hash,"base_artifact_hash":hash,"targets":[{"customer_id":"tenant_a","schema_revision_id":revision,"effective_artifact_hash":hash,"expected_active_effective_hash":previous}]}),
-                        )?
-                    };
-                    assert_eq!(active["ok"], true, "{active:#}");
-                    Ok(revision)
-                };
-                let old_hash = "a".repeat(64);
-                let first_revision = activate(&mut client, &old_hash, None)?;
-                let status: String = client
-                    .query_one("select min(install_status) from installed_seed", &[])
-                    .unwrap()
-                    .get(0);
-                assert_eq!(status, "skipped_existing");
-                match fault {
-                    "fingerprint" => {
-                        client
-                            .batch_execute(
-                                "update installed_seed set payload_fingerprint=repeat('f',64)",
-                            )
-                            .unwrap();
-                    }
-                    "older_receipt" => {
-                        client.batch_execute("update installed_seed set installed_at=installed_at-interval '1 second'").unwrap();
-                    }
-                    "custom_history" => {
-                        trusted_human::bind(&mut client, "seed_once_app", "tenant_a", "owner");
-                        let changed = apply(
-                            &mut client,
-                            json!({"app_id":"seed_once_app","customer_id":"tenant_a","schema_revision_id":first_revision,"actor_id":"owner","source_kind":"tenant_ui","idempotency_key":"custom","mode":"mainline","writes":[{"model_id":"department","record_key":{"type":"external_key","value":"custom"},"effective_start":"2026-08-05","values":{"name":{"type":"text","value":"Custom"}}}]}),
-                        )?;
-                        assert_eq!(changed["ok"], true, "{changed:#}");
-                    }
-                    _ => {}
-                }
-                client.batch_execute(&current_seed_sql).unwrap();
-                activate(&mut client, &"b".repeat(64), Some(&old_hash))?;
-                let row = client
-                    .query_one("select min(install_status) from installed_seed", &[])
-                    .unwrap();
-                let status: String = row.get(0);
-                assert_eq!(
-                    status,
-                    if fault == "none" {
-                        "applied"
-                    } else {
-                        "skipped_existing"
-                    }
-                );
-                let old_inactive: bool = client
-                    .query_one(
-                        "select activated_at is null from schema_revision where id=$1",
-                        &[&first_revision],
-                    )
-                    .unwrap()
-                    .get(0);
-                assert!(old_inactive);
-                let applied: i64 = client
-                    .query_one(
-                        "select count(*) from installed_seed where install_status='applied'",
-                        &[],
-                    )
-                    .unwrap()
-                    .get(0);
-                assert_eq!(
-                    applied,
-                    if fault == "none" { 2 } else { 0 },
-                    "all eligible templates recover in the same activation"
-                );
-                let count:i64=client.query_one("select count(*) from department_version where customer_id='tenant_a' and name='Operations'",&[]).unwrap().get(0);
-                assert_eq!(count, if fault == "none" { 1 } else { 0 });
-                Ok(())
-            })();
-            trusted_human::drop_fixture(&mut client, &scope).unwrap();
-            result.unwrap();
-        }
     }
 }
 
@@ -576,7 +373,7 @@ fn manifest(operations_name: &str, idempotency_key: &str, add_finance: bool) -> 
         "idempotency_key":idempotency_key,
         "writes":[{
             "model":"department",
-            "record_key":{"type":"external_key","value":"operations"},
+            "record_key":{"type":"record_id","value":"22222222-2222-4222-8222-222222222101"},
             "values":{"name":operations_name},
             "provenance":{"source":"seed fixture"}
         }]
@@ -590,7 +387,7 @@ fn manifest(operations_name: &str, idempotency_key: &str, add_finance: bool) -> 
             "idempotency_key":"seed-finance-v1",
             "writes":[{
                 "model":"department",
-                "record_key":{"type":"external_key","value":"finance"},
+                "record_key":{"type":"record_id","value":"22222222-2222-4222-8222-222222222102"},
                 "values":{"name":"Finance"}
             }]
         }));

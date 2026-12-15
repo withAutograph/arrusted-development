@@ -397,7 +397,6 @@ begin
     from (
       select r.id, jsonb_build_object(
         'id', r.id,
-        'external_key', r.external_key,
         'created_at', r.created_at
       ) canonical
       from %I r
@@ -413,7 +412,6 @@ begin
   from (
     select r.id, jsonb_build_object(
       'id', r.id,
-      'external_key', r.external_key,
       'created_at', r.created_at
     ) canonical
     from lookup_record r
@@ -783,8 +781,8 @@ begin
       -- validation. Retained typed tables may be gone after a completed release.
       if to_regclass(format('%I.%I', current_schema(), record_table)) is not null then
         execute format(
-          'insert into lookup_record(app_id, customer_id, model_id, id, external_key, created_at) '
-          || 'select $1, $2, $3, record.id, record.external_key, record.created_at '
+          'insert into lookup_record(app_id, customer_id, model_id, id, created_at) '
+          || 'select $1, $2, $3, record.id, record.created_at '
           || 'from %I record '
           || 'where record.app_id = $1 and record.customer_id = $2 '
           || 'on conflict on constraint lookup_record_pkey do nothing',
@@ -943,13 +941,13 @@ begin
         record_table
       ) using app_id, customer_id, cursor_value, batch_size
       loop
-        insert into lookup_record(app_id, customer_id, model_id, id, external_key, created_at)
+        insert into lookup_record(app_id, customer_id, model_id, id, created_at)
         values (
           app_id, customer_id, model_id, (row_data->>'id')::uuid,
-          row_data->>'external_key', (row_data->>'created_at')::timestamptz
+          (row_data->>'created_at')::timestamptz
         )
         on conflict on constraint lookup_record_pkey do update
-        set external_key = excluded.external_key, created_at = excluded.created_at;
+        set created_at = excluded.created_at;
         cursor_value := (row_data->>'id')::uuid;
         row_count := row_count + 1;
       end loop;

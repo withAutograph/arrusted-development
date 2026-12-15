@@ -35,11 +35,13 @@ fn large_work_session_stage_read_aggregate_and_lookup_rule() {
         .unwrap();
     // SQL seeds only test-owned canonical/staged fixtures. Every measured
     // operation below runs as the actual runtime principal with record policy.
-    f.client.execute(
-        "insert into item_record(id,app_id,customer_id,external_key)
-         select md5('scale-record-'||g)::uuid,$1,$2,'scale-'||g from generate_series(1,$3::integer-2) g",
-        &[&APP, &CUSTOMER, &model_rows],
-    ).unwrap();
+    f.client
+        .execute(
+            "insert into item_record(id,app_id,customer_id)
+         select md5('scale-record-'||g)::uuid,$1,$2 from generate_series(1,$3::integer-2) g",
+            &[&APP, &CUSTOMER, &model_rows],
+        )
+        .unwrap();
     f.client.execute(
         "insert into item_version(id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,score,parent,custom_fields)
          select md5('scale-version-'||g)::uuid,md5('scale-record-'||g)::uuid,$1,$2,'mainline','2026-01-01',1,now(),'human',10,$4::text::uuid,'[]'

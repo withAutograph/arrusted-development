@@ -336,8 +336,8 @@ fn rule_scan_exceeds_one_page_and_overlay_totals_are_exact() {
         .batch_execute("reset session authorization")
         .unwrap();
     f.client.batch_execute(&format!(r#"
-      insert into item_record(id,app_id,customer_id,external_key)
-        select md5('work-scale-record-'||n)::uuid,'{APP}','{CUSTOMER}','bulk-'||n from generate_series(1,137) n;
+      insert into item_record(id,app_id,customer_id)
+        select md5('work-scale-record-'||n)::uuid,'{APP}','{CUSTOMER}' from generate_series(1,137) n;
       insert into item_version(id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,score)
         select md5('work-scale-version-'||n)::uuid,md5('work-scale-record-'||n)::uuid,
           '{APP}','{CUSTOMER}','mainline','2026-01-01',1,now(),'human',1 from generate_series(1,137) n;

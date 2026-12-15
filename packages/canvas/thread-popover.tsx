@@ -19,20 +19,19 @@ import type { CanvasThread } from "./threads";
 import type { CanvasOutcome, CanvasSession } from "./use-canvas-session";
 
 /**
- * A record's display name, when the host has it loaded: by record id, or by
- * the external key a relation value holds.
+ * A record's display name, when the host has it loaded, by record id.
  */
 export type RecordName = ((
   modelId: string,
   value: string,
-  type?: "record_id" | "external_key",
+  type?: "record_id",
 ) => string | undefined) & {
   /**
    * Whether the host has read this record's name (found or not); false while
    * the read is still on its way, so nothing names it as unknown, or shows an
    * id, before it lands. Absent: every name is settled.
    */
-  settled?: (modelId: string, value: string, type?: "record_id" | "external_key") => boolean;
+  settled?: (modelId: string, value: string, type?: "record_id") => boolean;
 };
 
 /** Shown in place of a record's name while it loads: never an id, never "unknown" yet. */
@@ -47,7 +46,7 @@ export function recordLabel(
   modelId: string,
   value: string,
   unknown: string,
-  type: "record_id" | "external_key" = "record_id",
+  type: "record_id" = "record_id",
 ): string {
   const name = recordName(modelId, value, type);
   if (name !== undefined) return name;
@@ -209,9 +208,7 @@ function ThreadBody({
                   ? null
                   : key.type === "record_id"
                     ? name(column.target_model, key.value)
-                    : key.type === "external_key"
-                      ? (recordName(column.target_model, key.value, key.type) ?? null)
-                      : null,
+                    : null,
             },
           );
     return {

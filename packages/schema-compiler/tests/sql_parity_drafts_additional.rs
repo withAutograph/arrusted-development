@@ -6,9 +6,9 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
-    CustomerId, DraftRecord, DraftSummary, ErrorEnvelope, ExternalKey, Field, FieldId, FieldType,
-    FieldValue, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey,
-    RowVersionWrite, Schema, SchemaVersion, VisibleRecord,
+    CustomerId, DraftRecord, DraftSummary, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
+    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
+    SchemaVersion, VisibleRecord,
 };
 use postgres::Client;
 use rust_decimal::Decimal;
@@ -215,17 +215,69 @@ fn employee_values(name: &str, employer: RecordKey) -> BTreeMap<FieldId, FieldVa
     ])
 }
 
-fn write(
+fn fixture_record_id(model: &str, label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
     model: &str,
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    write_inner(
+        model,
+        label,
+        true,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write(
+    model: &str,
+    label: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    write_inner(
+        model,
+        label,
+        false,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write_inner(
+    model: &str,
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = fixture_record_id(model, label);
     RowVersionWrite {
         model_id: ModelId::from(model),
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
-        new_record_id: None,
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
+        new_record_id: if is_new { Some(id) } else { None },
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -271,7 +323,7 @@ fn draft_apply_isolated_from_mainline_reads_and_explicitly_readable_via_generate
         .apply(&apply_request(
             ApplyMode::Draft,
             "draft-company-acme",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -284,7 +336,6 @@ fn draft_apply_isolated_from_mainline_reads_and_explicitly_readable_via_generate
     assert!(fixture.visible("company", "2026-05-15").is_empty());
     let records = fixture.draft(draft.id).unwrap();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].external_key.as_deref(), Some("acme"));
     assert_eq!(
         records[0].values.get(&FieldId::from("name")),
         Some(&FieldValue::Text("Acme Draft".to_string()))
@@ -311,7 +362,7 @@ fn draft_approval_flips_to_mainline_and_normalizes_timeline_via_generated_sql() 
         .apply(&apply_request(
             ApplyMode::Mainline,
             "company-mainline-before-draft",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -369,7 +420,7 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft_via_generated_sql() {
         .apply(&apply_request(
             ApplyMode::Mainline,
             "draft-compose-company",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -382,13 +433,13 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft_via_generated_sql() {
         .apply(&apply_request(
             ApplyMode::Mainline,
             "draft-compose-employee",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "alice",
                 "2026-05-01",
                 Some(employee_values(
                     "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
+                    RecordKey::RecordId(fixture_record_id("company", "acme")),
                 )),
                 false,
             )],
@@ -463,20 +514,20 @@ fn draft_relation_writes_can_target_records_created_in_the_same_draft_via_genera
             ApplyMode::Draft,
             "draft-related-new-records",
             vec![
-                write(
+                write_new(
                     "company",
                     "acme",
                     "2026-05-01",
                     Some(text_values("Acme")),
                     false,
                 ),
-                write(
+                write_new(
                     "employee",
                     "alice",
                     "2026-05-01",
                     Some(employee_values(
                         "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
+                        RecordKey::RecordId(fixture_record_id("company", "acme")),
                     )),
                     false,
                 ),
@@ -516,7 +567,7 @@ fn draft_relation_writes_respect_same_draft_target_tombstones_via_generated_sql(
         .apply(&apply_request(
             ApplyMode::Mainline,
             "mainline-company-for-draft-relation-tombstone",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -531,13 +582,13 @@ fn draft_relation_writes_respect_same_draft_target_tombstones_via_generated_sql(
             "draft-relation-respects-target-tombstone",
             vec![
                 write("company", "acme", "2026-05-01", None, true),
-                write(
+                write_new(
                     "employee",
                     "alice",
                     "2026-05-01",
                     Some(employee_values(
                         "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
+                        RecordKey::RecordId(fixture_record_id("company", "acme")),
                     )),
                     false,
                 ),
@@ -565,7 +616,7 @@ fn draft_discard_hides_draft_and_is_idempotent_via_generated_sql() {
         .apply(&apply_request(
             ApplyMode::Draft,
             "company-draft-discard",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -585,126 +636,6 @@ fn draft_discard_hides_draft_and_is_idempotent_via_generated_sql() {
         ),
     );
     assert!(fixture.visible("company", "2026-05-15").is_empty());
-    let external_key_rows: i64 = fixture
-        .client
-        .query_one(
-            "select count(*) from company_record where app_id=$1 and customer_id=$2 and external_key='acme'",
-            &[&APP_ID, &CUSTOMER_ID],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key_rows, 0);
-    fixture
-        .apply(&apply_request(
-            ApplyMode::Mainline,
-            "draft-orphan-key-reuse",
-            vec![write(
-                "company",
-                "acme",
-                "2026-06-01",
-                Some(text_values("Acme Fresh")),
-                false,
-            )],
-        ))
-        .unwrap();
-}
-
-#[test]
-fn draft_discard_releases_external_key_on_orphan_records_via_generated_sql() {
-    let Some(mut fixture) = Fixture::connect() else {
-        return;
-    };
-    let draft = fixture
-        .apply(&apply_request(
-            ApplyMode::Draft,
-            "company-reserve-record",
-            vec![write(
-                "company",
-                "acme",
-                "2026-05-01",
-                Some(text_values("Acme Draft")),
-                false,
-            )],
-        ))
-        .unwrap();
-    let first_record_id: Uuid = fixture
-        .client
-        .query_one(
-            "select id from company_record where external_key='acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    fixture.discard(draft.id).unwrap();
-    assert!(fixture.visible("company", "2026-05-15").is_empty());
-    let released_external_key: Option<String> = fixture
-        .client
-        .query_one(
-            "select external_key from company_record where id=$1",
-            &[&first_record_id],
-        )
-        .unwrap()
-        .get(0);
-    assert!(released_external_key.is_none());
-
-    let second_draft = fixture
-        .apply(&apply_request(
-            ApplyMode::Draft,
-            "company-second-draft-after-discard",
-            vec![write(
-                "company",
-                "acme",
-                "2026-05-01",
-                Some(text_values("Acme Mainline")),
-                false,
-            )],
-        ))
-        .unwrap();
-    assert_ne!(second_draft.id, draft.id);
-}
-
-#[test]
-fn draft_discard_preserves_external_key_when_record_was_already_mainlined_via_generated_sql() {
-    let Some(mut fixture) = Fixture::connect() else {
-        return;
-    };
-    fixture
-        .apply(&apply_request(
-            ApplyMode::Mainline,
-            "company-mainlined-before-draft-discard",
-            vec![write(
-                "company",
-                "acme",
-                "2026-05-01",
-                Some(text_values("Acme Mainline")),
-                false,
-            )],
-        ))
-        .unwrap();
-    let draft = fixture
-        .apply(&apply_request(
-            ApplyMode::Draft,
-            "company-mainlined-draft-discard",
-            vec![write(
-                "company",
-                "acme",
-                "2026-06-01",
-                Some(text_values("Acme Draft")),
-                false,
-            )],
-        ))
-        .unwrap();
-    fixture.discard(draft.id).unwrap();
-    let external_key: Option<String> = fixture
-        .client
-        .query_one(
-            "select external_key from company_record where external_key='acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key.as_deref(), Some("acme"));
-    assert_eq!(fixture.visible("company", "2026-05-15").len(), 1);
 }
 
 #[test]
@@ -716,7 +647,7 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation_via_generated
         .apply(&apply_request(
             ApplyMode::Mainline,
             "company-before-stale-draft",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -769,8 +700,8 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation_via_generated
             fixture
                 .client
                 .query_one(
-                    "select id from company_record where external_key='acme'",
-                    &[]
+                    "select id from company_record where id=$1",
+                    &[&fixture_record_id("company", "acme")]
                 )
                 .unwrap()
                 .get::<_, Uuid>(0),
@@ -809,7 +740,7 @@ fn approving_an_ordinary_mainline_change_set_is_not_treated_as_idempotent_draft_
         .apply(&apply_request(
             ApplyMode::Mainline,
             "company-mainline-not-draft",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -837,7 +768,7 @@ fn draft_notes_update_only_while_draft_and_drafts_are_listed_via_generated_sql()
         .apply(&apply_request(
             ApplyMode::Draft,
             "company-draft-notes",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",

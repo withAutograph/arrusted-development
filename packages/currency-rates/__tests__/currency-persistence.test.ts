@@ -140,9 +140,11 @@ async function importMonth(month: string, rate: string, idempotencyKey: string) 
 }
 
 test("ordinary kernel versions preserve monthly history, corrections and custom precedence", async () => {
-  await importMonth("2026-08", "1.10", "august");
+  const augustImport = await importMonth("2026-08", "1.10", "august");
+  // Exact idempotent retry of the initial create write must return the same receipt.
+  expect(await importMonth("2026-08", "1.10", "august")).toEqual(augustImport);
   const august = (await visible("2026-08-15"))[0]!;
-  expect(august.external_key).toBe("EUR/USD/frankfurter");
+  expect(august.values.origin?.value).toBe("frankfurter");
   await importMonth("2026-09", "1.20", "september");
   await expect(resolved("2026-08-31")).resolves.toMatchObject({
     status: "found",
@@ -179,7 +181,7 @@ test("ordinary kernel versions preserve monthly history, corrections and custom 
     origin: "frankfurter",
   });
   expect(
-    (await visible("2026-09-21")).find((row) => row.external_key === "EUR/USD/custom")?.values.rate,
+    (await visible("2026-09-21")).find((row) => row.values.origin?.value === "custom")?.values.rate,
   ).toBeUndefined();
 
   await store.saveCustom(
@@ -230,9 +232,9 @@ test("ordinary kernel versions preserve monthly history, corrections and custom 
   const rows = await visible("2027-01-01");
   expect(rows).toHaveLength(2);
   expect(
-    rows.map((row) => row.external_key).sort((a, b) => (a ?? "").localeCompare(b ?? "")),
-  ).toEqual(["EUR/USD/custom", "EUR/USD/frankfurter"]);
-  expect(rows.find((row) => row.external_key === "EUR/USD/custom")?.values.rate).toBeUndefined();
+    rows.map((row) => String(row.values.origin?.value ?? "")).sort((a, b) => a.localeCompare(b)),
+  ).toEqual(["custom", "frankfurter"]);
+  expect(rows.find((row) => row.values.origin?.value === "custom")?.values.rate).toBeUndefined();
 }, 60000);
 
 test("installed tenants cannot observe or replace each other's rates", async () => {
@@ -258,7 +260,7 @@ test("correcting a finite period can extend and reopen its kernel timeline", asy
     key("finite-before-correction"),
   );
   const current = (await visible("2030-01-01")).find(
-    (row) => row.external_key === "EUR/USD/custom",
+    (row) => row.values.origin?.value === "custom",
   )!;
   await store.saveCustom(
     {
@@ -285,7 +287,7 @@ test("finite successors close open custom periods without resurrection", async (
     key("successor-finite"),
   );
   const predecessor = (await visible("2027-02-09")).find(
-    (row) => row.external_key === "EUR/USD/custom",
+    (row) => row.values.origin?.value === "custom",
   );
   expect(predecessor?.effective_end).toBe("2027-02-09");
   await expect(resolved("2027-02-09")).resolves.toMatchObject({ rate: "1.80", origin: "custom" });
@@ -320,7 +322,7 @@ test("inverse entry replaces the same pair record and governs both conversion di
     origin: "custom",
   });
   const initial = (await visible(request.asOf)).find(
-    (row) => row.external_key === "EUR/USD/custom",
+    (row) => row.values.origin?.value === "custom",
   )!;
   expect(initial.values.rate?.value).toBe("0.8");
   expect(initial.values.source_currency?.value).toBe("USD");
@@ -330,7 +332,7 @@ test("inverse entry replaces the same pair record and governs both conversion di
   );
   const rows = await visible("2029-02-01");
   expect(rows).toHaveLength(2);
-  expect(rows.find((row) => row.external_key === "EUR/USD/custom")!.record_id).toBe(
+  expect(rows.find((row) => row.values.origin?.value === "custom")!.record_id).toBe(
     initial.record_id,
   );
   expect(await store.history(reverse)).toEqual(await store.history(pair));

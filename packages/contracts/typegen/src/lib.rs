@@ -7,21 +7,21 @@ use kernel::{
     ConstraintExpr, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldDiff,
     CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId, DerivedExpr, DraftRecord,
     DraftSummary, EntityExtensionCapabilities, EnumAuditHydratedValue, EnumOption, ErrorDetail,
-    ErrorEnvelope, ExternalKey, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId,
-    FieldType, FieldValue, InstallerPrincipalScopeBindingRequest,
-    InstallerPrincipalScopeBindingResult, KernelErrorDto, LookupAliasTransferRequest,
-    LookupHydrateRequest, LookupHydratedReference, LookupHydrationReference, LookupLabelSnapshot,
-    LookupListRequest, LookupPageCursor, LookupRecordView, LookupReferenceCount,
-    LookupReferenceCountRequest, LookupResolveBatchRequest, LookupResolvedRecord,
-    LookupSetAvailabilityRequest, LookupSetAvailabilityResult, ManyRelationDefinition, Model,
-    ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, PrincipalScopeCapability, QueryColumn,
-    QueryResult, QueryVisibleSql, RecentActivityEntry, RecentActivityRequest, RecordDiff, RecordId,
-    RecordKey, RecordMetadataLimits, RecordMetadataPatch, RecordOptionsRequest,
-    RecordsByModelRequest, RevertChangeSet, RowVersionWrite, Schema, SchemaElementLifecycle,
-    SchemaElementOrigin, SchemaManagementPolicy, SchemaRevisionId, SchemaVersion, SqlParam,
-    StoredAgentRun, TenantCreateModelInput, TenantSchemaAffectedReference, TenantSchemaOperation,
-    TenantSchemaRevisionDryRunResult, TenantSchemaRevisionRequest, TenantSchemaRevisionResult,
-    TypedLiteral, VersionStage, VisibleRecord,
+    ErrorEnvelope, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType,
+    FieldValue, InstallerPrincipalScopeBindingRequest, InstallerPrincipalScopeBindingResult,
+    KernelErrorDto, LookupAliasTransferRequest, LookupHydrateRequest, LookupHydratedReference,
+    LookupHydrationReference, LookupLabelSnapshot, LookupListRequest, LookupPageCursor,
+    LookupRecordView, LookupReferenceCount, LookupReferenceCountRequest, LookupResolveBatchRequest,
+    LookupResolvedRecord, LookupSetAvailabilityRequest, LookupSetAvailabilityResult,
+    ManyRelationDefinition, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue,
+    PrincipalScopeCapability, QueryColumn, QueryResult, QueryVisibleSql, RecentActivityEntry,
+    RecentActivityRequest, RecordDiff, RecordId, RecordKey, RecordMetadataLimits,
+    RecordMetadataPatch, RecordOptionsRequest, RecordsByModelRequest, RevertChangeSet,
+    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy,
+    SchemaRevisionId, SchemaVersion, SqlParam, StoredAgentRun, TenantCreateModelInput,
+    TenantSchemaAffectedReference, TenantSchemaOperation, TenantSchemaRevisionDryRunResult,
+    TenantSchemaRevisionRequest, TenantSchemaRevisionResult, TypedLiteral, VersionStage,
+    VisibleRecord,
 };
 
 pub fn generated_wire_typescript() -> String {
@@ -118,7 +118,6 @@ fn render_contract_wire_types(output: &mut String) {
     render_alias(output, "FieldId", "string");
     render_alias(output, "ChangeTypeId", "string");
     render_alias(output, "CustomFieldDefinitionId", "string");
-    render_alias(output, "ExternalKey", "string");
     render_alias(output, "RecordId", "string");
     render_alias(output, "SchemaRevisionId", "string");
     output.push('\n');
@@ -307,7 +306,7 @@ fn render_contract_wire_types(output: &mut String) {
         "CustomFieldEntry[] | null",
         "FieldId",
     );
-    render_record_key(output, "RecordId", "ExternalKey");
+    render_record_key(output, "RecordId");
     render_field_value(output);
     render_runtime_discovered_types(output, "ModelId", false);
     render_custom_field_entry(output, "FieldId");
@@ -439,7 +438,7 @@ fn render_app_wire_types(output: &mut String, spec: &AppClientSpec<'_>) {
             optional_field("allow_mainline", "AgentWriteAllowance[]"),
         ],
     );
-    render_record_key(output, "string", "string");
+    render_record_key(output, "string");
     render_inline_string_union(
         output,
         "ChangeSetStatus",
@@ -973,7 +972,6 @@ fn render_change_set_diff_types(
         &[
             field("model_id", model_id_type),
             field("record_id", record_id_type),
-            optional_field("external_key", "string | null"),
             field("version_id", record_id_type),
             field("change_set_id", "number"),
             field("stage", "VersionStage"),
@@ -1040,7 +1038,6 @@ fn render_app_change_set_diff_types(output: &mut String, model_id_type: &str) {
         &[
             field("model_id", model_id_type),
             field("record_id", "string"),
-            optional_field("external_key", "string | null"),
             field("version_id", "string"),
             field("change_set_id", "number"),
             field("stage", "VersionStage"),
@@ -1186,7 +1183,7 @@ fn render_row_version_write_type(
     );
 }
 
-fn render_record_key(output: &mut String, record_id_type: &str, external_key_type: &str) {
+fn render_record_key(output: &mut String, record_id_type: &str) {
     output.push_str("export type LookupOrCreateRecordKey = {\n");
     output.push_str("  label: string;\n");
     output.push_str("  values?: Record<string, FieldValue>;\n");
@@ -1194,9 +1191,6 @@ fn render_record_key(output: &mut String, record_id_type: &str, external_key_typ
     output.push_str("export type RecordKey =\n");
     output.push_str(&format!(
         "  | {{ type: \"record_id\"; value: {record_id_type} }}\n"
-    ));
-    output.push_str(&format!(
-        "  | {{ type: \"external_key\"; value: {external_key_type} }}\n"
     ));
     output.push_str("  | { type: \"lookup_or_create\"; value: LookupOrCreateRecordKey };\n\n");
 }
@@ -1304,7 +1298,6 @@ fn render_lookup_types(
         &[
             field("model_id", model_id_type),
             field("record_id", record_id_type),
-            optional_field("external_key", "string | null"),
             field("label", "string"),
             field("normalized_label", "string"),
             field("availability", "SchemaElementLifecycle"),
@@ -1336,7 +1329,6 @@ fn render_lookup_types(
         &[
             field("model_id", model_id_type),
             field("record_id", record_id_type),
-            optional_field("external_key", "string | null"),
             field("label", "string"),
             field("availability", "SchemaElementLifecycle"),
             optional_field("current_label", "string | null"),
@@ -1670,7 +1662,6 @@ fn render_visible_record_type(output: &mut String, record_id_type: &str, field_i
         &[
             field("record_id", record_id_type),
             optional_field("version_id", record_id_type),
-            optional_field("external_key", "string | null"),
             field("effective_start", "string"),
             optional_field("effective_end", "string | null"),
             field("values", &format!("Record<{field_id_type}, FieldValue>")),
@@ -1715,7 +1706,6 @@ fn render_draft_types(
             field("change_set_id", "number"),
             field("model_id", model_id_type),
             field("record_id", record_id_type),
-            optional_field("external_key", "string | null"),
             field("effective_start", "string"),
             optional_field("effective_end", "string | null"),
             field("tombstones_record", "boolean"),
@@ -2070,8 +2060,7 @@ fn sql_column_entries(schema: &Schema, runtime: bool) -> String {
         .models
         .iter()
         .map(|model| {
-            let mut record_column_names =
-                vec!["id", "app_id", "customer_id", "external_key", "created_at"];
+            let mut record_column_names = vec!["id", "app_id", "customer_id", "created_at"];
             if model.kind == ModelKind::Lookup {
                 record_column_names.insert(3, "model_id");
             }
@@ -2619,7 +2608,6 @@ fn assert_contract_shapes() {
         let RecordDiff {
             model_id: _,
             record_id: _,
-            external_key: _,
             version_id: _,
             change_set_id: _,
             stage: _,
@@ -2894,7 +2882,6 @@ fn assert_contract_shapes() {
         let LookupRecordView {
             model_id: _,
             record_id: _,
-            external_key: _,
             label: _,
             normalized_label: _,
             availability: _,
@@ -2919,7 +2906,6 @@ fn assert_contract_shapes() {
         let LookupResolvedRecord {
             model_id: _,
             record_id: _,
-            external_key: _,
             label: _,
             availability: _,
             current_label: _,
@@ -3023,7 +3009,7 @@ fn assert_contract_shapes() {
     }
     fn record_key(value: &RecordKey) {
         match value {
-            RecordKey::RecordId(_) | RecordKey::ExternalKey(_) => {}
+            RecordKey::RecordId(_) => {}
             RecordKey::LookupOrCreate {
                 label: _,
                 values: _,
@@ -3230,7 +3216,6 @@ fn assert_contract_shapes() {
         let VisibleRecord {
             record_id: _,
             version_id: _,
-            external_key: _,
             effective_start: _,
             effective_end: _,
             values: _,
@@ -3259,7 +3244,6 @@ fn assert_contract_shapes() {
             change_set_id: _,
             model_id: _,
             record_id: _,
-            external_key: _,
             effective_start: _,
             effective_end: _,
             tombstones_record: _,
@@ -3296,7 +3280,6 @@ fn assert_contract_shapes() {
     fn write_ids(
         _: &ChangeTypeId,
         _: &CustomFieldDefinitionId,
-        _: &ExternalKey,
         _: &RecordId,
         _: &SchemaRevisionId,
     ) {
@@ -3390,8 +3373,7 @@ fn assert_contract_shapes() {
     let _ = error_envelope as fn(&ErrorEnvelope);
     let _ = kernel_error_dto as fn(&KernelErrorDto);
     let _ = scope_ids as fn(&AppId, &CustomerId, &SchemaVersion, &ModelId, &FieldId);
-    let _ = write_ids
-        as fn(&ChangeTypeId, &CustomFieldDefinitionId, &ExternalKey, &RecordId, &SchemaRevisionId);
+    let _ = write_ids as fn(&ChangeTypeId, &CustomFieldDefinitionId, &RecordId, &SchemaRevisionId);
 }
 
 #[cfg(test)]

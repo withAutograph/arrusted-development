@@ -467,18 +467,9 @@ function identityValuesEqual(
   );
 }
 
-// Declarative external-key derivation: model-prefixed key token, or the bare
-// token (lookup-style models keyed by their display value alone).
-export type ImportExternalKeyPolicy = { kind: "model_token" } | { kind: "bare_token" };
-
-// Legacy Vendor import policy only. HC uses ImportIdentityPolicy above and has
-// no external-key matching or write-addressing path.
 export type ImportIdentityModelPolicy = {
   modelId: string;
   identity: readonly LegacyImportIdentityRung[];
-};
-export type ImportReconciliationModelPolicy = ImportIdentityModelPolicy & {
-  externalKey: ImportExternalKeyPolicy;
 };
 
 // ---------------------------------------------------------------------------
@@ -547,9 +538,9 @@ export type ImportDerivedLookup = {
 export type ImportRelationCoercionPolicy = {
   isLookupTarget: boolean;
   lookupCreateAllowed: boolean;
-  lookupMatchExternalKeys?: ReadonlyMap<string, string>;
   lookupMatchRecordIds?: ReadonlyMap<string, RecordId>;
   ambiguousLookupCandidates?: ReadonlySet<string>;
+  canonicalLookupCreateLabels?: Map<string, string>;
 };
 
 export type ImportModelCatalogEntry = {
@@ -580,7 +571,7 @@ export function relationCoercionPolicyForImport(input: {
   const isLookupTarget = isLookupImportModel(targetModel);
   const lookupMatches =
     isLookupTarget && targetModel
-      ? lookupMatchExternalKeys(
+      ? lookupMatchRecordIds(
           targetModel.fields,
           input.existingRecordsByModel?.get(input.field.target_model) ?? [],
         )
@@ -594,21 +585,12 @@ export function relationCoercionPolicyForImport(input: {
       ),
     ...(isLookupTarget && targetModel
       ? {
-          lookupMatchExternalKeys: lookupMatches?.matches,
+          lookupMatchRecordIds: lookupMatches?.matches,
           ambiguousLookupCandidates: lookupMatches?.ambiguous,
+          canonicalLookupCreateLabels: new Map<string, string>(),
         }
       : {}),
   };
-}
-
-export function lookupMatchExternalKeys(
-  fields: ReadonlyMap<FieldId, Field>,
-  records: readonly VisibleRecord[],
-): {
-  matches: ReadonlyMap<string, string>;
-  ambiguous: ReadonlySet<string>;
-} {
-  return lookupMatchesByAddress(fields, records, (record) => record.external_key ?? null);
 }
 
 export function lookupMatchRecordIds(
@@ -830,8 +812,6 @@ export function coerceImportFieldValue(input: {
         const normalizedLookupValue = normalizeImportReferenceValue(trimmed);
         const matchedRecordId =
           input.relationPolicy.lookupMatchRecordIds?.get(normalizedLookupValue);
-        const matchedExternalKey =
-          input.relationPolicy.lookupMatchExternalKeys?.get(normalizedLookupValue);
         if (input.relationPolicy.ambiguousLookupCandidates?.has(normalizedLookupValue)) {
           return {
             value: null,
@@ -846,13 +826,6 @@ export function coerceImportFieldValue(input: {
             derivedLookups: [],
           };
         }
-        if (matchedExternalKey) {
-          return {
-            value: relationExternal(matchedExternalKey),
-            issues: [],
-            derivedLookups: [],
-          };
-        }
         if (!input.relationPolicy.lookupCreateAllowed) {
           return {
             value: null,
@@ -860,11 +833,17 @@ export function coerceImportFieldValue(input: {
             derivedLookups: [],
           };
         }
-        const key = lookupExternalKeyForImport(targetModelId, trimmed);
+        const key = `${targetModelId}:lookup:${importKeyToken(normalizedLookupValue)}:${stableHashBase36(`${targetModelId}:${normalizedLookupValue}`).slice(0, 12).toUpperCase()}`;
+        const label =
+          input.relationPolicy.canonicalLookupCreateLabels?.get(normalizedLookupValue) ?? trimmed;
+        input.relationPolicy.canonicalLookupCreateLabels?.set(normalizedLookupValue, label);
         return {
-          value: relationExternal(key),
+          value: {
+            type: "relation",
+            value: { type: "lookup_or_create", value: { label } },
+          },
           issues: [],
-          derivedLookups: [{ targetModelId, key, text: trimmed }],
+          derivedLookups: [{ targetModelId, key, text: label }],
         };
       }
       return {
@@ -1034,10 +1013,6 @@ function isIsoDateTime(value: string): boolean {
   return Number.isFinite(timestamp);
 }
 
-export function relationExternal(value: string): FieldValue {
-  return { type: "relation", value: { type: "external_key", value } };
-}
-
 export function relationRecordId(value: RecordId): FieldValue {
   return { type: "relation", value: { type: "record_id", value } };
 }
@@ -1135,38 +1110,4 @@ export function importKeyToken(raw: string): string {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
   return token || "unknown";
-}
-
-export function lookupExternalKeyForImport(modelId: string, raw: string): string {
-  const normalized = normalizeImportReferenceValue(raw);
-  const token = importKeyToken(normalized);
-  const hash = stableHashBase36(`${modelId}:${normalized}`).slice(0, 12).toUpperCase();
-  return `${modelId}:lookup:${token}:${hash}`;
-}
-
-export function externalKeyForImport(
-  modelId: string,
-  raw: string,
-  kind: ImportExternalKeyPolicy,
-): string {
-  return kind.kind === "bare_token" ? importKeyToken(raw) : `${modelId}:${importKeyToken(raw)}`;
-}
-
-export function reconciliationExternalKey(input: {
-  model: ImportReconciliationModelPolicy;
-  components: readonly string[];
-  effectiveTime: string;
-}): string {
-  requireReconciliationRung(input.model);
-  const subject = input.components.filter(Boolean).join(":") || "row";
-  return externalKeyForImport(
-    input.model.modelId,
-    `${subject}:${input.effectiveTime}`,
-    input.model.externalKey,
-  );
-}
-
-function requireReconciliationRung(model: ImportIdentityModelPolicy): void {
-  if (model.identity.some((rung) => rung.kind === "reconciliation")) return;
-  throw new Error(`Import reconciliation identity is not declared for model ${model.modelId}`);
 }

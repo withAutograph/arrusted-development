@@ -32,7 +32,7 @@ export const column = string("Column header, as describe_workspace names it.");
 export const recordId = string("Record id (UUID).");
 export const cellValue: JsonSchemaObject = {
   description:
-    "Plain value for the column: text, decimal string, true/false, YYYY-MM-DD date, option label, related record id or {external_key}, a list of those for multi-relations, {amount,currency,period} for money, any JSON for JSON columns, or null to clear. The column's type decides how it is read; the kernel validates it.",
+    "Plain value for the column: text, decimal string, true/false, YYYY-MM-DD date, option label, related record id, a list of those for multi-relations, {amount,currency,period} for money, any JSON for JSON columns, or null to clear. The column's type decides how it is read; the kernel validates it.",
 };
 export const target = object({ model, record_id: recordId, column }, [
   "model",

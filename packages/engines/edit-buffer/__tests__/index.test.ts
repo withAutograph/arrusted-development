@@ -79,8 +79,8 @@ function testEditBufferEngine() {
   );
 
   // toApplyChangeSet round-trip: per-row collapse + provenance + idempotency
-  const recordKey: RecordKey = { type: "external_key", value: "alpha" };
-  const recordKey2: RecordKey = { type: "external_key", value: "beta" };
+  const recordKey: RecordKey = { type: "record_id", value: "alpha" };
+  const recordKey2: RecordKey = { type: "record_id", value: "beta" };
   const resolver: RowResolver = (rowKey) => {
     if (rowKey === "row-1") {
       return { modelId: "model_a", recordKey, effectiveStart: "2026-07-01" };
@@ -172,7 +172,7 @@ function testEditBufferEngine() {
   // resolver's current value. Simulates: edit at asOf=X, then asOf changes.
   const metaA = {
     modelId: "model_a" as ModelId,
-    recordKey: { type: "external_key", value: "alpha" } as RecordKey,
+    recordKey: { type: "record_id", value: "alpha" } as RecordKey,
     effectiveStart: "2026-04-01",
   };
   const metaBuf = empty.set(a, v1, "user", metaA);
@@ -210,7 +210,7 @@ function testEditBufferEngine() {
   // engine itself stays a simple row-level buffer and uses the row's live meta.
   const metaB = {
     modelId: "model_a" as ModelId,
-    recordKey: { type: "external_key", value: "alpha" } as RecordKey,
+    recordKey: { type: "record_id", value: "alpha" } as RecordKey,
     effectiveStart: "2026-06-01",
   };
   const splitBuf = empty.set(a, v1, "user", metaA).set(b, vFalse, "user", metaB);

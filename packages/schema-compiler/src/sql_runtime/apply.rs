@@ -57,11 +57,11 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         function("kernel_apply_policy_write_fields(jsonb)", POLICY_WRITE_FIELDS_SQL),
         function(
-            "kernel_apply_authorize_existing_target(jsonb,text,text,jsonb,text,uuid,date,boolean)",
+            "kernel_apply_authorize_existing_target(jsonb,text,text,jsonb,text,uuid,date)",
             AUTHORIZE_EXISTING_TARGET_SQL,
         ),
         function(
-            "kernel_apply_authorize_replay_relation_target(jsonb,text,text,jsonb,bigint,jsonb,text,uuid,boolean,date)",
+            "kernel_apply_authorize_replay_relation_target(jsonb,text,text,jsonb,bigint,jsonb,text,uuid,date)",
             AUTHORIZE_REPLAY_RELATION_TARGET_SQL,
         ),
         function(
@@ -416,43 +416,18 @@ begin
         and value->'values' ? field_id
       limit 1;
       typed_value := write->'values'->field_id;
-      if field_type = 'relation' and typed_value->'value'->>'type' = 'external_key' then
-        select case
-          when target_model->>'kind' = 'lookup' then (
-            select lr.id::text from lookup_record lr
-            where lr.app_id = request->>'app_id' and lr.customer_id = request->>'customer_id'
-              and lr.model_id = target_model->>'id'
-              and lr.external_key = typed_value->'value'->>'value'
-            limit 1
-          )
-          else null
-        end into display_value
-        from jsonb_array_elements(coalesce(active_schema->'models','[]'::jsonb)) target_item(target_model)
-        where target_model->>'id' = field->>'target_model'
-        limit 1;
-        if display_value is null and exists (
-          select 1 from jsonb_array_elements(coalesce(active_schema->'models','[]'::jsonb)) target_item(target_model)
-          where target_model->>'id' = field->>'target_model' and coalesce(target_model->>'kind','entity') <> 'lookup'
-        ) then
-          execute format(
-            'select id::text from %I where app_id=$1 and customer_id=$2 and external_key=$3 limit 1',
-            kernel_apply_identifier(kernel_apply_identifier(field->>'target_model') || '_record')
-          ) into display_value using request->>'app_id', request->>'customer_id', typed_value->'value'->>'value';
-        end if;
-        display_value := coalesce(display_value, kernel_apply_record_key_debug(typed_value->'value'));
-      else
-        display_value := case field_type
-          when 'relation' then case
-            when typed_value->'value'->>'type' = 'record_id' then typed_value->'value'->>'value'
-            else kernel_apply_record_key_debug(typed_value->'value')
-          end
-          when 'text_list' then (
-            select string_agg(value, ', ' order by ordinal)
-            from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
-          )
-          when 'known_aliases' then (
-            select string_agg(value, ', ' order by ordinal)
-            from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
+      display_value := case field_type
+        when 'relation' then case
+          when typed_value->'value'->>'type' = 'record_id' then typed_value->'value'->>'value'
+          else kernel_apply_record_key_debug(typed_value->'value')
+        end
+        when 'text_list' then (
+          select string_agg(value, ', ' order by ordinal)
+          from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
+        )
+        when 'known_aliases' then (
+          select string_agg(value, ', ' order by ordinal)
+          from jsonb_array_elements_text(typed_value->'value') with ordinality item(value,ordinal)
           )
           when 'json' then kernel_canonical_json(typed_value->'value')
           when 'money_rate' then
@@ -461,7 +436,6 @@ begin
             initcap(typed_value#>>'{value,period}')
           else typed_value->>'value'
         end;
-      end if;
       return jsonb_build_object(
         'code','unique_field_conflict',
         'message','Unique field value already exists',
@@ -627,7 +601,6 @@ set search_path from current
 as $kernel_apply$
   select case record_key->>'type'
     when 'record_id' then 'RecordId(' || (record_key->>'value') || ')'
-    when 'external_key' then 'ExternalKey(ExternalKey(' || to_jsonb(record_key->>'value')::text || '))'
     else record_key::text
   end
 $kernel_apply$;
@@ -662,14 +635,13 @@ $kernel_apply$;
 "#;
 
 const AUTHORIZE_EXISTING_TARGET_SQL: &str = r#"
-create or replace function kernel_apply_authorize_existing_target(policy jsonb, app text, customer text, active_schema jsonb, target_model_id text, target_record_id uuid, as_of date, resolved_by_external_key boolean)
+create or replace function kernel_apply_authorize_existing_target(policy jsonb, app text, customer text, active_schema jsonb, target_model_id text, target_record_id uuid, as_of date)
 returns void language plpgsql volatile security invoker set search_path from current
 as $kernel_apply$
 declare target_model jsonb; version_table text; version_filter text := ''; version_json jsonb; required_fields jsonb := jsonb_build_array('$id'); target_values jsonb;
 begin
   select value into target_model from jsonb_array_elements(coalesce(active_schema->'models', '[]'::jsonb)) item(value) where value->>'id' = target_model_id;
   if target_model is null then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'relation', 'unknown_target_model', target_model_id); end if;
-  if resolved_by_external_key then required_fields := required_fields || jsonb_build_array('$externalKey'); end if;
   if target_model->>'kind' = 'lookup' then version_table := 'lookup_version'; version_filter := format(' and v.model_id=%L', target_model_id); else version_table := quote_ident(kernel_apply_identifier(kernel_apply_identifier(target_model_id) || '_version')); end if;
   execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4)%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table, version_filter) using target_record_id, app, customer, as_of into version_json;
   if version_json is null or coalesce((version_json->>'tombstones_record')::boolean, false) then perform kernel_apply_fail('record_target_missing', 'Relation target is not visible'); end if;
@@ -691,7 +663,6 @@ create or replace function kernel_apply_authorize_replay_relation_target(
   replay_request jsonb,
   target_model_id text,
   target_record_id uuid,
-  resolved_by_external_key boolean,
   as_of date
 )
 returns void language plpgsql volatile security invoker set search_path from current
@@ -720,8 +691,7 @@ begin
     target_version_table := quote_ident(kernel_apply_identifier(kernel_apply_identifier(target_model_id) || '_version'));
   end if;
 
-  -- Target identity comes from the persisted receipt image. The authored key
-  -- kind controls only whether the current policy must allow $externalKey.
+  -- Target identity comes from the persisted receipt image.
   execute format(
     'select exists (select 1 from %s v where v.change_set_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.record_id=$4%s)',
     target_version_table, target_version_filter
@@ -739,8 +709,7 @@ begin
     return;
   end if;
   perform kernel_apply_authorize_existing_target(
-    policy, app, customer, active_schema, target_model_id, target_record_id, as_of,
-    resolved_by_external_key
+    policy, app, customer, active_schema, target_model_id, target_record_id, as_of
   );
 end;
 $kernel_apply$;
@@ -862,7 +831,6 @@ begin
         perform kernel_apply_authorize_replay_relation_target(
           policy, app, customer, active_schema, replay_change_set_id, replay_request,
           relation_field->>'target_model', target_record_id,
-          replay_write->'values'->(relation_field->>'id')->'value'->>'type' = 'external_key',
           relation_as_of
         );
       end loop;
@@ -886,7 +854,7 @@ begin
         perform kernel_apply_authorize_replay_relation_target(
           policy, app, customer, active_schema, replay_change_set_id, replay_request,
           custom_definition->>'target_model_id', target_record_id,
-          custom_entry->'value'->>'type' = 'external_key', relation_as_of
+          relation_as_of
         );
       end loop;
 
@@ -915,7 +883,6 @@ begin
           perform kernel_apply_authorize_replay_relation_target(
             policy, app, customer, active_schema, replay_change_set_id, replay_request,
             many_relation->>'target_model', target_record_id,
-            case when jsonb_typeof(original_target)='object' then original_target->>'type'='external_key' else false end,
             relation_as_of
           );
         end loop;
@@ -1089,14 +1056,6 @@ begin
       ));
     end if;
 
-    if has_record_key and record_key->>'type' = 'external_key'
-      and btrim(coalesce(record_key->>'value','')) = ''
-    then
-      issues := issues || jsonb_build_array(jsonb_build_object(
-        'path',write_path || '.record_key','code','empty_external_key',
-        'message','external record keys must not be empty'
-      ));
-    end if;
     if has_record_key and has_new_record_id then
       issues := issues || jsonb_build_array(jsonb_build_object(
         'path',write_path || '.new_record_id','code','conflicting_write_subject',
@@ -1212,7 +1171,7 @@ begin
                 or exists(
                   select 1 from jsonb_array_elements(coalesce(typed_value->'value','[]'::jsonb)) target(value)
                   where jsonb_typeof(value)<>'object'
-                    or value->>'type' not in ('record_id','external_key')
+                    or value->>'type' <> 'record_id'
                     or jsonb_typeof(value->'value')<>'string'
                     or btrim(value->>'value')=''
                 )
@@ -1706,12 +1665,9 @@ begin
       or not (payload ?& array['type','value'])
       or payload - array['type','value'] <> '{}'::jsonb
       or jsonb_typeof(payload->'value') <> 'string'
-      or payload->>'type' not in ('record_id','external_key')
+      or payload->>'type' <> 'record_id'
     then
       return false;
-    end if;
-    if payload->>'type' = 'external_key' then
-      return btrim(payload->>'value') <> '';
     end if;
     begin perform (payload->>'value')::uuid;
     exception when others then return false;
@@ -2600,20 +2556,6 @@ begin
     );
   end if;
 
-  -- Policy-enabled generated writes require an immutable record subject. This
-  -- runs before idempotency lookup so unsupported low-level subjects cannot
-  -- persist a receipt or reach replay mapping.
-  if policy_declared and not installer_seed and exists (
-    select 1
-    from jsonb_array_elements(writes) write_value(value)
-    where write_value.value->'record_key'->>'type' = 'external_key'
-  ) then
-    perform kernel_apply_fail(
-      'unsupported_capability', 'Policy-enabled writes require immutable record subjects',
-      'writes', 'unsupported_policy_subject_address',
-      'use new_record_id for creates or record_id for existing policy-enabled writes'
-    );
-  end if;
   if policy_declared and not installer_seed and exists (
     select 1
     from jsonb_array_elements(writes) write_value(value)
@@ -2747,93 +2689,6 @@ begin
   -- Mainline relation resolution is input-order independent. Reserve all
   -- external-key subjects before validating relation targets so a source can
   -- refer to a later write in the same change set. Drafts deliberately keep
-  -- authored target-first semantics.
-  if request_mode = 'mainline' then
-    for write, write_index in
-      select value, ordinal - 1
-      from jsonb_array_elements(writes) with ordinality item(value, ordinal)
-    loop
-      record_key := write->'record_key';
-      if jsonb_typeof(coalesce(record_key, 'null'::jsonb)) <> 'object'
-        or record_key->>'type' <> 'external_key'
-        or (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb)
-        or coalesce((write->>'tombstones_record')::boolean, false)
-      then
-        continue;
-      end if;
-
-      model_id := write->>'model_id';
-      select value into model
-      from jsonb_array_elements(coalesce(active_schema->'models', '[]'::jsonb)) item(value)
-      where value->>'id' = model_id;
-      if model is null then
-        continue;
-      end if;
-
-      record_key_value := record_key->>'value';
-      if btrim(coalesce(record_key_value, '')) = '' then
-        continue;
-      end if;
-      is_lookup := model->>'kind' = 'lookup';
-      if is_lookup then
-        perform kernel_apply_assert_lookup_storage_authority(app_id,customer_id,model_id);
-      end if;
-      if is_lookup then
-        select id into record_id from lookup_record
-        where lookup_record.app_id=apply_runtime.app_id
-          and lookup_record.customer_id=apply_runtime.customer_id
-          and lookup_record.model_id=apply_runtime.model_id
-          and external_key=record_key_value;
-      else
-        model_identifier := kernel_apply_identifier(model_id);
-        record_table := quote_ident(kernel_apply_identifier(model_identifier || '_record'));
-        execute format(
-          'select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',
-          record_table
-        ) using app_id, customer_id, record_key_value into record_id;
-      end if;
-      if record_id is null then
-        candidate_id := gen_random_uuid();
-        if is_lookup then
-          insert into lookup_record(app_id,customer_id,model_id,id,external_key)
-          values(app_id,customer_id,model_id,candidate_id,record_key_value)
-          on conflict do nothing returning id into record_id;
-        else
-          execute format(
-            'insert into %s (id,app_id,customer_id,external_key) values ($1,$2,$3,$4) on conflict (app_id,customer_id,external_key) where external_key is not null do nothing returning id',
-            record_table
-          ) using candidate_id, app_id, customer_id, record_key_value into record_id;
-        end if;
-        if record_id is null then
-          if is_lookup then
-            select id into record_id from lookup_record
-            where lookup_record.app_id=apply_runtime.app_id
-              and lookup_record.customer_id=apply_runtime.customer_id
-              and lookup_record.model_id=apply_runtime.model_id
-              and external_key=record_key_value;
-          else
-            execute format(
-              'select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',
-              record_table
-            ) using app_id, customer_id, record_key_value into record_id;
-          end if;
-        end if;
-      end if;
-      subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);
-      subject_map := subject_map || jsonb_build_object(
-        model_id || ':external_key:' || record_key_value,
-        record_id::text
-      );
-      subject_map := subject_map || jsonb_build_object(
-        model_id || ':record_id:' || record_id,
-        record_id::text
-      );
-      lock_map := lock_map || jsonb_build_object(
-        model_id || ':' || record_id,
-        jsonb_build_object('model_id', model_id, 'record_id', record_id)
-      );
-    end loop;
-  end if;
 
   -- Validate each write and reserve every subject before taking the canonical lock set.
   for write, write_index in
@@ -3053,39 +2908,6 @@ begin
           query_sql := format('select id from %s where app_id=$1 and customer_id=$2 and id=$3', record_table);
           execute query_sql using app_id, customer_id, record_key_value::uuid into record_id;
         end if;
-      elsif record_key_type = 'external_key' then
-        if btrim(coalesce(record_key_value, '')) = '' then
-          perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].record_key', 'empty_external_key', 'external record keys must not be empty');
-        end if;
-        if is_lookup then
-          select id into record_id from lookup_record
-          where lookup_record.app_id=apply_runtime.app_id
-            and lookup_record.customer_id=apply_runtime.customer_id
-            and lookup_record.model_id=apply_runtime.model_id
-            and external_key=record_key_value;
-        else
-          query_sql := format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3', record_table);
-          execute query_sql using app_id, customer_id, record_key_value into record_id;
-        end if;
-        if record_id is null and not tombstone then
-          candidate_id := gen_random_uuid();
-          if is_lookup then
-            insert into lookup_record(app_id,customer_id,model_id,id,external_key)
-            values(app_id,customer_id,model_id,candidate_id,record_key_value)
-            on conflict do nothing returning id into record_id;
-            if record_id is null then
-              select id into record_id from lookup_record
-              where lookup_record.app_id=apply_runtime.app_id
-                and lookup_record.customer_id=apply_runtime.customer_id
-                and lookup_record.model_id=apply_runtime.model_id
-                and external_key=record_key_value;
-            end if;
-          else
-            query_sql := format('insert into %s (id,app_id,customer_id,external_key) values ($1,$2,$3,$4) on conflict (app_id,customer_id,external_key) where external_key is not null do nothing returning id', record_table);
-            execute query_sql using candidate_id, app_id, customer_id, record_key_value into record_id;
-            if record_id is null then execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3', record_table) using app_id, customer_id, record_key_value into record_id; end if;
-          end if;
-        end if;
       else
         perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
       end if;
@@ -3177,9 +2999,6 @@ begin
     end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);
     subject_map := subject_map || jsonb_build_object(model_id || ':record_id:' || record_id, record_id::text);
-    if record_key is not null and record_key->>'type' = 'external_key' then
-      subject_map := subject_map || jsonb_build_object(model_id || ':external_key:' || (record_key->>'value'), record_id::text);
-    end if;
     lock_map := lock_map || jsonb_build_object(model_id || ':' || record_id, jsonb_build_object('model_id', model_id, 'record_id', record_id));
 
     -- Capture the predecessor before locking; it is re-read after the canonical lock set.
@@ -3228,23 +3047,13 @@ begin
           perform kernel_apply_assert_lookup_storage_authority(app_id,customer_id,target_model_id);
         end if;
         if target_is_lookup then
-          if relation_value->'value'->>'type'='record_id' then
-            select id into target_record_id from lookup_record
-            where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-              and lookup_record.model_id=target_model_id and id=(relation_value->'value'->>'value')::uuid;
-          else
-            select id into target_record_id from lookup_record
-            where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-              and lookup_record.model_id=target_model_id and external_key=relation_value->'value'->>'value';
-          end if;
+          select id into target_record_id from lookup_record
+          where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+            and lookup_record.model_id=target_model_id and id=(relation_value->'value'->>'value')::uuid;
         else
           target_identifier := kernel_apply_identifier(target_model_id);
           target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-          if relation_value->'value'->>'type' = 'record_id' then
-            execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3', target_record_table) using app_id, customer_id, (relation_value->'value'->>'value')::uuid into target_record_id;
-          else
-            execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3', target_record_table) using app_id, customer_id, relation_value->'value'->>'value' into target_record_id;
-          end if;
+          execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3', target_record_table) using app_id, customer_id, (relation_value->'value'->>'value')::uuid into target_record_id;
         end if;
       end if;
       if target_record_id is null then perform kernel_apply_fail('record_target_missing', 'record key `' || kernel_apply_record_key_debug(relation_value->'value') || '` did not resolve'); end if;
@@ -3285,25 +3094,14 @@ begin
         end if;
         if target_record_id is null then
           if target_is_lookup then
-            if relation_value->>'type'='record_id' then
-              select id into target_record_id from lookup_record
-              where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                and lookup_record.model_id=target_model_id and id=(relation_value->>'value')::uuid;
-            else
-              select id into target_record_id from lookup_record
-              where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                and lookup_record.model_id=target_model_id and external_key=relation_value->>'value';
-            end if;
+            select id into target_record_id from lookup_record
+            where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+              and lookup_record.model_id=target_model_id and id=(relation_value->>'value')::uuid;
           else
             target_identifier := kernel_apply_identifier(target_model_id);
             target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-            if relation_value->>'type'='record_id' then
-              execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
-                using app_id,customer_id,(relation_value->>'value')::uuid into target_record_id;
-            else
-              execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',target_record_table)
-                using app_id,customer_id,relation_value->>'value' into target_record_id;
-            end if;
+            execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
+              using app_id,customer_id,(relation_value->>'value')::uuid into target_record_id;
           end if;
         end if;
         if target_record_id is null then
@@ -3345,25 +3143,14 @@ begin
           perform kernel_apply_assert_lookup_storage_authority(app_id,customer_id,target_model_id);
         end if;
         if target_is_lookup then
-          if custom_entry->'value'->>'type'='record_id' then
-            select id into target_record_id from lookup_record
-            where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-              and lookup_record.model_id=target_model_id and id=(custom_entry->'value'->>'value')::uuid;
-          else
-            select id into target_record_id from lookup_record
-            where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-              and lookup_record.model_id=target_model_id and external_key=custom_entry->'value'->>'value';
-          end if;
+          select id into target_record_id from lookup_record
+          where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+            and lookup_record.model_id=target_model_id and id=(custom_entry->'value'->>'value')::uuid;
         else
           target_identifier := kernel_apply_identifier(target_model_id);
           target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-          if custom_entry->'value'->>'type'='record_id' then
-            execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
-              using app_id,customer_id,(custom_entry->'value'->>'value')::uuid into target_record_id;
-          else
-            execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',target_record_table)
-              using app_id,customer_id,custom_entry->'value'->>'value' into target_record_id;
-          end if;
+          execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
+            using app_id,customer_id,(custom_entry->'value'->>'value')::uuid into target_record_id;
         end if;
       end if;
       if target_record_id is null then
@@ -3670,19 +3457,12 @@ begin
           end if;
           if target_record_id is null then
             if target_is_lookup then
-              if typed_value->'value'->>'type'='record_id' then
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and id=(typed_value->'value'->>'value')::uuid;
-              else
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and external_key=typed_value->'value'->>'value';
-              end if;
+              select id into target_record_id from lookup_record
+              where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+                and lookup_record.model_id=target_model_id and id=(typed_value->'value'->>'value')::uuid;
             else
               target_identifier := kernel_apply_identifier(target_model_id); target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-              if typed_value->'value'->>'type'='record_id' then execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table) using app_id,customer_id,(typed_value->'value'->>'value')::uuid into target_record_id;
-              else execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',target_record_table) using app_id,customer_id,typed_value->'value'->>'value' into target_record_id; end if;
+              execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table) using app_id,customer_id,(typed_value->'value'->>'value')::uuid into target_record_id;
             end if;
           end if;
           if target_record_id is null then perform kernel_apply_fail('record_target_missing','record key `' || kernel_apply_record_key_debug(typed_value->'value') || '` did not resolve'); end if;
@@ -3694,7 +3474,7 @@ begin
           ) then
             perform kernel_apply_authorize_existing_target(
               policy, app_id, customer_id, active_schema, target_model_id, target_record_id,
-              effective_start, typed_value->'value'->>'type'='external_key'
+              effective_start
             );
           end if;
           if target_is_lookup then
@@ -3769,32 +3549,21 @@ begin
         for many_target,many_target_index in
           select value,ordinal-1 from jsonb_array_elements(field_entry.value) with ordinality item(value,ordinal)
         loop
-          if jsonb_typeof(many_target)<>'object' or many_target->>'type' not in ('record_id','external_key') then
-            perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || many_relation_id || '.value[' || many_target_index || ']','invalid_lookup_many_relation_target','many relation targets must be record_id or external_key objects');
+          if jsonb_typeof(many_target)<>'object' or many_target->>'type' <> 'record_id' then
+            perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || many_relation_id || '.value[' || many_target_index || ']','invalid_lookup_many_relation_target','many relation targets must be record_id objects');
           end if;
           target_key := target_model_id || ':' || (many_target->>'type') || ':' || (many_target->>'value');
           target_record_id := case when subject_map ? target_key then (subject_map->>target_key)::uuid else null end;
           if target_record_id is null then
             if target_is_lookup then
-              if many_target->>'type'='record_id' then
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and id=(many_target->>'value')::uuid;
-              else
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and external_key=many_target->>'value';
-              end if;
+              select id into target_record_id from lookup_record
+              where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+                and lookup_record.model_id=target_model_id and id=(many_target->>'value')::uuid;
             else
               target_identifier := kernel_apply_identifier(target_model_id);
               target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-              if many_target->>'type'='record_id' then
-                execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
-                  using app_id,customer_id,(many_target->>'value')::uuid into target_record_id;
-              else
-                execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',target_record_table)
-                  using app_id,customer_id,many_target->>'value' into target_record_id;
-              end if;
+              execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table)
+                using app_id,customer_id,(many_target->>'value')::uuid into target_record_id;
             end if;
           end if;
           if target_record_id is null then
@@ -3808,7 +3577,7 @@ begin
           ) then
             perform kernel_apply_authorize_existing_target(
               policy, app_id, customer_id, active_schema, target_model_id, target_record_id,
-              effective_start, many_target->>'type'='external_key'
+              effective_start
             );
           end if;
           if target_is_lookup then
@@ -3889,19 +3658,12 @@ begin
           end if;
           if target_record_id is null then
             if target_is_lookup then
-              if typed_value->'value'->>'type'='record_id' then
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and id=(typed_value->'value'->>'value')::uuid;
-              else
-                select id into target_record_id from lookup_record
-                where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
-                  and lookup_record.model_id=target_model_id and external_key=typed_value->'value'->>'value';
-              end if;
+              select id into target_record_id from lookup_record
+              where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
+                and lookup_record.model_id=target_model_id and id=(typed_value->'value'->>'value')::uuid;
             else
               target_identifier := kernel_apply_identifier(target_model_id); target_record_table := quote_ident(kernel_apply_identifier(target_identifier || '_record'));
-              if typed_value->'value'->>'type'='record_id' then execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table) using app_id,customer_id,(typed_value->'value'->>'value')::uuid into target_record_id;
-              else execute format('select id from %s where app_id=$1 and customer_id=$2 and external_key=$3',target_record_table) using app_id,customer_id,typed_value->'value'->>'value' into target_record_id; end if;
+              execute format('select id from %s where app_id=$1 and customer_id=$2 and id=$3',target_record_table) using app_id,customer_id,(typed_value->'value'->>'value')::uuid into target_record_id;
             end if;
           end if;
           if target_record_id is null then perform kernel_apply_fail('record_target_missing','record key `' || kernel_apply_record_key_debug(typed_value->'value') || '` did not resolve'); end if;
@@ -3913,7 +3675,7 @@ begin
           ) then
             perform kernel_apply_authorize_existing_target(
               policy, app_id, customer_id, active_schema, target_model_id, target_record_id,
-              effective_start, typed_value->'value'->>'type'='external_key'
+              effective_start
             );
           end if;
           if target_is_lookup then

@@ -72,7 +72,7 @@ fn compiled_policy_closes_native_request_entrypoints() {
         let replay: ApplyChangeSet = serde_json::from_value(json!({
             "app_id":"museum", "customer_id":"gallery", "source_kind":"fixture", "mode":"mainline",
             "idempotency_key":"native-policy-replay", "writes":[{
-                "model_id":"exhibit", "record_key":{"type":"external_key","value":"exhibit-one"},
+                "model_id":"exhibit", "new_record_id":"00000000-0000-0000-0000-000000000001",
                 "effective_start":"2026-09-16", "values":{"title":{"type":"text","value":"Protected exhibit"}}
             }]
         })).unwrap();

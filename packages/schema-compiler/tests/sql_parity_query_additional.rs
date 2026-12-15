@@ -9,10 +9,10 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeSetDiff, ChangeSetDiffRequest,
-    ChangeType, ChangeTypeId, CustomerId, ExternalKey, Field, FieldHistoryEntry,
-    FieldHistoryRequest, FieldId, FieldType, FieldValue, Model, ModelId, ModelKind,
-    MoneyRatePeriod, MoneyRateValue, QueryColumn, QueryResult, QueryVisibleSql, RecordKey,
-    RowVersionWrite, Schema, SchemaVersion, SqlParam, VisibleRecord,
+    ChangeType, ChangeTypeId, CustomerId, Field, FieldHistoryEntry, FieldHistoryRequest, FieldId,
+    FieldType, FieldValue, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, QueryColumn,
+    QueryResult, QueryVisibleSql, RecordKey, RowVersionWrite, Schema, SchemaVersion, SqlParam,
+    VisibleRecord,
 };
 use postgres::error::SqlState;
 use postgres::types::{Format, IsNull, ToSql, Type};
@@ -298,9 +298,9 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
             customer_id,
             r#"
             select
-              er.external_key as employee_key,
+              er.id::text as employee_key,
               ev.name as employee_name,
-              cr.external_key as company_key,
+              cr.id::text as company_key,
               ev.comp_rate_amount as hourly_rate,
               count(*) over () as visible_count
             from employee_record er
@@ -313,7 +313,7 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
               and ev.comp_rate_amount >= $2
               and not ev.tombstones_record
               and cv.stage = 'mainline'
-            order by er.external_key
+            order by er.id
             "#,
             vec![
                 SqlParam::Date(date("2026-05-15")),
@@ -338,9 +338,9 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
     assert_eq!(
         result.rows,
         vec![vec![
-            json!("alice"),
+            json!(fixture_record_id("employee", "alice").to_string()),
             json!("Alice"),
-            json!("acme"),
+            json!(fixture_record_id("company", "acme").to_string()),
             json!(125.00),
             json!(1)
         ]]
@@ -358,8 +358,8 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
         "sql-pg-data",
         vec![RowVersionWrite {
             model_id: ModelId::from("pg_data"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+            new_record_id: Some(fixture_record_id("pg_data", "alpha")),
+            record_key: None,
             effective_start: date("2026-05-01"),
             values: Some(text_values("Alpha")),
             custom_fields: None,
@@ -372,7 +372,7 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
         .query(&query_request(
             customer_id,
             r#"
-            select r.external_key, v.name
+            select r.id::text, v.name
             from pg_data_record r
             join pg_data_version v on v.record_id = r.id
             where v.stage = 'mainline'
@@ -380,7 +380,13 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
             vec![],
         ))
         .expect("query app model whose identifier starts with pg");
-    assert_eq!(result.rows, vec![vec![json!("alpha"), json!("Alpha")]]);
+    assert_eq!(
+        result.rows,
+        vec![vec![
+            json!(fixture_record_id("pg_data", "alpha").to_string()),
+            json!("Alpha")
+        ]]
+    );
 }
 
 #[test]
@@ -434,7 +440,7 @@ fn generated_runtime_boundaries_drop_persisted_workbench_views() {
     let second = database.apply(&mainline_apply(
         customer_id,
         "workbench-isolation-second",
-        vec![company_write_at("acme", "Acme B", "2026-06-01")],
+        vec![company_update_at("acme", "Acme B", "2026-06-01")],
     ));
     database.apply(&mainline_apply(
         other_customer_id,
@@ -525,7 +531,7 @@ fn generated_runtime_boundaries_drop_persisted_workbench_views() {
     database.apply(&mainline_apply(
         customer_id,
         "workbench-isolation-third",
-        vec![company_write_at("acme", "Acme C", "2026-07-01")],
+        vec![company_update_at("acme", "Acme C", "2026-07-01")],
     ));
 
     for _ in 0..2 {
@@ -554,7 +560,11 @@ fn same_day_read_query_history_and_diff_share_applied_order() {
         change_sets.push(database.apply(&mainline_apply(
             customer_id,
             &format!("same-day-reader-{index}"),
-            vec![company_write("acme", name)],
+            vec![if index == 0 {
+                company_write("acme", name)
+            } else {
+                company_update_at("acme", name, "2026-05-01")
+            }],
         )));
     }
     set_scope(&mut database.client, customer_id);
@@ -798,15 +808,41 @@ fn text_field(id: &str) -> Field {
     }
 }
 
-fn company_write(external_key: &str, name: &str) -> RowVersionWrite {
-    company_write_at(external_key, name, "2026-05-01")
+fn fixture_record_id(model_id: &str, label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
 }
 
-fn company_write_at(external_key: &str, name: &str, effective_start: &str) -> RowVersionWrite {
+fn company_write(label: &str, name: &str) -> RowVersionWrite {
+    company_write_at(label, name, "2026-05-01")
+}
+
+fn company_write_at(label: &str, name: &str, effective_start: &str) -> RowVersionWrite {
+    RowVersionWrite {
+        model_id: ModelId::from("company"),
+        new_record_id: Some(fixture_record_id("company", label)),
+        record_key: None,
+        effective_start: date(effective_start),
+        values: Some(text_values(name)),
+        custom_fields: None,
+        tombstones_record: false,
+        provenance: None,
+        ..Default::default()
+    }
+}
+
+fn company_update_at(label: &str, name: &str, effective_start: &str) -> RowVersionWrite {
     RowVersionWrite {
         model_id: ModelId::from("company"),
         new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        record_key: Some(RecordKey::RecordId(fixture_record_id("company", label))),
         effective_start: date(effective_start),
         values: Some(text_values(name)),
         custom_fields: None,
@@ -889,11 +925,11 @@ fn install_persisted_workbench_views(database: &mut TestDatabase, customer_id: &
         .expect("install persisted generated workbench views");
 }
 
-fn employee_write(external_key: &str, name: &str, employer: &str) -> RowVersionWrite {
+fn employee_write(label: &str, name: &str, employer: &str) -> RowVersionWrite {
     let mut values = text_values(name);
     values.insert(
         FieldId::from("employer"),
-        FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+        FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
     );
     values.insert(
         FieldId::from("comp_rate"),
@@ -905,8 +941,8 @@ fn employee_write(external_key: &str, name: &str, employer: &str) -> RowVersionW
     );
     RowVersionWrite {
         model_id: ModelId::from("employee"),
-        new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        new_record_id: Some(fixture_record_id("employee", label)),
+        record_key: None,
         effective_start: date("2026-05-01"),
         values: Some(values),
         custom_fields: None,

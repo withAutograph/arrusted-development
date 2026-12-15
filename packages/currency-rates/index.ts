@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { FieldValue, RowVersionWrite, TenantScope, VisibleRecord } from "../contracts";
 import type { CanonicalKernelOperations } from "../kernel-client/postgres";
 import {
@@ -29,6 +30,27 @@ export type CustomRateInput = {
 };
 type WriteOptions = { idempotencyKey: string; expectedVersionId?: string };
 
+export function exchangeRateRecordId(
+  scope: { app_id: string; customer_id: string },
+  rate: Pick<CurrencyRate, "sourceCurrency" | "targetCurrency" | "origin">,
+): string {
+  const bytes = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "currency-rate-v1",
+        scope.app_id,
+        scope.customer_id,
+        currencyPairKey(rate),
+        rate.origin,
+      ]),
+    )
+    .digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /** Bind only to a trusted, tenant-scoped server kernel client. This does not grant access. */
 export function createCurrencyRateStore(input: {
   kernel: Pick<CanonicalKernelOperations, "readVisibleRecords" | "applyChangeSet">;
@@ -42,23 +64,61 @@ export function createCurrencyRateStore(input: {
   function validateWriteOptions(options: WriteOptions) {
     if (!options.idempotencyKey.trim()) throw new Error("An idempotency key is required");
   }
-  function apply(writes: RowVersionWrite[], options: WriteOptions, sourceKind: string) {
+  function kernelErrorCode(error: unknown): string | undefined {
+    if (!error || typeof error !== "object") return undefined;
+    if ("envelope" in error) {
+      const envelope = (error as { envelope?: { code?: unknown } }).envelope;
+      if (typeof envelope?.code === "string") return envelope.code;
+    }
+    if ("code" in error && typeof (error as { code?: unknown }).code === "string") {
+      return (error as { code: string }).code;
+    }
+    return undefined;
+  }
+  async function apply(
+    planned: { recordId: string; write: Omit<RowVersionWrite, "record_key" | "new_record_id"> }[],
+    options: WriteOptions,
+    sourceKind: string,
+  ) {
     validateWriteOptions(options);
-    return kernel.applyChangeSet({
-      ...scope,
-      actor_id: actorId,
-      source_kind: sourceKind,
-      idempotency_key: options.idempotencyKey,
-      mode: "mainline",
-      writes: writes.map((write, index) => ({
-        ...write,
-        // A correction guard belongs to the period being corrected. Boundary
-        // writes in the same atomic change set are derived from that correction.
-        ...(index === 0 && options.expectedVersionId
-          ? { expected_version_id: options.expectedVersionId }
-          : {}),
-      })),
-    });
+    const submit = (asNew: boolean) =>
+      kernel.applyChangeSet({
+        ...scope,
+        actor_id: actorId,
+        source_kind: sourceKind,
+        idempotency_key: options.idempotencyKey,
+        mode: "mainline",
+        writes: planned.map(({ recordId, write }, index) => ({
+          ...write,
+          ...(asNew
+            ? { new_record_id: recordId }
+            : { record_key: { type: "record_id" as const, value: recordId } }),
+          // A correction guard belongs to the period being corrected. Boundary
+          // writes in the same atomic change set are derived from that correction.
+          ...(index === 0 && options.expectedVersionId
+            ? { expected_version_id: options.expectedVersionId }
+            : {}),
+        })),
+      });
+    try {
+      return await submit(false);
+    } catch (error) {
+      const code = kernelErrorCode(error);
+      if (
+        !options.expectedVersionId &&
+        (code === "record_target_missing" || code === "idempotency_conflict")
+      ) {
+        try {
+          return await submit(true);
+        } catch (createError) {
+          if (kernelErrorCode(createError) === "record_key_conflict") {
+            return await submit(false);
+          }
+          throw createError;
+        }
+      }
+      throw error;
+    }
   }
   return {
     /** Reads kernel-selected versions. No network calls or cached conversion results. */
@@ -73,6 +133,7 @@ export function createCurrencyRateStore(input: {
       });
       return rows.flatMap((row) => {
         if (!matchesPair(row, request)) return [];
+        if (!hasCanonicalRateIdentity(scope, row)) return [];
         const rate = decodeRate(row);
         return rate &&
           currencyPairKey(rate) === currencyPairKey(request) &&
@@ -102,6 +163,7 @@ export function createCurrencyRateStore(input: {
         let latestStart: string | undefined;
         for (const row of rows) {
           if (!matchesPair(row, pair)) continue;
+          if (!hasCanonicalRateIdentity(scope, row)) continue;
           validateCurrencyDate(row.effective_start);
           if (row.effective_start < "0001-01-01" || row.effective_start > cursor)
             throw new Error("Invalid persisted exchange rate period");
@@ -121,7 +183,11 @@ export function createCurrencyRateStore(input: {
         }
         if (!recordIds) {
           recordIds = [
-            ...new Set(rows.filter((row) => matchesPair(row, pair)).map((row) => row.record_id)),
+            ...new Set(
+              rows
+                .filter((row) => matchesPair(row, pair) && hasCanonicalRateIdentity(scope, row))
+                .map((row) => row.record_id),
+            ),
           ];
         }
         if (!latestStart || latestStart === "0001-01-01") break;
@@ -145,15 +211,17 @@ export function createCurrencyRateStore(input: {
           throw new Error("Previous currency rate ends before it starts");
       }
       const custom = { ...rate, origin: "custom" as const };
-      const writes = [rateWrite(custom)];
+      const writes = [rateWrite(scope, custom)];
       if (
         rate.previousEffectiveEnd &&
         (rate.effectiveEnd === null || rate.effectiveEnd > rate.previousEffectiveEnd)
       ) {
-        writes.push(rateWrite({ ...custom, effectiveStart: dayAfter(rate.previousEffectiveEnd) }));
+        writes.push(
+          rateWrite(scope, { ...custom, effectiveStart: dayAfter(rate.previousEffectiveEnd) }),
+        );
       }
       if (rate.effectiveEnd !== null) {
-        writes.push(automaticBoundary(rate, dayAfter(rate.effectiveEnd)));
+        writes.push(automaticBoundary(scope, rate, dayAfter(rate.effectiveEnd)));
       }
       return apply(writes, options, "human");
     },
@@ -162,7 +230,7 @@ export function createCurrencyRateStore(input: {
       validateCurrencyDate(rate.effectiveStart);
       if (rate.sourceCurrency === rate.targetCurrency)
         throw new Error("Same-currency conversion always uses 1");
-      return apply([automaticBoundary(rate, rate.effectiveStart)], options, "human");
+      return apply([automaticBoundary(scope, rate, rate.effectiveStart)], options, "human");
     },
     /** Explicit host-invoked preparation, once per needed pair/month; never invoked by read. */
     async importMonthly(
@@ -179,7 +247,7 @@ export function createCurrencyRateStore(input: {
       if (!rate) return { status: "unavailable" as const };
       // Host-requested public rate preparation uses the ordinary import path.
       // Connected-account ingestion reserves "integration" for a provisioned service actor.
-      const receipt = await apply([rateWrite(rate)], options, "data_import");
+      const receipt = await apply([rateWrite(scope, rate)], options, "data_import");
       return { status: "imported" as const, rate, receipt };
     },
   };
@@ -197,8 +265,36 @@ function matchesPair(
   );
 }
 
-function rateWrite(rate: CurrencyRate): RowVersionWrite {
-  const key = `${currencyPairKey(rate)}/${rate.origin}`;
+function hasCanonicalRateIdentity(
+  scope: { app_id: string; customer_id: string },
+  row: VisibleRecord,
+): boolean {
+  const source = row.values.source_currency;
+  const target = row.values.target_currency;
+  const origin = row.values.origin;
+  if (
+    source?.type !== "text" ||
+    target?.type !== "text" ||
+    origin?.type !== "enum" ||
+    (origin.value !== "custom" && origin.value !== "frankfurter")
+  ) {
+    // Let decodeRate validate malformed field payloads on matching rows.
+    return true;
+  }
+  return (
+    row.record_id.toLowerCase() ===
+    exchangeRateRecordId(scope, {
+      sourceCurrency: source.value,
+      targetCurrency: target.value,
+      origin: origin.value,
+    })
+  );
+}
+
+function rateWrite(
+  scope: { app_id: string; customer_id: string },
+  rate: CurrencyRate,
+): { recordId: string; write: Omit<RowVersionWrite, "record_key" | "new_record_id"> } {
   const values: Record<string, FieldValue> = {
     source_currency: { type: "text", value: rate.sourceCurrency },
     target_currency: { type: "text", value: rate.targetCurrency },
@@ -211,32 +307,35 @@ function rateWrite(rate: CurrencyRate): RowVersionWrite {
     clear.splice(clear.indexOf("observation_date"), 1);
   }
   return {
-    model_id: "exchange_rate",
-    record_key: { type: "external_key", value: key },
-    effective_start: rate.effectiveStart,
-    values,
-    clear_fields: clear,
-    provenance: {
-      source: rate.origin,
-      ...(rate.observationDate ? { observation_date: rate.observationDate } : {}),
+    recordId: exchangeRateRecordId(scope, rate),
+    write: {
+      model_id: "exchange_rate",
+      effective_start: rate.effectiveStart,
+      values,
+      clear_fields: clear,
+      provenance: {
+        source: rate.origin,
+        ...(rate.observationDate ? { observation_date: rate.observationDate } : {}),
+      },
     },
   };
 }
 
 function automaticBoundary(
+  scope: { app_id: string; customer_id: string },
   pair: Pick<CustomRateInput, "sourceCurrency" | "targetCurrency">,
   effectiveStart: string,
-): RowVersionWrite {
-  const write = rateWrite({
+) {
+  const planned = rateWrite(scope, {
     ...pair,
     rate: "1",
     effectiveStart,
     effectiveEnd: null,
     origin: "custom",
   });
-  delete write.values!.rate;
-  write.clear_fields = ["rate", "observation_date"];
-  return write;
+  delete planned.write.values!.rate;
+  planned.write.clear_fields = ["rate", "observation_date"];
+  return planned;
 }
 
 function dayAfter(value: string): string {
@@ -274,7 +373,5 @@ function decodeRate(row: VisibleRecord): CurrencyRate | null {
     ...(row.values.observation_date ? { observationDate: value("observation_date", "date")! } : {}),
   };
   validateCurrencyRate(rate);
-  const key = `${currencyPairKey(rate)}/${origin}`;
-  if (row.external_key !== key) throw new Error("Invalid exchange rate identity");
   return rate;
 }

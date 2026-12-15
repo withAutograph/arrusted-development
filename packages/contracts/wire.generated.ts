@@ -8,7 +8,6 @@ export type ModelId = string;
 export type FieldId = string;
 export type ChangeTypeId = string;
 export type CustomFieldDefinitionId = string;
-export type ExternalKey = string;
 export type RecordId = string;
 export type SchemaRevisionId = string;
 
@@ -440,7 +439,6 @@ export type ChangeSetDiff = {
 export type RecordDiff = {
   model_id: ModelId;
   record_id: RecordId;
-  external_key?: string | null;
   version_id: RecordId;
   change_set_id: number;
   stage: VersionStage;
@@ -550,7 +548,6 @@ export type LookupOrCreateRecordKey = {
 
 export type RecordKey =
   | { type: "record_id"; value: RecordId }
-  | { type: "external_key"; value: ExternalKey }
   | { type: "lookup_or_create"; value: LookupOrCreateRecordKey };
 
 export type FieldValue =
@@ -640,7 +637,6 @@ export type RecordsByModelRequest = {
 export type VisibleRecord = {
   record_id: RecordId;
   version_id?: RecordId;
-  external_key?: string | null;
   effective_start: string;
   effective_end?: string | null;
   values: Record<FieldId, FieldValue>;
@@ -667,7 +663,6 @@ export type DraftRecord = {
   change_set_id: number;
   model_id: ModelId;
   record_id: RecordId;
-  external_key?: string | null;
   effective_start: string;
   effective_end?: string | null;
   tombstones_record: boolean;
@@ -698,7 +693,6 @@ export type LookupListRequest = {
 export type LookupRecordView = {
   model_id: ModelId;
   record_id: RecordId;
-  external_key?: string | null;
   label: string;
   normalized_label: string;
   availability: SchemaElementLifecycle;
@@ -721,7 +715,6 @@ export type LookupResolveBatchRequest = {
 export type LookupResolvedRecord = {
   model_id: ModelId;
   record_id: RecordId;
-  external_key?: string | null;
   label: string;
   availability: SchemaElementLifecycle;
   current_label?: string | null;

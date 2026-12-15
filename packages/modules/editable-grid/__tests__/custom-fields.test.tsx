@@ -377,54 +377,39 @@ describe("custom fields in the editable grid", () => {
     expect(await savedWrite(hook, kernel)).toMatchObject({ clear_custom_fields: ["cf_score"] });
   });
 
-  it("labels and selects links by their full key, record id or external key", async () => {
-    const byExternalKey: VisibleRecord = {
+  it("labels and selects links by record id", async () => {
+    const byRecordId: VisibleRecord = {
       ...ROW,
       custom_fields: [
         {
           field_id: "cf_owner",
           type: "relation",
-          value: { type: "external_key", value: "g-1" },
+          value: { type: "record_id", value: "g-1" },
         },
       ],
     };
     const options = [
-      {
-        key: { type: "record_id" as const, value: "g-2" },
-        label: "Field operations",
-        // Its external key is the other record's id: no collision.
-        aliasKeys: [{ type: "external_key" as const, value: "g-1" }],
-      },
+      { key: { type: "record_id" as const, value: "g-2" }, label: "Field operations" },
       { key: { type: "record_id" as const, value: "g-1" }, label: "Platform" },
     ];
-    const { hook, kernel } = mountGrid(client(), [byExternalKey], options);
+    const { hook, kernel } = mountGrid(client(), [byRecordId], options);
     const column = hook.result.current.surfaceProps.columnDefs.find(
       (col) => col.colId === "cf_owner",
     ) as ColDef<VisibleRecord>;
     const row = hook.result.current.surfaceProps.rows[0] as VisibleRecord;
     const format = column.valueFormatter as (p: { value: unknown; data: VisibleRecord }) => string;
-    expect(format({ value: "g-1", data: row })).toBe("Field operations");
-    const byRecordId: VisibleRecord = {
-      ...ROW,
-      values: {
-        ...ROW.values,
-        cf_owner: { type: "relation", value: { type: "record_id", value: "g-1" } },
-      },
-    };
-    expect(format({ value: "g-1", data: byRecordId })).toBe("Platform");
-    // A bare value (the filter list) naming both records is ambiguous.
-    expect(format({ value: "g-1", data: ROW })).toBe("Unknown record");
+    expect(format({ value: "g-1", data: row })).toBe("Platform");
+    expect(format({ value: "g-missing", data: ROW })).toBe("Unknown record");
 
-    // The picker opens on the option the external key names.
+    // The picker opens on the option the record id names.
     mountEditor(hook, "cf_owner");
     await userEvent.click(screen.getByRole("combobox"));
     expect(
-      await screen.findByRole("option", { name: "Field operations", selected: true }),
+      await screen.findByRole("option", { name: "Platform", selected: true }),
     ).toBeInTheDocument();
 
-    // A pasted value naming one record by id and another by external key is
-    // ambiguous and rejected; an unambiguous one resolves to its option's key.
-    expect(setCell(hook, "cf_owner", "g-1")).toBe(false);
+    // Unknown pasted values are rejected; a known record id resolves to its option's key.
+    expect(setCell(hook, "cf_owner", "g-missing")).toBe(false);
     setCell(hook, "cf_owner", "g-2");
     expect(await savedWrite(hook, kernel)).toMatchObject({
       custom_fields: [

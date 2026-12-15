@@ -121,11 +121,11 @@ export function useRecordNames(
       const model = labels.modelLabel(ref.model_id);
       return ref.gone === "record_gone" ? `Removed ${model}` : model;
     };
-    /** A related record's name by its key; an unnamed external key shows as the key. */
+    /** A related record's name by its key. */
     const relatedName = (modelId: string, key: RelationKey) => {
       const name = read.names.get(refKey({ model_id: modelId, key }));
       if (typeof name === "string") return name;
-      return key.type === "external_key" ? key.value : labels.modelLabel(modelId);
+      return labels.modelLabel(modelId);
     };
     return { labels, recordName, relatedName };
   }, [labels, read]);

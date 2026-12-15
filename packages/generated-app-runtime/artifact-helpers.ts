@@ -84,7 +84,7 @@ export type DataQueryRequest<M extends string, F extends string, N extends F, Mo
   (
     | {
         kind: "list";
-        select?: readonly (F | "id" | "external_key" | "$version")[];
+        select?: readonly (F | "id" | "$version")[];
         limit?: number;
         offset?: number;
         group_by?: never;

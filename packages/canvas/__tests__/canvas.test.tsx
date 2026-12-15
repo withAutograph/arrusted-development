@@ -800,7 +800,10 @@ describe("Canvas", () => {
           type: "relation",
           value: { type: "record_id", value: personId(4) },
         }),
-        change(9, "f_owner", { type: "relation", value: { type: "external_key", value: "P-6" } }),
+        change(9, "f_owner", {
+          type: "relation",
+          value: { type: "record_id", value: personId(6) },
+        }),
       ],
     });
     mount(memory.client);

@@ -1280,14 +1280,6 @@ fn validate_write(
     if let Some(record_key) = &write.record_key {
         match record_key {
             RecordKey::RecordId(_) => {}
-            RecordKey::ExternalKey(external_key) if external_key.as_str().trim().is_empty() => {
-                validator.issue(
-                    format!("{write_path}.record_key"),
-                    "empty_external_key",
-                    "external record keys must not be empty",
-                );
-            }
-            RecordKey::ExternalKey(_) => {}
             RecordKey::LookupOrCreate { .. } => validator.issue(
                 format!("{write_path}.record_key"),
                 "lookup_or_create_requires_generated_sql",
@@ -1644,19 +1636,12 @@ fn validate_clear_fields(
 
 fn validate_relation_record_key(validator: &mut Validator, path: &str, record_key: &RecordKey) {
     match record_key {
-        RecordKey::ExternalKey(external_key) if external_key.as_str().trim().is_empty() => {
-            validator.issue(
-                path,
-                "empty_external_key",
-                "external relation keys must not be empty",
-            );
-        }
         RecordKey::LookupOrCreate { .. } => validator.issue(
             path,
             "lookup_or_create_requires_generated_sql",
             "lookup-or-create record keys are supported only by the generated SQL apply API",
         ),
-        RecordKey::RecordId(_) | RecordKey::ExternalKey(_) => {}
+        RecordKey::RecordId(_) => {}
     }
 }
 
@@ -1947,16 +1932,6 @@ fn custom_field_value_issue(
         | (CustomFieldValue::TextList(_), CustomFieldType::TextList) => None,
         (CustomFieldValue::Relation(record_key), CustomFieldType::Relation) => match record_key {
             RecordKey::RecordId(_) => None,
-            RecordKey::ExternalKey(external_key) if !external_key.as_str().trim().is_empty() => {
-                None
-            }
-            RecordKey::ExternalKey(_) => Some((
-                "custom_field_value_type_mismatch",
-                format!(
-                    "custom field `{}` value does not match declared type",
-                    definition.field_id
-                ),
-            )),
             RecordKey::LookupOrCreate { .. } => Some((
                 "lookup_or_create_requires_generated_sql",
                 "lookup-or-create record keys are supported only by the generated SQL apply API"
@@ -2050,7 +2025,6 @@ fn field_value_matches_type(value: &FieldValue, field: &Field) -> bool {
         (FieldValue::Datetime(_), FieldType::Datetime) => true,
         (FieldValue::Relation(record_key), FieldType::Relation) => match record_key {
             RecordKey::RecordId(_) => true,
-            RecordKey::ExternalKey(external_key) => !external_key.as_str().trim().is_empty(),
             RecordKey::LookupOrCreate { .. } => false,
         },
         (FieldValue::TextList(_), FieldType::TextList | FieldType::KnownAliases) => true,
@@ -2083,7 +2057,6 @@ fn is_system_column(identifier: &str) -> bool {
             | "metadata"
             | "many_relations"
             | "provenance"
-            | "external_key"
     )
 }
 

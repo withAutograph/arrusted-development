@@ -826,14 +826,14 @@ begin
     version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
     version_filter := kernel_draft_model_filter(model,'v'); record_filter := kernel_draft_model_filter(model,'r');
     for row_data in execute format(
-      'select to_jsonb(v) || jsonb_build_object(''external_key'', r.external_key) from %I v join %I r on r.id=v.record_id and r.app_id=v.app_id and r.customer_id=v.customer_id%s%s where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3 and v.stage=''draft''%s order by v.effective_start, v.tombstones_record, v.untombstones_record, v.id',
+      'select to_jsonb(v) from %I v join %I r on r.id=v.record_id and r.app_id=v.app_id and r.customer_id=v.customer_id%s%s where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3 and v.stage=''draft''%s order by v.effective_start, v.tombstones_record, v.untombstones_record, v.id',
       version_table, record_table,
       case when model->>'kind'='lookup' then ' and r.model_id=v.model_id' else '' end,
       record_filter, version_filter
     ) using app_id, customer_id, change_set_id loop
       records := records || jsonb_build_array(jsonb_build_object(
         'change_set_id', change_set_id, 'model_id', model->>'id', 'record_id', row_data->'record_id',
-        'external_key', row_data->'external_key', 'effective_start', row_data->'effective_start',
+        'effective_start', row_data->'effective_start',
         'effective_end', row_data->'effective_end', 'tombstones_record', row_data->'tombstones_record',
         'untombstones_record', row_data->'untombstones_record',
         'values', kernel_draft_record_values(model, row_data),
@@ -911,7 +911,6 @@ begin
     version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
     version_filter := kernel_draft_model_filter(model,''); record_filter := kernel_draft_model_filter(model,'r');
     execute format('update %I set stage=''discarded'' where change_set_id=$1 and app_id=$2 and customer_id=$3 and stage=''draft''%s', version_table, version_filter) using change_set_id, app_id, customer_id;
-    execute format('update %I r set external_key=null where r.app_id=$1 and r.customer_id=$2%s and r.external_key is not null and exists (select 1 from %I d where d.record_id=r.id and d.app_id=r.app_id and d.customer_id=r.customer_id%s and d.change_set_id=$3 and d.stage=''discarded'') and not exists (select 1 from %I a where a.record_id=r.id and a.app_id=r.app_id and a.customer_id=r.customer_id%s and a.stage in (''draft'',''mainline''))', record_table, record_filter, version_table, kernel_draft_model_filter(model,'d'), version_table, kernel_draft_model_filter(model,'a')) using app_id, customer_id, change_set_id;
   end loop;
   update change_set set status='discarded', discard_reason=reason where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
   -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
@@ -1683,8 +1682,6 @@ begin
         not (row_data->>'tombstones_record')::boolean and coalesce(row_data->>'availability','active')='active'
       );
     end if;
-    record_table:=kernel_draft_record_table(model); record_filter:=kernel_draft_model_filter(model,'r');
-    execute format('update %I r set external_key=null where r.id=$1 and r.app_id=$2 and r.customer_id=$3%s and r.external_key is not null and not exists(select 1 from %I v where v.record_id=r.id and v.app_id=r.app_id and v.customer_id=r.customer_id%s and v.stage in (''draft'',''mainline''))',record_table,record_filter,version_table,kernel_draft_model_filter(model,'v')) using (item->>'record_id')::uuid,app_id,customer_id;
   end loop;
   interval_violation := coalesce(
     kernel_constraint_interval_violation(app_id, customer_id, null, interval_scope),

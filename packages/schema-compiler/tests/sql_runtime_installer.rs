@@ -54,7 +54,6 @@ create table lookup_record (
   customer_id text not null,
   model_id text not null,
   id uuid not null,
-  external_key text,
   created_at timestamptz not null default now(),
   constraint lookup_record_pkey primary key (app_id, customer_id, model_id, id)
 );

@@ -177,10 +177,9 @@ fn generated_lookup_scale_benchmark_uses_runtime_roles_and_bounded_apis() {
             client
                 .execute(
                     r#"
-                insert into lookup_record(app_id,customer_id,model_id,id,external_key)
+                insert into lookup_record(app_id,customer_id,model_id,id)
                 select 'lookup_scale','tenant_a','option',
-                  ('00000000-0000-0000-0000-' || lpad(to_hex(item),12,'0'))::uuid,
-                  'option:' || item
+                  ('00000000-0000-0000-0000-' || lpad(to_hex(item),12,'0'))::uuid
                 from generate_series(1,$1) item
                 "#,
                     &[&ROW_COUNT],

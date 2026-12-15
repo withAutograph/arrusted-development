@@ -154,7 +154,7 @@ impl Fixture {
             )
             .unwrap();
         client.batch_execute(&format!(r#"insert into change_set(app_id,customer_id,schema_revision_id,created_with_mode,status,source_kind,created_order,applied_order,applied_at) values('{APP}','{CUSTOMER}',1,'mainline','mainline','fixture',1,1,now());
-   insert into item_record(id,app_id,customer_id,external_key) values('{RECORD}','{APP}','{CUSTOMER}','mine'),('{OTHER_RECORD}','{APP}','{CUSTOMER}','other');
+   insert into item_record(id,app_id,customer_id) values('{RECORD}','{APP}','{CUSTOMER}'),('{OTHER_RECORD}','{APP}','{CUSTOMER}');
    insert into item_version(id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,score,secret,rate_amount,rate_currency,rate_period,parent,custom_fields) values
    ('00000000-0000-0000-0000-000000000011','{RECORD}','{APP}','{CUSTOMER}','mainline','2026-01-01',1,now(),'human',10,123,100,'USD','annual','{RECORD}','[{{"field_id":"custom_score","type":"number","value":"7"}}]'),
    ('00000000-0000-0000-0000-000000000012','{OTHER_RECORD}','{APP}','{CUSTOMER}','mainline','2026-01-01',1,now(),'other',900,456,900,'USD','annual',null,'[]');"#)).unwrap();

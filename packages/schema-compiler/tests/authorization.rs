@@ -55,7 +55,7 @@ fn policy_manifest() -> Value {
                 },
                 {
                     "role":"Reviewer","model":"Work item","operations":["history","read"],
-                    "read_fields":["summary","owner","score","open","due_date","observed_at","parent","tags","aliases","payload","state","country","currency","rate","priority","children_many","$id","$externalKey","$version","$effectiveStart","$effectiveEnd","$metadata"],
+                    "read_fields":["summary","owner","score","open","due_date","observed_at","parent","tags","aliases","payload","state","country","currency","rate","priority","children_many","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
                     "read_relations":["children_inverse"],
                     "record":{"kind":"actor_equals_field","field":"owner"}
                 }
@@ -98,7 +98,7 @@ fn normalizes_policy_for_all_supported_field_categories_and_declares_immutable_c
     assert_eq!(policy.grants.len(), 2);
     assert_eq!(policy.grants[0].role, "reviewer");
     assert_eq!(policy.grants[0].model, "work_item");
-    assert_eq!(policy.grants[0].read_fields.len(), 22);
+    assert_eq!(policy.grants[0].read_fields.len(), 21);
     assert_eq!(policy.grants[0].read_relations, vec!["children_inverse"]);
     assert_eq!(
         policy.grants[1].write_fields,
@@ -152,10 +152,6 @@ fn normalizes_policy_for_all_supported_field_categories_and_declares_immutable_c
         .as_array()
         .unwrap()
         .contains(&json!("legacy_prepared_query")));
-    assert!(data_plane["manifest"]["authorization"]["unsupported"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("legacy_external_key_write_subjects")));
     let mut legacy_manifest = policy_manifest();
     legacy_manifest
         .as_object_mut()

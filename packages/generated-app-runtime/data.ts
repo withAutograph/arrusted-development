@@ -115,7 +115,6 @@ export type DataAuthorization = {
   unsupported: readonly (
     | "legacy_raw_sql"
     | "legacy_prepared_query"
-    | "legacy_external_key_write_subjects"
     | "native_request_endpoints"
     | "draft_lifecycle"
     | "revert_lifecycle"
@@ -150,7 +149,7 @@ type RecordIdentity<D extends DataDefinition, I extends string> = {
   readonly [recordBrand]: readonly [D, I];
 };
 type Model<D extends DataDefinition, I extends string> = Extract<D["models"][number], { id: I }>;
-export type CanonicalRecordKey = Extract<RecordKey, { type: "record_id" | "external_key" }>;
+export type CanonicalRecordKey = Extract<RecordKey, { type: "record_id" }>;
 type Value<F extends DataField> = F["type"] extends "bool"
   ? boolean
   : F["type"] extends "json"
@@ -189,7 +188,6 @@ export type ModelRecord<D extends DataDefinition, I extends string> = Values<Mod
   Versioned<D> &
   RecordIdentity<D, I> & {
     id: string;
-    externalKey: string | null;
     effectiveStart: string;
     effectiveEnd: string | null;
     customFields: VisibleRecord["custom_fields"];
@@ -284,12 +282,12 @@ export type QueryInput<F extends string = string> = {
   includePendingDrafts?: boolean | { changeTypes: readonly string[] };
   search?: { query: string; fields: readonly F[] };
   where?: readonly {
-    field: F | "id" | "externalKey";
+    field: F | "id";
     op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull";
     value?: string | boolean;
   }[];
   orderBy?: readonly {
-    field: F | "id" | "externalKey";
+    field: F | "id";
     direction: "asc" | "desc";
   }[];
   limit?: number;
@@ -415,21 +413,20 @@ type ModelQueryInput<M extends DataModel> = Omit<
     | FieldFilter<M["fields"][number]>
     | FieldFilter<{
         id: "identity";
-        name: "id" | "externalKey";
+        name: "id";
         type: "text";
         required: true;
         readOnly: false;
       }>
   )[];
   orderBy?: readonly {
-    field: FieldNames<M, Orderable> | "id" | "externalKey";
+    field: FieldNames<M, Orderable> | "id";
     direction: "asc" | "desc";
   }[];
 };
 type SelectableName<D extends DataDefinition, M extends DataModel> =
   | M["fields"][number]["name"]
   | "id"
-  | "externalKey"
   | (D extends { capabilities: { versionPreconditions: true } } ? "$version" : never);
 type SelectedRecord<
   D extends DataDefinition,
@@ -784,13 +781,9 @@ function encode(field: DataField, value: unknown): FieldValue {
   } else if (type === "relation") {
     const key = object(value);
     keys(key, ["type", "value"]);
-    if (key.type === "record_id") {
-      id(key.value);
-      return { type: "relation", value: { type: "record_id", value: key.value } };
-    }
-    if (key.type !== "external_key" || typeof key.value !== "string" || !key.value.trim())
-      invalid(field.name);
-    return { type: "relation", value: { type: "external_key", value: key.value } };
+    if (key.type !== "record_id") invalid(field.name);
+    id(key.value);
+    return { type: "relation", value: { type: "record_id", value: key.value } };
   } else if (type === "money_rate") {
     const money = object(value);
     keys(money, ["amount", "currency", "period"]);
@@ -894,7 +887,6 @@ export function createDataClient<const D extends DataDefinition>(
   };
   const fieldId = (model: DataModel, name: string) => {
     if (name === "id") return "$id";
-    if (name === "externalKey") return "$externalKey";
     const field = fieldsByNameByModel.get(model.id)?.get(name);
     if (!field) invalid(`unknown field ${name}`);
     return field.id;
@@ -1480,7 +1472,6 @@ export function createDataClient<const D extends DataDefinition>(
                 ? [
                     ...new Set([
                       "$id",
-                      "$externalKey",
                       "$version",
                       "$effectiveStart",
                       "$effectiveEnd",
@@ -2330,8 +2321,7 @@ export function createDataClient<const D extends DataDefinition>(
       get: async (input: { key: CanonicalRecordKey; asOf: string; select?: readonly string[] }) => {
         keys(object(input), ["key", "asOf", "select"]);
         const { type: keyType, value: keyValue } = input.key;
-        if (keyType !== "record_id" && keyType !== "external_key")
-          invalid("unsupported record key");
+        if (keyType !== "record_id") invalid("unsupported record key");
         await context.authorize(`${model.id}.get`);
         const rows = (await context.transaction((db) =>
           query(
@@ -2340,7 +2330,7 @@ export function createDataClient<const D extends DataDefinition>(
               asOf: input.asOf,
               where: [
                 {
-                  field: keyType === "record_id" ? "id" : "externalKey",
+                  field: "id",
                   op: "eq",
                   value: keyValue,
                 },

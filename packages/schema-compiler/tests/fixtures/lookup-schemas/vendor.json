@@ -360,7 +360,7 @@
         "idempotency_key": "vendor-seed-vendor_settings-default",
         "notes": "Seed vendor_settings lookup row `default`",
         "seed_identity": "c8859e5ad2e75b1f9273a99e63fa5bd7cea9ef2d70343cf0b5a71c80e0e04347",
-        "seed_record_ids": ["4645a4b6-d066-5b0e-98ae-4ceaa27cc274"],
+        "seed_record_ids": ["00000000-0000-4000-8000-000000000101"],
         "source_kind": "vendor_seed",
         "writes": [
           {
@@ -374,8 +374,8 @@
               "source": "apps/vendor seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "default"
+              "type": "record_id",
+              "value": "00000000-0000-4000-8000-000000000101"
             },
             "tombstones_record": false,
             "values": {

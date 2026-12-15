@@ -190,39 +190,24 @@ export function GraphUnit({ client, unitId, config, session, selection: store }:
       }
       if (at.model_id === graph.target.id) {
         const name = titleField(graph.model);
-        // The records whose relation names the centre by its id or by its external key.
-        const keys: RelationKey[] = [{ type: "record_id", value: record.id }];
-        if (typeof record.externalKey === "string")
-          keys.push({ type: "external_key", value: record.externalKey });
-        const found = await Promise.all(
-          keys.map((key) =>
-            client.data.list(graph.model.id, {
-              ...scope,
-              where: [...modelWhere, { field: graph.relation.name, op: "eq", value: key.value }],
-              ...(name === undefined
-                ? {}
-                : { orderBy: [{ field: name.name, direction: "asc" as const }] }),
-              // The kernel's largest page; a full page may have more.
-              limit: PAGE,
-            }),
-          ),
-        );
-        // On a relation to its own model, a record is named the way it names the centre.
-        const ownKey = (row: CanvasRecord, type: RelationKey["type"]): RelationKey | undefined =>
-          type === "record_id"
-            ? { type, value: row.id }
-            : typeof row.externalKey === "string"
-              ? { type, value: row.externalKey }
-              : undefined;
-        const naming = found.flatMap((rows, index) =>
-          rows
-            .filter((row) => {
-              const key = relatedKey(row);
-              return key?.type === keys[index]!.type && key.value === keys[index]!.value;
-            })
-            .map((row) => ({ row, key: ownKey(row, keys[index]!.type) })),
-        );
-        const more = naming.length > PAGE || found.some((rows) => rows.length >= PAGE);
+        // The records whose relation names the centre by its id.
+        const centerKey: RelationKey = { type: "record_id", value: record.id };
+        const rows = await client.data.list(graph.model.id, {
+          ...scope,
+          where: [...modelWhere, { field: graph.relation.name, op: "eq", value: centerKey.value }],
+          ...(name === undefined
+            ? {}
+            : { orderBy: [{ field: name.name, direction: "asc" as const }] }),
+          // The kernel's largest page; a full page may have more.
+          limit: PAGE,
+        });
+        const naming = rows
+          .filter((row) => {
+            const key = relatedKey(row);
+            return key?.type === centerKey.type && key.value === centerKey.value;
+          })
+          .map((row) => ({ row, key: { type: "record_id" as const, value: row.id } }));
+        const more = naming.length > PAGE || rows.length >= PAGE;
         const items: RelationGraphItem[] = naming
           .map(({ row, key }) => ({ id: row.id, primary: nameOf(graph.model, row), key }))
           .toSorted((a, b) => a.primary.localeCompare(b.primary))

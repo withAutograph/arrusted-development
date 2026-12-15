@@ -158,17 +158,9 @@ const wireType = (field: DataField): string =>
       ? "text_list"
       : field.type;
 
-/**
- * A related record as agents name it: a record id string, or
- * `{ external_key }`. An external key is never turned into a record id.
- */
+/** A related record as agents name it: a record id string. */
 function encodeKey(value: unknown): unknown {
   if (typeof value === "string") return { type: "record_id", value };
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const key = value as Record<string, unknown>;
-    if (typeof key.external_key === "string" && Object.keys(key).length === 1)
-      return { type: "external_key", value: key.external_key };
-  }
   // A wire key or anything else passes through for the kernel to judge.
   return value;
 }
@@ -176,7 +168,6 @@ function displayKey(key: unknown): unknown {
   if (key === null || typeof key !== "object" || Array.isArray(key)) return key;
   const tagged = key as { type?: unknown; value?: unknown };
   if (tagged.type === "record_id") return tagged.value;
-  if (tagged.type === "external_key") return { external_key: tagged.value };
   return key;
 }
 

@@ -134,7 +134,7 @@ manifest: #AppManifest & {
 		idempotency_key: "company-example-region-north-america"
 		writes: [{
 			model:      "region"
-			record_key: {type: "external_key", value: "north_america"}
+			new_record_id: "11111111-1111-4111-8111-111111111111"
 			values: {
 				name:          "North America"
 				known_aliases: ["NA", "North America"]

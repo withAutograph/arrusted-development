@@ -333,7 +333,7 @@ fn derived_custom_fields_are_read_only_typed_values_in_kernel_queries() {
         ] {
             let mut write = write;
             write["model_id"] = json!("position");
-            write["record_key"] = json!({"type": "external_key", "value": "missing"});
+            write["new_record_id"] = json!(Uuid::new_v4());
             write["effective_start"] = json!("2026-02-01");
             let rejected = apply(
                 &mut client,

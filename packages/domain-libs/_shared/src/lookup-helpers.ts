@@ -6,7 +6,7 @@ import type { EnumFieldDefinition, FieldGroup, LookupSeedRow } from "./_types";
  * Standard fields for all lookup models.
  *
  * Lookup models expose only display + alias fields in schema. Their
- * seed-row external_key is authoring/addressing plumbing, not a field.
+ * seed-row seed_id is authoring/addressing plumbing, not a field.
  *
  * All lookup models include these two fields:
  * - name: Unique display name
@@ -25,8 +25,8 @@ export function enumOptionsFromLookupSeedRows(
   rows: readonly LookupSeedRow[] = [],
 ): readonly EnumOption[] {
   return rows.map((row) => ({
-    id: row.external_key,
-    label: String(row.values.name ?? row.external_key),
+    id: row.seed_id,
+    label: String(row.values.name ?? row.seed_id),
     aliases: textListValue(row.values.known_aliases),
   }));
 }

@@ -69,24 +69,22 @@ export function naturalRecordOrder(model: DataModel, records: readonly CanvasRec
   });
 }
 
-/** A relation's key: a record id or an external key, kept apart end to end. */
-export type RelationKey = { type: "record_id" | "external_key"; value: string };
+/** A relation's key: a record id. */
+export type RelationKey = { type: "record_id"; value: string };
 
 /** The relation key a value holds (`{ type, value }`), else null. */
 export function relationKey(value: unknown): RelationKey | null {
   if (value === null || typeof value !== "object") return null;
   const { type, value: inner } = value as { type?: unknown; value?: unknown };
-  return (type === "record_id" || type === "external_key") && typeof inner === "string"
-    ? { type, value: inner }
-    : null;
+  return type === "record_id" && typeof inner === "string" ? { type, value: inner } : null;
 }
 
 /** A relation key as a map key: its type and value. */
 export const relationKeyId = (key: RelationKey) => `${key.type}:${key.value}`;
 
-/** The list filter that reads the record a relation key names, by id or external key. */
+/** The list filter that reads the record a relation key names. */
 export const relationKeyFilter = (key: RelationKey) => ({
-  field: key.type === "record_id" ? "id" : "externalKey",
+  field: "id",
   op: "eq" as const,
   value: key.value,
 });

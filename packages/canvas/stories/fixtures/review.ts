@@ -139,7 +139,6 @@ export const ids = {
 const rows: Record<string, MemoryRow[]> = {
   m_person: people.map((name, n) => ({
     id: personId(n),
-    externalKey: `EMP-${n + 1}`,
     values: {
       f_person_name: text(name),
       f_role: text(n % 2 === 0 ? "Engineering lead" : "Product lead"),

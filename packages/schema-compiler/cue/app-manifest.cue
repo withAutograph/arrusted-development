@@ -284,9 +284,7 @@ package schema
 
 #SeedValue: null | string | number | bool | [...(string | number)] | {...}
 
-#SeedRecordKey:
-	close({type: "record_id", value: #NonEmptyString}) |
-	close({type: "external_key", value: #NonEmptyString})
+#SeedRecordKey: close({type: "record_id", value: #NonEmptyString})
 
 #SeedWriteManifest: close({
 	model:          #NonEmptyString

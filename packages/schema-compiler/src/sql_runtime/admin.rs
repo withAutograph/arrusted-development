@@ -1385,7 +1385,6 @@ begin
       jsonb_build_object('table', record_table_name, 'name', 'id', 'type', 'uuid', 'not_null', true),
       jsonb_build_object('table', record_table_name, 'name', 'app_id', 'type', 'text', 'not_null', true),
       jsonb_build_object('table', record_table_name, 'name', 'customer_id', 'type', 'text', 'not_null', true),
-      jsonb_build_object('table', record_table_name, 'name', 'external_key', 'type', 'text', 'not_null', false),
       jsonb_build_object('table', record_table_name, 'name', 'created_at', 'type', 'timestamp with time zone', 'not_null', true),
       jsonb_build_object('table', version_table_name, 'name', 'id', 'type', 'uuid', 'not_null', true),
       jsonb_build_object('table', version_table_name, 'name', 'record_id', 'type', 'uuid', 'not_null', true),
@@ -1419,7 +1418,6 @@ begin
       jsonb_build_object('table', version_table_name, 'name', kernel_admin_bounded_identifier(version_table_name || '_change_set_tenant_fk'), 'type', 'f', 'columns', jsonb_build_array('change_set_id','app_id','customer_id'), 'ref_table', 'change_set', 'ref_columns', jsonb_build_array('id','app_id','customer_id'))
     );
     expected_indexes := expected_indexes || jsonb_build_array(
-      jsonb_build_object('table', record_table_name, 'name', kernel_admin_bounded_identifier(record_table_name || '_external_key_idx'), 'unique', true, 'columns', jsonb_build_array('app_id','customer_id','external_key'), 'predicate', 'external_key IS NOT NULL'),
       jsonb_build_object('table', version_table_name, 'name', kernel_admin_bounded_identifier(version_table_name || '_lookup_idx'), 'unique', false, 'columns', jsonb_build_array('record_id','stage','effective_start')),
       jsonb_build_object('table', version_table_name, 'name', kernel_admin_bounded_identifier(version_table_name || '_source_record_ref_idx'), 'unique', false, 'columns', jsonb_build_array('app_id','customer_id','(provenance ->> ''source_record_ref''::text)'), 'predicate', 'provenance ? ''source_record_ref''::text'),
       jsonb_build_object('table', version_table_name, 'name', kernel_admin_bounded_identifier(version_table_name || '_change_set_idx'), 'unique', false, 'columns', jsonb_build_array('change_set_id')),

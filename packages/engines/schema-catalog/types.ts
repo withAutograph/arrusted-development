@@ -4,7 +4,7 @@ import type { FieldGroupDefinition } from "@engines/field-groups";
 export type LookupSeedRowValue = string | number | boolean | null | Array<string | number>;
 
 export type LookupSeedRow = {
-  external_key: string;
+  seed_id: string;
   values: Record<string, LookupSeedRowValue>;
 };
 

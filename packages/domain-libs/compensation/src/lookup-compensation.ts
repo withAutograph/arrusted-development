@@ -8,86 +8,86 @@ import {
 
 const JOB_FAMILY_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "sales",
+    seed_id: "sales",
     values: { name: "Sales", known_aliases: [] },
   },
   {
-    external_key: "cx",
+    seed_id: "cx",
     values: {
       name: "Customer Success",
       known_aliases: ["Customer Service"],
     },
   },
   {
-    external_key: "marketing",
+    seed_id: "marketing",
     values: { name: "Marketing", known_aliases: [] },
   },
   {
-    external_key: "engineering",
+    seed_id: "engineering",
     values: { name: "Engineering", known_aliases: [] },
   },
   {
-    external_key: "product",
+    seed_id: "product",
     values: { name: "Product", known_aliases: [] },
   },
   {
-    external_key: "design",
+    seed_id: "design",
     values: { name: "Design", known_aliases: [] },
   },
   {
-    external_key: "finance",
+    seed_id: "finance",
     values: { name: "Finance", known_aliases: [] },
   },
   {
-    external_key: "legal",
+    seed_id: "legal",
     values: { name: "Legal", known_aliases: [] },
   },
-  { external_key: "hr", values: { name: "HR", known_aliases: [] } },
+  { seed_id: "hr", values: { name: "HR", known_aliases: [] } },
   {
-    external_key: "operations",
+    seed_id: "operations",
     values: { name: "Operations", known_aliases: [] },
   },
   {
-    external_key: "talent",
+    seed_id: "talent",
     values: { name: "Talent", known_aliases: ["Recruiting"] },
   },
 ];
 
 const LEVEL_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "l2",
+    seed_id: "l2",
     values: { name: "L2", known_aliases: ["IC2"] },
   },
   {
-    external_key: "l3",
+    seed_id: "l3",
     values: { name: "L3", known_aliases: ["IC3"] },
   },
   {
-    external_key: "l4",
+    seed_id: "l4",
     values: { name: "L4", known_aliases: ["IC4"] },
   },
   {
-    external_key: "l5",
+    seed_id: "l5",
     values: { name: "L5", known_aliases: ["IC5"] },
   },
   {
-    external_key: "l6",
+    seed_id: "l6",
     values: { name: "L6", known_aliases: ["IC6"] },
   },
   {
-    external_key: "l7",
+    seed_id: "l7",
     values: { name: "L7", known_aliases: ["IC7"] },
   },
   {
-    external_key: "l8",
+    seed_id: "l8",
     values: { name: "L8", known_aliases: ["IC8"] },
   },
   {
-    external_key: "l9",
+    seed_id: "l9",
     values: { name: "L9", known_aliases: ["IC9"] },
   },
   {
-    external_key: "l10",
+    seed_id: "l10",
     values: { name: "L10", known_aliases: ["IC10"] },
   },
 ];

@@ -206,7 +206,7 @@ fn typed_lookup_history_migrates_and_activates_atomically_on_postgres_17() {
             .get(0);
         client
             .execute(
-                "insert into category_record (id, app_id, customer_id, external_key, created_at) values ($1, 'migration_app', 'tenant_a', 'late', '2026-08-05T12:00:00Z')",
+                "insert into category_record (id, app_id, customer_id, created_at) values ($1, 'migration_app', 'tenant_a', '2026-08-05T12:00:00Z')",
                 &[&late_record],
             )
             .map_err(|error| format!("insert late typed record: {error:?}"))?;
@@ -285,7 +285,7 @@ fn typed_lookup_history_migrates_and_activates_atomically_on_postgres_17() {
         );
 
         let legacy_write = client.execute(
-            "update department_record set external_key = 'blocked' where customer_id = 'tenant_a'",
+            "update department_record set created_at = now() where customer_id = 'tenant_a'",
             &[],
         );
         let legacy_error = legacy_write.expect_err("legacy writes must be blocked");
@@ -510,7 +510,7 @@ fn seed_schema_and_legacy_history(
             r#"
             create table category_record (
               id uuid primary key, app_id text not null, customer_id text not null,
-              external_key text, created_at timestamptz not null default now()
+              created_at timestamptz not null default now()
             );
             create table category_version (
               id uuid primary key, record_id uuid not null, app_id text not null,
@@ -524,7 +524,7 @@ fn seed_schema_and_legacy_history(
             );
             create table department_record (
               id uuid primary key, app_id text not null, customer_id text not null,
-              external_key text, created_at timestamptz not null default now()
+              created_at timestamptz not null default now()
             );
             create table department_version (
               id uuid primary key, record_id uuid not null, app_id text not null,
@@ -552,7 +552,7 @@ fn seed_schema_and_legacy_history(
     let shared_version = Uuid::parse_str("30000000-0000-4000-8000-000000000001").unwrap();
     client
         .execute(
-            "insert into category_record values ($1, 'migration_app', 'tenant_a', 'operations', '2026-01-01T00:00:00Z')",
+            "insert into category_record (id, app_id, customer_id, created_at) values ($1, 'migration_app', 'tenant_a', '2026-01-01T00:00:00Z')",
             &[&shared_record],
         )
         .map_err(|error| format!("seed category record: {error:?}"))?;
@@ -572,7 +572,7 @@ fn seed_schema_and_legacy_history(
 
     client
         .execute(
-            "insert into department_record values ($1, 'migration_app', 'tenant_a', 'engineering', '2026-01-02T00:00:00Z')",
+            "insert into department_record (id, app_id, customer_id, created_at) values ($1, 'migration_app', 'tenant_a', '2026-01-02T00:00:00Z')",
             &[&shared_record],
         )
         .map_err(|error| format!("seed department record: {error:?}"))?;

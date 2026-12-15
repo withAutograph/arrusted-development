@@ -11,7 +11,7 @@ use kernel::testing::{
 };
 use kernel::{
     ActiveSchemaRevision, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId,
-    ErrorDetail, ErrorEnvelope, FieldId, ModelId, SchemaRevisionId,
+    ErrorDetail, ErrorEnvelope, FieldId, FieldValue, ModelId, SchemaRevisionId,
 };
 use postgres::error::SqlState;
 use postgres::{Client, NoTls};
@@ -594,7 +594,10 @@ fn generated_visible_reads_share_scope_and_caller_rollback() {
     )
     .expect("read visible records through generated SQL");
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].external_key.as_deref(), Some("visible"));
+    assert_eq!(
+        records[0].values.get(&FieldId::from("name")),
+        Some(&FieldValue::Text("visible".to_string()))
+    );
 
     let filters = BTreeMap::from([(FieldId::from("name"), "Acme".to_string())]);
     let filtered = read_generated_sql_visible_records_by_text_fields_in_transaction(
@@ -607,7 +610,10 @@ fn generated_visible_reads_share_scope_and_caller_rollback() {
     )
     .expect("read filtered visible records through generated SQL");
     assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].external_key.as_deref(), Some("Acme"));
+    assert_eq!(
+        filtered[0].values.get(&FieldId::from("name")),
+        Some(&FieldValue::Text("Acme".to_string()))
+    );
 
     transaction
         .execute(
@@ -833,10 +839,11 @@ fn install_transaction_protocol_fixture(client: &mut Client) -> String {
                 'data', jsonb_build_array(
                   jsonb_build_object(
                     'record_id', '018f6bf3-1ea5-7812-9a5a-a1f5b04f0001',
-                    'external_key', 'visible',
                     'effective_start', '2026-05-01',
                     'effective_end', null,
-                    'values', jsonb_build_object(),
+                    'values', jsonb_build_object(
+                      'name', jsonb_build_object('type', 'text', 'value', 'visible')
+                    ),
                     'custom_fields', jsonb_build_array()
                   )
                 )
@@ -852,10 +859,11 @@ fn install_transaction_protocol_fixture(client: &mut Client) -> String {
                 'data', jsonb_build_array(
                   jsonb_build_object(
                     'record_id', '018f6bf3-1ea5-7812-9a5a-a1f5b04f0001',
-                    'external_key', request->'field_filters'->>'name',
                     'effective_start', '2026-05-01',
                     'effective_end', null,
-                    'values', jsonb_build_object(),
+                    'values', jsonb_build_object(
+                      'name', jsonb_build_object('type', 'text', 'value', request->'field_filters'->>'name')
+                    ),
                     'custom_fields', jsonb_build_array()
                   )
                 )
@@ -872,7 +880,6 @@ fn install_transaction_protocol_fixture(client: &mut Client) -> String {
                 'ok', true,
                 'data', jsonb_build_object(
                   'record_id', request->>'record_id',
-                  'external_key', 'locked',
                   'effective_start', '2026-05-01',
                   'effective_end', null,
                   'values', jsonb_build_object(),

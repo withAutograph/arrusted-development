@@ -4,10 +4,11 @@ use chrono::NaiveDate;
 use kernel::{
     AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, AppId, AppliedChangeSet,
     ApplyChangeSet, ApplyMode, CustomerId, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
-    KernelError, Model, ModelId, ModelKind, RecordKey, RowVersionWrite, Schema, SchemaRevisionId,
+    KernelError, Model, ModelId, ModelKind, RowVersionWrite, Schema, SchemaRevisionId,
     SchemaVersion, StoredAgentRun, AGENT_SOURCE_KIND,
 };
 use serde_json::Value;
+use uuid::Uuid;
 
 type AgentRunMutation = fn(&mut AgentRunLedgerEntry);
 
@@ -541,7 +542,7 @@ fn single_model_schema(customer_id: &str, version: &str) -> Schema {
     }
 }
 
-fn mainline_apply(customer_id: &str, external_key: &str, name: &str) -> ApplyChangeSet {
+fn mainline_apply(customer_id: &str, key: &str, name: &str) -> ApplyChangeSet {
     ApplyChangeSet {
         app_id: AppId::from("core_app"),
         customer_id: CustomerId::from(customer_id),
@@ -549,14 +550,14 @@ fn mainline_apply(customer_id: &str, external_key: &str, name: &str) -> ApplyCha
         actor_id: Some("tester".to_string()),
         source_kind: "test".to_string(),
         source_ref: None,
-        idempotency_key: Some(format!("agent-run-{external_key}")),
+        idempotency_key: Some(format!("agent-run-{key}")),
         change_type_id: None,
         notes: None,
         mode: ApplyMode::Mainline,
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(external_key.into())),
+            new_record_id: Some(Uuid::new_v4()),
+            record_key: None,
             effective_start: date("2026-01-01"),
             values: Some(BTreeMap::from([(
                 FieldId::from("name"),

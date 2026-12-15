@@ -8,8 +8,8 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, materialize_schema, DbError, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId,
-    ModelKind, RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
+    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
+    RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -181,31 +181,12 @@ impl Fixture {
         )
     }
 
-    fn record_id(&mut self, customer_id: &str, model_id: &str, external_key: &str) -> RecordId {
-        self.client
-            .query_one(
-                &format!(
-                    "select id from {model_id}_record where app_id = $1 and customer_id = $2 and external_key = $3"
-                ),
-                &[&APP_ID, &customer_id, &external_key],
-            )
-            .expect("read entity record id")
-            .get(0)
+    fn record_id(&mut self, customer_id: &str, model_id: &str, label: &str) -> RecordId {
+        fixture_record_id(customer_id, model_id, label)
     }
 
-    fn lookup_record_id(
-        &mut self,
-        customer_id: &str,
-        model_id: &str,
-        external_key: &str,
-    ) -> RecordId {
-        self.client
-            .query_one(
-                "select id from lookup_record where app_id = $1 and customer_id = $2 and model_id = $3 and external_key = $4",
-                &[&APP_ID, &customer_id, &model_id, &external_key],
-            )
-            .expect("read lookup record id")
-            .get(0)
+    fn lookup_record_id(&mut self, customer_id: &str, model_id: &str, label: &str) -> RecordId {
+        fixture_record_id(customer_id, model_id, label)
     }
 }
 
@@ -348,9 +329,46 @@ fn apply_request(
     }
 }
 
-fn write_ext(
+fn fixture_record_id(customer_id: &str, model_id: &str, label: &str) -> RecordId {
+    {
+        use sha2::{Digest, Sha256};
+        let digest =
+            Sha256::digest((format!("{APP_ID}:{customer_id}:{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
+    customer_id: &str,
     model_id: &str,
-    external_key: &str,
+    label: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    RowVersionWrite {
+        model_id: ModelId::from(model_id),
+        new_record_id: Some(fixture_record_id(customer_id, model_id, label)),
+        record_key: None,
+        effective_start: date(effective_start),
+        values,
+        clear_fields: vec![],
+        custom_fields: None,
+        clear_custom_fields: vec![],
+        tombstones_record,
+        provenance: None,
+        ..Default::default()
+    }
+}
+
+fn write_existing(
+    customer_id: &str,
+    model_id: &str,
+    label: &str,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
@@ -358,7 +376,11 @@ fn write_ext(
     RowVersionWrite {
         model_id: ModelId::from(model_id),
         new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        record_key: Some(RecordKey::RecordId(fixture_record_id(
+            customer_id,
+            model_id,
+            label,
+        ))),
         effective_start: date(effective_start),
         values,
         clear_fields: vec![],
@@ -485,21 +507,24 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             ApplyMode::Mainline,
             "seed-targets",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-1",
                     "2026-01-01",
                     Some(owner_values("Owner 1")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-2",
                     "2026-01-01",
                     Some(owner_values("Owner 2")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "category",
                     "cat-1",
                     "2026-01-01",
@@ -513,22 +538,27 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
     let owner_2_id = fixture.record_id(TENANT_A, "owner", "owner-2");
     let cat_1_id = fixture.lookup_record_id(TENANT_A, "category", "cat-1");
 
-    // Child A claims owner-1 via external_key and cat-1 via external_key.
+    // Child A claims owner-1 via record_id and cat-1 via record_id.
     fixture
         .apply(&apply_request(
             TENANT_A,
             ApplyMode::Mainline,
             "child-a-create",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-a",
                 "2026-01-01",
                 Some(child_values(
                     "Child A",
                     Some("C-1"),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("cat-1"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-1",
+                    ))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-1",
+                    ))),
+                    Some(RecordKey::RecordId(cat_1_id)),
                 )),
                 false,
             )],
@@ -541,7 +571,8 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             TENANT_A,
             ApplyMode::Mainline,
             "child-b-conflict-id",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-b",
                 "2026-01-01",
@@ -567,7 +598,8 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             TENANT_A,
             ApplyMode::Mainline,
             "child-b-conflict-cat",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-b",
                 "2026-01-01",
@@ -588,13 +620,14 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
     );
 
     // Ordinary undeclared relation (secondary_owner) allows multiple live children for owner-1.
-    // Also Child B claims owner-2 via record_id, then Child C via external_key is rejected.
+    // Also Child B claims owner-2 via record_id, then Child C via record_id is rejected.
     fixture
         .apply(&apply_request(
             TENANT_A,
             ApplyMode::Mainline,
             "child-b-ok",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-b",
                 "2026-01-01",
@@ -602,7 +635,9 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
                     "Child B",
                     Some("C-2"),
                     Some(RecordKey::RecordId(owner_2_id)),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-1",
+                    ))),
                     None,
                 )),
                 false,
@@ -615,21 +650,24 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             TENANT_A,
             ApplyMode::Mainline,
             "child-c-conflict-ext",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-c",
                 "2026-01-01",
                 Some(child_values(
                     "Child C",
                     Some("C-3"),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-2"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-2",
+                    ))),
                     None,
                     None,
                 )),
                 false,
             )],
         ))
-        .expect_err("reject second live child for same canonical owner via external_key");
+        .expect_err("reject second live child for same canonical owner via record_id");
     assert_eq!(
         conflict_by_ext.into_envelope(),
         unique_conflict_envelope("child", "primary_owner", &owner_2_id.to_string())
@@ -641,7 +679,8 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             TENANT_A,
             ApplyMode::Mainline,
             "child-a-same-day-update",
-            vec![write_ext(
+            vec![write_existing(
+                TENANT_A,
                 "child",
                 "child-a",
                 "2026-01-01",
@@ -663,7 +702,8 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             TENANT_A,
             ApplyMode::Mainline,
             "seed-owner-3",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "owner",
                 "owner-3",
                 "2026-01-01",
@@ -679,20 +719,24 @@ fn unique_relation_materializes_partial_index_and_enforces_canonical_target_iden
             ApplyMode::Mainline,
             "same-batch-dup",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "child-d",
                     "2026-01-01",
                     Some(child_values(
                         "Child D",
                         None,
-                        Some(RecordKey::ExternalKey(ExternalKey::from("owner-3"))),
+                        Some(RecordKey::RecordId(fixture_record_id(
+                            TENANT_A, "owner", "owner-3",
+                        ))),
                         None,
                         None,
                     )),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "child-e",
                     "2026-01-01",
@@ -731,14 +775,16 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
                 ApplyMode::Mainline,
                 key,
                 vec![
-                    write_ext(
+                    write_new(
+                        tenant,
                         "owner",
                         "owner-1",
                         "2026-01-01",
                         Some(owner_values("Owner 1")),
                         false,
                     ),
-                    write_ext(
+                    write_new(
+                        tenant,
                         "owner",
                         "owner-2",
                         "2026-01-01",
@@ -759,14 +805,16 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             ApplyMode::Mainline,
             "null-children",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "null-1",
                     "2026-01-01",
                     Some(child_values("Null 1", None, None, None, None)),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "null-2",
                     "2026-01-01",
@@ -783,7 +831,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "ta-child-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-1",
                 "2026-01-01",
@@ -803,14 +852,17 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_B,
             ApplyMode::Mainline,
             "tb-child-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_B,
                 "child",
                 "child-1",
                 "2026-01-01",
                 Some(child_values(
                     "Child 1B",
                     Some("CODE-1"),
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_B, "owner", "owner-1",
+                    ))),
                     None,
                     None,
                 )),
@@ -825,7 +877,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "reparent-child-1",
-            vec![write_ext(
+            vec![write_existing(
+                TENANT_A,
                 "child",
                 "child-1",
                 "2026-02-01",
@@ -847,7 +900,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "child-2-claims-owner-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-2",
                 "2026-02-01",
@@ -875,7 +929,7 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
     );
 
     // Clearing primary_owner on child-2 frees owner-1 for child-3.
-    let mut clear_write = write_ext("child", "child-2", "2026-03-01", None, false);
+    let mut clear_write = write_existing(TENANT_A, "child", "child-2", "2026-03-01", None, false);
     clear_write.clear_fields = vec![FieldId::from("primary_owner")];
     fixture
         .apply(&apply_request(
@@ -890,7 +944,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "child-3-claims-owner-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-3",
                 "2026-03-01",
@@ -912,7 +967,14 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "tombstone-child-3",
-            vec![write_ext("child", "child-3", "2026-04-01", None, true)],
+            vec![write_existing(
+                TENANT_A,
+                "child",
+                "child-3",
+                "2026-04-01",
+                None,
+                true,
+            )],
         ))
         .expect("tombstone child-3");
     fixture
@@ -920,7 +982,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "child-4-claims-owner-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-4",
                 "2026-04-01",
@@ -937,7 +1000,7 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
         .expect("reuse owner-1 after tombstone");
 
     // Sequential handoff: clear child-4 off owner-1, then assign child-5 to owner-1.
-    let mut clear_child_4 = write_ext("child", "child-4", "2026-05-01", None, false);
+    let mut clear_child_4 = write_existing(TENANT_A, "child", "child-4", "2026-05-01", None, false);
     clear_child_4.clear_fields = vec![FieldId::from("primary_owner")];
     fixture
         .apply(&apply_request(
@@ -952,7 +1015,8 @@ fn unique_relation_supports_nulls_tenants_reparenting_clear_tombstone_and_revert
             TENANT_A,
             ApplyMode::Mainline,
             "handoff-claim-child-5",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-5",
                 "2026-05-01",
@@ -981,14 +1045,16 @@ fn unique_relation_drafts_coexist_and_conflict_at_approval() {
             ApplyMode::Mainline,
             "seed-owners",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-1",
                     "2026-01-01",
                     Some(owner_values("Owner 1")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-2",
                     "2026-01-01",
@@ -1001,20 +1067,23 @@ fn unique_relation_drafts_coexist_and_conflict_at_approval() {
     let owner_1_id = fixture.record_id(TENANT_A, "owner", "owner-1");
     let owner_2_id = fixture.record_id(TENANT_A, "owner", "owner-2");
 
-    // Two drafts targeting the same canonical owner (one by external_key, one by record_id) coexist.
+    // Two drafts targeting the same canonical owner (both by record_id) coexist.
     let draft_1 = fixture
         .apply(&apply_request(
             TENANT_A,
             ApplyMode::Draft,
             "draft-1",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "draft-child-1",
                 "2026-01-01",
                 Some(child_values(
                     "Draft Child 1",
                     None,
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-1",
+                    ))),
                     None,
                     None,
                 )),
@@ -1027,7 +1096,8 @@ fn unique_relation_drafts_coexist_and_conflict_at_approval() {
             TENANT_A,
             ApplyMode::Draft,
             "draft-2",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "draft-child-2",
                 "2026-01-01",
@@ -1070,20 +1140,24 @@ fn unique_relation_drafts_coexist_and_conflict_at_approval() {
             ApplyMode::Draft,
             "draft-internal-dup",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "internal-a",
                     "2026-01-01",
                     Some(child_values(
                         "Internal A",
                         None,
-                        Some(RecordKey::ExternalKey(ExternalKey::from("owner-2"))),
+                        Some(RecordKey::RecordId(fixture_record_id(
+                            TENANT_A, "owner", "owner-2",
+                        ))),
                         None,
                         None,
                     )),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "internal-b",
                     "2026-01-01",
@@ -1114,14 +1188,16 @@ fn unique_relation_drafts_coexist_and_conflict_at_approval() {
             ApplyMode::Draft,
             "draft-two-nulls",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "null-draft-a",
                     "2026-01-01",
                     Some(child_values("Null Draft A", None, None, None, None)),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "null-draft-b",
                     "2026-01-01",
@@ -1148,14 +1224,16 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
             ApplyMode::Mainline,
             "seed-owners",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-1",
                     "2026-01-01",
                     Some(owner_values("Owner 1")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-2",
                     "2026-01-01",
@@ -1168,12 +1246,13 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
     let owner_1_id = fixture.record_id(TENANT_A, "owner", "owner-1");
     let owner_2_id = fixture.record_id(TENANT_A, "owner", "owner-2");
 
-    // 1. Concurrent mainline writes (TX1 uses record_id, TX2 uses external_key).
+    // 1. Concurrent mainline writes (TX1 and TX2 both use record_id).
     let req_1 = serde_json::to_value(apply_request(
         TENANT_A,
         ApplyMode::Mainline,
         "race-mainline-1",
-        vec![write_ext(
+        vec![write_new(
+            TENANT_A,
             "child",
             "race-child-1",
             "2026-01-01",
@@ -1192,14 +1271,17 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
         TENANT_A,
         ApplyMode::Mainline,
         "race-mainline-2",
-        vec![write_ext(
+        vec![write_new(
+            TENANT_A,
             "child",
             "race-child-2",
             "2026-01-01",
             Some(child_values(
                 "Race 2",
                 None,
-                Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                Some(RecordKey::RecordId(fixture_record_id(
+                    TENANT_A, "owner", "owner-1",
+                ))),
                 None,
                 None,
             )),
@@ -1254,14 +1336,17 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
             TENANT_A,
             ApplyMode::Draft,
             "race-draft-a",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "race-draft-child-a",
                 "2026-01-01",
                 Some(child_values(
                     "Race Draft A",
                     None,
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-2"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-2",
+                    ))),
                     None,
                     None,
                 )),
@@ -1274,7 +1359,8 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
             TENANT_A,
             ApplyMode::Draft,
             "race-draft-b",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "race-draft-child-b",
                 "2026-01-01",
@@ -1339,13 +1425,14 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
         .unwrap()
     );
 
-    // 3. Direct DB-level 23505 on unique relation index maps to canonical UUID even with external_key input.
+    // 3. Direct DB-level 23505 on unique relation index maps to canonical UUID with record_id input.
     fixture
         .apply(&apply_request(
             TENANT_A,
             ApplyMode::Mainline,
             "seed-owner-3",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "owner",
                 "owner-3",
                 "2026-01-01",
@@ -1379,14 +1466,17 @@ fn unique_relation_concurrent_writes_and_concurrent_draft_approvals_conflict_cle
             TENANT_A,
             ApplyMode::Mainline,
             "trigger-23505-ext",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-trigger",
                 "2026-01-01",
                 Some(child_values(
                     "Trigger Child",
                     None,
-                    Some(RecordKey::ExternalKey(ExternalKey::from("owner-3"))),
+                    Some(RecordKey::RecordId(fixture_record_id(
+                        TENANT_A, "owner", "owner-3",
+                    ))),
                     None,
                     None,
                 )),
@@ -1426,34 +1516,41 @@ fn unique_relation_schema_install_detects_preexisting_live_duplicates() {
             ApplyMode::Mainline,
             "v1-seed",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-1",
                     "2026-01-01",
                     Some(owner_values("Owner 1")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "child-a",
                     "2026-01-01",
                     Some(child_values(
                         "Child A",
                         None,
-                        Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                        Some(RecordKey::RecordId(fixture_record_id(
+                            TENANT_A, "owner", "owner-1",
+                        ))),
                         None,
                         None,
                     )),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "child",
                     "child-b",
                     "2026-01-01",
                     Some(child_values(
                         "Child B",
                         None,
-                        Some(RecordKey::ExternalKey(ExternalKey::from("owner-1"))),
+                        Some(RecordKey::RecordId(fixture_record_id(
+                            TENANT_A, "owner", "owner-1",
+                        ))),
                         None,
                         None,
                     )),
@@ -1516,7 +1613,14 @@ fn unique_relation_schema_install_detects_preexisting_live_duplicates() {
             TENANT_A,
             ApplyMode::Mainline,
             "dedup-tombstone-child-b",
-            vec![write_ext("child", "child-b", "2026-02-01", None, true)],
+            vec![write_existing(
+                TENANT_A,
+                "child",
+                "child-b",
+                "2026-02-01",
+                None,
+                true,
+            )],
         ))
         .expect("deduplicate live head via tombstone");
 
@@ -1532,7 +1636,8 @@ fn unique_relation_schema_install_detects_preexisting_live_duplicates() {
             TENANT_A,
             ApplyMode::Mainline,
             "post-v2-dup",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "child",
                 "child-c",
                 "2026-03-01",
@@ -1565,14 +1670,16 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             ApplyMode::Mainline,
             "seed-owners",
             vec![
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-1",
                     "2026-01-01",
                     Some(owner_values("Owner 1")),
                     false,
                 ),
-                write_ext(
+                write_new(
+                    TENANT_A,
                     "owner",
                     "owner-2",
                     "2026-01-01",
@@ -1597,13 +1704,14 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             TENANT_A,
             ApplyMode::Mainline,
             "slot-1-create",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "slot",
                 "slot-1",
                 "2026-01-01",
                 Some(slot_values(
                     "Slot 1",
-                    RecordKey::ExternalKey(ExternalKey::from("owner-1")),
+                    RecordKey::RecordId(fixture_record_id(TENANT_A, "owner", "owner-1")),
                 )),
                 false,
             )],
@@ -1615,7 +1723,8 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             TENANT_A,
             ApplyMode::Mainline,
             "slot-2-dup",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "slot",
                 "slot-2",
                 "2026-01-01",
@@ -1634,7 +1743,8 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             TENANT_A,
             ApplyMode::Draft,
             "slot-2-draft",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "slot",
                 "slot-2",
                 "2026-01-01",
@@ -1656,7 +1766,8 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             TENANT_A,
             ApplyMode::Mainline,
             "slot-1-reparent",
-            vec![write_ext(
+            vec![write_existing(
+                TENANT_A,
                 "slot",
                 "slot-1",
                 "2026-02-01",
@@ -1670,7 +1781,8 @@ fn unique_relation_on_lookup_model_enforces_canonical_uuid_across_apply_draft_an
             TENANT_A,
             ApplyMode::Mainline,
             "slot-3-claim",
-            vec![write_ext(
+            vec![write_new(
+                TENANT_A,
                 "slot",
                 "slot-3",
                 "2026-02-01",

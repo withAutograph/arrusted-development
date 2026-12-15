@@ -240,11 +240,7 @@ function RecordCell({
   recordName: RecordName;
 }) {
   const unknown = `A ${modelLabel} outside this view`;
-  const byId = recordLabel(recordName, row.model_id, row.record_id, unknown);
-  const name =
-    byId !== unknown || !row.external_key
-      ? byId
-      : recordLabel(recordName, row.model_id, row.external_key, unknown, "external_key");
+  const name = recordLabel(recordName, row.model_id, row.record_id, unknown);
   return (
     <div className="flex min-w-[var(--space-0)] flex-col" data-record-cell={row.record_id}>
       <span className="truncate font-[var(--font-weight-medium)] text-[var(--color-text-primary)]">

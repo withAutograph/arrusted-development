@@ -104,7 +104,7 @@ manifest: #AppManifest & {
         role: "crm_user"
         model: "company"
         operations: ["read", "create", "update", "history"]
-        read_fields: ["$id", "$externalKey", "$version", "$effectiveStart", "$effectiveEnd", "$metadata", "name", "domain"${grantLinkedin ? ', "linkedin_url"' : ""}]
+        read_fields: ["$id", "$version", "$effectiveStart", "$effectiveEnd", "$metadata", "name", "domain"${grantLinkedin ? ', "linkedin_url"' : ""}]
         write_fields: ["name", "domain"${grantLinkedin ? ', "linkedin_url"' : ""}]
         record: {kind: "all"}
       },
@@ -120,7 +120,7 @@ manifest: #AppManifest & {
         role: "company_data_user"
         model: "company"
         operations: ["read", "create", "update", "history"]
-        read_fields: ["$id", "$externalKey", "$version", "$effectiveStart", "$effectiveEnd", "$metadata", "name", "domain"]
+        read_fields: ["$id", "$version", "$effectiveStart", "$effectiveEnd", "$metadata", "name", "domain"]
         write_fields: ["name", "domain"]
         record: {kind: "all"}
       },

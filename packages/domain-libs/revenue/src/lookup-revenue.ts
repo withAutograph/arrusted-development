@@ -2,7 +2,7 @@ import { type LookupSeedRow, type ModelBlock } from "@domain-libs/_shared";
 
 export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "active",
+    seed_id: "active",
     values: {
       name: "Active",
       sort_order: 1,
@@ -10,7 +10,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "past_due",
+    seed_id: "past_due",
     values: {
       name: "Past Due",
       sort_order: 2,
@@ -18,7 +18,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "unpaid",
+    seed_id: "unpaid",
     values: {
       name: "Unpaid",
       sort_order: 3,
@@ -26,7 +26,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "canceled",
+    seed_id: "canceled",
     values: {
       name: "Canceled",
       sort_order: 4,
@@ -34,7 +34,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "incomplete",
+    seed_id: "incomplete",
     values: {
       name: "Incomplete",
       sort_order: 5,
@@ -42,7 +42,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "incomplete_expired",
+    seed_id: "incomplete_expired",
     values: {
       name: "Incomplete Expired",
       sort_order: 6,
@@ -50,7 +50,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "trialing",
+    seed_id: "trialing",
     values: {
       name: "Trialing",
       sort_order: 7,
@@ -58,7 +58,7 @@ export const SUBSCRIPTION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "paused",
+    seed_id: "paused",
     values: {
       name: "Paused",
       sort_order: 8,

@@ -7,10 +7,9 @@ use kernel::testing::GeneratedSqlFunction;
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeSetDiff,
     ChangeSetDiffRequest, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry,
-    CustomFieldType, CustomFieldValue, CustomerId, ExternalKey, Field, FieldHistoryEntry,
-    FieldHistoryRequest, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    RecordKey, RevertChangeSet, RowVersionWrite, Schema, SchemaVersion, VersionStage,
-    VisibleRecord,
+    CustomFieldType, CustomFieldValue, CustomerId, Field, FieldHistoryEntry, FieldHistoryRequest,
+    FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RecordKey,
+    RevertChangeSet, RowVersionWrite, Schema, SchemaVersion, VersionStage, VisibleRecord,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -149,16 +148,8 @@ impl Fixture {
         .expect("read generated SQL visible records")
     }
 
-    fn record_id(&mut self, model_id: &str, external_key: &str) -> Uuid {
-        self.client
-            .query_one(
-                &format!(
-                    "select id from {model_id}_record where app_id=$1 and customer_id=$2 and external_key=$3"
-                ),
-                &[&APP_ID, &CUSTOMER_ID, &external_key],
-            )
-            .expect("read generated SQL record id")
-            .get(0)
+    fn record_id(&mut self, model_id: &str, label: &str) -> Uuid {
+        fixture_record_id(model_id, label)
     }
 }
 
@@ -246,7 +237,7 @@ fn employee_values(name: &str, employer: &str) -> BTreeMap<FieldId, FieldValue> 
         (FieldId::from("name"), FieldValue::Text(name.to_string())),
         (
             FieldId::from("employer"),
-            FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+            FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
         ),
     ])
 }
@@ -254,7 +245,9 @@ fn employee_values(name: &str, employer: &str) -> BTreeMap<FieldId, FieldValue> 
 fn custom_relation(employer: &str) -> Vec<CustomFieldEntry> {
     vec![CustomFieldEntry {
         field_id: FieldId::from("home_company"),
-        value: CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+        value: CustomFieldValue::Relation(RecordKey::RecordId(fixture_record_id(
+            "company", employer,
+        ))),
     }]
 }
 
@@ -268,17 +261,69 @@ fn custom_value<'a>(
         .map(|entry| &entry.value)
 }
 
-fn write(
+fn fixture_record_id(model_id: &str, label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
     model_id: &str,
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     values: BTreeMap<FieldId, FieldValue>,
     custom_fields: Option<Vec<CustomFieldEntry>>,
 ) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        true,
+        effective_start,
+        values,
+        custom_fields,
+    )
+}
+
+fn write(
+    model_id: &str,
+    label: &str,
+    effective_start: &str,
+    values: BTreeMap<FieldId, FieldValue>,
+    custom_fields: Option<Vec<CustomFieldEntry>>,
+) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        false,
+        effective_start,
+        values,
+        custom_fields,
+    )
+}
+
+fn write_inner(
+    model_id: &str,
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    values: BTreeMap<FieldId, FieldValue>,
+    custom_fields: Option<Vec<CustomFieldEntry>>,
+) -> RowVersionWrite {
+    let id = fixture_record_id(model_id, label);
     RowVersionWrite {
         model_id: ModelId::from(model_id),
-        new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        new_record_id: if is_new { Some(id) } else { None },
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
         effective_start: date(effective_start),
         values: Some(values),
         custom_fields,
@@ -312,7 +357,7 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect_match_generat
     fixture.apply(
         ApplyMode::Mainline,
         "history-revert-create",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -393,9 +438,10 @@ fn revert_same_day_tips_walk_immediate_predecessors_and_retain_audit_rows_match_
             fixture.apply(
                 ApplyMode::Mainline,
                 &format!("revert-same-day-walk-{index}"),
-                vec![write(
+                vec![write_inner(
                     "company",
                     "acme",
+                    index == 0,
                     "2026-05-01",
                     text_values(name),
                     None,
@@ -475,14 +521,20 @@ fn revert_same_day_restores_declared_and_custom_relations_match_generated_sql() 
         fixture.apply(
             ApplyMode::Mainline,
             &format!("revert-relation-company-{key}"),
-            vec![write("company", key, "2026-05-01", text_values(key), None)],
+            vec![write_new(
+                "company",
+                key,
+                "2026-05-01",
+                text_values(key),
+                None,
+            )],
         );
     }
     let acme_id = fixture.record_id("company", "acme");
     fixture.apply(
         ApplyMode::Mainline,
         "revert-relation-employee-acme",
-        vec![write(
+        vec![write_new(
             "employee",
             "alice",
             "2026-05-01",

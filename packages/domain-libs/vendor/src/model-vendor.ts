@@ -5,30 +5,30 @@ import {
 } from "@domain-libs/_shared";
 
 const VENDOR_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
-  { external_key: "software", values: { name: "Software", known_aliases: [] } },
+  { seed_id: "software", values: { name: "Software", known_aliases: [] } },
   {
-    external_key: "professional_services",
+    seed_id: "professional_services",
     values: { name: "Professional Services", known_aliases: ["consulting"] },
   },
   {
-    external_key: "contractor",
+    seed_id: "contractor",
     values: { name: "Contractor", known_aliases: ["contingent workforce", "staffing"] },
   },
   {
-    external_key: "supplier",
+    seed_id: "supplier",
     values: { name: "Supplier", known_aliases: ["physical goods", "logistics"] },
   },
-  { external_key: "facilities", values: { name: "Facilities", known_aliases: [] } },
-  { external_key: "other", values: { name: "Other", known_aliases: [] } },
+  { seed_id: "facilities", values: { name: "Facilities", known_aliases: [] } },
+  { seed_id: "other", values: { name: "Other", known_aliases: [] } },
 ];
 
 const VENDOR_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "active",
+    seed_id: "active",
     values: { name: "Active", known_aliases: ["current"] },
   },
   {
-    external_key: "inactive",
+    seed_id: "inactive",
     values: { name: "Inactive", known_aliases: ["closed", "terminated"] },
   },
 ];

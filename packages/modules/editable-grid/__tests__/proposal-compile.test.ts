@@ -7,10 +7,9 @@ import {
   type EditableGridProposalEnvelope,
 } from "../proposal-compile";
 
-function row(record_id: string, external_key?: string): VisibleRecord {
+function row(record_id: string): VisibleRecord {
   return {
     record_id,
-    external_key,
     effective_start: "2026-06-01",
     effective_end: null,
     values: {},
@@ -28,7 +27,7 @@ const positionFields = ["title", "level", "department"].map((id) => ({
 }));
 
 describe("compileProposalToPendingWrites", () => {
-  it("binds record_id and external_key writes into record-level pending writes", () => {
+  it("binds record_id writes into record-level pending writes", () => {
     const envelope: EditableGridProposalEnvelope = {
       id: "proposal-1",
       grounding: null,
@@ -43,7 +42,7 @@ describe("compileProposalToPendingWrites", () => {
         },
         {
           model: "position",
-          record_key: { type: "external_key", value: "pos-b" },
+          record_key: { type: "record_id", value: "rec-B" },
           field: "level",
           value: { type: "text", value: "L5" },
           effective_date: "2026-06-15",
@@ -54,7 +53,7 @@ describe("compileProposalToPendingWrites", () => {
 
     const result = compileProposalToPendingWrites(envelope, {
       modelId: "position",
-      records: [row("rec-A"), row("rec-B", "pos-b")],
+      records: [row("rec-A"), row("rec-B")],
       fields: positionFields,
       sourceRef: "run_123",
     });
@@ -107,7 +106,7 @@ describe("compileProposalToPendingWrites", () => {
         },
         {
           model: "position",
-          record_key: { type: "external_key", value: "dupe" },
+          record_key: { type: "record_id", value: "rec-dupe" },
           field: "title",
           value,
           effective_date: "2026-06-15",
@@ -141,7 +140,7 @@ describe("compileProposalToPendingWrites", () => {
 
     const result = compileProposalToPendingWrites(envelope, {
       modelId: "position",
-      records: [row("rec-A"), row("rec-B", "dupe"), row("rec-C", "dupe")],
+      records: [row("rec-A"), row("rec-dupe"), row("rec-dupe")],
       fields: positionFields,
     });
 

@@ -1091,7 +1091,7 @@ fn generic_lookup_read_and_audit_surfaces_fail_closed_on_storage_authority() {
             .map_err(|error| error.to_string())?;
         client
             .execute(
-                "insert into lookup_record(id,app_id,customer_id,model_id,external_key) values($1,'read_app','tenant_a','unrelated_lookup','unrelated')",
+                "insert into lookup_record(id,app_id,customer_id,model_id) values($1,'read_app','tenant_a','unrelated_lookup')",
                 &[&Uuid::new_v4()],
             )
             .map_err(|error| error.to_string())?;
@@ -1646,10 +1646,10 @@ macro_rules! seed_fixture {
             insert into change_set (id, app_id, customer_id, schema_revision_id, created_with_mode, status, actor_id, source_kind, source_ref, notes, created_order, applied_order, created_at, applied_at) values
               (101, 'read_app', 'tenant_a', 1, 'mainline', 'mainline', 'actor-a', 'fixture', 'source-a', 'first', 1, 1, '2026-08-04 12:00:00+00', '2026-08-04 12:00:00+00'),
               (102, 'read_app', 'tenant_a', 1, 'mainline', 'mainline', 'actor-b', 'fixture', 'source-b', 'second', 2, 2, '2026-08-04 11:00:00+00', '2026-08-04 11:00:00+00');
-            insert into company_record (id, app_id, customer_id, external_key) values
-              ('00000000-0000-0000-0000-000000000101', 'read_app', 'tenant_a', 'acme'),
-              ('00000000-0000-0000-0000-000000000102', 'read_app', 'tenant_a', 'tombstoned'),
-              ('00000000-0000-0000-0000-000000000103', 'read_app', 'tenant_a', 'untombstoned');
+            insert into company_record (id, app_id, customer_id) values
+              ('00000000-0000-0000-0000-000000000101', 'read_app', 'tenant_a'),
+              ('00000000-0000-0000-0000-000000000102', 'read_app', 'tenant_a'),
+              ('00000000-0000-0000-0000-000000000103', 'read_app', 'tenant_a');
             insert into company_version (id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, name, score, observed_at, rate_amount, rate_currency, rate_period, status, tombstones_record, untombstones_record) values
               ('00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000101', 'read_app', 'tenant_a', 'mainline', '2026-08-04', 101, '2026-08-04 12:00:00+00', 'Alpha', 10, '2026-08-04 12:00:00+00', 100, 'USD', 'hourly', 'active', false, false),
               ('00000000-0000-0000-0000-000000000202', '00000000-0000-0000-0000-000000000101', 'read_app', 'tenant_a', 'mainline', '2026-08-04', 102, '2026-08-04 11:00:00+00', 'Beta', 20, '2026-08-04 11:00:00+00', 125, 'USD', 'hourly', 'active', false, false),
@@ -1661,8 +1661,8 @@ macro_rules! seed_fixture {
             set kernel.customer_id = 'tenant_b';
             insert into change_set (id, app_id, customer_id, schema_revision_id, created_with_mode, status, source_kind, created_order, applied_order, applied_at) values
               (201, 'read_app', 'tenant_b', 2, 'mainline', 'mainline', 'fixture', 3, 3, now());
-            insert into company_record (id, app_id, customer_id, external_key) values
-              ('00000000-0000-0000-0000-000000000301', 'read_app', 'tenant_b', 'other');
+            insert into company_record (id, app_id, customer_id) values
+              ('00000000-0000-0000-0000-000000000301', 'read_app', 'tenant_b');
             insert into company_version (id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, name, score, status) values
               ('00000000-0000-0000-0000-000000000302', '00000000-0000-0000-0000-000000000301', 'read_app', 'tenant_b', 'mainline', '2026-08-04', 201, now(), 'Other Tenant', 99, 'inactive');
             "#,

@@ -14,11 +14,10 @@ use kernel::{
     ApplyChangeSet, ApplyMode, ChangeSetDiffRequest, ChangeSetStatus, ChangeType, ChangeTypeId,
     CommitEnumOptionSetRevision, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldDiff,
     CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId, EnumOption, EnumOptionId,
-    EnumOptionSetTarget, ExternalKey, Field, FieldHistoryRequest, FieldId, FieldType, FieldValue,
-    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, QueryVisibleSql,
-    RecentActivityRequest, RecordId, RecordKey, RevertChangeSet, RowVersionWrite, Schema,
-    SchemaElementLifecycle, SchemaRevisionId, SchemaRevisionProvenance, SchemaVersion, SqlParam,
-    VersionStage,
+    EnumOptionSetTarget, Field, FieldHistoryRequest, FieldId, FieldType, FieldValue, Model,
+    ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, QueryVisibleSql, RecentActivityRequest,
+    RecordId, RecordKey, RevertChangeSet, RowVersionWrite, Schema, SchemaElementLifecycle,
+    SchemaRevisionId, SchemaRevisionProvenance, SchemaVersion, SqlParam, VersionStage,
 };
 use postgres::fallible_iterator::FallibleIterator;
 use postgres::{Client, NoTls};
@@ -29,6 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Barrier};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
 
 mod support;
 
@@ -288,7 +288,7 @@ fn custom_field_entry(field_id: &str, value: CustomFieldValue) -> CustomFieldEnt
     }
 }
 
-fn all_custom_field_entries(home_company: &str) -> Vec<CustomFieldEntry> {
+fn all_custom_field_entries(home_company_id: RecordId) -> Vec<CustomFieldEntry> {
     vec![
         custom_field_entry("nickname", CustomFieldValue::Text("Al".to_string())),
         custom_field_entry("score", CustomFieldValue::Number(Decimal::new(42, 0))),
@@ -304,7 +304,7 @@ fn all_custom_field_entries(home_company: &str) -> Vec<CustomFieldEntry> {
         ),
         custom_field_entry(
             "home_company",
-            CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(home_company))),
+            CustomFieldValue::Relation(RecordKey::RecordId(home_company_id)),
         ),
         custom_field_entry(
             "skills",
@@ -547,8 +547,27 @@ fn score_values(score: i64, name: &str) -> BTreeMap<FieldId, FieldValue> {
     values
 }
 
-fn employee_write(
-    external_key: &str,
+fn create_employee_write(
+    record_id: RecordId,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    RowVersionWrite {
+        model_id: ModelId::from("employee"),
+        new_record_id: Some(record_id),
+        record_key: None,
+        effective_start: date(effective_start),
+        values,
+        custom_fields: None,
+        tombstones_record,
+        provenance: None,
+        ..Default::default()
+    }
+}
+
+fn update_employee_write(
+    record_id: RecordId,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
@@ -556,7 +575,7 @@ fn employee_write(
     RowVersionWrite {
         model_id: ModelId::from("employee"),
         new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        record_key: Some(RecordKey::RecordId(record_id)),
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -2360,13 +2379,14 @@ fn unique_field_indexes_enforce_live_mainline_values() {
         "((stage = 'mainline'::text) AND (effective_end IS NULL) AND (ref IS NOT NULL))"
     );
 
+    let employee_a_id = Uuid::new_v4();
     apply_change_set(
         &mut db.client,
         &mainline_apply(
             "customer_unique",
             Some("unique_a"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                employee_a_id,
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice")),
                 false,
@@ -2379,8 +2399,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
         &mainline_apply(
             "customer_unique",
             Some("unique_b"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Bob")),
                 false,
@@ -2399,8 +2419,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
         &mainline_apply(
             "customer_unique",
             Some("unique_same_record"),
-            vec![employee_write(
-                "employee_a",
+            vec![update_employee_write(
+                employee_a_id,
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice Updated")),
                 false,
@@ -2411,8 +2431,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
     let live_count: i64 = db
         .client
         .query_one(
-            "select count(*) from employee_version where stage = 'mainline' and effective_end is null and record_id = (select id from employee_record where external_key = 'employee_a')",
-            &[],
+            "select count(*) from employee_version where stage = 'mainline' and effective_end is null and record_id = $1",
+            &[&employee_a_id],
         )
         .unwrap()
         .get(0);
@@ -2420,8 +2440,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
     let retained_count: i64 = db
         .client
         .query_one(
-            "select count(*) from employee_version where stage = 'mainline' and effective_start = date '2026-01-01' and record_id = (select id from employee_record where external_key = 'employee_a')",
-            &[],
+            "select count(*) from employee_version where stage = 'mainline' and effective_start = date '2026-01-01' and record_id = $1",
+            &[&employee_a_id],
         )
         .unwrap()
         .get(0);
@@ -2432,8 +2452,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
         &mainline_apply(
             "customer_unique",
             Some("unique_null_a"),
-            vec![employee_write(
-                "employee_c",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(ref_values(None, "No Ref A")),
                 false,
@@ -2446,8 +2466,8 @@ fn unique_field_indexes_enforce_live_mainline_values() {
         &mainline_apply(
             "customer_unique",
             Some("unique_null_b"),
-            vec![employee_write(
-                "employee_d",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(ref_values(None, "No Ref B")),
                 false,
@@ -2470,8 +2490,8 @@ fn numeric_unique_field_precheck_uses_typed_comparison() {
         &mainline_apply(
             "customer_numeric_unique",
             Some("numeric_unique_a"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(score_values(42, "Alice")),
                 false,
@@ -2485,8 +2505,8 @@ fn numeric_unique_field_precheck_uses_typed_comparison() {
         &mainline_apply(
             "customer_numeric_unique",
             Some("numeric_unique_b"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(score_values(42, "Bob")),
                 false,
@@ -2508,14 +2528,15 @@ fn unique_field_value_is_reusable_after_tombstone() {
     };
     let schema = unique_ref_schema("customer_tombstone_unique");
     materialize_schema(&mut db.client, &schema).unwrap();
+    let employee_a_id = Uuid::new_v4();
 
     apply_change_set(
         &mut db.client,
         &mainline_apply(
             "customer_tombstone_unique",
             Some("tombstone_unique_a"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                employee_a_id,
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice")),
                 false,
@@ -2528,7 +2549,12 @@ fn unique_field_value_is_reusable_after_tombstone() {
         &mainline_apply(
             "customer_tombstone_unique",
             Some("tombstone_unique_a_delete"),
-            vec![employee_write("employee_a", "2026-02-01", None, true)],
+            vec![update_employee_write(
+                employee_a_id,
+                "2026-02-01",
+                None,
+                true,
+            )],
         ),
     )
     .unwrap();
@@ -2537,8 +2563,8 @@ fn unique_field_value_is_reusable_after_tombstone() {
         &mainline_apply(
             "customer_tombstone_unique",
             Some("tombstone_unique_b"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-03-01",
                 Some(ref_values(Some("EMP-1"), "Bob")),
                 false,
@@ -2561,8 +2587,8 @@ fn draft_approval_rejects_unique_field_conflicts() {
         &mainline_apply(
             "customer_draft_unique",
             Some("draft_unique_mainline"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice")),
                 false,
@@ -2575,8 +2601,8 @@ fn draft_approval_rejects_unique_field_conflicts() {
         &draft_apply(
             "customer_draft_unique",
             Some("draft_unique_duplicate"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Bob")),
                 false,
@@ -2634,14 +2660,14 @@ fn draft_approval_validates_internal_live_unique_conflicts_before_ordering() {
             customer_id,
             Some("draft-internal-unique-conflict"),
             vec![
-                employee_write(
-                    "employee_a",
+                create_employee_write(
+                    Uuid::new_v4(),
                     "2026-01-01",
                     Some(ref_values(Some("EMP-1"), "Alice")),
                     false,
                 ),
-                employee_write(
-                    "employee_b",
+                create_employee_write(
+                    Uuid::new_v4(),
                     "2026-01-01",
                     Some(ref_values(Some("EMP-1"), "Bob")),
                     false,
@@ -2705,13 +2731,14 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts() {
     let schema = unique_ref_schema("customer_revert_unique");
     materialize_schema(&mut db.client, &schema).unwrap();
 
+    let employee_a_id = Uuid::new_v4();
     apply_change_set(
         &mut db.client,
         &mainline_apply(
             "customer_revert_unique",
             Some("revert_unique_a_1"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                employee_a_id,
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice")),
                 false,
@@ -2724,8 +2751,8 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts() {
         &mainline_apply(
             "customer_revert_unique",
             Some("revert_unique_a_2"),
-            vec![employee_write(
-                "employee_a",
+            vec![update_employee_write(
+                employee_a_id,
                 "2026-01-01",
                 Some(ref_values(Some("EMP-2"), "Alice")),
                 false,
@@ -2738,8 +2765,8 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts() {
         &mainline_apply(
             "customer_revert_unique",
             Some("revert_unique_b"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-03-01",
                 Some(ref_values(Some("EMP-1"), "Bob")),
                 false,
@@ -2772,7 +2799,7 @@ fn revert_same_day_reopen_rejects_unique_field_conflicts() {
     .unwrap();
     let employee_a = visible
         .iter()
-        .find(|record| record.external_key.as_deref() == Some("employee_a"))
+        .find(|record| record.record_id == employee_a_id)
         .unwrap();
     assert_eq!(
         employee_a.values.get(&FieldId::from("ref")),
@@ -3485,6 +3512,7 @@ fn concurrent_apply_acquires_activation_lock_before_schema_relations() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_activation_lock_order";
     let baseline = test_schema(customer_id);
     materialize_schema(&mut db.client, &baseline).unwrap();
@@ -3528,8 +3556,8 @@ fn concurrent_apply_acquires_activation_lock_before_schema_relations() {
                 Some("activation-lock-order-write"),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-08-05"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -3566,6 +3594,7 @@ fn caller_owned_apply_rejects_autocommit_client_before_relation_work() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_caller_owned_transaction_required";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
@@ -3576,8 +3605,8 @@ fn caller_owned_apply_rejects_autocommit_client_before_relation_work() {
             Some("caller-owned-without-transaction"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-08-05"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -3611,6 +3640,7 @@ fn caller_owned_apply_holds_activation_reader_until_outer_transaction_ends() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_caller_owned_activation_lifetime";
     let baseline = test_schema(customer_id);
     materialize_schema(&mut db.client, &baseline).unwrap();
@@ -3629,8 +3659,8 @@ fn caller_owned_apply_holds_activation_reader_until_outer_transaction_ends() {
             Some("caller-owned-activation-lifetime"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-08-05"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -3780,6 +3810,8 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     let schema = test_schema("customer_a");
     materialize_schema(&mut db.client, &schema).unwrap();
 
@@ -3790,8 +3822,8 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots() {
             Some("company-create"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -3810,13 +3842,10 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots() {
             Some("employee-create"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: None,
                 tombstones_record: false,
                 provenance: Some(serde_json::json!({"source": "unit"})),
@@ -3834,7 +3863,7 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Alicia")),
                 custom_fields: None,
@@ -3854,7 +3883,7 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-04-01"),
                 values: Some(text_values("A.")),
                 custom_fields: None,
@@ -3915,6 +3944,7 @@ fn known_aliases_materializes_and_round_trips_as_text_list() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let engineering_id = Uuid::new_v4();
     let schema = Schema {
         app_id: AppId::from("core_app"),
         customer_id: CustomerId::from("customer_aliases"),
@@ -3978,8 +4008,8 @@ fn known_aliases_materializes_and_round_trips_as_text_list() {
             Some("department-aliases"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("department"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("engineering"))),
+                new_record_id: Some(engineering_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(values),
                 custom_fields: None,
@@ -4015,6 +4045,7 @@ fn iso_fields_materialize_and_round_trip_as_text() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alice_id = Uuid::new_v4();
     let schema = Schema {
         app_id: AppId::from("core_app"),
         customer_id: CustomerId::from("customer_iso_fields"),
@@ -4092,8 +4123,8 @@ fn iso_fields_materialize_and_round_trip_as_text() {
             Some("employee-iso-fields"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-06-27"),
                 values: Some(values),
                 custom_fields: None,
@@ -4130,6 +4161,7 @@ fn enum_field_materializes_round_trips_and_orphan_options_render_null() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alice_id = Uuid::new_v4();
 
     let enum_options = vec![
         EnumOption {
@@ -4210,8 +4242,8 @@ fn enum_field_materializes_round_trips_and_orphan_options_render_null() {
             Some("employee-enum"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(values),
                 custom_fields: None,
@@ -4266,6 +4298,7 @@ fn enum_option_set_revision_declared_overlay_normalizes_and_accepts_new_option()
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alice_id = Uuid::new_v4();
 
     let schema = declared_enum_schema("customer_declared_runtime_enum");
     let baseline_revision_id = materialize_schema(&mut db.client, &schema).unwrap();
@@ -4335,8 +4368,8 @@ fn enum_option_set_revision_declared_overlay_normalizes_and_accepts_new_option()
             Some("employee-runtime-enum"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(values),
                 custom_fields: None,
@@ -4496,6 +4529,8 @@ fn enum_option_set_revision_custom_overlay_normalizes_and_accepts_new_option() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
 
     let schema = custom_fields_schema("customer_custom_runtime_enum");
     let baseline_revision_id = materialize_schema(&mut db.client, &schema).unwrap();
@@ -4528,8 +4563,8 @@ fn enum_option_set_revision_custom_overlay_normalizes_and_accepts_new_option() {
             Some("runtime-custom-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -4548,13 +4583,10 @@ fn enum_option_set_revision_custom_overlay_normalizes_and_accepts_new_option() {
             Some("runtime-custom-employee"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: Some(vec![custom_field_entry(
                     "shirt_size",
                     CustomFieldValue::Enum(EnumOptionId::from("extra_large")),
@@ -4574,6 +4606,8 @@ fn enum_option_set_revision_customer_removal_renders_declared_addition_and_custo
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
 
     let mut schema = declared_enum_schema("customer_runtime_orphan");
     schema.custom_fields = custom_fields_schema("customer_runtime_orphan").custom_fields;
@@ -4592,8 +4626,8 @@ fn enum_option_set_revision_customer_removal_renders_declared_addition_and_custo
             Some("runtime-orphan-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -4650,7 +4684,7 @@ fn enum_option_set_revision_customer_removal_renders_declared_addition_and_custo
         vec!["active", "inactive", "contractor"]
     );
 
-    let mut values = employee_values("Alice", RecordKey::ExternalKey(ExternalKey::from("acme")));
+    let mut values = employee_values("Alice", RecordKey::RecordId(acme_id));
     values.insert(
         FieldId::from("status"),
         FieldValue::Enum(EnumOptionId::from("contractor")),
@@ -4662,8 +4696,8 @@ fn enum_option_set_revision_customer_removal_renders_declared_addition_and_custo
             Some("runtime-orphan-employee"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(values),
                 custom_fields: Some(vec![custom_field_entry(
@@ -5392,14 +5426,15 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let apply = mainline_apply(
         "customer_a",
         Some("company-idempotent"),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            new_record_id: Some(acme_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
             values: Some(text_values("Acme")),
             custom_fields: None,
@@ -5443,14 +5478,15 @@ fn mainline_apply_stores_change_set_notes() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let mut apply = mainline_apply(
         "customer_a",
         Some("company-notes"),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            new_record_id: Some(acme_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
             values: Some(text_values("Acme")),
             custom_fields: None,
@@ -5476,6 +5512,7 @@ fn draft_apply_isolated_from_mainline_reads_and_explicitly_readable() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let draft = apply_change_set(
@@ -5485,8 +5522,8 @@ fn draft_apply_isolated_from_mainline_reads_and_explicitly_readable() {
             Some("draft-company-acme"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -5517,7 +5554,7 @@ fn draft_apply_isolated_from_mainline_reads_and_explicitly_readable() {
     )
     .unwrap();
     assert_eq!(draft_records.len(), 1);
-    assert_eq!(draft_records[0].external_key.as_deref(), Some("acme"));
+    assert_eq!(draft_records[0].record_id, acme_id);
     assert_eq!(
         draft_records[0].values.get(&FieldId::from("name")),
         Some(&FieldValue::Text("Acme Draft".to_string()))
@@ -5545,6 +5582,7 @@ fn draft_approval_flips_to_mainline_and_normalizes_timeline() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -5554,8 +5592,8 @@ fn draft_approval_flips_to_mainline_and_normalizes_timeline() {
             Some("company-mainline-before-draft"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -5575,7 +5613,7 @@ fn draft_approval_flips_to_mainline_and_normalizes_timeline() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Approved")),
                 custom_fields: None,
@@ -5647,6 +5685,8 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
         return;
     };
     let customer_id = "customer_draft_locked_baseline";
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
     apply_change_set(
@@ -5657,8 +5697,8 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -5669,13 +5709,10 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -5711,7 +5748,7 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(values),
                 custom_fields: None,
@@ -5740,7 +5777,7 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
                 vec![RowVersionWrite {
                     model_id: ModelId::from("employee"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    record_key: Some(RecordKey::RecordId(alice_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Alice Draft")),
                     custom_fields: None,
@@ -5850,12 +5887,12 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
             join change_set cs on cs.id = v.change_set_id
             where r.app_id = 'core_app'
               and r.customer_id = 'customer_draft_locked_baseline'
-              and r.external_key = 'alice'
+              and r.id = $1
               and v.stage = 'mainline'
               and v.effective_start = date '2026-05-01'
             order by cs.applied_order
             "#,
-            &[],
+            &[&alice_id],
         )
         .unwrap();
     assert_eq!(same_day_history.len(), 2);
@@ -5904,6 +5941,9 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
         return;
     };
     let customer_id = "customer_draft_approval_relation_lock";
+    let acme_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
@@ -5913,8 +5953,8 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -5925,8 +5965,8 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    new_record_id: Some(beta_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Beta")),
                     custom_fields: None,
@@ -5937,13 +5977,10 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -5962,7 +5999,7 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Alice Draft")),
                 custom_fields: None,
@@ -5985,8 +6022,8 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
     .unwrap();
     blocker
         .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_draft_approval_relation_lock' and external_key = 'acme' for update",
-            &[],
+            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_draft_approval_relation_lock' and id = $1 for update",
+            &[&acme_id],
         )
         .unwrap();
 
@@ -6036,7 +6073,7 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order() {
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    record_key: Some(RecordKey::RecordId(beta_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Beta Updated")),
                     custom_fields: None,
@@ -6073,6 +6110,8 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -6082,8 +6121,8 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft() {
             Some("draft-compose-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -6102,13 +6141,10 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft() {
             Some("draft-compose-employee"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: None,
                 tombstones_record: false,
                 provenance: None,
@@ -6142,7 +6178,7 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft() {
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    record_key: Some(RecordKey::RecordId(alice_id)),
                     effective_start: date("2026-06-01"),
                     values: Some(rate_update),
                     custom_fields: None,
@@ -6154,7 +6190,7 @@ fn draft_rows_compose_with_prior_rows_in_the_same_draft() {
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    record_key: Some(RecordKey::RecordId(alice_id)),
                     effective_start: date("2026-07-01"),
                     values: Some(name_update),
                     custom_fields: None,
@@ -6242,6 +6278,8 @@ fn draft_relation_writes_can_target_records_created_in_the_same_draft() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let draft = apply_change_set(
@@ -6252,8 +6290,8 @@ fn draft_relation_writes_can_target_records_created_in_the_same_draft() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -6264,13 +6302,10 @@ fn draft_relation_writes_can_target_records_created_in_the_same_draft() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -6342,6 +6377,8 @@ fn draft_relation_writes_respect_same_draft_target_tombstones() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -6351,8 +6388,8 @@ fn draft_relation_writes_respect_same_draft_target_tombstones() {
             Some("mainline-company-for-draft-relation-tombstone"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -6374,7 +6411,7 @@ fn draft_relation_writes_respect_same_draft_target_tombstones() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-05-01"),
                     values: None,
                     custom_fields: None,
@@ -6385,13 +6422,10 @@ fn draft_relation_writes_respect_same_draft_target_tombstones() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -6410,6 +6444,10 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let database_duplicate_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
+    let gamma_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let duplicate = apply_change_set(
@@ -6420,8 +6458,8 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme One")),
                     custom_fields: None,
@@ -6432,8 +6470,8 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme Two")),
                     custom_fields: None,
@@ -6455,10 +6493,8 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
             Some("draft-database-duplicate"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from(
-                    "database-duplicate",
-                ))),
+                new_record_id: Some(database_duplicate_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Database constrained")),
                 custom_fields: None,
@@ -6504,6 +6540,26 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
         Some(&postgres::error::SqlState::UNIQUE_VIOLATION)
     );
 
+    apply_change_set(
+        &mut db.client,
+        &mainline_apply(
+            "customer_a",
+            Some("draft-tombstone-beta-baseline"),
+            vec![RowVersionWrite {
+                model_id: ModelId::from("company"),
+                new_record_id: Some(beta_id),
+                record_key: None,
+                effective_start: date("2026-04-01"),
+                values: Some(text_values("Beta Base")),
+                custom_fields: None,
+                tombstones_record: false,
+                provenance: None,
+
+                ..Default::default()
+            }],
+        ),
+    )
+    .unwrap();
     let tombstone_before_later_value = apply_change_set(
         &mut db.client,
         &draft_apply(
@@ -6513,7 +6569,7 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    record_key: Some(RecordKey::RecordId(beta_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Beta")),
                     custom_fields: None,
@@ -6525,7 +6581,7 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    record_key: Some(RecordKey::RecordId(beta_id)),
                     effective_start: date("2026-06-01"),
                     values: None,
                     custom_fields: None,
@@ -6537,7 +6593,7 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    record_key: Some(RecordKey::RecordId(beta_id)),
                     effective_start: date("2026-07-01"),
                     values: Some(text_values("Beta Later")),
                     custom_fields: None,
@@ -6563,8 +6619,8 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("gamma"))),
+                    new_record_id: Some(gamma_id),
+                    record_key: None,
                     effective_start: date("2026-07-01"),
                     values: Some(text_values("Gamma Later")),
                     custom_fields: None,
@@ -6575,8 +6631,8 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("gamma"))),
+                    new_record_id: Some(gamma_id),
+                    record_key: None,
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Gamma Earlier")),
                     custom_fields: None,
@@ -6597,6 +6653,7 @@ fn draft_discard_hides_draft_and_is_idempotent() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let draft = apply_change_set(
         &mut db.client,
@@ -6605,8 +6662,8 @@ fn draft_discard_hides_draft_and_is_idempotent() {
             Some("company-draft-discard"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -6652,37 +6709,6 @@ fn draft_discard_hides_draft_and_is_idempotent() {
     )
     .unwrap();
     assert!(visible.is_empty());
-
-    let external_key_rows: i64 = db
-        .client
-        .query_one(
-            "select count(*) from company_record where app_id = 'core_app' and customer_id = 'customer_a' and external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key_rows, 0);
-
-    apply_change_set(
-        &mut db.client,
-        &mainline_apply(
-            "customer_a",
-            Some("draft-orphan-key-reuse"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-06-01"),
-                values: Some(text_values("Acme Fresh")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
 }
 
 #[test]
@@ -6691,14 +6717,16 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
         return;
     };
     let customer_id = "customer_dry_run_local_orders";
+    let alice_id = Uuid::new_v4();
+    let bob_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &unique_ref_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
         &mainline_apply(
             customer_id,
             Some("dry-run-baseline"),
-            vec![employee_write(
-                "alice",
+            vec![create_employee_write(
+                alice_id,
                 "2026-05-01",
                 Some(ref_values(Some("employee-a"), "Alice")),
                 false,
@@ -6723,8 +6751,8 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
         &draft_apply(
             customer_id,
             Some("dry-run-same-day-draft"),
-            vec![employee_write(
-                "alice",
+            vec![update_employee_write(
+                alice_id,
                 "2026-05-01",
                 Some(text_values("Alice Draft")),
                 false,
@@ -6740,8 +6768,8 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
             mainline_apply(
                 customer_id,
                 Some("dry-run-batch-create"),
-                vec![employee_write(
-                    "bob",
+                vec![create_employee_write(
+                    bob_id,
                     "2026-05-01",
                     Some(ref_values(Some("employee-b"), "Bob")),
                     false,
@@ -6750,8 +6778,8 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
             mainline_apply(
                 customer_id,
                 Some("dry-run-batch-same-day-update"),
-                vec![employee_write(
-                    "bob",
+                vec![update_employee_write(
+                    bob_id,
                     "2026-05-01",
                     Some(text_values("Bob Updated")),
                     false,
@@ -6798,8 +6826,8 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
         &draft_apply(
             customer_id,
             Some("discard-without-causal-order"),
-            vec![employee_write(
-                "charlie",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-06-01",
                 Some(ref_values(Some("employee-c"), "Charlie")),
                 false,
@@ -6850,11 +6878,7 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue() {
     let charlie_residue: i64 = db
         .client
         .query_one(
-            r#"
-            select
-              (select count(*) from employee_record where app_id = 'core_app' and customer_id = 'customer_dry_run_local_orders' and external_key = 'charlie')
-              + (select count(*) from employee_version where app_id = 'core_app' and customer_id = 'customer_dry_run_local_orders' and change_set_id = $1 and stage = 'mainline')
-            "#,
+            "select count(*) from employee_version where app_id = 'core_app' and customer_id = 'customer_dry_run_local_orders' and change_set_id = $1 and stage = 'mainline'",
             &[&discarded_draft.id],
         )
         .unwrap()
@@ -6876,6 +6900,7 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -6884,8 +6909,8 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation() {
             Some("company-before-stale-draft"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -6905,7 +6930,7 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -6925,7 +6950,7 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Same-Day Mainline")),
                 custom_fields: None,
@@ -6986,6 +7011,7 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -6994,8 +7020,8 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
             Some("company-before-two-drafts"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -7015,7 +7041,7 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Older Draft")),
                 custom_fields: None,
@@ -7035,7 +7061,7 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-07-01"),
                 values: Some(text_values("Acme Newer Draft")),
                 custom_fields: None,
@@ -7072,6 +7098,7 @@ fn approving_an_ordinary_mainline_change_set_is_not_treated_as_idempotent_draft_
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let applied = apply_change_set(
         &mut db.client,
@@ -7080,8 +7107,8 @@ fn approving_an_ordinary_mainline_change_set_is_not_treated_as_idempotent_draft_
             Some("company-mainline-not-draft"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -7105,167 +7132,11 @@ fn approving_an_ordinary_mainline_change_set_is_not_treated_as_idempotent_draft_
 }
 
 #[test]
-fn draft_discard_releases_external_key_on_orphan_records() {
-    let Some(mut db) = TestDb::connect() else {
-        return;
-    };
-    materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
-    let draft = apply_change_set(
-        &mut db.client,
-        &draft_apply(
-            "customer_a",
-            Some("company-reserve-record"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-05-01"),
-                values: Some(text_values("Acme Draft")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    let first_record_id: uuid::Uuid = db
-        .client
-        .query_one(
-            "select id from company_record where external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    discard_draft_change_set(
-        &mut db.client,
-        &AppId::from("core_app"),
-        &CustomerId::from("customer_a"),
-        draft.id,
-    )
-    .unwrap();
-    let visible = read_visible_records(
-        &mut db.client,
-        &AppId::from("core_app"),
-        &CustomerId::from("customer_a"),
-        &ModelId::from("company"),
-        date("2026-05-15"),
-    )
-    .unwrap();
-    assert!(visible.is_empty());
-    let released_external_key: Option<String> = db
-        .client
-        .query_one(
-            "select external_key from company_record where id = $1",
-            &[&first_record_id],
-        )
-        .unwrap()
-        .get(0);
-    assert!(released_external_key.is_none());
-
-    let second_draft = apply_change_set(
-        &mut db.client,
-        &draft_apply(
-            "customer_a",
-            Some("company-second-draft-after-discard"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-05-01"),
-                values: Some(text_values("Acme Mainline")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    assert_ne!(second_draft.id, draft.id);
-}
-
-#[test]
-fn draft_discard_preserves_external_key_when_record_was_already_mainlined() {
-    let Some(mut db) = TestDb::connect() else {
-        return;
-    };
-    materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
-    apply_change_set(
-        &mut db.client,
-        &mainline_apply(
-            "customer_a",
-            Some("company-mainlined-before-draft-discard"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-05-01"),
-                values: Some(text_values("Acme Mainline")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    let draft = apply_change_set(
-        &mut db.client,
-        &draft_apply(
-            "customer_a",
-            Some("company-mainlined-draft-discard"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-06-01"),
-                values: Some(text_values("Acme Draft")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    discard_draft_change_set(
-        &mut db.client,
-        &AppId::from("core_app"),
-        &CustomerId::from("customer_a"),
-        draft.id,
-    )
-    .unwrap();
-
-    let external_key: Option<String> = db
-        .client
-        .query_one(
-            "select external_key from company_record where external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key.as_deref(), Some("acme"));
-    let records = read_visible_records(
-        &mut db.client,
-        &AppId::from("core_app"),
-        &CustomerId::from("customer_a"),
-        &ModelId::from("company"),
-        date("2026-05-15"),
-    )
-    .unwrap();
-    assert_eq!(records.len(), 1);
-}
-
-#[test]
 fn draft_notes_update_only_while_draft_and_drafts_are_listed() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let draft = apply_change_set(
         &mut db.client,
@@ -7274,8 +7145,8 @@ fn draft_notes_update_only_while_draft_and_drafts_are_listed() {
             Some("company-draft-notes"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -7328,6 +7199,7 @@ fn mainline_apply_retains_distinct_same_day_values_in_applied_order() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let first = apply_change_set(
@@ -7337,8 +7209,8 @@ fn mainline_apply_retains_distinct_same_day_values_in_applied_order() {
             Some("company-same-day-first"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -7359,7 +7231,7 @@ fn mainline_apply_retains_distinct_same_day_values_in_applied_order() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Updated")),
                 custom_fields: None,
@@ -7388,13 +7260,13 @@ fn mainline_apply_retains_distinct_same_day_values_in_applied_order() {
              and cs.customer_id = v.customer_id
             where v.app_id = 'core_app'
               and v.customer_id = 'customer_a'
-              and r.external_key = 'acme'
+              and r.id = $1
               and v.effective_start = date '2026-05-01'
               and not v.tombstones_record
               and not v.untombstones_record
             order by cs.applied_order
             "#,
-            &[],
+            &[&acme_id],
         )
         .unwrap();
     assert_eq!(rows.len(), 2);
@@ -7555,9 +7427,15 @@ fn same_day_read_query_history_and_diff_share_applied_order() {
         return;
     };
     let customer_id = "customer_same_day_readers";
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     let mut change_sets = Vec::new();
     for (index, name) in ["Acme A", "Acme B", "Acme C"].into_iter().enumerate() {
+        let (new_record_id, record_key) = if index == 0 {
+            (Some(acme_id), None)
+        } else {
+            (None, Some(RecordKey::RecordId(acme_id)))
+        };
         change_sets.push(
             apply_change_set(
                 &mut db.client,
@@ -7566,8 +7444,8 @@ fn same_day_read_query_history_and_diff_share_applied_order() {
                     Some(&format!("same-day-reader-{index}")),
                     vec![RowVersionWrite {
                         model_id: ModelId::from("company"),
-                        new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                        new_record_id,
+                        record_key,
                         effective_start: date("2026-05-01"),
                         values: Some(text_values(name)),
                         custom_fields: None,
@@ -7703,7 +7581,7 @@ fn same_day_read_query_history_and_diff_share_applied_order() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme D")),
                 custom_fields: None,
@@ -7818,6 +7696,8 @@ fn internal_kernel_transactions_drop_persisted_workbench_views() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
     let customer_id = "customer_workbench_isolation";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     materialize_schema(&mut db.client, &test_schema("customer_workbench_other")).unwrap();
@@ -7829,8 +7709,8 @@ fn internal_kernel_transactions_drop_persisted_workbench_views() {
             Some("workbench-isolation-first"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme A")),
                 custom_fields: None,
@@ -7852,7 +7732,7 @@ fn internal_kernel_transactions_drop_persisted_workbench_views() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme B")),
                 custom_fields: None,
@@ -7873,8 +7753,8 @@ fn internal_kernel_transactions_drop_persisted_workbench_views() {
             Some("workbench-isolation-other"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("other"))),
+                new_record_id: Some(other_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Other Tenant")),
                 custom_fields: None,
@@ -7976,7 +7856,7 @@ fn internal_kernel_transactions_drop_persisted_workbench_views() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-07-01"),
                 values: Some(text_values("Acme C")),
                 custom_fields: None,
@@ -8013,6 +7893,7 @@ fn visible_reader_rejects_mainline_version_without_applied_order_owner() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_mainline_order_drift";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     let draft = apply_change_set(
@@ -8022,8 +7903,8 @@ fn visible_reader_rejects_mainline_version_without_applied_order_owner() {
             Some("mainline-order-drift"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -8058,6 +7939,7 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_same_day_inverted_timestamps";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
@@ -8068,8 +7950,8 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted() {
             Some("same-day-inverted-first"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme First")),
                 custom_fields: None,
@@ -8089,7 +7971,7 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Winner")),
                 custom_fields: None,
@@ -8124,7 +8006,7 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Later")),
                 custom_fields: None,
@@ -8174,6 +8056,8 @@ fn same_day_partial_write_inherits_declared_and_custom_snapshot_fields() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     let customer_id = "customer_same_day_overlay";
     materialize_schema(&mut db.client, &custom_fields_schema(customer_id)).unwrap();
     apply_change_set(
@@ -8183,8 +8067,8 @@ fn same_day_partial_write_inherits_declared_and_custom_snapshot_fields() {
             Some("same-day-overlay-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -8203,13 +8087,10 @@ fn same_day_partial_write_inherits_declared_and_custom_snapshot_fields() {
             Some("same-day-overlay-base"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: Some(vec![
                     custom_field_entry("nickname", CustomFieldValue::Text("Original".to_string())),
                     custom_field_entry("score", CustomFieldValue::Number(Decimal::new(42, 0))),
@@ -8230,7 +8111,7 @@ fn same_day_partial_write_inherits_declared_and_custom_snapshot_fields() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Alice Updated")),
                 custom_fields: Some(vec![custom_field_entry(
@@ -8280,6 +8161,8 @@ fn later_write_in_one_change_set_inherits_the_earlier_planned_snapshot() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     let customer_id = "customer_planned_snapshot_overlay";
     materialize_schema(&mut db.client, &custom_fields_schema(customer_id)).unwrap();
     apply_change_set(
@@ -8289,8 +8172,8 @@ fn later_write_in_one_change_set_inherits_the_earlier_planned_snapshot() {
             Some("planned-snapshot-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -8310,8 +8193,8 @@ fn later_write_in_one_change_set_inherits_the_earlier_planned_snapshot() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Alice Updated")),
                     custom_fields: Some(vec![custom_field_entry(
@@ -8325,13 +8208,10 @@ fn later_write_in_one_change_set_inherits_the_earlier_planned_snapshot() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: Some(vec![
                         custom_field_entry(
                             "nickname",
@@ -8379,6 +8259,7 @@ fn same_day_successor_inherits_the_next_effective_date_boundary() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     let customer_id = "customer_same_day_boundary";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
@@ -8388,8 +8269,8 @@ fn same_day_successor_inherits_the_next_effective_date_boundary() {
             Some("same-day-boundary-base"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -8409,7 +8290,7 @@ fn same_day_successor_inherits_the_next_effective_date_boundary() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-07-01"),
                 values: Some(text_values("Acme Future")),
                 custom_fields: None,
@@ -8429,7 +8310,7 @@ fn same_day_successor_inherits_the_next_effective_date_boundary() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Corrected")),
                 custom_fields: None,
@@ -8473,95 +8354,12 @@ fn same_day_successor_inherits_the_next_effective_date_boundary() {
 }
 
 #[test]
-fn mainline_apply_rejects_same_change_set_uuid_external_aliases_atomically() {
-    let Some(mut db) = TestDb::connect() else {
-        return;
-    };
-    materialize_schema(&mut db.client, &test_schema("customer_alias")).unwrap();
-    apply_change_set(
-        &mut db.client,
-        &mainline_apply(
-            "customer_alias",
-            Some("alias-baseline"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-04-01"),
-                values: Some(text_values("Acme")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    let record_id: RecordId = db
-        .client
-        .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_alias' and external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get("id");
-
-    let error = apply_change_set(
-        &mut db.client,
-        &mainline_apply(
-            "customer_alias",
-            Some("alias-duplicate"),
-            vec![
-                RowVersionWrite {
-                    model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                    effective_start: date("2026-05-01"),
-                    values: Some(text_values("Acme External")),
-                    custom_fields: None,
-                    tombstones_record: false,
-                    provenance: None,
-
-                    ..Default::default()
-                },
-                RowVersionWrite {
-                    model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::RecordId(record_id)),
-                    effective_start: date("2026-05-01"),
-                    values: Some(text_values("Acme UUID")),
-                    custom_fields: None,
-                    tombstones_record: false,
-                    provenance: None,
-
-                    ..Default::default()
-                },
-            ],
-        ),
-    )
-    .unwrap_err();
-    assert!(matches!(error, DbError::TimelineConflict { .. }));
-    let residue: i64 = db
-        .client
-        .query_one(
-            r#"
-            select
-              (select count(*) from change_set where app_id = 'core_app' and customer_id = 'customer_alias' and idempotency_key = 'alias-duplicate')
-              + (select count(*) from company_version where app_id = 'core_app' and customer_id = 'customer_alias' and effective_start = date '2026-05-01')
-            "#,
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(residue, 0);
-}
-
-#[test]
 fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
     let customer_id = "customer_lifecycle_duplicate";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
@@ -8571,8 +8369,8 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set() {
             Some("lifecycle-duplicate-baseline"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-04-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -8588,7 +8386,7 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set() {
     let tombstone = RowVersionWrite {
         model_id: ModelId::from("company"),
         new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+        record_key: Some(RecordKey::RecordId(acme_id)),
         effective_start: date("2026-05-01"),
         values: None,
         custom_fields: None,
@@ -8624,7 +8422,7 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: None,
                 custom_fields: None,
@@ -8643,8 +8441,8 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set() {
             Some("lifecycle-database-other"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                new_record_id: Some(beta_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Beta")),
                 custom_fields: None,
@@ -8698,6 +8496,8 @@ fn direct_mainline_planned_relation_is_input_order_independent() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alice_id = Uuid::new_v4();
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_planned_relation")).unwrap();
 
     let applied = apply_change_set(
@@ -8708,13 +8508,10 @@ fn direct_mainline_planned_relation_is_input_order_independent() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -8723,8 +8520,8 @@ fn direct_mainline_planned_relation_is_input_order_independent() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -8748,12 +8545,12 @@ fn direct_mainline_planned_relation_is_input_order_independent() {
             join company_record cr
               on cr.app_id = ev.app_id
              and cr.customer_id = ev.customer_id
-             and cr.external_key = 'acme'
+             and cr.id = $1
             where ev.app_id = 'core_app'
               and ev.customer_id = 'customer_planned_relation'
-              and er.external_key = 'alice'
+              and er.id = $2
             "#,
-            &[],
+            &[&acme_id, &alice_id],
         )
         .unwrap();
     assert_eq!(
@@ -8768,6 +8565,8 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alice_id = Uuid::new_v4();
+    let acme_id = Uuid::new_v4();
     materialize_schema(
         &mut db.client,
         &test_schema("customer_planned_relation_rollback"),
@@ -8782,13 +8581,10 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -8797,8 +8593,8 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    new_record_id: Some(acme_id),
+                    record_key: None,
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Acme")),
                     custom_fields: None,
@@ -8829,6 +8625,26 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
         .get(0);
     assert_eq!(residue, 0);
 
+    apply_change_set(
+        &mut db.client,
+        &mainline_apply(
+            "customer_planned_relation_rollback",
+            Some("planned-relation-company-baseline"),
+            vec![RowVersionWrite {
+                model_id: ModelId::from("company"),
+                new_record_id: Some(acme_id),
+                record_key: None,
+                effective_start: date("2026-04-01"),
+                values: Some(text_values("Acme")),
+                custom_fields: None,
+                tombstones_record: false,
+                provenance: None,
+
+                ..Default::default()
+            }],
+        ),
+    )
+    .unwrap();
     let tombstoned = apply_change_set(
         &mut db.client,
         &mainline_apply(
@@ -8837,13 +8653,10 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("employee"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                    new_record_id: Some(alice_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(employee_values(
-                        "Alice",
-                        RecordKey::ExternalKey(ExternalKey::from("acme")),
-                    )),
+                    values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -8853,19 +8666,7 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                    effective_start: date("2026-05-01"),
-                    values: Some(text_values("Acme")),
-                    custom_fields: None,
-                    tombstones_record: false,
-                    provenance: None,
-
-                    ..Default::default()
-                },
-                RowVersionWrite {
-                    model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-05-01"),
                     values: None,
                     custom_fields: None,
@@ -8885,10 +8686,9 @@ fn invalid_planned_relation_rolls_back_all_reservations() {
             r#"
             select
               (select count(*) from employee_record where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback')
-              + (select count(*) from company_record where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback')
-              + (select count(*) from change_set where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback')
+              + (select count(*) from change_set where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback' and idempotency_key = 'planned-relation-tombstoned')
               + (select count(*) from employee_version where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback')
-              + (select count(*) from company_version where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback')
+              + (select count(*) from company_version where app_id = 'core_app' and customer_id = 'customer_planned_relation_rollback' and tombstones_record)
             "#,
             &[],
         )
@@ -8902,6 +8702,8 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let alpha_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
     let customer_id = "customer_canonical_apply_locks";
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
@@ -8912,8 +8714,8 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                    new_record_id: Some(alpha_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Alpha")),
                     custom_fields: None,
@@ -8924,8 +8726,8 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    new_record_id: Some(beta_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Beta")),
                     custom_fields: None,
@@ -8960,7 +8762,7 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
                     RowVersionWrite {
                         model_id: ModelId::from("company"),
                         new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                        record_key: Some(RecordKey::RecordId(alpha_id)),
                         effective_start: date("2026-05-01"),
                         values: Some(text_values("Alpha First")),
                         custom_fields: None,
@@ -8972,7 +8774,7 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
                     RowVersionWrite {
                         model_id: ModelId::from("company"),
                         new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                        record_key: Some(RecordKey::RecordId(beta_id)),
                         effective_start: date("2026-05-01"),
                         values: Some(text_values("Beta First")),
                         custom_fields: None,
@@ -9001,7 +8803,7 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
                     RowVersionWrite {
                         model_id: ModelId::from("company"),
                         new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                        record_key: Some(RecordKey::RecordId(beta_id)),
                         effective_start: date("2026-05-01"),
                         values: Some(text_values("Beta Second")),
                         custom_fields: None,
@@ -9013,7 +8815,7 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
                     RowVersionWrite {
                         model_id: ModelId::from("company"),
                         new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                        record_key: Some(RecordKey::RecordId(alpha_id)),
                         effective_start: date("2026-05-01"),
                         values: Some(text_values("Alpha Second")),
                         custom_fields: None,
@@ -9055,6 +8857,8 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
         return;
     };
     let customer_id = "customer_post_lock_order";
+    let alpha_id = Uuid::new_v4();
+    let beta_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
@@ -9064,8 +8868,8 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
             vec![
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                    new_record_id: Some(alpha_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Alpha")),
                     custom_fields: None,
@@ -9076,8 +8880,8 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
                 },
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    new_record_id: Some(beta_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values("Beta")),
                     custom_fields: None,
@@ -9101,8 +8905,8 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
     .unwrap();
     blocker
         .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_post_lock_order' and external_key = 'alpha' for update",
-            &[],
+            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_post_lock_order' and id = $1 for update",
+            &[&alpha_id],
         )
         .unwrap();
 
@@ -9122,7 +8926,7 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                    record_key: Some(RecordKey::RecordId(alpha_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Alpha Updated")),
                     custom_fields: None,
@@ -9165,7 +8969,7 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("beta"))),
+                    record_key: Some(RecordKey::RecordId(beta_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Beta Updated")),
                     custom_fields: None,
@@ -9199,6 +9003,7 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
         return;
     };
     let customer_id = "customer_caller_owned_drift";
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
@@ -9207,8 +9012,8 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
             Some("caller-owned-drift-baseline"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-04-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -9230,8 +9035,8 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
     .unwrap();
     blocker
         .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_caller_owned_drift' and external_key = 'acme' for update",
-            &[],
+            "select id from company_record where app_id = 'core_app' and customer_id = 'customer_caller_owned_drift' and id = $1 for update",
+            &[&acme_id],
         )
         .unwrap();
 
@@ -9254,7 +9059,7 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme Waiting")),
                     custom_fields: None,
@@ -9305,7 +9110,7 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme Blocker")),
                 custom_fields: None,
@@ -9337,6 +9142,7 @@ fn mainline_apply_requires_visible_version_and_replays_before_preconditions() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
     apply_change_set(
@@ -9346,8 +9152,8 @@ fn mainline_apply_requires_visible_version_and_replays_before_preconditions() {
             Some("version-create"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Initial")),
                 custom_fields: None,
@@ -9378,7 +9184,7 @@ fn mainline_apply_requires_visible_version_and_replays_before_preconditions() {
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
             new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            record_key: Some(RecordKey::RecordId(acme_id)),
             effective_start: date("2026-05-05"),
             values: Some(text_values("Guarded")),
             custom_fields: None,
@@ -9398,7 +9204,7 @@ fn mainline_apply_requires_visible_version_and_replays_before_preconditions() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-07"),
                 values: Some(text_values("Later")),
                 custom_fields: None,
@@ -9431,7 +9237,7 @@ fn mainline_apply_requires_visible_version_and_replays_before_preconditions() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-06"),
                 values: Some(text_values("Stale")),
                 custom_fields: None,
@@ -9451,6 +9257,7 @@ fn mainline_apply_allows_value_and_tombstone_at_same_effective_start() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -9460,8 +9267,8 @@ fn mainline_apply_allows_value_and_tombstone_at_same_effective_start() {
             Some("company-same-day-value"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -9482,7 +9289,7 @@ fn mainline_apply_allows_value_and_tombstone_at_same_effective_start() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: None,
                 custom_fields: None,
@@ -9511,14 +9318,15 @@ fn mainline_apply_replays_idempotent_request_after_schema_activation_changes() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let apply = mainline_apply(
         "customer_a",
         Some("company-before-schema-change"),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            new_record_id: Some(acme_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
             values: Some(text_values("Acme")),
             custom_fields: None,
@@ -9564,6 +9372,10 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
+    let future_id = Uuid::new_v4();
+    let bob_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     materialize_schema(&mut db.client, &test_schema("customer_b")).unwrap();
 
@@ -9574,8 +9386,8 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets() {
             Some("company-b"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme B")),
                 custom_fields: None,
@@ -9593,13 +9405,10 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets() {
         Some("employee-missing-relation"),
         vec![RowVersionWrite {
             model_id: ModelId::from("employee"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+            new_record_id: Some(alice_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
-            values: Some(employee_values(
-                "Alice",
-                RecordKey::ExternalKey(ExternalKey::from("acme")),
-            )),
+            values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
             custom_fields: None,
             tombstones_record: false,
             provenance: None,
@@ -9617,8 +9426,8 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets() {
             Some("future-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("future"))),
+                new_record_id: Some(future_id),
+                record_key: None,
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Future")),
                 custom_fields: None,
@@ -9635,13 +9444,10 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets() {
         Some("employee-future-relation"),
         vec![RowVersionWrite {
             model_id: ModelId::from("employee"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("bob"))),
+            new_record_id: Some(bob_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
-            values: Some(employee_values(
-                "Bob",
-                RecordKey::ExternalKey(ExternalKey::from("future")),
-            )),
+            values: Some(employee_values("Bob", RecordKey::RecordId(future_id))),
             custom_fields: None,
             tombstones_record: false,
             provenance: None,
@@ -9658,6 +9464,7 @@ fn mainline_apply_tombstones_hide_records_from_visible_reads() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -9666,8 +9473,8 @@ fn mainline_apply_tombstones_hide_records_from_visible_reads() {
             Some("company-create-for-delete"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -9687,7 +9494,7 @@ fn mainline_apply_tombstones_hide_records_from_visible_reads() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: None,
                 custom_fields: None,
@@ -9726,6 +9533,8 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -9734,8 +9543,8 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
             Some("sql-company-acme"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -9754,13 +9563,10 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
             Some("sql-employee-alice"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: None,
                 tombstones_record: false,
                 provenance: None,
@@ -9777,9 +9583,9 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
             "customer_a",
             r#"
             select
-              er.external_key as employee_key,
+              er.id::text as employee_id,
               ev.name as employee_name,
-              cr.external_key as company_key,
+              cr.id::text as company_id,
               ev.comp_rate_amount as hourly_rate,
               count(*) over () as visible_count
             from employee_record er
@@ -9792,7 +9598,7 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
               and ev.comp_rate_amount >= $2
               and not ev.tombstones_record
               and cv.stage = 'mainline'
-            order by er.external_key
+            order by er.id
             "#,
             vec![
                 SqlParam::Date(date("2026-05-15")),
@@ -9808,9 +9614,9 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>(),
         vec![
-            "employee_key",
+            "employee_id",
             "employee_name",
-            "company_key",
+            "company_id",
             "hourly_rate",
             "visible_count"
         ]
@@ -9818,9 +9624,9 @@ fn query_visible_sql_filters_projects_joins_aggregates_and_windows() {
     assert_eq!(
         result.rows,
         vec![vec![
-            serde_json::json!("alice"),
+            serde_json::json!(alice_id.to_string()),
             serde_json::json!("Alice"),
-            serde_json::json!("acme"),
+            serde_json::json!(acme_id.to_string()),
             serde_json::json!(125.00),
             serde_json::json!(1)
         ]]
@@ -9865,6 +9671,7 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
         }],
         agent_writes: None,
     };
+    let alpha_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &schema).unwrap();
     apply_change_set(
         &mut db.client,
@@ -9873,8 +9680,8 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
             Some("sql-pg-data"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("pg_data"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alpha"))),
+                new_record_id: Some(alpha_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Alpha")),
                 custom_fields: None,
@@ -9892,7 +9699,7 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
         &sql_query(
             "customer_a",
             r#"
-            select r.external_key, v.name
+            select r.id::text, v.name
             from pg_data_record r
             join pg_data_version v on v.record_id = r.id
             where v.stage = 'mainline'
@@ -9903,7 +9710,10 @@ fn query_visible_sql_allows_model_tables_with_pg_prefix() {
     .unwrap();
     assert_eq!(
         result.rows,
-        vec![vec![serde_json::json!("alpha"), serde_json::json!("Alpha")]]
+        vec![vec![
+            serde_json::json!(alpha_id.to_string()),
+            serde_json::json!("Alpha")
+        ]]
     );
 }
 
@@ -9912,6 +9722,9 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_a_id = Uuid::new_v4();
+    let acme_b_id = Uuid::new_v4();
+    let draft_a_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     materialize_schema(&mut db.client, &test_schema("customer_b")).unwrap();
     apply_change_set(
@@ -9921,8 +9734,8 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
             Some("sql-rls-company-a"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme-a"))),
+                new_record_id: Some(acme_a_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme A")),
                 custom_fields: None,
@@ -9941,8 +9754,8 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
             Some("sql-rls-company-b"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme-b"))),
+                new_record_id: Some(acme_b_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme B")),
                 custom_fields: None,
@@ -9961,8 +9774,8 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
             Some("sql-draft-company-a"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("draft-a"))),
+                new_record_id: Some(draft_a_id),
+                record_key: None,
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Draft A")),
                 custom_fields: None,
@@ -9979,17 +9792,19 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
         &mut db.client,
         &sql_query(
             "customer_a",
-            "select external_key from company_record order by external_key",
+            "select id::text from company_record order by id",
             vec![],
         ),
     )
     .unwrap();
+    let mut expected_ids = vec![acme_a_id.to_string(), draft_a_id.to_string()];
+    expected_ids.sort();
     assert_eq!(
         raw_records.rows,
-        vec![
-            vec![serde_json::json!("acme-a")],
-            vec![serde_json::json!("draft-a")]
-        ]
+        expected_ids
+            .into_iter()
+            .map(|id| vec![serde_json::json!(id)])
+            .collect::<Vec<_>>()
     );
 
     let draft_rows = query_visible_sql(
@@ -10026,6 +9841,7 @@ fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_r
     let Some(mut db) = TestDb::connect_owned_by_non_bypass_role() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -10034,8 +9850,8 @@ fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_r
             Some("sql-non-bypass-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -10050,14 +9866,13 @@ fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_r
 
     let result = query_visible_sql(
         &mut db.client,
-        &sql_query(
-            "customer_a",
-            "select external_key from company_record",
-            vec![],
-        ),
+        &sql_query("customer_a", "select id::text from company_record", vec![]),
     )
     .unwrap();
-    assert_eq!(result.rows, vec![vec![serde_json::json!("acme")]]);
+    assert_eq!(
+        result.rows,
+        vec![vec![serde_json::json!(acme_id.to_string())]]
+    );
 }
 
 #[test]
@@ -10222,6 +10037,7 @@ fn change_set_diff_covers_mainline_draft_and_projection() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let create = apply_change_set(
         &mut db.client,
@@ -10230,8 +10046,8 @@ fn change_set_diff_covers_mainline_draft_and_projection() {
             Some("diff-create-acme"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -10255,7 +10071,7 @@ fn change_set_diff_covers_mainline_draft_and_projection() {
     .unwrap();
     assert_eq!(create_diff.records.len(), 1);
     assert_eq!(create_diff.records[0].stage, VersionStage::Mainline);
-    assert_eq!(create_diff.records[0].external_key.as_deref(), Some("acme"));
+    assert_eq!(create_diff.records[0].record_id, acme_id);
     assert_eq!(create_diff.records[0].fields[0].before, None,);
     assert_eq!(
         create_diff.records[0].fields[0].after,
@@ -10271,7 +10087,7 @@ fn change_set_diff_covers_mainline_draft_and_projection() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Acme Draft")),
                     custom_fields: None,
@@ -10283,7 +10099,7 @@ fn change_set_diff_covers_mainline_draft_and_projection() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-07-01"),
                     values: Some(text_values("Acme Draft Later")),
                     custom_fields: None,
@@ -10350,8 +10166,8 @@ fn change_set_diff_allows_backdated_draft_before_first_visible_version() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let diff_priorless_acme_id = Uuid::new_v4();
     let customer_id = "customer_diff_priorless";
-    let record_key = ExternalKey::from("diff-priorless-acme");
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
@@ -10360,8 +10176,8 @@ fn change_set_diff_allows_backdated_draft_before_first_visible_version() {
             Some("diff-priorless-baseline"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(record_key.clone())),
+                new_record_id: Some(diff_priorless_acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -10382,7 +10198,7 @@ fn change_set_diff_allows_backdated_draft_before_first_visible_version() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(record_key)),
+                record_key: Some(RecordKey::RecordId(diff_priorless_acme_id)),
                 effective_start: date("2026-03-31"),
                 values: Some(text_values("Acme Backdated")),
                 custom_fields: None,
@@ -10462,8 +10278,8 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions()
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let diff_sandwich_acme_id = Uuid::new_v4();
     let customer_id = "customer_diff_sandwich";
-    let record_key = ExternalKey::from("diff-sandwich-acme");
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     apply_change_set(
         &mut db.client,
@@ -10472,8 +10288,8 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions()
             Some("diff-sandwich-baseline"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(record_key.clone())),
+                new_record_id: Some(diff_sandwich_acme_id),
+                record_key: None,
                 effective_start: date("2026-03-01"),
                 values: Some(text_values("Acme T1")),
                 custom_fields: None,
@@ -10493,7 +10309,7 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions()
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(record_key.clone())),
+                record_key: Some(RecordKey::RecordId(diff_sandwich_acme_id)),
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme T3")),
                 custom_fields: None,
@@ -10514,7 +10330,7 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions()
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(record_key)),
+                record_key: Some(RecordKey::RecordId(diff_sandwich_acme_id)),
                 effective_start: date("2026-03-31"),
                 values: Some(text_values("Acme T2 Draft")),
                 custom_fields: None,
@@ -10603,6 +10419,7 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let record_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -10611,8 +10428,8 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect() {
             Some("history-revert-create"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(record_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -10632,7 +10449,7 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(record_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Updated")),
                 custom_fields: None,
@@ -10644,14 +10461,6 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect() {
         ),
     )
     .unwrap();
-    let record_id: uuid::Uuid = db
-        .client
-        .query_one(
-            "select id from company_record where external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
     let revert = revert_change_set(
         &mut db.client,
         &revert_request("customer_a", target.id, Some("history-revert-update-key")),
@@ -10723,7 +10532,7 @@ fn history_and_diff_annotate_reverted_rows_and_revert_audit_effect() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(record_id)),
                 effective_start: date("2026-07-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -10763,6 +10572,7 @@ fn field_history_limit_returns_newest_snapshots_in_chronological_order() {
         return;
     };
     let customer_id = "customer_history_limit";
+    let record_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
     for (index, effective_start) in [
@@ -10775,6 +10585,11 @@ fn field_history_limit_returns_newest_snapshots_in_chronological_order() {
     .into_iter()
     .enumerate()
     {
+        let (new_record_id, record_key) = if index == 0 {
+            (Some(record_id), None)
+        } else {
+            (None, Some(RecordKey::RecordId(record_id)))
+        };
         apply_change_set(
             &mut db.client,
             &mainline_apply(
@@ -10782,8 +10597,8 @@ fn field_history_limit_returns_newest_snapshots_in_chronological_order() {
                 Some(&format!("history-limit-{index}")),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("bounded"))),
+                    new_record_id,
+                    record_key,
                     effective_start: date(effective_start),
                     values: Some(text_values(&format!("Bounded {index}"))),
                     custom_fields: None,
@@ -10797,14 +10612,6 @@ fn field_history_limit_returns_newest_snapshots_in_chronological_order() {
         .unwrap();
     }
 
-    let record_id = db
-        .client
-        .query_one(
-            "select id from company_record where external_key = 'bounded'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
     let history = field_history(
         &mut db.client,
         &FieldHistoryRequest {
@@ -10852,6 +10659,7 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows() {
         return;
     };
     let customer_id = "customer_history_logical_limit";
+    let record_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
     apply_change_set(
@@ -10861,8 +10669,8 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows() {
             Some("history-logical-baseline"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("logical"))),
+                new_record_id: Some(record_id),
+                record_key: None,
                 effective_start: date("2026-01-01"),
                 values: Some(text_values("Logical baseline")),
                 custom_fields: None,
@@ -10883,7 +10691,7 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("logical"))),
+                    record_key: Some(RecordKey::RecordId(record_id)),
                     effective_start: date("2026-02-01"),
                     values: Some(text_values("Logical latest")),
                     custom_fields: None,
@@ -10895,7 +10703,7 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("logical"))),
+                    record_key: Some(RecordKey::RecordId(record_id)),
                     effective_start: date("2026-02-01"),
                     values: None,
                     custom_fields: None,
@@ -10908,14 +10716,6 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows() {
         ),
     )
     .unwrap();
-    let record_id = db
-        .client
-        .query_one(
-            "select id from company_record where external_key = 'logical'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
     let history = field_history(
         &mut db.client,
         &FieldHistoryRequest {
@@ -10944,10 +10744,16 @@ fn field_history_limit_breaks_same_effective_date_ties_by_applied_order() {
         return;
     };
     let customer_id = "customer_history_same_date_limit";
+    let record_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
     let mut change_set_ids = Vec::new();
 
     for index in 0..3 {
+        let (new_record_id, record_key) = if index == 0 {
+            (Some(record_id), None)
+        } else {
+            (None, Some(RecordKey::RecordId(record_id)))
+        };
         let change_set = apply_change_set(
             &mut db.client,
             &mainline_apply(
@@ -10955,8 +10761,8 @@ fn field_history_limit_breaks_same_effective_date_ties_by_applied_order() {
                 Some(&format!("history-same-date-{index}")),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("same-date"))),
+                    new_record_id,
+                    record_key,
                     effective_start: date("2026-05-01"),
                     values: Some(text_values(&format!("Same date {index}"))),
                     custom_fields: None,
@@ -10971,14 +10777,6 @@ fn field_history_limit_breaks_same_effective_date_ties_by_applied_order() {
         change_set_ids.push(change_set.id);
     }
 
-    let record_id = db
-        .client
-        .query_one(
-            "select id from company_record where external_key = 'same-date'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
     let history = field_history(
         &mut db.client,
         &FieldHistoryRequest {
@@ -11012,6 +10810,8 @@ fn recent_activity_filters_and_counts_touched_records() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     let company = apply_change_set(
         &mut db.client,
@@ -11020,8 +10820,8 @@ fn recent_activity_filters_and_counts_touched_records() {
             Some("activity-company"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -11040,13 +10840,10 @@ fn recent_activity_filters_and_counts_touched_records() {
             Some("activity-draft"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: None,
                 tombstones_record: false,
                 provenance: None,
@@ -11106,6 +10903,7 @@ fn revert_mainline_update_marks_target_rows_and_restores_previous_snapshot() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let original = apply_change_set(
@@ -11115,8 +10913,8 @@ fn revert_mainline_update_marks_target_rows_and_restores_previous_snapshot() {
             Some("revert-update-original"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -11136,7 +10934,7 @@ fn revert_mainline_update_marks_target_rows_and_restores_previous_snapshot() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Updated")),
                 custom_fields: None,
@@ -11230,6 +11028,7 @@ fn revert_same_day_tips_walk_immediate_predecessors_and_retain_audit_rows() {
         return;
     };
     let customer_id = "customer_revert_same_day_walk";
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
     let mut versions = Vec::new();
@@ -11237,6 +11036,11 @@ fn revert_same_day_tips_walk_immediate_predecessors_and_retain_audit_rows() {
         .into_iter()
         .enumerate()
     {
+        let (new_record_id, record_key) = if index == 0 {
+            (Some(acme_id), None)
+        } else {
+            (None, Some(RecordKey::RecordId(acme_id)))
+        };
         versions.push(
             apply_change_set(
                 &mut db.client,
@@ -11245,8 +11049,8 @@ fn revert_same_day_tips_walk_immediate_predecessors_and_retain_audit_rows() {
                     Some(&format!("revert-same-day-walk-{index}")),
                     vec![RowVersionWrite {
                         model_id: ModelId::from("company"),
-                        new_record_id: None,
-                        record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                        new_record_id,
+                        record_key,
                         effective_start: date("2026-05-01"),
                         values: Some(text_values(name)),
                         custom_fields: None,
@@ -11327,15 +11131,10 @@ fn revert_same_day_tips_walk_immediate_predecessors_and_retain_audit_rows() {
             join change_set cs on cs.id = v.change_set_id
             where v.app_id = 'core_app'
               and v.customer_id = $1
-              and v.record_id = (
-                select id from company_record
-                where app_id = 'core_app'
-                  and customer_id = $1
-                  and external_key = 'acme'
-              )
+              and v.record_id = $2
             order by cs.applied_order
             "#,
-            &[&customer_id],
+            &[&customer_id, &acme_id],
         )
         .unwrap();
     assert_eq!(retained.len(), 3);
@@ -11371,18 +11170,23 @@ fn revert_multi_date_multi_record_target_normalizes_as_one_group() {
         return;
     };
     let customer_id = "customer_revert_multi_timeline";
+    let acme_id = Uuid::new_v4();
+    let zenith_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema(customer_id)).unwrap();
 
-    for (external_key, name) in [("acme", "Acme Base"), ("zenith", "Zenith Base")] {
+    for (key, company_id, name) in [
+        ("acme", acme_id, "Acme Base"),
+        ("zenith", zenith_id, "Zenith Base"),
+    ] {
         apply_change_set(
             &mut db.client,
             &mainline_apply(
                 customer_id,
-                Some(&format!("revert-multi-base-{external_key}")),
+                Some(&format!("revert-multi-base-{key}")),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+                    new_record_id: Some(company_id),
+                    record_key: None,
                     effective_start: date("2026-04-01"),
                     values: Some(text_values(name)),
                     custom_fields: None,
@@ -11404,7 +11208,7 @@ fn revert_multi_date_multi_record_target_normalizes_as_one_group() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("zenith"))),
+                    record_key: Some(RecordKey::RecordId(zenith_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Zenith May")),
                     custom_fields: None,
@@ -11416,7 +11220,7 @@ fn revert_multi_date_multi_record_target_normalizes_as_one_group() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Acme June")),
                     custom_fields: None,
@@ -11428,7 +11232,7 @@ fn revert_multi_date_multi_record_target_normalizes_as_one_group() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme May")),
                     custom_fields: None,
@@ -11488,20 +11292,23 @@ fn revert_same_day_restores_declared_and_custom_relations() {
         return;
     };
     let customer_id = "customer_revert_same_day_relations";
+    let acme_id = Uuid::new_v4();
+    let zenith_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &custom_fields_schema(customer_id)).unwrap();
 
-    for external_key in ["acme", "zenith"] {
+    for (key, company_id) in [("acme", acme_id), ("zenith", zenith_id)] {
         apply_change_set(
             &mut db.client,
             &mainline_apply(
                 customer_id,
-                Some(&format!("revert-relation-company-{external_key}")),
+                Some(&format!("revert-relation-company-{key}")),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+                    new_record_id: Some(company_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(text_values(external_key)),
+                    values: Some(text_values(key)),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -11512,14 +11319,6 @@ fn revert_same_day_restores_declared_and_custom_relations() {
         )
         .unwrap();
     }
-    let acme_id = db
-        .client
-        .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = $1 and external_key = 'acme'",
-            &[&customer_id],
-        )
-        .unwrap()
-        .get(0);
 
     apply_change_set(
         &mut db.client,
@@ -11528,16 +11327,13 @@ fn revert_same_day_restores_declared_and_custom_relations() {
             Some("revert-relation-employee-acme"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: Some(vec![custom_field_entry(
                     "home_company",
-                    CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    CustomFieldValue::Relation(RecordKey::RecordId(acme_id)),
                 )]),
                 tombstones_record: false,
                 provenance: None,
@@ -11555,15 +11351,12 @@ fn revert_same_day_restores_declared_and_custom_relations() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("zenith")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(zenith_id))),
                 custom_fields: Some(vec![custom_field_entry(
                     "home_company",
-                    CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from("zenith"))),
+                    CustomFieldValue::Relation(RecordKey::RecordId(zenith_id)),
                 )]),
                 tombstones_record: false,
                 provenance: None,
@@ -11607,20 +11400,23 @@ fn revert_relation_validation_rolls_back_the_complete_group() {
         return;
     };
     let customer_id = "customer_revert_relation_rollback";
+    let acme_id = Uuid::new_v4();
+    let zenith_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &custom_fields_schema(customer_id)).unwrap();
 
-    for external_key in ["acme", "zenith"] {
+    for (key, company_id) in [("acme", acme_id), ("zenith", zenith_id)] {
         apply_change_set(
             &mut db.client,
             &mainline_apply(
                 customer_id,
-                Some(&format!("revert-invalid-company-{external_key}")),
+                Some(&format!("revert-invalid-company-{key}")),
                 vec![RowVersionWrite {
                     model_id: ModelId::from("company"),
-                    new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+                    new_record_id: Some(company_id),
+                    record_key: None,
                     effective_start: date("2026-05-01"),
-                    values: Some(text_values(external_key)),
+                    values: Some(text_values(key)),
                     custom_fields: None,
                     tombstones_record: false,
                     provenance: None,
@@ -11631,14 +11427,6 @@ fn revert_relation_validation_rolls_back_the_complete_group() {
         )
         .unwrap();
     }
-    let zenith_id = db
-        .client
-        .query_one(
-            "select id from company_record where app_id = 'core_app' and customer_id = $1 and external_key = 'zenith'",
-            &[&customer_id],
-        )
-        .unwrap()
-        .get(0);
 
     apply_change_set(
         &mut db.client,
@@ -11647,16 +11435,13 @@ fn revert_relation_validation_rolls_back_the_complete_group() {
             Some("revert-invalid-employee-acme"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                new_record_id: Some(alice_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("acme")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(acme_id))),
                 custom_fields: Some(vec![custom_field_entry(
                     "home_company",
-                    CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    CustomFieldValue::Relation(RecordKey::RecordId(acme_id)),
                 )]),
                 tombstones_record: false,
                 provenance: None,
@@ -11674,15 +11459,12 @@ fn revert_relation_validation_rolls_back_the_complete_group() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("alice"))),
+                record_key: Some(RecordKey::RecordId(alice_id)),
                 effective_start: date("2026-05-01"),
-                values: Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey(ExternalKey::from("zenith")),
-                )),
+                values: Some(employee_values("Alice", RecordKey::RecordId(zenith_id))),
                 custom_fields: Some(vec![custom_field_entry(
                     "home_company",
-                    CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from("zenith"))),
+                    CustomFieldValue::Relation(RecordKey::RecordId(zenith_id)),
                 )]),
                 tombstones_record: false,
                 provenance: None,
@@ -11700,7 +11482,7 @@ fn revert_relation_validation_rolls_back_the_complete_group() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: None,
                 custom_fields: None,
@@ -11761,6 +11543,7 @@ fn revert_tombstone_reopens_previous_mainline_row() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -11770,8 +11553,8 @@ fn revert_tombstone_reopens_previous_mainline_row() {
             Some("revert-tombstone-original"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -11791,7 +11574,7 @@ fn revert_tombstone_reopens_previous_mainline_row() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: None,
                 custom_fields: None,
@@ -11849,6 +11632,7 @@ fn revert_allows_multi_write_targets_from_the_same_change_set() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -11858,8 +11642,8 @@ fn revert_allows_multi_write_targets_from_the_same_change_set() {
             Some("revert-multi-row-original"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-04-01"),
                 values: Some(text_values("Acme Original")),
                 custom_fields: None,
@@ -11880,7 +11664,7 @@ fn revert_allows_multi_write_targets_from_the_same_change_set() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-05-01"),
                     values: Some(text_values("Acme May")),
                     custom_fields: None,
@@ -11892,7 +11676,7 @@ fn revert_allows_multi_write_targets_from_the_same_change_set() {
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     new_record_id: None,
-                    record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                    record_key: Some(RecordKey::RecordId(acme_id)),
                     effective_start: date("2026-06-01"),
                     values: Some(text_values("Acme June")),
                     custom_fields: None,
@@ -11930,6 +11714,7 @@ fn revert_record_creation_hides_the_created_record() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let creation = apply_change_set(
@@ -11939,8 +11724,8 @@ fn revert_record_creation_hides_the_created_record() {
             Some("revert-creation-target"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -11961,7 +11746,7 @@ fn revert_record_creation_hides_the_created_record() {
     )
     .unwrap();
     assert_eq!(created_visible.len(), 1);
-    let created_record_id = created_visible[0].record_id;
+    assert_eq!(created_visible[0].record_id, acme_id);
 
     let revert = revert_change_set(
         &mut db.client,
@@ -11990,47 +11775,6 @@ fn revert_record_creation_hides_the_created_record() {
     )
     .unwrap();
     assert!(visible.is_empty());
-
-    let external_key_rows: i64 = db
-        .client
-        .query_one(
-            "select count(*) from company_record where app_id = 'core_app' and customer_id = 'customer_a' and external_key = 'acme'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(external_key_rows, 0);
-
-    apply_change_set(
-        &mut db.client,
-        &mainline_apply(
-            "customer_a",
-            Some("revert-creation-new-record-after-release"),
-            vec![RowVersionWrite {
-                model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
-                effective_start: date("2026-06-01"),
-                values: Some(text_values("Acme Fresh")),
-                custom_fields: None,
-                tombstones_record: false,
-                provenance: None,
-
-                ..Default::default()
-            }],
-        ),
-    )
-    .unwrap();
-    let fresh_visible = read_visible_records(
-        &mut db.client,
-        &AppId::from("core_app"),
-        &CustomerId::from("customer_a"),
-        &ModelId::from("company"),
-        date("2026-06-15"),
-    )
-    .unwrap();
-    assert_eq!(fresh_visible[0].external_key.as_deref(), Some("acme"));
-    assert_ne!(fresh_visible[0].record_id, created_record_id);
 }
 
 #[test]
@@ -12038,6 +11782,7 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     apply_change_set(
@@ -12047,8 +11792,8 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets() {
             Some("revert-conflict-original"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -12068,7 +11813,7 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme June")),
                 custom_fields: None,
@@ -12088,7 +11833,7 @@ fn revert_rejects_tip_conflicts_and_revert_change_sets() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-07-01"),
                 values: Some(text_values("Acme July")),
                 custom_fields: None,
@@ -12133,6 +11878,7 @@ fn revert_rejects_same_day_tip_conflicts_and_key_reuse_after_revert() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let target = apply_change_set(
@@ -12142,8 +11888,8 @@ fn revert_rejects_same_day_tip_conflicts_and_key_reuse_after_revert() {
             Some("revert-same-day-target"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -12163,7 +11909,7 @@ fn revert_rejects_same_day_tip_conflicts_and_key_reuse_after_revert() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-05-01"),
                 values: None,
                 custom_fields: None,
@@ -12224,6 +11970,7 @@ fn ordinary_apply_rejects_reserved_revert_source_kind() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let mut apply = mainline_apply(
@@ -12231,8 +11978,8 @@ fn ordinary_apply_rejects_reserved_revert_source_kind() {
         Some("reserved-revert-source-kind"),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            new_record_id: Some(acme_id),
+            record_key: None,
             effective_start: date("2026-05-01"),
             values: Some(text_values("Acme")),
             custom_fields: None,
@@ -12253,6 +12000,7 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let base = apply_change_set(
@@ -12262,8 +12010,8 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted() {
             Some("revert-stales-draft-base"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -12283,7 +12031,7 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted() {
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
                 new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                record_key: Some(RecordKey::RecordId(acme_id)),
                 effective_start: date("2026-06-01"),
                 values: Some(text_values("Acme Draft")),
                 custom_fields: None,
@@ -12316,6 +12064,7 @@ fn mainline_apply_rejects_backdated_tombstone_before_later_mainline() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
     apply_change_set(
         &mut db.client,
@@ -12324,8 +12073,8 @@ fn mainline_apply_rejects_backdated_tombstone_before_later_mainline() {
             Some("company-for-backdated-tombstone"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("company"),
-                new_record_id: None,
-                record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+                new_record_id: Some(acme_id),
+                record_key: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Acme")),
                 custom_fields: None,
@@ -12344,7 +12093,7 @@ fn mainline_apply_rejects_backdated_tombstone_before_later_mainline() {
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
             new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            record_key: Some(RecordKey::RecordId(acme_id)),
             effective_start: date("2026-04-01"),
             values: None,
             custom_fields: None,
@@ -12363,6 +12112,7 @@ fn mainline_apply_rejects_min_effective_start_without_panicking() {
     let Some(mut db) = TestDb::connect() else {
         return;
     };
+    let acme_id = Uuid::new_v4();
     materialize_schema(&mut db.client, &test_schema("customer_a")).unwrap();
 
     let apply = mainline_apply(
@@ -12370,8 +12120,8 @@ fn mainline_apply_rejects_min_effective_start_without_panicking() {
         Some("company-min-effective-start"),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("acme"))),
+            new_record_id: Some(acme_id),
+            record_key: None,
             effective_start: NaiveDate::MIN,
             values: Some(text_values("Acme")),
             custom_fields: None,
@@ -12742,10 +12492,10 @@ fn money_rate_components_are_all_or_none() {
     db.client
         .batch_execute(
             r#"
-            insert into company_record (id, app_id, customer_id, external_key)
-            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0101', 'core_app', 'customer_a', 'a');
-            insert into employee_record (id, app_id, customer_id, external_key)
-            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0102', 'core_app', 'customer_a', 'e');
+            insert into company_record (id, app_id, customer_id)
+            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0101', 'core_app', 'customer_a');
+            insert into employee_record (id, app_id, customer_id)
+            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0102', 'core_app', 'customer_a');
             insert into change_set (app_id, customer_id, schema_revision_id, created_with_mode, status, source_kind, created_order, applied_order, applied_at)
             select app_id, customer_id, id, 'mainline', 'mainline', 'test', nextval('change_set_lifecycle_order_seq'), nextval('change_set_lifecycle_order_seq'), now()
             from schema_revision
@@ -12802,14 +12552,14 @@ fn rls_hides_and_blocks_cross_customer_rows_for_non_owner_role() {
     db.client
         .batch_execute(
             r#"
-            insert into company_record (id, app_id, customer_id, external_key)
+            insert into company_record (id, app_id, customer_id)
             values
-              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0001', 'core_app', 'customer_a', 'a'),
-              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0002', 'core_app', 'customer_b', 'b');
-            insert into employee_record (id, app_id, customer_id, external_key)
+              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0001', 'core_app', 'customer_a'),
+              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0002', 'core_app', 'customer_b');
+            insert into employee_record (id, app_id, customer_id)
             values
-              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0003', 'core_app', 'customer_a', 'ea'),
-              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0004', 'core_app', 'customer_b', 'eb');
+              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0003', 'core_app', 'customer_a'),
+              ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0004', 'core_app', 'customer_b');
             insert into change_set (app_id, customer_id, schema_revision_id, created_with_mode, status, source_kind, created_order, applied_order, applied_at)
             select app_id, customer_id, id, 'mainline', 'mainline', 'test', nextval('change_set_lifecycle_order_seq'), nextval('change_set_lifecycle_order_seq'), now()
             from schema_revision;
@@ -12866,7 +12616,7 @@ fn rls_hides_and_blocks_cross_customer_rows_for_non_owner_role() {
 
     let updated = tx
         .execute(
-            "update company_record set external_key = 'blocked' where customer_id = 'customer_b'",
+            "update employee_version set name = 'blocked' where customer_id = 'customer_b'",
             &[],
         )
         .unwrap();
@@ -12899,10 +12649,10 @@ fn tenant_scoped_foreign_keys_reject_cross_customer_links() {
     db.client
         .batch_execute(
             r#"
-            insert into company_record (id, app_id, customer_id, external_key)
-            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0002', 'core_app', 'customer_b', 'b');
-            insert into employee_record (id, app_id, customer_id, external_key)
-            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0011', 'core_app', 'customer_a', 'a');
+            insert into company_record (id, app_id, customer_id)
+            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0002', 'core_app', 'customer_b');
+            insert into employee_record (id, app_id, customer_id)
+            values ('018f6bf3-1ea5-7812-9a5a-a1f5b04f0011', 'core_app', 'customer_a');
 
             insert into change_set (app_id, customer_id, schema_revision_id, created_with_mode, status, source_kind, created_order, applied_order, applied_at)
             select app_id, customer_id, id, 'mainline', 'mainline', 'test', nextval('change_set_lifecycle_order_seq'), nextval('change_set_lifecycle_order_seq'), now()
@@ -12947,8 +12697,8 @@ fn published_writes_notify_their_scope_on_commit() {
         &mainline_apply(
             customer_id,
             Some("notify_mainline"),
-            vec![employee_write(
-                "employee_a",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-01-01",
                 Some(text_values("Alice")),
                 false,
@@ -12963,8 +12713,8 @@ fn published_writes_notify_their_scope_on_commit() {
         &draft_apply(
             customer_id,
             Some("notify_draft"),
-            vec![employee_write(
-                "employee_b",
+            vec![create_employee_write(
+                Uuid::new_v4(),
                 "2026-02-01",
                 Some(text_values("Bob")),
                 false,

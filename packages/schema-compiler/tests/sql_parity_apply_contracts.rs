@@ -7,9 +7,9 @@ use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
     CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
-    CustomFieldValue, CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope,
-    ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    RecordKey, RowVersionWrite, Schema, SchemaElementLifecycle, SchemaRevisionId, SchemaVersion,
+    CustomFieldValue, CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, Field,
+    FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RecordKey,
+    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaRevisionId, SchemaVersion,
 };
 use postgres::Client;
 use rust_decimal::Decimal;
@@ -137,7 +137,7 @@ fn validates_custom_field_contracts_against_schema_match_generated_sql() {
             custom("nickname", CustomFieldValue::Text("Al".to_string())),
             custom(
                 "parent_custom",
-                CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from("parent-1"))),
+                CustomFieldValue::Relation(RecordKey::RecordId(fixture_record_id("parent-1"))),
             ),
             custom("tier", CustomFieldValue::Enum(EnumOptionId::from("gold"))),
         ]))
@@ -840,7 +840,7 @@ fn custom_field_write(entries: Vec<CustomFieldEntry>) -> ApplyChangeSet {
         idempotency_key: Some("custom_request".to_string()),
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("record"),
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("record-1"))),
+            record_key: Some(RecordKey::RecordId(fixture_record_id("record-1"))),
             new_record_id: None,
             effective_start: date("2026-05-04"),
             values: None,
@@ -853,12 +853,24 @@ fn custom_field_write(entries: Vec<CustomFieldEntry>) -> ApplyChangeSet {
     }
 }
 
-fn seed_record(database: &mut TestDatabase, external_key: &str, name: &str) {
+fn fixture_record_id(label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("record:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn seed_record(database: &mut TestDatabase, label: &str, name: &str) {
     let request = ApplyChangeSet {
-        idempotency_key: Some(format!("seed-{external_key}")),
+        idempotency_key: Some(format!("seed-{label}")),
         writes: vec![ordinary_write(
-            Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
             None,
+            Some(fixture_record_id(label)),
             Some(display_name(name)),
         )],
         ..base_apply()

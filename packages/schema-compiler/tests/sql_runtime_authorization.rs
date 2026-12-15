@@ -212,10 +212,10 @@ fn policy_enabled_data_query_requires_exact_actor_membership_and_filters_rows_be
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', 1, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}','mine'),
-                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}','other'),
-                  ('00000000-0000-0000-0000-000000000003','{APP_ID}','{CUSTOMER_ID}','later');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000003','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary,bucket,score,rate_amount,rate_currency,rate_period
                 ) values
@@ -993,8 +993,8 @@ fn aggregate_cases(client: &mut postgres::Client) -> Result<(), String> {
     client
         .batch_execute(&format!(
             r#"
-        insert into work_item_record(id,app_id,customer_id,external_key)
-        select md5('aggregate-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}','bulk-'||i
+        insert into work_item_record(id,app_id,customer_id)
+        select md5('aggregate-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}'
         from generate_series(1,10001) i;
         insert into work_item_version(id,record_id,app_id,customer_id,stage,effective_start,
             change_set_id,applied_at,owner,summary,score)
@@ -1132,8 +1132,8 @@ fn aggregate_cases(client: &mut postgres::Client) -> Result<(), String> {
     client
         .batch_execute(&format!(
             r#"
-        insert into work_item_record(id,app_id,customer_id,external_key)
-        select md5('scale-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}','scale-'||i
+        insert into work_item_record(id,app_id,customer_id)
+        select md5('scale-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}'
         from generate_series(1,3) i;
         insert into work_item_version(id,record_id,app_id,customer_id,stage,effective_start,
             change_set_id,applied_at,owner,summary,score,custom_fields)
@@ -1169,8 +1169,8 @@ fn aggregate_cases(client: &mut postgres::Client) -> Result<(), String> {
     }
     client.batch_execute(&format!(r#"
         set session authorization default;
-        insert into work_item_record(id,app_id,customer_id,external_key)
-        select md5('enum-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}','enum-'||i
+        insert into work_item_record(id,app_id,customer_id)
+        select md5('enum-record-'||i)::uuid,'{APP_ID}','{CUSTOMER_ID}'
         from generate_series(1,4) i;
         insert into work_item_version(id,record_id,app_id,customer_id,stage,effective_start,
             change_set_id,applied_at,owner,summary,status,custom_fields)

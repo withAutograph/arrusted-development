@@ -799,10 +799,10 @@ begin
   if model_json->>'kind'='lookup' then
     query_sql := format(
       $query$
-      select coalesce(jsonb_agg(visible.row_json order by visible.external_key nulls last,visible.record_id),'[]'::jsonb)
+      select coalesce(jsonb_agg(visible.row_json order by visible.record_id),'[]'::jsonb)
       from (
-        select r.external_key,r.id record_id,jsonb_build_object(
-          'record_id',r.id,'version_id',v.id,'external_key',r.external_key,
+        select r.id record_id,jsonb_build_object(
+          'record_id',r.id,'version_id',v.id,
           'effective_start',to_char(v.effective_start,'YYYY-MM-DD'),
           'effective_end',case when v.effective_end is null then null else to_char(v.effective_end,'YYYY-MM-DD') end,
           'values',kernel_read_lookup_values($5,v.values,$7),
@@ -824,7 +824,7 @@ begin
         ) v on true
         where r.app_id=$1 and r.customer_id=$2 and r.model_id=$3%s%s
           and not v.tombstones_record and not v.untombstones_record
-        order by r.external_key nulls last,r.id limit $9 %s
+        order by r.id limit $9 %s
       ) visible
       $query$,
       record_filter_sql,text_filter_sql,case when lock_record then 'for update of r' else '' end
@@ -836,13 +836,12 @@ begin
   values_expression := kernel_read_field_values_expression('v', model_json, request_projection);
   query_sql := format(
     $query$
-    select coalesce(jsonb_agg(visible.row_json order by visible.external_key nulls last, visible.record_id), '[]'::jsonb)
+    select coalesce(jsonb_agg(visible.row_json order by visible.record_id), '[]'::jsonb)
     from (
-      select r.external_key, r.id as record_id,
+      select r.id as record_id,
         jsonb_build_object(
           'record_id', r.id,
           'version_id', v.id,
-          'external_key', r.external_key,
           'effective_start', to_char(v.effective_start, 'YYYY-MM-DD'),
           'effective_end', case when v.effective_end is null then null else to_char(v.effective_end, 'YYYY-MM-DD') end,
           'values', (%s),
@@ -880,7 +879,7 @@ begin
         %s
         and not v.tombstones_record
         and not v.untombstones_record
-      order by r.external_key nulls last, r.id
+      order by r.id
       limit $7
       %s
     ) visible
@@ -1248,7 +1247,7 @@ begin
     query_sql := format(
       $query$
       select
-        v.id version_id, v.change_set_id, v.record_id, r.external_key, v.stage,
+        v.id version_id, v.change_set_id, v.record_id, v.stage,
         v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record,
         p.id is not null previous_exists,
         coalesce(p.tombstones_record, false) previous_tombstones_record,
@@ -1456,7 +1455,6 @@ begin
       records_json := records_json || jsonb_build_array(jsonb_build_object(
         'model_id', model_id,
         'record_id', version_row.record_id,
-        'external_key', version_row.external_key,
         'version_id', version_row.version_id,
         'change_set_id', version_row.change_set_id,
         'stage', version_row.stage,

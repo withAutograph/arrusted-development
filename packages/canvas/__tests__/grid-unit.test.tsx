@@ -843,7 +843,7 @@ describe("grid unit", () => {
       f_owner: { type: "relation", value: { type: "record_id", value: personId(150) } },
     });
     memory.writeCanonical("m_project", projectId(2), {
-      f_owner: { type: "relation", value: { type: "external_key", value: "P-4" } },
+      f_owner: { type: "relation", value: { type: "record_id", value: personId(4) } },
     });
     // Project 3's owner is Priya (#3); a staged change keeps her as the baseline.
     await stageAs(memory.client.session, [
@@ -879,18 +879,6 @@ describe("grid unit", () => {
     expect(within(cell(2, "f_budget")!).queryByRole("alert")).toBeNull();
   });
 
-  it("never names a changed link by a record whose id equals its external key", async () => {
-    const memory = await withStagedValues(gridMemory());
-    memory.writeCanonical("m_project", projectId(5), {
-      f_owner: { type: "relation", value: { type: "external_key", value: personId(1) } },
-    });
-    mount(memory);
-    const note = await waitFor(() =>
-      cell(5, "f_owner")!.querySelector<HTMLElement>("[data-cell-note]")!,
-    );
-    expect(note).toHaveTextContent("Changed to Unknown record");
-  });
-
   it("narrows to another unit's filter and selects rows", async () => {
     const memory = gridMemory();
     const { store } = mount(memory, {
@@ -913,10 +901,10 @@ describe("grid unit", () => {
     expect(store().getSnapshot().selection).toBeNull();
   });
 
-  it("names a graph node's external-key filter by the record's name", async () => {
+  it("names a graph node's filter by the record's name", async () => {
     const memory = gridMemory();
     memory.writeCanonical("m_project", projectId(2), {
-      f_owner: { type: "relation", value: { type: "external_key", value: "P-4" } },
+      f_owner: { type: "relation", value: { type: "record_id", value: personId(4) } },
     });
     mount(memory, {
       selection: {
@@ -925,7 +913,7 @@ describe("grid unit", () => {
         model_id: "m_project",
         record_ids: [personId(4)],
         field_id: "f_owner",
-        key: { type: "external_key", value: "P-4" },
+        key: { type: "record_id", value: personId(4) },
       },
     });
     await waitFor(() =>
@@ -1190,10 +1178,10 @@ describe("grid unit", () => {
     expect(panel.querySelector("[data-field-id='f_client'] [data-previous-value]")).toBeNull();
   });
 
-  it("names a record's external-key link, and still shows the record when a link cannot be read", async () => {
+  it("names a record's link, and still shows the record when a link cannot be read", async () => {
     const owner = {
       type: "relation" as const,
-      value: { type: "external_key" as const, value: "P-3" },
+      value: { type: "record_id" as const, value: personId(3) },
     };
     for (const linksFail of [false, true]) {
       const memory = gridMemory();

@@ -522,7 +522,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-department-engineering",
         "notes": "Seed department Engineering",
         "seed_identity": "48478d2b3c680fd4c5c296425fb42842ecaf8eca80be0e3420f2becbf674ebb6",
-        "seed_record_ids": ["8d0901fe-69e3-5e7a-b02c-40ca2171893e"],
+        "seed_record_ids": ["9cd2e464-afd9-58c3-8277-829faff1e564"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -536,8 +536,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "engineering"
+              "type": "record_id",
+              "value": "9cd2e464-afd9-58c3-8277-829faff1e564"
             },
             "tombstones_record": false,
             "values": {
@@ -559,7 +559,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-department-product",
         "notes": "Seed department Product",
         "seed_identity": "89a4aefe243cc515610cf538cb345523555d58fa606b9b847e34da8f57692e72",
-        "seed_record_ids": ["5bf33854-9b6d-54d0-b3eb-c739854f4b92"],
+        "seed_record_ids": ["5b2444ab-65f1-56a9-b638-7d2b5daa124f"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -573,8 +573,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product"
+              "type": "record_id",
+              "value": "5b2444ab-65f1-56a9-b638-7d2b5daa124f"
             },
             "tombstones_record": false,
             "values": {
@@ -596,7 +596,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-department-design",
         "notes": "Seed department Design",
         "seed_identity": "0470b794d2ca5aae4955bb1cf940e357056e90af304a6275fb26e1829d878451",
-        "seed_record_ids": ["e30dc7e3-511c-5e50-ae50-2dbb72e37928"],
+        "seed_record_ids": ["6c08da92-dbb9-58a6-8ce9-b222b28a287c"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -610,8 +610,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "design"
+              "type": "record_id",
+              "value": "6c08da92-dbb9-58a6-8ce9-b222b28a287c"
             },
             "tombstones_record": false,
             "values": {
@@ -633,7 +633,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-department-sales",
         "notes": "Seed department Sales",
         "seed_identity": "b7d369c3f87a613f4906ddc39bf545229bbfb10b0b6286535d47fa3f87c79ff3",
-        "seed_record_ids": ["7c960cd7-247a-506f-9a9b-282de24a493f"],
+        "seed_record_ids": ["1ff260c6-e70d-560e-988d-aab8cb3c6d97"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -647,8 +647,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales"
+              "type": "record_id",
+              "value": "1ff260c6-e70d-560e-988d-aab8cb3c6d97"
             },
             "tombstones_record": false,
             "values": {
@@ -670,7 +670,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-department-operations",
         "notes": "Seed department Operations",
         "seed_identity": "422b0dfe0e79fc8c75f90fe87730a107981ca52c2815c92ace8d5a2e2ecaee37",
-        "seed_record_ids": ["fbbf3db0-26dd-5073-b9bb-3a841743a6b5"],
+        "seed_record_ids": ["4d48fb99-1115-5969-9d4b-d626f3955d85"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -684,8 +684,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "operations"
+              "type": "record_id",
+              "value": "4d48fb99-1115-5969-9d4b-d626f3955d85"
             },
             "tombstones_record": false,
             "values": {
@@ -707,7 +707,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-location-san_francisco_ca",
         "notes": "Seed location San Francisco, CA",
         "seed_identity": "af8170c52e7501eedc65a816c144a0e5939dabd8ff6104f4687fd8518ffd0ede",
-        "seed_record_ids": ["a5a829da-f7df-5fc8-bbe3-89f395519e24"],
+        "seed_record_ids": ["41ff21a9-a47a-506a-92bd-fb28c3fb987e"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -721,8 +721,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "san_francisco_ca"
+              "type": "record_id",
+              "value": "41ff21a9-a47a-506a-92bd-fb28c3fb987e"
             },
             "tombstones_record": false,
             "values": {
@@ -744,7 +744,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-location-new_york_ny",
         "notes": "Seed location New York, NY",
         "seed_identity": "d79d95481c4c964fa8a5634ad26afc50591a23010c98e47fab1c4a71380be942",
-        "seed_record_ids": ["1e22f3eb-6140-52b6-b172-1ec08387f346"],
+        "seed_record_ids": ["db5f8599-a373-5b08-84c8-bb0a47b4541e"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -758,8 +758,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "new_york_ny"
+              "type": "record_id",
+              "value": "db5f8599-a373-5b08-84c8-bb0a47b4541e"
             },
             "tombstones_record": false,
             "values": {
@@ -781,7 +781,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-location-remote_us",
         "notes": "Seed location Remote (US)",
         "seed_identity": "0e1f9faf646eb0e5f9070c05fee3e6636e984186dcde55a91cb9ff0c914712e0",
-        "seed_record_ids": ["9be07de2-bcbb-5bf6-9094-857d8e32773d"],
+        "seed_record_ids": ["27004d61-22be-5045-9ae0-d935402801a8"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -795,8 +795,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "remote_us"
+              "type": "record_id",
+              "value": "27004d61-22be-5045-9ae0-d935402801a8"
             },
             "tombstones_record": false,
             "values": {
@@ -818,7 +818,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-location-chicago_il",
         "notes": "Seed location Chicago, IL",
         "seed_identity": "d8b7e0f9aedc66ff2b4883a4412893592aca4c52bd9df636d2524735e862eb3f",
-        "seed_record_ids": ["c7406661-59f9-5f86-969d-31d01ab14b1e"],
+        "seed_record_ids": ["9af424c9-1aa6-513c-9da8-badef3881e0b"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -832,8 +832,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "chicago_il"
+              "type": "record_id",
+              "value": "9af424c9-1aa6-513c-9da8-badef3881e0b"
             },
             "tombstones_record": false,
             "values": {
@@ -855,7 +855,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-location-austin_tx",
         "notes": "Seed location Austin, TX",
         "seed_identity": "5c2931227d16efddee3f500670e4a282695416ee4ec2624d4633e33053e42ed5",
-        "seed_record_ids": ["bbc0838f-e660-5ea1-842e-3659110ebd54"],
+        "seed_record_ids": ["2d01e3fa-75c1-5583-8625-2eb75b89ebd9"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -869,8 +869,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "austin_tx"
+              "type": "record_id",
+              "value": "2d01e3fa-75c1-5583-8625-2eb75b89ebd9"
             },
             "tombstones_record": false,
             "values": {
@@ -892,7 +892,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-level-l3",
         "notes": "Seed level L3",
         "seed_identity": "de2328e515ec3ddc15dd68c24eaef23643eaa2af2cab324ad5c4974e4d8207de",
-        "seed_record_ids": ["5d0e43eb-bc31-5265-ba63-58a020cba89d"],
+        "seed_record_ids": ["88f5a68b-e7b9-56b4-9c09-17dab7134cef"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -906,8 +906,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l3"
+              "type": "record_id",
+              "value": "88f5a68b-e7b9-56b4-9c09-17dab7134cef"
             },
             "tombstones_record": false,
             "values": {
@@ -929,7 +929,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-level-l4",
         "notes": "Seed level L4",
         "seed_identity": "0a4550ea169921b4a745691c8b21a4f3db2c167cf536874f011e84309e8f0d00",
-        "seed_record_ids": ["8ca5dad7-93c5-5885-a668-c7126def46e5"],
+        "seed_record_ids": ["b8f09f0d-e3b3-5b55-863b-2bfd2399f0f8"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -943,8 +943,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l4"
+              "type": "record_id",
+              "value": "b8f09f0d-e3b3-5b55-863b-2bfd2399f0f8"
             },
             "tombstones_record": false,
             "values": {
@@ -966,7 +966,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-level-l5",
         "notes": "Seed level L5",
         "seed_identity": "95b997c4109eddff1f9b7d41b225e5e72f1a8be1d72692717e7654d3b70526d7",
-        "seed_record_ids": ["4d3a43e9-5f17-5a58-8fb6-926c74e52172"],
+        "seed_record_ids": ["ad21e2a7-16e7-5ad1-b40f-bfbaabad67ca"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -980,8 +980,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l5"
+              "type": "record_id",
+              "value": "ad21e2a7-16e7-5ad1-b40f-bfbaabad67ca"
             },
             "tombstones_record": false,
             "values": {
@@ -1003,7 +1003,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-level-l6",
         "notes": "Seed level L6",
         "seed_identity": "d17ef79333b4e5147d71fc4b7769020e5065db023bfb1a00a6b65b22741fb53b",
-        "seed_record_ids": ["d0d6f0ca-4529-579f-9346-9ec5fc0e6b00"],
+        "seed_record_ids": ["2bfb6c79-c36b-5a7e-be65-a065055665c3"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1017,8 +1017,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l6"
+              "type": "record_id",
+              "value": "2bfb6c79-c36b-5a7e-be65-a065055665c3"
             },
             "tombstones_record": false,
             "values": {
@@ -1040,7 +1040,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-business_unit-product_engineering",
         "notes": "Seed business_unit Product & Engineering",
         "seed_identity": "9ef83ae4e8b1286135121b78f5633119f281ab8cdc39bb2282bde467ddc95cf1",
-        "seed_record_ids": ["4be1e624-ca61-5245-9fac-543bd8fdad08"],
+        "seed_record_ids": ["6d1a9df6-a0a4-5239-9495-5bbf7d6aa2d9"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1054,8 +1054,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product_engineering"
+              "type": "record_id",
+              "value": "6d1a9df6-a0a4-5239-9495-5bbf7d6aa2d9"
             },
             "tombstones_record": false,
             "values": {
@@ -1077,7 +1077,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-business_unit-go_to_market",
         "notes": "Seed business_unit Go To Market",
         "seed_identity": "5bdf3df84c5d8ddc8eacb9c4eb9278d8fb166773c93d72044201c26a75fd3310",
-        "seed_record_ids": ["cb39c5b3-fadf-5091-93fd-8c507305ddcf"],
+        "seed_record_ids": ["ccecad8f-3f98-5b41-82a9-47205449d678"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1091,8 +1091,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "go_to_market"
+              "type": "record_id",
+              "value": "ccecad8f-3f98-5b41-82a9-47205449d678"
             },
             "tombstones_record": false,
             "values": {
@@ -1114,7 +1114,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-business_unit-operations",
         "notes": "Seed business_unit Operations",
         "seed_identity": "f9dec76bfd91d42efb1c258f532d97c4eedd4a35d30c49af3f9ed2f897cf0b72",
-        "seed_record_ids": ["867ed45a-ff5c-5ef2-b3c2-f641747604ea"],
+        "seed_record_ids": ["4a6c627e-8d7a-5adb-a3db-febd8a353cb3"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1128,8 +1128,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "operations"
+              "type": "record_id",
+              "value": "4a6c627e-8d7a-5adb-a3db-febd8a353cb3"
             },
             "tombstones_record": false,
             "values": {
@@ -1151,7 +1151,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-job_family-engineering",
         "notes": "Seed job_family Engineering",
         "seed_identity": "7409ef9f28331ad4af5870e4374876591e8ab0dcb825bab148eb93bd6105d823",
-        "seed_record_ids": ["e76b97d4-4219-5e2a-adf0-7d9138b3487c"],
+        "seed_record_ids": ["ec7df410-5b3c-5e2b-83b9-84197405e32c"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1165,8 +1165,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "engineering"
+              "type": "record_id",
+              "value": "ec7df410-5b3c-5e2b-83b9-84197405e32c"
             },
             "tombstones_record": false,
             "values": {
@@ -1188,7 +1188,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-job_family-product",
         "notes": "Seed job_family Product",
         "seed_identity": "9e628fe2d1b53e9721f65e6a8b950a64c9b65efe8aa492efe93e289ce16533bc",
-        "seed_record_ids": ["a14234a6-7dc4-5ffc-8502-0130d3b8b95d"],
+        "seed_record_ids": ["7ef6a6a1-db6c-539b-b0bc-2826d522e456"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1202,8 +1202,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product"
+              "type": "record_id",
+              "value": "7ef6a6a1-db6c-539b-b0bc-2826d522e456"
             },
             "tombstones_record": false,
             "values": {
@@ -1225,7 +1225,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-job_family-design",
         "notes": "Seed job_family Design",
         "seed_identity": "a0ecc18c3bfc261d7a3a37941488a13d5f328ef087670d6a3e742e876e9755d7",
-        "seed_record_ids": ["1599d6c0-02a8-5ea9-996b-f1e765336690"],
+        "seed_record_ids": ["bab7ecf6-acbd-5273-9a07-b6224ed03b95"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1239,8 +1239,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "design"
+              "type": "record_id",
+              "value": "bab7ecf6-acbd-5273-9a07-b6224ed03b95"
             },
             "tombstones_record": false,
             "values": {
@@ -1262,7 +1262,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-job_family-sales",
         "notes": "Seed job_family Sales",
         "seed_identity": "bc9cbd461f2a042e6bdad126d9a9f8d9e38751e365770cdcc61dd338d671e35e",
-        "seed_record_ids": ["45c44e42-3661-5520-859a-23428fe58d1b"],
+        "seed_record_ids": ["fe2aca05-6935-5ace-88c8-58ba2f6ed6fb"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1276,8 +1276,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales"
+              "type": "record_id",
+              "value": "fe2aca05-6935-5ace-88c8-58ba2f6ed6fb"
             },
             "tombstones_record": false,
             "values": {
@@ -1299,7 +1299,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-job_family-talent",
         "notes": "Seed job_family Talent",
         "seed_identity": "0dd288e871e3700c400d0bd2853a1eb10a60db866508cba58db5bb1bd3ee1e2e",
-        "seed_record_ids": ["5a269302-2a79-5b39-bc0f-47c4dc937ab0"],
+        "seed_record_ids": ["9b328a6b-9f37-5282-b035-c3cac3e02be1"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1313,8 +1313,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "talent"
+              "type": "record_id",
+              "value": "9b328a6b-9f37-5282-b035-c3cac3e02be1"
             },
             "tombstones_record": false,
             "values": {
@@ -1336,7 +1336,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-pnl_category-r_and_d",
         "notes": "Seed pnl_category R&D",
         "seed_identity": "6652a8d3326b02f06064a7f28b4c2b0a3f24c3999a38b29e2e38fff34e96c7b8",
-        "seed_record_ids": ["fe296cf2-3560-5599-ab7e-1a95110e5365"],
+        "seed_record_ids": ["73c7311e-0fae-5a5c-bcf0-cbd2df51c5c3"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1350,8 +1350,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "r_and_d"
+              "type": "record_id",
+              "value": "73c7311e-0fae-5a5c-bcf0-cbd2df51c5c3"
             },
             "tombstones_record": false,
             "values": {
@@ -1373,7 +1373,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-pnl_category-sales_marketing",
         "notes": "Seed pnl_category Sales & Marketing",
         "seed_identity": "9710f4a27fdd55b0e447d30b7e4154f7755d75ae0c331299477880afc50ba0c7",
-        "seed_record_ids": ["b7fe3a41-a789-5f50-b6a4-d69ad27c5682"],
+        "seed_record_ids": ["30a72142-cb87-5636-aa57-5479a244fbfa"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1387,8 +1387,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales_marketing"
+              "type": "record_id",
+              "value": "30a72142-cb87-5636-aa57-5479a244fbfa"
             },
             "tombstones_record": false,
             "values": {
@@ -1410,7 +1410,7 @@
         "idempotency_key": "hc-seed-hc-status-field-renames-pnl_category-g_and_a",
         "notes": "Seed pnl_category General & Administrative",
         "seed_identity": "484ebc218922f5f665adc0af029ede6ae6f2f77a1935ff1b8ab50e0e793e68d7",
-        "seed_record_ids": ["b575c96c-bf4f-5262-b0f4-756b60edbc39"],
+        "seed_record_ids": ["622c2f63-1bbd-5e0e-a0c0-a6261190280d"],
         "source_kind": "hc_seed",
         "writes": [
           {
@@ -1424,8 +1424,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "g_and_a"
+              "type": "record_id",
+              "value": "622c2f63-1bbd-5e0e-a0c0-a6261190280d"
             },
             "tombstones_record": false,
             "values": {

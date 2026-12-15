@@ -129,8 +129,8 @@ fn policy_activation_closes_legacy_temp_views_and_prepared_queries_for_runtime_p
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', {legacy_revision}, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('10000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}','protected');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('10000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary
                 ) values (

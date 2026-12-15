@@ -189,25 +189,6 @@ describe("staged-change log", () => {
     );
   });
 
-  test("names a related record by its external key, never by a record id with the same value", async () => {
-    const byKey = (type: "record_id" | "external_key", value: string) => ({
-      type: "relation" as const,
-      value: { type, value },
-    });
-    const memory = await seeded(async (m) => {
-      await stage(m, [
-        project("Atlas migration", "f_lead", byKey("external_key", "EMP-3")),
-        // An external key that happens to equal a person's record id names no one.
-        project("Billing revamp", "f_lead", byKey("external_key", ids.person("Aiko Tanaka"))),
-      ]);
-    });
-    const view = await mount(memory.client, log);
-    await waitFor(() => expect(view.container).toHaveTextContent("Priya Raman"));
-    expect(view.container).not.toHaveTextContent("EMP-3");
-    expect(view.container).toHaveTextContent(ids.person("Aiko Tanaka"));
-    expect(view.container).not.toHaveTextContent("Aiko Tanaka");
-  });
-
   test("marks stale and gone entries", async () => {
     const memory = await seeded(async (m) => {
       await twoTurnsAndEdits(m);

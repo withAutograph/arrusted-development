@@ -9,9 +9,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
-    CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, ExternalKey, Field, FieldId,
-    FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue,
-    RecordId, RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
+    CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType,
+    FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordId,
+    RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -127,20 +127,20 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
     let baseline: RecordId = database
         .client
         .query_one(
-            "select v.id from record_version v join record_record r on r.id = v.record_id where r.external_key = 'guarded' and v.stage = 'mainline'",
-            &[],
+            "select v.id from record_version v join record_record r on r.id = v.record_id where r.id = $1 and v.stage = 'mainline'",
+            &[&fixture_record_id("record", "guarded")],
         )
         .expect("read visible version token")
         .get(0);
 
-    let mut current = model_write("record", "guarded", display_name("Current"));
+    let mut current = model_update("record", "guarded", display_name("Current"));
     current.effective_start = date("2026-05-05");
     current.expected_version_id = Some(baseline);
     let current_request = apply_request(customer_id, Some("version-current"), vec![current]);
     let current_receipt = database
         .apply(&current_request)
         .expect("matching visible token applies");
-    let mut later = model_write("record", "guarded", display_name("Later"));
+    let mut later = model_update("record", "guarded", display_name("Later"));
     later.effective_start = date("2026-05-07");
     database
         .apply(&apply_request(
@@ -166,7 +166,7 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         "idempotency_conflict"
     );
 
-    let mut stale = model_write("record", "guarded", display_name("Stale"));
+    let mut stale = model_update("record", "guarded", display_name("Stale"));
     stale.effective_start = date("2026-05-06");
     // Reuse the token returned by the first visible snapshot: it was valid for
     // the initial write, but is stale after the guarded update above.
@@ -192,7 +192,7 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         "actor_id": "tester",
         "source_kind": "test", "idempotency_key": "version-malformed", "mode": "mainline",
         "writes": [{
-            "model_id": "record", "record_key": {"type":"external_key","value":"guarded"},
+            "model_id": "record", "record_key": {"type":"record_id","value":fixture_record_id("record", "guarded")},
             "effective_start": "2026-05-06", "expected_version_id": "not-a-uuid",
             "values": {"display_name":{"type":"text","value":"Malformed"}}
         }]
@@ -213,7 +213,7 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         "actor_id": "tester",
         "source_kind": "test", "idempotency_key": "version-draft", "mode": "draft",
         "writes": [{
-            "model_id": "record", "record_key": {"type":"external_key","value":"guarded"},
+            "model_id": "record", "record_key": {"type":"record_id","value":fixture_record_id("record", "guarded")},
             "effective_start": "2026-05-06", "expected_version_id": baseline.to_string(),
             "values": {"display_name":{"type":"text","value":"Draft"}}
         }]
@@ -250,13 +250,21 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         );
     }
 
+    let version_count_before: i64 = database
+        .client
+        .query_one(
+            "select count(*) from record_version where record_id = $1",
+            &[&fixture_record_id("record", "guarded")],
+        )
+        .expect("inspect guarded version count before conflict")
+        .get(0);
     let missing = json!({
         "app_id": APP_ID, "customer_id": customer_id, "schema_revision_id": 1,
         "actor_id": "tester",
         "source_kind": "test", "idempotency_key": "version-missing", "mode": "mainline",
         "writes": [{
-            "model_id": "record", "record_key": {"type":"external_key","value":"missing-guarded"},
-            "effective_start": "2026-05-06", "expected_version_id": Uuid::new_v4().to_string(),
+            "model_id": "record", "record_key": {"type":"record_id","value":fixture_record_id("record", "guarded")},
+            "effective_start": "2020-01-01", "expected_version_id": Uuid::new_v4().to_string(),
             "values": {"display_name":{"type":"text","value":"Missing"}}
         }]
     });
@@ -271,17 +279,29 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
             details: vec![],
         }
     );
-    let persisted: i64 = database
+    let version_count_after: i64 = database
         .client
         .query_one(
-            "select count(*) from record_record where external_key = 'missing-guarded'",
-            &[],
+            "select count(*) from record_version where record_id = $1",
+            &[&fixture_record_id("record", "guarded")],
         )
-        .expect("inspect rolled-back subject reservation")
+        .expect("inspect guarded version count after conflict")
         .get(0);
     assert_eq!(
-        persisted, 0,
-        "guard failure must not create an external-key subject"
+        version_count_after, version_count_before,
+        "guard failure must not persist a new version on the targeted record"
+    );
+    let receipt_count: i64 = database
+        .client
+        .query_one(
+            "select count(*) from change_set where app_id = $1 and customer_id = $2 and idempotency_key = $3",
+            &[&APP_ID, &customer_id, &"version-missing"],
+        )
+        .expect("inspect rolled-back change_set receipt")
+        .get(0);
+    assert_eq!(
+        receipt_count, 0,
+        "guard failure must not leave a change_set receipt"
     );
 }
 
@@ -304,8 +324,11 @@ fn guarded_batch_conflict_precedes_unguarded_sibling_drift_match_generated_sql()
     let subjects = database
         .client
         .query(
-            "select id, external_key from record_record where external_key in ('first', 'second') order by id",
-            &[],
+            "select id from record_record where id in ($1, $2) order by id",
+            &[
+                &fixture_record_id("record", "first"),
+                &fixture_record_id("record", "second"),
+            ],
         )
         .expect("read canonical lock order");
     assert_eq!(subjects.len(), 2);
@@ -332,10 +355,10 @@ fn guarded_batch_conflict_precedes_unguarded_sibling_drift_match_generated_sql()
         )
         .expect("hold first canonical record lock");
 
-    let mut unguarded = model_write("record", "unused", display_name("Waiter unguarded"));
+    let mut unguarded = model_update("record", "unused", display_name("Waiter unguarded"));
     unguarded.record_key = Some(RecordKey::RecordId(unguarded_id));
     unguarded.effective_start = date("2026-05-05");
-    let mut guarded = model_write("record", "unused", display_name("Waiter guarded"));
+    let mut guarded = model_update("record", "unused", display_name("Waiter guarded"));
     guarded.record_key = Some(RecordKey::RecordId(guarded_id));
     guarded.effective_start = date("2026-05-05");
     guarded.expected_version_id = Some(guarded_baseline);
@@ -380,10 +403,10 @@ fn guarded_batch_conflict_precedes_unguarded_sibling_drift_match_generated_sql()
         thread::sleep(Duration::from_millis(10));
     }
 
-    let mut winner_unguarded = model_write("record", "unused", display_name("Winner unguarded"));
+    let mut winner_unguarded = model_update("record", "unused", display_name("Winner unguarded"));
     winner_unguarded.record_key = Some(RecordKey::RecordId(unguarded_id));
     winner_unguarded.effective_start = date("2026-05-05");
-    let mut winner_guarded = model_write("record", "unused", display_name("Winner guarded"));
+    let mut winner_guarded = model_update("record", "unused", display_name("Winner guarded"));
     winner_guarded.record_key = Some(RecordKey::RecordId(guarded_id));
     winner_guarded.effective_start = date("2026-05-05");
     winner_guarded.expected_version_id = Some(guarded_baseline);
@@ -458,12 +481,12 @@ fn guarded_same_record_multi_date_batch_uses_the_original_visible_baseline() {
         ))
         .expect("seed record");
     let baseline: RecordId = database.client.query_one(
-        "select v.id from record_version v join record_record r on r.id=v.record_id where r.external_key='same' and v.stage='mainline'", &[]
+        "select v.id from record_version v join record_record r on r.id=v.record_id where r.id=$1 and v.stage='mainline'", &[&fixture_record_id("record", "same")]
     ).expect("read initial token").get(0);
-    let mut first = model_write("record", "same", display_name("May"));
+    let mut first = model_update("record", "same", display_name("May"));
     first.effective_start = date("2026-05-05");
     first.expected_version_id = Some(baseline);
-    let mut second = model_write("record", "same", display_name("June"));
+    let mut second = model_update("record", "same", display_name("June"));
     second.effective_start = date("2026-06-05");
     second.expected_version_id = Some(baseline);
     database
@@ -473,7 +496,7 @@ fn guarded_same_record_multi_date_batch_uses_the_original_visible_baseline() {
             vec![first, second],
         ))
         .expect("both dates use their original pre-apply baseline");
-    let names: Vec<String> = database.client.query("select display_name from record_version v join record_record r on r.id=v.record_id where r.external_key='same' and v.effective_start in ('2026-05-05','2026-06-05') order by v.effective_start", &[]).expect("read batch versions").into_iter().map(|row| row.get(0)).collect();
+    let names: Vec<String> = database.client.query("select display_name from record_version v join record_record r on r.id=v.record_id where r.id=$1 and v.effective_start in ('2026-05-05','2026-06-05') order by v.effective_start", &[&fixture_record_id("record", "same")]).expect("read batch versions").into_iter().map(|row| row.get(0)).collect();
     assert_eq!(names, vec!["May", "June"]);
 }
 
@@ -797,15 +820,16 @@ fn rejects_invalid_record_keys_match_generated_sql() {
         return;
     };
     let mut write = record_write(display_name("Example Record"));
-    write.record_key = Some(RecordKey::ExternalKey(ExternalKey::from("  ")));
+    write.record_key = Some(RecordKey::RecordId(Uuid::new_v4()));
+    write.new_record_id = Some(Uuid::new_v4());
     assert_validation(
         database
             .apply(&apply_request(customer_id, None, vec![write]))
-            .expect_err("blank external record key must fail"),
+            .expect_err("conflicting write subject must fail"),
         vec![detail(
-            "writes[0].record_key",
-            "empty_external_key",
-            "external record keys must not be empty",
+            "writes[0].new_record_id",
+            "conflicting_write_subject",
+            "writes must identify either an existing subject or a new record, not both",
         )],
     );
 }
@@ -887,7 +911,8 @@ fn change_type_touches_and_required_are_descriptive_for_apply_match_generated_sq
         FieldId::from("review_note"),
         FieldValue::Text("Not listed in change_type.touches".to_string()),
     )]));
-    review_write.record_key = Some(RecordKey::ExternalKey(ExternalKey::from("record-1")));
+    review_write.record_key = Some(RecordKey::RecordId(fixture_record_id("record", "record-1")));
+    review_write.new_record_id = None;
     let mut request = apply_request(customer_id, None, vec![review_write]);
     request.mode = ApplyMode::Draft;
     request.change_type_id = Some(ChangeTypeId::from("record_update"));
@@ -1047,7 +1072,7 @@ fn money_rate_components_are_all_or_none_match_generated_sql() {
     database
         .client
         .execute(
-            "insert into employee_record (id, app_id, customer_id, external_key) values ($1, $2, $3, 'partial')",
+            "insert into employee_record (id, app_id, customer_id) values ($1, $2, $3)",
             &[&record_id, &APP_ID, &customer_id],
         )
         .expect("insert direct money-rate record");
@@ -1263,14 +1288,44 @@ fn record_write(values: BTreeMap<FieldId, FieldValue>) -> RowVersionWrite {
     }
 }
 
+fn fixture_record_id(model_id: &str, label: &str) -> RecordId {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
 fn model_write(
     model_id: &str,
-    external_key: &str,
+    label: &str,
     values: BTreeMap<FieldId, FieldValue>,
 ) -> RowVersionWrite {
     RowVersionWrite {
         model_id: ModelId::from(model_id),
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        record_key: None,
+        new_record_id: Some(fixture_record_id(model_id, label)),
+        effective_start: date("2026-05-04"),
+        values: Some(values),
+        custom_fields: None,
+        tombstones_record: false,
+        provenance: None,
+        ..Default::default()
+    }
+}
+
+fn model_update(
+    model_id: &str,
+    label: &str,
+    values: BTreeMap<FieldId, FieldValue>,
+) -> RowVersionWrite {
+    RowVersionWrite {
+        model_id: ModelId::from(model_id),
+        record_key: Some(RecordKey::RecordId(fixture_record_id(model_id, label))),
         new_record_id: None,
         effective_start: date("2026-05-04"),
         values: Some(values),

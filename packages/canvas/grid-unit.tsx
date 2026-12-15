@@ -433,9 +433,6 @@ function useRelationOptions(
   const option = (target: DataModel, record: CanvasRecord): RelationOption => ({
     key: { type: "record_id", value: record.id },
     label: recordTitle(target, record),
-    ...(typeof record.externalKey === "string"
-      ? { aliasKeys: [{ type: "external_key" as const, value: record.externalKey }] }
-      : {}),
   });
 
   useEffect(() => {

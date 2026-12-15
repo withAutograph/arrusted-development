@@ -9,7 +9,7 @@ These docs are the source of truth for Autograph.
 3. [Contracts](contracts.md): schema lifecycle, row-version storage, write/read APIs, and layer boundaries.
 4. [SQL Schema Compiler And Generated Runtime](schema-compiler.md): implemented compiler/runtime surface, integrated features, verification, and rollout steps.
 5. [Generated Data Operations](generated-data-operations.md): typed model operations, server-only reads, app-owned Next Server Actions, and database-backed proof.
-6. [Field Atlas](field-atlas.md): canonical map of records, identity (`uuid`/`external_key`/`ref`/`known_aliases`), the field-type vocabulary, and model-vs-enum-vs-reference-data. Tags concepts `[current]`, `[current gap]`, `[planned]`, or `[future]`.
+6. [Field Atlas](field-atlas.md): canonical map of records, identity (`uuid`/`ref`/`known_aliases`), the field-type vocabulary, and model-vs-enum-vs-reference-data. Tags concepts `[current]`, `[current gap]`, `[planned]`, or `[future]`.
 7. [Frontend Architecture](frontend-architecture.md): UI layering, module/composition contracts, and AG2 port-over decisions.
 8. [`arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `arrusted/ui/styles.css`.
 9. [Component Port Tracker](component-port-tracker.md): reconciled component inventory, AG2 port status, acceptance gates, and AI-composition proof strategy.

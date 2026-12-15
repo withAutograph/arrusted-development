@@ -33,19 +33,6 @@ describe("selection filter", () => {
     expect(selectionFilter(definition, { ...node, record_ids: [ids.ada, ids.bo] })).toBeNull();
   });
 
-  test("a graph node reached by external key filters by that key", () => {
-    expect(
-      selectionFilter(definition, {
-        kind: "nodes",
-        unit_id: "graph",
-        model_id: "m_person",
-        field_id: "f_manager",
-        record_ids: [ids.ada],
-        key: { type: "external_key", value: "P-ADA" },
-      }),
-    ).toMatchObject({ field_id: "f_manager", value: "P-ADA" });
-  });
-
   test("money bins, null groups, non-scalar fields, cells and rows select without filtering", () => {
     expect(selectionFilter(definition, segment("f_pay", { from: "0", to: "100" }))).toBeNull();
     expect(selectionFilter(definition, segment("f_team", null))).toBeNull();

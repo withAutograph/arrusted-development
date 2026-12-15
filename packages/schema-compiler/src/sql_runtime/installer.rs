@@ -206,8 +206,8 @@ begin
       and columns[3] like '%_target_model'
     then
       execute format(
-        'insert into lookup_record(app_id, customer_id, model_id, id, external_key) '
-        || 'select $1, $2, source.%I, source.%I, null '
+        'insert into lookup_record(app_id, customer_id, model_id, id) '
+        || 'select $1, $2, source.%I, source.%I '
         || 'from %s source '
         || 'left join lookup_record target '
         || 'on target.app_id = $1 and target.customer_id = $2 '
@@ -2760,7 +2760,6 @@ begin
 
   for static_index in
     select value from jsonb_array_elements('[
-      {"table":"lookup_record","name":"lookup_record_external_key_idx","unique":true,"columns":["app_id","customer_id","model_id","external_key"],"predicate":"external_key IS NOT NULL"},
       {"table":"lookup_version","name":"lookup_version_lookup_idx","unique":false,"columns":["app_id","customer_id","model_id","record_id","stage","effective_start"]},
       {"table":"lookup_version","name":"lookup_version_change_set_idx","unique":false,"columns":["app_id","customer_id","change_set_id","model_id"]},
       {"table":"lookup_version","name":"lookup_version_change_set_value_once_idx","unique":true,"columns":["app_id","customer_id","model_id","record_id","effective_start","change_set_id"],"predicate":"NOT tombstones_record AND NOT untombstones_record"},
@@ -2857,7 +2856,6 @@ begin
         jsonb_build_object('table', record_table_name, 'name', 'id', 'type', 'uuid', 'not_null', true),
         jsonb_build_object('table', record_table_name, 'name', 'app_id', 'type', 'text', 'not_null', true),
         jsonb_build_object('table', record_table_name, 'name', 'customer_id', 'type', 'text', 'not_null', true),
-        jsonb_build_object('table', record_table_name, 'name', 'external_key', 'type', 'text', 'not_null', false),
         jsonb_build_object('table', record_table_name, 'name', 'created_at', 'type', 'timestamp with time zone', 'not_null', true),
         jsonb_build_object('table', version_table_name, 'name', 'id', 'type', 'uuid', 'not_null', true),
         jsonb_build_object('table', version_table_name, 'name', 'record_id', 'type', 'uuid', 'not_null', true),
@@ -3020,13 +3018,6 @@ begin
     end loop;
     for static_index in
       select value from jsonb_array_elements(jsonb_build_array(
-        jsonb_build_object(
-          'table', record_table_name,
-          'name', kernel_admin_bounded_identifier(record_table_name || '_external_key_idx'),
-          'unique', true,
-          'columns', jsonb_build_array('app_id', 'customer_id', 'external_key'),
-          'predicate', 'external_key IS NOT NULL'
-        ),
         jsonb_build_object(
           'table', version_table_name,
           'name', kernel_admin_bounded_identifier(version_table_name || '_lookup_idx'),
@@ -4166,10 +4157,7 @@ begin
     end loop;
   end loop;
 
-  execute format(
-    'create unique index if not exists lookup_record_external_key_idx on %I.lookup_record (app_id, customer_id, model_id, external_key) where external_key is not null',
-    current_schema()
-  );
+  execute format('drop index if exists %I.lookup_record_external_key_idx', current_schema());
   execute format(
     'create index if not exists lookup_version_lookup_idx on %I.lookup_version (app_id, customer_id, model_id, record_id, stage, effective_start desc)',
     current_schema()
@@ -4275,10 +4263,7 @@ begin
     legacy_index_name := kernel_admin_bounded_identifier(version_table_name || '_mainline_unique_idx');
 
     execute format('drop index if exists %I.%I', current_schema(), legacy_index_name);
-    execute format(
-      'create unique index if not exists %I on %I.%I (app_id, customer_id, external_key) where external_key is not null',
-      external_key_index_name, current_schema(), record_table_name
-    );
+    execute format('drop index if exists %I.%I', current_schema(), external_key_index_name);
     execute format(
       'create index if not exists %I on %I.%I (record_id, stage, effective_start desc)',
       lookup_index_name, current_schema(), version_table_name

@@ -82,11 +82,10 @@ describe("CSV workspace presentation", () => {
     ]);
   });
 
-  it("tells unnamed targets apart by external key, else start date", () => {
-    const unnamed = (recordId: string, externalKey: string | null) => ({
+  it("tells unnamed targets apart by start date and ordinal", () => {
+    const unnamed = (recordId: string, effectiveStart: string) => ({
       record_id: recordId,
-      external_key: externalKey,
-      effective_start: "2027-01-02",
+      effective_start: effectiveStart,
       effective_end: null,
       custom_fields: [],
       values: {},
@@ -98,8 +97,8 @@ describe("CSV workspace presentation", () => {
           ...context.recordsByModel,
           rack: [
             ...context.recordsByModel.rack!,
-            unnamed("rack-2", "R-2"),
-            unnamed("rack-3", null),
+            unnamed("rack-2", "2027-01-02"),
+            unnamed("rack-3", "2027-01-03"),
           ],
         },
       } as CsvWorkspaceContext,
@@ -110,8 +109,8 @@ describe("CSV workspace presentation", () => {
     );
     expect(labels).toEqual([
       "North freezer",
-      "Unnamed rack (R-2)",
       "Unnamed rack (since 2027-01-02)",
+      "Unnamed rack (since 2027-01-03)",
     ]);
   });
 });

@@ -85,6 +85,9 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
 
     let result = (|| -> Result<(), String> {
         client
+            .batch_execute(HISTORICAL_HC_RELEASE_BUNDLE)
+            .map_err(|error| format!("install historical HC release bundle baseline: {error}"))?;
+        client
             .batch_execute(&current_bundle)
             .map_err(|error| format!("install current policy fixture bundle: {error}"))?;
         let fence_guard_installed: bool = client
@@ -237,9 +240,9 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', 1, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}','mine'),
-                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}','other');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary
                 ) values
@@ -1505,7 +1508,7 @@ fn policy_manifest() -> Value {
       "authorization":{"roles":[{"id":"reviewer"},{"id":"summary_only"},{"id":"create_only"},{"id":"update_all"}],"grants":[{
         "role":"reviewer","model":"work_item","operations":["read","create","update","delete"],
         "write_fields":["owner","summary"],
-        "read_fields":["summary","$id","$externalKey","$version","$effectiveStart","$effectiveEnd","$metadata"],
+        "read_fields":["summary","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
         "role":"summary_only","model":"work_item","operations":["create"],
