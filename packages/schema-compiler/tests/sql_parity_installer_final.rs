@@ -863,7 +863,7 @@ impl Harness {
                 .get(0);
             self.client
                 .batch_execute(&format!(
-                    "reset role; grant connect on database \"{database_name}\" to \"{}\", \"{}\"; set role \"{role_name}\"",
+                    "reset role; select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database())); grant connect on database \"{database_name}\" to \"{}\", \"{}\"; set role \"{role_name}\"",
                     self.capability_roles[1], self.capability_roles[2]
                 ))
                 .expect("grant owned fixture capability roles database connect");
@@ -924,7 +924,7 @@ impl Drop for Harness {
                 .map(|row| row.get(0))
                 .unwrap_or_default();
             let _ = self.client.batch_execute(&format!(
-                "revoke connect on database \"{database_name}\" from \"{capability_role}\""
+                "select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database())); revoke connect on database \"{database_name}\" from \"{capability_role}\""
             ));
             let _ = self
                 .client

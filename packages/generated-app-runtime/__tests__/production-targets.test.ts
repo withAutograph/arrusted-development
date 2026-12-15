@@ -24,7 +24,13 @@ const clusterUrl = new URL(
     generatedAppLocalDatabaseUrl({ root, appId: "production-targets-proof" }),
 );
 clusterUrl.pathname = "/postgres";
-const admin = new Pool({ connectionString: clusterUrl.toString() });
+const ignoreAdminTermination = (pool: Pool): Pool => {
+  pool.on("error", (error: Error & { code?: string }) => {
+    if (error.code !== "57P01") throw error;
+  });
+  return pool;
+};
+const admin = ignoreAdminTermination(new Pool({ connectionString: clusterUrl.toString() }));
 const created: string[] = [];
 const options = (database: string) => {
   const url = new URL(clusterUrl);
@@ -90,7 +96,7 @@ afterAll(async () => {
 
 test("a second-target preparation failure rolls back the first target and supports a clean retry", async () => {
   const input = { ...options(databases[2]!), customerIds: ["qa-a", "qa-b"] };
-  const pool = new Pool({ connectionString: input.databaseUrl });
+  const pool = ignoreAdminTermination(new Pool({ connectionString: input.databaseUrl }));
   try {
     await pool.query(readFileSync(path.join(input.releaseDirectory, "sql-bundle.sql"), "utf8"));
     await pool.query(`
@@ -116,7 +122,9 @@ test("a second-target preparation failure rolls back the first target and suppor
 }, 120000);
 
 async function activeCustomers(database: string) {
-  const pool = new Pool({ connectionString: options(database).databaseUrl });
+  const pool = ignoreAdminTermination(
+    new Pool({ connectionString: options(database).databaseUrl }),
+  );
   try {
     return (
       await pool.query<{ customer_id: string }>(

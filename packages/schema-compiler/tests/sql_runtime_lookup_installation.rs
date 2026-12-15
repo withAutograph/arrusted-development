@@ -499,6 +499,7 @@ fn generated_runtime_roles_deny_direct_dml_and_separate_schema_admin_pg17() {
                 r#"
                 grant "{runtime_role}" to "{app_principal}";
                 grant "{schema_admin_role}" to "{admin_principal}";
+                select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database()));
                 grant connect on database "{database_name}" to "{public_caller}";
                 "#
             ))
@@ -834,6 +835,7 @@ fn generated_runtime_roles_deny_direct_dml_and_separate_schema_admin_pg17() {
         drop schema if exists "{attacker_schema}" cascade;
         drop schema if exists "{schema_name}" cascade;
         {membership_cleanup}
+        select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database()));
         revoke connect on database "{database_name}" from "{public_caller}";
         drop role if exists "{public_caller}";
         drop role if exists "{app_principal}";
@@ -847,7 +849,7 @@ fn generated_runtime_roles_deny_direct_dml_and_separate_schema_admin_pg17() {
     for role_name in capability_roles {
         client
             .batch_execute(&format!(
-                "revoke connect on database \"{database_name}\" from \"{role_name}\"; drop role if exists \"{role_name}\""
+                "select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database())); revoke connect on database \"{database_name}\" from \"{role_name}\"; drop role if exists \"{role_name}\""
             ))
             .expect("drop generated capability role");
     }

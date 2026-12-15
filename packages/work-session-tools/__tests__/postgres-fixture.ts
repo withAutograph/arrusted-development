@@ -43,6 +43,14 @@ let externalCluster: URL | undefined;
 const databases: string[] = [];
 const pools: Pool[] = [];
 
+/** Ignores Postgres 57P01 ("terminating connection due to administrator command") emitted during DROP DATABASE WITH (FORCE) teardown. */
+function ignoreAdminTermination(pool: Pool): Pool {
+  pool.on("error", (error: Error & { code?: string }) => {
+    if (error.code !== "57P01") throw error;
+  });
+  return pool;
+}
+
 function command(name: string, args: string[]) {
   const result = spawnSync(name, args, {
     encoding: "utf8",
@@ -127,11 +135,13 @@ export async function startPostgres() {
 
 /** Closes every pool, stops the cluster and removes its files. */
 export async function stopPostgres() {
-  for (const pool of pools) await pool.end().catch(() => {});
+  const toClose = pools.splice(0, pools.length);
+  for (const pool of toClose) await pool.end().catch(() => {});
+  const toDrop = databases.splice(0, databases.length);
   if (externalCluster) {
-    const admin = new Pool({ connectionString: externalCluster.href });
+    const admin = ignoreAdminTermination(new Pool({ connectionString: externalCluster.href }));
     try {
-      for (const database of databases) {
+      for (const database of toDrop) {
         const roles = (
           await admin.query("select rolname from pg_roles where starts_with(rolname,$1)", [
             `${database}_`,
@@ -196,7 +206,7 @@ async function compile(app: string, policy: boolean) {
 export async function install(app: string, policy: boolean) {
   const { directory, definition } = await compile(app, policy);
   const database = `${app.replaceAll("-", "_")}_${randomUUID().slice(0, 8)}`;
-  const admin = new Pool({ connectionString: url("postgres", "postgres") });
+  const admin = ignoreAdminTermination(new Pool({ connectionString: url("postgres", "postgres") }));
   try {
     await admin.query(`create database ${database}`);
     databases.push(database);
@@ -209,7 +219,7 @@ export async function install(app: string, policy: boolean) {
     databaseUrl: url("postgres", database),
     releaseDirectory: directory,
   });
-  const owner = new Pool({ connectionString: url("postgres", database) });
+  const owner = ignoreAdminTermination(new Pool({ connectionString: url("postgres", database) }));
   pools.push(owner);
   const runtimeRole = `${database}_runtime`;
   const capability = (await owner.query("select kernel_installer_capability_role('runtime') role"))
@@ -240,7 +250,9 @@ export async function install(app: string, policy: boolean) {
     ).rows[0].result;
     assert.equal(result.ok, true, `${operation}: ${JSON.stringify(result)}`);
   }
-  const runtime = new Pool({ connectionString: url(runtimeRole, database) });
+  const runtime = ignoreAdminTermination(
+    new Pool({ connectionString: url(runtimeRole, database) }),
+  );
   pools.push(runtime);
   return { app, database, definition, owner, runtime, runtimeRole, policy };
 }
