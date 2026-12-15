@@ -144,14 +144,6 @@ export function makeFieldValue(
     case "datetime":
       return { type: "datetime", value: primitive == null ? "" : String(primitive) };
     case "relation": {
-      // Preserve the prior's RecordKey discriminator so editing a cell
-      // whose relation column uses `external_key` keys doesn't silently
-      // flip the wire payload to `record_id`. Default to `record_id` when
-      // there is no prior to match (fresh / cleared cell). Hosts that
-      // need to mint a different default — e.g. an importer wiring
-      // external_key pre-seeded relations on a new column — should use
-      // `fieldSetterFromValue` + a leaf editor that emits the full
-      // FieldValue, the same escape hatch money_rate uses.
       const keyType: RecordKey["type"] =
         prior && prior.type === "relation" ? prior.value.type : "record_id";
       if (keyType === "lookup_or_create") {
@@ -200,7 +192,7 @@ export function makeFieldValue(
 }
 
 // Unwrap a FieldValue into a host primitive. Relation returns the inner
-// `value` string (record_id or external_key — opaque to the host).
+// `value` string (record_id UUID or lookup_or_create label).
 // money_rate is rendered as a display string because hosts need a single
 // scalar for cell display; richer rendering is the host's responsibility
 // via valueFormatter / cellRenderer.
@@ -223,8 +215,7 @@ export function fieldValuePrimitive(fv: FieldValue | null | undefined): unknown 
 }
 
 // Stable string identity for a RecordKey: `<type>:<value>`. Relation label
-// and option lookups key by this, so a `record_id` and an `external_key`
-// with the same text never collide.
+// and option lookups key by this.
 export function serializeRecordKey(key: RecordKey | null | undefined): string {
   if (key == null) return "";
   const value = key.type === "lookup_or_create" ? JSON.stringify(key.value) : key.value;

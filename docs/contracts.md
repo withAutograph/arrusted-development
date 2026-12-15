@@ -1531,7 +1531,6 @@ schema operations never create tables or indexes.
   id uuid primary key,
   app_id text not null,
   customer_id text not null,
-  external_key text,
   created_at timestamptz not null default now()
 )
 
