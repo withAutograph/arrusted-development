@@ -1313,6 +1313,13 @@ export function GridUnit({
             onCellClicked={({ rowKey, fieldId }) => {
               // The open control is its own button; a cell click only selects or edits.
               if (fieldId === openColumnId) return;
+              const { unitId: own, modelId: ownModel } = selectRef.current;
+              selectRef.current.select({
+                kind: "cells",
+                unit_id: own,
+                model_id: ownModel,
+                cells: [{ record_id: rowKey, field_id: fieldId }],
+              });
               onCellClicked?.({ recordId: rowKey, fieldId });
             }}
           />

@@ -510,8 +510,12 @@ test("MCP: continue_session prompt and list_sessions updated_at distinguish newe
     const { prompts } = await client.listPrompts();
     expect(prompts.map((p) => p.name)).toContain("continue_session");
     const omitted = await client.getPrompt({ name: "continue_session" });
-    expect((omitted.messages[0]!.content as { text: string }).text).toContain("list_sessions");
-    expect((omitted.messages[0]!.content as { text: string }).text).toContain("open_canvas");
+    const omittedText = (omitted.messages[0]!.content as { text: string }).text;
+    expect(omittedText).toContain("list_sessions");
+    expect(omittedText).toContain("updated_at");
+    expect(omittedText).toContain("open_canvas");
+    expect(omittedText).toContain("describe_workspace");
+    expect(omittedText).toContain("read_entries");
     const named = await client.getPrompt({
       name: "continue_session",
       arguments: { session: newerUnpinned.id },

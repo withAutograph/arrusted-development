@@ -71,6 +71,7 @@ function FrameCanvas(props: {
   // Loading the viewer: a refused sign-in returns to the sign-in panel; any
   // other failure is an explicit state with Try again, never a stuck Loading.
   const [attempt, setAttempt] = useState(0);
+  const [openLinkFallback, setOpenLinkFallback] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setError(null);
@@ -102,19 +103,33 @@ function FrameCanvas(props: {
       </p>
     );
   const sessionWebUrl = `${config.webUrl.replace(/\/+$/u, "")}/${encodeURIComponent(sessionId)}`;
+  const handleOpenInBrowser = async () => {
+    setOpenLinkFallback(false);
+    try {
+      const result = await app.openLink({ url: sessionWebUrl });
+      if (result?.isError) setOpenLinkFallback(true);
+    } catch {
+      setOpenLinkFallback(true);
+    }
+  };
   return (
     <Canvas
       client={client}
       compact={!fullscreen}
       headerActions={
         <div className="flex items-center gap-[var(--space-2)]">
-          <Button
-            intent="secondary"
-            size="sm"
-            onClick={() => void app.openLink({ url: sessionWebUrl })}
-          >
+          <Button intent="secondary" size="sm" onClick={() => void handleOpenInBrowser()}>
             Open in browser
           </Button>
+          {openLinkFallback && (
+            <span
+              role="status"
+              title={sessionWebUrl}
+              className="max-w-[200px] truncate text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
+            >
+              Open: {sessionWebUrl}
+            </span>
+          )}
           <FullScreenButton app={app} />
         </div>
       }

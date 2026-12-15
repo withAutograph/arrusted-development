@@ -28,15 +28,21 @@ export async function readCanvasMcpAppHtml(): Promise<string | null> {
       "utf8",
     );
     return cachedHtml;
-  } catch {
-    if (!warnedMissing) {
-      warnedMissing = true;
-      // eslint-disable-next-line no-console
-      console.warn(
-        "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
-      );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") {
+      if (!warnedMissing) {
+        warnedMissing = true;
+        // eslint-disable-next-line no-console
+        console.warn(
+          "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
+        );
+      }
+      cachedHtml = null;
+      return null;
     }
-    cachedHtml = null;
+    // eslint-disable-next-line no-console
+    console.warn("[arrusted/canvas/mcp-app] Failed to read packaged assets/mcp-app.html:", err);
     return null;
   }
 }

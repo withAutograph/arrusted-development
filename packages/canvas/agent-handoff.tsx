@@ -11,15 +11,9 @@ export type AgentSessionPromptInput = {
  * Formats a compact, host-agnostic prompt for resuming a Postgres-owned Canvas
  * `work_session` in any connected MCP host (Claude, Codex, Cursor, Antigravity).
  */
-export function formatAgentSessionPrompt({
-  sessionId,
-  title,
-  mcpUrl,
-}: AgentSessionPromptInput): string {
+export function formatAgentSessionPrompt({ sessionId, mcpUrl }: AgentSessionPromptInput): string {
   const cleanId = sessionId.trim();
-  const cleanTitle = title?.trim();
-  const label = cleanTitle ? `"${cleanTitle}" (session_id: ${cleanId})` : `session_id: ${cleanId}`;
-  const base = `Continue Canvas work session ${label} using open_canvas.`;
+  const base = `Continue Canvas work session session_id: ${cleanId} using open_canvas.`;
   const cleanUrl = mcpUrl?.trim();
   return cleanUrl ? `${base} MCP endpoint: ${cleanUrl}` : base;
 }

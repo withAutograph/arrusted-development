@@ -25,7 +25,7 @@
 
 ## 0.2 Packaging Baseline (Hold Lifted After `0.1.0-alpha.4`)
 
-`0.1.0-alpha.4` shipped and closed the `0.1` alpha hotfix hold. In `0.2`, `@arrusted/{core,auth,ui}` are consolidated into a single unscoped `arrusted` package (retaining the invisible `@arrusted/cli-{darwin-arm64,linux-x64}` optional platform packages), `migrate.ts` / `restore-points.ts` / `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`, and `arrusted-auth` is folded into `arrusted auth`. Starter `app/` cutover (#27) waits for `arrusted/canvas` (#29).
+`0.1.0-alpha.4` shipped and closed the `0.1` alpha hotfix hold. In `0.2`, `@arrusted/{core,auth,ui}` are consolidated into a single unscoped `arrusted` package (retaining the invisible `@arrusted/cli-{darwin-arm64,linux-x64}` optional platform packages), `migrate.ts` / `restore-points.ts` / `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`, `arrusted-auth` is folded into `arrusted auth`, and starter `app/` is cut over to `arrusted/*` (#27, PR #96).
 
 ---
 

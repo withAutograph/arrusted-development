@@ -91,7 +91,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
     },
   );
   const openAction =
-    input.canvas !== undefined ? "call open_canvas to open it" : "call describe_workspace";
+    input.canvas !== undefined
+      ? "call open_canvas to open it, then call describe_workspace and read_entries"
+      : "call describe_workspace and read_entries";
   server.registerPrompt(
     "continue_session",
     {
@@ -108,8 +110,8 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             type: "text" as const,
             text:
               session && session.trim().length > 0
-                ? `Continue work session "${session.trim()}". Call list_sessions if needed, then ${openAction} and summarize any staged changes or open threads.`
-                : `Call list_sessions to find my most recently updated work session, then ${openAction} and summarize any staged changes or open threads.`,
+                ? `Continue work session "${session.trim()}". Call list_sessions if needed, then ${openAction} to summarize any staged changes and open threads.`
+                : `Call list_sessions (note: pinned sessions appear first, so pick the session with the latest updated_at), then ${openAction} to summarize any staged changes and open threads.`,
           },
         },
       ],
