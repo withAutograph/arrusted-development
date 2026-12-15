@@ -281,10 +281,9 @@ transition planning, checksum verification, installation, and activation.
 The base CUE definitions are
 [`packages/schema-compiler/cue/app-manifest.cue`](../packages/schema-compiler/cue/app-manifest.cue) and
 [`packages/schema-compiler/cue/app-selection.cue`](../packages/schema-compiler/cue/app-selection.cue). A manifest can
-declare local models directly or select ordered models and fields from the
-checked [`packages/domain-libs/catalog.json`](../packages/domain-libs/catalog.json). The catalog
-is generated deterministically as part of `mise run schema:compile`, and
-reusable domain libraries
+declare local models directly or select ordered models and fields from an
+optional `catalog.json` (such as the reusable domain blueprints published in
+[`withAutograph/model-home`](https://github.com/withAutograph/model-home)). Reusable domain blueprints
 contain vocabulary rather than compiler policy.
 
 The manifest compiler supports:
@@ -457,8 +456,7 @@ path rather than by monitoring.
 ## Compiled Release Bundles
 
 `mise run schema:compile` is the repository-owned entrypoint that regenerates
-the domain-libs catalog (`packages/domain-libs/catalog.json`) and checked
-data-plane test fixture (`mise run schema:check` verifies them without writing).
+the checked data-plane test fixture (`mise run schema:check` verifies it without writing).
 Application schemas compile on demand via `compileSchema()` (`arrusted compile`
 or `mise //app:compile` for the starter); the legacy per-app `schema:release`
 checked-release task has been removed.

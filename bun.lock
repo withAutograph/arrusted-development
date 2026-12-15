@@ -290,102 +290,6 @@
         "vite-plus": "catalog:",
       },
     },
-    "packages/domain-libs/_shared": {
-      "name": "@domain-libs/_shared",
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/accounting": {
-      "name": "@domain-libs/accounting",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/compensation": {
-      "name": "@domain-libs/compensation",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/contractor": {
-      "name": "@domain-libs/contractor",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/employee": {
-      "name": "@domain-libs/employee",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/org-assignment": {
-      "name": "@domain-libs/org-assignment",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/position": {
-      "name": "@domain-libs/position",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/recruiting": {
-      "name": "@domain-libs/recruiting",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/requisition": {
-      "name": "@domain-libs/requisition",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/revenue": {
-      "name": "@domain-libs/revenue",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
-    "packages/domain-libs/vendor": {
-      "name": "@domain-libs/vendor",
-      "dependencies": {
-        "@domain-libs/_shared": "workspace:*",
-      },
-      "devDependencies": {
-        "vite-plus": "catalog:",
-      },
-    },
     "packages/generated-app-runtime": {
       "name": "@autograph/generated-app-runtime",
       "dependencies": {
@@ -817,28 +721,6 @@
     "@csstools/css-tokenizer": ["@csstools/css-tokenizer@4.0.0", "", {}, "sha512-QxULHAm7cNu72w97JUNCBFODFaXpbDg+dP8b/oWFAZ2MTRppA3U00Y2L1HqaS4J6yBqxwa/Y3nMBaxVKbB/NsA=="],
 
     "@date-fns/tz": ["@date-fns/tz@1.5.0", "", {}, "sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg=="],
-
-    "@domain-libs/_shared": ["@domain-libs/_shared@workspace:packages/domain-libs/_shared"],
-
-    "@domain-libs/accounting": ["@domain-libs/accounting@workspace:packages/domain-libs/accounting"],
-
-    "@domain-libs/compensation": ["@domain-libs/compensation@workspace:packages/domain-libs/compensation"],
-
-    "@domain-libs/contractor": ["@domain-libs/contractor@workspace:packages/domain-libs/contractor"],
-
-    "@domain-libs/employee": ["@domain-libs/employee@workspace:packages/domain-libs/employee"],
-
-    "@domain-libs/org-assignment": ["@domain-libs/org-assignment@workspace:packages/domain-libs/org-assignment"],
-
-    "@domain-libs/position": ["@domain-libs/position@workspace:packages/domain-libs/position"],
-
-    "@domain-libs/recruiting": ["@domain-libs/recruiting@workspace:packages/domain-libs/recruiting"],
-
-    "@domain-libs/requisition": ["@domain-libs/requisition@workspace:packages/domain-libs/requisition"],
-
-    "@domain-libs/revenue": ["@domain-libs/revenue@workspace:packages/domain-libs/revenue"],
-
-    "@domain-libs/vendor": ["@domain-libs/vendor@workspace:packages/domain-libs/vendor"],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 

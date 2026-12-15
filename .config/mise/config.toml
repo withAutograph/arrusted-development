@@ -3,7 +3,7 @@ experimental = true
 quiet = true
 
 [monorepo]
-config_roots = ["app", ".storybook", "packages/domain-libs/*", "packages/kernel"]
+config_roots = ["app", ".storybook", "packages/kernel"]
 
 [tools]
 actionlint = "1.7.12"
@@ -86,7 +86,7 @@ description = "Check TypeScript projects"
 run = "env -u INIT_CWD -u npm_config_local_prefix -u npm_package_json -u npm_package_name hk check --all --step check:types"
 
 [tasks."check:workspace-imports"]
-description = "Check resolved workspace imports and domain-library cycles"
+description = "Check resolved workspace imports"
 run = "mise run repository:exec -- check-workspace-imports.ts && mise exec -- bunx vitest run .config/mise/scripts/repository/check-workspace-imports.test.ts .config/mise/scripts/repository/source-analysis.test.ts --silent"
 
 [tasks."check:package-manifests"]
@@ -152,7 +152,7 @@ depends = ["test:app", "test:kernel"]
 
 [tasks."test:app"]
 description = "Run package tests"
-run = "turbo run test --filter='arrusted' --filter='@arrusted/*' --filter='@autograph/*' --filter='@domain-libs/*' --filter='!@autograph/starter' && vp test --config packages/vite.config.ts --run"
+run = "turbo run test --filter='arrusted' --filter='@arrusted/*' --filter='@autograph/*' --filter='!@autograph/starter' && vp test --config packages/vite.config.ts --run"
 
 [tasks."test:app:platform"]
 description = "Run retained platform safety fixtures"
@@ -198,10 +198,6 @@ else
   turbo gen --config .config/turbo/generators/config.ts package --args "$usage_package_path" source
 fi
 '''
-
-[tasks."generate:domain-lib-turbo"]
-description = "Regenerate domain-library Turbo configurations"
-run = "bun .config/turbo/generators/domain-lib-turbo.ts --write"
 
 [tasks."test:kernel"]
 description = "Run Rust workspace tests"

@@ -24,9 +24,9 @@ needs either needs a small custom form for now.
 For each: name, what tells two apart, the details needed to act (required)
 versus nice to have (optional), choice lists with their options in order,
 and links ("each deal belongs to one company").
-Say which existing table each maps to, or which domain-libs starter it is
-modeled on (for example "People,
-already in the app" or "modeled on the Customer starter").
+Say which existing table each maps to, or which `model-home` starter blueprint
+it is modeled on (for example "People, already in the app" or "modeled on the
+Customer starter").
 
 ## Who can see and change what
 Default: everyone signed in sees the whole section. Note any exception.

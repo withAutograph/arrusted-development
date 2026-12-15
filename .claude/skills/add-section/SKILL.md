@@ -5,8 +5,9 @@ description: Turn an approved prototype or a plain request ("track deals", "add 
 
 # Add Section
 
-> Not yet confirmed: extending a `packages/domain-libs` starter table from
-> `app.cue` (no ready-made path yet; see `references/cue-patterns.md`).
+> Reusable starter CUE blueprints live in
+> [`withAutograph/model-home`](https://github.com/withAutograph/model-home)
+> (see `references/cue-patterns.md`).
 
 A **section** is one workflow in the team's one app. Tables are shared across
 sections: there is one People table and one Vendors table, and any section may
@@ -24,9 +25,10 @@ comes from the compiler and the migrator, not from the builder reading a plan.
 - Read `app/schema/app.cue`, `app/app/(sections)/` and `app/features/`, so you
   reuse tables and pages instead of duplicating them.
 - If this comes from `design-app`, read `app/features/<section>/BRIEF.md`.
-- For a people-, company- or vendor-like table, look in
-  `packages/domain-libs/catalog.json` for a matching starter and reuse its
-  field ids, labels and types (see `references/cue-patterns.md`).
+- For a people-, company- or vendor-like table, check
+  [`withAutograph/model-home`](https://github.com/withAutograph/model-home) for
+  a matching starter blueprint and reuse its field ids, labels and types (see
+  `references/cue-patterns.md`).
 
 ## 1. Decide the tables
 
@@ -34,7 +36,7 @@ For each thing the section keeps track of:
 
 1. **Already a table in the app?** Reference it, and add fields only if this
    workflow needs them.
-2. **A domain-libs starter fits?** Model it on the starter's fields (same ids,
+2. **A `model-home` starter blueprint fits?** Model it on the starter's fields (same ids,
    labels and types), keeping only what the workflow needs.
 3. **Otherwise** a new table.
 

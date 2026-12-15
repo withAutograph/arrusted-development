@@ -32,10 +32,7 @@ export function compileApp(
       }).trim().length > 0
     : process.env.SOURCE_DIRTY === "true";
 
-  const defaultCatalog = path.join(repositoryRoot, "packages/domain-libs/catalog.json");
-  const catalogPath =
-    options.catalogPath ??
-    (options.source === undefined && existsSync(defaultCatalog) ? defaultCatalog : undefined);
+  const catalogPath = options.catalogPath;
 
   return compileSchema({
     schemaPath: source,

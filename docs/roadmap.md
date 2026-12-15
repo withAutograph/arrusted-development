@@ -47,7 +47,7 @@
   - Repoint the 7 remaining test fixtures (`generated-app-runtime`, `currency-rates`, `work-session-tools`, etc.) to `compileSchema()`.
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
 - [x] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
-  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `integration-runtime` + `modules/integrations` + `docs/integrations/*` (kept for template/adapter extraction alongside `domain-libs/*`), `playwright-config` (for 1.0 E2E acceptance), `.storybook`, and `domain-libs/*` (until extracted into `arrusted-templates`).
+  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `integration-runtime` + `modules/integrations` + `docs/integrations/*` (kept for template/adapter extraction), `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
   - **Held for post-0.1-alpha:** `packages/auth`, `provisioning`, `platform-microfrontends`, `protected-installer`, `next-config`.
   - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, and 17 obsolete hosted-Gateway / Microfrontends / App-Builder docs.
 
@@ -64,8 +64,8 @@
 - [x] **`0.1` Runtime & Undo Hardening** ([#26](https://github.com/withAutograph/arrusted-development/issues/26)):
   - `arrusted` route hardening (`?dry_run=true` non-mutating, bounded `recordsGET`, runtime login rotation & rebind recovery docs).
   - Managed-Postgres undo edge cases (refuse when owner administers/belongs to an app role without `USAGE` inheritance, refuse dropping `public` extensions, and Postgres regression tests for policy roles, `relforcerowsecurity`, column ACLs, and type owners).
-- [ ] **Separate Templates Repository (`arrusted-templates`)** ([#28](https://github.com/withAutograph/arrusted-development/issues/28)):
-  - Extract `domain-libs/*` starter schemas as copyable CUE templates and optional design-system theme presets into a separate low-risk repo.
+- [x] **Separate Templates Repository ([`withAutograph/model-home`](https://github.com/withAutograph/model-home))** ([#28](https://github.com/withAutograph/arrusted-development/issues/28)):
+  - Extracted `domain-libs/*` starter schemas (11 compile-verified standalone `#AppManifest` CUE blueprints + `catalog.json`) and integration recipes into [`withAutograph/model-home`](https://github.com/withAutograph/model-home), and removed in-tree `packages/domain-libs/*` and `packages/engines/schema-catalog` from this repository.
 
 ---
 
