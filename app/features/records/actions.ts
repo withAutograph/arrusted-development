@@ -51,7 +51,7 @@ export async function previewRecords(input: RecordImport, mode: "mainline" | "dr
         preview: true,
         mode,
       });
-      return { ...result, input: prepared.input };
+      return result;
     } catch (error) {
       return validationFailure(error);
     }

@@ -26,9 +26,9 @@ test("human previews create values and retries the exact save payload after an u
   expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(true);
   mocks.save.mockRejectedValueOnce(new Error("Connection lost; retry Save"));
   mocks.save.mockResolvedValueOnce({ count: 1, changeSetId: 42 });
-  fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
   await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
   await screen.findByText("1 row saved. Change 42.");
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
   expect(mocks.refresh).toHaveBeenCalledOnce();

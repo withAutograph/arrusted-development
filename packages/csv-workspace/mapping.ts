@@ -1,7 +1,7 @@
 import { inferCsvDelimiter, parseCsv } from "../engines/csv-parser/index";
 
 /** Deterministic CSV entry, shared by the browser and MCP. Empty cells are omitted. */
-export type MappedImportRow = { values: Record<string, unknown> };
+export type MappedImportRow = { values: Record<string, unknown>; recordId?: string };
 export const maxImportRows = 100;
 export const maxImportBytes = 512 * 1024;
 

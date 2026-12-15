@@ -59,17 +59,35 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
   // Exact idempotent replay of a matchBy create preserves the request fingerprint.
   expect(await applyRecordImport(app.definition, context, mapped)).toEqual(firstMatched);
   expect(await list()).toHaveLength(3);
-  await applyRecordImport(app.definition, context, {
-    ...mapped,
-    requestId: randomUUID(),
-    rows: mapImportCsv("key,person,points\nimport-1,Alex,5\nimport-2,Chris,6", {
-      key: "code",
-      person: "owner",
-      points: "score",
-    }),
-  });
+  const updatePreview = await applyRecordImport(
+    app.definition,
+    context,
+    {
+      ...mapped,
+      requestId: randomUUID(),
+      rows: mapImportCsv("key,person,points\nimport-1,Alex,5\nimport-2,Chris,6", {
+        key: "code",
+        person: "owner",
+        points: "score",
+      }),
+    },
+    { preview: true },
+  );
+  const updateSaved = await applyRecordImport(app.definition, context, updatePreview.input);
   expect(await list()).toHaveLength(3);
   expect((await list()).find((row) => row.owner === "Alex")?.score).toBe("5");
+  // Rename the matched unique field after apply, then retry the exact resolved payload:
+  // idempotency recovery must succeed without re-querying the mutated match field.
+  await applyRecordImport(app.definition, context, {
+    ...input,
+    requestId: randomUUID(),
+    rows: [
+      { recordId: updatePreview.input.rows[0]!.recordId, values: { code: "import-1-renamed" } },
+    ],
+  });
+  expect(await applyRecordImport(app.definition, context, updatePreview.input)).toEqual(
+    updateSaved,
+  );
   await expect(
     applyRecordImport(app.definition, context, {
       ...input,

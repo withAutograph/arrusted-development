@@ -64,6 +64,8 @@ function matchFilterValue(field: DataField, encoded: unknown): string | boolean 
   throw new Error(`Field ${field.id} (${field.type}) cannot be used for import matching.`);
 }
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
   if (
@@ -100,16 +102,30 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       );
   }
   const seenMatchValues = new Set<string>();
+  const seenRecordIds = new Set<string>();
   const normalizedRows: MappedImportRow[] = [];
   const draft: WorkspaceDraft = {
     revision: 0,
     rows: input.rows.map((row, index) => {
       if (!row || !row.values || typeof row.values !== "object" || Array.isArray(row.values))
         throw new Error(`Row ${index + 1}: expected field values.`);
+      let resolvedRecordId: string | undefined;
+      if (row.recordId !== undefined) {
+        if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
+          throw new Error(`Row ${index + 1}: invalid recordId.`);
+        const lower = row.recordId.toLowerCase();
+        if (seenRecordIds.has(lower))
+          throw new Error(`Row ${index + 1}: duplicate recordId in this import.`);
+        seenRecordIds.add(lower);
+        resolvedRecordId = lower;
+      }
       const values: WorkspaceDraft["rows"][number]["values"] = {};
       const clearFields: string[] = [];
       const touched = new Set<string>();
-      const normalized: MappedImportRow = { values: {} };
+      const normalized: MappedImportRow = {
+        values: {},
+        ...(resolvedRecordId === undefined ? {} : { recordId: resolvedRecordId }),
+      };
       normalizedRows.push(normalized);
       for (const [name, original] of Object.entries(row.values)) {
         const field = labels.field(model, name);
@@ -138,7 +154,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
       }
       if (!touched.size) throw new Error(`Row ${index + 1}: enter at least one field.`);
-      if (matchField !== undefined) {
+      if (matchField !== undefined && resolvedRecordId === undefined) {
         if (!Object.hasOwn(values, matchField.id))
           throw new Error(
             `Row ${index + 1}: ${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
@@ -150,7 +166,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
             `Row ${index + 1}: duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
           );
         seenMatchValues.add(key);
-      } else {
+      } else if (resolvedRecordId === undefined) {
         assertRequiredFieldsForCreate(model, values, index + 1);
       }
       const bytes = createHash("sha256")
@@ -170,7 +186,12 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       };
     }),
   };
-  const writes = buildWorkspaceWrites(draft);
+  const writes = buildWorkspaceWrites(draft).map((write, index) => {
+    const recordId = normalizedRows[index]!.recordId;
+    if (recordId === undefined) return write;
+    const { new_record_id: _id, ...rest } = write;
+    return { ...rest, record_key: { type: "record_id" as const, value: recordId } };
+  });
   return {
     model,
     matchField,
@@ -191,22 +212,33 @@ export async function applyRecordImport(
   input: RecordImport,
   options: { preview?: boolean; mode?: "mainline" | "draft"; schemaRevisionId?: string } = {},
 ) {
-  const { model, matchField, writes: preparedWrites } = prepareRecordImport(definition, input);
+  const {
+    model,
+    matchField,
+    writes: preparedWrites,
+    input: preparedInput,
+  } = prepareRecordImport(definition, input);
+  const needsMatchLookup =
+    matchField !== undefined && preparedInput.rows.some((row) => row.recordId === undefined);
+  const hasExplicitUpdates = preparedInput.rows.some((row) => row.recordId !== undefined);
   await context.authorize(`${model.id}.create`);
-  if (matchField !== undefined) {
-    await context.authorize(`${model.id}.read`);
-    await context.authorize(`${model.id}.update`);
-  }
+  if (needsMatchLookup) await context.authorize(`${model.id}.read`);
+  if (needsMatchLookup || hasExplicitUpdates) await context.authorize(`${model.id}.update`);
   return context.transaction(async (db) => {
     const active = (await db.call("kernel_read_active_schema_revision", {})) as {
       schema_revision_id: string;
     };
     const schemaRevisionId = options.schemaRevisionId ?? String(active.schema_revision_id);
     let writes = preparedWrites;
-    if (matchField !== undefined) {
+    const resolvedRows = preparedInput.rows.map((row) => ({ ...row }));
+    if (needsMatchLookup && matchField !== undefined) {
       const resolved = [];
       for (let index = 0; index < preparedWrites.length; index++) {
         const write = preparedWrites[index]!;
+        if (resolvedRows[index]!.recordId !== undefined) {
+          resolved.push(write);
+          continue;
+        }
         const filterVal = matchFilterValue(matchField, write.values?.[matchField.id]);
         const matches = (await db.call("kernel_data_query", {
           kind: "list",
@@ -227,6 +259,7 @@ export async function applyRecordImport(
             resolved.push(write);
           } else {
             const { new_record_id: _id, ...rest } = write;
+            resolvedRows[index] = { ...resolvedRows[index]!, recordId: matches[0]!.record_id };
             resolved.push({
               ...rest,
               record_key: { type: "record_id" as const, value: matches[0]!.record_id },
@@ -251,6 +284,11 @@ export async function applyRecordImport(
       options.preview ? "kernel_validate_change_set_dry_run" : "kernel_apply_change_set",
       request,
     )) as { id: number };
-    return { changeSetId: result.id, schemaRevisionId, count: writes.length };
+    return {
+      changeSetId: result.id,
+      schemaRevisionId,
+      count: writes.length,
+      input: { ...preparedInput, rows: resolvedRows },
+    };
   });
 }
