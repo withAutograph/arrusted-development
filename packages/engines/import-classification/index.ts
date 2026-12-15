@@ -540,6 +540,7 @@ export type ImportRelationCoercionPolicy = {
   lookupCreateAllowed: boolean;
   lookupMatchRecordIds?: ReadonlyMap<string, RecordId>;
   ambiguousLookupCandidates?: ReadonlySet<string>;
+  canonicalLookupCreateLabels?: Map<string, string>;
 };
 
 export type ImportModelCatalogEntry = {
@@ -586,6 +587,7 @@ export function relationCoercionPolicyForImport(input: {
       ? {
           lookupMatchRecordIds: lookupMatches?.matches,
           ambiguousLookupCandidates: lookupMatches?.ambiguous,
+          canonicalLookupCreateLabels: new Map<string, string>(),
         }
       : {}),
   };
@@ -832,13 +834,16 @@ export function coerceImportFieldValue(input: {
           };
         }
         const key = `${targetModelId}:lookup:${importKeyToken(normalizedLookupValue)}:${stableHashBase36(`${targetModelId}:${normalizedLookupValue}`).slice(0, 12).toUpperCase()}`;
+        const label =
+          input.relationPolicy.canonicalLookupCreateLabels?.get(normalizedLookupValue) ?? trimmed;
+        input.relationPolicy.canonicalLookupCreateLabels?.set(normalizedLookupValue, label);
         return {
           value: {
             type: "relation",
-            value: { type: "lookup_or_create", value: { label: trimmed } },
+            value: { type: "lookup_or_create", value: { label } },
           },
           issues: [],
-          derivedLookups: [{ targetModelId, key, text: trimmed }],
+          derivedLookups: [{ targetModelId, key, text: label }],
         };
       }
       return {

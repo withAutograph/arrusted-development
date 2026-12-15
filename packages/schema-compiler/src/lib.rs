@@ -2557,7 +2557,7 @@ fn validate_seed_change_sets(
         .collect::<BTreeSet<_>>();
     let mut ids = BTreeSet::new();
     let mut idempotency_keys = BTreeSet::new();
-    let mut earlier_writes = BTreeSet::new();
+    let mut earlier_writes: BTreeSet<(String, uuid::Uuid)> = BTreeSet::new();
 
     for (change_set_index, change_set) in manifest.seed_change_sets.iter().enumerate() {
         let path = if change_set.id.is_empty() {
@@ -2630,18 +2630,25 @@ fn validate_seed_change_sets(
                     "seed writes must identify exactly one existing record_key or new_record_id",
                 ));
             }
-            if let Some(record_key) = &write.record_key {
-                validate_seed_record_key(record_key, &format!("{write_path}.record_key"))?;
-            }
-            if let Some(new_record_id) = &write.new_record_id {
-                uuid::Uuid::parse_str(new_record_id).map_err(|_| {
+            let parsed_record_key_id = if let Some(record_key) = &write.record_key {
+                Some(validate_seed_record_key(
+                    record_key,
+                    &format!("{write_path}.record_key"),
+                )?)
+            } else {
+                None
+            };
+            let parsed_new_record_id = if let Some(new_record_id) = &write.new_record_id {
+                Some(uuid::Uuid::parse_str(new_record_id).map_err(|_| {
                     CompileError::new(
                         "invalid_seed_new_record_id",
                         format!("{write_path}.new_record_id"),
                         "new record id must be a UUID",
                     )
-                })?;
-            }
+                })?)
+            } else {
+                None
+            };
             if write
                 .provenance
                 .as_ref()
@@ -2678,22 +2685,20 @@ fn validate_seed_change_sets(
                     ));
                 }
             }
-            let write_record_id = write.new_record_id.as_deref().or_else(|| {
-                write.record_key.as_ref().map(|key| match key {
-                    SeedRecordKeyManifest::RecordId(id) => id.as_str(),
-                })
-            });
-            if let Some(record_id) = write_record_id {
-                if !earlier_writes.insert((write.model.clone(), record_id.to_string())) {
+            if let Some(new_record_id) = parsed_new_record_id {
+                if !earlier_writes.insert((write.model.clone(), new_record_id)) {
                     return Err(CompileError::new(
                         "duplicate_seed_record_key",
-                        format!("{write_path}.record_key"),
+                        format!("{write_path}.new_record_id"),
                         format!(
-                            "seed record `{}.{record_id}` is written more than once",
-                            write.model
+                            "seed record `{}.{}` is created more than once",
+                            write.model,
+                            write.new_record_id.as_deref().unwrap_or_default()
                         ),
                     ));
                 }
+            } else if let Some(record_key_id) = parsed_record_key_id {
+                earlier_writes.insert((write.model.clone(), record_key_id));
             }
         }
     }
@@ -2703,20 +2708,18 @@ fn validate_seed_change_sets(
 fn validate_seed_record_key(
     record_key: &SeedRecordKeyManifest,
     path: &str,
-) -> Result<(), CompileError> {
+) -> Result<uuid::Uuid, CompileError> {
     match record_key {
-        SeedRecordKeyManifest::RecordId(value) => {
-            uuid::Uuid::parse_str(value).map(|_| ()).map_err(|_| {
-                CompileError::new("invalid_seed_record_id", path, "record id must be a UUID")
-            })
-        }
+        SeedRecordKeyManifest::RecordId(value) => uuid::Uuid::parse_str(value).map_err(|_| {
+            CompileError::new("invalid_seed_record_id", path, "record id must be a UUID")
+        }),
     }
 }
 
 fn validate_relation_seed_reference(
     value: &Value,
     field: &FieldManifest,
-    earlier_writes: &BTreeSet<(String, String)>,
+    earlier_writes: &BTreeSet<(String, uuid::Uuid)>,
     path: &str,
 ) -> Result<(), CompileError> {
     let object = value.as_object().ok_or_else(|| {
@@ -2777,14 +2780,14 @@ fn validate_relation_seed_reference(
     }
     let address =
         require_non_empty_json_string(object.get("record_id"), &format!("{path}.record_id"))?;
-    uuid::Uuid::parse_str(address).map_err(|_| {
+    let parsed_address = uuid::Uuid::parse_str(address).map_err(|_| {
         CompileError::new(
             "invalid_seed_relation_record_id",
             format!("{path}.record_id"),
             "relation record id must be a UUID",
         )
     })?;
-    if !earlier_writes.contains(&(model.to_string(), address.to_string())) {
+    if !earlier_writes.contains(&(model.to_string(), parsed_address)) {
         return Err(CompileError::new(
             "unknown_within_batch_seed_reference",
             path,

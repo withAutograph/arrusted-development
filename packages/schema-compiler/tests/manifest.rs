@@ -1078,3 +1078,65 @@ fn derived_definition_ids_are_unambiguous_across_models() {
         .collect();
     assert_eq!(ids, vec!["derived_3_a_b_c", "derived_1_a_b_c"]);
 }
+
+#[test]
+fn seed_validation_normalizes_uuids_and_allows_record_key_follow_up_writes() {
+    let mut manifest: serde_json::Value = serde_json::from_str(FULL_MANIFEST).unwrap();
+    let company_id_upper = "11111111-1111-4111-8111-111111111111".to_uppercase();
+    let company_id_lower = "11111111-1111-4111-8111-111111111111";
+    let employee_id = "22222222-2222-4222-8222-222222222222";
+    manifest["seed_change_sets"] = serde_json::json!([
+        {
+            "id": "seed_company_create",
+            "actor_id": "seed-actor",
+            "source_kind": "system_seed",
+            "effective_start": "2026-01-01",
+            "idempotency_key": "seed-company-create",
+            "writes": [{
+                "model": "company",
+                "new_record_id": company_id_upper,
+                "values": { "name": "Acme", "status": "active" }
+            }]
+        },
+        {
+            "id": "seed_company_update_and_employee",
+            "actor_id": "seed-actor",
+            "source_kind": "system_seed",
+            "effective_start": "2026-02-01",
+            "idempotency_key": "seed-company-update",
+            "writes": [
+                {
+                    "model": "company",
+                    "record_key": { "type": "record_id", "value": company_id_lower },
+                    "values": { "name": "Acme Updated", "status": "active" }
+                },
+                {
+                    "model": "employee",
+                    "new_record_id": employee_id,
+                    "values": {
+                        "name": "Ada",
+                        "company": {
+                            "type": "within_batch",
+                            "model": "company",
+                            "record_id": company_id_lower
+                        }
+                    }
+                }
+            ]
+        }
+    ]);
+    compile_manifest_json(&serde_json::to_string(&manifest).unwrap())
+        .expect("mixed-case within_batch UUID and record_key follow-up write should compile");
+
+    manifest["seed_change_sets"][1]["writes"][0] = serde_json::json!({
+        "model": "company",
+        "new_record_id": company_id_lower,
+        "values": { "name": "Duplicate Create", "status": "active" }
+    });
+    let error = compile_manifest_json(&serde_json::to_string(&manifest).unwrap()).unwrap_err();
+    assert_eq!(error.code, "duplicate_seed_record_key");
+    assert_eq!(
+        error.path,
+        "seed_change_sets.seed_company_update_and_employee.writes[0].new_record_id"
+    );
+}

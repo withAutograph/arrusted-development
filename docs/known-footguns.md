@@ -290,8 +290,8 @@ and provider-specific policy belong at the app boundary before core kernel
 apply. A reusable `packages/integration-compiler` crate may compile
 already-verified recipe input to generic kernel write contracts, but it must not
 depend on provider SDKs, import app crates, hardcode QuickBooks/vendor
-semantics, reference local integration tables, or encode provider/source refs as
-model `external_key`. Rust app code may be route glue, schema materialization,
+semantics, reference local integration tables, or invent synthetic kernel
+identities for provider/source refs. Rust app code may be route glue, schema materialization,
 app policy, or kernel apply bridge, but provider ingress must not move there.
 
 Trigger to fix: a package boundary scanner allows `packages/integrations` to
@@ -301,21 +301,19 @@ or app/provider literals, app Rust code starts owning Ampersand/Svix parsing, or
 core kernel code starts owning Ampersand, QuickBooks, provider webhook, or
 integration recipe surfaces.
 
-### Watch: provider ids are not `external_key`
+### Watch: provider ids are not kernel record identity
 
-`external_key` is within-batch authoring plumbing. It is not provider identity
-and cannot model multiple providers or multiple installations per canonical
-record. Hashing or prefixing a provider source ref does not make it safe. Do
-not add a generic kernel `integration_keys` capability for Ampersand V0.
+The kernel addresses records only by UUID (`RecordKey::RecordId`), and does not
+provide a generic `integration_keys` table for Ampersand V0. Hashing or prefixing
+a provider source ref does not make it safe to bypass app-owned matching.
 Automated update/delete from an integration needs deterministic app-recipe
 matching from app schema data plus verified Ampersand delivery context. If the
 product needs a provider id as durable data, model it as an app-schema field for
 that app.
 
-Trigger to fix: a compiler writes a QuickBooks id, Ampersand installation id,
-hashed source ref, or other provider/source id into `RecordKey::ExternalKey` or
-`external_key`, or update/delete logic mutates a canonical record without a
-deterministic app-owned match.
+Trigger to fix: a compiler or persistence bridge tries to overload kernel record
+identity with a provider/source id, or update/delete logic mutates a canonical
+record without a deterministic app-owned match.
 
 ## Agent-led CSV workspace
 
@@ -365,7 +363,7 @@ write guards still decide whether the final envelope is legal.
 The server loads visible records for agent turns and validates a draft before
 Save, but concurrent data can change before apply. Canonical apply is the final
 transactional guard and failures must remain loud. Do not add a second compiler,
-a session lock, generated `external_key` identity, or host-side matching to
+a session lock, synthetic kernel record keys, or host-side matching to
 mask a race.
 
 ### Watch: import history is canonical activity, not workspace state

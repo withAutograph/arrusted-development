@@ -16,10 +16,10 @@ work is reflected in current code; this atlas and current contracts own present-
 
 Every model is stored as **two tables**, app- and customer-scoped:
 
-- **`{model}_record`** — record identity. Columns: `id` (uuid, PK), `app_id`, `customer_id`, `external_key` (nullable). One row per record, ever.
+- **`{model}_record`** — record identity. Columns: `id` (uuid, PK), `app_id`, `customer_id`. One row per record, ever.
 - **`{model}_version`** — effective-dated full snapshots. Columns include `record_id` → record, `change_set_id`, `stage` (`draft` | `mainline` | `discarded` | `reverted`), `effective_start` / `effective_end` (inclusive business-effective boundaries), `created_at` / `applied_at` (lifecycle audit timestamps, not a transaction-validity interval), `tombstones_record` / `untombstones_record`, `custom_fields` (jsonb), `provenance`, plus one column per declared field. A write overlays the prior snapshot (omitted fields inherit).
 
-Records are addressed by **`RecordKey`** = `RecordId(uuid)` **or** `ExternalKey(string)`.
+Records are addressed by **`RecordKey`** = `RecordId(uuid)`.
 
 All models use effective-dated row versions. The kernel does not expose
 transaction-validity intervals or an "as recorded at" system-time query, so
@@ -30,36 +30,32 @@ is applied to _some_ models by app policy; it is not a kernel/schema property.
 
 ## 2. Identity & resolution
 
-Four active concepts, different layers, different jobs. Historically conflated — do not.
+Three active concepts, different layers, different jobs. Historically conflated — do not.
 
-| Concept                       | Layer                                    | Mutable?                  | Cardinality                 | Job                                                                                                                                                                                                              | Status    |
-| ----------------------------- | ---------------------------------------- | ------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| **`uuid`** (`id`/`record_id`) | kernel substrate                         | no (immutable)            | 1                           | The surrogate PK and the _only_ universal identity. The kernel can allocate it for an anonymous create, or a caller can select the permanent UUID through `new_record_id`. Relations store and may use it before the envelope is applied. | [current] |
-| **`external_key`**            | kernel substrate                         | effectively set-at-create | 0..1                        | A persisted string address retained for existing consumers, including legacy within-batch create-and-reference flows. NOT business identity, NOT cross-run matching, NOT an integration id, and not the selected path for new import work. | [current legacy] |
-| **`ref`**                     | app-declared field                       | **yes**                   | 0..1                        | A user-visible business identifier on models that genuinely have one. HC requires unique `Employee Ref` and `Position Ref`; this is the selected home for genuine CSV stable ids. | [current] |
-| **`known_aliases`**           | field (`text_list`, type `KnownAliases`) | yes                       | 0..N                        | User-confirmed alternate strings. HC CSV accepts unique exact normalized aliases for lookup and declared entity identity; ambiguity blocks, while fuzzy matches remain advisory suggestions requiring explicit confirmation. | [current] |
+| Concept                       | Layer                                    | Mutable?       | Cardinality | Job                                                                                                                                                                                                                                | Status    |
+| ----------------------------- | ---------------------------------------- | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| **`uuid`** (`id`/`record_id`) | kernel substrate                         | no (immutable) | 1           | The surrogate PK and the _only_ universal identity. The kernel can allocate it for an anonymous create, or a caller can select the permanent UUID through `new_record_id`. Relations store and may use it before the envelope is applied. | [current] |
+| **`ref`**                     | app-declared field                       | **yes**        | 0..1        | A user-visible business identifier on models that genuinely have one. HC requires unique `Employee Ref` and `Position Ref`; this is the selected home for genuine CSV stable ids.                                                  | [current] |
+| **`known_aliases`**           | field (`text_list`, type `KnownAliases`) | yes            | 0..N        | User-confirmed alternate strings. HC CSV accepts unique exact normalized aliases for lookup and declared entity identity; ambiguity blocks, while fuzzy matches remain advisory suggestions requiring explicit confirmation.         | [current] |
 
-### Why `external_key` ≠ `ref`
+### Retired: `external_key`
 
-- `external_key` is legacy **authoring plumbing**: known at author-time, stored
-  on the record, and resolved by existing kernel consumers. It remains
-  load-bearing for those consumers, but new import work should preselect the
-  permanent UUID with `new_record_id` and use ordinary `record_id` relations.
+- `external_key` was retired in `0.2`. New creates preselect a permanent UUID
+  with `new_record_id` (or let the kernel allocate one) and use ordinary
+  `record_id` relations.
 - `ref` is **visible app data**. HC's Employee Ref and Position Ref are required
   and unique. They are the correct home for stable identifiers supplied by a
   CSV, while the immutable kernel identity remains the record UUID.
 - A generic kernel `integration_keys` facility is not selected for V0. Hosted
   integrations keep provider/source identity in their app-owned schema and
-  delivery context; they do not overload model `external_key`.
+  delivery context.
 
 ### Resolution vs matching — two different operations
 
 - **Addressing** (write-time): "this write/relation targets _this_ record."
   Deterministic → **`uuid`**. Existing subjects use `record_key: record_id`;
   explicit creates use `new_record_id`, and same-envelope relations use that
-  UUID as an ordinary `record_id`. The kernel still resolves persisted
-  `external_key` values for legacy consumers, but product/import policy must
-  not treat that capability as business identity.
+  UUID as an ordinary `record_id`.
 - **Matching** (import): "does this incoming row correspond to an existing record?" A domain-owned ordered policy over **current** values, imported unchanged by the consuming app:
 
   **`ref > another domain-declared identity field (for Employee, case-insensitive work email) > exact name > confirmed alias`** → resolves to a record UUID. [current for HC CSV]
@@ -74,13 +70,12 @@ Four active concepts, different layers, different jobs. Historically conflated �
   stronger authored identity — including a strong miss. Confirmation never
   creates a new record. Fuzzy similarity is advisory only.
 
-  HC CSV does not derive refs or import `external_key` values. Its re-import
-  tests load existing records by the domain ladder, assert matched writes use
-  UUIDs, and prove that persisted `external_key` cannot affect matching.
+  HC CSV loads existing records by the domain ladder and targets matched writes
+  by UUID (`record_id`) or creates with `new_record_id`.
 
 ### `slug` [current: removed]
 
-A declared `slug` on lookups conflated three jobs and has been removed. Legacy consumers may still address a lookup create through `external_key`, but the selected import path preselects its permanent UUID and uses `record_id` relations. Neither mechanism makes `external_key` lookup identity. Current lookup resolution uses `ref` when present, then unique/exact normalized `name`, then a unique exact normalized `known_aliases` value; ambiguity blocks. Entity identity follows the same domain-declared alias rung after stronger identities. Fuzzy suggestions never match automatically and become durable aliases only after an exact user confirmation. Display uses `name`. A visible code field (`ref`) is added only where one is genuinely needed.
+A declared `slug` on lookups conflated three jobs and has been removed. Import paths preselect a permanent UUID with `new_record_id` (or use `lookup_or_create`) and `record_id` relations. Current lookup resolution uses `ref` when present, then unique/exact normalized `name`, then a unique exact normalized `known_aliases` value; ambiguity blocks. Entity identity follows the same domain-declared alias rung after stronger identities. Fuzzy suggestions never match automatically and become durable aliases only after an exact user confirmation. Display uses `name`. A visible code field (`ref`) is added only where one is genuinely needed.
 
 ---
 
@@ -110,7 +105,7 @@ Custom fields (`CustomFieldType`, stored in the `custom_fields` jsonb array) mir
 
 | Kind               | What it is                                                                                                            | Example                                                              | Identified by                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------- |
-| **Model**          | A real entity with fields, identity, relations, history. _A "lookup model" is just a model_ [current]                 | employee, position, department, level, org_assignment                | uuid (+ optional external_key/ref)          |
+| **Model**          | A real entity with fields, identity, relations, history. _A "lookup model" is just a model_ [current]                 | employee, position, department, level, org_assignment                | uuid (+ optional `ref` / `is_unique` field) |
 | **Enum**           | A controlled value list **local to one field** — single-model, single-field, no own attributes, not shared. [current] | employee_status, position_status, EEO categories, custom value lists | option `id` within the field's `option_set` |
 | **Reference data** | A universal external standard, not tenant-editable. [current for country/currency]                                    | country → ISO 3166, currency → ISO 4217                              | the standard code                           |
 
@@ -170,7 +165,7 @@ catalog drift validator is planned.
 
 A declared `field_id` may not collide with these (`validation.rs is_system_column`):
 
-`id`, `record_id`, `app_id`, `customer_id`, `stage`, `effective_start`, `effective_end`, `change_set_id`, `created_at`, `applied_at`, `tombstones_record`, `untombstones_record`, `custom_fields`, `provenance`, `external_key`.
+`id`, `record_id`, `app_id`, `customer_id`, `stage`, `effective_start`, `effective_end`, `change_set_id`, `created_at`, `applied_at`, `tombstones_record`, `untombstones_record`, `custom_fields`, `provenance`.
 
 ---
 

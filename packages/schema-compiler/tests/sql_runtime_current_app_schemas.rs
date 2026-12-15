@@ -1342,7 +1342,7 @@ fn hc_lookup_seed_fixture(extras: &NormalizedManifestExtras) -> LookupFixture {
         .expect("checked HC department seed change set");
     let record_id = write
         .new_record_id
-        .or_else(|| match write.record_key.as_ref() {
+        .or(match write.record_key.as_ref() {
             Some(RecordKey::RecordId(value)) => Some(*value),
             _ => None,
         })

@@ -133,6 +133,7 @@ export function createCurrencyRateStore(input: {
       });
       return rows.flatMap((row) => {
         if (!matchesPair(row, request)) return [];
+        if (!hasCanonicalRateIdentity(scope, row)) return [];
         const rate = decodeRate(row);
         return rate &&
           currencyPairKey(rate) === currencyPairKey(request) &&
@@ -162,6 +163,7 @@ export function createCurrencyRateStore(input: {
         let latestStart: string | undefined;
         for (const row of rows) {
           if (!matchesPair(row, pair)) continue;
+          if (!hasCanonicalRateIdentity(scope, row)) continue;
           validateCurrencyDate(row.effective_start);
           if (row.effective_start < "0001-01-01" || row.effective_start > cursor)
             throw new Error("Invalid persisted exchange rate period");
@@ -181,7 +183,11 @@ export function createCurrencyRateStore(input: {
         }
         if (!recordIds) {
           recordIds = [
-            ...new Set(rows.filter((row) => matchesPair(row, pair)).map((row) => row.record_id)),
+            ...new Set(
+              rows
+                .filter((row) => matchesPair(row, pair) && hasCanonicalRateIdentity(scope, row))
+                .map((row) => row.record_id),
+            ),
           ];
         }
         if (!latestStart || latestStart === "0001-01-01") break;
@@ -256,6 +262,32 @@ function matchesPair(
   return (
     (source === pair.sourceCurrency && target === pair.targetCurrency) ||
     (source === pair.targetCurrency && target === pair.sourceCurrency)
+  );
+}
+
+function hasCanonicalRateIdentity(
+  scope: { app_id: string; customer_id: string },
+  row: VisibleRecord,
+): boolean {
+  const source = row.values.source_currency;
+  const target = row.values.target_currency;
+  const origin = row.values.origin;
+  if (
+    source?.type !== "text" ||
+    target?.type !== "text" ||
+    origin?.type !== "enum" ||
+    (origin.value !== "custom" && origin.value !== "frankfurter")
+  ) {
+    // Let decodeRate validate malformed field payloads on matching rows.
+    return true;
+  }
+  return (
+    row.record_id.toLowerCase() ===
+    exchangeRateRecordId(scope, {
+      sourceCurrency: source.value,
+      targetCurrency: target.value,
+      origin: origin.value,
+    })
   );
 }
 

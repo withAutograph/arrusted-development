@@ -1155,7 +1155,7 @@ fn seed_visible_lookup_versions(
         .map_err(|error| format!("seed lookup fixture change set: {error:?}"))?
         .get(0);
     let mut version_ids = Vec::new();
-    for (_index, name) in ["Alpha", "Beta"].into_iter().enumerate() {
+    for name in ["Alpha", "Beta"] {
         let record_id = Uuid::new_v4();
         let version_id = Uuid::new_v4();
         let target_id = Uuid::new_v4();

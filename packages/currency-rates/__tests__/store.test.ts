@@ -327,3 +327,23 @@ test("monthly imports reject the original malformed pair before canonicalizing",
   expect(fetch).not.toHaveBeenCalled();
   expect(kernel.applyChangeSet).not.toHaveBeenCalled();
 });
+
+test("reads and history ignore stray rows written under a non-canonical UUID", async () => {
+  const stray: VisibleRecord = {
+    ...row("custom", "9.99"),
+    record_id: "00000000-0000-4000-8000-000000000999",
+    version_id: "stray-v1",
+  };
+  const canonical = { ...row("frankfurter", "1.10"), version_id: "canonical-v1" };
+  const { store, kernel } = setup([stray, canonical]);
+  const readRates = await store.read(request);
+  expect(readRates).toHaveLength(1);
+  expect(resolveCurrencyRate(readRates, request)).toMatchObject({
+    rate: "1.10",
+    origin: "frankfurter",
+  });
+  kernel.readVisibleRecords.mockResolvedValueOnce([stray, canonical]).mockResolvedValueOnce([]);
+  const historyRates = await store.history(request);
+  expect(historyRates).toHaveLength(1);
+  expect(historyRates[0]).toMatchObject({ rate: "1.10", origin: "frankfurter" });
+});

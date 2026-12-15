@@ -824,6 +824,39 @@ function testLookupRelationPolicyHelpers(): void {
     "ambiguous_lookup_value",
     "ambiguous alias matches block instead of creating a new lookup row",
   );
+  const firstMixedCase = coerceImportFieldValue({
+    field: {
+      id: "status",
+      label: "Status",
+      type: "relation",
+      required: false,
+      target_model: "lookup_record",
+    },
+    raw: "Engineering Ops",
+    path: "rows[0].Status",
+    dateFormat: null,
+    moneyPolicy: null,
+    relationPolicy: lookupPolicy,
+  });
+  const secondMixedCase = coerceImportFieldValue({
+    field: {
+      id: "status",
+      label: "Status",
+      type: "relation",
+      required: false,
+      target_model: "lookup_record",
+    },
+    raw: "engineering ops",
+    path: "rows[1].Status",
+    dateFormat: null,
+    moneyPolicy: null,
+    relationPolicy: lookupPolicy,
+  });
+  assertDeepEqual(
+    secondMixedCase.value,
+    firstMixedCase.value,
+    "mixed-case lookup create variants reuse the first display label in a batch",
+  );
   assertDeepEqual(
     relationCoercionPolicyForImport({
       field: {
