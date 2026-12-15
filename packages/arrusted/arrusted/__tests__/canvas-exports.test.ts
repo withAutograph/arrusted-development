@@ -10,6 +10,7 @@ import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
 import * as canvasChartsAdvanced from "../src/canvas/charts-advanced";
 import * as canvasClient from "../src/canvas/client";
+import * as canvasMcpApp from "../src/canvas/mcp-app";
 import * as canvasProtocol from "../src/canvas/protocol";
 import * as canvasServer from "../src/canvas/server";
 
@@ -21,17 +22,30 @@ const distCanvasChartsAdvanced = path.resolve(
   import.meta.dirname,
   "../dist/canvas/charts-advanced.js",
 );
+const distCanvasMcpApp = path.resolve(import.meta.dirname, "../dist/canvas/mcp-app.js");
 
 afterEach(() => {
   cleanup();
 });
 
 describe("arrusted/canvas and arrusted/auth subpath exports", () => {
-  it("exports canvas UI, memory client, layout helpers, and advanced charts subpath", () => {
+  it("exports canvas UI, handoff helpers, memory client, layout helpers, and advanced charts subpath", () => {
     expect(typeof canvas.Canvas).toBe("function");
+    expect(typeof canvas.CopySessionButton).toBe("function");
+    expect(typeof canvas.formatAgentSessionPrompt).toBe("function");
+    expect(
+      canvas.formatAgentSessionPrompt({
+        sessionId: "sess-123",
+        title: "Q3 Comp",
+        mcpUrl: "https://app.example.com/starter/api/mcp",
+      }),
+    ).toBe(
+      'Continue Canvas work session "Q3 Comp" (session_id: sess-123) using open_canvas. MCP endpoint: https://app.example.com/starter/api/mcp',
+    );
     expect(typeof canvas.createMemoryCanvasClient).toBe("function");
     expect(typeof canvas.parseLayout).toBe("function");
     expect(typeof canvasChartsAdvanced.bootstrapAdvancedCharts).toBe("function");
+    expect(typeof canvasMcpApp.readCanvasMcpAppHtml).toBe("function");
   });
 
   it("exports canvas-host client, server, protocol, and agent-grant auth helpers", () => {
@@ -68,6 +82,15 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
       expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');
       expect(chartsAdvancedSource).toContain("process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY");
+
+      const distMcpApp = await import(distCanvasMcpApp);
+      const html1 = await distMcpApp.readCanvasMcpAppHtml();
+      const html2 = await distMcpApp.readCanvasMcpAppHtml();
+      expect(html1).toBe(html2);
+      expect(html1).toContain("<!doctype html>");
+      expect(html1).not.toContain("LicenseManager");
+      expect(html1).not.toContain("AllEnterpriseModule");
+      expect(Buffer.byteLength(html1, "utf8")).toBeLessThan(4_500_000);
 
       const memory = distCanvas.createMemoryCanvasClient({
         definition: {

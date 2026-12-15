@@ -47,10 +47,17 @@ export type WorkSessionMcpCanvas = {
 export const CANVAS_RESOURCE_URI = "ui://autograph/canvas";
 
 export const WORK_SESSION_MCP_INSTRUCTIONS =
-  "When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. A human reviews the staged changes and Saves; you cannot Save, but you may ask them to with request_save. For new records or CSV imports, propose_records and import_csv return a proposal only; give the person the JSON to paste into Claude proposal in the web Canvas. These tools do not save or stage new records. Name models and columns as describe_workspace does. Staging, unstaging, discarding, the as-of date and the canvas layout are last-write-wins and take no revision; other changes pass the revision you last read, and on revision_conflict you re-read the session and retry with its revision.";
+  "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. A human reviews the staged changes and Saves; you cannot Save, but you may ask them to with request_save. For new records or CSV imports, propose_records and import_csv return a proposal only; give the person the JSON to paste into the import panel in the web Canvas. These tools do not save or stage new records. Name models and columns as describe_workspace does. Staging, unstaging, discarding, the as-of date and the canvas layout are last-write-wins and take no revision; other changes pass the revision you last read, and on revision_conflict you re-read the session and retry with its revision.";
 /** The instructions' sentence when the server shows the canvas in the chat. */
 export const OPEN_CANVAS_INSTRUCTION =
-  "Call open_canvas when the person wants to see or work in the session.";
+  "Call open_canvas when the person wants to see or continue working in a session.";
+
+const continueSessionArgs = z.object({
+  session: z
+    .string()
+    .optional()
+    .describe("Optional session_id or title; omit to resume your most recent session."),
+});
 
 const openCanvasInput = z.object({
   session: z
@@ -72,12 +79,41 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
   const server = new McpServer(
     input.server ?? { name: "autograph-work-session", version: "1.0.0" },
     {
-      capabilities: { tools: {}, ...(input.canvas?.read === undefined ? {} : { resources: {} }) },
+      capabilities: {
+        tools: {},
+        prompts: {},
+        ...(input.canvas?.read === undefined ? {} : { resources: {} }),
+      },
       instructions:
         input.canvas === undefined
           ? WORK_SESSION_MCP_INSTRUCTIONS
           : `${WORK_SESSION_MCP_INSTRUCTIONS} ${OPEN_CANVAS_INSTRUCTION}`,
     },
+  );
+  const openAction =
+    input.canvas !== undefined ? "call open_canvas to open it" : "call describe_workspace";
+  server.registerPrompt(
+    "continue_session",
+    {
+      title: "Continue a Canvas session",
+      description:
+        "Resume an existing working session by session_id, title, or most recently updated.",
+      argsSchema: continueSessionArgs,
+    },
+    ({ session }) => ({
+      messages: [
+        {
+          role: "user" as const,
+          content: {
+            type: "text" as const,
+            text:
+              session && session.trim().length > 0
+                ? `Continue work session "${session.trim()}". Call list_sessions if needed, then ${openAction} and summarize any staged changes or open threads.`
+                : `Call list_sessions to find my most recently updated work session, then ${openAction} and summarize any staged changes or open threads.`,
+          },
+        },
+      ],
+    }),
   );
   if (input.canvas !== undefined) registerCanvas(server, input, input.canvas);
   for (const spec of core.tools) {

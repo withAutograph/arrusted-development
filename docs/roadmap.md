@@ -59,9 +59,8 @@
   - `#1846`: Opt-in `is_unique: true` on single relation fields (1:1 child models).
   - `#1815`: Multi-field `unique_together` constraints (e.g., `(company, period)`).
   - `#1845`: Independent CUE grants for history `actor` and `notes` under a declared policy.
-- [ ] **Canonical `migrate.ts` / `restore-points.ts` move + starter `app/` cutover to `@arrusted/{core,auth,ui}`** ([#27](https://github.com/withAutograph/arrusted-development/issues/27), closes [#19](https://github.com/withAutograph/arrusted-development/issues/19)):
-  - Move `migrate.ts` and `restore-points.ts` canonically into `packages/arrusted/core`.
-  - Cut starter `app/` over to `@arrusted/{core,auth,ui}` using the custom-pages + grid pattern validated by early alpha apps (or add a minimal `app/scripts/people.ts` wrapper earlier if needed to close #19 before full cutover).
+- [x] **Canonical `migrate.ts` / `restore-points.ts` move + starter `app/` cutover to `arrusted`** (PR #87 + PR #96, closes [#27](https://github.com/withAutograph/arrusted-development/issues/27), closes [#19](https://github.com/withAutograph/arrusted-development/issues/19)):
+  - Moved `migrate.ts` and `restore-points.ts` canonically into `arrusted`, switched default Canvas charts to MIT `ag-charts-community` (`arrusted/canvas/charts-advanced` optional), exported `arrusted/auth/{agent,ui}`, and cut starter `app/` over to `arrusted/*` with `bun run people`.
 - [x] **`0.1` Runtime & Undo Hardening** ([#26](https://github.com/withAutograph/arrusted-development/issues/26)):
   - `arrusted` route hardening (`?dry_run=true` non-mutating, bounded `recordsGET`, runtime login rotation & rebind recovery docs).
   - Managed-Postgres undo edge cases (refuse when owner administers/belongs to an app role without `USAGE` inheritance, refuse dropping `public` extensions, and Postgres regression tests for policy roles, `relforcerowsecurity`, column ACLs, and type owners).
@@ -73,9 +72,9 @@
 ## `0.2` UX & Product-Architecture Alignment ("One App, Two Doors")
 
 - **Web-complete invariant:** Every framework workflow (CRUD, Canvas, Draft Review, CSV/Connector Mapping) works 100% end-to-end in the browser with no AI host required.
-- **Shared operational state across hosts:** Every Canvas `work_session` is Postgres-owned by the app, not locked to Claude/Codex/Antigravity/Cursor. All sessions appear in one unified editable web list and can be resumed from any MCP host via a host-agnostic *"Continue in an agent"* handoff (copying a prompt with `session_id` + optional provenance badge), plus a top-nav corner Agent/MCP popover (connect status, pending agent drafts, handoff).
-- **Parity model:** 100% behavioral parity in auto-generated MCP tools (same permissions, validation, drafts, approvals); selective visual parity in bounded, task-shaped MCP App views only (**Canvas**, **Import/Mapping**, **Draft Review**) — never mirror the full Next.js app shell inside an AI host. Custom Next.js pages participate via shared schema/domain MCP tools + deep links.
-- **In-app AI posture:** Keep general `agent-chat` dead (no global chat toggle). Persistent multi-turn agent work lives in external MCP hosts; in-app AI is scoped strictly to bounded, inline one-shot proposals (*"Suggest mapping"*, *"Resolve references"*, *"Explain conflicts"*).
+- **Shared operational state across hosts:** Every Canvas `work_session` is Postgres-owned by the app, not locked to Claude/Codex/Antigravity/Cursor. Connected MCP hosts discover sessions by title or recency (`list_sessions`, `continue_session` prompt, `open_canvas`), the MCP App frame includes a 1-click *"Open in browser"* return link, and the web Canvas offers a compact *"Copy for agent"* shortcut (plus a dedicated Connect AI settings page for one-time MCP setup, keeping Draft Review as a first-class operational nav surface).
+- **Parity model:** 100% behavioral parity in auto-generated MCP tools (same permissions, validation, drafts, approvals); selective visual parity in bounded, task-shaped MCP App views sharing one Canvas bundle with modes (**Canvas**, **Import/Mapping**, **Draft Review**) — never mirror the full Next.js app shell inside an AI host. Custom Next.js pages participate via shared schema/domain MCP tools + deep links.
+- **In-app AI posture:** Keep general `agent-chat` dead (no global chat sidebar). Persistent multi-turn agent work lives in external MCP hosts; in-app AI is scoped strictly to bounded, stateless, anchored proposals (*"Suggest mapping"*, *"Resolve references"*, *"Explain conflicts"*, or optional single-shot selection/thread proposals that emit previewable staged diffs into the existing review UI).
 
 ---
 

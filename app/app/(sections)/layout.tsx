@@ -31,6 +31,7 @@ export default function SectionsLayout({ children }: { children: ReactNode }) {
             </Link>
           ))}
           <Link href="/overview">Overview</Link>
+          <Link href="/settings/mcp">Connect AI</Link>
         </nav>
         <SignOut />
       </header>

@@ -171,6 +171,12 @@
       "types": "./dist/canvas/charts-advanced.d.ts",
       "import": "./dist/canvas/charts-advanced.js",
       "default": "./dist/canvas/charts-advanced.js"
+    },
+    "./canvas/mcp-app": {
+      "source": "./src/canvas/mcp-app.ts",
+      "types": "./dist/canvas/mcp-app.d.ts",
+      "import": "./dist/canvas/mcp-app.js",
+      "default": "./dist/canvas/mcp-app.js"
     }
   },
   "scripts": {

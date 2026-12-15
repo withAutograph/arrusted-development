@@ -15,8 +15,7 @@ import { createRoot } from "react-dom/client";
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { Button } from "@autograph/components";
 import { Canvas } from "@autograph/canvas";
-import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapBasicGrid } from "@modules/editable-grid/grid-basic";
 
 import { createCanvasHttpClient } from "../client";
 import { createFrameSession, type FrameSession } from "./client";
@@ -102,11 +101,23 @@ function FrameCanvas(props: {
         {viewer === null ? "Loading…" : "Opening the session…"}
       </p>
     );
+  const sessionWebUrl = `${config.webUrl.replace(/\/+$/u, "")}/${encodeURIComponent(sessionId)}`;
   return (
     <Canvas
       client={client}
       compact={!fullscreen}
-      headerActions={<FullScreenButton app={app} />}
+      headerActions={
+        <div className="flex items-center gap-[var(--space-2)]">
+          <Button
+            intent="secondary"
+            size="sm"
+            onClick={() => void app.openLink({ url: sessionWebUrl })}
+          >
+            Open in browser
+          </Button>
+          <FullScreenButton app={app} />
+        </div>
+      }
       sessionId={sessionId}
       onSelectionChange={context.select}
     />
@@ -239,14 +250,8 @@ async function main() {
     );
     return;
   }
-  // The canvas's grids and charts need their modules once; the keys are public.
-  bootstrapAgGrid({
-    licenseKey: config.agGridLicenseKey ?? undefined,
-    allowMissingLicense: config.agGridLicenseKey === null,
-  });
-  if (config.agChartsLicenseKey) {
-    bootstrapAdvancedCharts({ licenseKey: config.agChartsLicenseKey });
-  }
+  // Register MIT community AG Grid once; MIT AG Charts registers lazily on first chart render.
+  bootstrapBasicGrid();
   // `autoResize` (the default, spelled out) sends `ui/notifications/size-changed`
   // whenever the document's content height changes.
   const app = new App(
