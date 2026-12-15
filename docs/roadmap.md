@@ -65,7 +65,7 @@
   - `arrusted` route hardening (`?dry_run=true` non-mutating, bounded `recordsGET`, runtime login rotation & rebind recovery docs).
   - Managed-Postgres undo edge cases (refuse when owner administers/belongs to an app role without `USAGE` inheritance, refuse dropping `public` extensions, and Postgres regression tests for policy roles, `relforcerowsecurity`, column ACLs, and type owners).
 - [x] **Separate Templates Repository ([`withAutograph/model-home`](https://github.com/withAutograph/model-home))** ([#28](https://github.com/withAutograph/arrusted-development/issues/28)):
-  - Extracted `domain-libs/*` starter schemas (11 compile-verified standalone `#AppManifest` CUE blueprints + `catalog.json`) and integration recipes into [`withAutograph/model-home`](https://github.com/withAutograph/model-home), and removed in-tree `packages/domain-libs/*` and `packages/engines/schema-catalog` from this repository.
+  - Extracted `domain-libs/*` starter schemas (11 compile-verified standalone `#AppManifest` CUE blueprints + `catalog.json`) and integration recipes into [`withAutograph/model-home`](https://github.com/withAutograph/model-home) (the published name for `arrusted-templates`), and removed in-tree `packages/domain-libs/*` and `packages/engines/schema-catalog` from this repository. Optional `theme.css` token-override contract docs are tracked separately in [#52](https://github.com/withAutograph/arrusted-development/issues/52).
 
 ---
 

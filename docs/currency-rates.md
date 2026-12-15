@@ -8,13 +8,14 @@ row, rate-set entity, or app placement is introduced.
 
 ## Stored rates
 
-`@domain-libs/accounting` exports `model_exchange_rate_blocks` separately from existing
-accounting models. The generated domain catalog exposes `exchange_rate` for opt-in
-CUE selection. Existing apps do not acquire the model automatically. Select the model
-with its declared field IDs unchanged; require `source_currency`,
-`target_currency`, and `origin`. Keep `rate` and `observation_date` optional. The
-test-owned `packages/currency-rates/__tests__/exchange-rates.cue` is a
-minimal compiled example. Normal schema installation and tenant grants still apply.
+The `exchange_rate` model blueprint is published in
+[`withAutograph/model-home`](https://github.com/withAutograph/model-home)
+(`schemas/accounting.cue` and `catalog.json`) for opt-in CUE copying or catalog
+selection. Existing apps do not acquire the model automatically. Keep its declared
+field IDs unchanged; require `source_currency`, `target_currency`, and `origin`.
+Keep `rate` and `observation_date` optional. The test-owned
+`packages/currency-rates/__tests__/exchange-rates.cue` is a minimal compiled
+example. Normal schema installation and tenant grants still apply.
 
 Each tenant has at most one canonical record per unordered pair and origin. The adapter
 sorts the two codes for the kernel-owned unique external key `EUR/USD/custom` or
