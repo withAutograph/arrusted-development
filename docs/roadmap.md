@@ -86,7 +86,7 @@
 - [x] **Hosted `/reset-password` UI + one-time invite links** in `arrusted/auth` / `arrusted/ui` ([#30](https://github.com/withAutograph/arrusted-development/issues/30)).
 - [ ] **Web-First Ingestion & Mapping Component + Retire `external_key`** ([#31](https://github.com/withAutograph/arrusted-development/issues/31)):
   - Build a web-first, host-agnostic Ingestion & Mapping component (also mounted as a bounded MCP App) shared by both one-off CSV uploads (`#31`) and recurring connectors (`#32`), with **Mapping** as a first-class saved artifact (`source → map → preview diff → commit`), deterministic browser preparation, and a *"needs mapping"* queue for connector drift.
-  - Retire `records:import --key` and legacy `external_key` in favor of `is_unique` field matching + client-generated UUIDs (`new_record_id`).
+  - Retired `records:import --key` and `externalKey` from CSV mapping, starter forms, and MCP import proposals in favor of `is_unique` field matching (`matchBy` / `--match`) + client-generated UUIDs (`new_record_id`). Low-level Rust/SQL `external_key` column/struct cleanup follows in PR A2.
 - [ ] **Lightweight Integration Convention (`importRecords()`)** ([#32](https://github.com/withAutograph/arrusted-development/issues/32)):
   - Provider-neutral `importRecords({ table, source, records })` helper sharing the `#31` Mapping artifact + starter `connections` / `sync_log` table template + `add-integration` skill for MCP-pull crons and webhook-push routes.
 - [ ] **Managed-Postgres Undo Without Local `libpq` & Restore Conversational Pre-Build Design Flow** ([#33](https://github.com/withAutograph/arrusted-development/issues/33)):

@@ -2,9 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
-import { mapImportCsv, readImportCsv, externalKeyColumn } from "@autograph/csv-workspace/mapping";
+import { mapImportCsv, readImportCsv } from "@autograph/csv-workspace/mapping";
 import { applyRecordImport } from "@autograph/work-session-tools/records";
-import { createLabelIndex, WorkSessionToolInputError } from "@autograph/work-session-tools/labels";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
 import type { DataDefinition } from "../../packages/generated-app-runtime/data";
 import { verifyCheckedRelease } from "../../packages/generated-app-runtime/release-verification";
@@ -20,7 +19,7 @@ export async function importRecords(input: {
   releaseDirectory: string;
   table: string;
   csv: string;
-  key?: string;
+  matchBy?: string;
   authSchema?: string;
 }) {
   const authSchema = input.authSchema?.trim() || "public";
@@ -42,27 +41,10 @@ export async function importRecords(input: {
     readFileSync(path.join(input.releaseDirectory, "app-artifact.json"), "utf8"),
   );
   const { headers } = readImportCsv(input.csv);
-  if (input.key && !headers.includes(input.key))
-    throw new Error(`CSV has no key column: ${input.key}`);
   const rows = mapImportCsv(
     input.csv,
-    Object.fromEntries(
-      headers.map((header) => [header, header === input.key ? externalKeyColumn : header]),
-    ),
+    Object.fromEntries(headers.map((header) => [header, header])),
   );
-  if (input.key) {
-    const labels = createLabelIndex(definition);
-    const model = labels.model(input.table);
-    let field;
-    try {
-      field = labels.field(model, input.key);
-    } catch (error) {
-      // An external-key-only heading is allowed; ambiguous field names are not.
-      if (!(error instanceof WorkSessionToolInputError) || !error.message.startsWith("unknown "))
-        throw error;
-    }
-    if (field) for (const row of rows) row.values = { ...row.values, [input.key]: row.externalKey };
-  }
   const owner = new Pool({ connectionString: input.databaseUrl, max: 1 });
   const runtime = createGeneratedAppRuntime({
     databaseUrl: effectiveRuntimeUrl,
@@ -94,6 +76,7 @@ export async function importRecords(input: {
       {
         model: input.table,
         rows,
+        ...(input.matchBy ? { matchBy: input.matchBy } : {}),
         asOf: new Date().toISOString().slice(0, 10),
         requestId: randomUUID(),
       },
@@ -106,9 +89,9 @@ export async function importRecords(input: {
 
 if (import.meta.main) {
   try {
-    const [table, file, flag, key, ...extra] = process.argv.slice(2);
-    if (!table || !file || (flag !== undefined && (flag !== "--key" || !key)) || extra.length)
-      throw new Error("Usage: bun run records:import <table> <file.csv> [--key column]");
+    const [table, file, flag, matchBy, ...extra] = process.argv.slice(2);
+    if (!table || !file || (flag !== undefined && (flag !== "--match" || !matchBy)) || extra.length)
+      throw new Error("Usage: bun run records:import <table> <file.csv> [--match unique_field]");
     if (!process.env.MIGRATION_DATABASE_URL)
       throw new Error("MIGRATION_DATABASE_URL is required (deployment owner connection).");
     const result = await importRecords({
@@ -117,7 +100,7 @@ if (import.meta.main) {
       releaseDirectory: path.resolve(".generated/release"),
       table,
       csv: readFileSync(file, "utf8"),
-      key,
+      matchBy,
       authSchema: process.env.AUTH_SCHEMA?.trim() || undefined,
     });
     console.log(`Imported ${result.count} records (change set ${result.changeSetId}).`);

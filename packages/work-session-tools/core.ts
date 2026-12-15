@@ -350,10 +350,11 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Preparing new records",
     capability: proposal,
     description:
-      "Prepare new records for human review. Returns a JSON proposal; it does not persist records or session drafts. Give the person the proposal to paste into Add records or import CSV → Claude proposal in the web Canvas, preview, then apply or save drafts. Existing-record copy/fill can use stage_changes instead. External keys update matching records when the human applies.",
+      "Prepare new records for human review. Returns a JSON proposal; it does not persist records or session drafts. Give the person the proposal to paste into Add records or import CSV → Claude proposal in the web Canvas, preview, then apply or save drafts. Existing-record copy/fill can use stage_changes instead. Optional match_by (an is_unique field) updates matching records when the human applies.",
     inputSchema: editing(
       {
         model: schema.model,
+        match_by: { type: "string", minLength: 1 },
         rows: {
           type: "array",
           minItems: 1,
@@ -361,7 +362,6 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
           items: schema.object(
             {
               values: { type: "object", additionalProperties: schema.cellValue },
-              external_key: { type: "string", minLength: 1 },
             },
             ["values"],
           ),
@@ -375,12 +375,13 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Preparing a CSV import",
     capability: proposal,
     description:
-      "Map CSV headings to model column headers/ids, or $externalKey for repeat-import matching. Empty cells leave existing values unchanged; duplicate external keys within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. The person pastes it into Add records or import CSV → Claude proposal, previews and applies or saves drafts. Up to 100 rows and 512 KiB.",
+      "Map CSV headings to model column headers/ids, optionally passing match_by (an is_unique field) for repeat-import matching. Empty cells leave existing values unchanged; duplicate match_by values within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. The person pastes it into Add records or import CSV → Claude proposal, previews and applies or saves drafts. Up to 100 rows and 512 KiB.",
     inputSchema: editing(
       {
         model: schema.model,
         csv: { type: "string", maxLength: 524288 },
         mapping: { type: "object", additionalProperties: { type: "string" } },
+        match_by: { type: "string", minLength: 1 },
       },
       ["model", "csv", "mapping"],
     ),
@@ -1194,15 +1195,14 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
                 const row = record(value, "row");
                 return {
                   values: record(row.values, "values"),
-                  ...(row.external_key === undefined
-                    ? {}
-                    : { externalKey: text(row, "external_key") }),
                 };
               });
+        const matchBy = optionalText(args, "match_by");
         const input = {
           model: text(args, "model"),
           asOf: String(session.as_of).slice(0, 10),
           requestId: mintedId(call.conversationId, call.callId, id),
+          ...(matchBy === undefined ? {} : { matchBy }),
           rows,
         };
         const prepared = prepareRecordImport(definition, input);

@@ -165,6 +165,7 @@ manifest: #AppManifest & {
  app_id: "${app}", customer_id: "tenant", version: "${app}-v1"
  models: [{id:"item",label:"Item",kind:"entity",fields:[
   {id:"owner",label:"Owner",type:"text",required:true},
+  {id:"code",label:"Code",type:"text",is_unique:true},
   {id:"score",label:"Score",type:"number"},
   {id:"phase",label:"Phase",type:"enum",option_set:[{id:"draft",label:"Draft"},{id:"done",label:"Done"}]},
  ]}]

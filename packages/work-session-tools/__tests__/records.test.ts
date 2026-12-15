@@ -9,6 +9,27 @@ const input = {
   requestId: "01234567-0123-4012-8012-012345678901",
   rows: [{ values: { Owner: "Jane", Score: "12", Stage: "Planned" } }],
 };
+const uniqueDefinition = {
+  ...definition,
+  models: [
+    {
+      ...definition.models[0],
+      fields: [
+        ...definition.models[0].fields,
+        {
+          id: "code",
+          name: "code",
+          label: "Code",
+          type: "text" as const,
+          required: false,
+          readOnly: false,
+          is_unique: true,
+        },
+      ],
+    },
+  ],
+};
+
 describe("record entry and mapped CSV use the ordinary write contract", () => {
   test("typed fields, aliases and stable record IDs", () => {
     const first = prepareRecordImport(definition, input);
@@ -23,25 +44,64 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         ?.new_record_id,
     ).not.toEqual(first.writes[0]?.new_record_id);
   });
-  test("quoted CSV, mapping and external keys preserve ordinary upsert subjects", () => {
+  test("quoted CSV, mapping and is_unique matchBy resolve existing record_id updates vs new_record_id creates", async () => {
     const rows = mapImportCsv('key,person,points\r\nrow-1,"Jane, Doe",12\r\nrow-2,Joe,\r\n', {
-      key: "$externalKey",
+      key: "code",
       person: "owner",
       points: "score",
     });
-    const { writes } = prepareRecordImport(definition, { ...input, rows });
-    expect(writes[0]?.record_key).toEqual({ type: "external_key", value: "row-1" });
+    const prepared = prepareRecordImport(uniqueDefinition, { ...input, matchBy: "Code", rows });
+    expect(prepared.matchField?.id).toBe("code");
+    expect(prepared.input.matchBy).toBe("code");
+    expect(prepared.writes[0]?.values?.owner).toEqual({ type: "text", value: "Jane, Doe" });
+    expect(prepared.writes[1]?.values).toEqual({
+      code: { type: "text", value: "row-2" },
+      owner: { type: "text", value: "Joe" },
+    });
+
+    const existingId = "00000000-0000-4000-8000-000000000099";
+    const fake = fakeContext(({ operation, input: callInput }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation === "kernel_data_query") {
+        const eqVal = (callInput.where as { value: string }[])[0]?.value;
+        return eqVal === "row-1" ? [{ record_id: existingId }] : [];
+      }
+      return { id: 42 };
+    });
+    await applyRecordImport(uniqueDefinition, fake.context, { ...input, matchBy: "code", rows });
+    expect(fake.capabilities).toEqual(["item.create", "item.read", "item.update"]);
+    const applied = fake.calls.find((call) => call.operation === "kernel_apply_change_set");
+    const writes = applied?.input.writes as {
+      record_key?: { type: string; value: string };
+      new_record_id?: string;
+    }[];
+    expect(writes[0]?.record_key).toEqual({ type: "record_id", value: existingId });
     expect(writes[0]?.new_record_id).toBeUndefined();
-    expect(writes[0]?.values?.owner).toEqual({ type: "text", value: "Jane, Doe" });
-    expect(writes[1]?.values).toEqual({ owner: { type: "text", value: "Joe" } });
+    expect(writes[1]?.record_key).toBeUndefined();
+    expect(writes[1]?.new_record_id).toBeTruthy();
   });
-  test("refuses duplicate and empty keys, duplicate destinations, malformed dates, oversized imports", () => {
+  test("refuses non-unique matchBy, duplicate and empty match values, duplicate destinations, malformed dates, oversized imports", () => {
     expect(() =>
-      mapImportCsv("key,name\na,Jane\na,Joe", { key: "$externalKey", name: "owner" }),
-    ).toThrow(/duplicate external key/);
-    expect(() => mapImportCsv("key,name\n,Jane", { key: "$externalKey", name: "owner" })).toThrow(
-      /empty/,
-    );
+      prepareRecordImport(uniqueDefinition, {
+        ...input,
+        matchBy: "owner",
+        rows: [{ values: { Owner: "Jane" } }],
+      }),
+    ).toThrow(/is_unique/);
+    expect(() =>
+      prepareRecordImport(uniqueDefinition, {
+        ...input,
+        matchBy: "code",
+        rows: [{ values: { code: "a", owner: "Jane" } }, { values: { code: "a", owner: "Joe" } }],
+      }),
+    ).toThrow(/duplicate/i);
+    expect(() =>
+      prepareRecordImport(uniqueDefinition, {
+        ...input,
+        matchBy: "code",
+        rows: [{ values: { owner: "Jane" } }],
+      }),
+    ).toThrow(/empty/i);
     expect(() => mapImportCsv("one,two\na,b", { one: "owner", two: "owner" })).toThrow(/only once/);
     expect(() => readImportCsv("name\n" + "Jane\n".repeat(101))).toThrow();
     expect(() => prepareRecordImport(definition, { ...input, asOf: "2026-02-30" })).toThrow();
@@ -79,12 +139,16 @@ test("MCP proposals return review input and never invoke a canonical write", asy
   const { createWorkSessionToolCore } = await import("../core");
   const { header, sessionId } = await import("./fixture");
   const fake = fakeContext(() => ({ ...header, as_of: "2026-11-19", overlay: [] }));
-  const core = createWorkSessionToolCore(definition);
+  const core = createWorkSessionToolCore(uniqueDefinition);
   for (const [id, args] of [
     ["propose_records", { rows: [{ values: { Owner: "Jane" } }] }],
     [
       "import_csv",
-      { csv: "person,key\nJane,key-1", mapping: { person: "Owner", key: "$externalKey" } },
+      {
+        csv: "person,code\nJane,key-1",
+        mapping: { person: "Owner", code: "Code" },
+        match_by: "Code",
+      },
     ],
   ] as const) {
     const result = await core.call(

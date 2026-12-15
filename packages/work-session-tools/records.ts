@@ -1,19 +1,68 @@
 import { createHash } from "node:crypto";
-import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
+import type {
+  DataContext,
+  DataDefinition,
+  DataField,
+  DataModel,
+} from "@autograph/generated-app-runtime/data";
 import {
   buildWorkspaceWrites,
   maxImportRows,
   type MappedImportRow,
   type WorkspaceDraft,
 } from "@autograph/csv-workspace/server";
-import { createLabelIndex, encodeCell } from "./labels";
+import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
 export type RecordImport = {
   model: string;
   asOf: string;
   requestId: string;
   rows: MappedImportRow[];
+  /** Optional `is_unique: true` field on `model` used to match existing records for upsert. */
+  matchBy?: string;
 };
+
+function assertRequiredFieldsForCreate(
+  model: DataModel,
+  values: Record<string, unknown>,
+  rowNumber: number,
+) {
+  for (const field of model.fields) {
+    if (
+      field.required &&
+      !field.readOnly &&
+      !field.aliasOf &&
+      field.lifecycle !== "retired" &&
+      !Object.hasOwn(values, field.id)
+    )
+      throw new WorkSessionToolInputError(
+        `Row ${rowNumber}: ${String(field.label ?? field.name)} is required for a new record.`,
+      );
+  }
+}
+
+function matchFilterValue(field: DataField, encoded: unknown): string | boolean {
+  if (
+    encoded === null ||
+    typeof encoded !== "object" ||
+    !("type" in encoded) ||
+    !("value" in encoded)
+  )
+    throw new Error(`Field ${field.id} cannot be used for import matching.`);
+  const value = (encoded as { type: string; value: unknown }).value;
+  if (field.type === "relation") {
+    if (
+      value !== null &&
+      typeof value === "object" &&
+      (value as { type?: unknown }).type === "record_id" &&
+      typeof (value as { value?: unknown }).value === "string"
+    )
+      return (value as { value: string }).value;
+    throw new Error(`Relation match field ${field.id} requires a record_id.`);
+  }
+  if (typeof value === "string" || typeof value === "boolean") return value;
+  throw new Error(`Field ${field.id} (${field.type}) cannot be used for import matching.`);
+}
 
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
@@ -29,36 +78,38 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     !/^[a-zA-Z0-9-]{16,128}$/.test(input.requestId) ||
     !Array.isArray(input.rows) ||
     !input.rows.length ||
-    input.rows.length > maxImportRows
+    input.rows.length > maxImportRows ||
+    (input.matchBy !== undefined && (typeof input.matchBy !== "string" || !input.matchBy.trim()))
   )
     throw new Error("Invalid record import; choose a valid date and 1–100 rows.");
   if (new TextEncoder().encode(JSON.stringify(input)).length > 768 * 1024)
     throw new Error("Import exceeds 768 KiB.");
   const labels = createLabelIndex(definition);
   const model = labels.model(input.model);
-  const externalKeys = new Set<string>();
+  let matchField: DataField | undefined;
+  if (input.matchBy !== undefined) {
+    matchField = labels.field(model, input.matchBy);
+    if (
+      matchField.is_unique !== true ||
+      matchField.readOnly ||
+      matchField.lifecycle === "retired" ||
+      matchField.storage === "custom"
+    )
+      throw new Error(
+        `Field ${String(matchField.label ?? matchField.name)} is not an editable is_unique field and cannot be used for import matching.`,
+      );
+  }
+  const seenMatchValues = new Set<string>();
   const normalizedRows: MappedImportRow[] = [];
   const draft: WorkspaceDraft = {
     revision: 0,
     rows: input.rows.map((row, index) => {
       if (!row || !row.values || typeof row.values !== "object" || Array.isArray(row.values))
         throw new Error(`Row ${index + 1}: expected field values.`);
-      if (row.externalKey !== undefined) {
-        if (
-          typeof row.externalKey !== "string" ||
-          !row.externalKey.trim() ||
-          externalKeys.has(row.externalKey)
-        )
-          throw new Error(`Row ${index + 1}: empty or duplicate external key.`);
-        externalKeys.add(row.externalKey);
-      }
       const values: WorkspaceDraft["rows"][number]["values"] = {};
       const clearFields: string[] = [];
       const touched = new Set<string>();
-      const normalized: MappedImportRow = {
-        values: {},
-        ...(row.externalKey === undefined ? {} : { externalKey: row.externalKey }),
-      };
+      const normalized: MappedImportRow = { values: {} };
       normalizedRows.push(normalized);
       for (const [name, original] of Object.entries(row.values)) {
         const field = labels.field(model, name);
@@ -87,20 +138,20 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
       }
       if (!touched.size) throw new Error(`Row ${index + 1}: enter at least one field.`);
-      // External keys may address an existing record, where omitted fields stay unchanged.
-      if (row.externalKey === undefined) {
-        for (const field of model.fields) {
-          if (
-            field.required &&
-            !field.readOnly &&
-            !field.aliasOf &&
-            field.lifecycle !== "retired" &&
-            !Object.hasOwn(values, field.id)
-          )
-            throw new Error(
-              `Row ${index + 1}: ${String(field.label ?? field.name)} is required for a new record.`,
-            );
-        }
+      if (matchField !== undefined) {
+        if (!Object.hasOwn(values, matchField.id))
+          throw new Error(
+            `Row ${index + 1}: ${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
+          );
+        const filterVal = matchFilterValue(matchField, values[matchField.id]);
+        const key = JSON.stringify(filterVal);
+        if (seenMatchValues.has(key))
+          throw new Error(
+            `Row ${index + 1}: duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
+          );
+        seenMatchValues.add(key);
+      } else {
+        assertRequiredFieldsForCreate(model, values, index + 1);
       }
       const bytes = createHash("sha256")
         .update(JSON.stringify([input.requestId, model.id, index]))
@@ -119,13 +170,18 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       };
     }),
   };
-  const writes = buildWorkspaceWrites(draft).map((write, index) => {
-    const externalKey = input.rows[index]!.externalKey;
-    if (externalKey === undefined) return write;
-    const { new_record_id: _id, ...rest } = write;
-    return { ...rest, record_key: { type: "external_key" as const, value: externalKey } };
-  });
-  return { model, writes, input: { ...input, model: model.id, rows: normalizedRows } };
+  const writes = buildWorkspaceWrites(draft);
+  return {
+    model,
+    matchField,
+    writes,
+    input: {
+      ...input,
+      model: model.id,
+      ...(matchField === undefined ? {} : { matchBy: matchField.id }),
+      rows: normalizedRows,
+    },
+  };
 }
 
 /** Member write composition. The host supplies authority; the kernel enforces the actor boundary. */
@@ -135,15 +191,54 @@ export async function applyRecordImport(
   input: RecordImport,
   options: { preview?: boolean; mode?: "mainline" | "draft"; schemaRevisionId?: string } = {},
 ) {
-  const { model, writes } = prepareRecordImport(definition, input);
+  const { model, matchField, writes: preparedWrites } = prepareRecordImport(definition, input);
   await context.authorize(`${model.id}.create`);
-  if (input.rows.some((row) => row.externalKey !== undefined))
+  if (matchField !== undefined) {
+    await context.authorize(`${model.id}.read`);
     await context.authorize(`${model.id}.update`);
+  }
   return context.transaction(async (db) => {
     const active = (await db.call("kernel_read_active_schema_revision", {})) as {
       schema_revision_id: string;
     };
     const schemaRevisionId = options.schemaRevisionId ?? String(active.schema_revision_id);
+    let writes = preparedWrites;
+    if (matchField !== undefined) {
+      const resolved = [];
+      for (let index = 0; index < preparedWrites.length; index++) {
+        const write = preparedWrites[index]!;
+        const filterVal = matchFilterValue(matchField, write.values?.[matchField.id]);
+        const matches = (await db.call("kernel_data_query", {
+          kind: "list",
+          schema_version: definition.schemaVersion,
+          model_id: model.id,
+          as_of: input.asOf,
+          where: [{ field: matchField.id, op: "eq", value: filterVal }],
+          select: ["$id"],
+          limit: 2,
+        })) as { record_id: string }[];
+        if (matches.length > 1)
+          throw new WorkSessionToolInputError(
+            `Row ${index + 1}: multiple records match ${String(matchField.label ?? matchField.name)}.`,
+          );
+        if (matches.length === 1) {
+          if (matches[0]!.record_id === write.new_record_id) {
+            // Exact idempotent retry of a create write: preserve new_record_id so the kernel fingerprint matches.
+            resolved.push(write);
+          } else {
+            const { new_record_id: _id, ...rest } = write;
+            resolved.push({
+              ...rest,
+              record_key: { type: "record_id" as const, value: matches[0]!.record_id },
+            });
+          }
+        } else {
+          assertRequiredFieldsForCreate(model, write.values ?? {}, index + 1);
+          resolved.push(write);
+        }
+      }
+      writes = resolved;
+    }
     const request = {
       schema_revision_id: schemaRevisionId,
       actor_id: db.actorId,

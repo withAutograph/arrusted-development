@@ -1,8 +1,7 @@
 import { inferCsvDelimiter, parseCsv } from "../engines/csv-parser/index";
 
 /** Deterministic CSV entry, shared by the browser and MCP. Empty cells are omitted. */
-export type MappedImportRow = { values: Record<string, unknown>; externalKey?: string };
-export const externalKeyColumn = "$externalKey";
+export type MappedImportRow = { values: Record<string, unknown> };
 export const maxImportRows = 100;
 export const maxImportBytes = 512 * 1024;
 
@@ -18,7 +17,7 @@ export function readImportCsv(csv: string) {
   return parsed;
 }
 
-/** A source column maps to a public field name/id, or the kernel's external key. */
+/** A source column maps to a public field name or id. */
 export function mapImportCsv(csv: string, mapping: Record<string, string>): MappedImportRow[] {
   const parsed = readImportCsv(csv);
   if (!mapping || typeof mapping !== "object" || Array.isArray(mapping))
@@ -33,18 +32,11 @@ export function mapImportCsv(csv: string, mapping: Record<string, string>): Mapp
     throw new Error("Unknown CSV column mapping.");
   if (new Set(targets.map(([, target]) => target)).size !== targets.length)
     throw new Error("Map each destination field only once.");
-  const seen = new Set<string>();
-  return parsed.rows.map((source, index) => {
+  return parsed.rows.map((source) => {
     const row: MappedImportRow = { values: {} };
     for (const [column, target] of targets) {
       const value = source[column] ?? "";
-      if (target === externalKeyColumn) {
-        if (!value.trim()) throw new Error(`Row ${index + 2}: external key is empty.`);
-        if (seen.has(value))
-          throw new Error(`Row ${index + 2}: duplicate external key in this file.`);
-        seen.add(value);
-        row.externalKey = value;
-      } else if (value !== "")
+      if (value !== "")
         Object.defineProperty(row.values, target, {
           value,
           enumerable: true,

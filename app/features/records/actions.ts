@@ -5,9 +5,13 @@ import {
   prepareRecordImport,
   type RecordImport,
 } from "@autograph/work-session-tools/records";
+import { WorkSessionToolInputError } from "@autograph/work-session-tools/labels";
 import { definition, withActionData } from "../../app/data/canvas";
 
 function validationFailure(error: unknown): { error: string } {
+  if (error instanceof WorkSessionToolInputError) {
+    return { error: error.message };
+  }
   if (error && typeof error === "object" && "envelope" in error) {
     const envelope = error.envelope as {
       code?: string;

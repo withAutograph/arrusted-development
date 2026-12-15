@@ -26,7 +26,7 @@ let created = false;
 const run = (
   table: string,
   csv: string,
-  key: string | false = "key",
+  matchBy: string | false = "code",
   extraEnv: Record<string, string> = {},
 ) => {
   const file = path.join(directory, "records.csv");
@@ -42,7 +42,7 @@ const run = (
       path.join(repositoryRoot, "app/scripts/records-import.ts"),
       table,
       file,
-      ...(key ? ["--key", key] : []),
+      ...(matchBy ? ["--match", matchBy] : []),
     ],
     {
       cwd: directory,
@@ -64,7 +64,7 @@ manifest: #AppManifest & {
  models: [for modelId in ["contact", "company"] {id: modelId, kind: "entity", label: modelId, fields: [
   {id: "name", label: "Name", type: "text", required: true},
   {id: "copied", label: "Copied", type: "text"},
-  {id: "code", label: "Code", type: "text"}
+  {id: "code", label: "Code", type: "text", is_unique: true}
  ]}]
 }`,
   );
@@ -102,9 +102,11 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 suite(
-  "builder command imports 50 contacts / 20 companies, fills by key, and audits the member",
+  "builder command imports 50 contacts / 20 companies, fills by is_unique match, and audits the member",
   async () => {
-    expect(run("contact", "key,name\nc1,Before signup").stderr).toContain("Sign up as the builder");
+    expect(run("contact", "code,name\nc1,Before signup").stderr).toContain(
+      "Sign up as the builder",
+    );
     await pool.query(`insert into public."user" (id,name,email,"emailVerified") values ('builder','Builder','builder@test.invalid',true), ('later','Later','later@test.invalid',true);
     insert into public.organization (id,name,slug,"createdAt") values ('starter','CRM','starter',now());
     insert into public.member (id,"organizationId","userId",role,"createdAt") values ('builder','starter','builder','member','2026-01-01'), ('later','starter','later','member','2026-02-01')`);
@@ -114,9 +116,9 @@ suite(
     ] as const) {
       const result = run(
         table,
-        `${table === "company" ? "code" : "key"},name\n` +
+        `code,name\n` +
           Array.from({ length: count }, (_, i) => `${table}-${i},Name ${i}`).join("\n"),
-        table === "company" ? "code" : "key",
+        "code",
       );
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
@@ -149,9 +151,9 @@ suite(
       ).rows,
     ).toEqual([{ code: "company-0", copied: "Updated" }]);
     const fill =
-      "key,copied\n" + Array.from({ length: 50 }, (_, i) => `contact-${i},Name ${i}`).join("\n");
-    expect(run("contact", fill).status).toBe(0);
-    expect(run("contact", fill).status).toBe(0);
+      "code,copied\n" + Array.from({ length: 50 }, (_, i) => `contact-${i},Name ${i}`).join("\n");
+    expect(run("contact", fill, "code").status).toBe(0);
+    expect(run("contact", fill, "code").status).toBe(0);
     expect(
       (
         await pool.query(
@@ -167,8 +169,9 @@ suite(
       ).rows,
     ).toEqual([{ actor_id: "builder", source_kind: "builder-import" }]);
     expect(run("company", "name\nNo key", false).status).toBe(0);
-    expect(run("contact", "key,name\ndup,A\ndup,B").stderr).toContain("duplicate external key");
-    expect(run("contact", "key,unknown\nnew,value").status).toBe(1);
+    expect(run("contact", "code,name\ndup,A\ndup,B", "code").stderr).toMatch(/duplicate/i);
+    expect(run("contact", "name\nA", "name").stderr).toContain("is_unique");
+    expect(run("contact", "code,unknown\nnew,value", "code").status).toBe(1);
     expect((await pool.query("select count(*)::int count from contact_record")).rows[0].count).toBe(
       50,
     );
@@ -202,7 +205,7 @@ suite(
         releaseDirectory,
         table: "company",
         csv: "code,name\nwrong-db,Wrong DB",
-        key: "code",
+        matchBy: "code",
         authSchema: "auth_scoped",
       }),
     ).rejects.toThrow(/APP_DATABASE_URL must target the same PostgreSQL database and endpoint/);

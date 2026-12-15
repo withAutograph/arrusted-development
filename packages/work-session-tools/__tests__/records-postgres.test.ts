@@ -47,19 +47,23 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
   const mapped = {
     ...input,
     requestId: randomUUID(),
+    matchBy: "code",
     rows: mapImportCsv("key,person,points\nimport-1,Alex,3\nimport-2,Chris,4", {
-      key: "$externalKey",
+      key: "code",
       person: "owner",
       points: "score",
     }),
   };
-  await applyRecordImport(app.definition, context, mapped);
+  const firstMatched = await applyRecordImport(app.definition, context, mapped);
+  expect(await list()).toHaveLength(3);
+  // Exact idempotent replay of a matchBy create preserves the request fingerprint.
+  expect(await applyRecordImport(app.definition, context, mapped)).toEqual(firstMatched);
   expect(await list()).toHaveLength(3);
   await applyRecordImport(app.definition, context, {
     ...mapped,
     requestId: randomUUID(),
     rows: mapImportCsv("key,person,points\nimport-1,Alex,5\nimport-2,Chris,6", {
-      key: "$externalKey",
+      key: "code",
       person: "owner",
       points: "score",
     }),
@@ -68,7 +72,7 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
   expect((await list()).find((row) => row.owner === "Alex")?.score).toBe("5");
   await expect(
     applyRecordImport(app.definition, context, {
-      ...mapped,
+      ...input,
       requestId: randomUUID(),
       rows: [{ values: { Owner: "Okay" } }, { values: { Score: "7" } }],
     }),
