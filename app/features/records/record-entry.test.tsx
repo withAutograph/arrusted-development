@@ -26,25 +26,49 @@ test("human previews create values and retries the exact save payload after an u
   expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(true);
   mocks.save.mockRejectedValueOnce(new Error("Connection lost; retry Save"));
   mocks.save.mockResolvedValueOnce({ count: 1, changeSetId: 42 });
-  fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
   await screen.findByRole("alert");
-  fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
   await screen.findByText("1 row saved. Change 42.");
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
   expect(mocks.refresh).toHaveBeenCalledOnce();
 });
-test("CSV column mapping previews only mapped fields and external keys before apply", async () => {
-  open();
+test("CSV column mapping previews mapped fields and optional is_unique matchBy without external key", async () => {
+  const modelsWithUnique = [
+    {
+      ...definition.models[0],
+      fields: [
+        ...definition.models[0].fields,
+        {
+          id: "code",
+          name: "code",
+          label: "Code",
+          type: "text" as const,
+          required: false,
+          readOnly: false,
+          is_unique: true,
+        },
+      ],
+    },
+  ];
+  render(<RecordEntry models={modelsWithUnique} initialDate="2026-11-19" />);
+  fireEvent.click(screen.getByText("Add records or import CSV"));
+  mocks.preview.mockImplementation(async (input) => ({ input, schemaRevisionId: "12" }));
+  expect(screen.queryByLabelText(/External key/i)).toBeNull();
   fireEvent.change(screen.getByLabelText("Entry method"), { target: { value: "csv" } });
-  const file = new File(["person,external_key\nJane,person-1"], "people.csv", { type: "text/csv" });
-  Object.defineProperty(file, "text", { value: async () => "person,external_key\nJane,person-1" });
+  const file = new File(["person,code\nJane,person-1"], "people.csv", { type: "text/csv" });
+  Object.defineProperty(file, "text", { value: async () => "person,code\nJane,person-1" });
   fireEvent.change(screen.getByLabelText("CSV file"), { target: { files: [file] } });
   fireEvent.change(await screen.findByLabelText("person"), { target: { value: "owner" } });
+  fireEvent.change(screen.getByLabelText("Match existing by (optional)"), {
+    target: { value: "code" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
   await screen.findByRole("heading", { name: /Review 1 row/ });
-  expect(mocks.preview.mock.calls[0]?.[0].rows).toEqual([
-    { values: { owner: "Jane" }, externalKey: "person-1" },
-  ]);
+  expect(mocks.preview.mock.calls[0]?.[0]).toMatchObject({
+    matchBy: "code",
+    rows: [{ values: { owner: "Jane", code: "person-1" } }],
+  });
   expect(mocks.save).not.toHaveBeenCalled();
 });
 test("Claude proposal is explicit human preview and can be saved as a native draft", async () => {

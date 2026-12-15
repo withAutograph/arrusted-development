@@ -47,9 +47,9 @@ The tables page discovers every model from the compiled definition. Opening a
 table creates a dated Canvas session with that model. The existing Canvas
 supplies grids, draft review and history. Every table page and Canvas session
 also provides record creation and CSV import: map columns, preview, then apply
-directly or save native drafts. Imports accept up to 100 rows / 512 KiB. Map an
-external key column to update existing records on repeated imports; duplicate
-keys within one file are refused. The same kernel write path validates both
+directly or save native drafts. Imports accept up to 100 rows / 512 KiB. Choose
+an editable `is_unique` field to update existing records on repeated imports; duplicate
+match values within one file are refused. The same kernel write path validates both
 creation and imports. The Overview custom section remains a generated-operations
 example. Session creation keeps its
 request ID on retries. `app/(sections)/overview/page.tsx` is an ordinary custom
@@ -69,12 +69,12 @@ applies or saves drafts. Agents still cannot persist new-record drafts: native
 session staging supports existing rows only. Existing `stage_changes` and
 `create_rule` tools can copy/fill existing fields for a member to review and Save.
 From the builder terminal, `MIGRATION_DATABASE_URL` (owner connection) plus
-`bun run records:import <table> <file.csv> [--key column]` persists ordinary kernel
-writes as the deployment's first member. Headers identify fields; a `--key` column that also names a field is stored in
-that field as well as the external key. Use external
-keys for repeat imports and copy/fill updates; blank/omitted fields stay unchanged.
-Without keys, rerunning creates new records. The owner connection stays out of
-the running app's environment.
+`bun run records:import <table> <file.csv> [--match unique_field]` persists ordinary kernel
+writes as the deployment's first member. Headers identify fields; pass `--match <field>`
+for any editable `is_unique: true` field on the table to update matching records on repeat
+imports and copy/fill updates (blank/omitted fields stay unchanged). Without `--match`,
+rerunning creates new records with client-generated UUIDs (`new_record_id`). The owner
+connection stays out of the running app's environment.
 
 Public signup is closed by default (`APP_ALLOW_SIGN_UP=true` in `.env.example`
 enables it for local onboarding; omit it or set `APP_ALLOW_SIGN_UP=false` after

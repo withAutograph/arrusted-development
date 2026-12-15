@@ -68,15 +68,15 @@ removal is "just to tidy up", show what it touches (step 4) and suggest
 leaving it.
 
 **Copying values** for a type change is a records change, not a migration:
-after the new field is live, prepare a CSV keyed by the records’ external keys
-and run `bun run records:import <table> <file.csv> --key <column>` with
-`MIGRATION_DATABASE_URL` set to the deployment owner connection in the builder terminal.
-Headers name fields; the key column also writes its value when it names a field.
-The key addresses existing rows, omitted/empty
+after the new field is live, prepare a CSV keyed by an editable `is_unique: true`
+field on the model and run `bun run records:import <table> <file.csv> --match <unique_field>`
+with `MIGRATION_DATABASE_URL` set to the deployment owner connection in the builder terminal.
+Headers name fields; the `--match` field must be marked `is_unique: true` on the model so
+repeat imports can resolve and update existing rows by `record_id`, omitted/empty
 fields stay unchanged, and up to 100 rows / 512 KiB are accepted. The command
 acts as the deployment’s first member (the builder’s initial signup) and writes
-through the kernel. Use stable keys on the initial contact/company imports so
-later copy/fill imports update those records. Without `--key`, each run creates
+through the kernel. Include an `is_unique` field on tables that need later copy/fill
+updates. Without `--match`, each run creates
 new records. MCP proposals remain unpersisted. Alternatively, copy through generated operations
 (`createOperations`) or Claude's `stage_changes`/`create_rule` tools for existing
 rows; a member reviews and saves staged edits. Preview converted values and list

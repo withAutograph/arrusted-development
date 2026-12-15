@@ -47,28 +47,57 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
   const mapped = {
     ...input,
     requestId: randomUUID(),
+    matchBy: "code",
     rows: mapImportCsv("key,person,points\nimport-1,Alex,3\nimport-2,Chris,4", {
-      key: "$externalKey",
+      key: "code",
       person: "owner",
       points: "score",
     }),
   };
-  await applyRecordImport(app.definition, context, mapped);
-  expect(await list()).toHaveLength(3);
-  await applyRecordImport(app.definition, context, {
-    ...mapped,
-    requestId: randomUUID(),
-    rows: mapImportCsv("key,person,points\nimport-1,Alex,5\nimport-2,Chris,6", {
-      key: "$externalKey",
-      person: "owner",
-      points: "score",
-    }),
+  const firstPreview = await applyRecordImport(app.definition, context, mapped, { preview: true });
+  const firstMatched = await applyRecordImport(app.definition, context, firstPreview.input, {
+    schemaRevisionId: firstPreview.schemaRevisionId,
   });
   expect(await list()).toHaveLength(3);
+  // Exact idempotent replay of the resolved create payload preserves the request fingerprint.
+  expect(
+    await applyRecordImport(app.definition, context, firstPreview.input, {
+      schemaRevisionId: firstPreview.schemaRevisionId,
+    }),
+  ).toEqual(firstMatched);
+  expect(await list()).toHaveLength(3);
+  const updatePreview = await applyRecordImport(
+    app.definition,
+    context,
+    {
+      ...mapped,
+      requestId: randomUUID(),
+      rows: mapImportCsv("key,person,points\nimport-1,Alex,5\nimport-2,Chris,6", {
+        key: "code",
+        person: "owner",
+        points: "score",
+      }),
+    },
+    { preview: true },
+  );
+  const updateSaved = await applyRecordImport(app.definition, context, updatePreview.input);
+  expect(await list()).toHaveLength(3);
   expect((await list()).find((row) => row.owner === "Alex")?.score).toBe("5");
+  // Rename the matched unique field after apply, then retry the exact resolved payload:
+  // idempotency recovery must succeed without re-querying the mutated match field.
+  await applyRecordImport(app.definition, context, {
+    ...input,
+    requestId: randomUUID(),
+    rows: [
+      { recordId: updatePreview.input.rows[0]!.recordId, values: { code: "import-1-renamed" } },
+    ],
+  });
+  expect(await applyRecordImport(app.definition, context, updatePreview.input)).toEqual(
+    updateSaved,
+  );
   await expect(
     applyRecordImport(app.definition, context, {
-      ...mapped,
+      ...input,
       requestId: randomUUID(),
       rows: [{ values: { Owner: "Okay" } }, { values: { Score: "7" } }],
     }),

@@ -3,12 +3,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { DataModel } from "arrusted/data";
 import type { RecordImport } from "@autograph/work-session-tools/records";
-import {
-  externalKeyColumn,
-  mapImportCsv,
-  maxImportBytes,
-  readImportCsv,
-} from "@autograph/csv-workspace/mapping";
+import { mapImportCsv, maxImportBytes, readImportCsv } from "@autograph/csv-workspace/mapping";
 import { previewRecords, saveRecords } from "./actions";
 
 function previewValue(value: unknown) {
@@ -35,14 +30,15 @@ export function RecordEntry({
         field.lifecycle !== "retired" &&
         field.storage !== "custom",
     ) ?? [];
+  const uniqueFields = fields.filter((field) => field.is_unique === true);
   const [asOf, setAsOf] = useState(initialDate);
   const [entry, setEntry] = useState<"record" | "csv" | "proposal">("record");
   const [proposal, setProposal] = useState("");
   const [csv, setCsv] = useState("");
   const [headers, setHeaders] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [matchBy, setMatchBy] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
-  const [externalKey, setExternalKey] = useState("");
   const [mode, setMode] = useState<"mainline" | "draft">("mainline");
   const [review, setReview] = useState<{
     input: RecordImport;
@@ -86,10 +82,7 @@ export function RecordEntry({
                 (name) => normalize(name) === normalize(header),
               ),
             );
-            return [
-              header,
-              normalize(header) === "externalkey" ? externalKeyColumn : (field?.id ?? ""),
-            ];
+            return [header, field?.id ?? ""];
           }),
         ),
       );
@@ -111,13 +104,18 @@ export function RecordEntry({
                   values: Object.fromEntries(
                     Object.entries(values).filter(([, value]) => value !== ""),
                   ),
-                  ...(externalKey ? { externalKey } : {}),
                 },
               ];
         const input: RecordImport =
           entry === "proposal"
             ? JSON.parse(proposal)
-            : { model: modelId, asOf, requestId: crypto.randomUUID(), rows };
+            : {
+                model: modelId,
+                asOf,
+                requestId: crypto.randomUUID(),
+                ...(entry === "csv" && matchBy ? { matchBy } : {}),
+                rows,
+              };
         if (!models.some((model) => model.id === input.model))
           throw new Error("This proposal belongs to another table. Open that table to review it.");
         const result = await previewRecords(input, mode);
@@ -147,7 +145,7 @@ export function RecordEntry({
         );
         setReview(null);
         setValues({});
-        setExternalKey("");
+        setMatchBy("");
         setCsv("");
         setHeaders([]);
         router.refresh();
@@ -169,6 +167,7 @@ export function RecordEntry({
               onChange={(event) => {
                 setModelId(event.target.value);
                 setValues({});
+                setMatchBy("");
                 setCsv("");
                 setHeaders([]);
                 resetReview();
@@ -209,10 +208,6 @@ export function RecordEntry({
         </label>
         {entry === "record" ? (
           <>
-            <label>
-              External key (optional)
-              <input value={externalKey} onChange={(event) => setExternalKey(event.target.value)} />
-            </label>
             {fields.map((field) => (
               <label key={field.id}>
                 {String(field.label ?? field.name)}
@@ -282,9 +277,23 @@ export function RecordEntry({
               />
             </label>
             <p>
-              Up to 100 rows. Map an external key to update matching records on repeat imports.
-              Duplicate keys within a file are refused. Empty cells leave existing values unchanged.
+              Up to 100 rows. Choose a unique field to update matching records on repeat imports.
+              Duplicate match values within a file are refused. Empty cells leave existing values
+              unchanged.
             </p>
+            {uniqueFields.length > 0 ? (
+              <label>
+                Match existing by (optional)
+                <select value={matchBy} onChange={(event) => setMatchBy(event.target.value)}>
+                  <option value="">Always create new records</option>
+                  {uniqueFields.map((field) => (
+                    <option key={field.id} value={field.id}>
+                      {String(field.label ?? field.name)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             {headers.map((header) => (
               <label key={header}>
                 {header}
@@ -295,7 +304,6 @@ export function RecordEntry({
                   }
                 >
                   <option value="">Skip column</option>
-                  <option value={externalKeyColumn}>External key</option>
                   {fields.map((field) => (
                     <option key={field.id} value={field.id}>
                       {String(field.label ?? field.name)}
@@ -330,14 +338,16 @@ export function RecordEntry({
             {review.mode === "draft"
               ? "Save these rows as drafts for review in Canvas."
               : "Apply these rows directly."}{" "}
-            Rows with external keys update matching records; other rows create records.
+            {review.input.rows.some((row) => row.recordId !== undefined)
+              ? "Matched rows update existing records; other rows create new records."
+              : "Each row creates a new record."}
           </p>
           <div className="record-preview">
             <table>
               <thead>
                 <tr>
                   <th>Row</th>
-                  <th>External key</th>
+                  <th>Action</th>
                   {reviewFields.map((field) => (
                     <th key={field.id}>{String(field.label ?? field.name)}</th>
                   ))}
@@ -347,7 +357,7 @@ export function RecordEntry({
                 {review.input.rows.map((row, index) => (
                   <tr key={index}>
                     <td>{index + 1}</td>
-                    <td>{row.externalKey ?? "New record"}</td>
+                    <td>{row.recordId ? "Update" : "New record"}</td>
                     {reviewFields.map((field) => (
                       <td key={field.id}>{previewValue(row.values[field.id])}</td>
                     ))}

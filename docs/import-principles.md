@@ -78,8 +78,9 @@ Models without an identity policy are still searchable read-only reference
 context. They are not authorable merely because the active schema exposes
 them. Aliases are ordinary fields only when the domain policy declares them as
 identity evidence; there is no special confirmation machine or hidden identity
-store. `external_key` remains a kernel addressing mechanism, not inferred CSV
-business identity.
+store. Repeat-import matching uses explicit `is_unique` schema fields (`matchBy`)
+resolving to `record_id` updates or `new_record_id` creates rather than legacy
+`external_key` values.
 
 ## Authority and layering
 

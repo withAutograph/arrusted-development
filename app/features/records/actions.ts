@@ -5,9 +5,13 @@ import {
   prepareRecordImport,
   type RecordImport,
 } from "@autograph/work-session-tools/records";
+import { WorkSessionToolInputError } from "@autograph/work-session-tools/labels";
 import { definition, withActionData } from "../../app/data/canvas";
 
 function validationFailure(error: unknown): { error: string } {
+  if (error instanceof WorkSessionToolInputError) {
+    return { error: error.message };
+  }
   if (error && typeof error === "object" && "envelope" in error) {
     const envelope = error.envelope as {
       code?: string;
@@ -20,6 +24,7 @@ function validationFailure(error: unknown): { error: string } {
         "record_target_missing",
         "schema_drift",
         "stale_base",
+        "unique_field_conflict",
       ].includes(envelope.code ?? "")
     ) {
       return {
@@ -47,7 +52,7 @@ export async function previewRecords(input: RecordImport, mode: "mainline" | "dr
         preview: true,
         mode,
       });
-      return { ...result, input: prepared.input };
+      return result;
     } catch (error) {
       return validationFailure(error);
     }
