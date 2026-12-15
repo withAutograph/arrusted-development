@@ -338,8 +338,8 @@ export function RecordEntry({
             {review.mode === "draft"
               ? "Save these rows as drafts for review in Canvas."
               : "Apply these rows directly."}{" "}
-            {review.input.matchBy
-              ? `Rows matching an existing ${review.input.matchBy} update that record; unmatched rows create new records.`
+            {review.input.rows.some((row) => row.recordId !== undefined)
+              ? "Matched rows update existing records; other rows create new records."
               : "Each row creates a new record."}
           </p>
           <div className="record-preview">
@@ -347,6 +347,7 @@ export function RecordEntry({
               <thead>
                 <tr>
                   <th>Row</th>
+                  <th>Action</th>
                   {reviewFields.map((field) => (
                     <th key={field.id}>{String(field.label ?? field.name)}</th>
                   ))}
@@ -356,6 +357,7 @@ export function RecordEntry({
                 {review.input.rows.map((row, index) => (
                   <tr key={index}>
                     <td>{index + 1}</td>
+                    <td>{row.recordId ? "Update" : "New record"}</td>
                     {reviewFields.map((field) => (
                       <td key={field.id}>{previewValue(row.values[field.id])}</td>
                     ))}

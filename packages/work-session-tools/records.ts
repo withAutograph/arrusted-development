@@ -48,7 +48,7 @@ function matchFilterValue(field: DataField, encoded: unknown): string | boolean 
     !("type" in encoded) ||
     !("value" in encoded)
   )
-    throw new Error(`Field ${field.id} cannot be used for import matching.`);
+    throw new WorkSessionToolInputError(`Field ${field.id} cannot be used for import matching.`);
   const value = (encoded as { type: string; value: unknown }).value;
   if (field.type === "relation") {
     if (
@@ -58,10 +58,12 @@ function matchFilterValue(field: DataField, encoded: unknown): string | boolean 
       typeof (value as { value?: unknown }).value === "string"
     )
       return (value as { value: string }).value;
-    throw new Error(`Relation match field ${field.id} requires a record_id.`);
+    throw new WorkSessionToolInputError(`Relation match field ${field.id} requires a record_id.`);
   }
   if (typeof value === "string" || typeof value === "boolean") return value;
-  throw new Error(`Field ${field.id} (${field.type}) cannot be used for import matching.`);
+  throw new WorkSessionToolInputError(
+    `Field ${field.id} (${field.type}) cannot be used for import matching.`,
+  );
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -284,11 +286,12 @@ export async function applyRecordImport(
       options.preview ? "kernel_validate_change_set_dry_run" : "kernel_apply_change_set",
       request,
     )) as { id: number };
+    const { matchBy: _resolvedMatchBy, ...frozenInput } = preparedInput;
     return {
       changeSetId: result.id,
       schemaRevisionId,
       count: writes.length,
-      input: { ...preparedInput, rows: resolvedRows },
+      input: { ...frozenInput, rows: resolvedRows },
     };
   });
 }
