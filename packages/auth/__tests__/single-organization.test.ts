@@ -21,10 +21,16 @@ describe.skipIf(!testUrl)("single-organization sign-in and OAuth", () => {
     const url = new URL(testUrl!);
     if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
       throw new Error("Local test database required");
-    admin = new Pool({ connectionString: url.toString() });
+    const ignoreAdminTermination = (p: Pool) => {
+      p.on("error", (error: Error & { code?: string }) => {
+        if (error.code !== "57P01") throw error;
+      });
+      return p;
+    };
+    admin = ignoreAdminTermination(new Pool({ connectionString: url.toString() }));
     await admin.query(`create database ${name}`);
     url.pathname = `/${name}`;
-    pool = new Pool({ connectionString: url.toString() });
+    pool = ignoreAdminTermination(new Pool({ connectionString: url.toString() }));
     await pool.query(await readFile(new URL("../schema.sql", import.meta.url), "utf8"));
     identity = createSingleOrganizationAuth({
       database: pool,

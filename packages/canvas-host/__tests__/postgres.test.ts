@@ -303,6 +303,9 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
         runtime: foundation.events().runtime,
         connect: async (runtime) => {
           const client = new Client({ connectionString: runtime.databaseUrl });
+          client.on("error", (error: Error & { code?: string }) => {
+            if (error.code !== "57P01") throw error;
+          });
           await client.connect();
           const end = client.end.bind(client);
           return Object.assign(client as unknown as WorkSessionListener, {

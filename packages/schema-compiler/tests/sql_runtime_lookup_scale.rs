@@ -154,7 +154,7 @@ fn generated_lookup_scale_benchmark_uses_runtime_roles_and_bounded_apis() {
                 .get(0);
             client
                 .batch_execute(&format!(
-                    "create role \"{principal}\" login password '{password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{principal}\"; grant \"{runtime_role}\" to \"{principal}\"; create role \"{admin_principal}\" login password '{admin_password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{admin_principal}\"; grant \"{schema_admin_role}\" to \"{admin_principal}\"; create role \"{installer_principal}\" login password '{installer_password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{installer_principal}\"; grant \"{execution_role}\" to \"{installer_principal}\""
+                    "select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database())); create role \"{principal}\" login password '{password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{principal}\"; grant \"{runtime_role}\" to \"{principal}\"; create role \"{admin_principal}\" login password '{admin_password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{admin_principal}\"; grant \"{schema_admin_role}\" to \"{admin_principal}\"; create role \"{installer_principal}\" login password '{installer_password}' nosuperuser nocreatedb nocreaterole noreplication nobypassrls; grant connect on database \"{database_name}\" to \"{installer_principal}\"; grant \"{execution_role}\" to \"{installer_principal}\""
                 ))
                 .map_err(|error| format!("provision restricted benchmark principals: {error:?}"))?;
             let binding: Value = client
@@ -1250,7 +1250,7 @@ fn generated_lookup_scale_benchmark_uses_runtime_roles_and_bounded_apis() {
 
     let _ = client.batch_execute("rollback; set search_path to public");
     let cleanup = client.batch_execute(&format!(
-        "set search_path to public; drop schema \"{schema_name}\" cascade; revoke connect on database \"{database_name}\" from \"{principal}\", \"{admin_principal}\", \"{installer_principal}\"; drop role if exists \"{principal}\"; drop role if exists \"{admin_principal}\"; drop role if exists \"{installer_principal}\""
+        "set search_path to public; drop schema \"{schema_name}\" cascade; select pg_advisory_xact_lock(hashtext('test_db_acl:' || current_database())); revoke connect on database \"{database_name}\" from \"{principal}\", \"{admin_principal}\", \"{installer_principal}\"; drop role if exists \"{principal}\"; drop role if exists \"{admin_principal}\"; drop role if exists \"{installer_principal}\""
     ));
     cleanup.expect("drop scale schema and benchmark principals");
     match result {
