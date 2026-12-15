@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export {
@@ -10,35 +9,33 @@ export {
   type CanvasFrameConfig,
 } from "../../../../canvas-host/mcp-app/resource";
 
-let cachedHtml: string | undefined;
-
-function resolveMcpAppHtmlPath(): string {
-  // Only this packaged path uses a static `new URL(..., import.meta.url)` so
-  // Next.js / Vercel NFT file tracing includes assets/mcp-app.html without
-  // failing on monorepo-only paths in external npm installs.
-  const packagedUrl = new URL("../../assets/mcp-app.html", import.meta.url);
-  if (packagedUrl.protocol === "file:") {
-    const packaged = fileURLToPath(packagedUrl);
-    if (existsSync(packaged)) return packaged;
-    const workspaceFallback = path.resolve(
-      path.dirname(packaged),
-      "../../../canvas-host/dist/mcp-app.html",
-    );
-    if (existsSync(workspaceFallback)) return workspaceFallback;
-  }
-  throw new Error(
-    "Packaged Canvas MCP App bundle (assets/mcp-app.html) was not found. " +
-      "Ensure `arrusted` is built and assets/mcp-app.html is present.",
-  );
-}
+let cachedHtml: string | null | undefined;
+let warnedMissing = false;
 
 /**
  * Reads and memoizes the packaged MIT community Canvas MCP App HTML bundle
- * (`assets/mcp-app.html`) for serving via `createCanvasHost({ data: { chat: () => ({ html: readCanvasMcpAppHtml, ... }) } })`.
+ * (`assets/mcp-app.html`). Returns `null` (with a one-time warning) when the
+ * asset is absent so `createCanvasHost` degrades cleanly to text-only MCP tools
+ * instead of failing the MCP endpoint.
  */
-export async function readCanvasMcpAppHtml(): Promise<string> {
-  if (cachedHtml === undefined) {
-    cachedHtml = readFileSync(resolveMcpAppHtmlPath(), "utf8");
+export async function readCanvasMcpAppHtml(): Promise<string | null> {
+  if (cachedHtml !== undefined) return cachedHtml;
+  // Static `new URL(..., import.meta.url)` so Next.js / Vercel NFT file tracing
+  // includes assets/mcp-app.html automatically.
+  const packagedUrl = new URL("../../assets/mcp-app.html", import.meta.url);
+  if (packagedUrl.protocol === "file:") {
+    const packaged = fileURLToPath(packagedUrl);
+    if (existsSync(packaged)) {
+      cachedHtml = readFileSync(packaged, "utf8");
+      return cachedHtml;
+    }
   }
-  return cachedHtml;
+  if (!warnedMissing) {
+    warnedMissing = true;
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
+    );
+  }
+  return null;
 }

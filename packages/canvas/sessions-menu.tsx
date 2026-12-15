@@ -11,7 +11,7 @@ import {
 import { ChevronDown, Plus, Search } from "@autograph/icons";
 import type { WorkSessionRequest } from "@autograph/generated-app-runtime/data";
 
-import { formatAgentSessionPrompt } from "./agent-handoff";
+import { CopySessionButton } from "./agent-handoff";
 import {
   failureMessage,
   type CanvasClient,
@@ -331,27 +331,13 @@ export function SessionsMenu({
                           >
                             Duplicate
                           </Button>
-                          <Button
+                          <CopySessionButton
                             intent="secondary"
+                            sessionId={item.id}
                             size="xs"
-                            onClick={() => {
-                              void (async () => {
-                                const prompt = formatAgentSessionPrompt({
-                                  sessionId: item.id,
-                                  title: item.title,
-                                });
-                                try {
-                                  await navigator.clipboard.writeText(prompt);
-                                  setRow(null);
-                                  toast.success("Copied session prompt for an agent");
-                                } catch {
-                                  toast.warning("Could not copy to clipboard");
-                                }
-                              })();
-                            }}
-                          >
-                            Copy for agent
-                          </Button>
+                            title={item.title}
+                            onCopied={() => setRow(null)}
+                          />
                           <Button
                             intent="secondary"
                             size="xs"

@@ -34,7 +34,15 @@ export function CopySessionButton({
   title,
   mcpUrl,
   label = "Copy for agent",
-}: AgentSessionPromptInput & { label?: string }) {
+  intent = "ghost",
+  size = "sm",
+  onCopied,
+}: AgentSessionPromptInput & {
+  label?: string;
+  intent?: "ghost" | "secondary";
+  size?: "xs" | "sm";
+  onCopied?: () => void;
+}) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -51,16 +59,17 @@ export function CopySessionButton({
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
+      onCopied?.();
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 2000);
       toast.success("Copied session prompt for an agent");
     } catch {
       toast.warning("Could not copy to clipboard");
     }
-  }, [mcpUrl, sessionId, title, toast]);
+  }, [mcpUrl, onCopied, sessionId, title, toast]);
 
   return (
-    <Button intent="ghost" size="sm" onClick={() => void onCopy()}>
+    <Button intent={intent} size={size} onClick={() => void onCopy()}>
       {copied ? "Copied" : label}
     </Button>
   );
