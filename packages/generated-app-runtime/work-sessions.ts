@@ -71,6 +71,8 @@ export type WorkSession = {
   pinned: boolean;
   status: string;
   revision: number;
+  created_at?: string;
+  updated_at?: string;
   overlay: WorkChange[];
   rules: Record<string, WorkRule & { author_principal: string; author_kind: "human" | "agent" }>;
   threads: Record<string, WorkJson>;

@@ -37,5 +37,6 @@ export async function readCanvasMcpAppHtml(): Promise<string | null> {
       "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
     );
   }
+  cachedHtml = null;
   return null;
 }
