@@ -1,5 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export {
@@ -13,46 +12,31 @@ export {
 let cachedHtml: string | null | undefined;
 let warnedMissing = false;
 
-function resolveMcpAppHtmlPath(): string | null {
-  try {
-    const packagedUrl = new URL("../../assets/mcp-app.html", import.meta.url);
-    if (packagedUrl.protocol === "file:") {
-      const packaged = fileURLToPath(packagedUrl);
-      if (existsSync(packaged)) return packaged;
-    }
-  } catch {
-    // Fall through to cwd node_modules lookup when bundled into a server chunk.
-  }
-  for (const candidate of [
-    path.resolve(process.cwd(), "node_modules/arrusted/assets/mcp-app.html"),
-    path.resolve(process.cwd(), "assets/mcp-app.html"),
-  ]) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
 /**
  * Reads and memoizes the packaged MIT community Canvas MCP App HTML bundle
- * (`assets/mcp-app.html`). Returns `null` (with a one-time warning) when the
- * asset is absent so `createCanvasHost` degrades cleanly to text-only MCP tools
- * instead of failing the MCP endpoint.
+ * (`assets/mcp-app.html`) via a static `new URL(..., import.meta.url)` asset
+ * reference so Next.js / Turbopack emits and traces it automatically. Returns
+ * `null` (with a one-time warning) when the asset is absent so
+ * `createCanvasHost` degrades cleanly to text-only MCP tools instead of
+ * failing the MCP endpoint.
  */
 export async function readCanvasMcpAppHtml(): Promise<string | null> {
   if (cachedHtml !== undefined) return cachedHtml;
-  const resolved = resolveMcpAppHtmlPath();
-  if (resolved !== null) {
-    // Explicit tracing is handled by `nextAppConfig` (`outputFileTracingIncludes`).
-    cachedHtml = readFileSync(/*turbopackIgnore: true*/ resolved, "utf8");
-    return cachedHtml;
-  }
-  if (!warnedMissing) {
-    warnedMissing = true;
-    // eslint-disable-next-line no-console
-    console.warn(
-      "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
+  try {
+    cachedHtml = readFileSync(
+      fileURLToPath(new URL("../../assets/mcp-app.html", import.meta.url).href),
+      "utf8",
     );
+    return cachedHtml;
+  } catch {
+    if (!warnedMissing) {
+      warnedMissing = true;
+      // eslint-disable-next-line no-console
+      console.warn(
+        "[arrusted/canvas/mcp-app] Packaged assets/mcp-app.html was not found; serving MCP tools in text-only mode.",
+      );
+    }
+    cachedHtml = null;
+    return null;
   }
-  cachedHtml = null;
-  return null;
 }

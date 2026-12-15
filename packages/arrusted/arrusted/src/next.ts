@@ -1,7 +1,6 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
 
 export type NextAppConfigOptions = {
@@ -88,20 +87,6 @@ export function nextAppConfig(
     };
   }
 
-  const tracedAssets: string[] = ["./.generated/release/**/*"];
-  try {
-    const candidate = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../assets/mcp-app.html",
-    );
-    if (existsSync(candidate)) {
-      const rel = path.relative(appDir, candidate).split(path.sep).join("/");
-      tracedAssets.push(rel.startsWith(".") ? rel : `./${rel}`);
-    }
-  } catch {
-    // Ignore when running outside a file URL context.
-  }
-
   return {
     poweredByHeader: false,
     ...config,
@@ -110,7 +95,12 @@ export function nextAppConfig(
     outputFileTracingRoot: tracingRoot,
     outputFileTracingIncludes: {
       ...config.outputFileTracingIncludes,
-      "/*": [...new Set([...tracedAssets, ...(config.outputFileTracingIncludes?.["/*"] ?? [])])],
+      "/*": [
+        ...new Set([
+          "./.generated/release/**/*",
+          ...(config.outputFileTracingIncludes?.["/*"] ?? []),
+        ]),
+      ],
     },
     turbopack: {
       root: tracingRoot,

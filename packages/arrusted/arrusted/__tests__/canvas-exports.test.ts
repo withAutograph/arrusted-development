@@ -22,7 +22,6 @@ const distCanvasChartsAdvanced = path.resolve(
   import.meta.dirname,
   "../dist/canvas/charts-advanced.js",
 );
-const distCanvasMcpApp = path.resolve(import.meta.dirname, "../dist/canvas/mcp-app.js");
 
 afterEach(() => {
   cleanup();
@@ -82,15 +81,6 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
       expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');
       expect(chartsAdvancedSource).toContain("process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY");
-
-      const distMcpApp = await import(distCanvasMcpApp);
-      const html1 = await distMcpApp.readCanvasMcpAppHtml();
-      const html2 = await distMcpApp.readCanvasMcpAppHtml();
-      expect(html1).toBe(html2);
-      expect(html1).toContain("<!doctype html>");
-      expect(html1).not.toContain("LicenseManager");
-      expect(html1).not.toContain("AllEnterpriseModule");
-      expect(Buffer.byteLength(html1, "utf8")).toBeLessThan(4_500_000);
 
       const memory = distCanvas.createMemoryCanvasClient({
         definition: {

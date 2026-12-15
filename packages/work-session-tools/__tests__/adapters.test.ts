@@ -477,3 +477,67 @@ test("MCP: without a built view, open_canvas answers in text and no resource is 
     await handler.close();
   }
 });
+
+test("MCP: continue_session prompt and list_sessions updated_at distinguish newer unpinned from older pinned", async () => {
+  const olderPinned = {
+    ...header,
+    id: sessionId,
+    title: "Pinned Q1",
+    pinned: true,
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+  const newerUnpinned = {
+    ...header,
+    id: "00000000-0000-4000-8000-0000000000bb",
+    title: "Active Q2",
+    pinned: false,
+    updated_at: "2026-02-01T00:00:00Z",
+  };
+  const h = fakeContext(() => [olderPinned, newerUnpinned]);
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "mcp-continue",
+    contextForTurn: () => h.context,
+    canvas: { webLink: (id) => `https://apps.test/app/${id}` },
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  try {
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((p) => p.name)).toContain("continue_session");
+    const omitted = await client.getPrompt({ name: "continue_session" });
+    expect((omitted.messages[0]!.content as { text: string }).text).toContain("list_sessions");
+    expect((omitted.messages[0]!.content as { text: string }).text).toContain("open_canvas");
+    const named = await client.getPrompt({
+      name: "continue_session",
+      arguments: { session: newerUnpinned.id },
+    });
+    expect((named.messages[0]!.content as { text: string }).text).toContain(newerUnpinned.id);
+
+    const listed = await client.callTool({ name: "list_sessions", arguments: {} });
+    expect(listed.isError).toBeFalsy();
+    const sessions = JSON.parse((listed.content as { type: string; text: string }[])[0]!.text) as {
+      session_id: string;
+      pinned: boolean;
+      updated_at?: string;
+    }[];
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toMatchObject({
+      session_id: olderPinned.id,
+      pinned: true,
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    expect(sessions[1]).toMatchObject({
+      session_id: newerUnpinned.id,
+      pinned: false,
+      updated_at: "2026-02-01T00:00:00Z",
+    });
+  } finally {
+    await client.close();
+    await handler.close();
+  }
+});
