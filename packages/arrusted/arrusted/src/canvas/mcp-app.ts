@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export {
@@ -12,6 +13,25 @@ export {
 let cachedHtml: string | null | undefined;
 let warnedMissing = false;
 
+function resolveMcpAppHtmlPath(): string | null {
+  try {
+    const packagedUrl = new URL("../../assets/mcp-app.html", import.meta.url);
+    if (packagedUrl.protocol === "file:") {
+      const packaged = fileURLToPath(packagedUrl);
+      if (existsSync(packaged)) return packaged;
+    }
+  } catch {
+    // Fall through to cwd node_modules lookup when bundled into a server chunk.
+  }
+  for (const candidate of [
+    path.resolve(process.cwd(), "node_modules/arrusted/assets/mcp-app.html"),
+    path.resolve(process.cwd(), "assets/mcp-app.html"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 /**
  * Reads and memoizes the packaged MIT community Canvas MCP App HTML bundle
  * (`assets/mcp-app.html`). Returns `null` (with a one-time warning) when the
@@ -20,15 +40,11 @@ let warnedMissing = false;
  */
 export async function readCanvasMcpAppHtml(): Promise<string | null> {
   if (cachedHtml !== undefined) return cachedHtml;
-  // Static `new URL(..., import.meta.url)` so Next.js / Vercel NFT file tracing
-  // includes assets/mcp-app.html automatically.
-  const packagedUrl = new URL("../../assets/mcp-app.html", import.meta.url);
-  if (packagedUrl.protocol === "file:") {
-    const packaged = fileURLToPath(packagedUrl);
-    if (existsSync(packaged)) {
-      cachedHtml = readFileSync(packaged, "utf8");
-      return cachedHtml;
-    }
+  const resolved = resolveMcpAppHtmlPath();
+  if (resolved !== null) {
+    // Explicit tracing is handled by `nextAppConfig` (`outputFileTracingIncludes`).
+    cachedHtml = readFileSync(/*turbopackIgnore: true*/ resolved, "utf8");
+    return cachedHtml;
   }
   if (!warnedMissing) {
     warnedMissing = true;

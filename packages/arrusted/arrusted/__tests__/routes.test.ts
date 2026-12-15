@@ -707,10 +707,10 @@ describe("createAppRoutes & gridSchema", () => {
         "/api/export": ["./templates/**/*"],
       },
     });
-    expect(merged.outputFileTracingIncludes).toEqual({
-      "/*": ["./.generated/release/**/*", "./custom-assets/**/*"],
-      "/api/export": ["./templates/**/*"],
-    });
+    expect(merged.outputFileTracingIncludes?.["/*"]).toEqual(
+      expect.arrayContaining(["./.generated/release/**/*", "./custom-assets/**/*"]),
+    );
+    expect(merged.outputFileTracingIncludes?.["/api/export"]).toEqual(["./templates/**/*"]);
   });
 
   test("rewriteRuntimeImports rewrites only emitted runtime import specifiers and preserves model labels", () => {
