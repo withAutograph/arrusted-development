@@ -60,27 +60,33 @@ export async function importRecords(input: {
     );
     const actorId = members.rows[0]?.userId;
     if (!actorId) throw new Error("Sign up as the builder before importing records.");
-    return await applyRecordImport(
-      definition,
-      runtime.dataContext({
-        actorId,
-        sourceKind: "builder-import",
-        authorize: async () => {
-          const member = await owner.query(
-            `select 1 from ${memberTable} where "organizationId"=$1 and "userId"=$2`,
-            [schema.customer_id, actorId],
-          );
-          if (!member.rowCount) throw new Error("The builder is no longer a member.");
-        },
-      }),
-      {
-        model: input.table,
-        rows,
-        ...(input.matchBy ? { matchBy: input.matchBy } : {}),
-        asOf: new Date().toISOString().slice(0, 10),
-        requestId: randomUUID(),
+    const dataContext = runtime.dataContext({
+      actorId,
+      sourceKind: "builder-import",
+      authorize: async () => {
+        const member = await owner.query(
+          `select 1 from ${memberTable} where "organizationId"=$1 and "userId"=$2`,
+          [schema.customer_id, actorId],
+        );
+        if (!member.rowCount) throw new Error("The builder is no longer a member.");
       },
-    );
+    });
+    const importInput = {
+      model: input.table,
+      rows,
+      ...(input.matchBy ? { matchBy: input.matchBy } : {}),
+      asOf: new Date().toISOString().slice(0, 10),
+      requestId: randomUUID(),
+    };
+    if (input.matchBy) {
+      const preview = await applyRecordImport(definition, dataContext, importInput, {
+        preview: true,
+      });
+      return await applyRecordImport(definition, dataContext, preview.input, {
+        schemaRevisionId: preview.schemaRevisionId,
+      });
+    }
+    return await applyRecordImport(definition, dataContext, importInput);
   } finally {
     await runtime.close();
     await owner.end();

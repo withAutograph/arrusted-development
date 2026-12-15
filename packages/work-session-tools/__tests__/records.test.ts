@@ -68,8 +68,31 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       }
       return { id: 42 };
     });
-    await applyRecordImport(uniqueDefinition, fake.context, { ...input, matchBy: "code", rows });
-    expect(fake.capabilities).toEqual(["item.create", "item.read", "item.update"]);
+    // Direct non-preview apply with unresolved matchBy is rejected so retries never re-query mutable data.
+    await expect(
+      applyRecordImport(uniqueDefinition, fake.context, { ...input, matchBy: "code", rows }),
+    ).rejects.toThrow(/Resolve matchBy via preview/);
+    expect(fake.calls).toHaveLength(0);
+
+    const preview = await applyRecordImport(
+      uniqueDefinition,
+      fake.context,
+      { ...input, matchBy: "code", rows },
+      { preview: true },
+    );
+    expect("matchBy" in preview.input).toBe(false);
+    expect(preview.input.rows[0]?.recordId).toBe(existingId);
+    expect(preview.input.rows[1]?.recordId).toBeUndefined();
+    await applyRecordImport(uniqueDefinition, fake.context, preview.input, {
+      schemaRevisionId: preview.schemaRevisionId,
+    });
+    expect(fake.capabilities).toEqual([
+      "item.create",
+      "item.read",
+      "item.update",
+      "item.create",
+      "item.update",
+    ]);
     const applied = fake.calls.find((call) => call.operation === "kernel_apply_change_set");
     const writes = applied?.input.writes as {
       record_key?: { type: string; value: string };
@@ -80,7 +103,13 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(writes[1]?.record_key).toBeUndefined();
     expect(writes[1]?.new_record_id).toBeTruthy();
   });
-  test("refuses non-unique matchBy, duplicate and empty match values, duplicate destinations, malformed dates, oversized imports", () => {
+  test("refuses legacy externalKey, non-unique matchBy, duplicate and empty match values, duplicate destinations, malformed dates, oversized imports", () => {
+    expect(() =>
+      prepareRecordImport(uniqueDefinition, {
+        ...input,
+        rows: [{ externalKey: "legacy-1", values: { Owner: "Jane" } } as never],
+      }),
+    ).toThrow(/externalKey has been retired/);
     expect(() =>
       prepareRecordImport(uniqueDefinition, {
         ...input,

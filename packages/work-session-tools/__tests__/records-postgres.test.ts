@@ -54,10 +54,17 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
       points: "score",
     }),
   };
-  const firstMatched = await applyRecordImport(app.definition, context, mapped);
+  const firstPreview = await applyRecordImport(app.definition, context, mapped, { preview: true });
+  const firstMatched = await applyRecordImport(app.definition, context, firstPreview.input, {
+    schemaRevisionId: firstPreview.schemaRevisionId,
+  });
   expect(await list()).toHaveLength(3);
-  // Exact idempotent replay of a matchBy create preserves the request fingerprint.
-  expect(await applyRecordImport(app.definition, context, mapped)).toEqual(firstMatched);
+  // Exact idempotent replay of the resolved create payload preserves the request fingerprint.
+  expect(
+    await applyRecordImport(app.definition, context, firstPreview.input, {
+      schemaRevisionId: firstPreview.schemaRevisionId,
+    }),
+  ).toEqual(firstMatched);
   expect(await list()).toHaveLength(3);
   const updatePreview = await applyRecordImport(
     app.definition,

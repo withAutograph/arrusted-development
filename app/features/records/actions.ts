@@ -24,6 +24,7 @@ function validationFailure(error: unknown): { error: string } {
         "record_target_missing",
         "schema_drift",
         "stale_base",
+        "unique_field_conflict",
       ].includes(envelope.code ?? "")
     ) {
       return {

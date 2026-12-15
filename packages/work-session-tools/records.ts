@@ -13,11 +13,13 @@ import {
 } from "@autograph/csv-workspace/server";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
+export type RecordImportRow = MappedImportRow & { recordId?: string };
+
 export type RecordImport = {
   model: string;
   asOf: string;
   requestId: string;
-  rows: MappedImportRow[];
+  rows: RecordImportRow[];
   /** Optional `is_unique: true` field on `model` used to match existing records for upsert. */
   matchBy?: string;
 };
@@ -99,18 +101,22 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       matchField.lifecycle === "retired" ||
       matchField.storage === "custom"
     )
-      throw new Error(
+      throw new WorkSessionToolInputError(
         `Field ${String(matchField.label ?? matchField.name)} is not an editable is_unique field and cannot be used for import matching.`,
       );
   }
   const seenMatchValues = new Set<string>();
   const seenRecordIds = new Set<string>();
-  const normalizedRows: MappedImportRow[] = [];
+  const normalizedRows: RecordImportRow[] = [];
   const draft: WorkspaceDraft = {
     revision: 0,
     rows: input.rows.map((row, index) => {
       if (!row || !row.values || typeof row.values !== "object" || Array.isArray(row.values))
         throw new Error(`Row ${index + 1}: expected field values.`);
+      if ("externalKey" in row || "external_key" in row)
+        throw new WorkSessionToolInputError(
+          `Row ${index + 1}: externalKey has been retired; use matchBy with an is_unique field instead.`,
+        );
       let resolvedRecordId: string | undefined;
       if (row.recordId !== undefined) {
         if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
@@ -124,7 +130,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       const values: WorkspaceDraft["rows"][number]["values"] = {};
       const clearFields: string[] = [];
       const touched = new Set<string>();
-      const normalized: MappedImportRow = {
+      const normalized: RecordImportRow = {
         values: {},
         ...(resolvedRecordId === undefined ? {} : { recordId: resolvedRecordId }),
       };
@@ -222,6 +228,11 @@ export async function applyRecordImport(
   } = prepareRecordImport(definition, input);
   const needsMatchLookup =
     matchField !== undefined && preparedInput.rows.some((row) => row.recordId === undefined);
+  if (needsMatchLookup && !options.preview) {
+    throw new WorkSessionToolInputError(
+      "Resolve matchBy via preview before applying so retries preserve resolved record IDs.",
+    );
+  }
   const hasExplicitUpdates = preparedInput.rows.some((row) => row.recordId !== undefined);
   await context.authorize(`${model.id}.create`);
   if (needsMatchLookup) await context.authorize(`${model.id}.read`);
