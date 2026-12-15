@@ -1,6 +1,9 @@
 package schema
 
-import "list"
+import (
+	"list"
+	"uuid"
+)
 
 domain_catalog: #DomainCatalog
 
@@ -149,7 +152,7 @@ vendor_app: #AppSelection & {
 		notes:           "Seed vendor_settings lookup row `default`"
 		writes: [{
 			model: "vendor_settings"
-			record_key: {type: "external_key", value: "default"}
+			new_record_id: "00000000-0000-0000-0000-000000000101"
 			values: {reporting_currency_code: "USD"}
 			provenance: {source: "apps/vendor seed"}
 		}]
@@ -305,16 +308,16 @@ manifest: #AppManifest & {
 	custom_fields: vendor_app.custom_fields
 	change_types:  vendor_app.change_types
 	constraints:   vendor_app.constraints
-	seed_change_sets: list.Concat([[for selection in vendor_app.selections let source = domain_catalog.models[selection.model] for externalKey in selection.seed_rows let rows = [for row in source.seed_rows if row.external_key == externalKey {row}] {
-		id:              "seed_\(source.id)_\(externalKey)"
+	seed_change_sets: list.Concat([[for selection in vendor_app.selections let source = domain_catalog.models[selection.model] for seedId in selection.seed_rows let rows = [for row in source.seed_rows if row.seed_id == seedId {row}] {
+		id:              "seed_\(source.id)_\(seedId)"
 		effective_start: vendor_app.seed_defaults.effective_start
 		actor_id:        vendor_app.seed_defaults.actor_id
 		source_kind:     vendor_app.seed_defaults.source_kind
-		idempotency_key: "\(vendor_app.seed_defaults.idempotency_prefix)-\(source.id)-\(externalKey)"
-		notes:           "Seed \(source.id) lookup row `\(externalKey)`"
+		idempotency_key: "\(vendor_app.seed_defaults.idempotency_prefix)-\(source.id)-\(seedId)"
+		notes:           "Seed \(source.id) lookup row `\(seedId)`"
 		writes: [{
 			model: source.id
-			record_key: {type: "external_key", value: externalKey}
+			new_record_id: uuid.SHA1(uuid.ns.OID, "\(vendor_app.app_id):\(source.id):\(seedId)")
 			values: {
 				for fieldID, value in rows[0].values if list.Contains(selection.fields, fieldID) {
 					"\(fieldID)": value
@@ -368,7 +371,6 @@ coverage: {
 }
 
 #VendorImportPolicy: close({
-	externalKey: {kind: "model_token"}
 	generatedIdTokenFallback: {kind: "default_model_token"}
 	generatedIdTokens: {
 		[#NonEmptyString]: #NonEmptyString
@@ -387,7 +389,6 @@ coverage: {
 })
 
 _import_policy: #VendorImportPolicy & {
-	externalKey: {kind: "model_token"}
 	generatedIdTokenFallback: {kind: "default_model_token"}
 	generatedIdTokens: {
 		vendor:          "vendor"
@@ -421,7 +422,6 @@ _import_policy: #VendorImportPolicy & {
 _identity_model_ids: [for identity in _import_policy.identities {identity.modelId}]
 
 import_policy: #VendorImportPolicy & {
-	externalKey:              _import_policy.externalKey
 	generatedIdTokenFallback: _import_policy.generatedIdTokenFallback
 	generatedIdTokens: {
 		for modelID, token in _import_policy.generatedIdTokens {

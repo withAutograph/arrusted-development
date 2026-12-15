@@ -6,10 +6,9 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, AppId,
-    AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope,
-    ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion, StoredAgentRun,
-    AGENT_SOURCE_KIND,
+    AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope, Field,
+    FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RowVersionWrite,
+    Schema, SchemaRevisionId, SchemaVersion, StoredAgentRun, AGENT_SOURCE_KIND,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -390,8 +389,16 @@ fn agent_apply(source_ref: Option<&str>) -> ApplyChangeSet {
         mode: ApplyMode::Draft,
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("record"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("agent-record"))),
+            new_record_id: Some({
+                use sha2::{Digest, Sha256};
+                let digest = Sha256::digest(("agent-record").as_bytes());
+                let mut bytes = [0u8; 16];
+                bytes.copy_from_slice(&digest[..16]);
+                bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                Uuid::from_bytes(bytes)
+            }),
+            record_key: None,
             effective_start: NaiveDate::from_ymd_opt(2026, 5, 4).expect("valid date"),
             values: Some(BTreeMap::from([(
                 FieldId::from("display_name"),

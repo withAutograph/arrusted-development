@@ -96,11 +96,11 @@ macro_rules! insert_change_set {
 }
 
 macro_rules! insert_record {
-    ($client:expr, $id:expr, $key:expr) => {{
+    ($client:expr, $id:expr, $_key:expr) => {{
         $client
             .execute(
-                "insert into company_record(id,app_id,customer_id,external_key) values($1,'draft_app','tenant_a',$2)",
-                &[&$id, &$key],
+                "insert into company_record(id,app_id,customer_id) values($1,'draft_app','tenant_a')",
+                &[&$id],
             )
             .unwrap();
     }};
@@ -852,7 +852,7 @@ fn generated_revert_restores_same_day_declared_and_custom_relations() {
         insert_record!(client, acme_id, "acme");
         insert_record!(client, zenith_id, "zenith");
         client.execute(
-            "insert into employee_record(id,app_id,customer_id,external_key) values($1,'draft_app','tenant_a','alice')",
+            "insert into employee_record(id,app_id,customer_id) values($1,'draft_app','tenant_a')",
             &[&employee_id],
         )?;
 
@@ -1261,7 +1261,7 @@ fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
             "agent_provenance_required"
         );
 
-        // Disallowed create via new external_key on an update-only rule is refused.
+        // Disallowed create via new_record_id on an update-only rule is refused.
         let refused_ext_create = call_sql!(
             client,
             "kernel_apply_change_set",
@@ -1277,7 +1277,7 @@ fn agent_actors_default_to_drafts_only_and_honor_agent_writes_allow_mainline() {
                 "idempotency_key": "agent-refused-ext-create",
                 "writes": [{
                     "model_id": "company",
-                    "record_key": {"type": "external_key", "value": "brand-new-ext"},
+                    "new_record_id": Uuid::new_v4(),
                     "effective_start": "2026-01-05",
                     "values": {"name": {"type": "text", "value": "Sneaky Create"}}
                 }]

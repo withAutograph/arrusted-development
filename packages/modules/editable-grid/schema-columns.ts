@@ -53,15 +53,13 @@ import type { GridColumnContext, EditableGridMode } from "./index";
 // Relation option shape the relation/person picker editors consume via
 // `cellEditorParams.fieldType.relationOptions`. Re-declared here (rather than
 // pulled from the editor module) so apps depend on one stable surface.
-type RelationOptionKey =
-  | { type: "record_id"; value: string }
-  | { type: "external_key"; value: string };
+type RelationOptionKey = { type: "record_id"; value: string };
 
 export type RelationOption = {
   key: RelationOptionKey;
   label: string;
   searchText?: string;
-  // Other keys that name the same record (e.g. its external key). Stored
+  // Other keys that name the same record. Stored
   // values keyed this way resolve to this option's label and selection.
   aliasKeys?: ReadonlyArray<RelationOptionKey>;
   // A retired target: it still labels stored values, but is never offered
@@ -202,18 +200,6 @@ export function relationKeyLabeler(
       : (byKey.get(serializeRecordKey(key))?.label ?? unknownLabel);
 }
 
-// The options a bare key value (a paste, or the set-filter list's primitive)
-// names as a record id and as an external key.
-function relationOptionsForPrimitive(
-  byKey: ReadonlyMap<string, RelationOption>,
-  value: string,
-): { byRecordId?: RelationOption; byExternalKey?: RelationOption } {
-  return {
-    byRecordId: byKey.get(serializeRecordKey({ type: "record_id", value })),
-    byExternalKey: byKey.get(serializeRecordKey({ type: "external_key", value })),
-  };
-}
-
 // Cell and filter-list formatter for a relation column.
 export function relationLabelFormatter(
   options: ReadonlyArray<RelationOption>,
@@ -223,13 +209,9 @@ export function relationLabelFormatter(
   const labelKey = relationKeyLabeler(options, unknownLabel);
   return (value, fieldValue) => {
     if (fieldValue?.type === "relation") return labelKey(fieldValue.value);
-    // Only a primitive (the filter list): the bare key value, read as a
-    // record id, else as an external key.
+    // Only a primitive (the filter list): the bare record id.
     if (typeof value !== "string" || value === "") return "";
-    const { byRecordId, byExternalKey } = relationOptionsForPrimitive(byKey, value);
-    // One record's id and another's external key: ambiguous, so unknown.
-    if (byRecordId && byExternalKey && byRecordId !== byExternalKey) return unknownLabel;
-    return (byRecordId ?? byExternalKey)?.label ?? unknownLabel;
+    return byKey.get(serializeRecordKey({ type: "record_id", value }))?.label ?? unknownLabel;
   };
 }
 
@@ -815,10 +797,9 @@ function isKernelDatetime(value: string): boolean {
 }
 
 // Pickers commit the full relation FieldValue (key type included). A pasted
-// primitive is a key value: resolve it to the option it names and stage that
-// option's own key, or treat an empty paste as a clear. Anything else, or a
-// value naming different options as record id and external key, is rejected
-// rather than guessed.
+// primitive is a record id: resolve it to the option it names and stage that
+// option's own key, or treat an empty paste as a clear. Anything else is
+// rejected rather than guessed.
 function relationValueSetter(
   setFieldValue: (params: ValueSetterParams<VisibleRecord>) => boolean,
   options: ReadonlyArray<RelationOption>,
@@ -827,13 +808,9 @@ function relationValueSetter(
     if (typeof params.newValue !== "string") return setFieldValue(params);
     const pasted = params.newValue.trim();
     if (pasted === "") return setFieldValue({ ...params, newValue: null });
-    const { byRecordId, byExternalKey } = relationOptionsForPrimitive(
-      relationOptionsByKey(options),
-      pasted,
+    const option = relationOptionsByKey(options).get(
+      serializeRecordKey({ type: "record_id", value: pasted }),
     );
-    // A value naming one record by id and another by external key is ambiguous.
-    if (byRecordId && byExternalKey && byRecordId !== byExternalKey) return false;
-    const option = byRecordId ?? byExternalKey;
     if (!option) return false;
     return setFieldValue({ ...params, newValue: { type: "relation", value: option.key } });
   };

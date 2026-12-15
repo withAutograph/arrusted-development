@@ -119,52 +119,6 @@ describe("GraphUnit", () => {
     expect(await screen.findByRole("button", { name: "Activate Grace Liu" })).toBeInTheDocument();
   });
 
-  it("follows a relation that names records by external key, both ways", async () => {
-    const { client } = chartGraphMemory({ externalKeys: true });
-    mount(client, specs.managers);
-    expect(await screen.findByText("Manager: Maya Okafor")).toBeInTheDocument();
-    for (const name of ["Aisha Bello", "Daniel Reyes", "Grace Liu"])
-      expect(screen.getByRole("button", { name: `Activate ${name}` })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Activate Daniel Reyes" }));
-    expect(
-      await screen.findByRole("button", { name: "Activate Manager: Maya Okafor" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Activate Kwame Mensah" })).toBeInTheDocument();
-  });
-
-  it("selecting a record named by external key filters other units by that key", async () => {
-    const { client } = chartGraphMemory({ externalKeys: true });
-    const { store } = mount(client, specs.managers);
-    // The people a filter selects, as another unit on the same model reads them.
-    const filtered = async () => {
-      const filter = store.getSnapshot().filter;
-      expect(filter).not.toBeNull();
-      return client.data.list("m_person", {
-        asOf: "2026-10-01",
-        work: { sessionId: chartGraphSession },
-        where: [{ field: "manager", op: "eq", value: filter!.value }],
-        limit: 100,
-      });
-    };
-    // A report on the right: Daniel is named by his external key.
-    fireEvent.click(await screen.findByRole("button", { name: "Activate Daniel Reyes" }));
-    expect(store.getSnapshot().filter).toEqual({
-      model_id: "m_person",
-      field_id: "f_manager",
-      op: "eq",
-      value: "P-2",
-    });
-    expect(await filtered()).not.toHaveLength(0);
-    // His manager on the left: Maya, by hers.
-    fireEvent.click(await screen.findByRole("button", { name: "Activate Manager: Maya Okafor" }));
-    expect(store.getSnapshot().selection).toMatchObject({
-      record_ids: [personId(1)],
-      key: { type: "external_key", value: "P-1" },
-    });
-    expect(store.getSnapshot().filter).toMatchObject({ value: "P-1" });
-    expect((await filtered()).map((row) => row.id)).toContain(personId(2));
-  });
-
   it("opens on the configured record", async () => {
     const { client } = chartGraphMemory();
     mount(client, { ...specs.managers, record_id: personId(13) });

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { AppliedChangeSet, RowVersionWrite, VisibleRecord } from "../../contracts";
-import { createCurrencyRateStore, resolveCurrencyRate } from "../index";
+import { createCurrencyRateStore, exchangeRateRecordId, resolveCurrencyRate } from "../index";
 const request = { sourceCurrency: "EUR", targetCurrency: "USD", asOf: "2026-03-15" };
 const custom = {
   sourceCurrency: "EUR",
@@ -24,10 +24,12 @@ function setup(rows: VisibleRecord[] = []) {
   };
 }
 function row(origin: "custom" | "frankfurter", rate?: string): VisibleRecord {
-  const key = `EUR/USD/${origin}`;
+  const id = exchangeRateRecordId(
+    { app_id: "fx-test", customer_id: "tenant-a" },
+    { sourceCurrency: "EUR", targetCurrency: "USD", origin },
+  );
   return {
-    record_id: key,
-    external_key: key,
+    record_id: id,
     effective_start: "2026-03-01",
     effective_end: origin === "custom" && rate ? "2026-03-20" : null,
     custom_fields: [],
@@ -50,8 +52,12 @@ test("custom writes use stable identity, tenant/actor scope and kernel versionin
     mode: "mainline",
     idempotency_key: "save-1",
   });
+  const customId = exchangeRateRecordId(
+    { app_id: "fx-test", customer_id: "tenant-a" },
+    { sourceCurrency: "EUR", targetCurrency: "USD", origin: "custom" },
+  );
   expect(call.writes[0]).toMatchObject({
-    record_key: { type: "external_key", value: "EUR/USD/custom" },
+    record_key: { type: "record_id", value: customId },
     expected_version_id: "previous",
     effective_start: "2026-03-01",
     values: {
@@ -59,7 +65,7 @@ test("custom writes use stable identity, tenant/actor scope and kernel versionin
     },
   });
   expect(call.writes[1]).toMatchObject({
-    record_key: { type: "external_key", value: "EUR/USD/custom" },
+    record_key: { type: "record_id", value: customId },
     effective_start: "2026-03-21",
     clear_fields: ["rate", "observation_date"],
   });
@@ -114,9 +120,14 @@ test("failed provider preparation never writes; successful preparation uses a se
     actor_id: "editor",
     source_kind: "data_import",
   });
-  expect(kernel.applyChangeSet.mock.calls[0]![0].writes[0].record_key.value).toBe(
-    "EUR/USD/frankfurter",
+  const frankfurterId = exchangeRateRecordId(
+    { app_id: "fx-test", customer_id: "tenant-a" },
+    { sourceCurrency: "EUR", targetCurrency: "USD", origin: "frankfurter" },
   );
+  expect(kernel.applyChangeSet.mock.calls[0]![0].writes[0].record_key).toEqual({
+    type: "record_id",
+    value: frankfurterId,
+  });
 });
 test("monthly imports reject an empty idempotency key before contacting the provider", async () => {
   const { store, kernel } = setup();
@@ -197,8 +208,14 @@ test("history jumps visible version boundaries, including empty custom transitio
   ]);
   expect(kernel.readVisibleRecords.mock.calls[0]![0]).not.toHaveProperty("record_ids");
   expect(kernel.readVisibleRecords.mock.calls[1]![0].record_ids).toEqual([
-    "EUR/USD/frankfurter",
-    "EUR/USD/custom",
+    exchangeRateRecordId(
+      { app_id: "fx-test", customer_id: "tenant-a" },
+      { sourceCurrency: "EUR", targetCurrency: "USD", origin: "frankfurter" },
+    ),
+    exchangeRateRecordId(
+      { app_id: "fx-test", customer_id: "tenant-a" },
+      { sourceCurrency: "EUR", targetCurrency: "USD", origin: "custom" },
+    ),
   ]);
   expect(kernel.applyChangeSet).not.toHaveBeenCalled();
 });
@@ -247,10 +264,14 @@ test("opposite quotes share one record identity and are readable in both directi
     { ...custom, sourceCurrency: "USD", targetCurrency: "EUR", rate: "0.8" },
     { idempotencyKey: "inverse" },
   );
+  const customId = exchangeRateRecordId(
+    { app_id: "fx-test", customer_id: "tenant-a" },
+    { sourceCurrency: "EUR", targetCurrency: "USD", origin: "custom" },
+  );
   const writes = kernel.applyChangeSet.mock.calls.map(([call]) => call.writes[0]);
-  expect(writes.map((write) => write.record_key.value)).toEqual([
-    "EUR/USD/custom",
-    "EUR/USD/custom",
+  expect(writes.map((write) => write.record_key)).toEqual([
+    { type: "record_id", value: customId },
+    { type: "record_id", value: customId },
   ]);
   expect(writes[1].values).toMatchObject({
     source_currency: { value: "USD" },
@@ -284,9 +305,14 @@ test("monthly imports use the same provider direction regardless of the requeste
   );
   expect(fetch.mock.calls[0]![0]).toBeInstanceOf(URL);
   expect((fetch.mock.calls[0]![0] as URL).pathname).toBe("/v2/rate/EUR/USD");
-  expect(kernel.applyChangeSet.mock.calls[0]![0].writes[0].record_key.value).toBe(
-    "EUR/USD/frankfurter",
+  const frankfurterId = exchangeRateRecordId(
+    { app_id: "fx-test", customer_id: "tenant-a" },
+    { sourceCurrency: "EUR", targetCurrency: "USD", origin: "frankfurter" },
   );
+  expect(kernel.applyChangeSet.mock.calls[0]![0].writes[0].record_key).toEqual({
+    type: "record_id",
+    value: frankfurterId,
+  });
 });
 
 test("monthly imports reject the original malformed pair before canonicalizing", async () => {

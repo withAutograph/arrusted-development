@@ -8,9 +8,9 @@ use kernel::testing::{
 use kernel::{
     connect_postgres, schema_hash, validate_schema, ActiveSchemaRevision, App, AppId,
     ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId, CustomFieldEntry, CustomFieldValue,
-    CustomerId, ErrorDetail, ErrorEnvelope, ExternalKey, Field, FieldId, FieldType, FieldValue,
-    KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey,
-    RowVersionWrite, Schema, SchemaVersion,
+    CustomerId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError,
+    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
+    SchemaVersion,
 };
 use postgres::Client;
 use rust_decimal::Decimal;
@@ -100,7 +100,15 @@ fn representative_apply() -> ApplyChangeSet {
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("record"),
             new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("record-1"))),
+            record_key: Some(RecordKey::RecordId({
+                use sha2::{Digest, Sha256};
+                let digest = Sha256::digest("record-1".as_bytes());
+                let mut bytes = [0u8; 16];
+                bytes.copy_from_slice(&digest[..16]);
+                bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                Uuid::from_bytes(bytes)
+            })),
             effective_start: NaiveDate::from_ymd_opt(2026, 5, 4).unwrap(),
             values: Some(BTreeMap::from([
                 (
@@ -510,10 +518,7 @@ fn apply_contract_round_trip_is_serde_only() {
     with_serde_only(|client| {
         let apply = representative_apply();
         let transported = transport_json(client, &apply);
-        assert_eq!(
-            transported["writes"][0]["record_key"]["type"],
-            "external_key"
-        );
+        assert_eq!(transported["writes"][0]["record_key"]["type"], "record_id");
         assert_eq!(
             transported["writes"][0]["values"]["rate"]["value"]["amount"],
             "1250.00"
@@ -558,7 +563,7 @@ fn removed_apply_reason_field_is_serde_only() {
             "mode": "mainline",
             "writes": [{
                 "model_id": "record",
-                "record_key": {"type": "external_key", "value": "record-1"},
+                "record_key": {"type": "record_id", "value": "00000000-0000-0000-0000-000000000001"},
                 "effective_start": "2026-05-04",
                 "values": {
                     "display_name": {"type": "text", "value": "Example Record"}
@@ -757,10 +762,6 @@ const CONTRACT_GAPS: &[ContractGap] = &[
         required_sql_proof: "generated apply validates ISO values",
     },
     ContractGap {
-        source_test: "rejects_invalid_record_keys",
-        required_sql_proof: "generated apply returns exact record-key errors",
-    },
-    ContractGap {
         source_test: "rejects_change_type_model_mismatch_without_enforcing_touches",
         required_sql_proof: "generated apply enforces only change-type target model",
     },
@@ -784,7 +785,7 @@ const CONTRACT_GAPS: &[ContractGap] = &[
 
 #[test]
 fn non_transport_contracts_remain_explicit_generated_sql_parity_gaps() {
-    assert_eq!(CONTRACT_GAPS.len(), 44);
+    assert_eq!(CONTRACT_GAPS.len(), 43);
     let generated_api = GENERATED_API_CONTRACTS
         .iter()
         .copied()

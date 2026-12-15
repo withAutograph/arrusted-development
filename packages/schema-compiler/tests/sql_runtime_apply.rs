@@ -182,25 +182,6 @@ fn write(
     }
 }
 
-fn external_write(
-    model_id: &str,
-    external_key: &str,
-    effective_start: &str,
-    values: BTreeMap<FieldId, FieldValue>,
-) -> RowVersionWrite {
-    RowVersionWrite {
-        model_id: ModelId::from(model_id),
-        record_key: Some(RecordKey::ExternalKey(external_key.into())),
-        new_record_id: None,
-        effective_start: effective_start.parse().unwrap(),
-        values: Some(values),
-        custom_fields: None,
-        tombstones_record: false,
-        provenance: None,
-        ..Default::default()
-    }
-}
-
 fn apply_request(customer_id: &str, writes: Vec<RowVersionWrite>, key: &str) -> ApplyChangeSet {
     ApplyChangeSet {
         app_id: AppId::from("sql_apply"),
@@ -765,24 +746,26 @@ fn generated_draft_requires_target_first_relations_and_rolls_back_source_first()
 }
 
 #[test]
-fn generated_mainline_reserves_external_subjects_before_relation_resolution() {
+fn generated_mainline_reserves_subjects_before_relation_resolution() {
     let fixture = compiled("external_order");
     let (mut client, schema_name) = test_database!(&fixture);
-    let source = external_write(
+    let alice_id = Uuid::new_v4();
+    let acme_id = Uuid::new_v4();
+    let source = write(
         "employee",
-        "alice",
+        alice_id,
         "2026-05-01",
         BTreeMap::from([
             (FieldId::from("name"), FieldValue::Text("Alice".to_string())),
             (
                 FieldId::from("employer"),
-                FieldValue::Relation(RecordKey::ExternalKey("acme".into())),
+                FieldValue::Relation(RecordKey::RecordId(acme_id)),
             ),
         ]),
     );
-    let target = external_write(
+    let target = write(
         "company",
-        "acme",
+        acme_id,
         "2026-05-01",
         BTreeMap::from([(FieldId::from("name"), FieldValue::Text("Acme".to_string()))]),
     );
@@ -807,9 +790,9 @@ fn generated_mainline_reserves_external_subjects_before_relation_resolution() {
             join company_record company
               on company.app_id = employee.app_id
              and company.customer_id = employee.customer_id
-             and company.external_key = 'acme'
+             and company.id = $1
             "#,
-            &[],
+            &[&acme_id],
         )
         .unwrap()
         .get(0);
@@ -818,21 +801,23 @@ fn generated_mainline_reserves_external_subjects_before_relation_resolution() {
 
     let fixture = compiled("external_future");
     let (mut client, schema_name) = test_database!(&fixture);
-    let source = external_write(
+    let alice_id = Uuid::new_v4();
+    let acme_id = Uuid::new_v4();
+    let source = write(
         "employee",
-        "alice",
+        alice_id,
         "2026-05-01",
         BTreeMap::from([
             (FieldId::from("name"), FieldValue::Text("Alice".to_string())),
             (
                 FieldId::from("employer"),
-                FieldValue::Relation(RecordKey::ExternalKey("acme".into())),
+                FieldValue::Relation(RecordKey::RecordId(acme_id)),
             ),
         ]),
     );
-    let future_target = external_write(
+    let future_target = write(
         "company",
-        "acme",
+        acme_id,
         "2026-06-01",
         BTreeMap::from([(FieldId::from("name"), FieldValue::Text("Acme".to_string()))]),
     );
@@ -1013,7 +998,7 @@ fn generated_apply_validates_complete_tagged_value_shapes_before_persistence() {
         ("tags", json!({"type":"text_list","value":[false]})),
         (
             "favorite_company",
-            json!({"type":"relation","value":{"type":"external_key","value":" "}}),
+            json!({"type":"relation","value":{"type":"record_id","value":"not-a-uuid"}}),
         ),
         ("level", json!({"type":"enum","value":1})),
         (
@@ -1068,27 +1053,57 @@ fn generated_apply_validates_complete_tagged_value_shapes_before_persistence() {
 fn generated_mainline_planned_relations_respect_same_day_tombstone_winner() {
     let fixture = compiled("planned_tombstone");
     let (mut client, schema_name) = test_database!(&fixture);
-    let source = external_write(
+    let assignment_id = Uuid::new_v4();
+    let acme_id = Uuid::new_v4();
+    let baseline = write(
+        "company",
+        acme_id,
+        "2026-04-01",
+        BTreeMap::from([(FieldId::from("name"), FieldValue::Text("Acme".into()))]),
+    );
+    let baseline_response: Value = client
+        .query_one(
+            "select kernel_apply_change_set($1::jsonb)",
+            &[&serde_json::to_value(apply_request(
+                "planned_tombstone",
+                vec![baseline],
+                "planned-same-day-tombstone-baseline",
+            ))
+            .unwrap()],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(baseline_response["ok"], true, "{baseline_response:#}");
+
+    let source = write(
         "assignment",
-        "assignment-1",
+        assignment_id,
         "2026-05-01",
         BTreeMap::from([
             (FieldId::from("label"), FieldValue::Text("Owner".into())),
             (
                 FieldId::from("company"),
-                FieldValue::Relation(RecordKey::ExternalKey("acme".into())),
+                FieldValue::Relation(RecordKey::RecordId(acme_id)),
             ),
         ]),
     );
-    let target = external_write(
-        "company",
-        "acme",
-        "2026-05-01",
-        BTreeMap::from([(FieldId::from("name"), FieldValue::Text("Acme".into()))]),
-    );
+    let target = RowVersionWrite {
+        model_id: ModelId::from("company"),
+        record_key: Some(RecordKey::RecordId(acme_id)),
+        new_record_id: None,
+        effective_start: "2026-05-01".parse().unwrap(),
+        values: Some(BTreeMap::from([(
+            FieldId::from("name"),
+            FieldValue::Text("Acme Updated".into()),
+        )])),
+        custom_fields: None,
+        tombstones_record: false,
+        provenance: None,
+        ..Default::default()
+    };
     let tombstone = RowVersionWrite {
         model_id: ModelId::from("company"),
-        record_key: Some(RecordKey::ExternalKey("acme".into())),
+        record_key: Some(RecordKey::RecordId(acme_id)),
         new_record_id: None,
         effective_start: "2026-05-01".parse().unwrap(),
         values: None,
@@ -1113,7 +1128,7 @@ fn generated_mainline_planned_relations_respect_same_day_tombstone_winner() {
     assert_eq!(response["error"]["code"], "tombstoned_record");
     let residue: i64 = client
         .query_one(
-            "select (select count(*) from change_set)+(select count(*) from company_record)+(select count(*) from assignment_record)",
+            "select (select count(*) from change_set where idempotency_key='planned-same-day-tombstone')+(select count(*) from company_version where tombstones_record)+(select count(*) from assignment_record)",
             &[],
         )
         .unwrap()
@@ -1440,50 +1455,6 @@ fn generated_apply_maps_live_unique_races_but_not_other_23505_constraints() {
         })
     );
 
-    client
-        .batch_execute(
-            r#"
-            create function reject_version_with_record_key_23505()
-            returns trigger language plpgsql as $$
-            begin
-              raise exception using
-                errcode='23505',
-                message='simulated external-key conflict',
-                constraint='company_record_external_key_idx';
-            end
-            $$;
-            create trigger reject_version_with_record_key_23505
-            before insert on company_version
-            for each row execute function reject_version_with_record_key_23505();
-            "#,
-        )
-        .unwrap();
-    let record_key_response: Value = client
-        .query_one(
-            "select kernel_apply_change_set($1::jsonb)",
-            &[&serde_json::to_value(apply_request(
-                "unique_race",
-                vec![external_write(
-                    "company",
-                    "external-conflict",
-                    "2026-06-01",
-                    BTreeMap::from([(FieldId::from("name"), FieldValue::Text("Other Co".into()))]),
-                )],
-                "external-index-conflict",
-            ))
-            .unwrap()],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(record_key_response["ok"], false, "{record_key_response:#}");
-    assert_eq!(
-        record_key_response["error"],
-        json!({
-            "code":"record_key_conflict",
-            "message":"Record key conflict",
-            "details":[]
-        })
-    );
     drop_test_database!(client, schema_name);
 }
 
@@ -1725,7 +1696,7 @@ fn generated_apply_accumulates_subject_tombstone_and_custom_field_issues_in_rust
         vec![
             RowVersionWrite {
                 model_id: ModelId::from("company"),
-                record_key: Some(RecordKey::ExternalKey("existing".into())),
+                record_key: Some(RecordKey::RecordId(Uuid::new_v4())),
                 new_record_id: Some(tombstone_id),
                 effective_start: "2026-05-01".parse().unwrap(),
                 values: Some(BTreeMap::from([(
@@ -1812,13 +1783,7 @@ fn generated_apply_formats_record_target_keys_like_rust_debug() {
     let fixture = compiled("record_key_debug");
     let (mut client, schema_name) = test_database!(&fixture);
     let missing_id = Uuid::new_v4();
-    for (index, key) in [
-        RecordKey::RecordId(missing_id),
-        RecordKey::ExternalKey("missing-company".into()),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, key) in [RecordKey::RecordId(missing_id)].into_iter().enumerate() {
         let request = apply_request(
             "record_key_debug",
             vec![write(

@@ -121,7 +121,6 @@ const DRAFT_DIFFS = new Map<number, ChangeSetDiff>([
         {
           model_id: "widget",
           record_id: "wid-alpha",
-          external_key: null,
           version_id: "v-1",
           change_set_id: 100,
           stage: "draft",
@@ -143,7 +142,6 @@ const DRAFT_DIFFS = new Map<number, ChangeSetDiff>([
         {
           model_id: "widget",
           record_id: "wid-bravo",
-          external_key: null,
           version_id: "v-2",
           change_set_id: 100,
           stage: "draft",
@@ -174,7 +172,6 @@ const DRAFT_DIFFS = new Map<number, ChangeSetDiff>([
         {
           model_id: "widget",
           record_id: "wid-charlie",
-          external_key: null,
           version_id: "v-3",
           change_set_id: 101,
           stage: "draft",

@@ -153,9 +153,9 @@ fn policy_enabled_history_requires_history_grant_and_current_membership_for_ever
                   actor_id, source_kind, source_ref, notes, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
                   'importer', 'fixture', 'seed.csv', 'private note', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}','mine'),
-                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}','other');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000002','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary,custom_fields
                 ) values
@@ -460,8 +460,8 @@ fn unqualified_policy_history_marks_unreadable_fields_withheld_and_keeps_every_s
                   ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline', 'hr', 'import', 'jan', 1, 1, now()),
                   ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline', 'hr', 'import', 'feb', 2, 2, now()),
                   ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline', 'hr', 'import', 'mar', 3, 3, now());
-                insert into pay_record_record (id,app_id,customer_id,external_key) values
-                  ('20000000-0000-0000-0000-000000000001','{app_id}','{CUSTOMER_ID}','pay');
+                insert into pay_record_record (id,app_id,customer_id) values
+                  ('20000000-0000-0000-0000-000000000001','{app_id}','{CUSTOMER_ID}');
                 insert into pay_record_version (
                   id,record_id,app_id,customer_id,stage,effective_start,effective_end,change_set_id,applied_at,owner,salary
                 ) select ('20000000-0000-0000-0000-00000000001' || n)::uuid, '20000000-0000-0000-0000-000000000001'::uuid,
@@ -696,8 +696,8 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
                 ) select '{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
                   'reverter_approver', 'revert', cs.id::text, 'revert reason', 4, 4, now()
                   from change_set cs where cs.app_id = '{app_id}' and cs.applied_order = 3;
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('{record_id}','{app_id}','{CUSTOMER_ID}','item-1');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('{record_id}','{app_id}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,effective_end,change_set_id,applied_at,owner,summary,metadata
                 ) select ('30000000-0000-0000-0000-00000000001' || n)::uuid, '{record_id}'::uuid,
@@ -1047,8 +1047,8 @@ fn host_bound_actor_authorizes_generated_top_level_reads_under_declared_policy()
         client
             .batch_execute(&format!(
                 r#"
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}','mine');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000001','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary
                 ) values
@@ -1194,8 +1194,8 @@ fn policy_absent_compiled_releases_preserve_legacy_field_history() {
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('10000000-0000-0000-0000-000000000001','{app_id}','{CUSTOMER_ID}','legacy');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('10000000-0000-0000-0000-000000000001','{app_id}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary
                 ) values

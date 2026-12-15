@@ -12,8 +12,8 @@ use kernel::testing::{
 };
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId,
-    ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaVersion,
+    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
+    MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaVersion,
     VisibleRecord,
 };
 use postgres::error::SqlState;
@@ -133,16 +133,8 @@ impl Fixture {
         (row.get(0), row.get(1))
     }
 
-    fn record_id(&mut self, model_id: &str, external_key: &str) -> Uuid {
-        self.client
-            .query_one(
-                &format!(
-                    "select id from {model_id}_record where app_id=$1 and customer_id=$2 and external_key=$3"
-                ),
-                &[&APP_ID, &CUSTOMER_ID, &external_key],
-            )
-            .expect("read record id")
-            .get(0)
+    fn record_id(&mut self, model_id: &str, label: &str) -> Uuid {
+        fixture_record_id(model_id, label)
     }
 }
 
@@ -241,7 +233,7 @@ fn employee_values(
     if let Some(employer) = employer {
         values.insert(
             FieldId::from("employer"),
-            FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+            FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
         );
     }
     values
@@ -255,17 +247,69 @@ fn compensation(amount: i64) -> FieldValue {
     })
 }
 
-fn write(
+fn fixture_record_id(model_id: &str, label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
     model_id: &str,
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        true,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write(
+    model_id: &str,
+    label: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        false,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write_inner(
+    model_id: &str,
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = fixture_record_id(model_id, label);
     RowVersionWrite {
         model_id: ModelId::from(model_id),
-        new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        new_record_id: if is_new { Some(id) } else { None },
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -361,14 +405,14 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
             ApplyMode::Mainline,
             "draft-locked-baseline",
             vec![
-                write(
+                write_new(
                     "company",
                     "acme",
                     "2026-04-01",
                     Some(text_values("Acme")),
                     false,
                 ),
-                write(
+                write_new(
                     "employee",
                     "alice",
                     "2026-04-01",
@@ -469,8 +513,8 @@ fn draft_save_rechecks_its_locked_baseline_and_approval_promotes_same_day_histor
     let history = fixture
         .client
         .query(
-            "select v.change_set_id,cs.applied_order,v.effective_end from employee_version v join employee_record r on r.id=v.record_id join change_set cs on cs.id=v.change_set_id where r.app_id=$1 and r.customer_id=$2 and r.external_key='alice' and v.stage='mainline' and v.effective_start=date '2026-05-01' order by cs.applied_order",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select v.change_set_id,cs.applied_order,v.effective_end from employee_version v join employee_record r on r.id=v.record_id join change_set cs on cs.id=v.change_set_id where r.app_id=$1 and r.customer_id=$2 and r.id=$3 and v.stage='mainline' and v.effective_start=date '2026-05-01' order by cs.applied_order",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("employee", "alice")],
         )
         .unwrap();
     assert_eq!(history.len(), 2);
@@ -508,21 +552,21 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order_match
             ApplyMode::Mainline,
             "draft-approval-relation-baseline",
             vec![
-                write(
+                write_new(
                     "company",
                     "acme",
                     "2026-04-01",
                     Some(text_values("Acme")),
                     false,
                 ),
-                write(
+                write_new(
                     "company",
                     "beta",
                     "2026-04-01",
                     Some(text_values("Beta")),
                     false,
                 ),
-                write(
+                write_new(
                     "employee",
                     "alice",
                     "2026-04-01",
@@ -556,8 +600,8 @@ fn draft_approval_locks_inherited_relation_targets_before_allocating_order_match
     .unwrap();
     blocker
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme' for update",
-            &[&APP_ID, &CUSTOMER_ID],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3 for update",
+            &[&APP_ID, &CUSTOMER_ID, &fixture_record_id("company", "acme")],
         )
         .unwrap();
     let (pid_sender, pid_receiver) = mpsc::channel();
@@ -621,7 +665,7 @@ fn draft_apply_rejects_unapprovalable_same_day_and_tombstone_timelines_match_gen
             .apply(
                 ApplyMode::Mainline,
                 &format!("draft-timeline-baseline-{key}"),
-                vec![write(
+                vec![write_new(
                     "company",
                     key,
                     "2026-04-01",
@@ -767,7 +811,7 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue_match_ge
         .apply(
             ApplyMode::Mainline,
             "dry-run-baseline",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "alice",
                 "2026-05-01",
@@ -801,7 +845,7 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue_match_ge
                 apply_request(
                     ApplyMode::Mainline,
                     "dry-run-batch-create",
-                    vec![write(
+                    vec![write_new(
                         "employee",
                         "bob",
                         "2026-05-01",
@@ -843,7 +887,7 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue_match_ge
         .apply(
             ApplyMode::Draft,
             "discard-without-causal-order",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "charlie",
                 "2026-06-01",
@@ -867,7 +911,7 @@ fn dry_runs_use_local_orders_and_discard_does_not_create_causal_residue_match_ge
     let charlie_residue: i64 = fixture
         .client
         .query_one(
-            "select (select count(*) from employee_record where app_id=$1 and customer_id=$2 and external_key='charlie')+(select count(*) from employee_version where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage='mainline')",
+            "select count(*) from employee_version where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage='mainline'",
             &[&APP_ID, &CUSTOMER_ID, &discarded_draft.id],
         )
         .unwrap()
@@ -894,7 +938,7 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
         .apply(
             ApplyMode::Mainline,
             "company-before-two-drafts",
-            vec![write(
+            vec![write_new(
                 "company",
                 "acme",
                 "2026-05-01",
@@ -952,7 +996,7 @@ fn draft_approval_rejects_unique_field_conflicts_match_generated_sql() {
         .apply(
             ApplyMode::Mainline,
             "draft-unique-mainline",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "employee_a",
                 "2026-01-01",
@@ -965,7 +1009,7 @@ fn draft_approval_rejects_unique_field_conflicts_match_generated_sql() {
         .apply(
             ApplyMode::Draft,
             "draft-unique-duplicate",
-            vec![write(
+            vec![write_new(
                 "employee",
                 "employee_b",
                 "2026-01-01",
@@ -992,14 +1036,14 @@ fn draft_approval_validates_internal_live_unique_conflicts_before_ordering_match
             ApplyMode::Draft,
             "draft-internal-unique-conflict",
             vec![
-                write(
+                write_new(
                     "employee",
                     "employee_a",
                     "2026-01-01",
                     Some(employee_values("Alice", Some("EMP-1"), None)),
                     false,
                 ),
-                write(
+                write_new(
                     "employee",
                     "employee_b",
                     "2026-01-01",

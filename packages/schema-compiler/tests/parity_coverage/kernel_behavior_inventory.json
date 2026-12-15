@@ -903,24 +903,6 @@
     },
     {
       "source_suite": "packages/kernel/tests/materialization.rs",
-      "test": "draft_discard_releases_external_key_on_orphan_records",
-      "classification": "exact",
-      "sql_counterparts": [
-        "packages/schema-compiler/tests/sql_parity_drafts_additional.rs::draft_discard_releases_external_key_on_orphan_records_via_generated_sql"
-      ],
-      "status": "implemented"
-    },
-    {
-      "source_suite": "packages/kernel/tests/materialization.rs",
-      "test": "draft_discard_preserves_external_key_when_record_was_already_mainlined",
-      "classification": "exact",
-      "sql_counterparts": [
-        "packages/schema-compiler/tests/sql_parity_drafts_additional.rs::draft_discard_preserves_external_key_when_record_was_already_mainlined_via_generated_sql"
-      ],
-      "status": "implemented"
-    },
-    {
-      "source_suite": "packages/kernel/tests/materialization.rs",
       "test": "draft_notes_update_only_while_draft_and_drafts_are_listed",
       "classification": "exact",
       "sql_counterparts": [
@@ -1096,15 +1078,6 @@
       "classification": "exact",
       "sql_counterparts": [
         "packages/schema-compiler/tests/sql_parity_apply_final.rs::same_day_successor_inherits_the_next_effective_date_boundary_match_generated_sql"
-      ],
-      "status": "implemented"
-    },
-    {
-      "source_suite": "packages/kernel/tests/materialization.rs",
-      "test": "mainline_apply_rejects_same_change_set_uuid_external_aliases_atomically",
-      "classification": "exact",
-      "sql_counterparts": [
-        "packages/schema-compiler/tests/sql_parity_apply_additional.rs::mainline_apply_rejects_same_change_set_uuid_external_aliases_atomically_match_generated_sql"
       ],
       "status": "implemented"
     },
@@ -1996,15 +1969,6 @@
       "classification": "exact",
       "sql_counterparts": [
         "packages/schema-compiler/tests/sql_parity_apply_types.rs::rejects_invalid_iso_country_and_currency_values_match_generated_sql"
-      ],
-      "status": "implemented"
-    },
-    {
-      "source_suite": "packages/kernel/tests/contracts.rs",
-      "test": "rejects_invalid_record_keys",
-      "classification": "exact",
-      "sql_counterparts": [
-        "packages/schema-compiler/tests/sql_parity_apply_types.rs::rejects_invalid_record_keys_match_generated_sql"
       ],
       "status": "implemented"
     },

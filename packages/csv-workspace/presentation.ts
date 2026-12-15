@@ -71,9 +71,6 @@ export function buildCsvWorkspacePresentation(
     for (const fieldId of row.clearFields) delete values[fieldId];
     records.set(row.recordId, {
       record_id: row.recordId,
-      // A staged update keeps the loaded record's external key, so links
-      // stored by that key still resolve.
-      external_key: prior?.external_key ?? null,
       effective_start: row.effectiveStart,
       effective_end: null,
       custom_fields: prior?.custom_fields ?? [],
@@ -101,11 +98,9 @@ export function buildCsvWorkspacePresentation(
         const labelCounts = new Map<string, number>();
         for (const { label } of labelled) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
         // Records sharing a label (e.g. several unnamed ones) are told apart
-        // by their external key, else the date they took effect.
+        // by the date they took effect.
         const suffixed = labelled.map(({ record, label }) =>
-          (labelCounts.get(label) ?? 0) > 1
-            ? `${label} (${record.external_key ?? `since ${record.effective_start}`})`
-            : label,
+          (labelCounts.get(label) ?? 0) > 1 ? `${label} (since ${record.effective_start})` : label,
         );
         // Labels still identical after the suffix get an ordinal.
         const suffixedCounts = new Map<string, number>();
@@ -124,9 +119,6 @@ export function buildCsvWorkspacePresentation(
           return {
             key: { type: "record_id" as const, value: String(record.record_id) },
             label,
-            ...(record.external_key
-              ? { aliasKeys: [{ type: "external_key" as const, value: record.external_key }] }
-              : {}),
             // Retired targets still label stored values but aren't offered.
             ...(record.availability === "retired" ? { retired: true } : {}),
           };

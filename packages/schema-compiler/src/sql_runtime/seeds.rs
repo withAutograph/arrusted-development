@@ -285,16 +285,13 @@ begin
           where record.app_id = requested_app_id
             and record.customer_id = requested_customer_id
             and record.model_id = current_model_id
-            and (
-              record.id = seed_record_id
-              or (record_key_type = 'external_key' and record.external_key = record_key_value)
-            )
+            and record.id = seed_record_id
         ) into subject_exists;
       else
         execute format(
-          'select exists(select 1 from %I where app_id=$1 and customer_id=$2 and (id=$3 or ($4=''external_key'' and external_key=$5)))',
+          'select exists(select 1 from %I where app_id=$1 and customer_id=$2 and id=$3)',
           record_table_name
-        ) using requested_app_id, requested_customer_id, seed_record_id, record_key_type, record_key_value
+        ) using requested_app_id, requested_customer_id, seed_record_id
           into subject_exists;
       end if;
       exit when subject_exists;
@@ -345,60 +342,35 @@ begin
           record_key_type := record_key->>'type';
           record_key_value := record_key->>'value';
           if model_is_lookup then
-            insert into lookup_record (app_id, customer_id, model_id, id, external_key)
+            insert into lookup_record (app_id, customer_id, model_id, id)
             values (
-              requested_app_id, requested_customer_id, current_model_id, seed_record_id,
-              case when record_key_type = 'external_key' then record_key_value else null end
+              requested_app_id, requested_customer_id, current_model_id, seed_record_id
             )
             on conflict do nothing;
           else
             execute format(
-              'insert into %I (id,app_id,customer_id,external_key) values ($1,$2,$3,$4) on conflict do nothing',
+              'insert into %I (id,app_id,customer_id) values ($1,$2,$3) on conflict do nothing',
               record_table_name
-            ) using seed_record_id, requested_app_id, requested_customer_id,
-              case when record_key_type = 'external_key' then record_key_value else null end;
+            ) using seed_record_id, requested_app_id, requested_customer_id;
           end if;
           get diagnostics reserved_count = row_count;
           if reserved_count <> 1 then
             -- A global primary-key collision can be invisible under tenant RLS.
-            -- A scoped external key still wins: never replace customer defaults.
             if model_is_lookup then
               select exists(select 1 from lookup_record where app_id=requested_app_id
                 and customer_id=requested_customer_id and model_id=current_model_id
-                and (id=seed_record_id or external_key=record_key_value)) into scoped_subject_exists;
+                and id=seed_record_id) into scoped_subject_exists;
             else
-              execute format('select exists(select 1 from %I where app_id=$1 and customer_id=$2 and (id=$3 or external_key=$4))', record_table_name)
-                using requested_app_id, requested_customer_id, seed_record_id, record_key_value into scoped_subject_exists;
+              execute format('select exists(select 1 from %I where app_id=$1 and customer_id=$2 and id=$3)', record_table_name)
+                using requested_app_id, requested_customer_id, seed_record_id into scoped_subject_exists;
             end if;
             if scoped_subject_exists then
               raise exception using errcode = 'P0002', message = 'seed subject was created concurrently';
             end if;
-            if record_key_type <> 'external_key' then
-              failure := kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
-                'path', 'change_sets', 'code', 'seed_record_id_collision',
-                'message', 'Explicit record-id seed conflicts with an existing global record identity')));
-              raise exception using errcode = 'P0001', message = 'kernel seed defaults failed';
-            end if;
-            allocation_collision := true;
-            allocated_record_id := substr(kernel_admin_sha256(kernel_canonical_json(jsonb_build_array(
-              'kernel:scoped-seed-record:v1', requested_app_id, requested_customer_id, current_model_id, seed_record_id
-            ))), 1, 32)::uuid;
-            if model_is_lookup then
-              insert into lookup_record(app_id,customer_id,model_id,id,external_key)
-                values(requested_app_id,requested_customer_id,current_model_id,allocated_record_id,record_key_value)
-                on conflict do nothing;
-            else
-              execute format('insert into %I(id,app_id,customer_id,external_key) values($1,$2,$3,$4) on conflict do nothing', record_table_name)
-                using allocated_record_id,requested_app_id,requested_customer_id,record_key_value;
-            end if;
-            get diagnostics reserved_count = row_count;
-            if reserved_count <> 1 then
-              failure := kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
-                'path', 'change_sets', 'code', 'seed_allocation_conflict',
-                'message', 'Scoped seed allocation conflicted; retry after inspecting the selected subject')));
-              raise exception using errcode = 'P0001', message = 'kernel seed defaults failed';
-            end if;
-            seed_record_ids := jsonb_set(seed_record_ids, array[write_index::text], to_jsonb(allocated_record_id));
+            failure := kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
+              'path', 'change_sets', 'code', 'seed_record_id_collision',
+              'message', 'Explicit record-id seed conflicts with an existing global record identity')));
+            raise exception using errcode = 'P0001', message = 'kernel seed defaults failed';
           end if;
         end if;
         write_index := write_index + 1;

@@ -196,8 +196,8 @@ fn tenant_policies_fix_scope_for_the_whole_statement() {
             "reset session authorization;
              insert into work_session(app_id,customer_id,id,owner_id,title,as_of)
                values('{APP}','other_tenant','00000000-0000-0000-0000-0000000000ee','human','Other','2026-01-01');
-             insert into item_record(id,app_id,customer_id,external_key)
-               values('00000000-0000-0000-0000-0000000000ef','{APP}','other_tenant','other-tenant');
+             insert into item_record(id,app_id,customer_id)
+               values('00000000-0000-0000-0000-0000000000ef','{APP}','other_tenant');
              create function test_switch_scope() returns boolean language sql volatile
                as $$ select set_config('kernel.customer_id','other_tenant',false) is not null $$;
              grant select on work_session, item_record to {principal};

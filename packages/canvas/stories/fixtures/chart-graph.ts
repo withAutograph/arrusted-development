@@ -108,11 +108,9 @@ const people: readonly Person[] = [
 ];
 
 const text = (value: string) => ({ type: "text" as const, value });
-/** The team; `externalKeys` gives everyone an external key that managers are named by. */
-const rowsOf = (externalKeys: boolean): MemoryRow[] =>
+const rowsOf = (): MemoryRow[] =>
   people.map(([name, role, team, tenure, pay, currency, manager], index) => ({
     id: personId(index + 1),
-    ...(externalKeys ? { externalKey: `P-${index + 1}` } : {}),
     values: {
       f_name: text(name),
       f_role: text(role),
@@ -124,18 +122,16 @@ const rowsOf = (externalKeys: boolean): MemoryRow[] =>
           ? null
           : {
               type: "relation",
-              value: externalKeys
-                ? { type: "external_key", value: `P-${manager}` }
-                : { type: "record_id", value: personId(manager) },
+              value: { type: "record_id", value: personId(manager) },
             },
     },
   }));
 
 /** The in-memory canvas over the team; `empty` has no people. */
-export function chartGraphMemory(options: { empty?: boolean; externalKeys?: boolean } = {}) {
+export function chartGraphMemory(options: { empty?: boolean } = {}) {
   return createMemoryCanvasClient({
     definition: chartGraphDefinition,
-    rows: { m_person: options.empty ? [] : rowsOf(options.externalKeys ?? false) },
+    rows: { m_person: options.empty ? [] : rowsOf() },
     session: { id: chartGraphSession, title: "Team review", as_of: "2026-10-01" },
   });
 }

@@ -6,8 +6,8 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, DbError, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId,
-    ModelKind, RecordId, RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
+    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
+    RecordId, RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -85,14 +85,8 @@ impl TestDatabase {
         )
     }
 
-    fn record_id(&mut self, customer_id: &str, external_key: &str) -> RecordId {
-        self.client
-            .query_one(
-                "select id from company_record where app_id = $1 and customer_id = $2 and external_key = $3",
-                &[&APP_ID, &customer_id, &external_key],
-            )
-            .expect("read generated company record id")
-            .get("id")
+    fn record_id(&mut self, _customer_id: &str, label: &str) -> RecordId {
+        fixture_record_id("company", label)
     }
 
     fn scope_residue(&mut self, customer_id: &str) -> i64 {
@@ -213,7 +207,7 @@ fn mainline_apply_rejects_same_change_set_uuid_external_aliases_atomically_match
             customer_id,
             Some("alias-duplicate"),
             vec![
-                company_write("acme", "2026-05-01", Some("Acme External"), false),
+                company_update("acme", "2026-05-01", Some("Acme External"), false),
                 RowVersionWrite {
                     model_id: ModelId::from("company"),
                     record_key: Some(RecordKey::RecordId(record_id)),
@@ -267,7 +261,7 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set_match_gener
         ))
         .expect("apply lifecycle baseline");
     let record_id = database.record_id(customer_id, "acme");
-    let tombstone = company_write("acme", "2026-05-01", None, true);
+    let tombstone = company_update("acme", "2026-05-01", None, true);
 
     let error = database
         .apply(&mainline_apply(
@@ -300,7 +294,7 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set_match_gener
         .apply(&mainline_apply(
             customer_id,
             Some("lifecycle-database-first"),
-            vec![company_write("acme", "2026-05-01", None, true)],
+            vec![company_update("acme", "2026-05-01", None, true)],
         ))
         .expect("apply first lifecycle row");
     let other = database
@@ -356,12 +350,17 @@ fn direct_mainline_planned_relation_is_input_order_independent_match_generated_s
             join company_record cr
               on cr.app_id = ev.app_id
              and cr.customer_id = ev.customer_id
-             and cr.external_key = 'acme'
+             and cr.id = $3
             where ev.app_id = $1
               and ev.customer_id = $2
-              and er.external_key = 'alice'
+              and er.id = $4
             "#,
-            &[&APP_ID, &customer_id],
+            &[
+                &APP_ID,
+                &customer_id,
+                &fixture_record_id("company", "acme"),
+                &fixture_record_id("employee", "alice"),
+            ],
         )
         .expect("read planned relation result");
     assert_eq!(
@@ -395,14 +394,20 @@ fn invalid_planned_relation_rolls_back_all_reservations_match_generated_sql() {
     );
     assert_eq!(database.scope_residue(customer_id), 0);
 
+    database
+        .apply(&mainline_apply(
+            customer_id,
+            Some("planned-relation-company-baseline"),
+            vec![company_write("acme", "2026-04-01", Some("Acme"), false)],
+        ))
+        .expect("seed baseline company before planned tombstone");
     let tombstoned = database
         .apply(&mainline_apply(
             customer_id,
             Some("planned-relation-tombstoned"),
             vec![
                 employee_write("alice", "2026-05-01", "Alice", "acme"),
-                company_write("acme", "2026-05-01", Some("Acme"), false),
-                company_write("acme", "2026-05-01", None, true),
+                company_update("acme", "2026-05-01", None, true),
             ],
         ))
         .expect_err("planned tombstone must hide relation target")
@@ -412,7 +417,21 @@ fn invalid_planned_relation_rolls_back_all_reservations_match_generated_sql() {
         "tombstoned_record",
         " is tombstoned as of 2026-05-01",
     );
-    assert_eq!(database.scope_residue(customer_id), 0);
+    let tombstoned_residue: i64 = database
+        .client
+        .query_one(
+            r#"
+            select
+              (select count(*) from employee_record where app_id = $1 and customer_id = $2)
+              + (select count(*) from change_set where app_id = $1 and customer_id = $2 and idempotency_key = 'planned-relation-tombstoned')
+              + (select count(*) from employee_version where app_id = $1 and customer_id = $2)
+              + (select count(*) from company_version where app_id = $1 and customer_id = $2 and tombstones_record)
+            "#,
+            &[&APP_ID, &customer_id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(tombstoned_residue, 0);
 }
 
 #[test]
@@ -460,7 +479,7 @@ fn mainline_apply_rejects_backdated_tombstone_before_later_mainline_match_genera
             .apply(&mainline_apply(
                 customer_id,
                 Some("company-backdated-tombstone"),
-                vec![company_write("acme", "2026-04-01", None, true)],
+                vec![company_update("acme", "2026-04-01", None, true)],
             ))
             .expect_err("backdated tombstone must fail")
             .into_envelope(),
@@ -590,16 +609,52 @@ fn mainline_apply(
     }
 }
 
+fn fixture_record_id(model_id: &str, label: &str) -> RecordId {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
 fn company_write(
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     name: Option<&str>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    company_write_inner(label, true, effective_start, name, tombstones_record)
+}
+
+fn company_update(
+    label: &str,
+    effective_start: &str,
+    name: Option<&str>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    company_write_inner(label, false, effective_start, name, tombstones_record)
+}
+
+fn company_write_inner(
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    name: Option<&str>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = fixture_record_id("company", label);
     RowVersionWrite {
         model_id: ModelId::from("company"),
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
-        new_record_id: None,
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
+        new_record_id: if is_new { Some(id) } else { None },
         effective_start: date(effective_start),
         values: name.map(text_values),
         custom_fields: None,
@@ -610,21 +665,21 @@ fn company_write(
 }
 
 fn employee_write(
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     name: &str,
     employer: &str,
 ) -> RowVersionWrite {
     RowVersionWrite {
         model_id: ModelId::from("employee"),
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
-        new_record_id: None,
+        record_key: None,
+        new_record_id: Some(fixture_record_id("employee", label)),
         effective_start: date(effective_start),
         values: Some(BTreeMap::from([
             (FieldId::from("name"), FieldValue::Text(name.to_string())),
             (
                 FieldId::from("employer"),
-                FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+                FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
             ),
         ])),
         custom_fields: None,

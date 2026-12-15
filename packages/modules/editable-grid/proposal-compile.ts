@@ -183,11 +183,8 @@ export function compileProposalToPendingWrites(
 }
 
 function resolveRecordKey(key: RecordKey, records: readonly VisibleRecord[]): VisibleRecord[] {
-  switch (key.type) {
-    case "record_id":
-      return records.filter((record) => record.record_id === key.value);
-    case "external_key":
-      return records.filter((record) => record.external_key === key.value);
+  if (key.type === "record_id") {
+    return records.filter((record) => record.record_id === key.value);
   }
   return [];
 }

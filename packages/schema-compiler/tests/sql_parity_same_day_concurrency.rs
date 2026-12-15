@@ -299,8 +299,8 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
             "canonical_locks",
             "canonical-lock-first",
             vec![
-                company_write("alpha", "2026-05-01", Some("Alpha First"), false),
-                company_write("beta", "2026-05-01", Some("Beta First"), false),
+                company_update("alpha", "2026-05-01", Some("Alpha First"), false),
+                company_update("beta", "2026-05-01", Some("Beta First"), false),
             ],
         ),
     );
@@ -312,8 +312,8 @@ fn overlapping_mainline_requests_lock_records_canonically_before_ordering() {
             "canonical_locks",
             "canonical-lock-second",
             vec![
-                company_write("beta", "2026-05-01", Some("Beta Second"), false),
-                company_write("alpha", "2026-05-01", Some("Alpha Second"), false),
+                company_update("beta", "2026-05-01", Some("Beta Second"), false),
+                company_update("alpha", "2026-05-01", Some("Alpha Second"), false),
             ],
         ),
     );
@@ -363,8 +363,8 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
             .expect("begin blocker transaction");
     blocker
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='alpha' for update",
-            &[&APP_ID, &customer_id.as_str()],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3 for update",
+            &[&APP_ID, &customer_id.as_str(), &company_id("alpha")],
         )
         .expect("lock alpha subject");
 
@@ -384,7 +384,7 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
             &apply_request(
                 "post_lock_order",
                 "post-lock-order-alpha",
-                vec![company_write(
+                vec![company_update(
                     "alpha",
                     "2026-05-01",
                     Some("Alpha Updated"),
@@ -411,7 +411,7 @@ fn applied_order_is_allocated_after_the_subject_lock_is_acquired() {
             &apply_request(
                 "post_lock_order",
                 "post-lock-order-beta",
-                vec![company_write(
+                vec![company_update(
                     "beta",
                     "2026-05-01",
                     Some("Beta Updated"),
@@ -457,8 +457,8 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
             .expect("begin dependency-drift blocker");
     blocker
         .query_one(
-            "select id from company_record where app_id=$1 and customer_id=$2 and external_key='acme' for update",
-            &[&APP_ID, &customer_id.as_str()],
+            "select id from company_record where app_id=$1 and customer_id=$2 and id=$3 for update",
+            &[&APP_ID, &customer_id.as_str(), &company_id("acme")],
         )
         .expect("lock dependency-drift subject");
 
@@ -483,7 +483,7 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
             &apply_request(
                 "caller_owned_drift",
                 "caller-owned-drift-waiter",
-                vec![company_write(
+                vec![company_update(
                     "acme",
                     "2026-05-01",
                     Some("Acme Waiting"),
@@ -517,7 +517,7 @@ fn caller_owned_apply_aborts_the_outer_transaction_on_dependency_drift() {
         &apply_request(
             "caller_owned_drift",
             "caller-owned-drift-blocker",
-            vec![company_write(
+            vec![company_update(
                 "acme",
                 "2026-05-01",
                 Some("Acme Blocker"),
@@ -585,7 +585,7 @@ fn generated_version_indexes_reject_duplicate_ordinary_and_lifecycle_rows() {
     let tombstone = database.apply(&apply_request(
         "version_uniqueness",
         "lifecycle-tombstone",
-        vec![company_write("acme", "2026-05-01", None, true)],
+        vec![company_update("acme", "2026-05-01", None, true)],
     ));
     let other = database.apply(&apply_request(
         "version_uniqueness",
@@ -737,16 +737,52 @@ fn apply_request(
     }
 }
 
+fn company_id(label: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("company:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
 fn company_write(
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     name: Option<&str>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    company_write_inner(label, true, effective_start, name, tombstones_record)
+}
+
+fn company_update(
+    label: &str,
+    effective_start: &str,
+    name: Option<&str>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    company_write_inner(label, false, effective_start, name, tombstones_record)
+}
+
+fn company_write_inner(
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    name: Option<&str>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = company_id(label);
     RowVersionWrite {
         model_id: ModelId::from("company"),
-        record_key: Some(RecordKey::ExternalKey(external_key.into())),
-        new_record_id: None,
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
+        new_record_id: if is_new { Some(id) } else { None },
         effective_start: effective_start.parse().expect("valid fixture date"),
         values: name.map(|name| {
             BTreeMap::from([(FieldId::from("name"), FieldValue::Text(name.to_string()))])

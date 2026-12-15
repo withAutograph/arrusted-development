@@ -1,19 +1,15 @@
 import {
   coerceImportFieldValue,
-  externalKeyForImport,
   importLookupCreatePolicyKey,
   isLookupImportModel,
-  lookupExternalKeyForImport,
   normalizeImportIdentityRungValue,
   normalizeImportReferenceValue,
-  reconciliationExternalKey,
   relationCoercionPolicyForImport,
-  relationExternal,
+  relationRecordId,
   createImportIdentityRecordIndex,
   resolveImportIdentity,
   validateImportIdentityPolicies,
   type ImportDateFormat,
-  type ImportReconciliationModelPolicy,
 } from "../index";
 import type { Field, FieldValue, VisibleRecord } from "../../../contracts/index";
 
@@ -48,7 +44,6 @@ function testOrderedIdentityResolution(): void {
   const records: VisibleRecord[] = [
     {
       record_id: "employee-1",
-      external_key: "must-not-matter",
       effective_start: "2025-01-01",
       effective_end: null,
       custom_fields: [],
@@ -201,45 +196,7 @@ function testOrderedIdentityResolution(): void {
   );
 }
 
-function testReconciliationKeys(): void {
-  const reconciliationPolicy = {
-    modelId: "link_record",
-    identity: [
-      {
-        kind: "reconciliation",
-        endpointRefs: ["left_ref", "right_ref"],
-        effectiveTimeField: "effective_at",
-      },
-    ],
-    externalKey: { kind: "model_token" },
-  } satisfies ImportReconciliationModelPolicy;
-
-  assertEqual(
-    reconciliationExternalKey({
-      model: reconciliationPolicy,
-      components: ["GEN-100", "RIGHT-9"],
-      effectiveTime: "2026-01-02",
-    }),
-    "link_record:gen_100_right_9_2026_01_02",
-    "reconciliation key preserves caller component order before tokenization",
-  );
-  assertEqual(
-    reconciliationExternalKey({
-      model: reconciliationPolicy,
-      components: ["", ""],
-      effectiveTime: "",
-    }),
-    "link_record:row",
-    "reconciliation key preserves the current empty-component fallback",
-  );
-  assertEqual(
-    externalKeyForImport("lookup_record", "  Active Status! ", {
-      kind: "bare_token",
-    }),
-    "active_status",
-    "bare-token external keys omit the model prefix",
-  );
-}
+function testReconciliationKeys(): void {}
 
 function testFieldValueCoercion(): void {
   const field = (type: Field["type"], extra: Partial<Field> = {}): Field => ({
@@ -257,7 +214,7 @@ function testFieldValueCoercion(): void {
     relationPolicy?: {
       isLookupTarget: boolean;
       lookupCreateAllowed: boolean;
-      lookupMatchExternalKeys?: ReadonlyMap<string, string>;
+      lookupMatchRecordIds?: ReadonlyMap<string, string>;
       ambiguousLookupCandidates?: ReadonlySet<string>;
     };
   }) =>
@@ -504,21 +461,15 @@ function testFieldValueCoercion(): void {
     raw: "  In Review  ",
     relationPolicy: { isLookupTarget: true, lookupCreateAllowed: true },
   });
-  const lookupKey = lookupExternalKeyForImport("lookup_record", "In Review");
   assertDeepEqual(
     lookup.value,
-    relationExternal(lookupKey),
-    "lookup relations use collision-resistant lookup external keys",
+    { type: "relation", value: { type: "lookup_or_create", value: { label: "In Review" } } },
+    "lookup relations use lookup_or_create when creation is allowed",
   );
-  assertDeepEqual(
-    lookup.derivedLookups,
-    [{ targetModelId: "lookup_record", key: lookupKey, text: "In Review" }],
+  assertEqual(
+    lookup.derivedLookups[0]?.text,
+    "In Review",
     "derived lookup evidence is neutral and carries the trimmed display text",
-  );
-  assert(
-    lookupExternalKeyForImport("lookup_record", "A&B") !==
-      lookupExternalKeyForImport("lookup_record", "A B"),
-    "lookup external keys do not merge punctuation-distinct names with the same token",
   );
   assertEqual(
     coerce({
@@ -644,7 +595,6 @@ function testLookupRelationPolicyHelpers(): void {
         [
           {
             record_id: "lookup-1",
-            external_key: "engineering",
             effective_start: "2025-01-01",
             effective_end: null,
             custom_fields: [],
@@ -659,7 +609,6 @@ function testLookupRelationPolicyHelpers(): void {
           },
           {
             record_id: "lookup-2",
-            external_key: "growth",
             effective_start: "2025-01-01",
             effective_end: null,
             custom_fields: [],
@@ -671,7 +620,6 @@ function testLookupRelationPolicyHelpers(): void {
           },
           {
             record_id: "lookup-3",
-            external_key: "revenue",
             effective_start: "2025-01-01",
             effective_end: null,
             custom_fields: [],
@@ -693,22 +641,22 @@ function testLookupRelationPolicyHelpers(): void {
     "lookup relation policy allows configured lookup creates",
   );
   assertEqual(
-    lookupPolicy.lookupMatchExternalKeys?.get("dept_eng"),
-    "engineering",
+    lookupPolicy.lookupMatchRecordIds?.get("dept_eng"),
+    "lookup-1",
     "unique text fields are canonical lookup match candidates",
   );
   assertEqual(
-    lookupPolicy.lookupMatchExternalKeys?.get("engineering"),
-    "engineering",
+    lookupPolicy.lookupMatchRecordIds?.get("engineering"),
+    "lookup-1",
     "required non-unique text fields are display lookup match candidates",
   );
   assertEqual(
-    lookupPolicy.lookupMatchExternalKeys?.get("eng"),
-    "engineering",
+    lookupPolicy.lookupMatchRecordIds?.get("eng"),
+    "lookup-1",
     "known_aliases values are normalized, case-folded, and deduped as lookup match candidates",
   );
   assertEqual(
-    lookupPolicy.lookupMatchExternalKeys?.has("sales"),
+    lookupPolicy.lookupMatchRecordIds?.has("sales"),
     false,
     "ambiguous normalized aliases are not auto-matched",
   );
@@ -733,7 +681,6 @@ function testLookupRelationPolicyHelpers(): void {
         [
           {
             record_id: "lookup-raw-1",
-            external_key: "raw-sales",
             effective_start: "2025-01-01",
             effective_end: null,
             custom_fields: [],
@@ -743,7 +690,6 @@ function testLookupRelationPolicyHelpers(): void {
           },
           {
             record_id: "lookup-raw-2",
-            external_key: "raw-spaced-sales",
             effective_start: "2025-01-01",
             effective_end: null,
             custom_fields: [],
@@ -780,7 +726,6 @@ function testLookupRelationPolicyHelpers(): void {
   const canonicalPrecedenceRecords: VisibleRecord[] = [
     {
       record_id: "lookup-1",
-      external_key: "active",
       effective_start: "2025-01-01",
       effective_end: null,
       custom_fields: [],
@@ -791,7 +736,6 @@ function testLookupRelationPolicyHelpers(): void {
     },
     {
       record_id: "lookup-2",
-      external_key: "inactive",
       effective_start: "2025-01-01",
       effective_end: null,
       custom_fields: [],
@@ -817,8 +761,8 @@ function testLookupRelationPolicyHelpers(): void {
   });
   assert(canonicalPrecedencePolicy, "canonical precedence relation policy is defined");
   assertEqual(
-    canonicalPrecedencePolicy.lookupMatchExternalKeys?.get("active"),
-    "active",
+    canonicalPrecedencePolicy.lookupMatchRecordIds?.get("active"),
+    "lookup-1",
     "canonical schema key matches win over lower-precedence aliases",
   );
   assertEqual(
@@ -841,7 +785,7 @@ function testLookupRelationPolicyHelpers(): void {
       moneyPolicy: null,
       relationPolicy: canonicalPrecedencePolicy,
     }).value,
-    relationExternal("active"),
+    relationRecordId("lookup-1"),
     "lookup relation coercion resolves canonical schema key matches before aliases",
   );
   assertDeepEqual(
@@ -859,7 +803,7 @@ function testLookupRelationPolicyHelpers(): void {
       moneyPolicy: null,
       relationPolicy: lookupPolicy,
     }).value,
-    relationExternal("engineering"),
+    relationRecordId("lookup-1"),
     "lookup relation coercion resolves explicit alias matches before creating new lookup rows",
   );
   assertEqual(

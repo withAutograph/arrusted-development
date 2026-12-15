@@ -82,14 +82,14 @@ struct CatalogField {
 
 #[derive(Clone, Debug, Deserialize)]
 struct CatalogSeedRow {
-    external_key: String,
+    seed_id: String,
     values: BTreeMap<String, Value>,
 }
 
 #[derive(Debug)]
 struct LookupFixture {
     model_id: String,
-    external_key: String,
+    record_id: Uuid,
     label: String,
     aliases: Vec<String>,
     from_catalog_seed: bool,
@@ -250,7 +250,7 @@ fn current_hc_vendor_and_domain_lookup_schemas_install_and_use_generated_sql_on_
         },
         &[LookupFixture {
             model_id: "department".to_string(),
-            external_key: "compiler_parity_department".to_string(),
+            record_id: Uuid::new_v4(),
             label: "Compiler Parity Department".to_string(),
             aliases: vec!["parity-dept".to_string()],
             from_catalog_seed: false,
@@ -661,16 +661,14 @@ fn migrate_current_department_fixture(
             .get(0);
         let record_id = Uuid::new_v4();
         let version_id = Uuid::new_v4();
-        let external_key = format!("{fixture}-legacy-department");
         let label = format!("{fixture} Legacy Department");
         client
             .execute(
-                "insert into department_record(id,app_id,customer_id,external_key,created_at) values($1,$2,$3,$4,'2026-01-01T00:00:00Z')",
+                "insert into department_record(id,app_id,customer_id,created_at) values($1,$2,$3,'2026-01-01T00:00:00Z')",
                 &[
                     &record_id,
                     &compiled.schema.app_id.as_str(),
                     &compiled.schema.customer_id.as_str(),
-                    &external_key,
                 ],
             )
             .map_err(|error| format!("insert {fixture} typed department record: {error:?}"))?;
@@ -782,7 +780,6 @@ fn migrate_current_department_fixture(
             "{fixture} migrated lookup read failed: {listed:#}"
         );
         assert_eq!(listed["data"][0]["record_id"], record_id.to_string());
-        assert_eq!(listed["data"][0]["external_key"], external_key);
         let evidence_retained: (bool, bool) = client
             .query_one(
                 "select to_regclass('department_record') is not null,to_regclass('department_version') is not null",
@@ -847,7 +844,7 @@ fn create_current_app_typed_lookup_tables(
             }
         }
         ddl.push_str(&format!(
-            "create table {record_table} (id uuid primary key,app_id text not null,customer_id text not null,external_key text,created_at timestamptz not null default now());\n"
+            "create table {record_table} (id uuid primary key,app_id text not null,customer_id text not null,created_at timestamptz not null default now());\n"
         ));
         ddl.push_str(&format!(
             "create table {version_table} (id uuid primary key,record_id uuid not null,app_id text not null,customer_id text not null,stage text not null,effective_start date not null,effective_end date,change_set_id bigint not null,created_at timestamptz not null default now(),applied_at timestamptz,tombstones_record boolean not null default false,untombstones_record boolean not null default false,provenance jsonb,custom_fields jsonb not null default '[]',metadata jsonb not null default '{{}}',many_relations jsonb not null default '{{}}',availability text not null default 'active',{});\n",
@@ -1230,15 +1227,12 @@ fn install_apply_and_read_lookups(
                         "source_kind": "schema_parity",
                         "idempotency_key": format!(
                             "{fixture}-{}-{}",
-                            lookup.model_id, lookup.external_key
+                            lookup.model_id, lookup.record_id
                         ),
                         "mode": "mainline",
                         "writes": [{
                             "model_id": lookup.model_id,
-                            "record_key": {
-                                "type": "external_key",
-                                "value": lookup.external_key
-                            },
+                            "new_record_id": lookup.record_id,
                             "effective_start": "2026-01-01",
                             "values": {
                                 "name": {"type": "text", "value": lookup.label},
@@ -1295,7 +1289,7 @@ fn install_apply_and_read_lookups(
                 )
             })?;
             if rows.len() != 1
-                || rows[0]["external_key"] != json!(lookup.external_key)
+                || rows[0]["record_id"] != json!(lookup.record_id.to_string())
                 || rows[0]["label"] != json!(lookup.label)
             {
                 return Err(format!(
@@ -1322,7 +1316,7 @@ fn catalog_lookup_fixtures(catalog: &DomainCatalog) -> Vec<LookupFixture> {
             if let Some(seed) = model.seed_rows.first() {
                 return LookupFixture {
                     model_id: model.id.clone(),
-                    external_key: seed.external_key.clone(),
+                    record_id: Uuid::new_v4(),
                     label: seed_label(seed),
                     aliases: seed_aliases(seed),
                     from_catalog_seed: true,
@@ -1330,7 +1324,7 @@ fn catalog_lookup_fixtures(catalog: &DomainCatalog) -> Vec<LookupFixture> {
             }
             LookupFixture {
                 model_id: model.id.clone(),
-                external_key: format!("schema_parity_{}", model.id),
+                record_id: Uuid::new_v4(),
                 label: format!("Schema Parity {}", model.label),
                 aliases: vec![format!("lookup-alias-{}", model.id)],
                 from_catalog_seed: false,
@@ -1346,10 +1340,13 @@ fn hc_lookup_seed_fixture(extras: &NormalizedManifestExtras) -> LookupFixture {
         .flat_map(|template| template.writes.iter())
         .find(|write| write.model_id.as_str() == "department")
         .expect("checked HC department seed change set");
-    let external_key = match write.record_key.as_ref() {
-        Some(RecordKey::ExternalKey(value)) => value.as_str().to_string(),
-        _ => panic!("HC department seed change set has an external key"),
-    };
+    let record_id = write
+        .new_record_id
+        .or_else(|| match write.record_key.as_ref() {
+            Some(RecordKey::RecordId(value)) => Some(*value),
+            _ => None,
+        })
+        .expect("HC department seed change set has a record id");
     let values = write
         .values
         .as_ref()
@@ -1365,7 +1362,7 @@ fn hc_lookup_seed_fixture(extras: &NormalizedManifestExtras) -> LookupFixture {
 
     LookupFixture {
         model_id: "department".to_string(),
-        external_key,
+        record_id,
         label,
         aliases,
         from_catalog_seed: true,
@@ -1382,7 +1379,7 @@ fn seed_label(seed: &CatalogSeedRow) -> String {
     seed.values
         .get("name")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("seed {} has a text name", seed.external_key))
+        .unwrap_or_else(|| panic!("seed {} has a text name", seed.seed_id))
         .to_string()
 }
 
@@ -1390,12 +1387,12 @@ fn seed_aliases(seed: &CatalogSeedRow) -> Vec<String> {
     seed.values
         .get("known_aliases")
         .and_then(Value::as_array)
-        .unwrap_or_else(|| panic!("seed {} has known aliases", seed.external_key))
+        .unwrap_or_else(|| panic!("seed {} has known aliases", seed.seed_id))
         .iter()
         .map(|value| {
             value
                 .as_str()
-                .unwrap_or_else(|| panic!("seed {} alias is text", seed.external_key))
+                .unwrap_or_else(|| panic!("seed {} alias is text", seed.seed_id))
                 .to_string()
         })
         .collect()

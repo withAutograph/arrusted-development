@@ -7,8 +7,8 @@ use kernel::testing::GeneratedSqlFunction;
 use kernel::{
     connect_postgres, ActiveSchemaRevision, App, AppId, AppliedChangeSet, ApplyChangeSet,
     ApplyMode, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
-    CustomFieldValue, CustomerId, ErrorEnvelope, ExternalKey, Field, FieldId, FieldType,
-    FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey,
+    CustomFieldValue, CustomerId, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
+    KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey,
     RevertChangeSet, RowVersionWrite, Schema, SchemaVersion, VisibleRecord,
 };
 use postgres::Client;
@@ -267,9 +267,33 @@ fn write(key: RecordKey, effective_start: &str, name: &str) -> RowVersionWrite {
     }
 }
 
-fn external_write(key: &str, effective_start: &str, name: &str) -> RowVersionWrite {
+fn fixture_record_id(key: &str) -> Uuid {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("record:{key}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn new_write(key: &str, effective_start: &str, name: &str) -> RowVersionWrite {
+    RowVersionWrite {
+        new_record_id: Some(fixture_record_id(key)),
+        record_key: None,
+        ..write(
+            RecordKey::RecordId(fixture_record_id(key)),
+            effective_start,
+            name,
+        )
+    }
+}
+
+fn update_write(key: &str, effective_start: &str, name: &str) -> RowVersionWrite {
     write(
-        RecordKey::ExternalKey(ExternalKey::from(key)),
+        RecordKey::RecordId(fixture_record_id(key)),
         effective_start,
         name,
     )
@@ -338,7 +362,7 @@ fn custom_field_entries_serialize_as_field_type_value_objects_match_generated_sq
     let mut request = apply_request(
         "custom-field-shape",
         ApplyMode::Mainline,
-        vec![external_write("record-1", "2026-05-04", "Example Record")],
+        vec![new_write("record-1", "2026-05-04", "Example Record")],
     );
     request.writes[0].custom_fields = Some(vec![entry.clone()]);
     fixture
@@ -366,7 +390,7 @@ fn error_envelope_preserves_machine_readable_validation_details_match_generated_
         ApplyMode::Mainline,
         vec![RowVersionWrite {
             model_id: ModelId::from("missing_model"),
-            ..external_write("record-1", "2026-05-04", "Example Record")
+            ..new_write("record-1", "2026-05-04", "Example Record")
         }],
     );
     let envelope = error(
@@ -391,7 +415,7 @@ fn db_error_envelope_uses_stable_machine_readable_codes_match_generated_sql() {
         .apply(&apply_request(
             "request-1",
             ApplyMode::Mainline,
-            vec![external_write("record-1", "2026-05-04", "Example Record")],
+            vec![new_write("record-1", "2026-05-04", "Example Record")],
         ))
         .unwrap();
     let envelope = error(
@@ -399,7 +423,7 @@ fn db_error_envelope_uses_stable_machine_readable_codes_match_generated_sql() {
             .apply(&apply_request(
                 "request-1",
                 ApplyMode::Mainline,
-                vec![external_write("record-1", "2026-05-04", "Changed")],
+                vec![new_write("record-1", "2026-05-04", "Changed")],
             ))
             .expect_err("changed idempotent request must fail"),
     );
@@ -422,7 +446,7 @@ fn unique_field_conflict_envelope_carries_generic_structured_details_match_gener
         .apply(&apply_request(
             "unique-first",
             ApplyMode::Mainline,
-            vec![external_write("record-1", "2026-05-04", "Duplicate")],
+            vec![new_write("record-1", "2026-05-04", "Duplicate")],
         ))
         .unwrap();
     let envelope = error(
@@ -430,7 +454,7 @@ fn unique_field_conflict_envelope_carries_generic_structured_details_match_gener
             .apply(&apply_request(
                 "unique-second",
                 ApplyMode::Mainline,
-                vec![external_write("record-2", "2026-05-04", "Duplicate")],
+                vec![new_write("record-2", "2026-05-04", "Duplicate")],
             ))
             .expect_err("duplicate unique value must fail"),
     );
@@ -489,7 +513,7 @@ fn db_error_envelope_preserves_schema_drift_detail_shape_match_generated_sql() {
         .apply(&apply_request(
             "schema-drift",
             ApplyMode::Draft,
-            vec![external_write("record-1", "2026-05-04", "Example Record")],
+            vec![new_write("record-1", "2026-05-04", "Example Record")],
         ))
         .unwrap();
     fixture
@@ -520,21 +544,21 @@ fn db_error_envelope_preserves_bare_details_shape_match_generated_sql() {
         .apply(&apply_request(
             "revert-create",
             ApplyMode::Mainline,
-            vec![external_write("record-1", "2026-05-01", "One")],
+            vec![new_write("record-1", "2026-05-01", "One")],
         ))
         .unwrap();
     let target = fixture
         .apply(&apply_request(
             "revert-target",
             ApplyMode::Mainline,
-            vec![external_write("record-1", "2026-06-01", "Two")],
+            vec![update_write("record-1", "2026-06-01", "Two")],
         ))
         .unwrap();
     fixture
         .apply(&apply_request(
             "revert-later",
             ApplyMode::Mainline,
-            vec![external_write("record-1", "2026-07-01", "Three")],
+            vec![update_write("record-1", "2026-07-01", "Three")],
         ))
         .unwrap();
     let envelope = error(
@@ -563,7 +587,7 @@ fn record_ids_serialize_as_uuids_not_freeform_strings_match_generated_sql_client
         return;
     };
     let record_id = Uuid::parse_str("018f6bf3-1ea5-7812-9a5a-a1f5b04f0002").unwrap();
-    let mut create = external_write("record-1", "2026-05-04", "Example Record");
+    let mut create = new_write("record-1", "2026-05-04", "Example Record");
     create.record_key = None;
     create.new_record_id = Some(record_id);
     fixture
@@ -618,7 +642,7 @@ fn apply_contract_round_trips_through_json_match_generated_sql_client() {
     let mut request = apply_request(
         "apply-round-trip",
         ApplyMode::Mainline,
-        vec![external_write("record-1", "2026-05-04", "Example Record")],
+        vec![new_write("record-1", "2026-05-04", "Example Record")],
     );
     request.writes[0].values.as_mut().unwrap().insert(
         FieldId::from("rate"),
@@ -633,7 +657,10 @@ fn apply_contract_round_trips_through_json_match_generated_sql_client() {
         FieldValue::Number(Decimal::new(125, 1)),
     );
     let wire = serde_json::to_value(&request).expect("encode generated SQL request");
-    assert_eq!(wire["writes"][0]["record_key"]["type"], "external_key");
+    assert_eq!(
+        wire["writes"][0]["new_record_id"],
+        fixture_record_id("record-1").to_string()
+    );
     assert_eq!(
         wire["writes"][0]["values"]["rate"]["value"]["amount"],
         "1250.00"
@@ -692,7 +719,7 @@ fn apply_contract_rejects_removed_reason_field_match_generated_sql_client() {
         "mode": "mainline",
         "writes": [{
             "model_id": "record",
-            "record_key": {"type": "external_key", "value": "record-1"},
+            "new_record_id": "00000000-0000-0000-0000-000000000001",
             "effective_start": "2026-05-04",
             "values": {
                 "display_name": {"type": "text", "value": "Example Record"}

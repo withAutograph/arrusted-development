@@ -39,7 +39,7 @@ const RELATION_FIELD_KEYS = new Set([
   "is_multi_value",
 ]);
 const ENUM_OPTION_KEYS = new Set(["id", "label", "aliases"]);
-const SEED_ROW_KEYS = new Set(["external_key", "values"]);
+const SEED_ROW_KEYS = new Set(["seed_id", "values"]);
 
 export function collectCatalogBlocks(blocks: readonly ModelBlock[]): Map<string, ModelBlock> {
   const catalog = new Map<string, ModelBlock>();
@@ -238,7 +238,7 @@ function validateFieldDefinition(value: unknown, path: string): void {
 function validateSeedRow(value: unknown, block: ModelBlock, path: string): void {
   assertRecord(value, path);
   rejectUnexpectedKeys(value, SEED_ROW_KEYS, path, "LookupSeedRow");
-  assertString(value.external_key, `${path}.external_key`);
+  assertString(value.seed_id, `${path}.seed_id`);
   assertRecord(value.values, `${path}.values`);
   for (const [fieldId, fieldValue] of Object.entries(value.values)) {
     const field = block.fields[fieldId];

@@ -8,8 +8,8 @@ use kernel::{
     connect_postgres, schema_hash, ActiveSchemaRevision, AppId, ApplyChangeSet, ApplyMode,
     CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
     CustomFieldValue, CustomerId, EnumOption, EnumOptionId, Field, FieldId, FieldType, FieldValue,
-    Model, ModelId, ModelKind, RecordKey, RowVersionWrite, Schema, SchemaManagementPolicy,
-    SchemaVersion, VisibleRecord,
+    Model, ModelId, ModelKind, RowVersionWrite, Schema, SchemaManagementPolicy, SchemaVersion,
+    VisibleRecord,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -860,7 +860,7 @@ impl EnumSqlDb {
         &mut self,
         idempotency_key: &str,
         model_id: &str,
-        external_key: &str,
+        record_label: &str,
         values: BTreeMap<FieldId, FieldValue>,
         custom_fields: Option<Vec<CustomFieldEntry>>,
     ) {
@@ -883,8 +883,16 @@ impl EnumSqlDb {
             mode: ApplyMode::Mainline,
             writes: vec![RowVersionWrite {
                 model_id: ModelId::from(model_id),
-                record_key: Some(RecordKey::ExternalKey(external_key.into())),
-                new_record_id: None,
+                record_key: None,
+                new_record_id: Some({
+                    use sha2::{Digest, Sha256};
+                    let digest = Sha256::digest((format!("{model_id}:{record_label}")).as_bytes());
+                    let mut bytes = [0u8; 16];
+                    bytes.copy_from_slice(&digest[..16]);
+                    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                    Uuid::from_bytes(bytes)
+                }),
                 effective_start: date("2026-08-01"),
                 values: Some(values),
                 custom_fields,
@@ -904,7 +912,7 @@ impl EnumSqlDb {
     fn apply_envelope(
         &mut self,
         idempotency_key: &str,
-        external_key: &str,
+        record_label: &str,
         status: FieldValue,
     ) -> Value {
         trusted_human::bind(
@@ -926,8 +934,16 @@ impl EnumSqlDb {
             mode: ApplyMode::Mainline,
             writes: vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                record_key: Some(RecordKey::ExternalKey(external_key.into())),
-                new_record_id: None,
+                record_key: None,
+                new_record_id: Some({
+                    use sha2::{Digest, Sha256};
+                    let digest = Sha256::digest((format!("employee:{record_label}")).as_bytes());
+                    let mut bytes = [0u8; 16];
+                    bytes.copy_from_slice(&digest[..16]);
+                    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                    Uuid::from_bytes(bytes)
+                }),
                 effective_start: date("2026-08-01"),
                 values: Some(values([
                     ("name", FieldValue::Text("Bob".to_string())),

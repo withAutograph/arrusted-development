@@ -42,7 +42,6 @@ function testDraftReviewHelpers() {
   const noOpRecord = {
     model_id: "record" as const,
     record_id: "r-1",
-    external_key: null,
     version_id: "v-1",
     change_set_id: 1,
     stage: "draft" as const,

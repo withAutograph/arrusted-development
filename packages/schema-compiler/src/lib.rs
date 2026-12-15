@@ -8,11 +8,10 @@ use kernel::{
     is_iso_3166_1_alpha_2, is_iso_4217_tender_currency, normalize_identifier, validate_app,
     validate_apply_against_schema, validate_schema, AgentWritesPolicy, App, AppId, ApplyChangeSet,
     ApplyMode, ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId,
-    CustomFieldType, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId,
-    ExternalKey, Field, FieldId, FieldType, FieldValue, ManyRelationDefinition, Model, ModelId,
-    ModelKind, MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey,
-    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy,
-    SchemaVersion,
+    CustomFieldType, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId, Field,
+    FieldId, FieldType, FieldValue, ManyRelationDefinition, Model, ModelId, ModelKind,
+    MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
+    SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy, SchemaVersion,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -389,7 +388,6 @@ pub struct SeedWriteManifest {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum SeedRecordKeyManifest {
     RecordId(String),
-    ExternalKey(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1099,7 +1097,7 @@ enum AuthorizationMetadataKind {
 
 fn authorization_metadata_kind(value: &str) -> Option<AuthorizationMetadataKind> {
     match value {
-        "$id" | "$externalKey" | "$version" | "$effectiveStart" | "$effectiveEnd" | "$metadata" => {
+        "$id" | "$version" | "$effectiveStart" | "$effectiveEnd" | "$metadata" => {
             Some(AuthorizationMetadataKind::Record)
         }
         "$historyActorId" | "$historyNotes" => Some(AuthorizationMetadataKind::History),
@@ -2680,13 +2678,18 @@ fn validate_seed_change_sets(
                     ));
                 }
             }
-            if let Some(SeedRecordKeyManifest::ExternalKey(external_key)) = &write.record_key {
-                if !earlier_writes.insert((write.model.clone(), external_key.clone())) {
+            let write_record_id = write.new_record_id.as_deref().or_else(|| {
+                write.record_key.as_ref().map(|key| match key {
+                    SeedRecordKeyManifest::RecordId(id) => id.as_str(),
+                })
+            });
+            if let Some(record_id) = write_record_id {
+                if !earlier_writes.insert((write.model.clone(), record_id.to_string())) {
                     return Err(CompileError::new(
                         "duplicate_seed_record_key",
                         format!("{write_path}.record_key"),
                         format!(
-                            "seed record `{}.{external_key}` is written more than once",
+                            "seed record `{}.{record_id}` is written more than once",
                             write.model
                         ),
                     ));
@@ -2707,14 +2710,6 @@ fn validate_seed_record_key(
                 CompileError::new("invalid_seed_record_id", path, "record id must be a UUID")
             })
         }
-        SeedRecordKeyManifest::ExternalKey(value) if value.trim().is_empty() => {
-            Err(CompileError::new(
-                "invalid_seed_external_key",
-                path,
-                "external key must be non-empty",
-            ))
-        }
-        SeedRecordKeyManifest::ExternalKey(_) => Ok(()),
     }
 }
 
@@ -2744,8 +2739,7 @@ fn validate_relation_seed_reference(
         .expect("validated relation field");
     let expected_keys = match reference_type {
         "record_id" => BTreeSet::from(["type", "value"]),
-        "external_key" => BTreeSet::from(["type", "model", "value"]),
-        "within_batch" => BTreeSet::from(["type", "model", "external_key"]),
+        "within_batch" => BTreeSet::from(["type", "model", "record_id"]),
         _ => {
             return Err(CompileError::new(
                 "invalid_seed_relation_reference",
@@ -2781,16 +2775,16 @@ fn validate_relation_seed_reference(
             format!("reference targets `{model}`, expected `{target_model}`"),
         ));
     }
-    let address_key = if reference_type == "within_batch" {
-        "external_key"
-    } else {
-        "value"
-    };
     let address =
-        require_non_empty_json_string(object.get(address_key), &format!("{path}.{address_key}"))?;
-    if reference_type == "within_batch"
-        && !earlier_writes.contains(&(model.to_string(), address.to_string()))
-    {
+        require_non_empty_json_string(object.get("record_id"), &format!("{path}.record_id"))?;
+    uuid::Uuid::parse_str(address).map_err(|_| {
+        CompileError::new(
+            "invalid_seed_relation_record_id",
+            format!("{path}.record_id"),
+            "relation record id must be a UUID",
+        )
+    })?;
+    if !earlier_writes.contains(&(model.to_string(), address.to_string())) {
         return Err(CompileError::new(
             "unknown_within_batch_seed_reference",
             path,
@@ -3039,7 +3033,7 @@ fn compiled_seed_identity(app_id: &str, seed_id: &str) -> String {
 }
 
 fn compiled_seed_record_id(
-    app_id: &str,
+    _app_id: &str,
     write: &SeedWriteManifest,
 ) -> Result<uuid::Uuid, CompileError> {
     match (&write.new_record_id, &write.record_key) {
@@ -3058,21 +3052,6 @@ fn compiled_seed_record_id(
                     "record id must be a UUID",
                 )
             })
-        }
-        (None, Some(SeedRecordKeyManifest::ExternalKey(external_key))) => {
-            let mut digest = Sha256::new();
-            digest.update(b"schema-seed-record-v1\0");
-            digest.update(app_id.as_bytes());
-            digest.update(b"\0");
-            digest.update(write.model.as_bytes());
-            digest.update(b"\0");
-            digest.update(external_key.as_bytes());
-            let digest = digest.finalize();
-            let mut bytes = [0_u8; 16];
-            bytes.copy_from_slice(&digest[..16]);
-            bytes[6] = (bytes[6] & 0x0f) | 0x50;
-            bytes[8] = (bytes[8] & 0x3f) | 0x80;
-            Ok(uuid::Uuid::from_bytes(bytes))
         }
         _ => unreachable!("seed write subjects are validated before lowering"),
     }
@@ -3119,9 +3098,6 @@ fn compile_seed_record_key(
             .map_err(|_| {
                 CompileError::new("invalid_seed_record_id", path, "record id must be a UUID")
             }),
-        SeedRecordKeyManifest::ExternalKey(value) => {
-            Ok(RecordKey::ExternalKey(ExternalKey::from(value.as_str())))
-        }
     }
 }
 
@@ -3229,16 +3205,12 @@ fn compile_seed_relation_value(value: &Value, path: &str) -> Result<RecordKey, C
             .and_then(|value| uuid::Uuid::parse_str(value).ok())
             .map(RecordKey::RecordId)
             .ok_or_else(|| type_error(path, "relation record_id must be a UUID")),
-        Some("external_key") => object
-            .get("value")
-            .and_then(Value::as_str)
-            .map(|value| RecordKey::ExternalKey(ExternalKey::from(value)))
-            .ok_or_else(|| type_error(path, "relation external_key value is required")),
         Some("within_batch") => object
-            .get("external_key")
+            .get("record_id")
             .and_then(Value::as_str)
-            .map(|value| RecordKey::ExternalKey(ExternalKey::from(value)))
-            .ok_or_else(|| type_error(path, "relation within_batch external_key is required")),
+            .and_then(|value| uuid::Uuid::parse_str(value).ok())
+            .map(RecordKey::RecordId)
+            .ok_or_else(|| type_error(path, "relation within_batch record_id must be a UUID")),
         _ => Err(type_error(
             path,
             "relation seed reference type is not supported",

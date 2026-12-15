@@ -6,11 +6,11 @@ use chrono::NaiveDate;
 use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeSetDiff,
-    ChangeSetDiffRequest, ChangeSetStatus, ChangeType, ChangeTypeId, CustomerId, ExternalKey,
-    Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, FieldValue,
-    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecentActivityEntry,
-    RecentActivityRequest, RecordId, RecordKey, RevertChangeSet, RowVersionWrite, Schema,
-    SchemaVersion, VersionStage, VisibleRecord,
+    ChangeSetDiffRequest, ChangeSetStatus, ChangeType, ChangeTypeId, CustomerId, Field, FieldDiff,
+    FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, FieldValue, Model, ModelId,
+    ModelKind, MoneyRatePeriod, MoneyRateValue, RecentActivityEntry, RecentActivityRequest,
+    RecordId, RecordKey, RevertChangeSet, RowVersionWrite, Schema, SchemaVersion, VersionStage,
+    VisibleRecord,
 };
 use postgres::Client;
 use rust_decimal::Decimal;
@@ -180,14 +180,8 @@ impl GeneratedReadFixture {
         .expect("generated SQL field history")
     }
 
-    fn record_id(&mut self, model_id: &str, external_key: &str) -> RecordId {
-        self.client
-            .query_one(
-                &format!("select id from {model_id}_record where external_key = $1"),
-                &[&external_key],
-            )
-            .expect("read generated record id")
-            .get(0)
+    fn record_id(&mut self, model_id: &str, label: &str) -> RecordId {
+        fixture_record_id(model_id, label)
     }
 }
 
@@ -279,7 +273,7 @@ fn employee_values(name: &str, employer: &str) -> BTreeMap<FieldId, FieldValue> 
         (FieldId::from("name"), FieldValue::Text(name.to_string())),
         (
             FieldId::from("employer"),
-            FieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(employer))),
+            FieldValue::Relation(RecordKey::RecordId(fixture_record_id("company", employer))),
         ),
         (
             FieldId::from("comp_rate"),
@@ -292,17 +286,69 @@ fn employee_values(name: &str, employer: &str) -> BTreeMap<FieldId, FieldValue> 
     ])
 }
 
-fn write(
+fn fixture_record_id(model_id: &str, label: &str) -> RecordId {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn write_new(
     model_id: &str,
-    external_key: &str,
+    label: &str,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     tombstones_record: bool,
 ) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        true,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write(
+    model_id: &str,
+    label: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    write_inner(
+        model_id,
+        label,
+        false,
+        effective_start,
+        values,
+        tombstones_record,
+    )
+}
+
+fn write_inner(
+    model_id: &str,
+    label: &str,
+    is_new: bool,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    let id = fixture_record_id(model_id, label);
     RowVersionWrite {
         model_id: ModelId::from(model_id),
-        new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(ExternalKey::from(external_key))),
+        new_record_id: if is_new { Some(id) } else { None },
+        record_key: if is_new {
+            None
+        } else {
+            Some(RecordKey::RecordId(id))
+        },
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -324,7 +370,7 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots_match_ge
     db.apply(
         ApplyMode::Mainline,
         "company-create",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -335,7 +381,7 @@ fn mainline_apply_creates_updates_backdates_and_reads_visible_snapshots_match_ge
     db.apply(
         ApplyMode::Mainline,
         "employee-create",
-        vec![write(
+        vec![write_new(
             "employee",
             "alice",
             "2026-05-01",
@@ -398,7 +444,7 @@ fn visible_reader_rejects_mainline_version_without_applied_order_owner_match_gen
     let draft = db.apply(
         ApplyMode::Draft,
         "mainline-order-drift",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -435,7 +481,7 @@ fn mainline_apply_tombstones_hide_records_from_visible_reads_match_generated_sql
     db.apply(
         ApplyMode::Mainline,
         "company-create-for-delete",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -461,7 +507,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
     let create = db.apply(
         ApplyMode::Mainline,
         "diff-create-acme",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -472,7 +518,6 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
     let create_diff = db.diff(create.id, vec![]);
     assert_eq!(create_diff.records.len(), 1);
     assert_eq!(create_diff.records[0].stage, VersionStage::Mainline);
-    assert_eq!(create_diff.records[0].external_key.as_deref(), Some("acme"));
     assert_eq!(create_diff.records[0].fields[0].before, None);
     assert_eq!(
         create_diff.records[0].fields[0].after,
@@ -545,7 +590,7 @@ fn change_set_diff_allows_backdated_draft_before_first_visible_version_match_gen
     db.apply(
         ApplyMode::Mainline,
         "diff-priorless-baseline",
-        vec![write(
+        vec![write_new(
             "company",
             "diff-priorless-acme",
             "2026-05-01",
@@ -608,7 +653,7 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions_m
     db.apply(
         ApplyMode::Mainline,
         "diff-sandwich-baseline",
-        vec![write(
+        vec![write_new(
             "company",
             "diff-sandwich-acme",
             "2026-03-01",
@@ -693,9 +738,10 @@ fn field_history_limit_returns_newest_snapshots_in_chronological_order_match_gen
         db.apply(
             ApplyMode::Mainline,
             &format!("history-limit-{index}"),
-            vec![write(
+            vec![write_inner(
                 "company",
                 "bounded",
+                index == 0,
                 effective_start,
                 Some(text_values(&format!("Bounded {index}"))),
                 false,
@@ -738,7 +784,7 @@ fn field_history_limit_counts_logical_snapshots_not_physical_rows_match_generate
     db.apply(
         ApplyMode::Mainline,
         "history-logical-baseline",
-        vec![write(
+        vec![write_new(
             "company",
             "logical",
             "2026-01-01",
@@ -779,9 +825,10 @@ fn field_history_limit_breaks_same_effective_date_ties_by_applied_order_match_ge
         let change_set = db.apply(
             ApplyMode::Mainline,
             &format!("history-same-date-{index}"),
-            vec![write(
+            vec![write_inner(
                 "company",
                 "same-date",
+                index == 0,
                 "2026-05-01",
                 Some(text_values(&format!("Same date {index}"))),
                 false,
@@ -812,7 +859,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
     let company = db.apply(
         ApplyMode::Mainline,
         "activity-company",
-        vec![write(
+        vec![write_new(
             "company",
             "acme",
             "2026-05-01",
@@ -823,7 +870,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
     let draft = db.apply(
         ApplyMode::Draft,
         "activity-draft",
-        vec![write(
+        vec![write_new(
             "employee",
             "alice",
             "2026-05-01",

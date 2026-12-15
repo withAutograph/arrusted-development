@@ -279,8 +279,7 @@ separate settings store.
 Every generated write and exact replay performs current scope, membership, and
 operation/field/row authorization in the transaction. Policy-enabled generated
 writes use immutable `new_record_id` create subjects and `record_id` existing
-subjects; the low-level `external_key` record-subject form is unsupported. Relation
-values may still use external keys and require the target `$externalKey` read grant.
+subjects. Relation values use canonical `record_id` keys.
 Relations grant navigation only; target row and field permissions still apply. Raw SQL, prepared queries,
 low-level helpers, native request paths, and table access cannot bypass a
 declared policy. A path that cannot enforce it must reject policy-enabled

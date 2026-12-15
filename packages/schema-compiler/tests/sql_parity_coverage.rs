@@ -7,7 +7,7 @@ use serde::Deserialize;
 const INVENTORY: &str = include_str!("parity_coverage/kernel_behavior_inventory.json");
 const FACADE_COVERAGE: &str = include_str!("fixtures/sql-runtime-parity-coverage.json");
 // Keep the current count named in the canonical compiler docs from drifting.
-const DOCUMENTED_KERNEL_BEHAVIOR_TEST_COUNT: usize = 298;
+const DOCUMENTED_KERNEL_BEHAVIOR_TEST_COUNT: usize = 294;
 const SOURCE_SUITES: &[&str] = &[
     "packages/kernel/tests/materialization.rs",
     "packages/kernel/tests/contracts.rs",

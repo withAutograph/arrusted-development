@@ -26,12 +26,11 @@ export type RecordsByModelResponse = {
 };
 
 // One record a link may choose (`POST /api/record-options`): the raw parts
-// of its label. Clients name it by `name`, else `external_key`, else
-// generically; never by its record id.
+// of its label. Clients name it by `name`, else generically; never by its
+// record id.
 export type RecordOption = {
   record_key: Extract<RecordKey, { type: "record_id" }>;
   name: string | null;
-  external_key: string | null;
 };
 
 // The best matches; `truncated` when more records match than were returned.

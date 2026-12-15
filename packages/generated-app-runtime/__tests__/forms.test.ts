@@ -149,7 +149,7 @@ test("form codecs preserve scalar semantics and custom relation identity", () =>
       status: "available",
       country: "US",
       currency: "USD",
-      customCustodian: '{"type":"external_key","value":"employee-a"}',
+      customCustodian: '{"type":"record_id","value":"00000000-0000-4000-8000-000000000009"}',
     }),
     {
       fields: [
@@ -179,7 +179,7 @@ test("form codecs preserve scalar semantics and custom relation identity", () =>
     status: "available",
     country: "US",
     currency: "USD",
-    customCustodian: { type: "external_key", value: "employee-a" },
+    customCustodian: { type: "record_id", value: "00000000-0000-4000-8000-000000000009" },
   });
   const status: "available" | "assigned" | undefined = result.values.status;
   const requiredTitle: string = result.values.title;

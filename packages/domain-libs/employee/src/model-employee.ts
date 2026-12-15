@@ -18,25 +18,25 @@ import { PERFORMANCE_RATING_SEED_ROWS } from "./lookup-performance";
 
 const EMPLOYEE_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "active",
+    seed_id: "active",
     values: { name: "Active", known_aliases: ["Current"] },
   },
   {
-    external_key: "pending",
+    seed_id: "pending",
     values: {
       name: "Pending",
       known_aliases: ["Onboarding", "Prehire"],
     },
   },
   {
-    external_key: "inactive",
+    seed_id: "inactive",
     values: {
       name: "Inactive",
       known_aliases: ["Terminated", "Retired"],
     },
   },
   {
-    external_key: "on_leave",
+    seed_id: "on_leave",
     values: {
       name: "On Leave",
       known_aliases: ["Leave", "PTO"],

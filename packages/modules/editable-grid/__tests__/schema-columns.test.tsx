@@ -810,14 +810,13 @@ describe("relationLabelFormatter", () => {
       {
         key: { type: "record_id", value: "r-1" },
         label: "Operations",
-        aliasKeys: [{ type: "external_key", value: "OPS" }],
       },
     ],
     "Unknown team",
   );
 
-  it("labels a stored key by its type and never shows an unknown key", () => {
-    expect(format("", { type: "relation", value: { type: "external_key", value: "OPS" } })).toBe(
+  it("labels a stored key and never shows an unknown key", () => {
+    expect(format("", { type: "relation", value: { type: "record_id", value: "r-1" } })).toBe(
       "Operations",
     );
     expect(format("", { type: "relation", value: { type: "record_id", value: "r-9" } })).toBe(
@@ -825,27 +824,8 @@ describe("relationLabelFormatter", () => {
     );
   });
 
-  it("labels the filter list's bare key value as a record id or an external key", () => {
+  it("labels the filter list's bare key value as a record id", () => {
     expect(format("r-1", undefined)).toBe("Operations");
-    expect(format("OPS", undefined)).toBe("Operations");
     expect(format("r-9", undefined)).toBe("Unknown team");
-  });
-
-  it("reads a bare value naming one record's id and another's external key as unknown", () => {
-    const ambiguous = relationLabelFormatter(
-      [
-        { key: { type: "record_id", value: "r-1" }, label: "Operations" },
-        {
-          key: { type: "record_id", value: "r-2" },
-          label: "Sales",
-          aliasKeys: [{ type: "external_key", value: "r-1" }],
-        },
-      ],
-      "Unknown team",
-    );
-    expect(ambiguous("r-1", undefined)).toBe("Unknown team");
-    expect(ambiguous("", { type: "relation", value: { type: "external_key", value: "r-1" } })).toBe(
-      "Sales",
-    );
   });
 });

@@ -1155,7 +1155,7 @@ fn seed_visible_lookup_versions(
         .map_err(|error| format!("seed lookup fixture change set: {error:?}"))?
         .get(0);
     let mut version_ids = Vec::new();
-    for (index, name) in ["Alpha", "Beta"].into_iter().enumerate() {
+    for (_index, name) in ["Alpha", "Beta"].into_iter().enumerate() {
         let record_id = Uuid::new_v4();
         let version_id = Uuid::new_v4();
         let target_id = Uuid::new_v4();
@@ -1166,14 +1166,14 @@ fn seed_visible_lookup_versions(
         let many_relations = json!({"companies": [target_id.to_string()]});
         client
             .execute(
-                "insert into company_record(id,app_id,customer_id,external_key) values ($1,'tenant_schema_app','tenant_a',$2)",
-                &[&target_id, &format!("lookup-company-{index}")],
+                "insert into company_record(id,app_id,customer_id) values ($1,'tenant_schema_app','tenant_a')",
+                &[&target_id],
             )
             .map_err(|error| format!("seed lookup relation target: {error:?}"))?;
         client
             .execute(
-                "insert into lookup_record(app_id,customer_id,model_id,id,external_key) values ('tenant_schema_app','tenant_a',$1,$2,$3)",
-                &[&model["id"].as_str().expect("lookup model id"), &record_id, &format!("lookup-{index}")],
+                "insert into lookup_record(app_id,customer_id,model_id,id) values ('tenant_schema_app','tenant_a',$1,$2)",
+                &[&model["id"].as_str().expect("lookup model id"), &record_id],
             )
             .map_err(|error| format!("seed lookup record: {error:?}"))?;
         client
@@ -1227,7 +1227,7 @@ fn seed_visible_entity_version(
     let version_id = Uuid::new_v4();
     client
         .execute(
-            "insert into lookup_record(app_id,customer_id,model_id,id,external_key) values ('tenant_schema_app','tenant_a','country',$1,'country-us')",
+            "insert into lookup_record(app_id,customer_id,model_id,id) values ('tenant_schema_app','tenant_a','country',$1)",
             &[&country_id],
         )
         .map_err(|error| format!("seed typed relation lookup target: {error:?}"))?;
@@ -1250,7 +1250,7 @@ fn seed_visible_entity_version(
         .get(0);
     client
         .execute(
-            "insert into company_record(id,app_id,customer_id,external_key) values ($1,'tenant_schema_app','tenant_a','company-one')",
+            "insert into company_record(id,app_id,customer_id) values ($1,'tenant_schema_app','tenant_a')",
             &[&company_id],
         )
         .map_err(|error| format!("seed company record: {error:?}"))?;
@@ -1283,13 +1283,12 @@ fn backfill_lookup_text_via_generated_apply(
 ) -> Result<(), String> {
     let row = client
         .query_one(
-            "select version.record_id, version.effective_start, record.external_key from lookup_version version join lookup_record record on record.app_id=version.app_id and record.customer_id=version.customer_id and record.model_id=version.model_id and record.id=version.record_id where version.app_id='tenant_schema_app' and version.customer_id='tenant_a' and version.model_id=$1 and version.id=$2",
+            "select version.record_id, version.effective_start from lookup_version version where version.app_id='tenant_schema_app' and version.customer_id='tenant_a' and version.model_id=$1 and version.id=$2",
             &[&model_id, &source_version_id],
         )
         .map_err(|error| format!("read lookup backfill target: {error:?}"))?;
     let record_id: Uuid = row.get(0);
     let effective_start: chrono::NaiveDate = row.get(1);
-    let external_key: Option<String> = row.get(2);
     let values = serde_json::Map::from_iter([(
         field_id.to_string(),
         json!({"type": "text", "value": value}),
@@ -1306,10 +1305,7 @@ fn backfill_lookup_text_via_generated_apply(
         "mode": "mainline",
         "writes": [{
             "model_id": model_id,
-            "record_key": match external_key {
-                Some(value) => json!({"type": "external_key", "value": value}),
-                None => json!({"type": "record_id", "value": record_id}),
-            },
+            "record_key": {"type": "record_id", "value": record_id},
             "effective_start": effective_start,
             "values": values
         }]

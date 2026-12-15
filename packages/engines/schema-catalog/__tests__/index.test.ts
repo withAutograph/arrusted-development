@@ -83,7 +83,7 @@ describe("schema catalog engine", () => {
           name: "lookup",
           kind: "lookup",
           fields: { name: { type: "text" } },
-          seed_rows: [{ external_key: "bad", values: { missing: "value" } }],
+          seed_rows: [{ seed_id: "bad", values: { missing: "value" } }],
         },
       ]),
     ).toThrow("does not resolve in lookup");
@@ -93,7 +93,7 @@ describe("schema catalog engine", () => {
           name: "lookup",
           kind: "lookup",
           fields: { active: { type: "bool" } },
-          seed_rows: [{ external_key: "bad", values: { active: "yes" } }],
+          seed_rows: [{ seed_id: "bad", values: { active: "yes" } }],
         },
       ]),
     ).toThrow("does not match its field definition");

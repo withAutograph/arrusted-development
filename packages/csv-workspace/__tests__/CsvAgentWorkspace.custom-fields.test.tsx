@@ -152,7 +152,6 @@ const context = {
       {
         record_id: "team-1",
         effective_start: "2026-01-01",
-        external_key: "team-platform",
         values: { name: text("Platform") },
         custom_fields: [],
       },
@@ -326,12 +325,12 @@ describe("CSV workspace grid with tenant custom fields", () => {
     });
   });
 
-  it("saves a picked record's own key over an external-key proposal", async () => {
-    const byExternalKey = {
+  it("saves a picked record's own key over a proposed relation", async () => {
+    const byRecordId = {
       type: "relation" as const,
-      value: { type: "external_key" as const, value: "team-platform" },
+      value: { type: "record_id" as const, value: "team-1" },
     };
-    const onSave = workspace(update({ cf_team: byExternalKey, squad: byExternalKey }));
+    const onSave = workspace(update({ cf_team: byRecordId, squad: byRecordId }));
     await waitFor(() => expect(cell("person-1", "cf_team")).toHaveTextContent("Platform"));
     expect(cell("person-1", "squad")).toHaveTextContent("Platform");
 

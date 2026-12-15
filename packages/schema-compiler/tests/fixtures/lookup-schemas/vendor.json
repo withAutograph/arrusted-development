@@ -374,8 +374,8 @@
               "source": "apps/vendor seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "default"
+              "type": "record_id",
+              "value": "00000000-0000-4000-8000-000000000101"
             },
             "tombstones_record": false,
             "values": {

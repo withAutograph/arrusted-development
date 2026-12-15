@@ -3,22 +3,22 @@ import type { ImportIdentityPolicy, LookupSeedRow, ModelBlock } from "./_types";
 
 const PNL_CATEGORY_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "cogs",
+    seed_id: "cogs",
     values: { name: "Cost of Goods Sold", known_aliases: [] },
   },
   {
-    external_key: "r_and_d",
+    seed_id: "r_and_d",
     values: { name: "R&D", known_aliases: ["r-and-d"] },
   },
   {
-    external_key: "sales_marketing",
+    seed_id: "sales_marketing",
     values: {
       name: "Sales & Marketing",
       known_aliases: ["sales-marketing"],
     },
   },
   {
-    external_key: "g_and_a",
+    seed_id: "g_and_a",
     values: {
       name: "General & Administrative",
       known_aliases: ["g-and-a"],
@@ -28,46 +28,46 @@ const PNL_CATEGORY_SEED_ROWS: readonly LookupSeedRow[] = [
 
 const DEPARTMENT_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "engineering",
+    seed_id: "engineering",
     values: { name: "Engineering", known_aliases: ["eng"] },
   },
   {
-    external_key: "product",
+    seed_id: "product",
     values: { name: "Product", known_aliases: ["prod"] },
   },
   {
-    external_key: "design",
+    seed_id: "design",
     values: { name: "Design", known_aliases: ["creative"] },
   },
   {
-    external_key: "sales",
+    seed_id: "sales",
     values: { name: "Sales", known_aliases: ["gtm"] },
   },
   {
-    external_key: "operations",
+    seed_id: "operations",
     values: { name: "Operations", known_aliases: ["ops"] },
   },
 ];
 
 const LOCATION_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "san_francisco_ca",
+    seed_id: "san_francisco_ca",
     values: { name: "San Francisco, CA", known_aliases: ["SF HQ"] },
   },
   {
-    external_key: "new_york_ny",
+    seed_id: "new_york_ny",
     values: { name: "New York, NY", known_aliases: ["NYC"] },
   },
   {
-    external_key: "remote_us",
+    seed_id: "remote_us",
     values: { name: "Remote (US)", known_aliases: ["Remote - US"] },
   },
   {
-    external_key: "chicago_il",
+    seed_id: "chicago_il",
     values: { name: "Chicago, IL", known_aliases: [] },
   },
   {
-    external_key: "austin_tx",
+    seed_id: "austin_tx",
     values: { name: "Austin, TX", known_aliases: [] },
   },
 ];

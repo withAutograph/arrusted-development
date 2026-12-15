@@ -177,24 +177,6 @@ function testFieldValueAdapter() {
   const relWrapped = makeFieldValue("relation", relP, null);
   assert(fieldValueEqual(rel, relWrapped), "round-trip: relation record_id key");
 
-  // makeFieldValue("relation", primitive, prior) preserves prior's RecordKey
-  // discriminator. Default is `record_id` (when no prior exists or prior is
-  // not a relation); when prior IS a relation with `external_key`, the
-  // reconstructed value preserves that — otherwise editing a cell whose
-  // column uses external_key would silently flip the wire payload to
-  // record_id.
-  const externalKeyRel: FieldValue = {
-    type: "relation",
-    value: { type: "external_key", value: "dept-finance" },
-  };
-  const externalKeyWrapped = makeFieldValue("relation", "dept-marketing", externalKeyRel);
-  assert(
-    externalKeyWrapped.type === "relation" &&
-      externalKeyWrapped.value.type === "external_key" &&
-      externalKeyWrapped.value.value === "dept-marketing",
-    "wrap: relation preserves prior's external_key discriminator across edits",
-  );
-
   // No-prior case defaults to record_id (the spike's HC default).
   const freshRelWrap = makeFieldValue("relation", "uuid-fresh", null);
   assert(

@@ -8,8 +8,8 @@ use kernel::testing::{call_generated_sql, DbError, GeneratedSqlFunction};
 use kernel::{
     connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomFieldDefinition,
     CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId,
-    ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    MoneyRatePeriod, MoneyRateValue, RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
+    Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod,
+    MoneyRateValue, RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -180,7 +180,7 @@ fn unique_field_indexes_enforce_live_mainline_values_match_generated_sql() {
         .apply(&mainline_apply(
             customer_id,
             Some("unique_same_record"),
-            vec![employee_write(
+            vec![employee_update(
                 "employee_a",
                 "2026-01-01",
                 Some(ref_values(Some("EMP-1"), "Alice Updated")),
@@ -197,9 +197,9 @@ fn unique_field_indexes_enforce_live_mainline_values_match_generated_sql() {
               count(*) filter (where effective_start = date '2026-01-01') as retained_count
             from employee_version
             where stage = 'mainline'
-              and record_id = (select id from employee_record where external_key = 'employee_a')
+              and record_id = $1
             "#,
-            &[],
+            &[&fixture_record_id("employee", "employee_a")],
         )
         .expect("read retained unique versions");
     assert_eq!(counts.get::<_, i64>("live_count"), 1);
@@ -287,7 +287,7 @@ fn unique_field_value_is_reusable_after_tombstone_match_generated_sql() {
         .apply(&mainline_apply(
             customer_id,
             Some("tombstone_unique_a_delete"),
-            vec![employee_write("employee_a", "2026-02-01", None, true)],
+            vec![employee_update("employee_a", "2026-02-01", None, true)],
         ))
         .expect("tombstone unique value owner");
     database
@@ -320,7 +320,7 @@ fn mainline_apply_retains_distinct_same_day_values_in_applied_order_match_genera
         ))
         .expect("apply first same-day value");
     let second = database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "same-day-second",
             "2026-05-01",
@@ -376,7 +376,7 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted_mat
         ))
         .expect("apply first same-day value");
     let winner = database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "inverted-winner",
             "2026-05-01",
@@ -399,7 +399,7 @@ fn later_date_write_closes_applied_order_winner_when_timestamps_are_inverted_mat
         )
         .expect("invert generated version timestamps");
     let later = database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "inverted-later",
             "2026-06-01",
@@ -470,7 +470,7 @@ fn same_day_partial_write_inherits_declared_and_custom_snapshot_fields_match_gen
             Some("overlay-update"),
             vec![RowVersionWrite {
                 model_id: ModelId::from("employee"),
-                record_key: Some(external_key("alice")),
+                record_key: Some(RecordKey::RecordId(fixture_record_id("employee", "alice"))),
                 new_record_id: None,
                 effective_start: date("2026-05-01"),
                 values: Some(text_values("Alice Updated")),
@@ -496,8 +496,8 @@ fn later_write_in_one_change_set_inherits_the_earlier_planned_snapshot_match_gen
     seed_company(&mut database, customer_id);
     let later_partial = RowVersionWrite {
         model_id: ModelId::from("employee"),
-        record_key: Some(external_key("alice")),
-        new_record_id: None,
+        record_key: None,
+        new_record_id: Some(fixture_record_id("employee", "alice")),
         effective_start: date("2026-06-01"),
         values: Some(text_values("Alice Updated")),
         custom_fields: Some(vec![custom_field_entry(
@@ -537,7 +537,7 @@ fn same_day_successor_inherits_the_next_effective_date_boundary_match_generated_
         ))
         .unwrap();
     database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "boundary-future",
             "2026-07-01",
@@ -546,7 +546,7 @@ fn same_day_successor_inherits_the_next_effective_date_boundary_match_generated_
         ))
         .unwrap();
     let successor = database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "boundary-successor",
             "2026-05-01",
@@ -593,7 +593,7 @@ fn mainline_apply_allows_value_and_tombstone_at_same_effective_start_match_gener
         ))
         .unwrap();
     database
-        .apply(&company_apply(
+        .apply(&company_update_apply(
             customer_id,
             "same-day-tombstone",
             "2026-05-01",
@@ -609,14 +609,14 @@ fn mainline_apply_allows_value_and_tombstone_at_same_effective_start_match_gener
           from company_version v
           join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
           join company_record r on r.id=v.record_id and r.app_id=v.app_id and r.customer_id=v.customer_id
-          where v.app_id=$1 and v.customer_id=$2 and r.external_key='acme'
+          where v.app_id=$1 and v.customer_id=$2 and r.id=$3
             and v.stage='mainline' and v.effective_start <= date '2026-05-01'
             and (v.effective_end is null or v.effective_end >= date '2026-05-01')
           order by v.effective_start desc, v.tombstones_record desc, v.untombstones_record desc, cs.applied_order desc, v.id desc
           limit 1
         ), false)
         "#,
-        &[&APP_ID, &customer_id],
+        &[&APP_ID, &customer_id, &fixture_record_id("company", "acme")],
     ).expect("read same-day lifecycle winner").get(0);
     assert!(!visible);
 }
@@ -713,7 +713,10 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets_match_genera
     assert_eq!(
         missing.into_envelope(),
         KernelError::from(DbError::RecordTargetMissing {
-            details: "record key `ExternalKey(ExternalKey(\"acme\"))` did not resolve".to_string(),
+            details: format!(
+                "record key `RecordId({})` did not resolve",
+                fixture_record_id("company", "acme")
+            ),
         })
         .into_envelope()
     );
@@ -728,10 +731,7 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets_match_genera
             false,
         ))
         .unwrap();
-    let future_record_id: RecordId = database.client.query_one(
-        "select id from company_record where app_id=$1 and customer_id=$2 and external_key='future'",
-        &[&APP_ID, &customer_a],
-    ).expect("read future relation target id").get(0);
+    let future_record_id: RecordId = fixture_record_id("company", "future");
     let future = database
         .apply(&mainline_apply(
             customer_a,
@@ -892,8 +892,20 @@ fn date(value: &str) -> NaiveDate {
     NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("valid fixture date")
 }
 
-fn external_key(value: &str) -> RecordKey {
-    RecordKey::ExternalKey(ExternalKey::from(value))
+fn fixture_record_id(model_id: &str, label: &str) -> RecordId {
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("{model_id}:{label}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    }
+}
+
+fn company_key(value: &str) -> RecordKey {
+    RecordKey::RecordId(fixture_record_id("company", value))
 }
 
 fn text_values(name: &str) -> BTreeMap<FieldId, FieldValue> {
@@ -917,6 +929,19 @@ fn score_values(value: i64, name: &str) -> BTreeMap<FieldId, FieldValue> {
     values
 }
 
+fn employee_update(
+    key: &str,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    RowVersionWrite {
+        record_key: Some(RecordKey::RecordId(fixture_record_id("employee", key))),
+        new_record_id: None,
+        ..employee_write(key, effective_start, values, tombstones_record)
+    }
+}
+
 fn employee_write(
     key: &str,
     effective_start: &str,
@@ -925,8 +950,8 @@ fn employee_write(
 ) -> RowVersionWrite {
     RowVersionWrite {
         model_id: ModelId::from("employee"),
-        record_key: Some(external_key(key)),
-        new_record_id: None,
+        record_key: None,
+        new_record_id: Some(fixture_record_id("employee", key)),
         effective_start: date(effective_start),
         values,
         custom_fields: None,
@@ -943,7 +968,7 @@ fn employee_write_with_employer(
     employer: &str,
 ) -> RowVersionWrite {
     RowVersionWrite {
-        values: Some(employee_values(name, external_key(employer))),
+        values: Some(employee_values(name, company_key(employer))),
         ..employee_write(key, start, None, false)
     }
 }
@@ -976,7 +1001,7 @@ fn employee_snapshot_write(
     nickname: &str,
     score: Option<i64>,
 ) -> RowVersionWrite {
-    let mut values = employee_values("Alice", external_key("acme"));
+    let mut values = employee_values("Alice", company_key("acme"));
     values.insert(FieldId::from("name"), FieldValue::Text(name.to_string()));
     let mut custom_fields = vec![custom_field_entry(
         "nickname",
@@ -990,8 +1015,8 @@ fn employee_snapshot_write(
     }
     RowVersionWrite {
         model_id: ModelId::from("employee"),
-        record_key: Some(external_key("alice")),
-        new_record_id: None,
+        record_key: None,
+        new_record_id: Some(fixture_record_id("employee", "alice")),
         effective_start: date(start),
         values: Some(values),
         custom_fields: Some(custom_fields),
@@ -1019,6 +1044,19 @@ fn mainline_apply(
         mode: ApplyMode::Mainline,
         writes,
     }
+}
+
+fn company_update_apply(
+    customer_id: &str,
+    key: &str,
+    effective_start: &str,
+    name: Option<&str>,
+    tombstones_record: bool,
+) -> ApplyChangeSet {
+    let mut req = company_apply(customer_id, key, effective_start, name, tombstones_record);
+    req.writes[0].new_record_id = None;
+    req.writes[0].record_key = Some(company_key("acme"));
+    req
 }
 
 fn company_apply(
@@ -1051,8 +1089,8 @@ fn company_apply_for_key(
         Some(key),
         vec![RowVersionWrite {
             model_id: ModelId::from("company"),
-            record_key: Some(external_key(record_key)),
-            new_record_id: None,
+            record_key: None,
+            new_record_id: Some(fixture_record_id("company", record_key)),
             effective_start: date(effective_start),
             values: name.map(text_values),
             custom_fields: None,
@@ -1118,12 +1156,12 @@ fn same_day_rows(client: &mut Client, customer_id: &str) -> Vec<postgres::Row> {
             from company_version v
             join company_record r on r.id=v.record_id and r.app_id=v.app_id and r.customer_id=v.customer_id
             join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
-            where v.app_id=$1 and v.customer_id=$2 and r.external_key='acme'
+            where v.app_id=$1 and v.customer_id=$2 and r.id=$3
               and v.effective_start=date '2026-05-01'
               and not v.tombstones_record and not v.untombstones_record
             order by cs.applied_order
             "#,
-            &[&APP_ID, &customer_id],
+            &[&APP_ID, &customer_id, &fixture_record_id("company", "acme")],
         )
         .expect("read same-day generated SQL versions")
 }

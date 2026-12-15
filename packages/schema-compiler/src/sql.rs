@@ -1053,7 +1053,6 @@ fn lookup_substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
   customer_id text not null,
   model_id text not null,
   id uuid not null,
-  external_key text,
   created_at timestamptz not null default now(),
   constraint lookup_record_pkey primary key (app_id, customer_id, model_id, id)
 )"#,
@@ -1267,10 +1266,6 @@ fn lookup_substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
     );
 
     for (name, sql) in [
-        (
-            "lookup_record_external_key_idx",
-            "create unique index if not exists lookup_record_external_key_idx on lookup_record (app_id, customer_id, model_id, external_key) where external_key is not null",
-        ),
         (
             "lookup_version_lookup_idx",
             "create index if not exists lookup_version_lookup_idx on lookup_version (app_id, customer_id, model_id, record_id, stage, effective_start desc)",
@@ -1487,7 +1482,7 @@ fn model_artifacts(
         SqlArtifactKind::Table,
         &physical.record_table,
         format!(
-            "create table if not exists {record_table} (\n  id uuid,\n  app_id text not null,\n  customer_id text not null,\n  external_key text,\n  created_at timestamptz not null default now(),\n  constraint {} primary key (id),\n  constraint {} unique (id, app_id, customer_id)\n)",
+            "create table if not exists {record_table} (\n  id uuid,\n  app_id text not null,\n  customer_id text not null,\n  created_at timestamptz not null default now(),\n  constraint {} primary key (id),\n  constraint {} unique (id, app_id, customer_id)\n)",
             quote_identifier(&record_pkey),
             quote_identifier(&tenant_key)
         ),
@@ -1783,8 +1778,6 @@ fn model_artifacts(
         &["id", "app_id", "customer_id"],
     );
 
-    let external_key_index =
-        bounded_identifier(&format!("{}_external_key_idx", physical.record_table));
     let lookup_index = bounded_identifier(&format!("{}_lookup_idx", physical.version_table));
     let source_ref_index =
         bounded_identifier(&format!("{}_source_record_ref_idx", physical.version_table));
@@ -1800,10 +1793,6 @@ fn model_artifacts(
     ));
     let draft_index = bounded_identifier(&format!("{}_draft_idx", physical.version_table));
     for (name, sql) in [
-        (
-            external_key_index.clone(),
-            format!("create unique index if not exists {} on {record_table} (app_id, customer_id, external_key) where external_key is not null", quote_identifier(&external_key_index)),
-        ),
         (
             lookup_index.clone(),
             format!("create index if not exists {} on {version_table} (record_id, stage, effective_start desc)", quote_identifier(&lookup_index)),

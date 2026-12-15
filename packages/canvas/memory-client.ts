@@ -33,7 +33,6 @@ type FieldValue = NonNullable<WorkChange["value"]>;
 export type MemoryRow = {
   id: string;
   values: Record<string, FieldValue | null>;
-  externalKey?: string;
 };
 /** A Save the memory client applied, for stories and tests to inspect. */
 export type MemorySave = {
@@ -45,7 +44,6 @@ type Entry = Omit<WorkChange, "stale" | "gone" | "current_version" | "current_va
 type Canonical = {
   version: string;
   values: Record<string, FieldValue | null>;
-  externalKey?: string;
   gone?: true;
 };
 type Stored = {
@@ -252,7 +250,6 @@ export function createMemoryCanvasClient(options: {
           {
             version: crypto.randomUUID(),
             values: { ...row.values },
-            ...(row.externalKey === undefined ? {} : { externalKey: row.externalKey }),
           },
         ]),
       ),
@@ -1146,7 +1143,6 @@ export function createMemoryCanvasClient(options: {
             id,
             version: record?.version ?? `draft-${created}`,
             values,
-            externalKey: record?.externalKey ?? null,
             pending,
           },
         ];
@@ -1174,16 +1170,8 @@ export function createMemoryCanvasClient(options: {
       throw new Error("contract_validation_failed: search");
     return list.filter((row) => {
       for (const filter of input.where ?? []) {
-        const field =
-          filter.field === "id" || filter.field === "externalKey"
-            ? undefined
-            : byName(owner, filter.field);
-        const left =
-          filter.field === "externalKey"
-            ? row.externalKey
-            : field === undefined
-              ? row.id
-              : scalar(row.values[field.id]);
+        const field = filter.field === "id" ? undefined : byName(owner, filter.field);
+        const left = field === undefined ? row.id : scalar(row.values[field.id]);
         const numeric = field?.type === "number";
         const compare = (a: string | boolean, b: string | boolean) =>
           numeric ? compareDecimals(String(a), String(b)) : String(a).localeCompare(String(b));
@@ -1249,7 +1237,6 @@ export function createMemoryCanvasClient(options: {
       const offset = input.offset ?? 0;
       return result.slice(offset, offset + (input.limit ?? 100)).map((row) => ({
         id: row.id,
-        externalKey: row.externalKey,
         $version: row.version,
         effectiveStart: input.asOf,
         ...Object.fromEntries(
@@ -1525,7 +1512,6 @@ export function createMemoryCanvasClient(options: {
     records: touched(set).map((entry) => ({
       model_id: entry.model_id,
       record_id: entry.record_id,
-      external_key: rows.get(entry.model_id)?.get(entry.record_id)?.externalKey ?? null,
       version_id: crypto.randomUUID(),
       change_set_id: set.id,
       stage: set.status,

@@ -11,6 +11,7 @@ use kernel::{
     SchemaVersion, VisibleRecord,
 };
 use rust_decimal::Decimal;
+use uuid::Uuid;
 
 /// Minimal operation seam shared by Rust-kernel and generated-SQL parity cases.
 ///
@@ -400,6 +401,8 @@ pub fn custom_fields_round_trip_all_supported_types_and_resolve_relations(
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_custom_round_trip";
+    let company_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_id))
         .expect("materialize custom-fields schema");
@@ -407,9 +410,9 @@ pub fn custom_fields_round_trip_all_supported_types_and_resolve_relations(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme")),
                 None,
@@ -417,20 +420,16 @@ pub fn custom_fields_round_trip_all_supported_types_and_resolve_relations(
             )],
         ))
         .expect("apply custom-fields relation target");
-    let company_id = read_visible_as_of(backend, customer_id, "company", "2026-05-15")[0].record_id;
     backend
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-employee"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
-                Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey("acme".into()),
-                )),
-                Some(all_custom_field_entries("acme")),
+                Some(employee_values("Alice", RecordKey::RecordId(company_id))),
+                Some(all_custom_field_entries(company_id)),
                 false,
             )],
         ))
@@ -482,6 +481,8 @@ pub fn custom_fields_round_trip_all_supported_types_and_resolve_relations(
 
 pub fn custom_field_enum_orphan_options_render_null_by_omission(backend: &mut impl ParityBackend) {
     let customer_id = "customer_custom_enum_orphan";
+    let company_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     let schema = custom_fields_schema(customer_id);
     backend
         .materialize_schema(&schema)
@@ -490,9 +491,9 @@ pub fn custom_field_enum_orphan_options_render_null_by_omission(backend: &mut im
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-enum-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme")),
                 None,
@@ -504,14 +505,11 @@ pub fn custom_field_enum_orphan_options_render_null_by_omission(backend: &mut im
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-enum-employee"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
-                Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey("acme".into()),
-                )),
+                Some(employee_values("Alice", RecordKey::RecordId(company_id))),
                 Some(vec![custom_field_entry(
                     "shirt_size",
                     CustomFieldValue::Enum(EnumOptionId::from("large")),
@@ -554,9 +552,9 @@ pub fn custom_field_enum_orphan_options_render_null_by_omission(backend: &mut im
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-enum-later-mainline"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-06-01",
                 Some(text_values("Alice Updated")),
                 None,
@@ -575,9 +573,9 @@ pub fn custom_field_enum_orphan_options_render_null_by_omission(backend: &mut im
         .apply_change_set(&draft_apply(
             customer_id,
             Some("custom-enum-later-draft"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-07-01",
                 Some(text_values("Alice Draft")),
                 None,
@@ -603,6 +601,8 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
 ) {
     let customer_a = "customer_custom_relation_a";
     let customer_b = "customer_custom_relation_b";
+    let other_tenant_id = Uuid::new_v4();
+    let tombstoned_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_a))
         .expect("materialize first custom relation schema");
@@ -613,9 +613,9 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
         .apply_change_set(&mainline_apply(
             customer_b,
             Some("custom-cross-tenant-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "other-tenant",
+                other_tenant_id,
                 "2026-05-01",
                 Some(text_values("Other Tenant")),
                 None,
@@ -628,9 +628,9 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
         .apply_change_set(&mainline_apply(
             customer_a,
             Some("custom-tombstoned-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "tombstoned",
+                tombstoned_id,
                 "2026-05-01",
                 Some(text_values("Tombstoned")),
                 None,
@@ -638,15 +638,13 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
             )],
         ))
         .expect("apply custom relation tombstone target");
-    let tombstoned_id =
-        read_visible_as_of(backend, customer_a, "company", "2026-05-01")[0].record_id;
     backend
         .apply_change_set(&mainline_apply(
             customer_a,
             Some("custom-tombstone-company"),
-            vec![row_write(
+            vec![update_row_write(
                 "company",
-                "tombstoned",
+                tombstoned_id,
                 "2026-05-15",
                 None,
                 None,
@@ -658,14 +656,14 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
         .apply_change_set(&mainline_apply(
             customer_a,
             Some("custom-tombstoned-relation"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "tombstoned-target",
+                Uuid::new_v4(),
                 "2026-05-20",
                 Some(text_values("Tombstoned Target")),
                 Some(vec![custom_field_entry(
                     "home_company",
-                    CustomFieldValue::Relation(RecordKey::ExternalKey("tombstoned".into())),
+                    CustomFieldValue::Relation(RecordKey::RecordId(tombstoned_id)),
                 )]),
                 false,
             )],
@@ -677,18 +675,19 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
         format!("record `{tombstoned_id}` is tombstoned as of 2026-05-20"),
     );
 
-    for (key, target) in [
-        ("custom-missing-relation", "missing"),
-        ("custom-cross-tenant-relation", "other-tenant"),
+    let missing_id = Uuid::new_v4();
+    for (key, target_id) in [
+        ("custom-missing-relation", missing_id),
+        ("custom-cross-tenant-relation", other_tenant_id),
     ] {
-        let target_key = RecordKey::ExternalKey(target.into());
+        let target_key = RecordKey::RecordId(target_id);
         let error = backend
             .apply_change_set(&mainline_apply(
                 customer_a,
                 Some(key),
-                vec![row_write(
+                vec![create_row_write(
                     "employee",
-                    key,
+                    Uuid::new_v4(),
                     "2026-05-01",
                     Some(text_values("Alice")),
                     Some(vec![custom_field_entry(
@@ -706,14 +705,14 @@ pub fn custom_fields_reject_missing_and_cross_tenant_relation_targets(
         );
     }
 
-    let missing_key = RecordKey::ExternalKey("missing".into());
+    let missing_key = RecordKey::RecordId(missing_id);
     let draft_missing = backend
         .apply_change_set(&draft_apply(
             customer_a,
             Some("custom-draft-missing-relation"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "custom-draft-missing-relation",
+                Uuid::new_v4(),
                 "2026-05-01",
                 Some(text_values("Draft Missing")),
                 Some(vec![custom_field_entry(
@@ -735,6 +734,8 @@ pub fn custom_fields_follow_draft_approval_discard_and_revert_lifecycle(
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_custom_lifecycle";
+    let company_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_id))
         .expect("materialize custom-field lifecycle schema");
@@ -742,9 +743,9 @@ pub fn custom_fields_follow_draft_approval_discard_and_revert_lifecycle(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-lifecycle-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme")),
                 None,
@@ -756,14 +757,11 @@ pub fn custom_fields_follow_draft_approval_discard_and_revert_lifecycle(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-lifecycle-base"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
-                Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey("acme".into()),
-                )),
+                Some(employee_values("Alice", RecordKey::RecordId(company_id))),
                 Some(vec![custom_field_entry(
                     "nickname",
                     CustomFieldValue::Text("Base".to_string()),
@@ -777,9 +775,9 @@ pub fn custom_fields_follow_draft_approval_discard_and_revert_lifecycle(
         .apply_change_set(&draft_apply(
             customer_id,
             Some("custom-lifecycle-discarded"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-06-01",
                 None,
                 Some(vec![custom_field_entry(
@@ -818,9 +816,9 @@ pub fn custom_fields_follow_draft_approval_discard_and_revert_lifecycle(
         .apply_change_set(&draft_apply(
             customer_id,
             Some("custom-lifecycle-approved"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-07-01",
                 None,
                 Some(vec![custom_field_entry(
@@ -862,6 +860,8 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_custom_diff";
+    let company_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_id))
         .expect("materialize custom-field diff schema");
@@ -869,9 +869,9 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-diff-company"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme")),
                 None,
@@ -884,14 +884,11 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-diff-create"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
-                Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey("acme".into()),
-                )),
+                Some(employee_values("Alice", RecordKey::RecordId(company_id))),
                 Some(vec![custom_field_entry(
                     "nickname",
                     CustomFieldValue::Text("Base".to_string()),
@@ -918,9 +915,9 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-diff-noop"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-15",
                 None,
                 Some(vec![custom_field_entry(
@@ -939,9 +936,9 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&draft_apply(
             customer_id,
             Some("custom-diff-draft"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-06-01",
                 None,
                 Some(vec![custom_field_entry(
@@ -977,9 +974,9 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-diff-target"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-07-01",
                 None,
                 Some(vec![custom_field_entry(
@@ -1013,9 +1010,9 @@ pub fn change_set_diff_covers_custom_field_create_update_projection_and_revert(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-diff-tombstone"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-08-01",
                 None,
                 None,
@@ -1032,6 +1029,7 @@ pub fn custom_fields_omit_inherit_and_archived_definitions_stop_carrying_forward
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_custom_inherit";
+    let alice_id = Uuid::new_v4();
     let mut active_schema = custom_fields_schema(customer_id);
     let old_code = active_schema
         .custom_fields
@@ -1047,9 +1045,9 @@ pub fn custom_fields_omit_inherit_and_archived_definitions_stop_carrying_forward
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-inherit-base"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
                 Some(text_values("Alice")),
                 Some(vec![
@@ -1064,9 +1062,9 @@ pub fn custom_fields_omit_inherit_and_archived_definitions_stop_carrying_forward
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-inherit-empty-overlay"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-15",
                 Some(text_values("Alice Empty Overlay")),
                 Some(vec![]),
@@ -1093,9 +1091,9 @@ pub fn custom_fields_omit_inherit_and_archived_definitions_stop_carrying_forward
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("custom-inherit-update"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-06-01",
                 Some(text_values("Alice Updated")),
                 Some(vec![custom_field_entry(
@@ -1116,6 +1114,7 @@ pub fn custom_fields_omit_inherit_and_archived_definitions_stop_carrying_forward
 
 pub fn same_day_values_follow_application_order(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_values_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize same-day value schema");
@@ -1123,9 +1122,9 @@ pub fn same_day_values_follow_application_order(backend: &mut impl ParityBackend
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("same-day-value-first"),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme")),
                 None,
@@ -1137,9 +1136,9 @@ pub fn same_day_values_follow_application_order(backend: &mut impl ParityBackend
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("same-day-value-second"),
-            vec![row_write(
+            vec![update_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Acme Updated")),
                 None,
@@ -1183,24 +1182,37 @@ pub fn same_day_values_follow_application_order(backend: &mut impl ParityBackend
 
 pub fn same_day_read_history_and_diff_share_application_order(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_readers_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize same-day reader schema");
     let mut change_sets = Vec::new();
     for (index, name) in ["Acme A", "Acme B", "Acme C"].into_iter().enumerate() {
+        let write = if index == 0 {
+            create_row_write(
+                "company",
+                company_id,
+                "2026-05-01",
+                Some(text_values(name)),
+                None,
+                false,
+            )
+        } else {
+            update_row_write(
+                "company",
+                company_id,
+                "2026-05-01",
+                Some(text_values(name)),
+                None,
+                false,
+            )
+        };
         change_sets.push(
             backend
                 .apply_change_set(&mainline_apply(
                     customer_id,
                     Some(&format!("same-day-reader-parity-{index}")),
-                    vec![row_write(
-                        "company",
-                        "acme",
-                        "2026-05-01",
-                        Some(text_values(name)),
-                        None,
-                        false,
-                    )],
+                    vec![write],
                 ))
                 .expect("apply same-day reader value"),
         );
@@ -1255,28 +1267,32 @@ pub fn later_date_closes_same_day_winner_despite_inverted_timestamps(
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_same_day_inverted_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize inverted timestamp schema");
-    let first = apply_company_name(
+    let first = create_company_name(
         backend,
         customer_id,
         "inverted-first",
+        company_id,
         "2026-05-01",
         "First",
     );
-    let winner = apply_company_name(
+    let winner = update_company_name(
         backend,
         customer_id,
         "inverted-winner",
+        company_id,
         "2026-05-01",
         "Winner",
     );
     backend.invert_version_created_at(&[first.id, winner.id]);
-    let later = apply_company_name(
+    let later = update_company_name(
         backend,
         customer_id,
         "inverted-later",
+        company_id,
         "2026-06-01",
         "Later",
     );
@@ -1306,13 +1322,16 @@ pub fn same_day_partial_write_carries_declared_and_custom_snapshot(
     backend: &mut impl ParityBackend,
 ) {
     let customer_id = "customer_same_day_overlay_parity";
+    let company_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_id))
         .expect("materialize same-day overlay schema");
-    apply_company_name(
+    create_company_name(
         backend,
         customer_id,
         "overlay-company",
+        company_id,
         "2026-05-01",
         "Acme",
     );
@@ -1320,14 +1339,11 @@ pub fn same_day_partial_write_carries_declared_and_custom_snapshot(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("overlay-base"),
-            vec![row_write(
+            vec![create_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
-                Some(employee_values(
-                    "Alice",
-                    RecordKey::ExternalKey("acme".into()),
-                )),
+                Some(employee_values("Alice", RecordKey::RecordId(company_id))),
                 Some(vec![
                     custom_field_entry("nickname", CustomFieldValue::Text("Original".to_string())),
                     custom_field_entry("score", CustomFieldValue::Number(Decimal::new(42, 0))),
@@ -1340,9 +1356,9 @@ pub fn same_day_partial_write_carries_declared_and_custom_snapshot(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("overlay-update"),
-            vec![row_write(
+            vec![update_row_write(
                 "employee",
-                "alice",
+                alice_id,
                 "2026-05-01",
                 Some(text_values("Alice Updated")),
                 Some(vec![custom_field_entry(
@@ -1380,21 +1396,31 @@ pub fn same_day_partial_write_carries_declared_and_custom_snapshot(
 
 pub fn same_day_successor_inherits_next_effective_boundary(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_boundary_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize boundary schema");
-    let base = apply_company_name(backend, customer_id, "boundary-base", "2026-05-01", "Base");
-    apply_company_name(
+    let base = create_company_name(
+        backend,
+        customer_id,
+        "boundary-base",
+        company_id,
+        "2026-05-01",
+        "Base",
+    );
+    update_company_name(
         backend,
         customer_id,
         "boundary-future",
+        company_id,
         "2026-07-01",
         "Future",
     );
-    let successor = apply_company_name(
+    let successor = update_company_name(
         backend,
         customer_id,
         "boundary-successor",
+        company_id,
         "2026-05-01",
         "Corrected",
     );
@@ -1414,13 +1440,15 @@ pub fn same_day_successor_inherits_next_effective_boundary(backend: &mut impl Pa
 
 pub fn same_day_lifecycle_precedes_ordinary_values(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_lifecycle_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize lifecycle schema");
-    let value = apply_company_name(
+    let value = create_company_name(
         backend,
         customer_id,
         "lifecycle-value",
+        company_id,
         "2026-05-01",
         "Acme",
     );
@@ -1428,7 +1456,14 @@ pub fn same_day_lifecycle_precedes_ordinary_values(backend: &mut impl ParityBack
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("lifecycle-tombstone"),
-            vec![row_write("company", "acme", "2026-05-01", None, None, true)],
+            vec![update_row_write(
+                "company",
+                company_id,
+                "2026-05-01",
+                None,
+                None,
+                true,
+            )],
         ))
         .expect("apply same-day tombstone");
     assert!(read_visible_as_of(backend, customer_id, "company", "2026-05-01").is_empty());
@@ -1453,17 +1488,25 @@ pub fn same_day_lifecycle_precedes_ordinary_values(backend: &mut impl ParityBack
 
 pub fn same_day_dry_run_has_no_durable_effect(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_dry_run_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize dry-run schema");
-    apply_company_name(backend, customer_id, "dry-run-base", "2026-05-01", "Base");
+    create_company_name(
+        backend,
+        customer_id,
+        "dry-run-base",
+        company_id,
+        "2026-05-01",
+        "Base",
+    );
     let dry_run = backend
         .validate_change_set_dry_run(&mainline_apply(
             customer_id,
             Some("dry-run-update"),
-            vec![row_write(
+            vec![update_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Dry")),
                 None,
@@ -1486,17 +1529,25 @@ pub fn same_day_dry_run_has_no_durable_effect(backend: &mut impl ParityBackend) 
 
 pub fn same_day_draft_rejection_and_promotion(backend: &mut impl ParityBackend) {
     let stale_customer = "customer_same_day_draft_stale_parity";
+    let stale_company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(stale_customer))
         .expect("materialize stale draft schema");
-    apply_company_name(backend, stale_customer, "stale-base", "2026-04-01", "Base");
+    create_company_name(
+        backend,
+        stale_customer,
+        "stale-base",
+        stale_company_id,
+        "2026-04-01",
+        "Base",
+    );
     let stale = backend
         .apply_change_set(&draft_apply(
             stale_customer,
             Some("stale-draft"),
-            vec![row_write(
+            vec![update_row_write(
                 "company",
-                "acme",
+                stale_company_id,
                 "2026-05-01",
                 Some(text_values("Draft")),
                 None,
@@ -1504,10 +1555,11 @@ pub fn same_day_draft_rejection_and_promotion(backend: &mut impl ParityBackend) 
             )],
         ))
         .expect("save same-day draft");
-    apply_company_name(
+    update_company_name(
         backend,
         stale_customer,
         "stale-direct",
+        stale_company_id,
         "2026-05-01",
         "Direct",
     );
@@ -1521,20 +1573,23 @@ pub fn same_day_draft_rejection_and_promotion(backend: &mut impl ParityBackend) 
     assert_eq!(stale_error.into_envelope().code, "stale_draft");
 
     let promoted_customer = "customer_same_day_draft_promote_parity";
+    let promoted_company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(promoted_customer))
         .expect("materialize promotable draft schema");
-    apply_company_name(
+    create_company_name(
         backend,
         promoted_customer,
         "promote-base",
+        promoted_company_id,
         "2026-04-01",
         "Base",
     );
-    let direct = apply_company_name(
+    let direct = update_company_name(
         backend,
         promoted_customer,
         "promote-direct",
+        promoted_company_id,
         "2026-05-01",
         "Direct",
     );
@@ -1542,9 +1597,9 @@ pub fn same_day_draft_rejection_and_promotion(backend: &mut impl ParityBackend) 
         .apply_change_set(&draft_apply(
             promoted_customer,
             Some("promote-draft"),
-            vec![row_write(
+            vec![update_row_write(
                 "company",
-                "acme",
+                promoted_company_id,
                 "2026-05-01",
                 Some(text_values("Draft")),
                 None,
@@ -1575,12 +1630,34 @@ pub fn same_day_draft_rejection_and_promotion(backend: &mut impl ParityBackend) 
 
 pub fn revert_same_day_walks_immediate_predecessors(backend: &mut impl ParityBackend) {
     let customer_id = "customer_revert_same_day_walk_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize same-day revert schema");
-    let first = apply_company_name(backend, customer_id, "walk-first", "2026-05-01", "First");
-    let second = apply_company_name(backend, customer_id, "walk-second", "2026-05-01", "Second");
-    let third = apply_company_name(backend, customer_id, "walk-third", "2026-05-01", "Third");
+    let first = create_company_name(
+        backend,
+        customer_id,
+        "walk-first",
+        company_id,
+        "2026-05-01",
+        "First",
+    );
+    let second = update_company_name(
+        backend,
+        customer_id,
+        "walk-second",
+        company_id,
+        "2026-05-01",
+        "Second",
+    );
+    let third = update_company_name(
+        backend,
+        customer_id,
+        "walk-third",
+        company_id,
+        "2026-05-01",
+        "Third",
+    );
     assert!(backend
         .revert_change_set(&revert_request(
             customer_id,
@@ -1622,17 +1699,20 @@ pub fn revert_same_day_walks_immediate_predecessors(backend: &mut impl ParityBac
 
 pub fn revert_same_day_restores_declared_and_custom_relations(backend: &mut impl ParityBackend) {
     let customer_id = "customer_revert_same_day_relations_parity";
+    let acme_id = Uuid::new_v4();
+    let zenith_id = Uuid::new_v4();
+    let alice_id = Uuid::new_v4();
     backend
         .materialize_schema(&custom_fields_schema(customer_id))
         .expect("materialize relation revert schema");
-    for key in ["acme", "zenith"] {
+    for (key, company_id) in [("acme", acme_id), ("zenith", zenith_id)] {
         backend
             .apply_change_set(&mainline_apply(
                 customer_id,
                 Some(&format!("relation-{key}")),
-                vec![row_write(
+                vec![create_row_write(
                     "company",
-                    key,
+                    company_id,
                     "2026-05-01",
                     Some(text_values(key)),
                     None,
@@ -1645,14 +1725,14 @@ pub fn revert_same_day_restores_declared_and_custom_relations(backend: &mut impl
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("relation-employee-acme"),
-            vec![employee_relation_write("acme")],
+            vec![create_employee_relation_write(alice_id, acme_id)],
         ))
         .expect("apply initial declared and custom relations");
     let target = backend
         .apply_change_set(&mainline_apply(
             customer_id,
             Some("relation-employee-zenith"),
-            vec![employee_relation_write("zenith")],
+            vec![update_employee_relation_write(alice_id, zenith_id)],
         ))
         .expect("apply replacement declared and custom relations");
     backend
@@ -1662,12 +1742,6 @@ pub fn revert_same_day_restores_declared_and_custom_relations(backend: &mut impl
             Some("relation-revert"),
         ))
         .expect("revert replacement relations");
-    let companies = read_visible_as_of(backend, customer_id, "company", "2026-05-15");
-    let acme_id = companies
-        .iter()
-        .find(|company| text_field(company, "name") == "acme")
-        .expect("visible Acme relation target")
-        .record_id;
     let employee = read_visible_as_of(backend, customer_id, "employee", "2026-05-15");
     assert_eq!(
         employee[0].values.get(&FieldId::from("employer")),
@@ -1681,6 +1755,7 @@ pub fn revert_same_day_restores_declared_and_custom_relations(backend: &mut impl
 
 pub fn duplicate_same_day_write_rolls_back_atomically(backend: &mut impl ParityBackend) {
     let customer_id = "customer_same_day_rollback_parity";
+    let company_id = Uuid::new_v4();
     backend
         .materialize_schema(&test_schema(customer_id))
         .expect("materialize same-day rollback schema");
@@ -1688,17 +1763,17 @@ pub fn duplicate_same_day_write_rolls_back_atomically(backend: &mut impl ParityB
         customer_id,
         Some("duplicate-same-day"),
         vec![
-            row_write(
+            create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("One")),
                 None,
                 false,
             ),
-            row_write(
+            create_row_write(
                 "company",
-                "acme",
+                company_id,
                 "2026-05-01",
                 Some(text_values("Two")),
                 None,
@@ -1739,10 +1814,11 @@ fn field_history(
         .expect("read parity field history")
 }
 
-fn apply_company_name(
+fn create_company_name(
     backend: &mut impl ParityBackend,
     customer_id: &str,
     idempotency_key: &str,
+    company_id: RecordId,
     effective_start: &str,
     name: &str,
 ) -> AppliedChangeSet {
@@ -1750,9 +1826,9 @@ fn apply_company_name(
         .apply_change_set(&mainline_apply(
             customer_id,
             Some(idempotency_key),
-            vec![row_write(
+            vec![create_row_write(
                 "company",
-                "acme",
+                company_id,
                 effective_start,
                 Some(text_values(name)),
                 None,
@@ -1762,18 +1838,53 @@ fn apply_company_name(
         .expect("apply parity company value")
 }
 
-fn employee_relation_write(target: &str) -> RowVersionWrite {
-    row_write(
+fn update_company_name(
+    backend: &mut impl ParityBackend,
+    customer_id: &str,
+    idempotency_key: &str,
+    company_id: RecordId,
+    effective_start: &str,
+    name: &str,
+) -> AppliedChangeSet {
+    backend
+        .apply_change_set(&mainline_apply(
+            customer_id,
+            Some(idempotency_key),
+            vec![update_row_write(
+                "company",
+                company_id,
+                effective_start,
+                Some(text_values(name)),
+                None,
+                false,
+            )],
+        ))
+        .expect("apply parity company value")
+}
+
+fn create_employee_relation_write(employee_id: RecordId, target_id: RecordId) -> RowVersionWrite {
+    create_row_write(
         "employee",
-        "alice",
+        employee_id,
         "2026-05-01",
-        Some(employee_values(
-            "Alice",
-            RecordKey::ExternalKey(target.into()),
-        )),
+        Some(employee_values("Alice", RecordKey::RecordId(target_id))),
         Some(vec![custom_field_entry(
             "home_company",
-            CustomFieldValue::Relation(RecordKey::ExternalKey(target.into())),
+            CustomFieldValue::Relation(RecordKey::RecordId(target_id)),
+        )]),
+        false,
+    )
+}
+
+fn update_employee_relation_write(employee_id: RecordId, target_id: RecordId) -> RowVersionWrite {
+    update_row_write(
+        "employee",
+        employee_id,
+        "2026-05-01",
+        Some(employee_values("Alice", RecordKey::RecordId(target_id))),
+        Some(vec![custom_field_entry(
+            "home_company",
+            CustomFieldValue::Relation(RecordKey::RecordId(target_id)),
         )]),
         false,
     )
@@ -1870,7 +1981,7 @@ fn custom_field_entry(field_id: &str, value: CustomFieldValue) -> CustomFieldEnt
     }
 }
 
-fn all_custom_field_entries(home_company: &str) -> Vec<CustomFieldEntry> {
+fn all_custom_field_entries(home_company_id: RecordId) -> Vec<CustomFieldEntry> {
     vec![
         custom_field_entry("nickname", CustomFieldValue::Text("Al".to_string())),
         custom_field_entry("score", CustomFieldValue::Number(Decimal::new(42, 0))),
@@ -1886,7 +1997,7 @@ fn all_custom_field_entries(home_company: &str) -> Vec<CustomFieldEntry> {
         ),
         custom_field_entry(
             "home_company",
-            CustomFieldValue::Relation(RecordKey::ExternalKey(home_company.into())),
+            CustomFieldValue::Relation(RecordKey::RecordId(home_company_id)),
         ),
         custom_field_entry(
             "skills",
@@ -1917,9 +2028,30 @@ fn custom_value<'a>(
         .map(|entry| &entry.value)
 }
 
-fn row_write(
+fn create_row_write(
     model_id: &str,
-    external_key: &str,
+    record_id: RecordId,
+    effective_start: &str,
+    values: Option<BTreeMap<FieldId, FieldValue>>,
+    custom_fields: Option<Vec<CustomFieldEntry>>,
+    tombstones_record: bool,
+) -> RowVersionWrite {
+    RowVersionWrite {
+        model_id: ModelId::from(model_id),
+        new_record_id: Some(record_id),
+        record_key: None,
+        effective_start: date(effective_start),
+        values,
+        custom_fields,
+        tombstones_record,
+        provenance: None,
+        ..Default::default()
+    }
+}
+
+fn update_row_write(
+    model_id: &str,
+    record_id: RecordId,
     effective_start: &str,
     values: Option<BTreeMap<FieldId, FieldValue>>,
     custom_fields: Option<Vec<CustomFieldEntry>>,
@@ -1928,7 +2060,7 @@ fn row_write(
     RowVersionWrite {
         model_id: ModelId::from(model_id),
         new_record_id: None,
-        record_key: Some(RecordKey::ExternalKey(external_key.into())),
+        record_key: Some(RecordKey::RecordId(record_id)),
         effective_start: date(effective_start),
         values,
         custom_fields,

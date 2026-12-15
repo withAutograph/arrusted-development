@@ -356,7 +356,6 @@ test("sibling additive successor continuity allows an installed prior revision a
                   {
                     record_id: recordId,
                     version_id: versionId,
-                    external_key: null,
                     effective_start: asOf,
                     effective_end: null,
                     metadata: {},
@@ -394,7 +393,6 @@ test("sibling additive successor continuity allows an installed prior revision a
   const fullRecords = await v1Ops.item!.list({ asOf });
   expect(queryInputs[1]?.select).toEqual([
     "$id",
-    "$externalKey",
     "$version",
     "$effectiveStart",
     "$effectiveEnd",
@@ -404,7 +402,6 @@ test("sibling additive successor continuity allows an installed prior revision a
   expect(fullRecords).toMatchObject([
     {
       id: recordId,
-      externalKey: null,
       effectiveStart: asOf,
       effectiveEnd: null,
       label: "Kept",

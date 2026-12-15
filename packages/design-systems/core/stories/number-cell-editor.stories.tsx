@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Badge, Button, Card, NumberCellEditor, type EditorContext } from "../components";
 
 const editorContext: EditorContext = {
-  rowKey: { type: "external_key", value: "item-alpha" },
+  rowKey: { type: "record_id", value: "item-alpha" },
   fieldId: "budget",
   fieldType: { type: "number", label: "Budget" },
   asOf: "2026-09-01",

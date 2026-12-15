@@ -645,13 +645,31 @@ fn establish_generated_execution_owner(client: &mut Client) -> Result<String, St
 }
 
 fn write(key: &str, amount: &str, budget: &str) -> Value {
-    json!({"model_id":"asset","record_key":{"type":"external_key","value":key},
+    let id = {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("asset:{key}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    };
+    json!({"model_id":"asset","new_record_id":id,
     "effective_start":"2026-09-15","values":{
         "title":{"type":"text","value":key},"amount":{"type":"number","value":amount},"budget":{"type":"number","value":budget}
     }})
 }
 fn lookup_write(key: &str, name: &str) -> Value {
-    json!({"model_id":"category","record_key":{"type":"external_key","value":key},
+    let id = {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest((format!("category:{key}")).as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        Uuid::from_bytes(bytes)
+    };
+    json!({"model_id":"category","new_record_id":id,
         "effective_start":"2026-09-15","values":{"name":{"type":"text","value":name}}})
 }
 

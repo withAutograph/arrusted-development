@@ -350,10 +350,6 @@ test("rejects malformed operation responses without converting them into form er
   await expect(missingSelectedId.asset.list({ asOf, select: ["id"] })).rejects.toThrow(
     "response.record_id",
   );
-  const selectedExternalNull = withKernelResponses({ kernel_data_query: [{ external_key: null }] });
-  await expect(selectedExternalNull.asset.list({ asOf, select: ["externalKey"] })).resolves.toEqual(
-    [{ externalKey: null }],
-  );
 
   const malformedCustom = withKernelResponses({
     kernel_data_query: [
@@ -482,7 +478,10 @@ test("parses allowlisted form controls without changing omitted updates", () => 
   form.set("title", "Form asset");
   form.set("active", "false");
   form.set("tags", "[]");
-  form.set("owner", JSON.stringify({ type: "external_key", value: "owner-1" }));
+  form.set(
+    "owner",
+    JSON.stringify({ type: "record_id", value: "00000000-0000-4000-8000-000000000008" }),
+  );
   form.set("rate", JSON.stringify({ amount: "1.25", currency: "USD", period: "monthly" }));
   form.set("customSerial", "FORM-1");
   const parsed = operations.asset.parseForm(form, {
@@ -494,7 +493,7 @@ test("parses allowlisted form controls without changing omitted updates", () => 
       title: "Form asset",
       active: false,
       tags: [],
-      owner: { type: "external_key", value: "owner-1" },
+      owner: { type: "record_id", value: "00000000-0000-4000-8000-000000000008" },
       rate: { amount: "1.25", currency: "USD", period: "monthly" },
       customSerial: "FORM-1",
     },
@@ -502,8 +501,7 @@ test("parses allowlisted form controls without changing omitted updates", () => 
   });
   const createClear: readonly [] = parsed.clear;
   void createClear;
-  const canonicalOwner: { type: "record_id" | "external_key"; value: string } | undefined =
-    parsed.values.owner;
+  const canonicalOwner: { type: "record_id"; value: string } | undefined = parsed.values.owner;
   void canonicalOwner;
   const proveDynamicCreateIsPartial = (dynamicFields: readonly ("title" | "active")[]) => {
     const dynamicParsed = operations.asset.parseForm(new FormData(), {
@@ -613,9 +611,8 @@ test("parses allowlisted form controls without changing omitted updates", () => 
     fields: ["relatedAssets"] as const,
     mode: "update",
   });
-  const canonicalMany:
-    | readonly { type: "record_id" | "external_key"; value: string }[]
-    | undefined = parsedMany.values.relatedAssets;
+  const canonicalMany: readonly { type: "record_id"; value: string }[] | undefined =
+    parsedMany.values.relatedAssets;
   void canonicalMany;
   expect(parsedMany.values).toEqual({
     relatedAssets: [{ type: "record_id", value: "00000000-0000-0000-0000-000000000001" }],

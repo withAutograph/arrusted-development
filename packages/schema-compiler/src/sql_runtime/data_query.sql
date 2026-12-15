@@ -252,13 +252,13 @@ begin
     end if;
     select_ids := request->'select';
     for field_id in select value from jsonb_array_elements_text(select_ids) loop
-      if field_id not in ('$id','$externalKey','$version','$effectiveStart','$effectiveEnd','$metadata')
+      if field_id not in ('$id','$version','$effectiveStart','$effectiveEnd','$metadata')
         and not exists (select 1 from jsonb_array_elements(select_fields) value where value->>'id'=field_id) then
         raise exception 'contract_validation_failed: unsupported select field';
       end if;
     end loop;
     response_expression := format(
-      '(case when %1$L::jsonb ? ''$id'' then jsonb_build_object(''record_id'',r->''record_id'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$version'' then jsonb_build_object(''version_id'',r->''version_id'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$externalKey'' then jsonb_build_object(''external_key'',r->''external_key'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$effectiveStart'' then jsonb_build_object(''effective_start'',r->''effective_start'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$effectiveEnd'' then jsonb_build_object(''effective_end'',r->''effective_end'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$metadata'' then jsonb_build_object(''metadata'',r->''metadata'') else ''{}''::jsonb end || case when exists (select 1 from jsonb_each(r->''values'') where %1$L::jsonb ? key) then jsonb_build_object(''values'',(select jsonb_object_agg(key,value) from jsonb_each(r->''values'') where %1$L::jsonb ? key)) else ''{}''::jsonb end || case when exists (select 1 from jsonb_array_elements(r->''custom_fields'') where %1$L::jsonb ? (value->>''field_id'')) then jsonb_build_object(''custom_fields'',(select jsonb_agg(value) from jsonb_array_elements(r->''custom_fields'') where %1$L::jsonb ? (value->>''field_id''))) else ''{}''::jsonb end || case when exists (select 1 from jsonb_each(r->''many_relations'') where %1$L::jsonb ? key) then jsonb_build_object(''many_relations'',(select jsonb_object_agg(key,value) from jsonb_each(r->''many_relations'') where %1$L::jsonb ? key)) else ''{}''::jsonb end || case when r->''pending_draft'' is not null then kernel_read_pending_draft_row(jsonb_build_object(''pending_draft'',(r->''pending_draft'')||jsonb_build_object(''fields'',coalesce((select jsonb_object_agg(key,value) from jsonb_each(r->''pending_draft''->''fields'') where %1$L::jsonb ? key),''{}''::jsonb)))) else ''{}''::jsonb end)',
+      '(case when %1$L::jsonb ? ''$id'' then jsonb_build_object(''record_id'',r->''record_id'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$version'' then jsonb_build_object(''version_id'',r->''version_id'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$effectiveStart'' then jsonb_build_object(''effective_start'',r->''effective_start'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$effectiveEnd'' then jsonb_build_object(''effective_end'',r->''effective_end'') else ''{}''::jsonb end || case when %1$L::jsonb ? ''$metadata'' then jsonb_build_object(''metadata'',r->''metadata'') else ''{}''::jsonb end || case when exists (select 1 from jsonb_each(r->''values'') where %1$L::jsonb ? key) then jsonb_build_object(''values'',(select jsonb_object_agg(key,value) from jsonb_each(r->''values'') where %1$L::jsonb ? key)) else ''{}''::jsonb end || case when exists (select 1 from jsonb_array_elements(r->''custom_fields'') where %1$L::jsonb ? (value->>''field_id'')) then jsonb_build_object(''custom_fields'',(select jsonb_agg(value) from jsonb_array_elements(r->''custom_fields'') where %1$L::jsonb ? (value->>''field_id''))) else ''{}''::jsonb end || case when exists (select 1 from jsonb_each(r->''many_relations'') where %1$L::jsonb ? key) then jsonb_build_object(''many_relations'',(select jsonb_object_agg(key,value) from jsonb_each(r->''many_relations'') where %1$L::jsonb ? key)) else ''{}''::jsonb end || case when r->''pending_draft'' is not null then kernel_read_pending_draft_row(jsonb_build_object(''pending_draft'',(r->''pending_draft'')||jsonb_build_object(''fields'',coalesce((select jsonb_object_agg(key,value) from jsonb_each(r->''pending_draft''->''fields'') where %1$L::jsonb ? key),''{}''::jsonb)))) else ''{}''::jsonb end)',
       select_ids::text
     );
   end if;
@@ -396,8 +396,8 @@ begin
     field_id := filter->>'field';
     op := filter->>'op';
     select value into field_json from jsonb_array_elements(query_fields) where value->>'id'=field_id;
-    if field_id in ('$id','$externalKey') then
-      expression := format('r->>%L',case when field_id='$id' then 'record_id' else 'external_key' end);
+    if field_id = '$id' then
+      expression := format('r->>%L','record_id');
       field_type := 'text';
     elsif field_json is not null and field_json->>'type' in ('text','number','bool','date','datetime','enum','iso_country','iso_currency','relation') then
       field_type := field_json->>'type';
@@ -465,8 +465,8 @@ begin
   for ordering in select value from jsonb_array_elements(coalesce(request->'order_by','[]'::jsonb)) loop
     field_id := ordering->>'field';
     select value into field_json from jsonb_array_elements(query_fields) where value->>'id'=field_id;
-    if field_id in ('$id','$externalKey') then
-      expression := format('r->>%L',case when field_id='$id' then 'record_id' else 'external_key' end);
+    if field_id = '$id' then
+      expression := format('r->>%L','record_id');
     elsif field_json->>'type' in ('text','number','bool','date','datetime','enum','iso_country','iso_currency') then
       expression := case when field_json->>'custom'='true' then format('(kernel_read_custom_field_map($4,$3,r->''custom_fields'')->%L->>''value'')',field_id) else format('(r->''values''->%L->>''value'')',field_id) end;
       expression := format('(%s)::%s',expression,
@@ -497,7 +497,7 @@ begin
     authorization_fields := coalesce((
       select jsonb_agg(value->>'id' order by value->>'id')
       from jsonb_array_elements(select_fields) item(value)
-    ),'[]'::jsonb) || jsonb_build_array('$id','$externalKey','$version','$effectiveStart','$effectiveEnd','$metadata');
+    ),'[]'::jsonb) || jsonb_build_array('$id','$version','$effectiveStart','$effectiveEnd','$metadata');
   end if;
   for filter in select value from jsonb_array_elements(coalesce(request->'where','[]'::jsonb)) loop
     authorization_fields := authorization_fields || jsonb_build_array(filter->>'field');
@@ -802,7 +802,7 @@ begin
     select coalesce(jsonb_agg(relation.value->>'id'),'[]'::jsonb) into draft_relation_ids
     from jsonb_array_elements(coalesce(model_json->'many_relations','[]'::jsonb)) relation(value);
     draft_ctes := format($candidates$, draft_candidates as materialized (
-      select r.id record_id,r.external_key from %I r
+      select r.id record_id from %I r
       where r.app_id=$1 and r.customer_id=$2%s%s
         and r.id in (select written.record_id::uuid from change_set cs
           cross join jsonb_object_keys(cs.written_fields->$3) written(record_id)
@@ -887,7 +887,7 @@ begin
       where not coalesce(l.lifecycle,false)
       union all
       select created.record_id,created.r,created.r,created.draft_keys from (
-        select l.record_id,jsonb_build_object('record_id',l.record_id,'version_id',l.version_id,'external_key',k.external_key,
+        select l.record_id,jsonb_build_object('record_id',l.record_id,'version_id',l.version_id,
           'effective_start',to_char(l.effective_start,'YYYY-MM-DD'),'effective_end',to_char(l.effective_end,'YYYY-MM-DD'),
           'values',coalesce(d.base_set,'{}'::jsonb),'custom_fields',coalesce(d.custom_set,'[]'::jsonb),
           'metadata','{}'::jsonb,'many_relations',coalesce(d.relation_set,'{}'::jsonb),
@@ -926,7 +926,7 @@ begin
         and ($16::jsonb is null or $16 ? w.field_id)
       group by w.record_id
     )%s, canonical_source as materialized (
-    select r.id record_id,jsonb_build_object('record_id',r.id,'version_id',v.id,'external_key',r.external_key,
+    select r.id record_id,jsonb_build_object('record_id',r.id,'version_id',v.id,
       'effective_start',to_char(v.effective_start,'YYYY-MM-DD'),
       'effective_end',case when v.effective_end is null then null else to_char(v.effective_end,'YYYY-MM-DD') end,
       'values',(%s),'custom_fields',%s,

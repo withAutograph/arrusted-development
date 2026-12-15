@@ -673,13 +673,12 @@ describe("values follow the column's type", () => {
   const column = (header: string) => labels.field(labels.model("Item"), header);
 
   test("relation_list ids encode as record keys and decode back to plain ids", () => {
-    expect(
-      encodeCell(labels, column("Related items"), [recordId, { external_key: "ext-1" }]),
-    ).toEqual({
+    const otherId = "00000000-0000-4000-8000-000000000002";
+    expect(encodeCell(labels, column("Related items"), [recordId, otherId])).toEqual({
       type: "relation_list",
       value: [
         { type: "record_id", value: recordId },
-        { type: "external_key", value: "ext-1" },
+        { type: "record_id", value: otherId },
       ],
     });
     expect(
@@ -687,30 +686,17 @@ describe("values follow the column's type", () => {
         type: "relation_list",
         value: [
           { type: "record_id", value: recordId },
-          { type: "external_key", value: "ext-1" },
+          { type: "record_id", value: otherId },
         ],
       }),
-    ).toEqual([recordId, { external_key: "ext-1" }]);
+    ).toEqual([recordId, otherId]);
   });
 
-  test("relation keys keep external_key apart from record_id", () => {
-    expect(encodeCell(labels, column("Parent item"), { external_key: "ext-1" })).toEqual({
-      type: "relation",
-      value: { type: "external_key", value: "ext-1" },
-    });
+  test("relation keys encode and decode record_id", () => {
     expect(encodeCell(labels, column("Parent item"), recordId)).toEqual({
       type: "relation",
       value: { type: "record_id", value: recordId },
     });
-    expect(
-      displayWire(labels, column("Parent item"), {
-        type: "relation",
-        value: { type: "external_key", value: "ext-1" },
-      }),
-    ).toEqual({ external_key: "ext-1" });
-    expect(
-      displayDecoded(labels, column("Parent item"), { type: "external_key", value: "ext-1" }),
-    ).toEqual({ external_key: "ext-1" });
     expect(
       displayDecoded(labels, column("Parent item"), { type: "record_id", value: recordId }),
     ).toBe(recordId);

@@ -21,10 +21,10 @@ import {
 } from "../components";
 import type { RelationPickerValue } from "../components/editors/relation-picker";
 
-const alphaKey: RecordKey = { type: "external_key", value: "record-alpha" };
-const betaKey: RecordKey = { type: "external_key", value: "record-beta" };
-const disabledKey: RecordKey = { type: "external_key", value: "record-disabled" };
-const missingKey: RecordKey = { type: "external_key", value: "record-missing" };
+const alphaKey: RecordKey = { type: "record_id", value: "record-alpha" };
+const betaKey: RecordKey = { type: "record_id", value: "record-beta" };
+const disabledKey: RecordKey = { type: "record_id", value: "record-disabled" };
+const missingKey: RecordKey = { type: "record_id", value: "record-missing" };
 const recordIdKey: RecordKey = { type: "record_id", value: "018f4ea6-6ab8-7b83-93f5-f9278d6b4221" };
 
 const relationOptions = [
@@ -36,7 +36,7 @@ const relationOptions = [
 
 function editorContext(options = relationOptions, search?: RelationOptionSearch): EditorContext {
   return {
-    rowKey: { type: "external_key", value: "item-alpha" },
+    rowKey: { type: "record_id", value: "item-alpha" },
     fieldId: "related_record",
     fieldType: search
       ? { type: "relation", label: "Linked record", searchRelationOptions: search }

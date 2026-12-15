@@ -141,7 +141,7 @@ begin
     );
   if exists (
     select 1 from jsonb_array_elements_text(fields) f
-    where f not in ('$id', '$version', '$externalKey')
+    where f not in ('$id', '$version')
       and (exists (select 1 from jsonb_array_elements(coalesce(model->'derived_fields', '[]')) d where d->>'id' = f)
         or (not exists (select 1 from jsonb_array_elements(model->'fields') d where d->>'id' = f)
           and not exists (

@@ -291,7 +291,7 @@ fn a_record_a_pending_draft_creates_resolves_through_relation_lookups() {
     ).unwrap().get(0);
     f.client
         .execute(
-            "insert into item_record(id,app_id,customer_id,external_key) values($1::text::uuid,$2,$3,'new')",
+            "insert into item_record(id,app_id,customer_id) values($1::text::uuid,$2,$3)",
             &[&NEW_RECORD, &APP, &CUSTOMER],
         )
         .unwrap();
@@ -386,7 +386,7 @@ fn seed_draft(
     for (record, owner, score, start) in records {
         f.client
             .execute(
-                "insert into item_record(id,app_id,customer_id,external_key) values($1::text::uuid,$2,$3,$1) on conflict do nothing",
+                "insert into item_record(id,app_id,customer_id) values($1::text::uuid,$2,$3) on conflict do nothing",
                 &[record, &APP, &customer],
             )
             .unwrap();

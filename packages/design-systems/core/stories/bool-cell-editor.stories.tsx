@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Badge, BoolCellEditor, Button, Card, type EditorContext } from "../components";
 
 const editorContext: EditorContext = {
-  rowKey: { type: "external_key", value: "item-alpha" },
+  rowKey: { type: "record_id", value: "item-alpha" },
   fieldId: "remote",
   fieldType: { type: "bool", label: "Remote" },
   asOf: "2026-09-01",

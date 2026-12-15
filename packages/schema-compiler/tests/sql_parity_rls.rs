@@ -277,7 +277,7 @@ fn rls_hides_and_blocks_cross_customer_rows_for_non_owner_role() {
     assert_eq!(
         transaction
             .execute(
-                "update company_record set external_key = 'blocked' where customer_id = 'tenant_b'",
+                "update company_record set created_at = now() where customer_id = 'tenant_b'",
                 &[],
             )
             .expect("cross-tenant update is hidden"),
@@ -311,7 +311,7 @@ fn tenant_scoped_foreign_keys_reject_cross_customer_links() {
     database
         .client
         .execute(
-            "insert into company_record (id, app_id, customer_id, external_key) values ('00000000-0000-0000-0000-000000000002', $1, 'tenant_b', 'b')",
+            "insert into company_record (id, app_id, customer_id) values ('00000000-0000-0000-0000-000000000002', $1, 'tenant_b')",
             &[&APP_ID],
         )
         .expect("seed tenant B company");
@@ -320,8 +320,8 @@ fn tenant_scoped_foreign_keys_reject_cross_customer_links() {
         .client
         .batch_execute(
             r#"
-            insert into employee_record (id, app_id, customer_id, external_key)
-            values ('00000000-0000-0000-0000-000000000011', 'rls_app', 'tenant_a', 'a');
+            insert into employee_record (id, app_id, customer_id)
+            values ('00000000-0000-0000-0000-000000000011', 'rls_app', 'tenant_a');
             insert into change_set (
               id, app_id, customer_id, schema_revision_id, created_with_mode, status,
               source_kind, created_order, applied_order, applied_at
@@ -435,8 +435,8 @@ fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_r
               id, app_id, customer_id, schema_revision_id, created_with_mode, status,
               source_kind, created_order, applied_order, applied_at
             ) values (101, 'rls_app', 'tenant_a', 1, 'mainline', 'mainline', 'test', 1, 1, now());
-            insert into company_record (id, app_id, customer_id, external_key)
-            values ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a', 'acme');
+            insert into company_record (id, app_id, customer_id)
+            values ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a');
             insert into company_version (
               id, record_id, app_id, customer_id, stage, effective_start,
               change_set_id, applied_at, name
@@ -452,14 +452,14 @@ fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_r
         database
             .run_visible_query(
                 "tenant_a",
-                "select external_key from company_record",
+                "select id::text as id from company_record",
                 &[],
                 &[],
                 true,
                 None,
             )
             .expect("query after tenant scope resolves active schema"),
-        vec![json!({"external_key": "acme"})]
+        vec![json!({"id": "00000000-0000-0000-0000-000000000101"})]
     );
 }
 
@@ -473,7 +473,7 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
         database
             .run_visible_query(
                 "tenant_a",
-                "select external_key from company_record order by external_key",
+                "select id::text as id from company_record order by id",
                 &[],
                 &[],
                 true,
@@ -481,8 +481,8 @@ fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
             )
             .expect("read tenant records including draft"),
         vec![
-            json!({"external_key": "acme-a"}),
-            json!({"external_key": "draft-a"})
+            json!({"id": "00000000-0000-0000-0000-000000000101"}),
+            json!({"id": "00000000-0000-0000-0000-000000000102"})
         ]
     );
     let draft_id = 102_i64;
@@ -639,7 +639,7 @@ fn seed_schema_revisions(client: &mut Client, schema: &Schema) {
 }
 
 fn seed_tenant_rows(database: &mut TestDatabase) {
-    for (customer_id, suffix, order) in [("tenant_a", "a", 1_i64), ("tenant_b", "b", 2_i64)] {
+    for (customer_id, _suffix, order) in [("tenant_a", "a", 1_i64), ("tenant_b", "b", 2_i64)] {
         database.set_scope(customer_id);
         let company_id = format!("00000000-0000-0000-0000-00000000000{}", order);
         let employee_id = format!("00000000-0000-0000-0000-00000000001{}", order);
@@ -648,15 +648,15 @@ fn seed_tenant_rows(database: &mut TestDatabase) {
         database
             .client
             .execute(
-                "insert into company_record (id, app_id, customer_id, external_key) values ($1::text::uuid, $2, $3, $4)",
-                &[&company_id, &APP_ID, &customer_id, &suffix],
+                "insert into company_record (id, app_id, customer_id) values ($1::text::uuid, $2, $3)",
+                &[&company_id, &APP_ID, &customer_id],
             )
             .expect("seed tenant company");
         database
             .client
             .execute(
-                "insert into employee_record (id, app_id, customer_id, external_key) values ($1::text::uuid, $2, $3, $4)",
-                &[&employee_id, &APP_ID, &customer_id, &format!("e{suffix}")],
+                "insert into employee_record (id, app_id, customer_id) values ($1::text::uuid, $2, $3)",
+                &[&employee_id, &APP_ID, &customer_id],
             )
             .expect("seed tenant employee");
         database
@@ -704,9 +704,9 @@ fn seed_query_rows(database: &mut TestDatabase) {
             ) values
               (101, 'rls_app', 'tenant_a', 1, 'mainline', 'mainline', 'test', 1, 1, now()),
               (102, 'rls_app', 'tenant_a', 1, 'draft', 'draft', 'test', 2, null, null);
-            insert into company_record (id, app_id, customer_id, external_key) values
-              ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a', 'acme-a'),
-              ('00000000-0000-0000-0000-000000000102', 'rls_app', 'tenant_a', 'draft-a');
+            insert into company_record (id, app_id, customer_id) values
+              ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a'),
+              ('00000000-0000-0000-0000-000000000102', 'rls_app', 'tenant_a');
             insert into company_version (
               id, record_id, app_id, customer_id, stage, effective_start,
               change_set_id, applied_at, name
@@ -725,8 +725,8 @@ fn seed_query_rows(database: &mut TestDatabase) {
               id, app_id, customer_id, schema_revision_id, created_with_mode, status,
               source_kind, created_order, applied_order, applied_at
             ) values (201, 'rls_app', 'tenant_b', 2, 'mainline', 'mainline', 'test', 3, 3, now());
-            insert into company_record (id, app_id, customer_id, external_key)
-            values ('00000000-0000-0000-0000-000000000301', 'rls_app', 'tenant_b', 'other');
+            insert into company_record (id, app_id, customer_id)
+            values ('00000000-0000-0000-0000-000000000301', 'rls_app', 'tenant_b');
             insert into company_version (
               id, record_id, app_id, customer_id, stage, effective_start,
               change_set_id, applied_at, name

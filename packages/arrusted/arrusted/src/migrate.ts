@@ -1465,7 +1465,6 @@ export async function rehearse(
         if (!allowed || allowed.size === 0) continue;
         const select: string[] = [];
         if (allowed.has("$id")) select.push("id");
-        if (allowed.has("$externalKey")) select.push("externalKey");
         if (allowed.has("$version") && definition.capabilities?.versionPreconditions === true) {
           select.push("$version");
         }

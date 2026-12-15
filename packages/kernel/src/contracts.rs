@@ -72,7 +72,6 @@ string_id!(FieldId);
 string_id!(EnumOptionId);
 string_id!(ChangeTypeId);
 string_id!(CustomFieldDefinitionId);
-string_id!(ExternalKey);
 
 pub type RecordId = Uuid;
 
@@ -812,7 +811,6 @@ pub struct LookupListRequest {
 pub struct LookupRecordView {
     pub model_id: ModelId,
     pub record_id: RecordId,
-    pub external_key: Option<String>,
     pub label: String,
     pub normalized_label: String,
     pub availability: SchemaElementLifecycle,
@@ -843,7 +841,6 @@ pub struct LookupResolveBatchRequest {
 pub struct LookupResolvedRecord {
     pub model_id: ModelId,
     pub record_id: RecordId,
-    pub external_key: Option<String>,
     pub label: String,
     pub availability: SchemaElementLifecycle,
     pub current_label: Option<String>,
@@ -1297,7 +1294,6 @@ pub struct ChangeSetDiff {
 pub struct RecordDiff {
     pub model_id: ModelId,
     pub record_id: RecordId,
-    pub external_key: Option<String>,
     pub version_id: RecordId,
     pub change_set_id: i64,
     pub stage: VersionStage,
@@ -1498,7 +1494,6 @@ pub struct RecordMetadataPatch {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum RecordKey {
     RecordId(RecordId),
-    ExternalKey(ExternalKey),
     LookupOrCreate {
         label: String,
         #[serde(default)]

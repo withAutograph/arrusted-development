@@ -169,18 +169,18 @@ fn policy_relation_navigation_authorizes_source_target_and_internal_link_separat
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   source_kind, created_order, applied_order, applied_at
                 ) values ('{APP_ID}', '{CUSTOMER_ID}', 1, 'mainline', 'mainline', 'fixture', 1, 1, now());
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('{SOURCE_ALLOWED}','{APP_ID}','{CUSTOMER_ID}','allowed-source'),
-                  ('{SOURCE_DENIED}','{APP_ID}','{CUSTOMER_ID}','denied-source');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('{SOURCE_ALLOWED}','{APP_ID}','{CUSTOMER_ID}'),
+                  ('{SOURCE_DENIED}','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,summary
                 ) values
                   ('00000000-0000-0000-0000-000000000011','{SOURCE_ALLOWED}','{APP_ID}','{CUSTOMER_ID}','mainline','2026-01-01',1,now(),'actor_a','allowed source'),
                   ('00000000-0000-0000-0000-000000000012','{SOURCE_DENIED}','{APP_ID}','{CUSTOMER_ID}','mainline','2026-01-01',1,now(),'actor_b','denied source');
-                insert into child_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000101','{APP_ID}','{CUSTOMER_ID}','allowed-child'),
-                  ('00000000-0000-0000-0000-000000000102','{APP_ID}','{CUSTOMER_ID}','denied-child'),
-                  ('00000000-0000-0000-0000-000000000103','{APP_ID}','{CUSTOMER_ID}','denied-source-child');
+                insert into child_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000101','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000102','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000103','{APP_ID}','{CUSTOMER_ID}');
                 insert into child_version (
                   id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,name,work_item
                 ) values
@@ -375,18 +375,18 @@ fn policy_relation_navigation_authorizes_source_target_and_internal_link_separat
                     '{SOURCE_CREATED}','{{"2026-01-01":["owner","summary"]}}'::jsonb,
                     '{SOURCE_CREATED_DENIED}','{{"2026-01-01":["owner","summary"]}}'::jsonb,
                     '{SOURCE_ALLOWED}','{{"2026-01-01":[]}}'::jsonb)));
-                insert into work_item_record (id,app_id,customer_id,external_key) values
-                  ('{SOURCE_CREATED}','{APP_ID}','{CUSTOMER_ID}','created-source'),
-                  ('{SOURCE_CREATED_DENIED}','{APP_ID}','{CUSTOMER_ID}','created-denied-source');
+                insert into work_item_record (id,app_id,customer_id) values
+                  ('{SOURCE_CREATED}','{APP_ID}','{CUSTOMER_ID}'),
+                  ('{SOURCE_CREATED_DENIED}','{APP_ID}','{CUSTOMER_ID}');
                 insert into work_item_version (id,record_id,app_id,customer_id,stage,effective_start,change_set_id,tombstones_record,owner,summary)
                 select gen_random_uuid(),source.id::uuid,'{APP_ID}','{CUSTOMER_ID}','draft','2026-01-01',
                   (select max(id) from change_set),source.tombstone,source.owner,source.summary
                 from (values ('{SOURCE_CREATED}',false,'actor_a','created source'),
                   ('{SOURCE_CREATED_DENIED}',false,'actor_b','created denied source'),
                   ('{SOURCE_ALLOWED}',true,null,null)) source(id,tombstone,owner,summary);
-                insert into child_record (id,app_id,customer_id,external_key) values
-                  ('00000000-0000-0000-0000-000000000104','{APP_ID}','{CUSTOMER_ID}','created-source-child'),
-                  ('00000000-0000-0000-0000-000000000105','{APP_ID}','{CUSTOMER_ID}','created-denied-child');
+                insert into child_record (id,app_id,customer_id) values
+                  ('00000000-0000-0000-0000-000000000104','{APP_ID}','{CUSTOMER_ID}'),
+                  ('00000000-0000-0000-0000-000000000105','{APP_ID}','{CUSTOMER_ID}');
                 insert into child_version (id,record_id,app_id,customer_id,stage,effective_start,change_set_id,applied_at,owner,name,work_item)
                 values
                   ('00000000-0000-0000-0000-000000000114','00000000-0000-0000-0000-000000000104','{APP_ID}','{CUSTOMER_ID}','mainline','2026-01-01',1,now(),'actor_a','child of created','{SOURCE_CREATED}'),

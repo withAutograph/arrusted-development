@@ -46,7 +46,7 @@ package schema
 })
 
 #CatalogSeedRow: close({
-	external_key: #NonEmptyString
+	seed_id: #NonEmptyString
 	values: {
 		[#NonEmptyString]: #SeedValue
 	}

@@ -19,8 +19,8 @@ use crate::contracts::{
     AppId, ApplyChangeSet, ApplyMode, ChangeSetDiff, ChangeSetDiffRequest, ChangeSetStatus,
     ChangeTypeId, CommitEnumOptionSetRevision, CustomFieldDiff, CustomFieldEntry, CustomFieldType,
     CustomFieldValue, CustomerId, EnumAuditHydratedValue, EnumOption, EnumOptionId,
-    EnumOptionSetTarget, ExternalKey, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest,
-    FieldId, FieldType, FieldValue, Model, ModelId, MoneyRatePeriod, MoneyRateValue, QueryColumn,
+    EnumOptionSetTarget, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId,
+    FieldType, FieldValue, Model, ModelId, MoneyRatePeriod, MoneyRateValue, QueryColumn,
     QueryResult, QueryVisibleSql, RecentActivityEntry, RecentActivityRequest, RecordDiff, RecordId,
     RecordKey, RevertChangeSet, RowVersionWrite, Schema, SchemaElementLifecycle, SchemaRevisionId,
     SchemaVersion, SqlParam, VersionStage, AGENT_SOURCE_KIND,
@@ -1045,7 +1045,6 @@ pub struct VisibleRecord {
     pub record_id: RecordId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_id: Option<RecordId>,
-    pub external_key: Option<String>,
     pub effective_start: NaiveDate,
     pub effective_end: Option<NaiveDate>,
     pub values: BTreeMap<FieldId, FieldValue>,
@@ -1079,7 +1078,6 @@ pub struct DraftRecord {
     pub change_set_id: i64,
     pub model_id: ModelId,
     pub record_id: RecordId,
-    pub external_key: Option<String>,
     pub effective_start: NaiveDate,
     pub effective_end: Option<NaiveDate>,
     pub tombstones_record: bool,
@@ -2784,9 +2782,6 @@ fn approve_draft_change_set_in_transaction(
             .expect("draft relation target model was materialized");
         let record_key = match &address.address {
             CanonicalRecordAddress::RecordId(record_id) => RecordKey::RecordId(*record_id),
-            CanonicalRecordAddress::ExternalKey(external_key) => {
-                RecordKey::ExternalKey(ExternalKey::from(external_key.as_str()))
-            }
             CanonicalRecordAddress::LookupOrCreate(_) => {
                 return Err(lookup_or_create_requires_generated_sql("record_key"));
             }
@@ -3055,13 +3050,6 @@ pub fn discard_draft_change_set(
             &[&change_set_id, &app_id.as_str(), &customer_id.as_str()],
         )?;
     }
-    release_orphan_draft_external_keys(
-        &mut tx,
-        app_id,
-        customer_id,
-        &physical_models,
-        change_set_id,
-    )?;
     tx.execute(
         r#"
         update change_set
@@ -3190,13 +3178,6 @@ fn revert_change_set_in_transaction(
         normalize_reverted_subject_timeline(&mut *tx, request, &schema, &physical_models, subject)?;
     }
     validate_restored_revert_state(&mut *tx, request, &schema, &physical_models, &prepared)?;
-    release_orphan_reverted_external_keys(
-        &mut *tx,
-        &request.app_id,
-        &request.customer_id,
-        &physical_models,
-        request.change_set_id,
-    )?;
 
     Ok(AppliedChangeSet {
         id: revert_change_set_id,
@@ -3226,94 +3207,6 @@ pub fn update_draft_notes(
         &[&change_set_id, &app_id.as_str(), &customer_id.as_str(), &notes],
     )?;
     tx.commit()?;
-    Ok(())
-}
-
-fn release_orphan_draft_external_keys(
-    client: &mut impl GenericClient,
-    app_id: &AppId,
-    customer_id: &CustomerId,
-    physical_models: &BTreeMap<ModelId, PhysicalModel>,
-    change_set_id: i64,
-) -> Result<(), DbError> {
-    for physical_model in physical_models.values() {
-        client.execute(
-            &format!(
-                r#"
-                update {} r
-                set external_key = null
-                where r.app_id = $1
-                  and r.customer_id = $2
-                  and r.external_key is not null
-                  and exists (
-                    select 1
-                    from {} discarded
-                    where discarded.record_id = r.id
-                      and discarded.app_id = r.app_id
-                      and discarded.customer_id = r.customer_id
-                      and discarded.change_set_id = $3
-                      and discarded.stage = 'discarded'
-                  )
-                  and not exists (
-                    select 1
-                    from {} active_version
-                    where active_version.record_id = r.id
-                      and active_version.app_id = r.app_id
-                      and active_version.customer_id = r.customer_id
-                      and active_version.stage in ('draft', 'mainline')
-                  )
-                "#,
-                quote_identifier(&physical_model.record_table),
-                quote_identifier(&physical_model.version_table),
-                quote_identifier(&physical_model.version_table)
-            ),
-            &[&app_id.as_str(), &customer_id.as_str(), &change_set_id],
-        )?;
-    }
-    Ok(())
-}
-
-fn release_orphan_reverted_external_keys(
-    client: &mut impl GenericClient,
-    app_id: &AppId,
-    customer_id: &CustomerId,
-    physical_models: &BTreeMap<ModelId, PhysicalModel>,
-    change_set_id: i64,
-) -> Result<(), DbError> {
-    for physical_model in physical_models.values() {
-        client.execute(
-            &format!(
-                r#"
-                update {} r
-                set external_key = null
-                where r.app_id = $1
-                  and r.customer_id = $2
-                  and r.external_key is not null
-                  and exists (
-                    select 1
-                    from {} reverted
-                    where reverted.record_id = r.id
-                      and reverted.app_id = r.app_id
-                      and reverted.customer_id = r.customer_id
-                      and reverted.change_set_id = $3
-                      and reverted.stage = 'reverted'
-                  )
-                  and not exists (
-                    select 1
-                    from {} active_version
-                    where active_version.record_id = r.id
-                      and active_version.app_id = r.app_id
-                      and active_version.customer_id = r.customer_id
-                      and active_version.stage in ('draft', 'mainline')
-                  )
-                "#,
-                quote_identifier(&physical_model.record_table),
-                quote_identifier(&physical_model.version_table),
-                quote_identifier(&physical_model.version_table)
-            ),
-            &[&app_id.as_str(), &customer_id.as_str(), &change_set_id],
-        )?;
-    }
     Ok(())
 }
 
@@ -3538,8 +3431,7 @@ fn read_visible_records_for_model(
         .map(|column| column.select_sql("v"))
         .collect::<Vec<_>>();
     let mut select_sql =
-        "r.id, v.id, r.external_key, v.effective_start, v.effective_end, v.custom_fields"
-            .to_string();
+        "r.id, v.id, v.effective_start, v.effective_end, v.custom_fields".to_string();
     if !select_columns.is_empty() {
         select_sql.push_str(", ");
         select_sql.push_str(&select_columns.join(", "));
@@ -3630,7 +3522,7 @@ fn read_visible_records_for_model(
 {text_filter_sql}
           and not v.tombstones_record
           and not v.untombstones_record
-        order by r.external_key nulls last, r.id
+        order by r.id
 {limit_sql}
 {lock_sql}
         "#,
@@ -3661,8 +3553,8 @@ fn read_visible_records_for_model(
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
         let mut values = BTreeMap::new();
-        let custom_fields = custom_fields_from_json_for_schema(schema, model_id, row.get(5))?;
-        let mut offset = 6;
+        let custom_fields = custom_fields_from_json_for_schema(schema, model_id, row.get(4))?;
+        let mut offset = 5;
         for (field, columns) in &projected_field_columns {
             if let Some(value) = field_value_from_row(&row, offset, field, columns)? {
                 values.insert(field.id.clone(), value);
@@ -3672,9 +3564,8 @@ fn read_visible_records_for_model(
         records.push(VisibleRecord {
             record_id: row.get(0),
             version_id: Some(row.get(1)),
-            external_key: row.get(2),
-            effective_start: row.get(3),
-            effective_end: row.get(4),
+            effective_start: row.get(2),
+            effective_end: row.get(3),
             values,
             custom_fields,
             metadata: Map::new(),
@@ -3945,7 +3836,6 @@ pub fn change_set_diff(
             records.push(RecordDiff {
                 model_id: model.id.clone(),
                 record_id: version.record_id,
-                external_key: version.external_key,
                 version_id: version.version_id,
                 change_set_id: version.change_set_id,
                 stage: version.stage,
@@ -6160,7 +6050,6 @@ fn active_schema_version_table_contracts(
 enum CanonicalRecordAddress {
     RecordId(RecordId),
     NewRecordId(RecordId),
-    ExternalKey(String),
     LookupOrCreate(String),
     Anonymous(usize),
 }
@@ -6411,9 +6300,6 @@ fn scoped_record_address(model_id: &ModelId, record_key: &RecordKey) -> ScopedRe
         model_id: model_id.clone(),
         address: match record_key {
             RecordKey::RecordId(record_id) => CanonicalRecordAddress::RecordId(*record_id),
-            RecordKey::ExternalKey(external_key) => {
-                CanonicalRecordAddress::ExternalKey(external_key.as_str().to_string())
-            }
             RecordKey::LookupOrCreate { label, .. } => {
                 CanonicalRecordAddress::LookupOrCreate(label.clone())
             }
@@ -6819,30 +6705,6 @@ fn resolve_request_subjects(
             CanonicalRecordAddress::NewRecordId(record_id) => {
                 new_candidates.insert(address, record_id);
             }
-            CanonicalRecordAddress::ExternalKey(external_key) => {
-                let record_key = RecordKey::ExternalKey(ExternalKey::from(external_key.as_str()));
-                match resolve_existing_record_id_unlocked(
-                    client,
-                    apply,
-                    physical_model,
-                    &record_key,
-                ) {
-                    Ok(record_id) => {
-                        address_map.insert(address, record_id);
-                    }
-                    Err(DbError::RecordTargetMissing { .. })
-                        if apply.writes.iter().enumerate().any(
-                            |(candidate_index, candidate)| {
-                                !candidate.tombstones_record
-                                    && subject_address(candidate_index, candidate) == address
-                            },
-                        ) =>
-                    {
-                        new_candidates.entry(address).or_insert_with(Uuid::new_v4);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
             CanonicalRecordAddress::LookupOrCreate(_) => {
                 return Err(lookup_or_create_requires_generated_sql("record_key"));
             }
@@ -6858,14 +6720,11 @@ fn resolve_request_subjects(
             .expect("write model was validated");
         let record_id = match &address.address {
             CanonicalRecordAddress::NewRecordId(record_id) => {
-                insert_record_row(client, physical_model, apply, *record_id, None)?;
+                insert_record_row(client, physical_model, apply, *record_id)?;
                 *record_id
             }
-            CanonicalRecordAddress::ExternalKey(external_key) => {
-                reserve_external_record(client, apply, physical_model, candidate, external_key)?
-            }
             CanonicalRecordAddress::Anonymous(_) => {
-                insert_record_row(client, physical_model, apply, candidate, None)?;
+                insert_record_row(client, physical_model, apply, candidate)?;
                 candidate
             }
             CanonicalRecordAddress::LookupOrCreate(_) => {
@@ -6888,42 +6747,6 @@ fn resolve_request_subjects(
         );
     }
     Ok(address_map)
-}
-
-fn reserve_external_record(
-    client: &mut impl GenericClient,
-    apply: &ApplyChangeSet,
-    physical_model: &PhysicalModel,
-    candidate: RecordId,
-    external_key: &str,
-) -> Result<RecordId, DbError> {
-    if let Some(row) = client.query_opt(
-        &format!(
-            r#"
-            insert into {} (id, app_id, customer_id, external_key)
-            values ($1, $2, $3, $4)
-            on conflict (app_id, customer_id, external_key)
-              where external_key is not null
-            do nothing
-            returning id
-            "#,
-            quote_identifier(&physical_model.record_table)
-        ),
-        &[
-            &candidate,
-            &apply.app_id.as_str(),
-            &apply.customer_id.as_str(),
-            &external_key,
-        ],
-    )? {
-        return Ok(row.get("id"));
-    }
-    resolve_existing_record_id_unlocked(
-        client,
-        apply,
-        physical_model,
-        &RecordKey::ExternalKey(ExternalKey::from(external_key)),
-    )
 }
 
 fn resolve_existing_record_id_unlocked(
@@ -6951,20 +6774,8 @@ fn resolve_existing_record_id_for_scope_unlocked(
     let table = quote_identifier(&physical_model.record_table);
     let row = match record_key {
         RecordKey::RecordId(record_id) => client.query_opt(
-            &format!(
-                "select id from {table} where app_id = $1 and customer_id = $2 and id = $3"
-            ),
+            &format!("select id from {table} where app_id = $1 and customer_id = $2 and id = $3"),
             &[&app_id.as_str(), &customer_id.as_str(), record_id],
-        )?,
-        RecordKey::ExternalKey(external_key) => client.query_opt(
-            &format!(
-                "select id from {table} where app_id = $1 and customer_id = $2 and external_key = $3"
-            ),
-            &[
-                &app_id.as_str(),
-                &customer_id.as_str(),
-                &external_key.as_str(),
-            ],
         )?,
         RecordKey::LookupOrCreate { .. } => {
             return Err(lookup_or_create_requires_generated_sql("record_key"));
@@ -7771,50 +7582,27 @@ fn insert_record_row(
     physical_model: &PhysicalModel,
     apply: &ApplyChangeSet,
     record_id: RecordId,
-    external_key: Option<&str>,
 ) -> Result<(), DbError> {
-    let result = match external_key {
-        Some(external_key) => client.execute(
-            &format!(
-                "insert into {} (id, app_id, customer_id, external_key) values ($1, $2, $3, $4)",
-                quote_identifier(&physical_model.record_table)
-            ),
-            &[
-                &record_id,
-                &apply.app_id.as_str(),
-                &apply.customer_id.as_str(),
-                &external_key,
-            ],
+    let result = client.execute(
+        &format!(
+            "insert into {} (id, app_id, customer_id) values ($1, $2, $3) on conflict (id) do nothing",
+            quote_identifier(&physical_model.record_table)
         ),
-        None => client.execute(
-            &format!(
-                "insert into {} (id, app_id, customer_id) values ($1, $2, $3) on conflict (id) do nothing",
-                quote_identifier(&physical_model.record_table)
-            ),
-            &[
-                &record_id,
-                &apply.app_id.as_str(),
-                &apply.customer_id.as_str(),
-            ],
-        ),
-    };
+        &[
+            &record_id,
+            &apply.app_id.as_str(),
+            &apply.customer_id.as_str(),
+        ],
+    );
     match result {
         Ok(1) => Ok(()),
-        Ok(0)
-            if external_key.is_none()
-                && reusable_discarded_subject(client, physical_model, apply, record_id)? =>
-        {
-            Ok(())
-        }
+        Ok(0) if reusable_discarded_subject(client, physical_model, apply, record_id)? => Ok(()),
         Ok(_) => Err(DbError::RecordKeyConflict {
             details: format!("record_id `{record_id}` already exists"),
         }),
         Err(error) if error.code() == Some(&postgres::error::SqlState::UNIQUE_VIOLATION) => {
             Err(DbError::RecordKeyConflict {
-                details: match external_key {
-                    Some(external_key) => format!("external_key `{external_key}` already exists"),
-                    None => format!("record_id `{record_id}` already exists"),
-                },
+                details: format!("record_id `{record_id}` already exists"),
             })
         }
         Err(error) => Err(error.into()),
@@ -7881,16 +7669,6 @@ fn resolve_existing_record(
                 "select id from {table} where app_id = $1 and customer_id = $2 and id = $3 for update"
             ),
             &[&apply.app_id.as_str(), &apply.customer_id.as_str(), record_id],
-        )?,
-        RecordKey::ExternalKey(external_key) => client.query_opt(
-            &format!(
-                "select id from {table} where app_id = $1 and customer_id = $2 and external_key = $3 for update"
-            ),
-            &[
-                &apply.app_id.as_str(),
-                &apply.customer_id.as_str(),
-                &external_key.as_str(),
-            ],
         )?,
         RecordKey::LookupOrCreate { .. } => {
             return Err(lookup_or_create_requires_generated_sql("record_key"));
@@ -8120,7 +7898,6 @@ struct HistoryVersionRow {
     version_id: Uuid,
     change_set_id: i64,
     record_id: RecordId,
-    external_key: Option<String>,
     stage: VersionStage,
     effective_start: NaiveDate,
     effective_end: Option<NaiveDate>,
@@ -8145,7 +7922,7 @@ fn load_draft_records_for_model(
         .flat_map(|(_, columns)| columns.iter())
         .map(|column| column.select_sql("v"))
         .collect::<Vec<_>>();
-    let mut select_sql = "v.record_id, r.external_key, v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record, v.custom_fields".to_string();
+    let mut select_sql = "v.record_id, v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record, v.custom_fields".to_string();
     if !select_columns.is_empty() {
         select_sql.push_str(", ");
         select_sql.push_str(&select_columns.join(", "));
@@ -8182,8 +7959,8 @@ fn load_draft_records_for_model(
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
         let mut values = BTreeMap::new();
-        let custom_fields = custom_fields_from_json_for_schema(schema, &model.id, row.get(6))?;
-        let mut offset = 7;
+        let custom_fields = custom_fields_from_json_for_schema(schema, &model.id, row.get(5))?;
+        let mut offset = 6;
         for (field, columns) in &field_columns {
             if let Some(value) = field_value_from_row(&row, offset, field, columns)? {
                 values.insert(field.id.clone(), value);
@@ -8194,11 +7971,10 @@ fn load_draft_records_for_model(
             change_set_id,
             model_id: model.id.clone(),
             record_id: row.get(0),
-            external_key: row.get(1),
-            effective_start: row.get(2),
-            effective_end: row.get(3),
-            tombstones_record: row.get(4),
-            untombstones_record: row.get(5),
+            effective_start: row.get(1),
+            effective_end: row.get(2),
+            tombstones_record: row.get(3),
+            untombstones_record: row.get(4),
             values,
             custom_fields,
             metadata: Map::new(),
@@ -8540,7 +8316,6 @@ fn load_history_version_rows_for_model(
         v.id,
         v.change_set_id,
         v.record_id,
-        r.external_key,
         v.stage,
         v.effective_start,
         v.effective_end,
@@ -8590,7 +8365,7 @@ fn load_history_version_rows_for_model(
     rows.into_iter()
         .map(|row| {
             let mut values = BTreeMap::new();
-            let mut offset = 10;
+            let mut offset = 9;
             for (field, columns) in &field_columns {
                 if let Some(value) = field_value_from_row(&row, offset, field, columns)? {
                     values.insert(field.id.clone(), value);
@@ -8603,7 +8378,6 @@ fn load_history_version_rows_for_model(
                 version_id: row.get("id"),
                 change_set_id: row.get("change_set_id"),
                 record_id: row.get("record_id"),
-                external_key: row.get("external_key"),
                 stage: version_stage_from_str(row.get::<_, String>("stage").as_str())?,
                 effective_start: row.get("effective_start"),
                 effective_end: row.get("effective_end"),
@@ -9022,9 +8796,6 @@ fn prepare_revert(
             .expect("relation target model was validated");
         let record_key = match &address.address {
             CanonicalRecordAddress::RecordId(record_id) => RecordKey::RecordId(*record_id),
-            CanonicalRecordAddress::ExternalKey(external_key) => {
-                RecordKey::ExternalKey(ExternalKey::from(external_key.as_str()))
-            }
             CanonicalRecordAddress::LookupOrCreate(_) => {
                 return Err(lookup_or_create_requires_generated_sql("record_key"));
             }
@@ -11566,7 +11337,6 @@ fn ensure_record_table(
           id uuid,
           app_id text not null,
           customer_id text not null,
-          external_key text,
           created_at timestamptz not null default now(),
           constraint {} primary key (id),
           constraint {} unique (id, app_id, customer_id)
@@ -11606,29 +11376,6 @@ fn ensure_record_table(
         &tenant_key_name,
         "u",
         &["id", "app_id", "customer_id"],
-    )?;
-    let index_name =
-        bounded_physical_identifier(&format!("{}_external_key_idx", physical_model.record_table));
-    let create_sql = format!(
-            "create unique index {} on {table} (app_id, customer_id, external_key) where external_key is not null",
-            quote_identifier(&index_name)
-    );
-    ensure_index(
-        client,
-        postgres_catalog,
-        ExpectedIndex {
-            table_name: &physical_model.record_table,
-            index_name: &index_name,
-            create_sql: &create_sql,
-            columns: &[
-                ("app_id".to_string(), false),
-                ("customer_id".to_string(), false),
-                ("external_key".to_string(), false),
-            ],
-            column_probe_sql: RECORD_COLUMNS,
-            predicate_sql: Some("external_key is not null"),
-            unique: true,
-        },
     )?;
     ensure_rls_against(client, &physical_model.record_table, postgres_catalog)?;
     Ok(())
@@ -11852,7 +11599,7 @@ fn unique_version_columns(
 }
 
 fn validate_record_table_contract(
-    client: &mut impl GenericClient,
+    _client: &mut impl GenericClient,
     physical_model: &PhysicalModel,
     postgres_catalog: &PostgresCatalogSnapshot,
 ) -> Result<(), DbError> {
@@ -11878,25 +11625,6 @@ fn validate_record_table_contract(
         &tenant_key_name,
         "u",
         &["id", "app_id", "customer_id"],
-    )?;
-    let index_name =
-        bounded_physical_identifier(&format!("{}_external_key_idx", physical_model.record_table));
-    validate_index(
-        client,
-        postgres_catalog,
-        ExpectedIndex {
-            table_name: &physical_model.record_table,
-            index_name: &index_name,
-            create_sql: "",
-            columns: &[
-                ("app_id".to_string(), false),
-                ("customer_id".to_string(), false),
-                ("external_key".to_string(), false),
-            ],
-            column_probe_sql: RECORD_COLUMNS,
-            predicate_sql: Some("external_key is not null"),
-            unique: true,
-        },
     )?;
     validate_rls_against(
         &physical_model.record_table,
@@ -13284,7 +13012,6 @@ fn canonical_probe_requests(
     for (columns_sql, predicate_sql) in [
         (SCHEMA_REVISION_COLUMNS, "activated_at is not null"),
         (CHANGE_SET_COLUMNS, "idempotency_key is not null"),
-        (RECORD_COLUMNS, "external_key is not null"),
         (VERSION_INDEX_COLUMNS, "stage = 'mainline'"),
         (
             VERSION_INDEX_COLUMNS,
@@ -13934,7 +13661,6 @@ fn record_table_columns() -> Vec<ColumnSpec> {
         ColumnSpec::new("id", "uuid", true),
         ColumnSpec::new("app_id", "text", true),
         ColumnSpec::new("customer_id", "text", true),
-        ColumnSpec::new("external_key", "text", false),
         ColumnSpec::new("created_at", "timestamp with time zone", true).with_default("now()"),
     ]
 }
@@ -13994,14 +13720,6 @@ impl MoneyRatePeriodSql for MoneyRatePeriod {
         "'hourly', 'daily', 'weekly', 'monthly', 'annual'"
     }
 }
-
-const RECORD_COLUMNS: &str = "
-    id uuid,
-    app_id text,
-    customer_id text,
-    external_key text,
-    created_at timestamptz
-";
 
 const SCHEMA_REVISION_COLUMNS: &str = "
     id bigint,

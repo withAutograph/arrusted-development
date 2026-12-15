@@ -158,12 +158,7 @@ function responseKey(operation: string, path: string, value: unknown): RecordKey
       type: "record_id",
       value: responseUuid(operation, `${path}.value`, key.value),
     };
-  if (key.type === "external_key") {
-    const external = responseString(operation, `${path}.value`, key.value);
-    if (!external) responseFailure(operation, `${path}.value`, "non-empty external key");
-    return { type: "external_key", value: external };
-  }
-  responseFailure(operation, `${path}.type`, "record_id or external_key");
+  responseFailure(operation, `${path}.type`, "record_id");
 }
 export function responseFieldValue(operation: string, path: string, value: unknown): FieldValue {
   const field = responseObject(operation, path, value);
@@ -389,7 +384,6 @@ export function createResponseDecoder({
     responseKeys(operation, "response", record, [
       "record_id",
       "version_id",
-      "external_key",
       "effective_start",
       "effective_end",
       "values",
@@ -412,13 +406,6 @@ export function createResponseDecoder({
       : undefined;
     if (supportsVersionPreconditions && (full || include("$version")) && !version)
       responseFailure(operation, "response.version_id", "UUID");
-    const external = responseHas(record, "external_key")
-      ? record.external_key === null
-        ? null
-        : responseString(operation, "response.external_key", record.external_key)
-      : full || include("externalKey")
-        ? responseFailure(operation, "response.external_key", "string or null")
-        : undefined;
     const effectiveStart = responseHas(record, "effective_start")
       ? responseDate(operation, "response.effective_start", record.effective_start)
       : full
@@ -487,7 +474,6 @@ export function createResponseDecoder({
       : undefined;
     const decoded: Record<string, unknown> = {};
     if (include("id")) decoded.id = recordId;
-    if (include("externalKey")) decoded.externalKey = external ?? null;
     if (supportsVersionPreconditions && (full || include("$version"))) decoded.$version = version;
     for (const field of model.fields) {
       if (!include(field.name)) continue;
@@ -992,7 +978,6 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
     responseKeys(operation, path, rec, [
       "model_id",
       "record_id",
-      "external_key",
       "version_id",
       "change_set_id",
       "stage",
@@ -1014,9 +999,6 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
     return {
       model_id: responseString(operation, `${path}.model_id`, rec.model_id),
       record_id: responseUuid(operation, `${path}.record_id`, rec.record_id),
-      ...responseOptionalNullable(rec, "external_key", (v) =>
-        responseString(operation, `${path}.external_key`, v),
-      ),
       version_id: responseUuid(operation, `${path}.version_id`, rec.version_id),
       change_set_id: responseSafeInteger(operation, `${path}.change_set_id`, rec.change_set_id),
       stage: stage as VersionStage,

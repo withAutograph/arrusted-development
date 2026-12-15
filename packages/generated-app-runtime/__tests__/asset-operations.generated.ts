@@ -573,7 +573,6 @@ export const definition = {
             select: {
               allowedFields: [
                 "id",
-                "externalKey",
                 "$version",
                 "title",
                 "cost",
@@ -674,7 +673,6 @@ export const definition = {
             select: {
               allowedFields: [
                 "id",
-                "externalKey",
                 "$version",
                 "title",
                 "cost",
@@ -1336,7 +1334,7 @@ export const definition = {
             operation: "get",
             options: null,
             select: {
-              allowedFields: ["id", "externalKey", "$version", "name", "primaryAsset"],
+              allowedFields: ["id", "$version", "name", "primaryAsset"],
               minItems: 1,
               resultProvenance: "none",
               uniqueItems: true,
@@ -1373,7 +1371,7 @@ export const definition = {
             operation: "list",
             options: null,
             select: {
-              allowedFields: ["id", "externalKey", "$version", "name", "primaryAsset"],
+              allowedFields: ["id", "$version", "name", "primaryAsset"],
               minItems: 1,
               resultProvenance: "none",
               uniqueItems: true,
@@ -1628,7 +1626,6 @@ export const definition = {
             select: {
               allowedFields: [
                 "id",
-                "externalKey",
                 "$version",
                 "title",
                 "cost",
@@ -1813,7 +1810,7 @@ export const definition = {
             operation: "get",
             options: null,
             select: {
-              allowedFields: ["id", "externalKey", "$version", "name", "relatedAssets"],
+              allowedFields: ["id", "$version", "name", "relatedAssets"],
               minItems: 1,
               resultProvenance: "none",
               uniqueItems: true,
@@ -1850,7 +1847,7 @@ export const definition = {
             operation: "list",
             options: null,
             select: {
-              allowedFields: ["id", "externalKey", "$version", "name", "relatedAssets"],
+              allowedFields: ["id", "$version", "name", "relatedAssets"],
               minItems: 1,
               resultProvenance: "none",
               uniqueItems: true,

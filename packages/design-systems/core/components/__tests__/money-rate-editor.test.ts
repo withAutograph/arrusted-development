@@ -121,7 +121,7 @@ function testMoneyRateDisplayFormatter() {
 
 function testMoneyRateEditorProtocol() {
   const ctx: EditorContext = {
-    rowKey: { type: "external_key", value: "row-1" },
+    rowKey: { type: "record_id", value: "row-1" },
     fieldId: "comp",
     fieldType: { type: "money_rate", label: "Comp" },
   };
@@ -135,7 +135,7 @@ function testMoneyRateEditorProtocol() {
 
   // parse(undefined) honours fieldType options
   const ctxEur: EditorContext = {
-    rowKey: { type: "external_key", value: "row-1" },
+    rowKey: { type: "record_id", value: "row-1" },
     fieldId: "comp",
     fieldType: {
       type: "money_rate",
@@ -177,7 +177,7 @@ function testMoneyRateEditorBehavior() {
   // Behavior is exercised by the parser + protocol contracts; verify the composition
   // a caller relies on (parse → expression resolve → serialize) produces the expected wire shape.
   const ctx: EditorContext = {
-    rowKey: { type: "external_key", value: "row-1" },
+    rowKey: { type: "record_id", value: "row-1" },
     fieldId: "comp",
     fieldType: { type: "money_rate" },
   };

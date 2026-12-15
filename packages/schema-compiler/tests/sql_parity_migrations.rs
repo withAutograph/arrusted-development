@@ -668,7 +668,7 @@ fn insert_company_version(client: &mut Client, compiled: &CompiledManifest, slug
     let record_id = "10000000-0000-0000-0000-000000000001";
     client
         .execute(
-            "insert into company_record (id, app_id, customer_id, external_key) values (cast($1 as text)::uuid, $2, $3, 'company-a')",
+            "insert into company_record (id, app_id, customer_id) values (cast($1 as text)::uuid, $2, $3)",
             &[&record_id, &compiled.schema.app_id.as_str(), &compiled.schema.customer_id.as_str()],
         )
         .unwrap();

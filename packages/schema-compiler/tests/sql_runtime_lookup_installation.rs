@@ -1626,7 +1626,7 @@ fn seed_lookup_timeline(client: &mut Client) -> Result<(), String> {
         .get(0);
     client
         .execute(
-            "insert into lookup_record (app_id, customer_id, model_id, id, external_key) values ('lookup_install_app', 'tenant_a', 'department', $1, 'operations')",
+            "insert into lookup_record (app_id, customer_id, model_id, id) values ('lookup_install_app', 'tenant_a', 'department', $1)",
             &[&record_id],
         )
         .map_err(|error| format!("seed lookup record: {error:?}"))?;

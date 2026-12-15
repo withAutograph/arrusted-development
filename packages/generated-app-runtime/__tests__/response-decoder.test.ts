@@ -101,14 +101,14 @@ describe("response field values", () => {
         type: "relation_list",
         value: [
           { type: "record_id", value: nilUuid },
-          { type: "external_key", value: "legacy-key" },
+          { type: "record_id", value: v7Uuid },
         ],
       },
       {
         type: "relation_list",
         value: [
           { type: "record_id", value: nilUuid },
-          { type: "external_key", value: "legacy-key" },
+          { type: "record_id", value: v7Uuid },
         ],
       },
     ],
@@ -139,7 +139,7 @@ describe("response field values", () => {
     { type: "datetime", value: "2027-02-30T10:00:00Z" },
     { type: "text_list", value: ["valid", 1] },
     { type: "relation", value: { type: "record_id", value: "not-a-uuid" } },
-    { type: "relation_list", value: [{ type: "external_key", value: "" }] },
+    { type: "relation_list", value: [{ type: "record_id", value: "not-a-uuid" }] },
     { type: "money_rate", value: { amount: "1.2.3", currency: "USD", period: "yearly" } },
     { type: "schema_lifecycle", value: "removed" },
   ])("rejects invalid %#", (wire) =>
@@ -193,7 +193,6 @@ describe("response envelopes", () => {
     const full = decoder.decodeRecord(model, {
       record_id: nilUuid,
       version_id: v7Uuid,
-      external_key: null,
       effective_start: "2027-01-01",
       effective_end: null,
       values: { title: { type: "text", value: "asset" } },
@@ -206,7 +205,6 @@ describe("response envelopes", () => {
       decoder.decodeRecord(model, {
         record_id: nilUuid,
         version_id: v7Uuid,
-        external_key: null,
         effective_start: "2027-01-01",
         effective_end: null,
         values: {},
@@ -224,10 +222,6 @@ describe("response envelopes", () => {
       ]),
     ).toEqual({ title: "asset" });
     responseError(() => decoder.decodeRecord(model, {}, ["id"]));
-    responseError(() => decoder.decodeRecord(model, {}, ["externalKey"]));
-    expect(decoder.decodeRecord(model, { external_key: null }, ["externalKey"])).toEqual({
-      externalKey: null,
-    });
   });
 
   test("retains declared retired enum options in reads and grouped counts", () => {
@@ -251,7 +245,6 @@ describe("response envelopes", () => {
     const full = enumDecoder.decodeRecord(enumModel, {
       record_id: nilUuid,
       version_id: v7Uuid,
-      external_key: null,
       effective_start: "2027-01-01",
       effective_end: null,
       values: {
@@ -277,7 +270,6 @@ describe("response envelopes", () => {
       enumDecoder.decodeRecord(enumModel, {
         record_id: nilUuid,
         version_id: v7Uuid,
-        external_key: null,
         effective_start: "2027-01-01",
         effective_end: null,
         values: {
@@ -312,7 +304,6 @@ describe("response envelopes", () => {
     const full = codeDecoder.decodeRecord(codeModel, {
       record_id: nilUuid,
       version_id: v7Uuid,
-      external_key: null,
       effective_start: "2027-01-01",
       effective_end: null,
       values: {
@@ -346,7 +337,6 @@ describe("response envelopes", () => {
       codeDecoder.decodeRecord(codeModel, {
         record_id: nilUuid,
         version_id: v7Uuid,
-        external_key: null,
         effective_start: "2027-01-01",
         effective_end: null,
         values: {

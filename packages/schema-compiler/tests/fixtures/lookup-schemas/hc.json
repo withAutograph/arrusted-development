@@ -536,8 +536,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "engineering"
+              "type": "record_id",
+              "value": "9cd2e464-afd9-58c3-8277-829faff1e564"
             },
             "tombstones_record": false,
             "values": {
@@ -573,8 +573,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product"
+              "type": "record_id",
+              "value": "5b2444ab-65f1-56a9-b638-7d2b5daa124f"
             },
             "tombstones_record": false,
             "values": {
@@ -610,8 +610,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "design"
+              "type": "record_id",
+              "value": "6c08da92-dbb9-58a6-8ce9-b222b28a287c"
             },
             "tombstones_record": false,
             "values": {
@@ -647,8 +647,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales"
+              "type": "record_id",
+              "value": "1ff260c6-e70d-560e-988d-aab8cb3c6d97"
             },
             "tombstones_record": false,
             "values": {
@@ -684,8 +684,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "operations"
+              "type": "record_id",
+              "value": "4d48fb99-1115-5969-9d4b-d626f3955d85"
             },
             "tombstones_record": false,
             "values": {
@@ -721,8 +721,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "san_francisco_ca"
+              "type": "record_id",
+              "value": "41ff21a9-a47a-506a-92bd-fb28c3fb987e"
             },
             "tombstones_record": false,
             "values": {
@@ -758,8 +758,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "new_york_ny"
+              "type": "record_id",
+              "value": "db5f8599-a373-5b08-84c8-bb0a47b4541e"
             },
             "tombstones_record": false,
             "values": {
@@ -795,8 +795,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "remote_us"
+              "type": "record_id",
+              "value": "27004d61-22be-5045-9ae0-d935402801a8"
             },
             "tombstones_record": false,
             "values": {
@@ -832,8 +832,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "chicago_il"
+              "type": "record_id",
+              "value": "9af424c9-1aa6-513c-9da8-badef3881e0b"
             },
             "tombstones_record": false,
             "values": {
@@ -869,8 +869,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "austin_tx"
+              "type": "record_id",
+              "value": "2d01e3fa-75c1-5583-8625-2eb75b89ebd9"
             },
             "tombstones_record": false,
             "values": {
@@ -906,8 +906,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l3"
+              "type": "record_id",
+              "value": "88f5a68b-e7b9-56b4-9c09-17dab7134cef"
             },
             "tombstones_record": false,
             "values": {
@@ -943,8 +943,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l4"
+              "type": "record_id",
+              "value": "b8f09f0d-e3b3-5b55-863b-2bfd2399f0f8"
             },
             "tombstones_record": false,
             "values": {
@@ -980,8 +980,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l5"
+              "type": "record_id",
+              "value": "ad21e2a7-16e7-5ad1-b40f-bfbaabad67ca"
             },
             "tombstones_record": false,
             "values": {
@@ -1017,8 +1017,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "l6"
+              "type": "record_id",
+              "value": "2bfb6c79-c36b-5a7e-be65-a065055665c3"
             },
             "tombstones_record": false,
             "values": {
@@ -1054,8 +1054,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product_engineering"
+              "type": "record_id",
+              "value": "6d1a9df6-a0a4-5239-9495-5bbf7d6aa2d9"
             },
             "tombstones_record": false,
             "values": {
@@ -1091,8 +1091,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "go_to_market"
+              "type": "record_id",
+              "value": "ccecad8f-3f98-5b41-82a9-47205449d678"
             },
             "tombstones_record": false,
             "values": {
@@ -1128,8 +1128,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "operations"
+              "type": "record_id",
+              "value": "4a6c627e-8d7a-5adb-a3db-febd8a353cb3"
             },
             "tombstones_record": false,
             "values": {
@@ -1165,8 +1165,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "engineering"
+              "type": "record_id",
+              "value": "ec7df410-5b3c-5e2b-83b9-84197405e32c"
             },
             "tombstones_record": false,
             "values": {
@@ -1202,8 +1202,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "product"
+              "type": "record_id",
+              "value": "7ef6a6a1-db6c-539b-b0bc-2826d522e456"
             },
             "tombstones_record": false,
             "values": {
@@ -1239,8 +1239,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "design"
+              "type": "record_id",
+              "value": "bab7ecf6-acbd-5273-9a07-b6224ed03b95"
             },
             "tombstones_record": false,
             "values": {
@@ -1276,8 +1276,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales"
+              "type": "record_id",
+              "value": "fe2aca05-6935-5ace-88c8-58ba2f6ed6fb"
             },
             "tombstones_record": false,
             "values": {
@@ -1313,8 +1313,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "talent"
+              "type": "record_id",
+              "value": "9b328a6b-9f37-5282-b035-c3cac3e02be1"
             },
             "tombstones_record": false,
             "values": {
@@ -1350,8 +1350,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "r_and_d"
+              "type": "record_id",
+              "value": "73c7311e-0fae-5a5c-bcf0-cbd2df51c5c3"
             },
             "tombstones_record": false,
             "values": {
@@ -1387,8 +1387,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "sales_marketing"
+              "type": "record_id",
+              "value": "30a72142-cb87-5636-aa57-5479a244fbfa"
             },
             "tombstones_record": false,
             "values": {
@@ -1424,8 +1424,8 @@
               "source": "apps/hc seed"
             },
             "record_key": {
-              "type": "external_key",
-              "value": "g_and_a"
+              "type": "record_id",
+              "value": "622c2f63-1bbd-5e0e-a0c0-a6261190280d"
             },
             "tombstones_record": false,
             "values": {

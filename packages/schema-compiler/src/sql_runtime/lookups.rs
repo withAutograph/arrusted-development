@@ -476,7 +476,7 @@ begin
   from (
     select display.record_id,display.normalized_alias normalized_label,
       jsonb_build_object(
-        'model_id',kernel_lookup_list.model_id,'record_id',r.id,'external_key',r.external_key,
+        'model_id',kernel_lookup_list.model_id,'record_id',r.id,
         'label',coalesce(v.values->display_field_id->>'value',r.id::text),
         'normalized_label',display.normalized_alias,
         'availability',v.availability,'effective_start',to_char(v.effective_start,'YYYY-MM-DD'),
@@ -572,7 +572,7 @@ begin
   end if;
   display_field_id := coalesce(model_json->>'display_field_id','name');
   select coalesce(jsonb_agg(jsonb_build_object(
-    'model_id',kernel_lookup_resolve_batch.model_id,'record_id',r.id,'external_key',r.external_key,
+    'model_id',kernel_lookup_resolve_batch.model_id,'record_id',r.id,
     'label',coalesce(v.values->display_field_id->>'value',r.id::text),'availability',v.availability,
     'current_label',(kernel_lookup_label_at(kernel_lookup_resolve_batch.app_id,kernel_lookup_resolve_batch.customer_id,kernel_lookup_resolve_batch.model_id,r.id,current_date,null,null))->>'label',
     'current_availability',(kernel_lookup_label_at(kernel_lookup_resolve_batch.app_id,kernel_lookup_resolve_batch.customer_id,kernel_lookup_resolve_batch.model_id,r.id,current_date,null,null))->>'availability',

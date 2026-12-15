@@ -6,10 +6,10 @@ use kernel::{
     validate_agent_run_ledger_entry, validate_app, validate_apply_against_schema, validate_schema,
     AgentRunLedgerEntry, App, AppId, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
     CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
-    CustomFieldValue, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId,
-    ExternalKey, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaElementLifecycle,
-    SchemaRevisionId, SchemaVersion, AGENT_SOURCE_KIND,
+    CustomFieldValue, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId, Field,
+    FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod,
+    MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaElementLifecycle, SchemaRevisionId,
+    SchemaVersion, AGENT_SOURCE_KIND,
 };
 use rust_decimal::Decimal;
 use serde_json::json;
@@ -202,7 +202,7 @@ fn custom_field_write(entries: Vec<CustomFieldEntry>) -> ApplyChangeSet {
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("record"),
             new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("record-1"))),
+            record_key: Some(RecordKey::RecordId(Uuid::new_v4())),
             effective_start: NaiveDate::from_ymd_opt(2026, 5, 4).unwrap(),
             values: None,
             custom_fields: Some(entries),
@@ -628,9 +628,7 @@ fn validates_custom_field_contracts_against_schema() {
             },
             CustomFieldEntry {
                 field_id: FieldId::from("parent_custom"),
-                value: CustomFieldValue::Relation(RecordKey::ExternalKey(ExternalKey::from(
-                    "parent-1",
-                ))),
+                value: CustomFieldValue::Relation(RecordKey::RecordId(Uuid::new_v4())),
             },
             CustomFieldEntry {
                 field_id: FieldId::from("tier"),
@@ -1753,47 +1751,6 @@ fn rejects_invalid_iso_country_and_currency_values() {
 }
 
 #[test]
-fn rejects_invalid_record_keys() {
-    let schema = valid_schema();
-    let mut values = BTreeMap::new();
-    values.insert(
-        FieldId::from("display_name"),
-        FieldValue::Text("Example Record".to_string()),
-    );
-
-    let apply = ApplyChangeSet {
-        app_id: AppId::from("core_app"),
-        customer_id: CustomerId::from("customer_a"),
-        schema_revision_id: Some(SchemaRevisionId::new(1)),
-        actor_id: None,
-        source_kind: "test".to_string(),
-        source_ref: None,
-        idempotency_key: None,
-        change_type_id: None,
-        notes: None,
-        mode: ApplyMode::Draft,
-        writes: vec![RowVersionWrite {
-            model_id: ModelId::from("record"),
-            new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("  "))),
-            effective_start: NaiveDate::from_ymd_opt(2026, 5, 4).unwrap(),
-            values: Some(values),
-            custom_fields: None,
-            tombstones_record: false,
-            provenance: None,
-
-            ..Default::default()
-        }],
-    };
-
-    let error = validate_apply_against_schema(&apply, &schema).unwrap_err();
-    assert!(error
-        .issues
-        .iter()
-        .any(|issue| issue.code == "empty_external_key"));
-}
-
-#[test]
 fn rejects_change_type_model_mismatch_without_enforcing_touches() {
     let mut schema = valid_schema();
     schema.models.push(Model {
@@ -2154,7 +2111,7 @@ fn apply_contract_round_trips_through_json() {
         writes: vec![RowVersionWrite {
             model_id: ModelId::from("record"),
             new_record_id: None,
-            record_key: Some(RecordKey::ExternalKey(ExternalKey::from("record-1"))),
+            record_key: Some(RecordKey::RecordId(Uuid::new_v4())),
             effective_start: NaiveDate::from_ymd_opt(2026, 5, 4).unwrap(),
             values: Some(values),
             custom_fields: None,
@@ -2166,10 +2123,7 @@ fn apply_contract_round_trips_through_json() {
     };
 
     let serialized = serde_json::to_value(&apply).unwrap();
-    assert_eq!(
-        serialized["writes"][0]["record_key"]["type"],
-        "external_key"
-    );
+    assert_eq!(serialized["writes"][0]["record_key"]["type"], "record_id");
     assert_eq!(
         serialized["writes"][0]["values"]["rate"]["value"]["amount"],
         "1250.00"
@@ -2219,7 +2173,7 @@ fn apply_contract_rejects_removed_reason_field() {
         "mode": "mainline",
         "writes": [{
             "model_id": "record",
-            "record_key": { "type": "external_key", "value": "record-1" },
+            "record_key": { "type": "record_id", "value": "018f6bf3-1ea5-7812-9a5a-a1f5b04f0001" },
             "effective_start": "2026-05-04",
             "values": {
                 "display_name": { "type": "text", "value": "Example Record" }

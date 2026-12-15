@@ -73,7 +73,7 @@ const FULL_MANIFEST: &str = r#"
       "notes": "Base lookup",
       "writes": [{
         "model": "region",
-        "record_key": {"type": "external_key", "value": "north_america"},
+        "record_key": {"type": "record_id", "value": "11111111-1111-4111-8111-111111111101"},
         "values": {"name": "North America", "known_aliases": ["NA", "North America"]},
         "provenance": {"source": "fixture seed"}
       }]
@@ -587,9 +587,10 @@ fn supports_entity_seeds_and_requires_complete_rows() {
     entity_seed["seed_change_sets"][0]["change_type"] = serde_json::json!("employee_create");
     let write = &mut entity_seed["seed_change_sets"][0]["writes"][0];
     write["model"] = serde_json::json!("employee");
-    write["record_key"] = serde_json::json!({"type": "external_key", "value": "employee_1"});
+    write["record_key"] =
+        serde_json::json!({"type": "record_id", "value": "11111111-1111-4111-8111-111111111102"});
     write["values"] = serde_json::json!({
-        "company": {"type": "external_key", "model": "company", "value": "company_1"},
+        "company": {"type": "record_id", "value": "11111111-1111-4111-8111-111111111103"},
         "name": "Example Employee"
     });
     compile_manifest_json(&serde_json::to_string(&entity_seed).unwrap()).unwrap();
@@ -621,12 +622,12 @@ fn rejects_seed_templates_that_fail_kernel_apply_validation() {
 
     manifest["seed_change_sets"][0]["change_type"] = serde_json::json!("employee_create");
     manifest["seed_change_sets"][0]["writes"][0]["record_key"] =
-        serde_json::json!({"type": "external_key", "value": "   "});
+        serde_json::json!({"type": "record_id", "value": "not-a-uuid"});
     assert_eq!(
         compile_manifest_json(&serde_json::to_string(&manifest).unwrap())
             .unwrap_err()
             .code,
-        "invalid_seed_external_key"
+        "invalid_seed_record_id"
     );
 }
 
@@ -989,9 +990,10 @@ fn relation_seeds_require_typed_resolvable_addresses() {
             "type": "relation",
             "target_model": "region"
         }));
+    let north_america_id = "11111111-1111-4111-8111-111111111101";
+    let child_region_id = "11111111-1111-4111-8111-111111111102";
     let child_write = &mut manifest["seed_change_sets"][0]["writes"][0];
-    child_write["record_key"] =
-        serde_json::json!({"type": "external_key", "value": "child_region"});
+    child_write["record_key"] = serde_json::json!({"type": "record_id", "value": child_region_id});
     child_write["values"]["parent"] = serde_json::json!("north_america");
     assert_eq!(
         compile_manifest_json(&serde_json::to_string(&manifest).unwrap())
@@ -1003,7 +1005,7 @@ fn relation_seeds_require_typed_resolvable_addresses() {
     manifest["seed_change_sets"][0]["writes"][0]["values"]["parent"] = serde_json::json!({
         "type": "within_batch",
         "model": "region",
-        "external_key": "north_america"
+        "record_id": north_america_id
     });
     manifest["seed_change_sets"][0]["writes"]
         .as_array_mut()
@@ -1012,7 +1014,7 @@ fn relation_seeds_require_typed_resolvable_addresses() {
             0,
             serde_json::json!({
                 "model": "region",
-                "record_key": {"type": "external_key", "value": "north_america"},
+                "record_key": {"type": "record_id", "value": north_america_id},
                 "values": {"name": "North America"}
             }),
         );
@@ -1021,11 +1023,11 @@ fn relation_seeds_require_typed_resolvable_addresses() {
     assert_eq!(writes.len(), 2);
     assert!(matches!(
         writes[0].record_key,
-        Some(RecordKey::ExternalKey(ref key)) if key.as_str() == "north_america"
+        Some(RecordKey::RecordId(id)) if id.to_string() == north_america_id
     ));
     assert!(matches!(
         writes[1].record_key,
-        Some(RecordKey::ExternalKey(ref key)) if key.as_str() == "child_region"
+        Some(RecordKey::RecordId(id)) if id.to_string() == child_region_id
     ));
 }
 

@@ -12,10 +12,10 @@ import {
 } from "../components";
 import type { PersonPickerValue } from "../components/editors/person-picker";
 
-const avaKey: RecordKey = { type: "external_key", value: "person-ava" };
-const miKey: RecordKey = { type: "external_key", value: "person-mi" };
-const noahKey: RecordKey = { type: "external_key", value: "person-noah" };
-const missingKey: RecordKey = { type: "external_key", value: "person-missing" };
+const avaKey: RecordKey = { type: "record_id", value: "person-ava" };
+const miKey: RecordKey = { type: "record_id", value: "person-mi" };
+const noahKey: RecordKey = { type: "record_id", value: "person-noah" };
+const missingKey: RecordKey = { type: "record_id", value: "person-missing" };
 const recordIdKey: RecordKey = { type: "record_id", value: "8a34bdb9-60f6-4e80-87e2-3208a9c93077" };
 
 const personOptions = [
@@ -51,7 +51,7 @@ const disabledCurrentOptions = personOptions.map((option) =>
 
 function editorContext(options = personOptions): EditorContext {
   return {
-    rowKey: { type: "external_key", value: "item-alpha" },
+    rowKey: { type: "record_id", value: "item-alpha" },
     fieldId: "owner",
     fieldType: { type: "relation", label: "Owner", relationOptions: options },
     asOf: "2026-09-01",

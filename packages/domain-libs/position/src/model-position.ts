@@ -8,7 +8,7 @@ import {
 
 const POSITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "pending",
+    seed_id: "pending",
     values: {
       name: "Pending",
       notes: "Position request is pending approval",
@@ -16,7 +16,7 @@ const POSITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "open",
+    seed_id: "open",
     values: {
       name: "Open",
       notes: "Position is open for hiring",
@@ -24,7 +24,7 @@ const POSITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "filled",
+    seed_id: "filled",
     values: {
       name: "Filled",
       notes: "Position is currently filled",
@@ -32,7 +32,7 @@ const POSITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "paused",
+    seed_id: "paused",
     values: {
       name: "Paused",
       notes: "Hiring paused",
@@ -40,7 +40,7 @@ const POSITION_STATUS_SEED_ROWS: readonly LookupSeedRow[] = [
     },
   },
   {
-    external_key: "closed",
+    seed_id: "closed",
     values: {
       name: "Closed",
       notes: "Position closed",

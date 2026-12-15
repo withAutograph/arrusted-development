@@ -6,18 +6,18 @@ import {
 
 const CONTRACTOR_TYPE_SEED_ROWS: readonly LookupSeedRow[] = [
   {
-    external_key: "consultant",
+    seed_id: "consultant",
     values: { name: "Consultant", known_aliases: [] },
   },
   {
-    external_key: "freelancer",
+    seed_id: "freelancer",
     values: { name: "Freelancer", known_aliases: [] },
   },
   {
-    external_key: "agency",
+    seed_id: "agency",
     values: { name: "Agency", known_aliases: [] },
   },
-  { external_key: "temp", values: { name: "Temp", known_aliases: [] } },
+  { seed_id: "temp", values: { name: "Temp", known_aliases: [] } },
 ];
 
 export const model_contractor_blocks: ModelBlock[] = [

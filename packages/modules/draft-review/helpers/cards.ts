@@ -74,9 +74,6 @@ export type CardRow = {
   // The model the record belongs to, so an app can name records of any model.
   model_id: ModelId;
   record_id: RecordId;
-  // The record's external key, so an app can name a record it has not loaded
-  // (e.g. one this draft creates) without showing its id.
-  external_key?: string | null;
   effective_start: string;
   // The change_set id that owns THIS row. For named-bulk cards every row
   // shares the same id (the bulk's id); for unnamed type-group cards each
@@ -147,11 +144,9 @@ export type ColumnSpec = {
 // not name app-domain relations (e.g. `department`, `person`). The app
 // captures whatever lookup tables it has in closure and dispatches on
 // `field_id` itself.
-// Receives the stored key with its type, so an external key is never read as
-// a record id (or the reverse).
 export type RelationLabelLookup = (
   fieldId: string,
-  key: Extract<RecordKey, { type: "record_id" | "external_key" }>,
+  key: Extract<RecordKey, { type: "record_id" }>,
 ) => string | null | undefined;
 
 // ---------------------------------------------------------------------------
@@ -374,7 +369,6 @@ function buildCardRow(
   return {
     model_id: record.model_id,
     record_id: record.record_id,
-    external_key: record.external_key ?? null,
     effective_start: record.effective_start,
     change_set_id,
     diffByField: m,

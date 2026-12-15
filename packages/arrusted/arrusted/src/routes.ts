@@ -360,7 +360,6 @@ export function createAppRoutes(config: AppRoutesConfig) {
     ) {
       select.push("$version");
     }
-    if (readableIds.has("$externalKey")) select.push("externalKey");
     for (const field of shownModelFields(model)) {
       if (readableIds.has(field.id)) select.push(field.name);
     }
