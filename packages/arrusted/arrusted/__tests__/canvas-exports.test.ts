@@ -5,7 +5,10 @@ import { createElement } from "react";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import * as authAgent from "../src/auth/agent";
+import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
+import * as canvasChartsAdvanced from "../src/canvas/charts-advanced";
 import * as canvasClient from "../src/canvas/client";
 import * as canvasProtocol from "../src/canvas/protocol";
 import * as canvasServer from "../src/canvas/server";
@@ -14,36 +17,57 @@ const distUiEntry = path.resolve(import.meta.dirname, "../dist/ui/index.js");
 const distUiGridAdvanced = path.resolve(import.meta.dirname, "../dist/ui/grid-advanced.js");
 const distUiStyles = path.resolve(import.meta.dirname, "../dist/ui/styles.css");
 const distCanvasEntry = path.resolve(import.meta.dirname, "../dist/canvas/index.js");
+const distCanvasChartsAdvanced = path.resolve(
+  import.meta.dirname,
+  "../dist/canvas/charts-advanced.js",
+);
 
 afterEach(() => {
   cleanup();
 });
 
-describe("arrusted/canvas subpath exports", () => {
-  it("exports canvas UI, chart bootstrap, memory client, and layout helpers", () => {
+describe("arrusted/canvas and arrusted/auth subpath exports", () => {
+  it("exports canvas UI, memory client, layout helpers, and advanced charts subpath", () => {
     expect(typeof canvas.Canvas).toBe("function");
-    expect(typeof canvas.bootstrapAgCharts).toBe("function");
     expect(typeof canvas.createMemoryCanvasClient).toBe("function");
     expect(typeof canvas.parseLayout).toBe("function");
+    expect(typeof canvasChartsAdvanced.bootstrapAdvancedCharts).toBe("function");
   });
 
-  it("exports canvas-host client, server, and protocol helpers", () => {
+  it("exports canvas-host client, server, protocol, and agent-grant auth helpers", () => {
     expect(typeof canvasClient.createCanvasHttpClient).toBe("function");
     expect(typeof canvasServer.createCanvasHost).toBe("function");
     expect(canvasProtocol.draftPaths).toBeDefined();
+    expect(typeof authAgent.createSingleOrganizationAuth).toBe("function");
+    expect(typeof authAgent.withCanvasFrameCors).toBe("function");
+    expect(typeof authAgent.agentResourceMetadata).toBe("function");
+    expect(typeof authUi.AgentGrantPage).toBe("function");
+    expect(typeof authUi.CanvasDevicePage).toBe("function");
+    expect(typeof authUi.createAgentAuthClient).toBe("function");
+    expect(typeof authUi.agentAuthClient.signIn.email).toBe("function");
+    // oauthProviderClient() registers the oauth2 namespace on the Better Auth client.
+    expect(typeof authUi.agentAuthClient.oauth2?.consent).toBe("function");
   });
 
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
-    "shares ToastProvider context between built dist/ui and dist/canvas and exposes bootstrapAgCharts",
+    "shares ToastProvider context between built dist/ui and dist/canvas and isolates enterprise charts",
     async () => {
       const distUi = await import(distUiEntry);
       const distCanvas = await import(distCanvasEntry);
+      const distChartsAdvanced = await import(distCanvasChartsAdvanced);
 
-      expect(typeof distCanvas.bootstrapAgCharts).toBe("function");
-      distCanvas.bootstrapAgCharts({ allowMissingLicense: true });
-      expect(() => distCanvas.bootstrapAgCharts({ licenseKey: "different-key" })).toThrow(
-        /already been bootstrapped/u,
-      );
+      expect(typeof distChartsAdvanced.bootstrapAdvancedCharts).toBe("function");
+      distChartsAdvanced.bootstrapAdvancedCharts({ allowMissingLicense: true });
+      expect(() =>
+        distChartsAdvanced.bootstrapAdvancedCharts({ licenseKey: "different-key" }),
+      ).toThrow(/already been bootstrapped/u);
+
+      const canvasIndexSource = readFileSync(distCanvasEntry, "utf8");
+      expect(canvasIndexSource).not.toContain("ag-charts-enterprise");
+
+      const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
+      expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');
+      expect(chartsAdvancedSource).toContain("process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY");
 
       const memory = distCanvas.createMemoryCanvasClient({
         definition: {

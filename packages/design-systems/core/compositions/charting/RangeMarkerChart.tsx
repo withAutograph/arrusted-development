@@ -197,6 +197,7 @@ export function RangeMarkerChart(props: ChartRuntimeProps<RangeMarkerChartConfig
           options={options}
           label={props.title ?? "range marker chart"}
           height={height}
+          requiresEnterprise
         />
       ) : (
         <ChartEmptyState height={height}>Loading chart theme…</ChartEmptyState>

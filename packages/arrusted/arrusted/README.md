@@ -12,20 +12,22 @@ Platform-native `schema-compiler` and `cue` binaries are installed automatically
 
 Optional peer dependencies (install only what your app uses):
 
-- `better-auth` — required when importing `arrusted/auth` or `arrusted/auth/server` / `arrusted/auth/client`
+- `better-auth` — required when importing `arrusted/auth`, `arrusted/auth/server`, `arrusted/auth/client`, `arrusted/auth/agent`, or `arrusted/auth/ui`
+- `@better-auth/oauth-provider` & `@better-auth/cimd` — required when using `arrusted/auth/agent` or `arrusted/auth/ui` (OAuth / agent grants / Canvas MCP framing)
 - `next` — required for `arrusted/next` and `arrusted/routes`
-- `react` & `react-dom` — required for `arrusted/ui` and `arrusted/client`
+- `react` & `react-dom` — required for `arrusted/ui`, `arrusted/canvas`, `arrusted/auth/ui`, and `arrusted/client`
 - `ag-grid-enterprise` (`33.3.0`) — optional, required only when using `arrusted/ui/grid-advanced`
+- `ag-charts-enterprise` (`14.1.0`) — optional, required only when using `arrusted/canvas/charts-advanced` (community charts `breakdown`, `donut`, `stacked_timeline`, `combined`, and `scatter` work out of the box via MIT `ag-charts-community`)
 
 ## Subpath Exports
 
 | Subpath | Purpose |
 | --- | --- |
 | `arrusted` | Core runtime, compiler, migration, and restore-point APIs |
-| `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
+| `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
 | `arrusted/data` | Typed data client (`createDataClient`, `WriteOptions`, `ApplyOptions`) |
 | `arrusted/routes` | Next.js CRUD & `/api/apply` route handlers (`createAppRoutes`, `gridSchema`) |
-| `arrusted/next` | Next.js integration helpers |
+| `arrusted/next` | Next.js integration helpers (`nextAppConfig`) |
 | `arrusted/client` | Client-side runtime helpers (`"use client"`) |
 | `arrusted/pool` | `ResilientPool`, `bindPoolToSearchPath` |
 | `arrusted/errors` | Structured kernel error helpers |
@@ -36,10 +38,17 @@ Optional peer dependencies (install only what your app uses):
 | `arrusted/auth/server` | Server auth helpers |
 | `arrusted/auth/client` | Better Auth React client (`"use client"`) |
 | `arrusted/auth/cli` | Programmatic auth CLI entrypoint |
+| `arrusted/auth/agent` | Single-org OAuth, agent grants, and Canvas frame CORS helpers (`createSingleOrganizationAuth`, `withCanvasFrameCors`, `agentResourceMetadata`) |
+| `arrusted/auth/ui` | OAuth consent, device authorization pages, and OAuth-aware React auth client (`AgentGrantPage`, `CanvasDevicePage`, `agentAuthClient`, `createAgentAuthClient`, `"use client"`) |
 | `arrusted/ui` | Design-system components, `EditableRowVersionGrid`, `ResetPasswordForm`, `Icons` (`"use client"`) |
 | `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`) |
 | `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`) |
-| `arrusted/ui/styles.css` | Theme tokens + editable-grid styles (`@import "arrusted/ui/styles.css";`) |
+| `arrusted/ui/styles.css` | Theme tokens + editable-grid + org-chart styles (`@import "arrusted/ui/styles.css";`) |
+| `arrusted/canvas` | Interactive Canvas workspace (`Canvas`, `createMemoryCanvasClient`, `parseLayout`, `"use client"`) |
+| `arrusted/canvas/client` | Canvas HTTP/SSE client (`createCanvasClient`, `createCanvasHttpClient`, `"use client"`) |
+| `arrusted/canvas/server` | Canvas server host & MCP session helpers (`createCanvasHost`, `runtimeFromDatabaseUrl`) |
+| `arrusted/canvas/protocol` | Canvas wire protocol types and path helpers |
+| `arrusted/canvas/charts-advanced` | Optional AG Charts Enterprise bootstrap (`bootstrapAdvancedCharts`) for `heatmap`, `range_marker`, and `waterfall` charts |
 
 ## CLI
 
@@ -78,16 +87,16 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 
 ## Runtime Login Rotation & Rebind Recovery
 
-- **Rotating the runtime password (same role name):** `arrusted migrate` never resets an existing runtime role's password on rerun. Note that `ALTER ROLE "<runtime_role>" WITH PASSWORD '<new_password>';` immediately replaces the password for new connections (so coordinate a brief maintenance window or swap to a new role via the rebind steps below), then update `APP_DATABASE_URL` (and `AUTH_DATABASE_URL` if split) in your hosting environment, redeploy, and verify reads/writes.
-- **Changing the runtime or auth role name (fail-closed `AUTH_SCHEMA` guard):** `arrusted migrate` refuses to rebind an existing `AUTH_SCHEMA` while `<authSchema>.member` still carries an `autograph_member_kernel` trigger bound to the old runtime login or while any other login still holds grants on `<authSchema>` or its Better Auth tables. To intentionally rebind an app to a new login during a maintenance window using the owner connection (`MIGRATION_DATABASE_URL`):
+- **Rotating the runtime password (same role name):** `arrusted migrate` never resets an existing runtime role's password on rerun. Rotate the password interactively in `psql` with `\password "<runtime_role>"` (or `ALTER ROLE "<runtime_role>" WITH PASSWORD '...';`, which immediately replaces the password for new connections — coordinate a brief maintenance window or swap to a new role via the rebind steps below). Update `APP_DATABASE_URL` in your hosting environment — update `AUTH_DATABASE_URL` **only** when it uses that same rotated login (if `AUTH_DATABASE_URL` uses a separate auth role, leave it unchanged) — then redeploy and verify reads/writes.
+- **Changing the runtime or auth role name (fail-closed `AUTH_SCHEMA` guard):** `arrusted migrate` refuses to rebind an existing `AUTH_SCHEMA` while `<authSchema>.member` still carries an `autograph_member_kernel` trigger bound to the old runtime login, and in split-auth configurations (`AUTH_DATABASE_URL` set to a distinct auth login) also refuses while another login still holds auth-schema or Better Auth table grants (in runtime-only setups, verify remaining grants on any retired login yourself). To intentionally rebind an app to a new login during a maintenance window using the owner connection (`MIGRATION_DATABASE_URL`):
   1. Drop the existing `autograph_member_kernel` trigger on `<authSchema>.member` (`DROP TRIGGER IF EXISTS autograph_member_kernel ON "<authSchema>"."member";`).
   2. Revoke the old login's privileges on `<authSchema>` and its Better Auth tables (`REVOKE ALL ON ALL TABLES IN SCHEMA "<authSchema>" FROM "<old_role>";` and `REVOKE ALL ON SCHEMA "<authSchema>" FROM "<old_role>";`, plus any `ALTER DEFAULT PRIVILEGES` grants if applicable).
-  3. Update `APP_DATABASE_URL` (and `AUTH_DATABASE_URL` if split) to the new role name and password, then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `autograph_member_kernel` trigger for the new login).
-  4. Redeploy the app with the updated URLs and drop the retired login once traffic has drained.
+  3. Update only the connection URL(s) for the role(s) you are changing: if `AUTH_DATABASE_URL` is set to a separate auth login and only the runtime role changed, update `APP_DATABASE_URL` and leave `AUTH_DATABASE_URL` unchanged (if `AUTH_DATABASE_URL` is unset, it falls back to `APP_DATABASE_URL` and moves to the new login as well); if only the auth role changed, update `AUTH_DATABASE_URL` and leave `APP_DATABASE_URL` unchanged; update both to one login only when intentionally switching to a shared login. Then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `autograph_member_kernel` trigger for the new login).
+  4. Redeploy the app with the updated URLs, and drop the retired login only once traffic has drained and neither `APP_DATABASE_URL` nor `AUTH_DATABASE_URL` still uses it.
 
 ## Typed Drafts & Agent Runs
 
-The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.2`). Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
+The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.3`). Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
 
 ```ts
 const run = await ops.agentRuns.record({

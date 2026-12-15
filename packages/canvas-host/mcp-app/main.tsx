@@ -15,7 +15,7 @@ import { createRoot } from "react-dom/client";
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import { Button } from "@autograph/components";
 import { Canvas } from "@autograph/canvas";
-import { bootstrapAgCharts } from "@autograph/compositions";
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 import { bootstrapAgGrid } from "@modules/editable-grid";
 
 import { createCanvasHttpClient } from "../client";
@@ -244,10 +244,9 @@ async function main() {
     licenseKey: config.agGridLicenseKey ?? undefined,
     allowMissingLicense: config.agGridLicenseKey === null,
   });
-  bootstrapAgCharts({
-    licenseKey: config.agChartsLicenseKey ?? undefined,
-    allowMissingLicense: config.agChartsLicenseKey === null,
-  });
+  if (config.agChartsLicenseKey) {
+    bootstrapAdvancedCharts({ licenseKey: config.agChartsLicenseKey });
+  }
   // `autoResize` (the default, spelled out) sends `ui/notifications/size-changed`
   // whenever the document's content height changes.
   const app = new App(

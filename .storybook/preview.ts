@@ -1,10 +1,10 @@
 import type { Preview } from "@storybook/react-vite";
-import { bootstrapAgCharts } from "../packages/design-systems/core/compositions/charting/runtime";
+import { bootstrapAdvancedCharts } from "../packages/design-systems/core/compositions/charting/charts-advanced";
 
 import "./preview.css";
 import "./storybook.css";
 
-bootstrapAgCharts({ allowMissingLicense: true });
+bootstrapAdvancedCharts({ allowMissingLicense: true });
 
 const preview: Preview = {
   parameters: {

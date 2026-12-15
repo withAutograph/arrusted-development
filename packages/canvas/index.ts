@@ -68,7 +68,6 @@ export {
 export type { UnitSession } from "./use-canvas-session";
 
 // The assembled canvas a host mounts.
-export { bootstrapAgCharts, type AgChartsBootstrapOptions } from "@autograph/compositions";
 export { Canvas, unitModelId, type CanvasProps } from "./canvas";
 export {
   CanvasPlane,

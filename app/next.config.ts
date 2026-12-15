@@ -1,4 +1,4 @@
-import { nextAppConfig } from "@autograph/next-config";
+import { nextAppConfig } from "arrusted/next";
 export default nextAppConfig({
   typedRoutes: false,
   serverExternalPackages: ["pg"],

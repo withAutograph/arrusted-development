@@ -4,15 +4,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { expect, it, vi } from "vite-plus/test";
 
-import { AgChartsHost, bootstrapAgCharts } from "../charting/runtime";
+import { AgChartsHost } from "../charting/runtime";
 
-// Real AG Charts through the composition runtime, no mocks. AG Charts refuses
-// to create any chart until modules are registered ("AG Charts - No modules
-// have been registered"), which the chart's error boundary would show; the
-// runtime registers them before the first chart renders.
-it("renders a real chart without AG Charts' missing-module error", async () => {
+// Real AG Charts (MIT community) through the composition runtime, no mocks.
+// AG Charts refuses to create any chart until modules are registered ("AG Charts -
+// No modules have been registered"), which the chart's error boundary would show;
+// the runtime registers MIT AllCommunityModule automatically before the first chart renders.
+it("renders a real community chart without bootstrap or AG Charts' missing-module error", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  bootstrapAgCharts({ allowMissingLicense: true });
   render(
     <AgChartsHost
       label="spread"

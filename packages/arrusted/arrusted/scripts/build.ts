@@ -57,7 +57,10 @@ const authEntries = [
   "src/auth/server.ts",
   "src/auth/client.ts",
   "src/auth/cli.ts",
+  "src/auth/agent.ts",
 ];
+
+const authUiEntries = ["src/auth/ui.tsx"];
 
 const uiEntries = ["src/ui/index.tsx", "src/ui/grid-basic.ts", "src/ui/grid-advanced.ts"];
 
@@ -65,6 +68,7 @@ const canvasClientEntries = [
   "src/canvas/index.ts",
   "src/canvas/client.ts",
   "src/canvas/protocol.ts",
+  "src/canvas/charts-advanced.ts",
 ];
 
 const canvasServerEntries = ["src/canvas/server.ts"];
@@ -78,9 +82,14 @@ const nodeExternals = [
   "react",
   "server-only",
   "client-only",
+  "@better-auth/cimd",
+  "@better-auth/cimd/node",
+  "@better-auth/oauth-provider",
   "better-auth",
+  "better-auth/api",
   "better-auth/crypto",
   "better-auth/next-js",
+  "better-auth/oauth2",
   "better-auth/plugins",
   "better-auth/react",
   "better-auth/client/plugins",
@@ -105,6 +114,9 @@ const canvasClientExternals = [
   "ag-charts-community",
   "ag-charts-enterprise",
   "ag-charts-react",
+  "@better-auth/oauth-provider/client",
+  "better-auth/react",
+  "better-auth/client/plugins",
 ];
 
 function runChecked(cmd: string, args: string[]) {
@@ -156,13 +168,13 @@ runChecked("bunx", [
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 
-// 2. Pack UI + Canvas browser entries together into dist/ so shared design-system
+// 2. Pack UI + Canvas + Auth UI browser entries together into dist/ so shared design-system
 // components and React contexts (ToastProvider, SheetProvider) live in a single shared chunk.
 // Keep literal `process.env.NODE_ENV` un-folded so downstream Next.js/Webpack builds and
-// runtime checks (e.g. bootstrapAdvancedGrid) evaluate NODE_ENV accurately.
+// runtime checks (e.g. bootstrapAdvancedGrid, bootstrapAdvancedCharts) evaluate NODE_ENV accurately.
 await packBuild({
   cwd: pkgRoot,
-  entry: [...uiEntries, ...canvasClientEntries],
+  entry: [...uiEntries, ...canvasClientEntries, ...authUiEntries],
   format: "esm",
   platform: "browser",
   fixedExtension: false,
@@ -177,6 +189,7 @@ await packBuild({
 rmSync(path.join(distDir, "style.css"), { force: true });
 rmSync(path.join(distDir, "ui/style.css"), { force: true });
 rmSync(path.join(distDir, "canvas/style.css"), { force: true });
+rmSync(path.join(distDir, "auth/style.css"), { force: true });
 
 // 2b. Pack Canvas server entry (node) into dist/canvas/.
 
@@ -279,6 +292,7 @@ try {
 
   packDts(coreEntries, "dist", "node", nodeExternals);
   packDts(authEntries, "dist/auth", "node", nodeExternals);
+  packDts(authUiEntries, "dist/auth", "neutral", canvasClientExternals);
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
   packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
   packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
@@ -312,14 +326,9 @@ function assertNoEnterpriseLeak(entryFile: string): void {
     if (visited.has(current)) continue;
     visited.add(current);
     const source = readFileSync(current, "utf8");
-    if (
-      source.includes("ag-grid-enterprise") ||
-      source.includes("ag-charts-enterprise@") ||
-      source.includes("node_modules/.bun/ag-charts-enterprise") ||
-      source.includes("node_modules/ag-charts-enterprise")
-    ) {
+    if (source.includes("ag-grid-enterprise") || source.includes("ag-charts-enterprise")) {
       throw new Error(
-        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from ${path.relative(pkgRoot, entryFile)} must not bundle commercial enterprise code.`,
+        `Build invariant violated: ${path.relative(pkgRoot, current)} reachable from ${path.relative(pkgRoot, entryFile)} must not reference commercial enterprise code.`,
       );
     }
     for (const match of source.matchAll(importPattern)) {
@@ -343,9 +352,10 @@ function assertNoEnterpriseLeak(entryFile: string): void {
 }
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
+assertNoEnterpriseLeak(path.join(distDir, "auth/ui.js"));
 for (const file of readdirSync(path.join(distDir, "canvas"))) {
   const fullPath = path.join(distDir, "canvas", file);
-  if (file.endsWith(".js")) {
+  if (file.endsWith(".js") && file !== "charts-advanced.js") {
     assertNoEnterpriseLeak(fullPath);
   } else if (file.endsWith(".d.ts")) {
     const dts = readFileSync(fullPath, "utf8");
@@ -373,6 +383,7 @@ if (cliJs.includes("better-auth")) {
 for (const relPath of [
   "client.js",
   "auth/client.js",
+  "auth/ui.js",
   "ui/index.js",
   "canvas/index.js",
   "canvas/client.js",
@@ -409,6 +420,7 @@ const bundledStyles = [
   '@source "../*.js";',
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
+  '@source "../auth/**/*.js";',
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),
   ...orgChartCssFiles.map((css) => css.trim()),

@@ -1,9 +1,9 @@
 "use client";
 import { useMemo } from "react";
 import { useRouter } from "next/navigation";
-import { Canvas } from "@autograph/canvas";
-import { createCanvasClient } from "@autograph/canvas-host/client";
-import type { DataDefinition } from "@autograph/generated-app-runtime/data";
+import { Canvas } from "arrusted/canvas";
+import { createCanvasClient } from "arrusted/canvas/client";
+import type { DataDefinition } from "arrusted/data";
 import * as mutations from "../data/actions";
 export function CanvasWorkspace({
   definition,

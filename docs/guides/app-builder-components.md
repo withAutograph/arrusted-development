@@ -2,12 +2,18 @@
 
 ## Choose a page or data surface
 
-Import shared UI from `@autograph/components` and `@autograph/compositions`,
-record-editing state from `@modules/record-detail`, and grouped enterprise grids
-from `arrusted/ui/grid-advanced`. The repository TypeScript and frontend
-configuration resolve `@autograph/components`, `@autograph/compositions`, and
-`@modules/*` as source aliases; `arrusted/ui` exposes packaged entrypoints that
-keep optional enterprise grid modules out of the base bundle.
+Import shared UI from `arrusted/ui` (or `@autograph/components` and
+`@autograph/compositions` inside the monorepo), record-editing state from
+`@modules/record-detail`, grouped enterprise grids from `arrusted/ui/grid-advanced`,
+and interactive Canvas workspaces from `arrusted/canvas`. Packaged `arrusted/ui`
+and `arrusted/canvas` entrypoints keep optional commercial enterprise modules
+out of the base bundle; community charts (`breakdown`, `donut`,
+`stacked_timeline`, `combined`, `scatter`) work out of the box via MIT
+`ag-charts-community`, while enterprise chart families (`heatmap`,
+`range_marker`, `waterfall`) are enabled by calling `bootstrapAdvancedCharts`
+from `arrusted/canvas/charts-advanced` with a license key. Custom pages
+participate in the One App, Two Doors model by sharing the same generated
+operations, domain MCP tools, and bookmarkable deep links into each view.
 
 | User task                       | Surface or composition                       | Host responsibility                                             |
 | ------------------------------- | -------------------------------------------- | --------------------------------------------------------------- |

@@ -52,13 +52,10 @@ import {
   parityUnits,
 } from "../stories/fixtures/parity";
 
-import { bootstrapAgCharts } from "@autograph/compositions";
-
-// As the app's session view: charts render with AG Charts registered, so a
-// chart test can never pass on the "Call bootstrapAgCharts" error boundary.
-bootstrapAgCharts({ allowMissingLicense: true });
+import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 
 bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedCharts({ allowMissingLicense: true });
 
 /** Records every session request the canvas sends. */
 function recording(client: CanvasClient) {
@@ -326,7 +323,9 @@ describe("units", () => {
     );
     // Noah has no base pay yet: left out, and said so.
     expect(screen.getByText(/1 record is not shown/)).toBeInTheDocument();
-    expect(container.textContent).not.toMatch(/bootstrapAgCharts|No modules have been registered/u);
+    expect(container.textContent).not.toMatch(
+      /bootstrapAdvancedCharts|requires AG Charts Enterprise|No modules have been registered/u,
+    );
     await screen.findAllByRole("table");
     const summary = container.textContent ?? "";
     for (const level of ["Associate", "Senior", "Lead"]) expect(summary).toContain(level);

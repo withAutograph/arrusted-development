@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { authClient } from "@autograph/auth/client";
+import { agentAuthClient as authClient } from "arrusted/auth/ui";
 
 export function ResetPassword({ token, initialError }: { token?: string; initialError?: string }) {
   const trimmedToken = token?.trim() ?? "";
