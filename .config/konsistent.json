@@ -28,7 +28,6 @@
           "@autograph/auth/*",
           "@kernel-client",
           "@kernel-client/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",
@@ -47,7 +46,6 @@
           "@autograph/auth/*",
           "@kernel-client",
           "@kernel-client/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",
@@ -103,16 +101,12 @@
     },
     {
       "name": "agent-foundation-direct-import-boundary",
-      "description": "Agent foundation consumes shared contracts as types and cannot import domain libraries directly.",
+      "description": "Agent foundation consumes shared contracts as types only.",
       "paths": "packages/agent-foundation/**/*.{ts,tsx,mts,cts}",
       "mustNot": {
         "importValuesFrom": [
           "@contracts",
-          "@contracts/*",
-          "@domain-libs/*"
-        ],
-        "importTypesFrom": [
-          "@domain-libs/*"
+          "@contracts/*"
         ]
       }
     },
@@ -142,7 +136,6 @@
           "@autograph/icons",
           "@autograph/icons/*",
           "@modules/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",
@@ -167,7 +160,6 @@
           "@autograph/icons",
           "@autograph/icons/*",
           "@modules/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",
@@ -212,7 +204,6 @@
           "@autograph/auth/*",
           "@autograph/integrations",
           "@autograph/integrations/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",
@@ -232,7 +223,6 @@
           "@autograph/auth/*",
           "@autograph/integrations",
           "@autograph/integrations/*",
-          "@domain-libs/*",
           "@hc-client",
           "@hc-client/*",
           "@autograph/hc/*",

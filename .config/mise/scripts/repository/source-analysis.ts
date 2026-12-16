@@ -5,7 +5,6 @@ import { dirname, extname, isAbsolute, join, normalize, relative, resolve, sep }
 export type BoundaryContext = {
   root: string;
   packages: string;
-  domainLibs: string;
   violations: string[];
 };
 
@@ -14,7 +13,6 @@ export const createContext = (root = process.cwd()): BoundaryContext => {
   return {
     root: resolved,
     packages: join(resolved, "packages"),
-    domainLibs: join(resolved, "packages", "domain-libs"),
     violations: [],
   };
 };

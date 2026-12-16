@@ -103,12 +103,6 @@ describe("Konsistent repository conventions", () => {
         'import { KernelClient } from "@contracts";\nexport const leaked = null as KernelClient | null;\n',
     },
     {
-      convention: "agent-foundation-direct-import-boundary",
-      path: "packages/agent-foundation/index.ts",
-      source:
-        'import type { Employee } from "@domain-libs/employee";\nexport type Leaked = Employee;\n',
-    },
-    {
       convention: "auth-direct-import-boundary",
       path: "packages/auth/index.ts",
       source:
@@ -130,8 +124,6 @@ describe("Konsistent repository conventions", () => {
 
   it("rejects the expanded direct package boundaries", () => {
     const root = fixture({
-      "packages/modules/example/domain.ts":
-        'import { employee } from "@domain-libs/employee";\nexport const leaked = employee;\n',
       "packages/modules/example/hc.ts":
         'import type { Client } from "@hc-client";\nexport type Leaked = Client;\n',
       "packages/modules/example/vendor.ts":
@@ -170,7 +162,6 @@ describe("Konsistent repository conventions", () => {
     ])
       expect(result.output).toContain(`"conventionName": "${convention}"`);
     for (const filePath of [
-      "packages/modules/example/domain.ts",
       "packages/modules/example/hc.ts",
       "packages/modules/example/vendor.ts",
       "packages/modules/example/vite.config.ts",

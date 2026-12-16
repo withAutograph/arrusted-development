@@ -25,9 +25,10 @@ comes from the compiler and the migrator, not from the builder reading a plan.
 - Read `app/schema/app.cue`, `app/app/(sections)/` and `app/features/`, so you
   reuse tables and pages instead of duplicating them.
 - If this comes from `design-app`, read `app/features/<section>/BRIEF.md`.
-- For a people-, company- or vendor-like table, check
-  [`withAutograph/model-home`](https://github.com/withAutograph/model-home) for
-  a matching starter blueprint and reuse its field ids, labels and types (see
+- For a people-, company- or vendor-like table, check the 11 starter blueprints
+  in [`withAutograph/model-home`](https://github.com/withAutograph/model-home)
+  (`schemas/{accounting,compensation,contractor,employee,org-assignment,position,recruiting,requisition,revenue,shared-lookups,vendor}.cue`
+  or `catalog.json`) and reuse their field ids, labels and types (see
   `references/cue-patterns.md`).
 
 ## 1. Decide the tables
