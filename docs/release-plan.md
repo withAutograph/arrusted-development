@@ -53,14 +53,15 @@ None of these steps may depend on a service we host.
 - See [docs/roadmap.md](roadmap.md) for the live keep/hold/cut disposition
   across workspace packages and docs:
   - **Cut:** `app-runtime`, `dashboard-agent-evals`, `platform-http`,
-    `platform-service-runtime`, `rust-auth`, and obsolete hosted-Gateway /
-    Microfrontends / App-Builder docs.
+    `platform-service-runtime`, `rust-auth`, `domain-libs/*` +
+    `engines/schema-catalog` (extracted to
+    [`withAutograph/model-home`](https://github.com/withAutograph/model-home)),
+    and obsolete hosted-Gateway / Microfrontends / App-Builder docs.
   - **Kept for `0.2` / `1.0` or template extraction:** `canvas`, `canvas-host`,
     `work-session-tools`, `currency-rates` (+ `engines/currency`),
     `agents/reference-resolution`, `csv-workspace`, `modules/source-import`,
     `modules/org-chart`, `integration-runtime`, `modules/integrations`,
-    `playwright-config`, `.storybook`, and `domain-libs/*` (to be extracted into
-    `arrusted-templates`).
+    `playwright-config`, and `.storybook`.
   - **Held for post-0.1-alpha cleanup:** `packages/auth`, `provisioning`,
     `platform-microfrontends`, `protected-installer`, and `next-config`.
 - Published npm distribution uses the `@arrusted/{core,auth,ui,cli-*}` package

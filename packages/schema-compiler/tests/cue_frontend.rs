@@ -344,7 +344,8 @@ fn catalog_multi_value_fields_compile_as_inverse_scalar_relations() {
 #[test]
 fn vendor_seed_selection_omits_values_for_deferred_fields() {
     let root = repository_root();
-    let catalog_path = root.join("packages/domain-libs/catalog.json");
+    let catalog_path =
+        root.join("packages/schema-compiler/tests/fixtures/catalog-selection/catalog.json");
     let mut catalog: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&catalog_path).expect("read catalog"))
             .expect("parse catalog");
@@ -419,7 +420,7 @@ fn vendor_inputs(root: &std::path::Path, vendor_path: PathBuf) -> Vec<PathBuf> {
     vendor_inputs_with_catalog(
         root,
         vendor_path,
-        root.join("packages/domain-libs/catalog.json"),
+        root.join("packages/schema-compiler/tests/fixtures/catalog-selection/catalog.json"),
     )
 }
 

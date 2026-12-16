@@ -114,20 +114,17 @@ Make it live, copy values through the generated operations, switch pages, then
 delete the old field's entry to retire it. Reusing a retired field's `id` with
 a different type is also refused.
 
-## Starter tables from `packages/domain-libs`
+## Starter blueprints from `withAutograph/model-home`
 
-`bun run compile` already passes `packages/domain-libs/catalog.json` and
-`packages/schema-compiler/cue/app-selection.cue` to the compiler, so
-`domain_catalog.models.<id>` is visible from `app.cue`. **But the starter app
-has no ready-made way to turn a catalog selection into a model yet**: on
-`main` that lowering lived in an app-specific spec
-(`.config/app-specs/comp-canvas.cue`), not in `app/`. Until a supported
-"extend a starter" pattern lands:
+Reusable standalone `#AppManifest` CUE domain blueprints (`employee`,
+`customer`, `vendor`, `contractor`, `department`, `location`, etc.) and an
+optional `catalog.json` are published at
+[`withAutograph/model-home`](https://github.com/withAutograph/model-home):
 
-- look up the closest starter in `catalog.json` (for example `employee`,
-  `customer`, `vendor`, `contractor`, `department`, `location`);
-- write a normal model whose fields reuse the starter's field `id`, `label`
-  and `type` for the fields this workflow needs, plus the builder's own fields;
+- look up the closest starter blueprint in `withAutograph/model-home` (`schemas/*.cue` or `catalog.json`);
+- write a normal model in `app/schema/app.cue` whose fields reuse the starter's
+  field `id`, `label` and `type` for the fields this workflow needs, plus the
+  builder's own fields;
 - tell the builder it is modeled on the starter rather than linked to it.
 
 Do not write a new CUE lowering for catalog selections as part of a section

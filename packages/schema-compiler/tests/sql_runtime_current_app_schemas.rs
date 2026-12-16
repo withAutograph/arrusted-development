@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 const HC_ARTIFACT: &str = include_str!("fixtures/lookup-schemas/hc.json");
 const VENDOR_ARTIFACT: &str = include_str!("fixtures/lookup-schemas/vendor.json");
-const DOMAIN_CATALOG: &str = include_str!("../../../packages/domain-libs/catalog.json");
+const DOMAIN_CATALOG: &str = include_str!("fixtures/catalog-selection/catalog.json");
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

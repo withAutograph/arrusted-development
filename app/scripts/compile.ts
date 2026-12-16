@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { compileSchema } from "../../packages/generated-app-runtime/compile-schema";
 
@@ -32,10 +32,12 @@ export function compileApp(
       }).trim().length > 0
     : process.env.SOURCE_DIRTY === "true";
 
-  const defaultCatalog = path.join(repositoryRoot, "packages/domain-libs/catalog.json");
+  const schemaDirectory =
+    existsSync(source) && statSync(source).isDirectory() ? source : path.dirname(source);
+  const envCatalog = process.env.ARRUSTED_CATALOG_PATH?.trim() || undefined;
+  const localCatalog = path.join(schemaDirectory, "catalog.json");
   const catalogPath =
-    options.catalogPath ??
-    (options.source === undefined && existsSync(defaultCatalog) ? defaultCatalog : undefined);
+    options.catalogPath ?? envCatalog ?? (existsSync(localCatalog) ? localCatalog : undefined);
 
   return compileSchema({
     schemaPath: source,

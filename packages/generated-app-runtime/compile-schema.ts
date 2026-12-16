@@ -79,7 +79,7 @@ export type CompileSchemaOptions = {
   schemaPath: string;
   /** Output directory for the 12 generated release artifacts (e.g. .generated/release). */
   outDir: string;
-  /** Optional domain-libs catalog.json path when using #SelectedAppManifest. */
+  /** Optional catalog.json path (e.g. from withAutograph/model-home) when using #SelectedAppManifest. */
   catalogPath?: string;
   /** Optional explicit schema_version override (must not start with `build-`); defaults to deterministic `build-${buildHash}`. */
   schemaVersion?: string;

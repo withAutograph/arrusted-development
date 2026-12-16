@@ -198,45 +198,6 @@
       }
     },
     {
-      "name": "domain-libs-direct-import-boundary",
-      "description": "Domain libraries cannot directly import agent-foundation orchestration.",
-      "paths": "packages/domain-libs/**/*.{ts,tsx,mts,cts}",
-      "mustNot": {
-        "importValuesFrom": [
-          "@agent-foundation",
-          "@agent-foundation/*",
-          "@autograph/components",
-          "@autograph/compositions",
-          "@autograph/icons",
-          "@autograph/auth",
-          "@autograph/auth/*",
-          "@autograph/integrations",
-          "@autograph/integrations/*",
-          "@kernel-client",
-          "@kernel-client/*",
-          "@modules/*",
-          "@source-import",
-          "@source-import/*"
-        ],
-        "importTypesFrom": [
-          "@agent-foundation",
-          "@agent-foundation/*",
-          "@autograph/components",
-          "@autograph/compositions",
-          "@autograph/icons",
-          "@autograph/auth",
-          "@autograph/auth/*",
-          "@autograph/integrations",
-          "@autograph/integrations/*",
-          "@kernel-client",
-          "@kernel-client/*",
-          "@modules/*",
-          "@source-import",
-          "@source-import/*"
-        ]
-      }
-    },
-    {
       "name": "kernel-client-direct-import-boundary",
       "description": "The kernel client cannot directly import UI, modules, orchestration, integrations, or application clients.",
       "paths": "packages/kernel-client/**/*.{ts,tsx,mts,cts}",

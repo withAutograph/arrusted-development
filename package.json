@@ -9,8 +9,6 @@
     ".config/turbo/generators"
   ],
   "scripts": {
-    "generate:domain-catalog": "bun .config/mise/scripts/repository/export-domain-catalog.ts",
-    "check:domain-catalog": "bun .config/mise/scripts/repository/export-domain-catalog.ts --check",
     "check:typescript-config": "bun run --cwd packages/typescript-config check"
   },
   "dependencies": {
