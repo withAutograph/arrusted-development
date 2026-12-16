@@ -601,11 +601,18 @@ function closeAfter(response: Response, close: () => Promise<void>): Response {
   });
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
 /** The verified data runtime facts of a PostgreSQL URL. */
 export function runtimeFromDatabaseUrl(databaseUrl: string): VerifiedDataRuntime {
   const url = new URL(databaseUrl);
+  const isLoopback = LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
+  if (isLoopback && !url.searchParams.has("sslmode")) {
+    url.searchParams.set("sslmode", "disable");
+  }
+  const normalizedUrl = url.toString();
   return {
-    databaseUrl,
+    databaseUrl: normalizedUrl,
     database: decodeURIComponent(url.pathname.slice(1)),
     hostname: url.hostname,
     port: Number(url.port || 5432),

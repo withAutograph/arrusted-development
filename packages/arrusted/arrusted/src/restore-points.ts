@@ -101,7 +101,42 @@ function checkId(id: string) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid restore point id.");
 }
 
-async function run(program: string, args: string[], databaseUrl?: string): Promise<void> {
+/**
+ * Extract only closed-set, non-sensitive diagnostic categories from libpq subprocess stderr.
+ * Never surfaces raw SQL error lines that could contain row values or credentials.
+ */
+export function classifySubprocessDiagnostic(raw: string): string {
+  const versionMatch =
+    /server version:\s*([0-9][0-9.]*)[^;\n]*;[^\n]*?(?:pg_dump|pg_restore|psql)\s+version:\s*([0-9][0-9.]*)/iu.exec(
+      raw,
+    );
+  if (versionMatch) {
+    return `server/client version mismatch (server ${versionMatch[1]}, client ${versionMatch[2]})`;
+  }
+  if (/server version mismatch/iu.test(raw)) {
+    return "server/client version mismatch";
+  }
+  if (/password authentication failed|no password supplied|fe_sendauth/iu.test(raw)) {
+    return "database authentication failed";
+  }
+  if (/(?:database|role)\s+"[^"]+"\s+does not exist/iu.test(raw)) {
+    return "target database or role does not exist";
+  }
+  if (/permission denied|must be owner/iu.test(raw)) {
+    return "insufficient database privileges";
+  }
+  if (/connection to server .* failed|could not connect to server|connection refused/iu.test(raw)) {
+    return "database connection failed";
+  }
+  return "";
+}
+
+async function run(
+  program: string,
+  args: string[],
+  databaseUrl?: string,
+  operation: string = "database restore",
+): Promise<void> {
   const env: NodeJS.ProcessEnv = databaseUrl
     ? connection(databaseUrl).env
     : {
@@ -111,16 +146,26 @@ async function run(program: string, args: string[], databaseUrl?: string): Promi
       };
   await new Promise<void>((done, reject) => {
     const child = spawn(program, args, { env, stdio: ["ignore", "ignore", "pipe"] });
-    // SQL errors can contain row values or credentials; never surface subprocess output.
-    child.stderr.resume();
+    const chunks: Buffer[] = [];
+    let capturedBytes = 0;
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (capturedBytes < 1024) {
+        chunks.push(chunk.subarray(0, 1024 - capturedBytes));
+        capturedBytes += chunk.length;
+      }
+    });
     child.once("error", () =>
       reject(new Error(`Could not start ${program}. Check PostgreSQL client installation.`)),
     );
-    child.once("close", (code) =>
-      code === 0
-        ? done()
-        : reject(new Error(`${program} failed (exit ${code}); database restore did not complete.`)),
-    );
+    child.once("close", (code) => {
+      if (code === 0) {
+        done();
+        return;
+      }
+      const diagnostic = classifySubprocessDiagnostic(Buffer.concat(chunks).toString("utf8"));
+      const detail = diagnostic ? ` (${diagnostic})` : "";
+      reject(new Error(`${program} failed (exit ${code}) during ${operation}.${detail}`));
+    });
   });
 }
 
@@ -551,6 +596,7 @@ export class PgDumpRestorePoints implements RestorePoints {
       "psql",
       ["--no-psqlrc", "--no-password", "--set=ON_ERROR_STOP=1", "--command", publicOnly],
       databaseUrl,
+      "creating restore point",
     );
     const parentLocal = dirname(this.directory);
     const isUnderDotLocal = basename(parentLocal) === ".local";
@@ -612,6 +658,7 @@ export class PgDumpRestorePoints implements RestorePoints {
           path,
         ],
         databaseUrl,
+        "creating restore point",
       );
       await sync(path);
       const sha256 = await digest(path);

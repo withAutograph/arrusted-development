@@ -62,7 +62,30 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   }
 
   if (subcommand === "auth") {
-    const { runAuthCli } = await import("./auth/cli");
+    if (rest.length === 0 || rest[0] === "--help" || rest[0] === "-h") {
+      console.log(
+        [
+          "Usage:",
+          "  arrusted auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]",
+          "  arrusted auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]",
+          "  arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>] [--origin <url>] [--reset-path <path>] [--expires <seconds>]",
+          "  arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]",
+        ].join("\n"),
+      );
+      return;
+    }
+    let runAuthCli: (argv: string[]) => Promise<void>;
+    try {
+      ({ runAuthCli } = await import("./auth/cli"));
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/better-auth/iu.test(msg)) {
+        throw new Error(
+          "arrusted auth requires the optional peer dependency 'better-auth'. Install it with: bun add better-auth (or npm install better-auth).",
+        );
+      }
+      throw error;
+    }
     await runAuthCli(rest);
     return;
   }

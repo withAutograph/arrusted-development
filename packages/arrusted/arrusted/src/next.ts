@@ -72,7 +72,7 @@ export function nextAppConfig(
   const tracingRoot =
     config.outputFileTracingRoot ?? config.turbopack?.root ?? detectTracingRoot(appDir);
   const existingExternal = config.serverExternalPackages ?? [];
-  const serverExternalPackages = [...new Set([...existingExternal, "pg", "@libpg-query/parser"])];
+  const serverExternalPackages = [...new Set([...existingExternal, "pg"])];
 
   let experimental = config.experimental;
   if (options.trustedPublicOrigin !== undefined) {

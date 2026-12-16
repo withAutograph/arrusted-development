@@ -213,9 +213,48 @@ function resolveCompilerInvocation(
   return { executable: "schema-compiler", prefixArgs: [], cwd: process.cwd(), env: baseEnv };
 }
 
+function formatMissingBinaryError(kind: "compiler" | "cue"): Error {
+  const platformKey = `${process.platform}-${process.arch}`;
+  const supportedPrebuilt = platformKey === "darwin-arm64" || platformKey === "linux-x64";
+  if (kind === "compiler") {
+    return new Error(
+      supportedPrebuilt
+        ? `Could not find the prebuilt @arrusted/cli-${platformKey} binary (check that optional dependencies were installed, or set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN / install schema-compiler and cue on PATH).`
+        : `No prebuilt @arrusted/cli-${platformKey} binary is available for ${platformKey} (supported: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN to local binary paths, or install schema-compiler and cue on PATH.`,
+    );
+  }
+  return new Error(
+    supportedPrebuilt
+      ? `Could not locate 'cue' from @arrusted/cli-${platformKey} or PATH (check that optional dependencies were installed, set ARRUSTED_CUE_BIN, or install cue on PATH).`
+      : `Could not locate 'cue' for ${platformKey} (prebuilt packages cover darwin-arm64 and linux-x64). Set ARRUSTED_CUE_BIN to a local cue binary or install cue on PATH.`,
+  );
+}
+
+function rewriteStagedPaths(
+  details: string,
+  pathRewrites?: ReadonlyArray<{ from: string; to: string }>,
+): string {
+  if (!pathRewrites || pathRewrites.length === 0) return details;
+  const expanded: Array<{ from: string; to: string }> = [];
+  for (const { from, to } of pathRewrites) {
+    expanded.push({ from, to });
+    const rel = path.relative(process.cwd(), from);
+    if (rel && rel !== from && !rel.startsWith("..")) {
+      expanded.push({ from: rel, to });
+    }
+  }
+  expanded.sort((a, b) => b.from.length - a.from.length);
+  let result = details;
+  for (const { from, to } of expanded) {
+    result = result.replaceAll(from, to);
+  }
+  return result;
+}
+
 function runCompiler(
   invocation: ReturnType<typeof resolveCompilerInvocation>,
   args: string[],
+  pathRewrites?: ReadonlyArray<{ from: string; to: string }>,
 ): string {
   const phase =
     args.find(
@@ -231,27 +270,18 @@ function runCompiler(
     maxBuffer: 64 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
-    const platformKey = `${process.platform}-${process.arch}`;
-    const supportedPrebuilt = platformKey === "darwin-arm64" || platformKey === "linux-x64";
     if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
-      throw new Error(
-        supportedPrebuilt
-          ? `Could not find the prebuilt @arrusted/cli-${platformKey} binary (check that optional dependencies were installed, or set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN / install schema-compiler and cue on PATH).`
-          : `No prebuilt @arrusted/cli-${platformKey} binary is available for ${platformKey} (supported in 0.1: darwin-arm64, linux-x64). Set ARRUSTED_SCHEMA_COMPILER_BIN and ARRUSTED_CUE_BIN to local binary paths, or install schema-compiler and cue on PATH.`,
-      );
+      throw formatMissingBinaryError("compiler");
     }
-    const details = [result.stderr?.trim(), result.stdout?.trim()].filter(Boolean).join("\n");
+    const rawDetails = [result.stderr?.trim(), result.stdout?.trim()].filter(Boolean).join("\n");
     if (
       /failed to run `cue(?: export)?`.*(?:No such file or directory|not found|ENOENT)/iu.test(
-        details,
+        rawDetails,
       )
     ) {
-      throw new Error(
-        supportedPrebuilt
-          ? `Could not locate 'cue' from @arrusted/cli-${platformKey} or PATH (check that optional dependencies were installed, set ARRUSTED_CUE_BIN, or install cue on PATH).`
-          : `Could not locate 'cue' for ${platformKey} (prebuilt packages in 0.1 cover darwin-arm64 and linux-x64). Set ARRUSTED_CUE_BIN to a local cue binary or install cue on PATH.`,
-      );
+      throw formatMissingBinaryError("cue");
     }
+    const details = rewriteStagedPaths(rawDetails, pathRewrites);
     throw new Error(
       `Schema compilation failed during ${phase} (exit ${result.status ?? "unavailable"}).\n` +
         (details || result.error?.message || "The compiler produced no diagnostic output."),
@@ -547,16 +577,26 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       }
     }
 
+    const cuePathRewrites: Array<{ from: string; to: string }> = stagedCueFiles.map(
+      (entry, idx) => {
+        const original = cueFiles[idx]!;
+        const display = path.relative(process.cwd(), original);
+        return {
+          from: entry.stagedPath,
+          to: display && !display.startsWith("..") ? display : original,
+        };
+      },
+    );
+
     // 1. Probe pass to compute a portable, platform-, directory-, and line-ending-independent buildHash
     // covering adapter options, normalized CUE manifest, data-plane bindings, emitted SQL runtime, and auth SQL
     // (excluding raw CUE text and packageVersion so comment-only edits and patch bumps keep the same version).
     const probeVersion = "build-probe";
-    const probeArtifactRaw = runCompiler(invocation, [
-      "--app-artifact",
-      "--schema-version",
-      probeVersion,
-      ...compilerInputs,
-    ]);
+    const probeArtifactRaw = runCompiler(
+      invocation,
+      ["--app-artifact", "--schema-version", probeVersion, ...compilerInputs],
+      cuePathRewrites,
+    );
     const probeArtifactPath = path.join(stagingRoot, "probe-artifact.json");
     writeFileSync(probeArtifactPath, probeArtifactRaw);
     const probeSqlManifestRaw = runCompiler(invocation, [
@@ -633,12 +673,11 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
     const stagedRelease = path.join(stagingRoot, "release");
     mkdirSync(stagedRelease, { recursive: true });
 
-    const appArtifactRaw = runCompiler(invocation, [
-      "--app-artifact",
-      "--schema-version",
-      version,
-      ...compilerInputs,
-    ]);
+    const appArtifactRaw = runCompiler(
+      invocation,
+      ["--app-artifact", "--schema-version", version, ...compilerInputs],
+      cuePathRewrites,
+    );
     const artifact = JSON.parse(appArtifactRaw) as {
       schema: {
         app_id: string;

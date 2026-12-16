@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { parse } from "@libpg-query/parser";
 import { Pool, type PoolClient } from "pg";
 import { ResilientPool } from "./pool";
 import type { PostgresDataContext, PostgresDataContextInput } from "./postgres";
@@ -234,20 +233,7 @@ async function installGeneratedAppRelease(
     suppliedTransitionContract ?? JSON.parse(transitionBytes.toString("utf8"));
   const sqlManifest = JSON.parse(sqlManifestBytes.toString("utf8")) as { checksum: string };
   const schemaArtifactHash = manifest.hashes.schema!;
-  let transactionalBundle = bundle;
-  if (customerIds) {
-    const parsed = await parse(bundle);
-    const transactions = (parsed.stmts ?? []).filter(
-      (statement) => "TransactionStmt" in (statement.stmt ?? {}),
-    );
-    if (
-      transactions.length !== 2 ||
-      [...bundle.matchAll(/^begin;\s*$/gimu)].length !== 1 ||
-      [...bundle.matchAll(/^commit;\s*$/gimu)].length !== 1
-    )
-      throw new Error("Protected release has an unexpected transaction boundary");
-    transactionalBundle = bundle.replace(/^begin;\s*$/imu, "").replace(/^commit;\s*$/imu, "");
-  }
+  const transactionalBundle = customerIds ? stripBundleTransactionBoundary(bundle) : bundle;
   const pool = suppliedClient
     ? undefined
     : new Pool({ connectionString: input.databaseUrl, max: 1 });
@@ -441,4 +427,153 @@ function existingClusterPort(directory: string): string | undefined {
   if (!existsSync(pidFile)) return undefined;
   const port = readFileSync(pidFile, "utf8").split("\n")[3]?.trim();
   return port && /^[0-9]{2,5}$/u.test(port) ? port : undefined;
+}
+
+const TOP_LEVEL_TX_KEYWORDS = new Set([
+  "begin",
+  "start",
+  "commit",
+  "rollback",
+  "abort",
+  "end",
+  "savepoint",
+  "release",
+  "prepare",
+]);
+
+/**
+ * Strip the outer `begin;` / `commit;` transaction wrapper from a compiler-rendered
+ * SQL bundle after verifying via a single-pass SQL lexer that no other top-level
+ * transaction-control statements appear anywhere in the bundle.
+ */
+export function stripBundleTransactionBoundary(bundle: string): string {
+  const txTokens: string[] = [];
+  let atStatementStart = true;
+  let i = 0;
+  const len = bundle.length;
+  while (i < len) {
+    const ch = bundle[i]!;
+    if (/[ \t\n\r\f\v]/u.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === "-" && bundle[i + 1] === "-") {
+      i += 2;
+      while (i < len && bundle[i] !== "\n" && bundle[i] !== "\r") i += 1;
+      continue;
+    }
+    if (ch === "/" && bundle[i + 1] === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < len && depth > 0) {
+        if (bundle[i] === "/" && bundle[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (bundle[i] === "*" && bundle[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === ";") {
+      atStatementStart = true;
+      i += 1;
+      continue;
+    }
+    if ((ch === "e" || ch === "E") && bundle[i + 1] === "'") {
+      atStatementStart = false;
+      i += 2;
+      while (i < len) {
+        if (bundle[i] === "\\") {
+          i += 2;
+        } else if (bundle[i] === "'") {
+          i += 1;
+          if (bundle[i] === "'") {
+            i += 1;
+          } else {
+            break;
+          }
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      atStatementStart = false;
+      i += 1;
+      while (i < len) {
+        if (bundle[i] === "'") {
+          i += 1;
+          if (bundle[i] === "'") {
+            i += 1;
+          } else {
+            break;
+          }
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === '"') {
+      atStatementStart = false;
+      i += 1;
+      while (i < len) {
+        if (bundle[i] === '"') {
+          i += 1;
+          if (bundle[i] === '"') {
+            i += 1;
+          } else {
+            break;
+          }
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === "$") {
+      const dollarTag = /\$[a-zA-Z_\u0080-\uFFFF][a-zA-Z0-9_\u0080-\uFFFF]*\$|\$\$/uy;
+      dollarTag.lastIndex = i;
+      const tagMatch = dollarTag.exec(bundle);
+      if (tagMatch) {
+        const tag = tagMatch[0];
+        atStatementStart = false;
+        const closeIdx = bundle.indexOf(tag, i + tag.length);
+        i = closeIdx === -1 ? len : closeIdx + tag.length;
+        continue;
+      }
+    }
+    if (/[a-zA-Z_\u0080-\uFFFF]/u.test(ch)) {
+      const start = i;
+      while (i < len && /[a-zA-Z0-9_$\u0080-\uFFFF]/u.test(bundle[i]!)) i += 1;
+      if (atStatementStart) {
+        const word = bundle.slice(start, i).toLowerCase();
+        if (TOP_LEVEL_TX_KEYWORDS.has(word)) {
+          txTokens.push(word);
+        }
+        atStatementStart = false;
+      }
+      continue;
+    }
+    atStatementStart = false;
+    i += 1;
+  }
+
+  const beginMatches = [...bundle.matchAll(/^begin;\s*$/gimu)];
+  const commitMatches = [...bundle.matchAll(/^commit;\s*$/gimu)];
+  if (
+    txTokens.length !== 2 ||
+    txTokens[0] !== "begin" ||
+    txTokens[1] !== "commit" ||
+    beginMatches.length !== 1 ||
+    commitMatches.length !== 1
+  ) {
+    throw new Error("Protected release has an unexpected transaction boundary");
+  }
+  return bundle.replace(/^begin;\s*$/imu, "").replace(/^commit;\s*$/imu, "");
 }
