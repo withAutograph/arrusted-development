@@ -142,9 +142,10 @@ Run `bun run dev`, open the table, and check rows show the right name and
 fields.
 
 Every table and Canvas session has Create and CSV import controls. Map columns,
-preview, then apply directly or save native drafts for review. Map an external
-key column to update existing rows without duplicating them; repeated keys in
-one file are refused so the member can resolve the ambiguity.
+preview, then apply directly or save native drafts for review. Match an editable
+`is_unique: true` column (`--match <field>` in `records:import`) to update
+existing rows without duplicating them; repeated match values in one file are
+refused so the member can resolve the ambiguity.
 
 **Add a page** when Canvas is not enough (a pipeline board, a dashboard, a
 guided form, adding records). See `references/add-page.md`. If a prototype

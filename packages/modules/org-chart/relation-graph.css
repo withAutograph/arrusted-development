@@ -27,9 +27,9 @@
   margin: 0;
   padding: 0 var(--space-1);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-ui-xs);
   background: var(--relation-graph-surface, var(--color-bg-surface));
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   font-size: var(--text-caption);
   font-weight: var(--font-weight-normal);
   line-height: var(--leading-micro);

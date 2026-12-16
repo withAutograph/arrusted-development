@@ -8,6 +8,7 @@
     "./identity": "./src/policy/identity.ts",
     "./zone-ingress": "./src/policy/zone-ingress.ts",
     "./next-request-ingress": "./src/policy/next-request-ingress.ts",
+    "./verified-request-headers": "./src/policy/verified-request-headers.ts",
     "./verified-data-context": "./src/policy/verified-data-context.ts"
   },
   "scripts": {

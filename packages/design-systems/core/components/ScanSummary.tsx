@@ -139,7 +139,7 @@ function Step({
         <span
           aria-hidden="true"
           className={cx(
-            "hidden h-[var(--space-0-5)] min-w-[var(--space-0)] flex-1 rounded-[var(--radius-xs)] sm:block",
+            "hidden h-[var(--space-0-5)] min-w-[var(--space-0)] flex-1 rounded-[var(--radius-ui-xs)] sm:block",
             connector === "done"
               ? "bg-[var(--color-action-primary)]"
               : "bg-[var(--color-border-subtle)]",

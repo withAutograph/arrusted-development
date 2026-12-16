@@ -26,7 +26,9 @@ manifest: #AppManifest & {
 ```
 
 Never change `app_id` or `customer_id`: the migrator refuses a change of
-application or organization identity.
+application or organization identity. Do not add an `authorization:` block in
+`0.2` unless explicitly requested, because policy-enabled schemas disable
+Canvas Save and Drafts until `0.3`.
 
 Field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`,
 `text_list`, `enum`, `json`, `iso_country`, `iso_currency`, `money_rate`,

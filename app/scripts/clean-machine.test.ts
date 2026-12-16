@@ -691,8 +691,8 @@ export default async function CompaniesServerPage() {
 
     writeFileSync(
       path.join(consumerDir, "app/globals.css"),
-      `@import "tailwindcss";
-@import "arrusted/ui/styles.css";
+      `@import "arrusted/ui/styles.css";
+@import "tailwindcss";
 `,
     );
 

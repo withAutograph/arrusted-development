@@ -45,7 +45,7 @@ export const AgGridTheme = themeQuartz.withParams({
   inputFocusBorder: { color: "var(--color-action-primary)", style: "solid", width: 1 },
 
   // Typography
-  fontFamily: "var(--font-sans)",
+  fontFamily: "var(--font-ui)",
   fontSize: "var(--text-control-md)",
   headerFontWeight: "var(--font-weight-semibold)",
 

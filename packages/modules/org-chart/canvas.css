@@ -79,7 +79,7 @@
   background: var(--color-bg-translucent-surface);
   box-shadow: var(--shadow-subtle);
   backdrop-filter: blur(4px);
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   font-size: var(--text-title);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);

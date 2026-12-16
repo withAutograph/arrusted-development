@@ -45,7 +45,7 @@ const BUTTON_STYLE: React.CSSProperties = {
   border: "1px solid var(--color-border-filter-indicator-strong)",
   background: "var(--color-bg-surface)",
   color: "var(--color-text-filter-indicator-strong)",
-  borderRadius: "var(--radius-xs)",
+  borderRadius: "var(--radius-ui-xs)",
   fontSize: "var(--text-micro)",
   cursor: "pointer",
   fontFamily: "inherit",

@@ -16,8 +16,101 @@ Optional peer dependencies (install only what your app uses):
 - `@better-auth/oauth-provider` & `@better-auth/cimd` — required when using `arrusted/auth/agent` or `arrusted/auth/ui` (OAuth / agent grants / Canvas MCP framing)
 - `next` — required for `arrusted/next` and `arrusted/routes`
 - `react` & `react-dom` — required for `arrusted/ui`, `arrusted/canvas`, `arrusted/auth/ui`, and `arrusted/client`
-- `ag-grid-enterprise` (`33.3.0`) — optional, required only when using `arrusted/ui/grid-advanced`
+- `ag-grid-enterprise` (`33.3.0`) — optional, required only when using `arrusted/ui/grid-advanced` (MIT `ag-grid-community` via `arrusted/ui/grid-basic` works out of the box)
 - `ag-charts-enterprise` (`14.1.0`) — optional, required only when using `arrusted/canvas/charts-advanced` (community charts `breakdown`, `donut`, `stacked_timeline`, `combined`, and `scatter` work out of the box via MIT `ag-charts-community`)
+
+## Quickstart (`0.2.0`)
+
+### 1. Define `schema/app.cue`
+
+```cue
+package schema
+
+manifest: #AppManifest & {
+  app_id: "acme"
+  customer_id: "acme"
+  version: "v1"
+  label: "Acme Workspace"
+  models: [
+    {
+      id: "company"
+      kind: "entity"
+      label: "Company"
+      display_field_id: "name"
+      fields: [
+        {id: "name", label: "Name", type: "text", required: true},
+        {id: "domain", label: "Domain", type: "text", is_unique: true},
+      ]
+    },
+    {
+      id: "invoice"
+      kind: "entity"
+      label: "Invoice"
+      display_field_id: "number"
+      fields: [
+        {id: "number", label: "Invoice #", type: "text", required: true, is_unique: true},
+        {id: "company", label: "Company", type: "relation", target_model: "company", required: true},
+        {id: "status", label: "Status", type: "enum", required: true, option_set: [
+          {id: "draft", label: "Draft"},
+          {id: "sent", label: "Sent"},
+          {id: "paid", label: "Paid"},
+        ]},
+      ]
+    },
+  ]
+}
+```
+
+> **Note on `authorization:` in `0.2`:** Single-team workspace access works out of the box without declaring `authorization:`. If you add an `authorization:` block, the compiler enforces DB/API policy grants and emits a warning: Drafts, Revert, and Canvas Save/Review are disabled (with a banner in `<Canvas />`) on policy-enabled schemas until `0.3`, and combining `authorization:` with `agent_writes` is rejected at compile time.
+
+### 2. Compile & Migrate
+
+```bash
+# Compile schema/app.cue into .generated/release/ (auto-detects schema/catalog.json if present, or pass --catalog)
+bunx arrusted compile
+
+# Install/upgrade kernel + Better Auth tables (pass owner MIGRATION_DATABASE_URL and runtime APP_DATABASE_URL)
+bunx arrusted migrate
+```
+
+Hosted PostgreSQL URLs (including Neon's default `?sslmode=require&channel_binding=require`) are automatically upgraded to `sslmode=verify-full` by both `arrusted migrate` and `runtimeFromDatabaseUrl()`. Runtime login passwords provisioned by `migrate` must be at least 32 characters.
+
+### 3. Wire Next.js Config, CSS, and Routes
+
+Wrap `next.config.ts` with `nextAppConfig` from `arrusted/next` so `.generated/release/**/*` and `assets/mcp-app.html` are included in serverless builds:
+
+```ts
+import { nextAppConfig } from "arrusted/next";
+
+export default nextAppConfig({});
+```
+
+Import `arrusted/ui/styles.css` in your global stylesheet:
+
+- **Tailwind CSS v4 apps** (import **before** `@import "tailwindcss";` so your `@theme` tokens and utilities win cleanly):
+
+```css
+@import "arrusted/ui/styles.css";
+@import "tailwindcss";
+```
+
+- **Non-Tailwind apps** (opt in to Preflight via `arrusted/ui/base.css` first):
+
+```css
+@import "arrusted/ui/base.css";
+@import "arrusted/ui/styles.css";
+```
+
+Standard Next.js App Router route map:
+
+| Route | Handler |
+| --- | --- |
+| `app/api/auth/[...all]/route.ts` | `toNextJsHandler(appAuth.auth)` from `arrusted/auth/server` |
+| `app/api/schema/active/route.ts` | `routes.schemaActiveGET` from `createAppRoutes` (`arrusted/routes`) |
+| `app/api/records/route.ts` | `routes.recordsGET` |
+| `app/api/apply/route.ts` | `routes.applyPOST` |
+| `app/api/canvas/route.ts` & `events/route.ts` | `createCanvasHost` (`arrusted/canvas/server`) |
+| `app/api/mcp/route.ts` | Canvas MCP session handler (`arrusted/canvas/server` + `arrusted/canvas/mcp-app`) |
 
 ## Subpath Exports
 
@@ -41,9 +134,10 @@ Optional peer dependencies (install only what your app uses):
 | `arrusted/auth/agent` | Single-org OAuth, agent grants, and Canvas frame CORS helpers (`createSingleOrganizationAuth`, `withCanvasFrameCors`, `agentResourceMetadata`) |
 | `arrusted/auth/ui` | OAuth consent, device authorization pages, and OAuth-aware React auth client (`AgentGrantPage`, `CanvasDevicePage`, `agentAuthClient`, `createAgentAuthClient`, `"use client"`) |
 | `arrusted/ui` | Design-system components, `EditableRowVersionGrid`, `ResetPasswordForm`, `Icons` (`"use client"`) |
-| `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`) |
-| `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`) |
-| `arrusted/ui/styles.css` | Theme tokens + editable-grid + org-chart styles (`@import "arrusted/ui/styles.css";`) |
+| `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`, MIT) |
+| `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`, optional commercial peer) |
+| `arrusted/ui/styles.css` | Layered precompiled theme tokens + auth UI + editable-grid + org-chart styles |
+| `arrusted/ui/base.css` | Opt-in Preflight base reset for non-Tailwind consumers |
 | `arrusted/canvas` | Interactive Canvas workspace (`Canvas`, `CopySessionButton`, `formatAgentSessionPrompt`, `createMemoryCanvasClient`, `parseLayout`, `"use client"`) |
 | `arrusted/canvas/client` | Canvas HTTP/SSE client (`createCanvasClient`, `createCanvasHttpClient`, `"use client"`) |
 | `arrusted/canvas/server` | Canvas server host & MCP session helpers (`createCanvasHost`, `runtimeFromDatabaseUrl`) |
@@ -64,27 +158,31 @@ arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>]
 arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ```
 
-## Upgrading from `0.1.0-alpha.x` (`@arrusted/{core,auth,ui}`)
+## Upgrading from `0.1.0-alpha.4` (`@arrusted/{core,auth,ui}`)
 
-`0.2.0-alpha.1` consolidates `@arrusted/core`, `@arrusted/auth`, and `@arrusted/ui` into `arrusted`:
+`0.2` consolidates `@arrusted/core`, `@arrusted/auth`, and `@arrusted/ui` into `arrusted`:
 
 - `@arrusted/core/*` → `arrusted/*`
-- `@arrusted/auth/*` → `arrusted/auth/*`
+- `@arrusted/auth/*` → `arrusted/auth/*` (`createAppAuth` lives on `arrusted/auth`; OAuth / auto-join `createSingleOrganizationAuth` lives on `arrusted/auth/agent`)
 - `@arrusted/ui/*` → `arrusted/ui/*`
 - `arrusted-auth ...` → `arrusted auth ...`
-- Re-run `arrusted compile` after upgrading so `.generated/release` imports from `arrusted`.
+- `external_key` and `records:import --key` have been removed — match existing records on any editable `is_unique: true` field (`--match <field>`) or pass `new_record_id`.
+- Theme overrides that previously targeted `--font-sans`, `--font-mono`, `--tracking-tight`, or `--radius-xs` should target `--font-ui`, `--font-ui-mono`, `--tracking-ui-tight`, and `--radius-ui-xs` so they do not collide with Tailwind v4 defaults.
+- Re-run `arrusted compile && arrusted migrate` after upgrading so `.generated/release` and installed SQL functions match `0.2`.
 
 ## Environment Variables
 
 | Variable | Required for | Purpose |
 | --- | --- | --- |
 | `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | Owner-privileged PostgreSQL connection used to install/upgrade kernel and auth tables. |
-| `APP_DATABASE_URL` | Runtime + `migrate` | Least-privilege runtime PostgreSQL connection used by the web app. |
+| `APP_DATABASE_URL` | Runtime + `migrate` | Least-privilege runtime PostgreSQL connection used by the web app (password ≥ 32 chars). |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
 | `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE `authorization.roles` identifier granted to human members of this app (for example `crm_user`). |
-| `PRODUCTION_APP_DATABASE_URL` | `migrate:rehearse` only | Production database URL used as a safety guard so rehearsal never runs against production. |
+| `BETTER_AUTH_SECRET` | Runtime auth | Random secret (≥ 32 characters) used to sign Better Auth sessions and tokens. |
 | `BETTER_AUTH_URL` | Behind a reverse proxy / `reset-link` | Canonical public app origin (e.g. `https://crm.example.com`). |
+| `CANVAS_FRAME_ORIGINS` | Embedded MCP Canvas | Optional comma-separated additional trusted origins allowed to frame the Canvas MCP App. |
+| `PRODUCTION_APP_DATABASE_URL` | `migrate:rehearse` only | Production database URL used as a safety guard so rehearsal never runs against production. |
 
 ## Runtime Login Rotation & Rebind Recovery
 
@@ -117,7 +215,7 @@ const agentOps = createOperations(
 );
 
 const draft = await agentOps.apply({
-  writes: [agentOps.order.writes.update(target, { status: "confirmed" })],
+  writes: [agentOps.invoice.writes.update(target, { status: "sent" })],
   mode: "draft",
   notes: "Proposed update",
   effectiveStart: "2026-01-15",

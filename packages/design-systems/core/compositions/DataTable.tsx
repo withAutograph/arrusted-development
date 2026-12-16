@@ -281,7 +281,7 @@ function DataTableCellContent(props: {
         <a
           href={value.href}
           className={cx(
-            "rounded-[var(--radius-xs)] font-[var(--font-weight-medium)] text-[var(--color-action-primary-ink)] underline-offset-2 hover:underline",
+            "rounded-[var(--radius-ui-xs)] font-[var(--font-weight-medium)] text-[var(--color-action-primary-ink)] underline-offset-2 hover:underline",
             focusRing,
           )}
         >
@@ -844,7 +844,7 @@ function SortButton(props: {
       type="button"
       onClick={onClick}
       className={cx(
-        "group/sort -mx-[var(--space-1)] inline-flex max-w-full items-center align-top leading-[inherit] gap-[var(--space-1)] rounded-[var(--radius-xs)] px-[var(--space-1)] font-[inherit] hover:text-[var(--color-text-primary)]",
+        "group/sort -mx-[var(--space-1)] inline-flex max-w-full items-center align-top leading-[inherit] gap-[var(--space-1)] rounded-[var(--radius-ui-xs)] px-[var(--space-1)] font-[inherit] hover:text-[var(--color-text-primary)]",
         direction && "text-[var(--color-text-primary)]",
         align === "right" && "flex-row-reverse",
         focusRing,

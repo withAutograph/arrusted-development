@@ -75,7 +75,7 @@ export function DateField(props: DateFieldProps) {
           "flex h-[var(--size-input-md)] w-full items-center justify-between rounded-[var(--radius-control)]",
           "border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)]",
           "px-[var(--space-3)] text-left text-[length:var(--text-control-md)]",
-          "font-[family-name:var(--font-sans)] text-[var(--color-text-primary)]",
+          "font-[family-name:var(--font-ui)] text-[var(--color-text-primary)]",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-action-primary)]/30",
           disabled && "cursor-not-allowed opacity-50",
         )}

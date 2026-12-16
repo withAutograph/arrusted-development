@@ -142,6 +142,10 @@
       "source": "./src/ui/styles.css",
       "default": "./dist/ui/styles.css"
     },
+    "./ui/base.css": {
+      "source": "./src/ui/base.css",
+      "default": "./dist/ui/base.css"
+    },
     "./canvas": {
       "source": "./src/canvas/index.ts",
       "types": "./dist/canvas/index.d.ts",

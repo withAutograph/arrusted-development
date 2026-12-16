@@ -80,7 +80,7 @@ export function Provenance(props: {
   return (
     <span
       ref={anchor}
-      className="inline-flex min-w-[var(--space-0)] rounded-[var(--radius-xs)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-action-primary)]/30"
+      className="inline-flex min-w-[var(--space-0)] rounded-[var(--radius-ui-xs)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-action-primary)]/30"
       data-provenance
       tabIndex={0}
       onBlur={() => setOpen(false)}

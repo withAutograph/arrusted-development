@@ -16,7 +16,7 @@ import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "./next-request-ingress";
+} from "./verified-request-headers";
 
 export type VerifiedDataRequest = {
   headers: Headers;

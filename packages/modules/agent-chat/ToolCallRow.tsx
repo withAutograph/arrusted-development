@@ -56,7 +56,7 @@ export function ToolCallRow(props: ToolCallRowProps) {
         {tool.title}
       </span>
       {tool.detail ? (
-        <span className="font-[var(--font-mono)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-disabled)]">
+        <span className="font-[family-name:var(--font-ui-mono)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-disabled)]">
           {tool.detail}
         </span>
       ) : null}

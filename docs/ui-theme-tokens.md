@@ -1,19 +1,31 @@
 # `arrusted/ui` Public Theme Token Contract
 
-This document defines the public CSS custom property contract shipped by `arrusted/ui/styles.css` (a precompiled standalone stylesheet built from `packages/design-systems/core/tokens/theme.css`, `packages/modules/editable-grid/*.css`, and `packages/modules/org-chart/*.css`).
+This document defines the public CSS custom property contract shipped by `arrusted/ui/styles.css` (a precompiled, CSS-layered standalone stylesheet built from `packages/design-systems/core/tokens/theme.css`, `packages/auth/styles.css`, `packages/modules/editable-grid/*.css`, and `packages/modules/org-chart/*.css`).
 
 ## Stability Guarantee
 
-- **Public tokens:** Every CSS custom property listed in this reference is part of the public `arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. `arrusted/ui/styles.css` is precompiled with Tailwind v4 `@theme static`, so every listed public token is emitted unconditionally in `:root` with its default value.
+- **Public tokens:** Every CSS custom property listed in this reference is part of the public `arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. `arrusted/ui/styles.css` is precompiled with Tailwind v4 `@theme static` inside `@layer theme`, so every listed public token is emitted unconditionally in `:root` with its default value while remaining overridable by consumer styles.
 - **Additive changes:** New public tokens may be added in minor/alpha releases with sensible defaults.
 - **Private / unlisted tokens:** Any CSS custom property not listed here (including internal AG Grid `--ag-*` bridge mappings or component-local helper properties) is private and may change between releases without notice.
 
 ## Applying a Custom Theme
 
-`arrusted/ui/styles.css` is precompiled standalone CSS — it works in any Next.js or React app **without** installing or configuring Tailwind CSS v4. If your app also uses Tailwind CSS v4 for its own pages, you can import `arrusted/ui/styles.css` alongside `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
+`arrusted/ui/styles.css` is precompiled standalone CSS using standard CSS cascade layers (`@layer theme, base, components, utilities;`) with no Preflight reset:
+
+- **In Tailwind CSS v4 apps:** Import `arrusted/ui/styles.css` **before** `@import "tailwindcss";` (and before your theme override stylesheet) so your app's Tailwind `@theme` tokens and utilities win cleanly:
 
 ```css
-/* app/globals.css (with or without Tailwind CSS) */
+/* app/globals.css (Tailwind CSS v4) */
+@import "arrusted/ui/styles.css";
+@import "tailwindcss";
+@import "./theme.css";
+```
+
+- **In non-Tailwind apps:** Import the opt-in Preflight reset `arrusted/ui/base.css` before `arrusted/ui/styles.css`:
+
+```css
+/* app/globals.css (without Tailwind CSS) */
+@import "arrusted/ui/base.css";
 @import "arrusted/ui/styles.css";
 @import "./theme.css";
 ```
@@ -25,14 +37,14 @@ This document defines the public CSS custom property contract shipped by `arrust
   --color-action-primary-hover: #1e40af;
   --color-action-primary-ink: #1e3a8a;
   --color-bg-page: #ffffff;
-  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
   --radius-control: 6px;
 }
 ```
 
 ### Custom & Self-Hosted Fonts
 
-Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-sans` and/or `--font-mono` to your family:
+Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-ui` and/or `--font-ui-mono` to your family:
 
 ```css
 @font-face {
@@ -43,7 +55,7 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 }
 
 :root {
-  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
 }
 ```
 
@@ -51,7 +63,7 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 
 ## 1. Value / Palette Tokens
 
-Base color values that semantic tokens reference by default. Overriding these at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
+Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, `--color-bg-accent-soft`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
 | Token | Default | Role |
 |---|---|---|
@@ -92,10 +104,10 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-bg-page` | `var(--color-canvas)` | App / page background |
 | `--color-bg-surface` | `var(--color-surface)` | Card, panel, and input surface |
 | `--color-bg-subtle` | `#f8f8f8` | Subtle secondary surface |
-| `--color-bg-selected` | `var(--color-blue-50)` | Selected row / option fill |
+| `--color-bg-selected` | `#eef0ff` | Selected row / option fill |
 | `--color-bg-hover` | `rgba(41, 41, 41, 0.04)` | Interactive hover tint |
 | `--color-bg-muted` | `rgba(41, 41, 41, 0.06)` | Muted control fill |
-| `--color-bg-accent-soft` | `var(--color-blue-50)` | Soft accent highlight |
+| `--color-bg-accent-soft` | `#eef0ff` | Soft accent highlight |
 | `--color-bg-pill-subtle` | `rgba(41, 41, 41, 0.05)` | Subtle pill / badge fill |
 | `--color-bg-skeleton` | `rgba(41, 41, 41, 0.08)` | Skeleton placeholder fill |
 | `--color-bg-toggle-off` | `rgba(41, 41, 41, 0.16)` | Off-state toggle track |
@@ -108,9 +120,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-text-muted` | `var(--color-ink-500)` | Muted metadata & captions |
 | `--color-text-disabled` | `var(--color-ink-300)` | Disabled control text |
 | `--color-text-inverse` | `var(--color-surface)` | Text on dark / accent fills |
-| `--color-action-primary` | `var(--color-blue-500)` | Primary button / focus accent |
-| `--color-action-primary-hover` | `var(--color-blue-600)` | Primary button hover |
-| `--color-action-primary-ink` | `var(--color-blue-700)` | Primary link / accent text |
+| `--color-action-primary` | `#4f5bd5` | Primary button / focus accent |
+| `--color-action-primary-hover` | `#414cc2` | Primary button hover |
+| `--color-action-primary-ink` | `#3640a8` | Primary link / accent text |
 | `--color-border-subtle` | `var(--color-border)` | Default divider / card border |
 | `--color-border-strong` | `var(--color-ink-border-strong)` | Emphasized / input border |
 | `--color-status-success` | `var(--color-success)` | Success indicator |
@@ -122,6 +134,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-status-danger` | `var(--color-danger)` | Error / danger indicator |
 | `--color-status-danger-bg` | `var(--color-danger-bg)` | Error banner / invalid cell fill |
 | `--color-status-danger-ink` | `var(--color-danger-ink)` | Error text |
+| `--color-status-info` | `#4f5bd5` | Informational indicator |
+| `--color-status-info-bg` | `#eef0ff` | Informational banner / badge fill |
+| `--color-status-info-ink` | `#3640a8` | Informational text |
 | `--color-chart-1` | `var(--color-chart-blue)` | Chart series 1 |
 | `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 (categorical / secondary series) |
 | `--color-chart-3` | `var(--color-chart-yellow)` | Chart series 3 |
@@ -149,8 +164,10 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token | Default | Role |
 |---|---|---|
-| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack |
-| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Monospace / code / ID font stack |
+| `--font-ui` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`) |
+| `--font-ui-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
+| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Compatibility font token (Arrusted UI components read `--font-ui`) |
+| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`) |
 | `--font-weight-normal` | `400` | Regular weight |
 | `--font-weight-medium` | `500` | Medium weight |
 | `--font-weight-semibold` | `600` | Semibold weight |
@@ -181,7 +198,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--tracking-normal` | `0` | Default letter spacing |
 | `--tracking-label` | `0.06em` | Uppercase label tracking |
 | `--tracking-micro` | `0.08em` | Micro uppercase tracking |
-| `--tracking-tight` | `-0.02em` | Tight display / title tracking |
+| `--tracking-ui-tight` | `-0.02em` | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`) |
+| `--tracking-tight` | `-0.02em` | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`) |
 
 ---
 
@@ -210,7 +228,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token | Default | Role |
 |---|---|---|
-| `--radius-xs` | `4px` | Tight controls & inline chips |
+| `--radius-ui-xs` | `4px` | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`) |
+| `--radius-xs` | `4px` | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
 | `--radius-badge` | `6px` | Badges, status pills, tags, and KPI pills |
 | `--radius-control` | `6px` | Buttons, inputs, selects |
 | `--radius-panel` | `10px` | Popovers, menus |

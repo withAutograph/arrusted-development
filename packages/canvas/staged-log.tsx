@@ -95,7 +95,7 @@ export function StagedEntry(props: {
         ) : (
           <button
             className={cx(
-              "-mx-[var(--space-1)] self-start rounded-[var(--radius-xs)] px-[var(--space-1)] text-left hover:bg-[var(--color-bg-hover)]",
+              "-mx-[var(--space-1)] self-start rounded-[var(--radius-ui-xs)] px-[var(--space-1)] text-left hover:bg-[var(--color-bg-hover)]",
               focusRing,
             )}
             title="Show on the canvas"

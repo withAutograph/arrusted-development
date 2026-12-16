@@ -253,7 +253,7 @@ function StackPanel(props: {
             tabIndex={-1}
             data-record-stack-heading
             className={cx(
-              "m-0 break-words rounded-[var(--radius-xs)] text-[length:var(--text-title)] font-[var(--font-weight-semibold)] leading-[var(--leading-title)] text-[var(--color-text-primary)]",
+              "m-0 break-words rounded-[var(--radius-ui-xs)] text-[length:var(--text-title)] font-[var(--font-weight-semibold)] leading-[var(--leading-title)] text-[var(--color-text-primary)]",
               focusRing,
             )}
           >

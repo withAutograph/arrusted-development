@@ -74,12 +74,12 @@ export function KpiCard(props: KpiCardProps) {
       <div className="flex items-baseline gap-[var(--space-1-5)] pt-[var(--space-1)]">
         <span
           data-kpi-value
-          className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]"
+          className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-ui-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]"
         >
           {value}
         </span>
         {valueLabel ? (
-          <span className="text-[length:var(--text-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)] tracking-[var(--tracking-tight)] text-[var(--color-text-secondary)]">
+          <span className="text-[length:var(--text-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)] tracking-[var(--tracking-ui-tight)] text-[var(--color-text-secondary)]">
             {valueLabel}
           </span>
         ) : null}

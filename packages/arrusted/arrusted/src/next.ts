@@ -98,6 +98,7 @@ export function nextAppConfig(
       "/*": [
         ...new Set([
           "./.generated/release/**/*",
+          "./node_modules/arrusted/assets/mcp-app.html",
           ...(config.outputFileTracingIncludes?.["/*"] ?? []),
         ]),
       ],
