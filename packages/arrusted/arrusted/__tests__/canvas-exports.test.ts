@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import * as auth from "../src/auth/index";
 import * as authAgent from "../src/auth/agent";
+import { classifySubprocessDiagnostic } from "../src/restore-points";
 import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
 import * as canvasChartsAdvanced from "../src/canvas/charts-advanced";
@@ -83,6 +84,24 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
     expect(hosted.environment).toBe("hosted");
   });
 
+  it("classifies libpq subprocess stderr using a closed-set safe allowlist", () => {
+    expect(
+      classifySubprocessDiagnostic(
+        'psql:objects.sql:42: ERROR: invalid input syntax for type integer: "private-value"\nCONTEXT: COPY records, line 1',
+      ),
+    ).toBe("");
+    expect(
+      classifySubprocessDiagnostic(
+        "pg_dump: error: server version: 17.5 (Debian 17.5-1); pg_dump version: 14.12\npg_dump: error: aborting because of server version mismatch",
+      ),
+    ).toBe("server/client version mismatch (server 17.5, client 14.12)");
+    expect(
+      classifySubprocessDiagnostic(
+        "psql: error: connection to server at 127.0.0.1 failed: Connection refused",
+      ),
+    ).toBe("database connection failed");
+  });
+
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
     "shares ToastProvider context between built dist/ui and dist/canvas and isolates enterprise charts",
     async () => {
@@ -134,6 +153,8 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(styles).toContain(".org-chart-canvas");
       expect(styles).toContain(".relation-graph-frame");
       expect(styles).toContain("--color-bg-page");
+      // @theme static guarantees every public token is emitted even if unused by dist/**/*.js.
+      expect(styles).toContain("--color-chart-coral");
       expect(styles).not.toMatch(/^\s*@(?:theme|source)\b/mu);
 
       // Verify dist/canvas/index.js evaluates cleanly in Node (no DOM / SSR safety).

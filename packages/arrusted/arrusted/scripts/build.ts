@@ -435,7 +435,9 @@ const themeCssRaw = readFileSync(
   path.join(repoRoot, "packages/design-systems/core/tokens/theme.css"),
   "utf8",
 );
-const themeCssBody = themeCssRaw.replace(/^@import\s+["']tailwindcss["'];\s*/u, "");
+const themeCssBody = themeCssRaw
+  .replace(/^@import\s+["']tailwindcss["'];\s*/u, "")
+  .replace(/^@theme\s*\{/gmu, "@theme static {");
 
 const gridCssFiles = [
   "dirty-glyph.css",

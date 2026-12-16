@@ -459,7 +459,7 @@ export function stripBundleTransactionBoundary(bundle: string): string {
     }
     if (ch === "-" && bundle[i + 1] === "-") {
       i += 2;
-      while (i < len && bundle[i] !== "\n") i += 1;
+      while (i < len && bundle[i] !== "\n" && bundle[i] !== "\r") i += 1;
       continue;
     }
     if (ch === "/" && bundle[i + 1] === "*") {

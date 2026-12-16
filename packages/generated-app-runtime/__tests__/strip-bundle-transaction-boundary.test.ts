@@ -46,6 +46,7 @@ describe("stripBundleTransactionBoundary", () => {
     "release savepoint s1;",
     "prepare transaction 'x';",
     "commit; begin;",
+    "-- cr-terminated comment\rcommit; begin;",
   ]) {
     it(`rejects nested top-level transaction statement: ${nested}`, () => {
       const bundle = `begin;\nselect 1;\n${nested}\ncommit;\n`;

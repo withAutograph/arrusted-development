@@ -1,20 +1,19 @@
 # `arrusted/ui` Public Theme Token Contract
 
-This document defines the public CSS custom property contract shipped by `arrusted/ui/styles.css` (a Tailwind v4 stylesheet fragment built from `packages/design-systems/core/tokens/theme.css` and `packages/modules/editable-grid/*.css`).
+This document defines the public CSS custom property contract shipped by `arrusted/ui/styles.css` (a precompiled standalone stylesheet built from `packages/design-systems/core/tokens/theme.css`, `packages/modules/editable-grid/*.css`, and `packages/modules/org-chart/*.css`).
 
 ## Stability Guarantee
 
-- **Public tokens:** Every CSS custom property listed in this reference is part of the public `arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. Because `arrusted/ui/styles.css` declares tokens in a Tailwind v4 `@theme` block, Tailwind emits each variable into the compiled CSS when referenced by a generated utility or consumer rule.
+- **Public tokens:** Every CSS custom property listed in this reference is part of the public `arrusted/ui` theming contract. **Renaming or removing a listed public token is a breaking change** and will not happen without a breaking release and migration note. `arrusted/ui/styles.css` is precompiled with Tailwind v4 `@theme static`, so every listed public token is emitted unconditionally in `:root` with its default value.
 - **Additive changes:** New public tokens may be added in minor/alpha releases with sensible defaults.
 - **Private / unlisted tokens:** Any CSS custom property not listed here (including internal AG Grid `--ag-*` bridge mappings or component-local helper properties) is private and may change between releases without notice.
 
 ## Applying a Custom Theme
 
-`arrusted/ui/styles.css` ships Tailwind v4 `@source` and `@theme` directives. Import it inside your application's CSS entrypoint **after** `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
+`arrusted/ui/styles.css` is precompiled standalone CSS — it works in any Next.js or React app **without** installing or configuring Tailwind CSS v4. If your app also uses Tailwind CSS v4 for its own pages, you can import `arrusted/ui/styles.css` alongside `@import "tailwindcss";`, and load your theme override stylesheet (or `:root` overrides) after it so your values win cleanly:
 
 ```css
-/* app/globals.css */
-@import "tailwindcss";
+/* app/globals.css (with or without Tailwind CSS) */
 @import "arrusted/ui/styles.css";
 @import "./theme.css";
 ```

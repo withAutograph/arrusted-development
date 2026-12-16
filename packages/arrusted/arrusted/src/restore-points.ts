@@ -101,18 +101,34 @@ function checkId(id: string) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid restore point id.");
 }
 
-function sanitizeSubprocessStderr(raw: string): string {
-  const lines = raw
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line.length > 0 &&
-        !/^(?:DETAIL|CONTEXT|LINE \d+|QUERY|STATEMENT|Command was):/iu.test(line),
-    )
-    .slice(0, 3)
-    .map((line) => line.replace(/postgres(?:ql)?:\/\/\S+/giu, "<redacted-url>"));
-  return lines.join(" | ").slice(0, 400);
+/**
+ * Extract only closed-set, non-sensitive diagnostic categories from libpq subprocess stderr.
+ * Never surfaces raw SQL error lines that could contain row values or credentials.
+ */
+export function classifySubprocessDiagnostic(raw: string): string {
+  const versionMatch =
+    /server version:\s*([0-9][0-9.]*)[^;\n]*;[^\n]*?(?:pg_dump|pg_restore|psql)\s+version:\s*([0-9][0-9.]*)/iu.exec(
+      raw,
+    );
+  if (versionMatch) {
+    return `server/client version mismatch (server ${versionMatch[1]}, client ${versionMatch[2]})`;
+  }
+  if (/server version mismatch/iu.test(raw)) {
+    return "server/client version mismatch";
+  }
+  if (/password authentication failed|no password supplied|fe_sendauth/iu.test(raw)) {
+    return "database authentication failed";
+  }
+  if (/connection to server .* failed|could not connect to server|connection refused/iu.test(raw)) {
+    return "database connection failed";
+  }
+  if (/permission denied|must be owner/iu.test(raw)) {
+    return "insufficient database privileges";
+  }
+  if (/(?:database|role)\s+"[^"]+"\s+does not exist/iu.test(raw)) {
+    return "target database or role does not exist";
+  }
+  return "";
 }
 
 async function run(
@@ -146,7 +162,7 @@ async function run(
         done();
         return;
       }
-      const diagnostic = sanitizeSubprocessStderr(Buffer.concat(chunks).toString("utf8"));
+      const diagnostic = classifySubprocessDiagnostic(Buffer.concat(chunks).toString("utf8"));
       const detail = diagnostic ? ` (${diagnostic})` : "";
       reject(new Error(`${program} failed (exit ${code}) during ${operation}.${detail}`));
     });
