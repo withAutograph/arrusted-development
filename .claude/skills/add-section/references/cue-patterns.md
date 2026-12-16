@@ -132,8 +132,11 @@ When a starter fits:
 - fetch or inspect the closest `schemas/<domain>.cue` (or `catalog.json`);
 - write a normal model in `app/schema/app.cue` whose fields reuse the starter's
   field `id`, `label` and `type` for the fields this workflow needs, plus the
-  builder's own fields (or place `catalog.json` beside `app/schema/app.cue` /
-  set `ARRUSTED_CATALOG_PATH` if using `#SelectedAppManifest`);
+  builder's own fields (or, if using `#SelectedAppManifest`, pass `--catalog`,
+  set `ARRUSTED_CATALOG_PATH`, or place `catalog.json` beside
+  `app/schema/app.cue` — note that `--catalog` overrides `ARRUSTED_CATALOG_PATH`,
+  which overrides a local `catalog.json`, so unset `ARRUSTED_CATALOG_PATH` when
+  relying on a local file);
 - tell the builder it is modeled on the starter rather than linked to it.
 
 Do not write a new CUE lowering for catalog selections as part of a section

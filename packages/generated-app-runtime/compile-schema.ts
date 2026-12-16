@@ -313,7 +313,7 @@ function assertSafeOutputDirectory(outDir: string): void {
 export function resolveCatalogPath(
   schemaPath: string,
   explicitCatalogPath?: string,
-  env: NodeJS.ProcessEnv = process.env,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | undefined {
   if (explicitCatalogPath !== undefined) return path.resolve(explicitCatalogPath);
   const envCatalog = env.ARRUSTED_CATALOG_PATH?.trim();
