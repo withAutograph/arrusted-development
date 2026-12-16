@@ -453,7 +453,7 @@ export function stripBundleTransactionBoundary(bundle: string): string {
   const len = bundle.length;
   while (i < len) {
     const ch = bundle[i]!;
-    if (/\s/u.test(ch)) {
+    if (/[ \t\n\r\f\v]/u.test(ch)) {
       i += 1;
       continue;
     }
