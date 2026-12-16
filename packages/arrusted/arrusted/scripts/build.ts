@@ -454,10 +454,7 @@ const themeCssBody = themeCssRaw
 const authCssRaw = readFileSync(path.join(repoRoot, "packages/auth/styles.css"), "utf8");
 const authCssBody = authCssRaw
   .replace(/^@import\s+["'][^"']+["'];\s*/gmu, "")
-  .replace(/^@source\s+["'][^"']+["'];\s*/gmu, "")
-  // Keep auth :root / .dark defaults in @layer theme so consumer theme overrides win cleanly.
-  .replace(/^(:root\s*\{[\s\S]*?^\})/gmu, "@layer theme {\n$1\n}")
-  .replace(/^(\.dark\s*\{[\s\S]*?^\})/gmu, "@layer theme {\n$1\n}");
+  .replace(/^@source\s+["'][^"']+["'];\s*/gmu, "");
 
 const gridCssFiles = [
   "dirty-glyph.css",

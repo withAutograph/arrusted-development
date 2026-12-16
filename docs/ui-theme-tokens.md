@@ -12,7 +12,7 @@ This document defines the public CSS custom property contract shipped by `arrust
 
 `arrusted/ui/styles.css` is precompiled standalone CSS using standard CSS cascade layers (`@layer theme, base, components, utilities;`) with no Preflight reset:
 
-- **In Tailwind CSS v4 apps:** Import `arrusted/ui/styles.css` **before** `@import "tailwindcss";` (and before your theme override stylesheet) so your app's Tailwind theme tokens and utilities win cleanly:
+- **In Tailwind CSS v4 apps:** Import `arrusted/ui/styles.css` **before** `@import "tailwindcss";` (and before your theme override stylesheet) so your app's Tailwind `@theme` tokens and utilities win cleanly:
 
 ```css
 /* app/globals.css (Tailwind CSS v4) */
@@ -37,14 +37,14 @@ This document defines the public CSS custom property contract shipped by `arrust
   --color-action-primary-hover: #1e40af;
   --color-action-primary-ink: #1e3a8a;
   --color-bg-page: #ffffff;
-  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
   --radius-control: 6px;
 }
 ```
 
 ### Custom & Self-Hosted Fonts
 
-Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-sans` and/or `--font-mono` to your family:
+Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-ui` and/or `--font-mono` to your family:
 
 ```css
 @font-face {
@@ -55,7 +55,7 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 }
 
 :root {
-  --font-sans: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
 }
 ```
 
@@ -164,7 +164,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token | Default | Role |
 |---|---|---|
-| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack |
+| `--font-ui` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`) |
+| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Compatibility font token (Arrusted UI components read `--font-ui`) |
 | `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Monospace / code / ID font stack |
 | `--font-weight-normal` | `400` | Regular weight |
 | `--font-weight-medium` | `500` | Medium weight |

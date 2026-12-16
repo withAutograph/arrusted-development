@@ -41,11 +41,12 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
       const palette = Object.fromEntries(
         PALETTE_KEYS.map((key) => [key, resolved("color", PALETTE_TOKENS[key])]),
       ) as Record<ChartPaletteColor, string>;
+      const fontToken = token("--font-ui") ? "--font-ui" : "--font-sans";
       const required = [
         ...Object.values(palette),
         resolved("color", "--color-text-secondary"),
         resolved("color", "--color-border-subtle"),
-        token("--font-sans"),
+        token(fontToken),
         token("--text-caption"),
         token("--radius-xs"),
       ];
@@ -59,7 +60,7 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
         gridLine: resolved("color", "--color-border-subtle"),
         surface: resolved("background-color", "--color-bg-surface") || "#fefefe",
         lineAccent: resolved("color", "--color-chart-line") || palette["chart-2"],
-        fontFamily: resolved("font-family", "--font-sans"),
+        fontFamily: resolved("font-family", fontToken),
         fontSize: cssPixels(resolved("font-size", "--text-caption")),
         cornerRadius: cssPixels(resolved("border-top-left-radius", "--radius-xs")),
       });

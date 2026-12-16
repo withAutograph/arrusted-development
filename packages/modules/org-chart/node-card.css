@@ -17,7 +17,7 @@
   color: var(--color-text-primary);
   /* Pin the family even though :root sets it — keeps stories' iframe
    * cascade defensible if a future decorator stops the inherit chain. */
-  font-family: var(--font-sans);
+  font-family: var(--font-ui);
   transition:
     box-shadow 150ms ease-out,
     border-color 150ms ease-out,

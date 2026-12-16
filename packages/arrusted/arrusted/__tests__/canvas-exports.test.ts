@@ -219,14 +219,22 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(baseStyles).toContain("@layer base");
 
       // Compile the documented Tailwind v4 consumer import pair (styles.css BEFORE tailwindcss)
-      // and verify Tailwind's default --color-blue-* palette does not clobber --color-action-primary.
+      // and verify: (1) Arrusted's --color-action-primary and --font-ui ("Inter") survive Tailwind
+      // defaults, (2) consumer @theme overrides win over Arrusted defaults, and (3) consumer
+      // utilities (e.g. .pt-7) come after Arrusted's .p-4 in @layer utilities.
       const consumerCompiled = await postcss([tailwindcss({ base: distDir })]).process(
-        `@import ${JSON.stringify(distUiStyles)};\n@import "tailwindcss";\n`,
+        `@import ${JSON.stringify(distUiStyles)};\n@import "tailwindcss";\n@source inline("bg-blue-500 p-4 pt-7");\n@theme {\n  --color-action-primary: #1d4ed8;\n}\n`,
         { from: path.join(distDir, "consumer-globals.css") },
       );
-      expect(consumerCompiled.css).toContain("--color-action-primary: #4f5bd5");
-      expect(consumerCompiled.css).not.toMatch(
-        /--color-action-primary:\s*var\(--color-blue-500\)/u,
+      const lastFontUiIdx = consumerCompiled.css.lastIndexOf("--font-ui:");
+      expect(lastFontUiIdx).toBeGreaterThan(-1);
+      expect(consumerCompiled.css.slice(lastFontUiIdx, lastFontUiIdx + 60)).toContain('"Inter"');
+      const defaultIdx = consumerCompiled.css.indexOf("--color-action-primary: #4f5bd5");
+      const overrideIdx = consumerCompiled.css.lastIndexOf("--color-action-primary: #1d4ed8");
+      expect(defaultIdx).toBeGreaterThan(-1);
+      expect(overrideIdx).toBeGreaterThan(defaultIdx);
+      expect(consumerCompiled.css.lastIndexOf(".pt-7")).toBeGreaterThan(
+        consumerCompiled.css.indexOf(".p-4"),
       );
 
       // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.

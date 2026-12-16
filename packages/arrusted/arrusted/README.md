@@ -87,7 +87,7 @@ export default nextAppConfig({});
 
 Import `arrusted/ui/styles.css` in your global stylesheet:
 
-- **Tailwind CSS v4 apps** (import **before** `@import "tailwindcss";` so your theme/utilities win cleanly):
+- **Tailwind CSS v4 apps** (import **before** `@import "tailwindcss";` so your `@theme` tokens and utilities win cleanly):
 
 ```css
 @import "arrusted/ui/styles.css";

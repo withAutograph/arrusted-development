@@ -21,7 +21,10 @@ export function applyHostTheme(
   if (variables)
     for (const name of hostFontVariables) {
       const value = variables[name];
-      if (typeof value === "string" && value.trim() !== "") root.style.setProperty(name, value);
+      if (typeof value === "string" && value.trim() !== "") {
+        root.style.setProperty(name, value);
+        if (name === "--font-sans") root.style.setProperty("--font-ui", value);
+      }
     }
   if (context.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);
 }

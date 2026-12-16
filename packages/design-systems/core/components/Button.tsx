@@ -82,7 +82,7 @@ function baseButtonClass(
     // so the family silently became an invalid weight and clobbered the medium
     // beside it. (Written without the offending class spelled out: Tailwind
     // scans comments too, and would emit the broken rule from this very note.)
-    "inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-sans)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-tight)] enabled:active:translate-y-px",
+    "inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-ui)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-tight)] enabled:active:translate-y-px",
     focusRing,
     intentClass[intent],
     loading ? "cursor-wait opacity-85" : disabled && "cursor-not-allowed opacity-50",

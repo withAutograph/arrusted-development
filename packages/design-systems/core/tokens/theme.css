@@ -89,6 +89,7 @@
   --color-text-filter-indicator: #7a5b00;
   --color-text-filter-indicator-strong: #5a4400;
 
+  --font-ui: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
   --font-weight-normal: 400;
@@ -355,7 +356,7 @@
   :root {
     color: var(--color-text-primary);
     background: var(--color-bg-page);
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
   }
 }
 

@@ -173,7 +173,7 @@ function CanvasBody({
 
   if (session.session === null)
     return (
-      <div className="flex h-full min-h-[var(--space-0)] flex-1 items-center justify-center bg-[var(--color-bg-page)] p-[var(--space-6)] font-[var(--font-sans)] text-[length:var(--text-body)] text-[var(--color-text-muted)]">
+      <div className="flex h-full min-h-[var(--space-0)] flex-1 items-center justify-center bg-[var(--color-bg-page)] p-[var(--space-6)] font-[family-name:var(--font-ui)] text-[length:var(--text-body)] text-[var(--color-text-muted)]">
         {session.status === "error" ? (
           <div className="flex flex-col items-center gap-[var(--space-3)]" role="alert">
             <span>This session could not be loaded.</span>
@@ -813,7 +813,7 @@ function CanvasView({
   );
   return (
     <div
-      className="relative flex h-full min-h-[var(--space-0)] w-full flex-1 flex-col bg-[var(--color-bg-page)] font-[var(--font-sans)]"
+      className="relative flex h-full min-h-[var(--space-0)] w-full flex-1 flex-col bg-[var(--color-bg-page)] font-[family-name:var(--font-ui)]"
       data-canvas
       ref={root}
     >

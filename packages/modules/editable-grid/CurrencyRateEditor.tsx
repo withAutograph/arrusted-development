@@ -185,7 +185,7 @@ function PairEditor({
   return (
     <section
       aria-label={`Currency rates ${sourceCurrency} to ${targetCurrency}`}
-      className="font-[family-name:var(--font-sans)] text-[var(--color-text-primary)]"
+      className="font-[family-name:var(--font-ui)] text-[var(--color-text-primary)]"
     >
       <header className="mb-[var(--space-3)] flex flex-wrap items-center justify-between gap-[var(--space-3)]">
         <Typography as="h2" variant="section-title">

@@ -16,7 +16,7 @@ const sizeClass: Record<Size, string> = {
 };
 
 const controlClass =
-  "w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] font-[family-name:var(--font-sans)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-disabled)]";
+  "w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] font-[family-name:var(--font-ui)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-disabled)]";
 
 export type FieldFrameProps = {
   label?: ReactNode;
