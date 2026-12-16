@@ -184,7 +184,7 @@ for skip_mode in skip runtime_skip; do
 done
 
 readonly workflow="${repo_root}/.github/workflows/ci.yml"
-readonly postgres_image="image: postgres:17"
+readonly postgres_image="image: \${{ vars.CI_POSTGRES_IMAGE || 'public.ecr.aws/docker/library/postgres:17' }}"
 readonly hooks="${repo_root}/.config/hk.pkl"
 require_literal "${runner}" '#!/bin/bash'
 require_literal "${workflow}" 'name: Database (Parity)'
