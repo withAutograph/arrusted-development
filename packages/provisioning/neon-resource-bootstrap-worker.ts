@@ -1124,12 +1124,10 @@ async function recordEffect(
     try {
       await session.checkpoint(sequence, effectId, null, { state: "unknown" });
     } catch (checkpointError) {
-      if (
-        !(
-          checkpointError instanceof Error &&
-          checkpointError.message === "protected_installer_readback_unknown"
-        )
-      )
+      if (!(
+        checkpointError instanceof Error &&
+        checkpointError.message === "protected_installer_readback_unknown"
+      ))
         throw checkpointError;
     }
     throw error;

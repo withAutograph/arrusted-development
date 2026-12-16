@@ -8,6 +8,7 @@ import { NextRequest } from "next/server";
 import { WebNextRequest, WebNextResponse } from "next/dist/server/base-http/web";
 import { NextRequestHint } from "next/dist/server/web/adapter";
 import { handleAction, parseHostHeader } from "next/dist/server/app-render/action-handler";
+import { getServerActionRequestMetadata } from "next/dist/server/lib/server-action-request-meta";
 import { setManifestsSingleton } from "next/dist/server/app-render/manifests-singleton";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrincipalSigner, PRINCIPAL_HEADER } from "../src/policy/identity";
@@ -86,16 +87,18 @@ function nextAction(
   serverActions?: Parameters<typeof handleAction>[0]["serverActions"],
 ) {
   const decodeAction = vi.fn((_data: FormData) => null);
+  const req = new WebNextRequest(
+    new NextRequestHint({
+      input: `https://${serviceHost}${requestTarget}`,
+      page: "/sample/page",
+      init: { method: "POST", headers, body },
+    }),
+  );
   // The multipart decoder is a controlled render dependency. The real pinned
   // Next handler owns the origin check and body parsing before reaching it.
   const input = {
-    req: new WebNextRequest(
-      new NextRequestHint({
-        input: `https://${serviceHost}${requestTarget}`,
-        page: "/sample/page",
-        init: { method: "POST", headers, body },
-      }),
-    ),
+    req,
+    serverActionRequestMetadata: getServerActionRequestMetadata(req),
     res: new WebNextResponse(),
     ComponentMod: {
       createTemporaryReferenceSet: () => new Set(),

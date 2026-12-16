@@ -187,9 +187,9 @@ describe("SearchableListbox", () => {
     );
 
     await user.click(screen.getByRole("combobox", { name: "Project" }));
-    expect(screen.getByRole("listbox", { name: "Project options" })).toHaveStyle({
-      zIndex: "calc(var(--z-overlay) + 1)",
-    });
+    expect(screen.getByRole("listbox", { name: "Project options" }).style.zIndex).toBe(
+      "calc(var(--z-overlay) + 1)",
+    );
   });
 
   it("shows all choices when the query is only displaying the current selection", () => {
