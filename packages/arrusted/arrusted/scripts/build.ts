@@ -405,9 +405,9 @@ for (const file of readdirSync(path.join(distDir, "canvas"))) {
   }
 }
 
-// Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
+// Ensure dist/cli.js never eagerly imports optional peer better-auth (or @better-auth/*) so minimal installs can run --help / compile / migrate.
 const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
-if (/(?:from\s+|import\s*\(\s*|import\s+)["']better-auth/u.test(cliJs)) {
+if (/(?:from\s+|import\s*\(\s*|import\s+)["']@?better-auth/u.test(cliJs)) {
   throw new Error(
     "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
   );
@@ -454,7 +454,8 @@ const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relat
 );
 
 const tailwindSourceCss = [
-  '@import "tailwindcss";',
+  '@import "tailwindcss/theme.css";',
+  '@import "tailwindcss/utilities.css";',
   '@source "../*.js";',
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',

@@ -1,5 +1,3 @@
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { stripBundleTransactionBoundary } from "../server";
 
@@ -22,19 +20,34 @@ describe("stripBundleTransactionBoundary", () => {
     expect(stripped).toContain("do $kernel$");
   });
 
-  it.skipIf(
-    !existsSync(
-      path.resolve(import.meta.dirname, "../../../app/.generated/release/sql-bundle.sql"),
-    ),
-  )("accepts a real compiler-rendered starter sql-bundle.sql", () => {
-    const bundle = readFileSync(
-      path.resolve(import.meta.dirname, "../../../app/.generated/release/sql-bundle.sql"),
-      "utf8",
-    );
+  it("accepts a compiler-shaped SQL bundle with header metadata, preflight block, and PL/pgSQL functions", () => {
+    const bundle = [
+      "-- Autograph generated SQL runtime bundle",
+      "-- schema_version: build-fixture",
+      "do $kernel$",
+      "declare",
+      "  legacy_view record;",
+      "begin",
+      "  for legacy_view in select 1 loop",
+      "    perform 1;",
+      "  end loop;",
+      "end",
+      "$kernel$;",
+      "begin;",
+      "create table if not exists schema_revision (id bigint primary key);",
+      "create or replace function kernel_apply_fixture() returns jsonb language plpgsql as $kernel$",
+      "begin",
+      "  return jsonb_build_object('status', 'ok');",
+      "end;",
+      "$kernel$;",
+      "commit;",
+      "",
+    ].join("\n");
     const stripped = stripBundleTransactionBoundary(bundle);
-    expect(stripped.length).toBeGreaterThan(1000);
     expect(stripped).not.toMatch(/^begin;\s*$/imu);
     expect(stripped).not.toMatch(/^commit;\s*$/imu);
+    expect(stripped).toContain("create table if not exists schema_revision");
+    expect(stripped).toContain("kernel_apply_fixture()");
   });
 
   for (const nested of [

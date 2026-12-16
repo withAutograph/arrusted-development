@@ -235,13 +235,18 @@ function rewriteStagedPaths(
   pathRewrites?: ReadonlyArray<{ from: string; to: string }>,
 ): string {
   if (!pathRewrites || pathRewrites.length === 0) return details;
-  let result = details;
+  const expanded: Array<{ from: string; to: string }> = [];
   for (const { from, to } of pathRewrites) {
-    result = result.replaceAll(from, to);
+    expanded.push({ from, to });
     const rel = path.relative(process.cwd(), from);
     if (rel && rel !== from && !rel.startsWith("..")) {
-      result = result.replaceAll(rel, to);
+      expanded.push({ from: rel, to });
     }
+  }
+  expanded.sort((a, b) => b.from.length - a.from.length);
+  let result = details;
+  for (const { from, to } of expanded) {
+    result = result.replaceAll(from, to);
   }
   return result;
 }

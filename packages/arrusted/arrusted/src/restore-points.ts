@@ -119,14 +119,14 @@ export function classifySubprocessDiagnostic(raw: string): string {
   if (/password authentication failed|no password supplied|fe_sendauth/iu.test(raw)) {
     return "database authentication failed";
   }
-  if (/connection to server .* failed|could not connect to server|connection refused/iu.test(raw)) {
-    return "database connection failed";
+  if (/(?:database|role)\s+"[^"]+"\s+does not exist/iu.test(raw)) {
+    return "target database or role does not exist";
   }
   if (/permission denied|must be owner/iu.test(raw)) {
     return "insufficient database privileges";
   }
-  if (/(?:database|role)\s+"[^"]+"\s+does not exist/iu.test(raw)) {
-    return "target database or role does not exist";
+  if (/connection to server .* failed|could not connect to server|connection refused/iu.test(raw)) {
+    return "database connection failed";
   }
   return "";
 }

@@ -100,6 +100,16 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         "psql: error: connection to server at 127.0.0.1 failed: Connection refused",
       ),
     ).toBe("database connection failed");
+    expect(
+      classifySubprocessDiagnostic(
+        'psql: error: connection to server at 127.0.0.1 failed: FATAL:  database "missing_db" does not exist',
+      ),
+    ).toBe("target database or role does not exist");
+    expect(
+      classifySubprocessDiagnostic(
+        'psql: error: connection to server at 127.0.0.1 failed: FATAL:  role "missing_role" does not exist',
+      ),
+    ).toBe("target database or role does not exist");
   });
 
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
