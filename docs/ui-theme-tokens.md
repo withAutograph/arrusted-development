@@ -44,7 +44,7 @@ This document defines the public CSS custom property contract shipped by `arrust
 
 ### Custom & Self-Hosted Fonts
 
-Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-ui` and/or `--font-mono` to your family:
+Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-ui` and/or `--font-ui-mono` to your family:
 
 ```css
 @font-face {
@@ -165,8 +165,9 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | Token | Default | Role |
 |---|---|---|
 | `--font-ui` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`) |
+| `--font-ui-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
 | `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Compatibility font token (Arrusted UI components read `--font-ui`) |
-| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Monospace / code / ID font stack |
+| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`) |
 | `--font-weight-normal` | `400` | Regular weight |
 | `--font-weight-medium` | `500` | Medium weight |
 | `--font-weight-semibold` | `600` | Semibold weight |
@@ -197,7 +198,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--tracking-normal` | `0` | Default letter spacing |
 | `--tracking-label` | `0.06em` | Uppercase label tracking |
 | `--tracking-micro` | `0.08em` | Micro uppercase tracking |
-| `--tracking-tight` | `-0.02em` | Tight display / title tracking |
+| `--tracking-ui-tight` | `-0.02em` | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`) |
+| `--tracking-tight` | `-0.02em` | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`) |
 
 ---
 
@@ -226,7 +228,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token | Default | Role |
 |---|---|---|
-| `--radius-xs` | `4px` | Tight controls & inline chips |
+| `--radius-ui-xs` | `4px` | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`) |
+| `--radius-xs` | `4px` | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
 | `--radius-badge` | `6px` | Badges, status pills, tags, and KPI pills |
 | `--radius-control` | `6px` | Buttons, inputs, selects |
 | `--radius-panel` | `10px` | Popovers, menus |

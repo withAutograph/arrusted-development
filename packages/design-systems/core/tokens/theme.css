@@ -90,6 +90,7 @@
   --color-text-filter-indicator-strong: #5a4400;
 
   --font-ui: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-ui-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
   --font-weight-normal: 400;
@@ -124,6 +125,7 @@
   --tracking-normal: 0;
   --tracking-label: 0.06em;
   --tracking-micro: 0.08em;
+  --tracking-ui-tight: -0.02em;
   --tracking-tight: -0.02em;
 
   --space-px: 1px;
@@ -139,6 +141,7 @@
   --space-6: 24px;
   --space-8: 32px;
 
+  --radius-ui-xs: 4px;
   --radius-xs: 4px;
   --radius-badge: 6px;
   --radius-control: 6px;
@@ -694,7 +697,7 @@
 
 [data-document-body] a[href^="#merge-field-"] {
   border-bottom: 1px dashed var(--color-document-placeholder-border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-ui-xs);
   padding: 0 var(--space-1);
   background: var(--color-document-placeholder-bg);
   color: var(--color-document-placeholder-ink);

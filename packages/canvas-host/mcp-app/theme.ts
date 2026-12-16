@@ -24,6 +24,7 @@ export function applyHostTheme(
       if (typeof value === "string" && value.trim() !== "") {
         root.style.setProperty(name, value);
         if (name === "--font-sans") root.style.setProperty("--font-ui", value);
+        if (name === "--font-mono") root.style.setProperty("--font-ui-mono", value);
       }
     }
   if (context.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);

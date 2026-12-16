@@ -27,7 +27,7 @@ export function Skeleton(props: SkeletonProps) {
       style={style}
       className={cx(
         "ds-skeleton block",
-        shape === "text" && "h-[var(--size-skeleton-line)] w-full rounded-[var(--radius-xs)]",
+        shape === "text" && "h-[var(--size-skeleton-line)] w-full rounded-[var(--radius-ui-xs)]",
         shape === "block" &&
           "h-full min-h-[var(--size-control-md)] w-full rounded-[var(--radius-control)]",
         shape === "circle" && "size-[var(--size-avatar-md)] shrink-0 rounded-[var(--radius-pill)]",

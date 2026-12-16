@@ -126,8 +126,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
             htmlFor={inputId}
             label={
               <>
-                Type <span className="font-[family-name:var(--font-mono)]">{requireText}</span> to
-                confirm
+                Type <span className="font-[family-name:var(--font-ui-mono)]">{requireText}</span>{" "}
+                to confirm
               </>
             }
           >

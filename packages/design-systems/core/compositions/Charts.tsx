@@ -54,7 +54,7 @@ export function KpiStripComposition(props: { spec: CompositionSpec<"kpi_strip", 
         </div>
       )}
       <div className="mt-[var(--space-1-5)] flex flex-wrap items-baseline gap-[var(--space-2)]">
-        <span className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]">
+        <span className="text-[length:var(--text-record-detail-title)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-ui-tight)] text-[var(--color-text-primary)] [font-variant-numeric:tabular-nums]">
           {item.value}
         </span>
         {item.delta ? (

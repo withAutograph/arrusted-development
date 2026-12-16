@@ -232,7 +232,7 @@ export function DocumentGenerator(props: DocumentGeneratorProps) {
                           type="button"
                           onClick={() => focusField(id)}
                           className={cx(
-                            "rounded-[var(--radius-xs)] text-left underline decoration-dotted underline-offset-2",
+                            "rounded-[var(--radius-ui-xs)] text-left underline decoration-dotted underline-offset-2",
                             focusRing,
                           )}
                         >

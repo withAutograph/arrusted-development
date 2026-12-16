@@ -68,7 +68,7 @@ export function Avatar(props: AvatarProps) {
       data-avatar
       title={decorative ? undefined : name}
       className={cx(
-        "inline-grid shrink-0 select-none place-items-center overflow-hidden rounded-[var(--radius-pill)] font-[var(--font-weight-semibold)] leading-none tracking-tight",
+        "inline-grid shrink-0 select-none place-items-center overflow-hidden rounded-[var(--radius-pill)] font-[var(--font-weight-semibold)] leading-none tracking-[var(--tracking-ui-tight)]",
         sizeClass[size],
         toneClass[tone ?? avatarTone(name)],
         className,

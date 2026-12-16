@@ -68,7 +68,7 @@ export function PairingPanel(props: {
           <>
             <p className="m-[var(--space-0)] text-[length:var(--text-body)] leading-[var(--leading-body)] text-[var(--color-text-secondary)]">
               Your code:{" "}
-              <strong className="font-[family-name:var(--font-mono)] tracking-[var(--tracking-label)]">
+              <strong className="font-[family-name:var(--font-ui-mono)] tracking-[var(--tracking-label)]">
                 {pairing.userCode}
               </strong>
             </p>

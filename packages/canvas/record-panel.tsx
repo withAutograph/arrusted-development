@@ -318,7 +318,7 @@ function ValueSkeleton({ long = false }: { long?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`inline-block h-[var(--size-skeleton-line)] max-w-full animate-pulse rounded-[var(--radius-xs)] bg-[var(--color-bg-skeleton)] align-middle ${
+      className={`inline-block h-[var(--size-skeleton-line)] max-w-full animate-pulse rounded-[var(--radius-ui-xs)] bg-[var(--color-bg-skeleton)] align-middle ${
         long ? "w-[var(--size-skeleton-long)]" : "w-[var(--size-skeleton-short)]"
       }`}
       data-skeleton

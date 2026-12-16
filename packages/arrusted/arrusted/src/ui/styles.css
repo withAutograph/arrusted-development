@@ -1,3 +1,4 @@
+@import "../../../../auth/styles.css";
 @import "../../../../design-systems/core/tokens/theme.css";
 @import "../../../../modules/editable-grid/dirty-glyph.css";
 @import "../../../../modules/editable-grid/diff-cell.css";

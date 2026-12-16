@@ -167,6 +167,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 - `@arrusted/ui/*` → `arrusted/ui/*`
 - `arrusted-auth ...` → `arrusted auth ...`
 - `external_key` and `records:import --key` have been removed — match existing records on any editable `is_unique: true` field (`--match <field>`) or pass `new_record_id`.
+- Theme overrides that previously targeted `--font-sans`, `--font-mono`, `--tracking-tight`, or `--radius-xs` should target `--font-ui`, `--font-ui-mono`, `--tracking-ui-tight`, and `--radius-ui-xs` so they do not collide with Tailwind v4 defaults.
 - Re-run `arrusted compile && arrusted migrate` after upgrading so `.generated/release` and installed SQL functions match `0.2`.
 
 ## Environment Variables

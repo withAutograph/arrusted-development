@@ -229,6 +229,15 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const lastFontUiIdx = consumerCompiled.css.lastIndexOf("--font-ui:");
       expect(lastFontUiIdx).toBeGreaterThan(-1);
       expect(consumerCompiled.css.slice(lastFontUiIdx, lastFontUiIdx + 60)).toContain('"Inter"');
+      for (const [tokenName, expectedValue] of [
+        ["--font-ui-mono", '"SFMono-Regular"'],
+        ["--tracking-ui-tight", "-0.02em"],
+        ["--radius-ui-xs", "4px"],
+      ] as const) {
+        const lastIdx = consumerCompiled.css.lastIndexOf(`${tokenName}:`);
+        expect(lastIdx).toBeGreaterThan(-1);
+        expect(consumerCompiled.css.slice(lastIdx, lastIdx + 80)).toContain(expectedValue);
+      }
       const defaultIdx = consumerCompiled.css.indexOf("--color-action-primary: #4f5bd5");
       const overrideIdx = consumerCompiled.css.lastIndexOf("--color-action-primary: #1d4ed8");
       expect(defaultIdx).toBeGreaterThan(-1);
