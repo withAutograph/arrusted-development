@@ -40,6 +40,11 @@ if (process.env.CI && !detectedHostCliTarget) {
 const suite = databaseURL && detectedHostCliTarget ? test : test.skip;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const expectedPackageVersion = (
+  JSON.parse(
+    readFileSync(path.join(repoRoot, "packages/arrusted/arrusted/package.json"), "utf8"),
+  ) as { version: string }
+).version;
 const scratchRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "arrusted-clean-machine-")));
 const tarballDir = path.join(scratchRoot, "tarballs");
 const isolatedBinDir = path.join(scratchRoot, "isolated-bin");
@@ -360,7 +365,7 @@ suite(
         peerDependencies?: Record<string, string>;
         optionalDependencies?: Record<string, string>;
       };
-      expect(manifest.version).toBe("0.2.0-alpha.1");
+      expect(manifest.version).toBe(expectedPackageVersion);
       expect(manifest.license).toBe(
         manifest.name.startsWith("@arrusted/cli-") ? "MIT AND Apache-2.0" : "MIT",
       );
@@ -386,8 +391,8 @@ suite(
 
       if (manifest.name === "arrusted") {
         expect(manifest.optionalDependencies).toEqual({
-          "@arrusted/cli-darwin-arm64": "0.2.0-alpha.1",
-          "@arrusted/cli-linux-x64": "0.2.0-alpha.1",
+          "@arrusted/cli-darwin-arm64": expectedPackageVersion,
+          "@arrusted/cli-linux-x64": expectedPackageVersion,
         });
         expect(manifest.dependencies).not.toHaveProperty("ag-grid-enterprise");
         expect(manifest.peerDependencies?.["ag-grid-enterprise"]).toBe("33.3.0");
@@ -726,7 +731,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     const buildMeta = JSON.parse(
       readFileSync(path.join(consumerDir, ".generated/build.json"), "utf8"),
     ) as { packageVersion?: string };
-    expect(buildMeta.packageVersion).toBe("0.2.0-alpha.1");
+    expect(buildMeta.packageVersion).toBe(expectedPackageVersion);
 
     const migrationEnv = {
       MIGRATION_DATABASE_URL: ownerDatabaseUrl,

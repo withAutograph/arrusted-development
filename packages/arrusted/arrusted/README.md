@@ -109,7 +109,7 @@ Standard Next.js App Router route map:
 | `app/api/schema/active/route.ts` | `routes.schemaActiveGET` from `createAppRoutes` (`arrusted/routes`) |
 | `app/api/records/route.ts` | `routes.recordsGET` |
 | `app/api/apply/route.ts` | `routes.applyPOST` |
-| `app/api/canvas/route.ts` & `events/route.ts` | `createCanvasHost` (`arrusted/canvas/server`) |
+| `app/api/canvas/read/route.ts` & `events/[sessionId]/route.ts` | `createCanvasHost` (`arrusted/canvas/server`) |
 | `app/api/mcp/route.ts` | Canvas MCP session handler (`arrusted/canvas/server` + `arrusted/canvas/mcp-app`) |
 
 ## Subpath Exports
