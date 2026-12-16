@@ -109,13 +109,9 @@ test("rejects a generated runtime export without a resolvable source target", ()
   );
 });
 
-test("CSV workspace accepts public composition and rejects private and domain coupling", () => {
+test("CSV workspace accepts public composition and rejects private and app coupling", () => {
   const root = fixture();
-  for (const directory of [
-    "packages/csv-workspace",
-    "apps/consumer",
-    "packages/domain-libs/laboratory",
-  ])
+  for (const directory of ["packages/csv-workspace", "apps/consumer"])
     mkdirSync(join(root, directory), { recursive: true });
   writeFileSync(
     join(root, "packages/csv-workspace/package.json"),
@@ -126,10 +122,7 @@ test("CSV workspace accepts public composition and rejects private and domain co
   );
   writeFileSync(join(root, "packages/csv-workspace/index.ts"), "export const Workspace = true;");
   writeFileSync(join(root, "packages/csv-workspace/server.ts"), "export const install = true;");
-  writeFileSync(
-    join(root, "packages/domain-libs/laboratory/index.ts"),
-    "export const model = true;",
-  );
+  writeFileSync(join(root, "apps/consumer/model.ts"), "export const model = true;");
   const consumer = join(root, "apps/consumer/index.ts");
   writeFileSync(
     consumer,
@@ -141,7 +134,7 @@ test("CSV workspace accepts public composition and rejects private and domain co
   writeFileSync(consumer, 'import { install } from "../../packages/csv-workspace/server";');
   writeFileSync(
     join(root, "packages/csv-workspace/server.ts"),
-    'import { model } from "../domain-libs/laboratory"; export const install = model;',
+    'import { model } from "../../apps/consumer/model"; export const install = model;',
   );
   const invalid = createContext(root);
   checkWorkspaceImports(invalid);

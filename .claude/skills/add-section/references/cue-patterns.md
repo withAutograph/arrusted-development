@@ -116,15 +116,27 @@ a different type is also refused.
 
 ## Starter blueprints from `withAutograph/model-home`
 
-Reusable standalone `#AppManifest` CUE domain blueprints (`employee`,
-`customer`, `vendor`, `contractor`, `department`, `location`, etc.) and an
-optional `catalog.json` are published at
+Reusable standalone `#AppManifest` CUE domain blueprints and an optional
+`catalog.json` are published at
 [`withAutograph/model-home`](https://github.com/withAutograph/model-home):
 
-- look up the closest starter blueprint in `withAutograph/model-home` (`schemas/*.cue` or `catalog.json`);
+- **Blueprints (`schemas/<domain>.cue`):** `accounting`, `compensation`,
+  `contractor`, `employee`, `org-assignment`, `position`, `recruiting`,
+  `requisition`, `revenue`, `shared-lookups`, `vendor`
+- **Raw URLs:**
+  - `https://raw.githubusercontent.com/withAutograph/model-home/main/schemas/<domain>.cue`
+  - `https://raw.githubusercontent.com/withAutograph/model-home/main/catalog.json`
+
+When a starter fits:
+
+- fetch or inspect the closest `schemas/<domain>.cue` (or `catalog.json`);
 - write a normal model in `app/schema/app.cue` whose fields reuse the starter's
   field `id`, `label` and `type` for the fields this workflow needs, plus the
-  builder's own fields;
+  builder's own fields (if a schema references `domain_catalog` directly, pass
+  `--catalog`, set `ARRUSTED_CATALOG_PATH`, or place `catalog.json` beside
+  `app/schema/app.cue` — note that `--catalog` overrides `ARRUSTED_CATALOG_PATH`,
+  which overrides a local `catalog.json`, so unset `ARRUSTED_CATALOG_PATH` when
+  relying on a local file);
 - tell the builder it is modeled on the starter rather than linked to it.
 
 Do not write a new CUE lowering for catalog selections as part of a section

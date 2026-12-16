@@ -127,7 +127,8 @@ an employee name field using its library type and label:
 
 ```cue
 // In app/schema/app.cue, include this model alongside Note.
-// domain_catalog is loaded from packages/domain-libs/catalog.json.
+// domain_catalog is loaded from an optional catalog.json (e.g. from withAutograph/model-home,
+// auto-detected beside app.cue or passed via ARRUSTED_CATALOG_PATH / --catalog).
 domain_catalog: #DomainCatalog
 _employee: domain_catalog.models.employee
 // {id: "employee", kind: _employee.kind, label: _employee.label,

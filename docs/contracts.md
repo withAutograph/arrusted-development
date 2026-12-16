@@ -2514,23 +2514,19 @@ cross-app runtime API.
 
 Libraries must not own app-specific matching policy, derived domain values, product workflow rules, or kernel invariants.
 
-Domain libraries (`packages/domain-libs/`) are an app-agnostic, domain-specific layer
-between Libraries and Apps. They own schema definitions, seed vocabulary,
-structural reconciliation shape, and explicit ordered entity identity policies.
-Reusable catalog traversal, validation, relation-graph checks, and canonical
-serialization are owned by `packages/engines/schema-catalog`. Domain libraries
-may import its declarative AST as types only; a boundary check rejects runtime
-imports so reusable vocabulary cannot acquire compiler behavior or policy.
-The neutral `ImportIdentityPolicy` type has one owner in the reusable import
-classification engine. Domain libraries author values against that type; an
-app consuming those values must deterministically validate every imported
-policy against its active schema before compiling rows, including model,
-field, and composite relation-endpoint existence. Missing or malformed policy
-data blocks compilation.
-Generic engines execute those policies; apps import them unchanged and own
-workflow decisions such as lookup creation and fuzzy-match confirmation.
-Domain libraries must not own I/O, derived app values, product workflow rules,
-or kernel invariants.
+Reusable domain blueprints (formerly in-tree `packages/domain-libs/` +
+`packages/engines/schema-catalog`, now published in
+[`withAutograph/model-home`](https://github.com/withAutograph/model-home)) are an
+app-agnostic, optional starter layer between Libraries and Apps. They provide
+copyable `#AppManifest` CUE schemas, optional `catalog.json` seed vocabulary,
+and integration recipes; apps own their active schema and workflow decisions
+after adoption. The neutral `ImportIdentityPolicy` type has one owner in the
+reusable import classification engine; apps consuming imported identity policies
+must deterministically validate every policy against their active schema before
+compiling rows, including model, field, and composite relation-endpoint
+existence (missing or malformed policy data blocks compilation). Domain
+blueprints must not own I/O, derived app values, product workflow rules, or
+kernel invariants.
 
 ## Local Next microfrontend executable resolution
 

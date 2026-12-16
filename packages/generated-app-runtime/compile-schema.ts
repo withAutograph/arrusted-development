@@ -310,6 +310,23 @@ function assertSafeOutputDirectory(outDir: string): void {
   }
 }
 
+export function resolveCatalogPath(
+  schemaPath: string,
+  explicitCatalogPath?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined {
+  if (explicitCatalogPath !== undefined) return path.resolve(explicitCatalogPath);
+  const envCatalog = env.ARRUSTED_CATALOG_PATH?.trim();
+  if (envCatalog) return path.resolve(envCatalog);
+  const resolvedSchema = path.resolve(schemaPath);
+  const schemaDir =
+    existsSync(resolvedSchema) && statSync(resolvedSchema).isDirectory()
+      ? resolvedSchema
+      : path.dirname(resolvedSchema);
+  const localCatalog = path.join(schemaDir, "catalog.json");
+  return existsSync(localCatalog) ? localCatalog : undefined;
+}
+
 export function resolveBuildMetadataPath(outDir: string): string {
   const resolved = path.resolve(outDir);
   return path.basename(resolved) === "release"
@@ -431,9 +448,9 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
         "packages/auth/single-organization-membership.sql",
       ),
   );
+  const resolvedCatalogPath = resolveCatalogPath(options.schemaPath, options.catalogPath);
   let resolvedSelectionCue: string | undefined;
-  let resolvedCatalogPath: string | undefined;
-  if (options.catalogPath !== undefined) {
+  if (resolvedCatalogPath !== undefined) {
     const selectionCue = path.resolve(
       options.appSelectionCuePath ??
         resolveBundledOrRepoAsset(
@@ -444,7 +461,6 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
     if (existsSync(selectionCue)) {
       resolvedSelectionCue = selectionCue;
     }
-    resolvedCatalogPath = path.resolve(options.catalogPath);
   }
   const invocation = resolveCompilerInvocation(options.compilerBinary, options.cueBinary);
   const pkgJsonCandidate = path.join(runtimeDir, "package.json");
