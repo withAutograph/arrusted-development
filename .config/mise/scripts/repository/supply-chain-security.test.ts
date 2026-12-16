@@ -140,9 +140,9 @@ test("Bun audit output rejects invalid UTF-8 and unknown severities", () => {
   ).toThrow();
 });
 
-test("gzip audit output preserves brace-expansion remediation and blocking policy", () => {
+test("gzip audit output preserves remediated advisory and blocking policy", () => {
   const remediated = runDependencyGateFixture(
-    { "brace-expansion": [{ id: 1124334, severity: "high" }] },
+    { postcss: [{ id: 1124252, severity: "high" }] },
     { vulnerabilities: { list: [] } },
     { gzipBunAudit: true },
   );
