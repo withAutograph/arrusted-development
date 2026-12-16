@@ -90,6 +90,166 @@ async function readLinkNames(
 type TargetOption = { id: string; label: string };
 const noOptions: ReadonlyMap<string, readonly TargetOption[]> = new Map();
 
+/** Inline multi-select chip editor for a `relation_list` field with searchable target lookup. */
+function RelationListEditor({
+  client,
+  labels,
+  fieldId,
+  targetId,
+  asOf,
+  sessionId,
+  currentKeys,
+  names,
+  initialOptions,
+  editable,
+  onStage,
+  error,
+}: {
+  client: CanvasClient;
+  labels: LabelIndex;
+  fieldId: string;
+  targetId: string;
+  asOf: string | null;
+  sessionId: string | null;
+  currentKeys: readonly RelationKey[];
+  names: ReadonlyMap<string, string>;
+  initialOptions: readonly TargetOption[];
+  editable: boolean;
+  onStage: (nextKeys: readonly RelationKey[]) => Promise<void>;
+  error: string | null;
+}) {
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState<readonly TargetOption[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!editable || trimmed === "" || asOf === null || sessionId === null) {
+      setSearched(null);
+      return;
+    }
+    const target = labels.modelById(targetId);
+    const title = titleField(target);
+    if (target === undefined || title === undefined) return;
+    let live = true;
+    void client.data
+      .list(target.id, {
+        asOf,
+        work: { sessionId },
+        search: { query: trimmed, fields: [title.name] },
+        orderBy: [{ field: title.name, direction: "asc" }],
+        limit: 100,
+      })
+      .then((items) => {
+        if (live) {
+          setSearched(items.map((item) => ({ id: item.id, label: recordTitle(target, item) })));
+        }
+      })
+      .catch(() => {
+        if (live) setSearched([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, labels, targetId, asOf, sessionId, editable, query]);
+
+  const pool = searched ?? initialOptions;
+  const selectedIds = new Set(currentKeys.map((key) => key.value));
+  const available = pool.filter((option) => !selectedIds.has(option.id));
+  const targetLabel = labels.modelLabel(targetId);
+
+  const runStage = (nextKeys: readonly RelationKey[]) => {
+    setBusy(true);
+    void onStage(nextKeys).finally(() => setBusy(false));
+  };
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-[var(--space-1-5)]"
+      data-relation-list-editor={fieldId}
+    >
+      {currentKeys.length === 0 ? (
+        <span className="text-[var(--color-text-muted)]">Empty</span>
+      ) : (
+        currentKeys.map((key) => {
+          const label =
+            names.get(linkId(targetId, key)) ??
+            pool.find((option) => option.id === key.value)?.label ??
+            initialOptions.find((option) => option.id === key.value)?.label ??
+            "Unknown record";
+          return (
+            <span
+              className="inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-pill)] bg-[var(--color-bg-subtle)] px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-chip={key.value}
+              key={key.value}
+            >
+              <span>{label}</span>
+              {editable ? (
+                <button
+                  aria-label={`Remove ${label}`}
+                  className="ml-[var(--space-0-5)] cursor-pointer border-0 bg-transparent p-[var(--space-0)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                  data-relation-remove={key.value}
+                  disabled={busy}
+                  type="button"
+                  onClick={() =>
+                    runStage(currentKeys.filter((existing) => existing.value !== key.value))
+                  }
+                >
+                  ×
+                </button>
+              ) : null}
+            </span>
+          );
+        })
+      )}
+      {editable ? (
+        <div className="flex flex-wrap items-center gap-[var(--space-1)]">
+          {initialOptions.length >= 100 || query !== "" ? (
+            <input
+              aria-label={`Search ${targetLabel}`}
+              className="h-[var(--size-control-xs)] w-28 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-search={fieldId}
+              placeholder={`Search ${targetLabel}…`}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          ) : null}
+          {available.length > 0 ? (
+            <select
+              aria-label={`Add ${targetLabel}`}
+              className="h-[var(--size-control-xs)] rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-add={fieldId}
+              disabled={busy}
+              value=""
+              onChange={(event) => {
+                const nextId = event.target.value;
+                if (nextId === "") return;
+                runStage([...currentKeys, { type: "record_id", value: nextId }]);
+              }}
+            >
+              <option value="">Add…</option>
+              {available.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+      ) : null}
+      {error !== null ? (
+        <span
+          className="basis-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
+          role="alert"
+        >
+          {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 type Loaded =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -223,7 +383,6 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   const [restoring, setRestoring] = useState(false);
   /** Why the last Restore yours did not happen, by field. */
   const [notRestored, setNotRestored] = useState<{ fieldId: string; message: string } | null>(null);
-  const [stagingField, setStagingField] = useState<string | null>(null);
   const [stageError, setStageError] = useState<{
     identity: string;
     fieldId: string;
@@ -524,94 +683,42 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           origin?.created == null &&
           (source.mutable !== false || committedKeys.length === 0);
         const targetOptions = optionsByTarget.get(targetId) ?? [];
-        const selectedIds = new Set(currentKeys.map((key) => key.value));
-        const available = targetOptions.filter((option) => !selectedIds.has(option.id));
-        const stageNext = (nextKeys: readonly RelationKey[]) => {
-          setStagingField(item.id);
-          setStageError(null);
-          void session
-            .stage([
-              {
-                model_id: model.id,
-                record_id: recordId,
-                field_id: item.id,
-                value: { type: "relation_list", value: [...nextKeys] },
-              },
-            ])
-            .then((outcome) => {
-              if (!outcome.ok)
-                setStageError({ identity, fieldId: item.id, message: outcome.message });
-            })
-            .finally(() => setStagingField(null));
+        const stageNext = async (nextKeys: readonly RelationKey[]) => {
+          setStageError((prev) =>
+            prev?.identity === identity && prev.fieldId === item.id ? null : prev,
+          );
+          const outcome = await session.stage([
+            {
+              model_id: model.id,
+              record_id: recordId,
+              field_id: item.id,
+              value: { type: "relation_list", value: [...nextKeys] },
+            },
+          ]);
+          if (!outcome.ok) {
+            setStageError({ identity, fieldId: item.id, message: outcome.message });
+          }
         };
         return (
-          <div
-            className="flex flex-wrap items-center gap-[var(--space-1-5)]"
-            data-relation-list-editor={item.id}
-          >
-            {currentKeys.length === 0 ? (
-              <span className="text-[var(--color-text-muted)]">Empty</span>
-            ) : (
-              currentKeys.map((key) => {
-                const label =
-                  names.get(linkId(targetId, key)) ??
-                  targetOptions.find((option) => option.id === key.value)?.label ??
-                  "Unknown record";
-                return (
-                  <span
-                    className="inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-pill)] bg-[var(--color-bg-subtle)] px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
-                    data-relation-chip={key.value}
-                    key={key.value}
-                  >
-                    <span>{label}</span>
-                    {editable ? (
-                      <button
-                        aria-label={`Remove ${label}`}
-                        className="ml-[var(--space-0-5)] cursor-pointer border-0 bg-transparent p-[var(--space-0)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
-                        data-relation-remove={key.value}
-                        disabled={stagingField === item.id}
-                        type="button"
-                        onClick={() =>
-                          stageNext(currentKeys.filter((existing) => existing.value !== key.value))
-                        }
-                      >
-                        ×
-                      </button>
-                    ) : null}
-                  </span>
-                );
-              })
-            )}
-            {editable && available.length > 0 ? (
-              <select
-                aria-label={`Add ${labels.modelLabel(targetId)}`}
-                className="h-[var(--size-control-xs)] rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
-                data-relation-add={item.id}
-                disabled={stagingField === item.id}
-                value=""
-                onChange={(event) => {
-                  const nextId = event.target.value;
-                  if (nextId === "") return;
-                  stageNext([...currentKeys, { type: "record_id", value: nextId }]);
-                }}
-              >
-                <option value="">Add…</option>
-                {available.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {stageError?.identity === identity && stageError.fieldId === item.id ? (
-              <span
-                className="basis-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
-                role="alert"
-              >
-                {stageError.message}
-              </span>
-            ) : null}
-          </div>
+          <RelationListEditor
+            asOf={asOf}
+            client={client}
+            currentKeys={currentKeys}
+            editable={editable}
+            error={
+              stageError?.identity === identity && stageError.fieldId === item.id
+                ? stageError.message
+                : null
+            }
+            fieldId={item.id}
+            initialOptions={targetOptions}
+            key={`${identity}:${item.id}`}
+            labels={labels}
+            names={names}
+            sessionId={sessionId}
+            targetId={targetId}
+            onStage={stageNext}
+          />
         );
       },
       values,

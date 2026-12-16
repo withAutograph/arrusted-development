@@ -827,8 +827,8 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
     if (
       artifact.extras !== null &&
       typeof artifact.extras === "object" &&
-      "authorization" in artifact.extras &&
-      (artifact.extras as { authorization?: unknown }).authorization != null
+      "authorization_policy" in artifact.extras &&
+      (artifact.extras as { authorization_policy?: unknown }).authorization_policy != null
     ) {
       console.warn(
         `[arrusted] Warning: schema "${app}" declares an authorization policy. In 0.2, Drafts, Revert, and Canvas Save/Review are unsupported on policy-enabled schemas (planned for 0.3).`,

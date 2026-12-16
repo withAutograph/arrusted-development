@@ -226,4 +226,63 @@ describe("Stage A2 Canvas parity", () => {
     });
     expect(published?.tags).toEqual([{ type: "record_id", value: TAG_2 }]);
   });
+
+  it("searches and adds relation_list targets beyond the first 100 records", async () => {
+    const user = userEvent.setup();
+    const tags = Array.from({ length: 105 }, (_, idx) => {
+      const n = String(idx + 1).padStart(3, "0");
+      return {
+        id: `00000000-0000-4000-8000-000000001${n}`,
+        values: { label: { type: "text" as const, value: `Tag ${n}` } },
+      };
+    });
+    const tag105Id = tags[104]!.id;
+    const memory = createMemoryCanvasClient({
+      definition: manyRelDefinition,
+      rows: {
+        tag: tags,
+        task: [{ id: TASK_1, values: { title: { type: "text", value: "Scale task" } } }],
+      },
+      session: {
+        id: SESSION_REL,
+        title: "Large Target Session",
+        as_of: "2026-11-27",
+        layout: { units: [] },
+      },
+    });
+
+    render(
+      <RecordPanelHarness
+        client={memory.client}
+        sessionId={SESSION_REL}
+        modelId="task"
+        recordId={TASK_1}
+      />,
+    );
+
+    // Search input appears when >= 100 target records exist.
+    const searchInput = await waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('[data-relation-search="tags"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    await user.type(searchInput, "Tag 105");
+
+    await waitFor(() => {
+      const opt = document.querySelector<HTMLOptionElement>(
+        `[data-relation-add="tags"] option[value="${tag105Id}"]`,
+      );
+      expect(opt?.textContent).toBe("Tag 105");
+    });
+
+    const addSelect = document.querySelector<HTMLSelectElement>('[data-relation-add="tags"]')!;
+    await user.selectOptions(addSelect, tag105Id);
+
+    await waitFor(() => {
+      expect(document.querySelector(`[data-relation-chip="${tag105Id}"]`)?.textContent).toContain(
+        "Tag 105",
+      );
+    });
+  });
 });
