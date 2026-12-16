@@ -140,6 +140,7 @@ export type DataDefinition = {
   predecessorCompatibility?: OptionalTextPredecessorCompatibility;
   constraints?: readonly DataConstraint[];
   capabilities?: { versionPreconditions?: true; authorization?: true; workSessions?: true };
+  unsupportedCapabilities?: readonly string[];
   authorization?: DataAuthorization;
   [key: string]: unknown;
 };

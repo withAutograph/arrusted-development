@@ -29,6 +29,7 @@ import {
   relationKey,
   relationKeyFilter,
   relationKeyId,
+  relationKeys,
   shownFields,
   titleField,
   type RelationKey,
@@ -57,10 +58,11 @@ export type RecordDrawerProps = RecordSource & {
 
 const linkId = (target: string, key: RelationKey) => `${target}:${relationKeyId(key)}`;
 const noNames: ReadonlyMap<string, string> = new Map();
+const LINK_READ_BATCH = 10;
 
 /**
- * The names of a record's linked records, in one batch: every distinct link
- * (by target, key type and value) is read at once, by its key. The data
+ * The names of a record's linked records, in bounded batches: every distinct
+ * link (by target, key type and value) is read once, by its key. The data
  * client has no "any of these keys" filter, so a batch is one read per
  * distinct link, never one per value. A link that cannot be read stays
  * unnamed; the record still shows.
@@ -72,18 +74,231 @@ async function readLinkNames(
   links: readonly { target: string; key: RelationKey }[],
 ): Promise<ReadonlyMap<string, string>> {
   const names = new Map<string, string>();
-  await Promise.all(
-    links.map(async (link) => {
-      const target = labels.modelById(link.target);
-      if (target === undefined) return;
-      const [linked] = await client.data
-        .list(target.id, { ...scope, where: [relationKeyFilter(link.key)], limit: 1 })
-        .catch(() => []);
-      if (linked !== undefined)
-        names.set(linkId(link.target, link.key), recordTitle(target, linked));
-    }),
-  );
+  for (let start = 0; start < links.length; start += LINK_READ_BATCH) {
+    await Promise.all(
+      links.slice(start, start + LINK_READ_BATCH).map(async (link) => {
+        const target = labels.modelById(link.target);
+        if (target === undefined) return;
+        const [linked] = await client.data
+          .list(target.id, { ...scope, where: [relationKeyFilter(link.key)], limit: 1 })
+          .catch(() => []);
+        if (linked !== undefined)
+          names.set(linkId(link.target, link.key), recordTitle(target, linked));
+      }),
+    );
+  }
   return names;
+}
+
+type TargetOption = { id: string; label: string };
+const PAGE_SIZE = 100;
+
+/** Inline multi-select chip editor for a `relation_list` field with paginated + searchable target lookup. */
+function RelationListEditor({
+  client,
+  labels,
+  fieldId,
+  targetId,
+  asOf,
+  sessionId,
+  currentKeys,
+  names,
+  editable,
+  onStage,
+  error,
+}: {
+  client: CanvasClient;
+  labels: LabelIndex;
+  fieldId: string;
+  targetId: string;
+  asOf: string | null;
+  sessionId: string | null;
+  currentKeys: readonly RelationKey[];
+  names: ReadonlyMap<string, string>;
+  editable: boolean;
+  onStage: (nextKeys: readonly RelationKey[]) => Promise<void>;
+  error: string | null;
+}) {
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [options, setOptions] = useState<readonly TargetOption[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [searchable, setSearchable] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const target = labels.modelById(targetId);
+  const title = titleField(target);
+  const scopeKey = `${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
+
+  useEffect(() => {
+    setOffset(0);
+  }, [scopeKey]);
+
+  useEffect(() => {
+    if (!editable || target === undefined || asOf === null || sessionId === null) {
+      setOptions([]);
+      setHasMore(false);
+      setLoadingMore(false);
+      return;
+    }
+    const trimmed = query.trim();
+    let live = true;
+    if (offset > 0) setLoadingMore(true);
+    void client.data
+      .list(target.id, {
+        asOf,
+        work: { sessionId },
+        ...(trimmed !== "" && title !== undefined
+          ? { search: { query: trimmed, fields: [title.name] } }
+          : {}),
+        ...(title !== undefined ? { orderBy: [{ field: title.name, direction: "asc" }] } : {}),
+        limit: PAGE_SIZE,
+        offset,
+      })
+      .then((items) => {
+        if (!live) return;
+        const page = items.map((item) => ({ id: item.id, label: recordTitle(target, item) }));
+        setOptions((prev) => {
+          if (offset === 0) return page;
+          const seen = new Set(prev.map((item) => item.id));
+          const next = [...prev];
+          for (const item of page) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              next.push(item);
+            }
+          }
+          return next;
+        });
+        setHasMore(items.length === PAGE_SIZE);
+        if (trimmed === "" && items.length === PAGE_SIZE) setSearchable(true);
+      })
+      .catch(() => {
+        if (!live) return;
+        if (offset === 0) setOptions([]);
+        setHasMore(false);
+      })
+      .finally(() => {
+        if (live) setLoadingMore(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, target, title, asOf, sessionId, editable, query, offset]);
+
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    setOffset(options.length);
+  };
+
+  const selectedIds = new Set(currentKeys.map((key) => key.value));
+  const available = options.filter((option) => !selectedIds.has(option.id));
+  const targetLabel = labels.modelLabel(targetId);
+
+  const runStage = (nextKeys: readonly RelationKey[]) => {
+    setBusy(true);
+    void onStage(nextKeys).finally(() => setBusy(false));
+  };
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-[var(--space-1-5)]"
+      data-relation-list-editor={fieldId}
+    >
+      {currentKeys.length === 0 ? (
+        <span className="text-[var(--color-text-muted)]">Empty</span>
+      ) : (
+        currentKeys.map((key) => {
+          const label =
+            names.get(linkId(targetId, key)) ??
+            options.find((option) => option.id === key.value)?.label ??
+            "Unknown record";
+          return (
+            <span
+              className="inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-pill)] bg-[var(--color-bg-subtle)] px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-chip={key.value}
+              key={key.value}
+            >
+              <span>{label}</span>
+              {editable ? (
+                <button
+                  aria-label={`Remove ${label}`}
+                  className="ml-[var(--space-0-5)] cursor-pointer border-0 bg-transparent p-[var(--space-0)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                  data-relation-remove={key.value}
+                  disabled={busy}
+                  type="button"
+                  onClick={() =>
+                    runStage(currentKeys.filter((existing) => existing.value !== key.value))
+                  }
+                >
+                  ×
+                </button>
+              ) : null}
+            </span>
+          );
+        })
+      )}
+      {editable ? (
+        <div className="flex flex-wrap items-center gap-[var(--space-1)]">
+          {title !== undefined && (searchable || query !== "") ? (
+            <input
+              aria-label={`Search ${targetLabel}`}
+              className="h-[var(--size-control-xs)] w-28 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-search={fieldId}
+              placeholder={`Search ${targetLabel}…`}
+              type="search"
+              value={query}
+              onChange={(event) => {
+                setOffset(0);
+                setQuery(event.target.value);
+              }}
+            />
+          ) : null}
+          {available.length > 0 ? (
+            <select
+              aria-label={`Add ${targetLabel}`}
+              className="h-[var(--size-control-xs)] rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+              data-relation-add={fieldId}
+              disabled={busy}
+              value=""
+              onChange={(event) => {
+                const nextId = event.target.value;
+                if (nextId === "") return;
+                runStage([...currentKeys, { type: "record_id", value: nextId }]);
+              }}
+            >
+              <option value="">Add…</option>
+              {available.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {hasMore ? (
+            <Button
+              data-relation-load-more={fieldId}
+              disabled={loadingMore}
+              intent="ghost"
+              size="xs"
+              onClick={loadMore}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {error !== null ? (
+        <span
+          className="basis-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
+          role="alert"
+        >
+          {error}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 type Loaded =
@@ -217,6 +432,11 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   const [restoring, setRestoring] = useState(false);
   /** Why the last Restore yours did not happen, by field. */
   const [notRestored, setNotRestored] = useState<{ fieldId: string; message: string } | null>(null);
+  const [stageError, setStageError] = useState<{
+    identity: string;
+    fieldId: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (model === undefined || sessionId === null || asOf === null) return;
@@ -245,7 +465,11 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
         (entry) => entry.model_id === model.id && entry.record_id === recordId,
       );
       const links = shownFields(model).flatMap((field) => {
-        if (field.type !== "relation" || typeof field.target_model !== "string") return [];
+        if (
+          (field.type !== "relation" && field.type !== "relation_list") ||
+          typeof field.target_model !== "string"
+        )
+          return [];
         const values = [
           record?.[field.name],
           ...staged
@@ -256,10 +480,9 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
               entry.current_value?.value,
             ]),
         ];
-        return values.flatMap((value): { target: string; key: RelationKey }[] => {
-          const key = relationKey(value);
-          return key === null ? [] : [{ target: field.target_model as string, key }];
-        });
+        return values.flatMap((value): { target: string; key: RelationKey }[] =>
+          relationKeys(value).map((key) => ({ target: field.target_model as string, key })),
+        );
       });
       const names = await readLinkNames(client, labels, { asOf, work }, [
         ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
@@ -296,8 +519,10 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   // While the record itself is still being read, its names are pending too.
   const namesPending =
     loaded.status !== "error" && (loaded.status !== "ready" || loaded.names === null);
-  const pendingLink = (fieldId: string) =>
-    namesPending && fields.find((item) => item.id === fieldId)?.type === "relation";
+  const pendingLink = (fieldId: string) => {
+    const type = model.fields.find((item) => item.id === fieldId)?.type;
+    return namesPending && (type === "relation" || type === "relation_list");
+  };
   const format = (fieldId: string, value: FieldValue | null | undefined): string | null => {
     const field = fields.find((item) => item.id === fieldId);
     if (field === undefined || value == null) return null;
@@ -443,12 +668,70 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
     detail: {
       emptyValueLabel: "Empty",
       // While the record is read, its fields show as skeletons; then only links still being named.
-      renderValue: (item) =>
-        loaded.status === "loading" ? (
-          <ValueSkeleton long={item.id === titleField(model)?.id} />
-        ) : pendingLink(item.id) && values[item.id] !== null ? (
-          <ValueSkeleton />
-        ) : undefined,
+      renderValue: (item) => {
+        if (loaded.status === "loading")
+          return <ValueSkeleton long={item.id === titleField(model)?.id} />;
+        if (pendingLink(item.id) && values[item.id] !== null) return <ValueSkeleton />;
+        const source = model.fields.find((field) => field.id === item.id);
+        if (
+          source?.type !== "relation_list" ||
+          typeof source.target_model !== "string" ||
+          record === null
+        )
+          return undefined;
+        const targetId = source.target_model;
+        const stagedEntry = ownEntries.find((entry) => entry.field_id === item.id);
+        const effectiveValue = stagedEntry !== undefined ? stagedEntry.value : current[item.id];
+        const currentKeys =
+          effectiveValue?.type === "relation_list" ? relationKeys(effectiveValue.value) : [];
+        const committedKeys =
+          stagedEntry !== undefined
+            ? stagedEntry.baseline?.type === "relation_list"
+              ? relationKeys(stagedEntry.baseline.value)
+              : []
+            : currentKeys;
+        const editable =
+          !source.readOnly &&
+          !("expression" in source) &&
+          origin?.created == null &&
+          (source.mutable !== false || committedKeys.length === 0);
+        const stageNext = async (nextKeys: readonly RelationKey[]) => {
+          setStageError((prev) =>
+            prev?.identity === identity && prev.fieldId === item.id ? null : prev,
+          );
+          const outcome = await session.stage([
+            {
+              model_id: model.id,
+              record_id: recordId,
+              field_id: item.id,
+              value: { type: "relation_list", value: [...nextKeys] },
+            },
+          ]);
+          if (!outcome.ok) {
+            setStageError({ identity, fieldId: item.id, message: outcome.message });
+          }
+        };
+        return (
+          <RelationListEditor
+            asOf={asOf}
+            client={client}
+            currentKeys={currentKeys}
+            editable={editable}
+            error={
+              stageError?.identity === identity && stageError.fieldId === item.id
+                ? stageError.message
+                : null
+            }
+            fieldId={item.id}
+            key={`${identity}:${item.id}`}
+            labels={labels}
+            names={names}
+            sessionId={sessionId}
+            targetId={targetId}
+            onStage={stageNext}
+          />
+        );
+      },
       values,
       originalValues,
       fieldNotes,

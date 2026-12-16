@@ -100,13 +100,6 @@ pub fn validate_schema_revision(
 
         match model.kind {
             ModelKind::Entity => {
-                if model.display_field_id.is_some() {
-                    validator.issue(
-                        format!("{model_path}.display_field_id"),
-                        "unexpected_lookup_display_field",
-                        "only lookup models may declare display_field_id",
-                    );
-                }
                 validate_entity_extensions(&mut validator, &model_path, model);
             }
             ModelKind::Lookup => {
@@ -327,6 +320,32 @@ pub fn validate_schema_revision(
                     }
                     Some(_) => {}
                 },
+            }
+        } else if let Some(display_field_id) = model.display_field_id.as_ref() {
+            match model
+                .fields
+                .iter()
+                .find(|field| field.id == *display_field_id)
+            {
+                None => validator.issue(
+                    format!("{model_path}.display_field_id"),
+                    "unknown_entity_display_field",
+                    format!(
+                        "entity display_field_id `{display_field_id}` is not declared on model `{}`",
+                        model.id
+                    ),
+                ),
+                Some(field)
+                    if field.field_type != FieldType::Text
+                        || field.lifecycle != SchemaElementLifecycle::Active =>
+                {
+                    validator.issue(
+                        format!("{model_path}.display_field_id"),
+                        "invalid_entity_display_field",
+                        "entity display_field_id must reference an active text field",
+                    );
+                }
+                Some(_) => {}
             }
         }
 

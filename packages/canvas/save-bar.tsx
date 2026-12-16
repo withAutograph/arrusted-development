@@ -85,8 +85,10 @@ export function SaveBar(props: {
    * canvas places under its top bar. Without it the request is not shown.
    */
   requestSlot?: HTMLElement | null;
+  /** True when the schema's capabilities do not support saving drafts (e.g. policy-enabled in 0.2). */
+  draftsUnsupported?: boolean;
 }) {
-  const { client, session, onSaved, beforeSave, requestSlot } = props;
+  const { client, session, onSaved, beforeSave, requestSlot, draftsUnsupported = false } = props;
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   /** Only an approver may publish, so only they get Save and approve; the host decides. */
@@ -113,6 +115,7 @@ export function SaveBar(props: {
    * is an approver's Save and approve.
    */
   const startSave = (approve = false) => {
+    if (draftsUnsupported) return;
     const revision = session.revision;
     if (revision === null) return;
     if (beforeSave !== undefined && !beforeSave(revision)) return;
@@ -169,7 +172,9 @@ export function SaveBar(props: {
                 <Button
                   className="shrink-0 whitespace-nowrap"
                   data-save-request-save
-                  disabled={count === 0 || saving || session.status !== "ready"}
+                  disabled={
+                    draftsUnsupported || count === 0 || saving || session.status !== "ready"
+                  }
                   intent="primary"
                   size="sm"
                   onClick={() => startSave()}
@@ -204,10 +209,14 @@ export function SaveBar(props: {
         <Button
           className="shrink-0 whitespace-nowrap"
           data-save-approve-button
-          disabled={count === 0 || saving || session.status !== "ready"}
+          disabled={draftsUnsupported || count === 0 || saving || session.status !== "ready"}
           intent="secondary"
           size="sm"
-          title="Saves a draft and publishes it"
+          title={
+            draftsUnsupported
+              ? "Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2"
+              : "Saves a draft and publishes it"
+          }
           aria-label={count === 0 ? "Save and approve" : `Save and approve ${changes(count)}`}
           onClick={() => startSave(true)}
         >
@@ -216,10 +225,14 @@ export function SaveBar(props: {
       ) : null}
       <Button
         data-save-button
-        disabled={count === 0 || saving || session.status !== "ready"}
+        disabled={draftsUnsupported || count === 0 || saving || session.status !== "ready"}
         intent="primary"
         size="sm"
-        title="Saves a draft for review"
+        title={
+          draftsUnsupported
+            ? "Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2"
+            : "Saves a draft for review"
+        }
         // The unsaved-changes pill shows the count; the button says Save (its name keeps the count).
         aria-label={
           saving && confirming === null

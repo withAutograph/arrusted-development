@@ -613,6 +613,46 @@ export async function POST(request: Request) {
 `,
     );
 
+    mkdirSync(path.join(consumerDir, "app/canvas-ssr"), { recursive: true });
+    writeFileSync(
+      path.join(consumerDir, "app/canvas-ssr/canvas-ssr-view.tsx"),
+      `"use client";
+
+import { useMemo } from "react";
+import { Canvas, createMemoryCanvasClient } from "arrusted/canvas";
+import { definition } from "../../.generated/release/data-operations";
+
+export function CanvasSsrView() {
+  const client = useMemo(
+    () =>
+      createMemoryCanvasClient({
+        definition,
+        rows: { company: [], deal: [] },
+        session: {
+          id: "00000000-0000-4000-8000-000000000001",
+          title: "SSR Smoke",
+          as_of: "2026-11-27",
+          layout: { units: [] },
+        },
+      }).client,
+    [],
+  );
+  return <Canvas client={client} sessionId="00000000-0000-4000-8000-000000000001" />;
+}
+`,
+    );
+    writeFileSync(
+      path.join(consumerDir, "app/canvas-ssr/page.tsx"),
+      `import { CanvasSsrView } from "./canvas-ssr-view";
+
+export const dynamic = "force-dynamic";
+
+export default function CanvasSsrPage() {
+  return <CanvasSsrView />;
+}
+`,
+    );
+
     mkdirSync(path.join(consumerDir, "app/companies"), { recursive: true });
     writeFileSync(
       path.join(consumerDir, "app/companies/page.tsx"),
@@ -797,10 +837,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           env: { AUTH_DATABASE_URL: crmDatabaseUrl },
         },
       );
-      const bobCredPath = path.join(
-        consumerDir,
-        ".local/credentials/auth_crm--bob@acme.test.txt",
-      );
+      const bobCredPath = path.join(consumerDir, ".local/credentials/auth_crm--bob@acme.test.txt");
       expect(bobAddOut).toContain(`Temporary password written to ${bobCredPath}`);
       const bobPassword = readFileSync(bobCredPath, "utf8").trim();
       expect(bobPassword.length).toBeGreaterThanOrEqual(16);
@@ -898,6 +935,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       expect(companiesHtmlRes.status).toBe(200);
       const companiesHtml = await companiesHtmlRes.text();
       expect(companiesHtml).toContain("Acme Labs");
+
+      // GET /canvas-ssr (proves direct <Canvas /> mount without ssr: false renders 200 in Next.js SSR!)
+      const canvasSsrRes = await fetch(`${origin}/canvas-ssr`);
+      expect(canvasSsrRes.status).toBe(200);
+      const canvasSsrHtml = await canvasSsrRes.text();
+      expect(canvasSsrHtml).not.toContain("document is not defined");
 
       // `arrusted auth people remove` revokes session & kernel membership immediately
       const removeOut = runClean(

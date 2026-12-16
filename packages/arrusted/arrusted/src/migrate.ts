@@ -352,22 +352,29 @@ function validatePostgresUrlCommon(
   ) {
     throw new Error(`${label} 'channel_binding' must be 'require' when specified.`);
   }
-  const sslmode = url.searchParams.get("sslmode");
+  let sslmode = url.searchParams.get("sslmode");
   if (local) {
     if (sslmode !== "disable") {
       throw new Error(
         `${label} targets localhost and must use sslmode=disable (received sslmode=${sslmode}).`,
       );
     }
-  } else if (sslmode !== "verify-full") {
-    throw new Error(
-      `${label} for '${url.hostname}' uses sslmode=${sslmode}; remote connections require sslmode=verify-full (for example on Neon, replace '?sslmode=require' with '?sslmode=verify-full').`,
-    );
+  } else {
+    // Hosted providers like Neon default to ?sslmode=require; upgrade strictly to verify-full.
+    if (sslmode === "require") {
+      url.searchParams.set("sslmode", "verify-full");
+      sslmode = "verify-full";
+    }
+    if (sslmode !== "verify-full") {
+      throw new Error(
+        `${label} for '${url.hostname}' uses sslmode=${sslmode}; remote connections require sslmode=verify-full.`,
+      );
+    }
   }
   return { local, database, role, password };
 }
 
-function connectionTarget(databaseUrl: string): { url: string; resource: DatabaseTarget } {
+export function connectionTarget(databaseUrl: string): { url: string; resource: DatabaseTarget } {
   let url: URL;
   try {
     url = new URL(databaseUrl);

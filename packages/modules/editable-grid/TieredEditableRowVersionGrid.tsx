@@ -82,7 +82,8 @@ export function TieredEditableRowVersionGrid(props: TieredEditableRowVersionGrid
       .filter(
         (column) =>
           (column.cellEditorParams as { fieldType?: { type?: string } } | undefined)?.fieldType
-            ?.type === "relation",
+            ?.type === "relation" ||
+          (column.context as { relationList?: boolean } | undefined)?.relationList === true,
       )
       .flatMap((column) => (column.colId ? [column.colId] : []));
     if (columns.length > 0) gridApiRef.current?.refreshCells({ force: true, columns });

@@ -209,6 +209,8 @@ export function relationLabelFormatter(
   const labelKey = relationKeyLabeler(options, unknownLabel);
   return (value, fieldValue) => {
     if (fieldValue?.type === "relation") return labelKey(fieldValue.value);
+    if (fieldValue?.type === "relation_list")
+      return fieldValue.value.map((key) => labelKey(key)).join(", ");
     // Only a primitive (the filter list): the bare record id.
     if (typeof value !== "string" || value === "") return "";
     return byKey.get(serializeRecordKey({ type: "record_id", value }))?.label ?? unknownLabel;
@@ -222,7 +224,8 @@ function withRelationTargetDefaults(
   override: FieldOverride | undefined,
   options: BuildSchemaColumnsOptions,
 ): FieldOverride | undefined {
-  if (field.type !== "relation") return override;
+  const fieldType: string = field.type;
+  if (fieldType !== "relation" && fieldType !== "relation_list") return override;
   const target = field.target_model ?? undefined;
   const relationOptions =
     override?.relationOptions ??
@@ -647,10 +650,12 @@ export function buildSchemaColumnDef(
     // Loud-but-safe: warn at column-build time, but render display-only.
     // This avoids coercing structured types like text_list/json through a
     // primitive string editor.
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[editable-grid] no leaf editor mapped for field type "${field.type}" (field "${field.id}"); rendering non-editable column`,
-    );
+    if (override?.editable !== false) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[editable-grid] no leaf editor mapped for field type "${field.type}" (field "${field.id}"); rendering non-editable column`,
+      );
+    }
     const col: ColDef<VisibleRecord> = {
       colId: field.id,
       headerName,
@@ -658,6 +663,7 @@ export function buildSchemaColumnDef(
       valueGetter: ctx.fieldGetter(field.id),
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
+      ...((fieldType as string) === "relation_list" ? { context: { relationList: true } } : {}),
     };
     applySizingOverrides(col, override);
     return col;

@@ -12,7 +12,7 @@ import { formatField } from "@engines/format/index";
 import type { CanvasRecord } from "./client";
 import { formatMoney, formatNumber } from "./money";
 
-/** Column types the shared grid and record panel show; others (relation lists) stay hidden. */
+/** Column types the shared grid and record panel show. */
 const shown = new Set<string>([
   "text",
   "number",
@@ -20,6 +20,7 @@ const shown = new Set<string>([
   "date",
   "datetime",
   "relation",
+  "relation_list",
   "text_list",
   "known_aliases",
   "json",
@@ -77,6 +78,18 @@ export function relationKey(value: unknown): RelationKey | null {
   if (value === null || typeof value !== "object") return null;
   const { type, value: inner } = value as { type?: unknown; value?: unknown };
   return type === "record_id" && typeof inner === "string" ? { type, value: inner } : null;
+}
+
+/** All relation keys a single relation or relation_list value holds. */
+export function relationKeys(value: unknown): RelationKey[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const key = relationKey(item);
+      return key === null ? [] : [key];
+    });
+  }
+  const key = relationKey(value);
+  return key === null ? [] : [key];
 }
 
 /** A relation key as a map key: its type and value. */

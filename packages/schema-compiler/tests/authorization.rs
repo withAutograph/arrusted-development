@@ -496,3 +496,61 @@ fn bounded_model_tables_keep_raw_authorization_guards() {
         );
     }
 }
+
+#[test]
+fn authorization_with_agent_writes_is_rejected_at_compile_time() {
+    let mut manifest = policy_manifest();
+    manifest["agent_writes"] = json!({"default": "draft"});
+    let err = compile(&manifest).unwrap_err();
+    assert_eq!(err.code, "policy_draft_writes_unsupported");
+}
+
+#[test]
+fn entity_display_field_id_accepts_active_text_and_rejects_invalid_targets() {
+    let valid = json!({
+        "app_id": "entity_display",
+        "customer_id": "base",
+        "version": "v1",
+        "models": [{
+            "id": "person",
+            "kind": "entity",
+            "label": "Person",
+            "display_field_id": "full_name",
+            "fields": [
+                {"id": "email", "label": "Email", "type": "text", "is_unique": true},
+                {"id": "full_name", "label": "Full Name", "type": "text", "required": true},
+                {"id": "age", "label": "Age", "type": "number"},
+                {"id": "legacy_name", "label": "Legacy", "type": "text", "lifecycle": "retired"}
+            ]
+        }]
+    });
+    let compiled = compile(&valid).expect("active text display_field_id on entity should compile");
+    assert_eq!(
+        compiled.schema.models[0]
+            .display_field_id
+            .as_ref()
+            .map(|id| id.as_str()),
+        Some("full_name")
+    );
+
+    let mut unknown = valid.clone();
+    unknown["models"][0]["display_field_id"] = json!("missing_field");
+    assert_eq!(
+        compile(&unknown).unwrap_err().code,
+        "unknown_entity_display_field"
+    );
+
+    let mut non_text = valid.clone();
+    non_text["models"][0]["display_field_id"] = json!("age");
+    assert_eq!(
+        compile(&non_text).unwrap_err().code,
+        "invalid_entity_display_field"
+    );
+
+    let mut retired = valid.clone();
+    retired["models"][0]["display_field_id"] = json!("legacy_name");
+    assert_eq!(
+        compile(&retired).unwrap_err().code,
+        "invalid_entity_display_field"
+    );
+}
