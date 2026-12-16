@@ -101,11 +101,23 @@ function checkId(id: string) {
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw new Error("Invalid restore point id.");
 }
 
+const RESTORE_GUARD_MESSAGES = [
+  "Restore requires a database dedicated to the public schema",
+  "Restore refuses to drop extensions installed in or owning objects in the public schema",
+  "Another migration or undo is running",
+  "Migration history changed before restore",
+  "Restored migration history does not match expected predecessor",
+  "Current runtime scope could not be restored",
+] as const;
+
 /**
  * Extract only closed-set, non-sensitive diagnostic categories from libpq subprocess stderr.
  * Never surfaces raw SQL error lines that could contain row values or credentials.
  */
 export function classifySubprocessDiagnostic(raw: string): string {
+  for (const guard of RESTORE_GUARD_MESSAGES) {
+    if (raw.includes(guard)) return guard;
+  }
   const versionMatch =
     /server version:\s*([0-9][0-9.]*)[^;\n]*;[^\n]*?(?:pg_dump|pg_restore|psql)\s+version:\s*([0-9][0-9.]*)/iu.exec(
       raw,

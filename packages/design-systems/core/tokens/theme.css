@@ -351,10 +351,12 @@
   }
 }
 
-:root {
-  color: var(--color-text-primary);
-  background: var(--color-bg-page);
-  font-family: var(--font-sans);
+@layer base {
+  :root {
+    color: var(--color-text-primary);
+    background: var(--color-bg-page);
+    font-family: var(--font-sans);
+  }
 }
 
 /* Skeleton shimmer. A slow sweep across the placeholder fill tells the reader

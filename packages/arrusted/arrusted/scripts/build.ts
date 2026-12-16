@@ -384,6 +384,16 @@ function assertNoEnterpriseLeak(entryFile: string): void {
     }
   }
 }
+function walkDtsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkDtsFiles(fullPath));
+    else if (entry.name.endsWith(".d.ts")) out.push(fullPath);
+  }
+  return out;
+}
+
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
 assertNoEnterpriseLeak(path.join(distDir, "auth/ui.js"));
@@ -391,17 +401,18 @@ for (const file of readdirSync(path.join(distDir, "canvas"))) {
   const fullPath = path.join(distDir, "canvas", file);
   if (file.endsWith(".js") && file !== "charts-advanced.js") {
     assertNoEnterpriseLeak(fullPath);
-  } else if (file.endsWith(".d.ts")) {
-    const dts = readFileSync(fullPath, "utf8");
-    const leak =
-      /(?:from\s+|import\s*\(\s*)["'](@\/|@autograph\/|@contracts|@modules\/|@engines\/|@kernel-client)[^"']*["']/u.exec(
-        dts,
-      );
-    if (leak) {
-      throw new Error(
-        `Build invariant violated: dist/canvas/${file} leaks private workspace declaration import "${leak[0]}".`,
-      );
-    }
+  }
+}
+for (const dtsPath of walkDtsFiles(distDir)) {
+  const dts = readFileSync(dtsPath, "utf8");
+  const leak =
+    /(?:from\s+|import\s*\(\s*)["'](@\/|@autograph\/|@contracts|@modules\/|@engines\/|@kernel-client)[^"']*["']/u.exec(
+      dts,
+    );
+  if (leak) {
+    throw new Error(
+      `Build invariant violated: ${path.relative(pkgRoot, dtsPath)} leaks private workspace declaration import "${leak[0]}".`,
+    );
   }
 }
 
@@ -429,8 +440,9 @@ for (const relPath of [
   }
 }
 
-// 6. Compile standalone dist/ui/styles.css via Tailwind CSS v4 so consumers do not need
-// Tailwind v4 PostCSS configured to get full design tokens, utility classes, and grid/canvas CSS.
+// 6. Compile standalone layered dist/ui/styles.css + opt-in dist/ui/base.css via Tailwind CSS v4
+// so Tailwind v4 consumers can override theme/utilities cleanly and non-Tailwind consumers can opt
+// into Preflight via arrusted/ui/base.css.
 const themeCssRaw = readFileSync(
   path.join(repoRoot, "packages/design-systems/core/tokens/theme.css"),
   "utf8",
@@ -438,6 +450,14 @@ const themeCssRaw = readFileSync(
 const themeCssBody = themeCssRaw
   .replace(/^@import\s+["']tailwindcss["'];\s*/u, "")
   .replace(/^@theme\s*\{/gmu, "@theme static {");
+
+const authCssRaw = readFileSync(path.join(repoRoot, "packages/auth/styles.css"), "utf8");
+const authCssBody = authCssRaw
+  .replace(/^@import\s+["'][^"']+["'];\s*/gmu, "")
+  .replace(/^@source\s+["'][^"']+["'];\s*/gmu, "")
+  // Keep auth :root / .dark defaults in @layer theme so consumer theme overrides win cleanly.
+  .replace(/^(:root\s*\{[\s\S]*?^\})/gmu, "@layer theme {\n$1\n}")
+  .replace(/^(\.dark\s*\{[\s\S]*?^\})/gmu, "@layer theme {\n$1\n}");
 
 const gridCssFiles = [
   "dirty-glyph.css",
@@ -454,12 +474,14 @@ const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relat
 );
 
 const tailwindSourceCss = [
-  '@import "tailwindcss/theme.css";',
-  '@import "tailwindcss/utilities.css";',
+  "@layer theme, base, components, utilities;",
+  '@import "tailwindcss/theme.css" layer(theme);',
+  '@import "tailwindcss/utilities.css" layer(utilities);',
   '@source "../*.js";',
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
   '@source "../auth/**/*.js";',
+  authCssBody.trim(),
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),
   ...orgChartCssFiles.map((css) => css.trim()),
@@ -477,3 +499,16 @@ if (/^\s*@(?:theme|source)\b/mu.test(compiledStyles.css)) {
   );
 }
 writeFileSync(stylesOutPath, compiledStyles.css, "utf8");
+
+const baseSourceCss = readFileSync(path.join(pkgRoot, "src/ui/base.css"), "utf8");
+const baseOutPath = path.join(distDir, "ui/base.css");
+const compiledBase = await postcss([tailwindcss({ base: distDir })]).process(baseSourceCss, {
+  from: baseOutPath,
+  to: baseOutPath,
+});
+if (/^\s*@(?:theme|source)\b/mu.test(compiledBase.css)) {
+  throw new Error(
+    "Build invariant violated: dist/ui/base.css must be precompiled standalone CSS without raw @theme or @source directives.",
+  );
+}
+writeFileSync(baseOutPath, compiledBase.css, "utf8");

@@ -18,14 +18,14 @@ import * as canvasMcpApp from "../src/canvas/mcp-app";
 import * as canvasProtocol from "../src/canvas/protocol";
 import * as canvasServer from "../src/canvas/server";
 
-const distUiEntry = path.resolve(import.meta.dirname, "../dist/ui/index.js");
-const distUiGridAdvanced = path.resolve(import.meta.dirname, "../dist/ui/grid-advanced.js");
-const distUiStyles = path.resolve(import.meta.dirname, "../dist/ui/styles.css");
-const distCanvasEntry = path.resolve(import.meta.dirname, "../dist/canvas/index.js");
-const distCanvasChartsAdvanced = path.resolve(
-  import.meta.dirname,
-  "../dist/canvas/charts-advanced.js",
-);
+const distDir = path.resolve(import.meta.dirname, "../dist");
+const distUiEntry = path.resolve(distDir, "ui/index.js");
+const distUiGridAdvanced = path.resolve(distDir, "ui/grid-advanced.js");
+const distUiStyles = path.resolve(distDir, "ui/styles.css");
+const distUiBase = path.resolve(distDir, "ui/base.css");
+const distCanvasEntry = path.resolve(distDir, "canvas/index.js");
+const distCanvasServerEntry = path.resolve(distDir, "canvas/server.js");
+const distCanvasChartsAdvanced = path.resolve(distDir, "canvas/charts-advanced.js");
 
 afterEach(() => {
   cleanup();
@@ -131,6 +131,19 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         'psql: error: connection to server at 127.0.0.1 failed: FATAL:  role "missing_role" does not exist',
       ),
     ).toBe("target database or role does not exist");
+
+    for (const guard of [
+      "Restore requires a database dedicated to the public schema",
+      "Restore refuses to drop extensions installed in or owning objects in the public schema",
+      "Another migration or undo is running",
+      "Migration history changed before restore",
+      "Restored migration history does not match expected predecessor",
+      "Current runtime scope could not be restored",
+    ]) {
+      expect(classifySubprocessDiagnostic(`psql:-:1: ERROR:  ${guard}\nCONTEXT: PL/pgSQL`)).toBe(
+        guard,
+      );
+    }
   });
 
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
@@ -181,23 +194,57 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(getByTestId("toast-probe").textContent).toBe("ok");
 
       const styles = readFileSync(distUiStyles, "utf8");
+      expect(styles).toContain("@layer theme, base, components, utilities;");
+      expect(styles).toContain("@layer theme");
+      expect(styles).toContain("@layer utilities");
       expect(styles).toContain(".org-chart-canvas");
       expect(styles).toContain(".relation-graph-frame");
       expect(styles).toContain("--color-bg-page");
-      // @theme static guarantees every public token is emitted even if unused by dist/**/*.js.
+      // @theme static guarantees every public token is emitted even if unused by dist/**/*.js,
+      // and theme.css's --color-border is not overwritten by auth's @theme inline.
       expect(styles).toContain("--color-chart-coral");
+      expect(styles).toContain("--color-border: rgba(41, 41, 41, 0.08)");
+      // Auth UI tokens and .auth-page styles are included for standalone arrusted/auth/ui consumers.
+      expect(styles).toContain(".bg-primary");
+      expect(styles).toContain(".bg-card");
+      expect(styles).toContain(".auth-page");
       expect(styles).not.toMatch(/^\s*@(?:theme|source)\b/mu);
+      // Utilities must stay inside @layer utilities, never emitted as unlayered top-level .flex {
+      expect(styles).not.toMatch(/^\.flex\s*\{/mu);
 
-      // Verify dist/canvas/index.js evaluates cleanly in Node (no DOM / SSR safety).
-      const ssrCheck = execFileSync(
+      expect(existsSync(distUiBase)).toBe(true);
+      const baseStyles = readFileSync(distUiBase, "utf8");
+      expect(baseStyles).toContain("@layer base");
+
+      // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.
+      const canvasServerSource = readFileSync(distCanvasServerEntry, "utf8");
+      expect(canvasServerSource).not.toContain("next/server");
+
+      // Verify all Node-platform entries and dist/canvas/index.js evaluate cleanly in native Node ESM.
+      const nodeEsmEntries = [
+        "index.js",
+        "cli.js",
+        "routes.js",
+        "next.js",
+        "canvas/server.js",
+        "canvas/mcp-app.js",
+        "canvas/protocol.js",
+        "canvas/index.js",
+      ].map((rel) => path.resolve(distDir, rel));
+      const esmCheck = execFileSync(
         process.execPath,
         [
+          "--input-type=module",
           "-e",
-          `import(${JSON.stringify(distCanvasEntry)}).then((m) => { if (typeof m.Canvas !== "function") process.exit(1); })`,
+          `const entries = ${JSON.stringify(nodeEsmEntries)};
+for (const entry of entries) {
+  const mod = await import(entry);
+  if (entry.endsWith("canvas/index.js") && typeof mod.Canvas !== "function") process.exit(1);
+}`,
         ],
         { encoding: "utf8" },
       );
-      expect(ssrCheck).toBeDefined();
+      expect(esmCheck).toBeDefined();
 
       const gridAdvanced = readFileSync(distUiGridAdvanced, "utf8");
       expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');

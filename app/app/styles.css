@@ -1,5 +1,5 @@
-@import "tailwindcss";
 @import "arrusted/ui/styles.css";
+@import "tailwindcss";
 @source "./**/*.{ts,tsx}";
 body {
   margin: 0;

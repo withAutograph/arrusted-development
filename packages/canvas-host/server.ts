@@ -15,7 +15,7 @@ import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/next-request-ingress";
+} from "@autograph/platform-microfrontends/verified-request-headers";
 import {
   agentCapabilityAllowed,
   createVerifiedAgentDataContext,

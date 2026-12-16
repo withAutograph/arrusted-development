@@ -8,9 +8,19 @@ import {
   vercelRouteCategoryForApplication,
 } from "../hosting/vercel/observability";
 
-export const VERIFIED_BODY_HEADER = "x-platform-verified-request-body";
-export const VERIFIED_METHOD_HEADER = "x-platform-verified-request-method";
-export const VERIFIED_TARGET_HEADER = "x-platform-verified-request-target";
+import {
+  VERIFIED_BODY_HEADER,
+  VERIFIED_METHOD_HEADER,
+  VERIFIED_TARGET_HEADER,
+  protectedNextActionRequest,
+} from "./verified-request-headers";
+
+export {
+  VERIFIED_BODY_HEADER,
+  VERIFIED_METHOD_HEADER,
+  VERIFIED_TARGET_HEADER,
+  protectedNextActionRequest,
+};
 const VERIFIED_HEADERS = [VERIFIED_BODY_HEADER, VERIFIED_METHOD_HEADER, VERIFIED_TARGET_HEADER];
 type PublicVerification = Omit<
   Parameters<typeof verifyZoneRequestPrincipal>[0],
@@ -230,14 +240,4 @@ export async function readVerifiedNextAppSession(
     organizationId: principal.organizationId,
     organizationRole: principal.organizationRole,
   });
-}
-
-/** Read only after the mandatory proxy has stripped and re-created these headers. */
-export function protectedNextActionRequest(headers: Headers) {
-  const method = headers.get(VERIFIED_METHOD_HEADER);
-  const target = headers.get(VERIFIED_TARGET_HEADER);
-  const bodySha256 = headers.get(VERIFIED_BODY_HEADER);
-  if (method !== "POST" || !target || !/^[A-Za-z0-9_-]{43}$/u.test(bodySha256 ?? ""))
-    throw new Error("Verified Next action ingress is unavailable");
-  return { bodySha256: bodySha256!, headers, method, target };
 }
