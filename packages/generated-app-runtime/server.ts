@@ -537,7 +537,7 @@ export function stripBundleTransactionBoundary(bundle: string): string {
       continue;
     }
     if (ch === "$") {
-      const dollarTag = /\$[a-zA-Z_][a-zA-Z0-9_]*\$|\$\$/uy;
+      const dollarTag = /\$[a-zA-Z_\u0080-\uFFFF][a-zA-Z0-9_\u0080-\uFFFF]*\$|\$\$/uy;
       dollarTag.lastIndex = i;
       const tagMatch = dollarTag.exec(bundle);
       if (tagMatch) {
@@ -548,9 +548,9 @@ export function stripBundleTransactionBoundary(bundle: string): string {
         continue;
       }
     }
-    if (/[a-zA-Z_]/u.test(ch)) {
+    if (/[a-zA-Z_\u0080-\uFFFF]/u.test(ch)) {
       const start = i;
-      while (i < len && /[a-zA-Z0-9_$]/u.test(bundle[i]!)) i += 1;
+      while (i < len && /[a-zA-Z0-9_$\u0080-\uFFFF]/u.test(bundle[i]!)) i += 1;
       if (atStatementStart) {
         const word = bundle.slice(start, i).toLowerCase();
         if (TOP_LEVEL_TX_KEYWORDS.has(word)) {

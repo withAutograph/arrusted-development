@@ -47,6 +47,7 @@ describe("stripBundleTransactionBoundary", () => {
     "prepare transaction 'x';",
     "commit; begin;",
     "-- cr-terminated comment\rcommit; begin;",
+    "create table é$tag$ (x int); commit; begin; drop table é$tag$;",
   ]) {
     it(`rejects nested top-level transaction statement: ${nested}`, () => {
       const bundle = `begin;\nselect 1;\n${nested}\ncommit;\n`;
