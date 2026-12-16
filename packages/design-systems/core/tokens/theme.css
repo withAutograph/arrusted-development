@@ -32,10 +32,10 @@
   --color-bg-page: var(--color-canvas);
   --color-bg-surface: var(--color-surface);
   --color-bg-subtle: #f8f8f8;
-  --color-bg-selected: var(--color-blue-50);
+  --color-bg-selected: #eef0ff;
   --color-bg-hover: rgba(41, 41, 41, 0.04);
   --color-bg-muted: rgba(41, 41, 41, 0.06);
-  --color-bg-accent-soft: var(--color-blue-50);
+  --color-bg-accent-soft: #eef0ff;
   --color-bg-pill-subtle: rgba(41, 41, 41, 0.05);
   --color-bg-skeleton: rgba(41, 41, 41, 0.08);
   --color-bg-toggle-off: rgba(41, 41, 41, 0.16);
@@ -48,9 +48,9 @@
   --color-text-muted: var(--color-ink-500);
   --color-text-disabled: var(--color-ink-300);
   --color-text-inverse: var(--color-surface);
-  --color-action-primary: var(--color-blue-500);
-  --color-action-primary-hover: var(--color-blue-600);
-  --color-action-primary-ink: var(--color-blue-700);
+  --color-action-primary: #4f5bd5;
+  --color-action-primary-hover: #414cc2;
+  --color-action-primary-ink: #3640a8;
   --color-border-subtle: var(--color-border);
   --color-border-strong: var(--color-ink-border-strong);
   --color-status-success: var(--color-success);
@@ -64,9 +64,9 @@
   --color-status-danger-ink: var(--color-danger-ink);
   /* Informational tone. Soft badges and banners pair a tinted fill with the
      darker ink, because the brand blue on white is too light for small text. */
-  --color-status-info: var(--color-blue-500);
-  --color-status-info-bg: var(--color-blue-50);
-  --color-status-info-ink: var(--color-blue-700);
+  --color-status-info: #4f5bd5;
+  --color-status-info-bg: #eef0ff;
+  --color-status-info-ink: #3640a8;
   --color-chart-1: var(--color-chart-blue);
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);

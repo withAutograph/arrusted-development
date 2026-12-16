@@ -2,6 +2,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import tailwindcss from "@tailwindcss/postcss";
+import postcss from "postcss";
 import { createElement } from "react";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -215,6 +217,17 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(existsSync(distUiBase)).toBe(true);
       const baseStyles = readFileSync(distUiBase, "utf8");
       expect(baseStyles).toContain("@layer base");
+
+      // Compile the documented Tailwind v4 consumer import pair (styles.css BEFORE tailwindcss)
+      // and verify Tailwind's default --color-blue-* palette does not clobber --color-action-primary.
+      const consumerCompiled = await postcss([tailwindcss({ base: distDir })]).process(
+        `@import ${JSON.stringify(distUiStyles)};\n@import "tailwindcss";\n`,
+        { from: path.join(distDir, "consumer-globals.css") },
+      );
+      expect(consumerCompiled.css).toContain("--color-action-primary: #4f5bd5");
+      expect(consumerCompiled.css).not.toMatch(
+        /--color-action-primary:\s*var\(--color-blue-500\)/u,
+      );
 
       // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.
       const canvasServerSource = readFileSync(distCanvasServerEntry, "utf8");

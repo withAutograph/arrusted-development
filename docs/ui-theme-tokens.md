@@ -63,7 +63,7 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 
 ## 1. Value / Palette Tokens
 
-Base color values that semantic tokens reference by default. Overriding these at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
+Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, `--color-bg-accent-soft`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
 | Token | Default | Role |
 |---|---|---|
@@ -104,10 +104,10 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-bg-page` | `var(--color-canvas)` | App / page background |
 | `--color-bg-surface` | `var(--color-surface)` | Card, panel, and input surface |
 | `--color-bg-subtle` | `#f8f8f8` | Subtle secondary surface |
-| `--color-bg-selected` | `var(--color-blue-50)` | Selected row / option fill |
+| `--color-bg-selected` | `#eef0ff` | Selected row / option fill |
 | `--color-bg-hover` | `rgba(41, 41, 41, 0.04)` | Interactive hover tint |
 | `--color-bg-muted` | `rgba(41, 41, 41, 0.06)` | Muted control fill |
-| `--color-bg-accent-soft` | `var(--color-blue-50)` | Soft accent highlight |
+| `--color-bg-accent-soft` | `#eef0ff` | Soft accent highlight |
 | `--color-bg-pill-subtle` | `rgba(41, 41, 41, 0.05)` | Subtle pill / badge fill |
 | `--color-bg-skeleton` | `rgba(41, 41, 41, 0.08)` | Skeleton placeholder fill |
 | `--color-bg-toggle-off` | `rgba(41, 41, 41, 0.16)` | Off-state toggle track |
@@ -120,9 +120,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-text-muted` | `var(--color-ink-500)` | Muted metadata & captions |
 | `--color-text-disabled` | `var(--color-ink-300)` | Disabled control text |
 | `--color-text-inverse` | `var(--color-surface)` | Text on dark / accent fills |
-| `--color-action-primary` | `var(--color-blue-500)` | Primary button / focus accent |
-| `--color-action-primary-hover` | `var(--color-blue-600)` | Primary button hover |
-| `--color-action-primary-ink` | `var(--color-blue-700)` | Primary link / accent text |
+| `--color-action-primary` | `#4f5bd5` | Primary button / focus accent |
+| `--color-action-primary-hover` | `#414cc2` | Primary button hover |
+| `--color-action-primary-ink` | `#3640a8` | Primary link / accent text |
 | `--color-border-subtle` | `var(--color-border)` | Default divider / card border |
 | `--color-border-strong` | `var(--color-ink-border-strong)` | Emphasized / input border |
 | `--color-status-success` | `var(--color-success)` | Success indicator |
@@ -134,6 +134,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-status-danger` | `var(--color-danger)` | Error / danger indicator |
 | `--color-status-danger-bg` | `var(--color-danger-bg)` | Error banner / invalid cell fill |
 | `--color-status-danger-ink` | `var(--color-danger-ink)` | Error text |
+| `--color-status-info` | `#4f5bd5` | Informational indicator |
+| `--color-status-info-bg` | `#eef0ff` | Informational banner / badge fill |
+| `--color-status-info-ink` | `#3640a8` | Informational text |
 | `--color-chart-1` | `var(--color-chart-blue)` | Chart series 1 |
 | `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 (categorical / secondary series) |
 | `--color-chart-3` | `var(--color-chart-yellow)` | Chart series 3 |
