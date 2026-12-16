@@ -29,6 +29,7 @@ import {
   relationKey,
   relationKeyFilter,
   relationKeyId,
+  relationKeys,
   shownFields,
   titleField,
   type RelationKey,
@@ -86,6 +87,9 @@ async function readLinkNames(
   return names;
 }
 
+type TargetOption = { id: string; label: string };
+const noOptions: ReadonlyMap<string, readonly TargetOption[]> = new Map();
+
 type Loaded =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -96,6 +100,8 @@ type Loaded =
       read: number;
       /** Linked records' names; null while their read is still out. */
       names: ReadonlyMap<string, string> | null;
+      /** Target options for editable relation_list fields, keyed by target model id. */
+      options: ReadonlyMap<string, readonly TargetOption[]>;
     };
 
 /** A value still being read: a quiet bar in the design system's skeleton tokens. */
@@ -217,6 +223,12 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   const [restoring, setRestoring] = useState(false);
   /** Why the last Restore yours did not happen, by field. */
   const [notRestored, setNotRestored] = useState<{ fieldId: string; message: string } | null>(null);
+  const [stagingField, setStagingField] = useState<string | null>(null);
+  const [stageError, setStageError] = useState<{
+    identity: string;
+    fieldId: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (model === undefined || sessionId === null || asOf === null) return;
@@ -239,13 +251,19 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
         record: record ?? null,
         read: readNumber,
         names: current.identity === identity && current.status === "ready" ? current.names : null,
+        options:
+          current.identity === identity && current.status === "ready" ? current.options : noOptions,
       }));
       // Linked records are named by their title column, by target model, key type and value.
       const staged = session.entries.filter(
         (entry) => entry.model_id === model.id && entry.record_id === recordId,
       );
       const links = shownFields(model).flatMap((field) => {
-        if (field.type !== "relation" || typeof field.target_model !== "string") return [];
+        if (
+          (field.type !== "relation" && field.type !== "relation_list") ||
+          typeof field.target_model !== "string"
+        )
+          return [];
         const values = [
           record?.[field.name],
           ...staged
@@ -256,18 +274,50 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
               entry.current_value?.value,
             ]),
         ];
-        return values.flatMap((value): { target: string; key: RelationKey }[] => {
-          const key = relationKey(value);
-          return key === null ? [] : [{ target: field.target_model as string, key }];
-        });
+        return values.flatMap((value): { target: string; key: RelationKey }[] =>
+          relationKeys(value).map((key) => ({ target: field.target_model as string, key })),
+        );
       });
-      const names = await readLinkNames(client, labels, { asOf, work }, [
-        ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
+      const listTargets = [
+        ...new Set(
+          shownFields(model)
+            .filter(
+              (field) => field.type === "relation_list" && typeof field.target_model === "string",
+            )
+            .map((field) => field.target_model as string),
+        ),
+      ];
+      const [names, optionEntries] = await Promise.all([
+        readLinkNames(client, labels, { asOf, work }, [
+          ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
+        ]),
+        Promise.all(
+          listTargets.map(async (targetId): Promise<[string, readonly TargetOption[]]> => {
+            const target = labels.modelById(targetId);
+            if (target === undefined) return [targetId, []];
+            const title = titleField(target);
+            const items = await client.data
+              .list(target.id, {
+                asOf,
+                work,
+                ...(title === undefined
+                  ? {}
+                  : { orderBy: [{ field: title.name, direction: "asc" }] }),
+                limit: 100,
+              })
+              .catch(() => []);
+            return [
+              targetId,
+              items.map((item) => ({ id: item.id, label: recordTitle(target, item) })),
+            ];
+          }),
+        ),
       ]);
+      const options = new Map(optionEntries);
       if (live)
         setLoaded((current) =>
           current.identity === identity && current.status === "ready"
-            ? { ...current, names }
+            ? { ...current, names, options }
             : current,
         );
     };
@@ -292,12 +342,15 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   // updating, until a read begun after it left shows the value beneath.
   const leaving = left.leaving(loaded.status === "ready" ? loaded.read : null);
   const names = loaded.status === "ready" ? (loaded.names ?? noNames) : noNames;
+  const optionsByTarget = loaded.status === "ready" ? loaded.options : noOptions;
   // Link fields whose names are still being read show a skeleton, not "Unknown record".
   // While the record itself is still being read, its names are pending too.
   const namesPending =
     loaded.status !== "error" && (loaded.status !== "ready" || loaded.names === null);
-  const pendingLink = (fieldId: string) =>
-    namesPending && fields.find((item) => item.id === fieldId)?.type === "relation";
+  const pendingLink = (fieldId: string) => {
+    const type = model.fields.find((item) => item.id === fieldId)?.type;
+    return namesPending && (type === "relation" || type === "relation_list");
+  };
   const format = (fieldId: string, value: FieldValue | null | undefined): string | null => {
     const field = fields.find((item) => item.id === fieldId);
     if (field === undefined || value == null) return null;
@@ -443,12 +496,124 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
     detail: {
       emptyValueLabel: "Empty",
       // While the record is read, its fields show as skeletons; then only links still being named.
-      renderValue: (item) =>
-        loaded.status === "loading" ? (
-          <ValueSkeleton long={item.id === titleField(model)?.id} />
-        ) : pendingLink(item.id) && values[item.id] !== null ? (
-          <ValueSkeleton />
-        ) : undefined,
+      renderValue: (item) => {
+        if (loaded.status === "loading")
+          return <ValueSkeleton long={item.id === titleField(model)?.id} />;
+        if (pendingLink(item.id) && values[item.id] !== null) return <ValueSkeleton />;
+        const source = model.fields.find((field) => field.id === item.id);
+        if (
+          source?.type !== "relation_list" ||
+          typeof source.target_model !== "string" ||
+          record === null
+        )
+          return undefined;
+        const targetId = source.target_model;
+        const stagedEntry = ownEntries.find((entry) => entry.field_id === item.id);
+        const effectiveValue = stagedEntry !== undefined ? stagedEntry.value : current[item.id];
+        const currentKeys =
+          effectiveValue?.type === "relation_list" ? relationKeys(effectiveValue.value) : [];
+        const committedKeys =
+          stagedEntry !== undefined
+            ? stagedEntry.baseline?.type === "relation_list"
+              ? relationKeys(stagedEntry.baseline.value)
+              : []
+            : currentKeys;
+        const editable =
+          !source.readOnly &&
+          !("expression" in source) &&
+          origin?.created == null &&
+          (source.mutable !== false || committedKeys.length === 0);
+        const targetOptions = optionsByTarget.get(targetId) ?? [];
+        const selectedIds = new Set(currentKeys.map((key) => key.value));
+        const available = targetOptions.filter((option) => !selectedIds.has(option.id));
+        const stageNext = (nextKeys: readonly RelationKey[]) => {
+          setStagingField(item.id);
+          setStageError(null);
+          void session
+            .stage([
+              {
+                model_id: model.id,
+                record_id: recordId,
+                field_id: item.id,
+                value: { type: "relation_list", value: [...nextKeys] },
+              },
+            ])
+            .then((outcome) => {
+              if (!outcome.ok)
+                setStageError({ identity, fieldId: item.id, message: outcome.message });
+            })
+            .finally(() => setStagingField(null));
+        };
+        return (
+          <div
+            className="flex flex-wrap items-center gap-[var(--space-1-5)]"
+            data-relation-list-editor={item.id}
+          >
+            {currentKeys.length === 0 ? (
+              <span className="text-[var(--color-text-muted)]">Empty</span>
+            ) : (
+              currentKeys.map((key) => {
+                const label =
+                  names.get(linkId(targetId, key)) ??
+                  targetOptions.find((option) => option.id === key.value)?.label ??
+                  "Unknown record";
+                return (
+                  <span
+                    className="inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-pill)] bg-[var(--color-bg-subtle)] px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+                    data-relation-chip={key.value}
+                    key={key.value}
+                  >
+                    <span>{label}</span>
+                    {editable ? (
+                      <button
+                        aria-label={`Remove ${label}`}
+                        className="ml-[var(--space-0-5)] cursor-pointer border-0 bg-transparent p-[var(--space-0)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
+                        data-relation-remove={key.value}
+                        disabled={stagingField === item.id}
+                        type="button"
+                        onClick={() =>
+                          stageNext(currentKeys.filter((existing) => existing.value !== key.value))
+                        }
+                      >
+                        ×
+                      </button>
+                    ) : null}
+                  </span>
+                );
+              })
+            )}
+            {editable && available.length > 0 ? (
+              <select
+                aria-label={`Add ${labels.modelLabel(targetId)}`}
+                className="h-[var(--size-control-xs)] rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+                data-relation-add={item.id}
+                disabled={stagingField === item.id}
+                value=""
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  if (nextId === "") return;
+                  stageNext([...currentKeys, { type: "record_id", value: nextId }]);
+                }}
+              >
+                <option value="">Add…</option>
+                {available.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+            {stageError?.identity === identity && stageError.fieldId === item.id ? (
+              <span
+                className="basis-full text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
+                role="alert"
+              >
+                {stageError.message}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
       values,
       originalValues,
       fieldNotes,

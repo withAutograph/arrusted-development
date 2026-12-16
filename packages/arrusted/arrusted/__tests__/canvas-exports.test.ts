@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import * as auth from "../src/auth/index";
 import * as authAgent from "../src/auth/agent";
+import { connectionTarget } from "../src/migrate";
 import { classifySubprocessDiagnostic } from "../src/restore-points";
 import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
@@ -82,6 +83,26 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       "postgresql://runtime:secret@ep-demo.us-east-1.aws.neon.tech:5432/starter?sslmode=verify-full",
     );
     expect(hosted.environment).toBe("hosted");
+
+    const neonDefault = canvasServer.runtimeFromDatabaseUrl(
+      "postgresql://runtime:secret@ep-demo.us-east-1.aws.neon.tech:5432/starter?sslmode=require&channel_binding=require",
+    );
+    expect(neonDefault.environment).toBe("hosted");
+    expect(neonDefault.databaseUrl).toContain("sslmode=verify-full");
+    expect(neonDefault.databaseUrl).toContain("channel_binding=require");
+
+    const remoteBare = canvasServer.runtimeFromDatabaseUrl(
+      "postgresql://runtime:secret@ep-demo.us-east-1.aws.neon.tech:5432/starter",
+    );
+    expect(remoteBare.environment).toBe("hosted");
+    expect(remoteBare.databaseUrl).toContain("sslmode=verify-full");
+
+    const migrateNeon = connectionTarget(
+      "postgresql://owner:secret@ep-demo.us-east-1.aws.neon.tech:5432/starter?sslmode=require&channel_binding=require",
+    );
+    expect(migrateNeon.url).toContain("sslmode=verify-full");
+    expect(migrateNeon.url).toContain("channel_binding=require");
+    expect(migrateNeon.resource.environment).toBe("production");
   });
 
   it("classifies libpq subprocess stderr using a closed-set safe allowlist", () => {

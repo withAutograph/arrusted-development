@@ -607,8 +607,17 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 export function runtimeFromDatabaseUrl(databaseUrl: string): VerifiedDataRuntime {
   const url = new URL(databaseUrl);
   const isLoopback = LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
-  if (isLoopback && !url.searchParams.has("sslmode")) {
-    url.searchParams.set("sslmode", "disable");
+  if (isLoopback) {
+    if (!url.searchParams.has("sslmode")) {
+      url.searchParams.set("sslmode", "disable");
+    }
+  } else if (
+    !url.searchParams.has("sslmode") ||
+    (url.searchParams.getAll("sslmode").length === 1 &&
+      url.searchParams.get("sslmode") === "require")
+  ) {
+    // Match arrusted migrate: upgrade missing sslmode or Neon's default ?sslmode=require strictly to verify-full.
+    url.searchParams.set("sslmode", "verify-full");
   }
   const normalizedUrl = url.toString();
   return {

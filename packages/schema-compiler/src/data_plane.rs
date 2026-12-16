@@ -481,13 +481,18 @@ pub fn compile_with_predecessors(
         "changeTypes": schema["change_types"].as_array().ok_or("missing change types")?.iter().map(|change| change["id"].as_str().ok_or("missing change type id").map(str::to_string)).collect::<Result<Vec<_>, _>>()?,
         "constraints": compiled.extras.constraints.iter().map(|constraint| constraint.id.as_str()).collect::<Vec<_>>()
     });
+    let unsupported_capabilities = if authorization.is_null() {
+        json!(["restore", "schema_administration"])
+    } else {
+        json!(["restore", "draft", "revert", "schema_administration"])
+    };
     let mut manifest = json!({"formatVersion":1,"appId":schema["app_id"],"schemaVersion":schema["version"],"models":models,"staticIds":static_ids,
         "writeApiVersion":2,"capabilities":capabilities,"authorization":authorization,"relationInputs":["generated_record","pending_create_in_same_batch","canonical_record_key"],
         "customFields":active_custom_fields,"constraints":constraints,
         "limits":{"pageSize":100,"defaultPageSize":50,"maxOffset":10000,"filters":20,"orderFields":5,"groups":100,"batchSize":100,"payloadBytes":1048576},
         "operators":["eq","ne","lt","lte","gt","gte","contains","isNull"],
         "derivedFields":compiled.extras.derived_fields,
-        "unsupportedCapabilities":["restore","draft","revert","schema_administration"]});
+        "unsupportedCapabilities":unsupported_capabilities});
     if manifest["authorization"].is_null() {
         manifest
             .as_object_mut()

@@ -42,9 +42,9 @@ import {
   naturalRecordOrder,
   moneyDefaults,
   recordTitle,
-  relationKey,
   relationKeyFilter,
   relationKeyId,
+  relationKeys,
   shownFields,
   titleField,
   toVisibleRecord,
@@ -199,6 +199,7 @@ const keyReadBatch = 10;
 const minWidths: Record<string, number> = {
   money_rate: 200,
   relation: 180,
+  relation_list: 200,
   number: 120,
   bool: 100,
   enum: 140,
@@ -418,7 +419,11 @@ function useRelationOptions(
       [
         ...new Set(
           (model === undefined ? [] : shownFields(model))
-            .filter((field) => field.type === "relation" && typeof field.target_model === "string")
+            .filter(
+              (field) =>
+                (field.type === "relation" || field.type === "relation_list") &&
+                typeof field.target_model === "string",
+            )
             .map((field) => field.target_model as string),
         ),
       ].flatMap((id) => {
@@ -481,13 +486,17 @@ function useRelationOptions(
     }
     const missing = new Map<string, [string, RelationKey]>();
     const want = (targetId: string, value: unknown) => {
-      const key = relationKey(value);
-      if (key === null) return;
-      const id = `${targetId}|${relationKeyId(key)}`;
-      if (!known.has(id)) missing.set(id, [targetId, key]);
+      for (const key of relationKeys(value)) {
+        const id = `${targetId}|${relationKeyId(key)}`;
+        if (!known.has(id)) missing.set(id, [targetId, key]);
+      }
     };
     for (const field of shownFields(model)) {
-      if (field.type !== "relation" || typeof field.target_model !== "string") continue;
+      if (
+        (field.type !== "relation" && field.type !== "relation_list") ||
+        typeof field.target_model !== "string"
+      )
+        continue;
       const targetId = field.target_model;
       for (const record of own) want(targetId, record[field.name]);
       for (const entry of entries)
@@ -942,7 +951,9 @@ export function GridUnit({
           field.id,
           {
             headerName: fieldHeader(field),
-            ...(field.readOnly || field.type === "json" ? { editable: false } : {}),
+            ...(field.readOnly || field.type === "json" || field.type === "relation_list"
+              ? { editable: false }
+              : {}),
             // An empty money value starts on the default its note shows.
             ...(field.type === "money_rate"
               ? {

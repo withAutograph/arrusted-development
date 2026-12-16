@@ -591,3 +591,45 @@ fn renamed_table_keeps_identity_and_aliases_without_duplicate_models() {
         .unwrap_err()
         .contains("invalid data model name"));
 }
+
+#[test]
+fn unsupported_capabilities_reflect_authorization_presence() {
+    let compiled = fixture();
+    let generated = data_plane::compile(&compiled).unwrap();
+    assert_eq!(
+        generated["manifest"]["unsupportedCapabilities"],
+        json!(["restore", "schema_administration"])
+    );
+
+    let with_policy = schema_compiler::compile_manifest_json(
+        &json!({
+            "app_id": "policy_caps",
+            "customer_id": "base",
+            "version": "v1",
+            "models": [{
+                "id": "item",
+                "kind": "entity",
+                "label": "Item",
+                "fields": [{"id": "name", "label": "Name", "type": "text", "required": true}]
+            }],
+            "authorization": {
+                "roles": [{"id": "member"}],
+                "grants": [{
+                    "role": "member",
+                    "model": "item",
+                    "operations": ["read", "create", "update"],
+                    "read_fields": ["$id", "$version", "name"],
+                    "write_fields": ["name"],
+                    "record": {"kind": "all"}
+                }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let generated_with_policy = data_plane::compile(&with_policy).unwrap();
+    assert_eq!(
+        generated_with_policy["manifest"]["unsupportedCapabilities"],
+        json!(["restore", "draft", "revert", "schema_administration"])
+    );
+}

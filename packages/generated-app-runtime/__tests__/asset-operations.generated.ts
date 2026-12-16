@@ -2125,7 +2125,7 @@ export const definition = {
     },
     models: ["asset", "employee", "category"],
   },
-  unsupportedCapabilities: ["restore", "draft", "revert", "schema_administration"],
+  unsupportedCapabilities: ["restore", "schema_administration"],
   writeApiVersion: 2,
 } as const satisfies DataDefinition;
 export function createOperations(context: DataContext) {

@@ -120,10 +120,17 @@ function CanvasBody({
   );
   const toast = useToast();
   const [openThread, setOpenThread] = useState<string | null>(null);
+  const draftsUnsupported =
+    Boolean(client.definition.authorization) ||
+    (client.definition.unsupportedCapabilities?.includes("draft") ?? false);
   // View state, never saved: every unit reads pending drafts over mainline
-  // (under the staged values) unless the person turns them off.
+  // (under the staged values) unless the person turns them off or drafts are unsupported.
   const [showDrafts, setShowDrafts] = useState(true);
-  const reads = useMemo(() => withPendingDrafts(client, showDrafts), [client, showDrafts]);
+  const effectiveShowDrafts = !draftsUnsupported && showDrafts;
+  const reads = useMemo(() => {
+    const base = withPendingDrafts(client, effectiveShowDrafts);
+    return draftsUnsupported ? { ...base, drafts: undefined } : base;
+  }, [client, effectiveShowDrafts, draftsUnsupported]);
 
   // The person's selection, as presence the agent reads: debounced, at most
   // 200 targets, and only what names records (a chart bar names none).
@@ -186,11 +193,12 @@ function CanvasBody({
       onFailed={(outcome) => toast.warning(`The thread was not opened. ${failureText(outcome)}`)}
       onOpened={setOpenThread}
     >
-      {client.drafts === undefined ? (
+      {client.drafts === undefined || draftsUnsupported ? (
         <CanvasView
           client={reads}
+          draftsUnsupported={draftsUnsupported}
           openThread={openThread}
-          showDrafts={showDrafts}
+          showDrafts={effectiveShowDrafts}
           onShowDraftsChange={setShowDrafts}
           review={null}
           session={session}
@@ -255,6 +263,8 @@ type ViewProps = {
   /** Whether units read pending drafts (the header's Show drafts). */
   showDrafts: boolean;
   onShowDraftsChange: (showDrafts: boolean) => void;
+  /** True when the schema does not support Drafts/Canvas Save (e.g. policy-enabled in 0.2). */
+  draftsUnsupported?: boolean;
 };
 
 /**
@@ -279,6 +289,7 @@ function CanvasView({
   compact = false,
   showDrafts,
   onShowDraftsChange,
+  draftsUnsupported = false,
 }: ViewProps & {
   /** Review mode's review, for every member when the client has drafts. */
   review: { drafts: CanvasDrafts; controller: DraftReviewController } | null;
@@ -790,6 +801,7 @@ function CanvasView({
   const saveBar = (
     <SaveBar
       beforeSave={beforeSave}
+      draftsUnsupported={draftsUnsupported}
       requestSlot={requestSlot}
       client={client}
       session={session}
@@ -846,7 +858,7 @@ function CanvasView({
               }}
             />
           </span>
-          {compact ? null : (
+          {compact || draftsUnsupported ? null : (
             <span
               className="inline-flex shrink-0 whitespace-nowrap"
               data-show-drafts={showDrafts ? "on" : "off"}
@@ -969,6 +981,16 @@ function CanvasView({
           {headerActions}
         </div>
       </header>
+      {draftsUnsupported ? (
+        <div
+          className="flex shrink-0 items-center border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-warning-soft,var(--color-bg-subtle))] px-[var(--space-3)] py-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-secondary)]"
+          data-drafts-unsupported-banner
+          role="status"
+        >
+          Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2 (planned for
+          0.3).
+        </div>
+      ) : null}
       {compact || reviewing ? null : (
         // What is unsaved and Save, always shown in Work so the plane never
         // moves when the first change arrives.
