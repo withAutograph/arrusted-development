@@ -663,6 +663,7 @@ export function buildSchemaColumnDef(
       valueGetter: ctx.fieldGetter(field.id),
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
+      ...((fieldType as string) === "relation_list" ? { context: { relationList: true } } : {}),
     };
     applySizingOverrides(col, override);
     return col;

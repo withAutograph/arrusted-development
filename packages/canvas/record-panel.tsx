@@ -58,10 +58,11 @@ export type RecordDrawerProps = RecordSource & {
 
 const linkId = (target: string, key: RelationKey) => `${target}:${relationKeyId(key)}`;
 const noNames: ReadonlyMap<string, string> = new Map();
+const LINK_READ_BATCH = 10;
 
 /**
- * The names of a record's linked records, in one batch: every distinct link
- * (by target, key type and value) is read at once, by its key. The data
+ * The names of a record's linked records, in bounded batches: every distinct
+ * link (by target, key type and value) is read once, by its key. The data
  * client has no "any of these keys" filter, so a batch is one read per
  * distinct link, never one per value. A link that cannot be read stays
  * unnamed; the record still shows.
@@ -73,17 +74,19 @@ async function readLinkNames(
   links: readonly { target: string; key: RelationKey }[],
 ): Promise<ReadonlyMap<string, string>> {
   const names = new Map<string, string>();
-  await Promise.all(
-    links.map(async (link) => {
-      const target = labels.modelById(link.target);
-      if (target === undefined) return;
-      const [linked] = await client.data
-        .list(target.id, { ...scope, where: [relationKeyFilter(link.key)], limit: 1 })
-        .catch(() => []);
-      if (linked !== undefined)
-        names.set(linkId(link.target, link.key), recordTitle(target, linked));
-    }),
-  );
+  for (let start = 0; start < links.length; start += LINK_READ_BATCH) {
+    await Promise.all(
+      links.slice(start, start + LINK_READ_BATCH).map(async (link) => {
+        const target = labels.modelById(link.target);
+        if (target === undefined) return;
+        const [linked] = await client.data
+          .list(target.id, { ...scope, where: [relationKeyFilter(link.key)], limit: 1 })
+          .catch(() => []);
+        if (linked !== undefined)
+          names.set(linkId(link.target, link.key), recordTitle(target, linked));
+      }),
+    );
+  }
   return names;
 }
 

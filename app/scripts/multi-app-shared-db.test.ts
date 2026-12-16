@@ -422,19 +422,30 @@ suite(
         `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=verify-full`,
       ),
     ).toThrow(/MIGRATION_DATABASE_URL must use a direct PostgreSQL host \(without '-pooler'\)/);
-    expect(() =>
+    // Neon's default ?sslmode=require upgrades strictly to verify-full on remote hosts.
+    expect(
       runtimeRoles(
         "postgres://neondb_owner:ownerpass@ep-acme-123.us-east-2.aws.neon.tech/acme?sslmode=require",
+        `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=require`,
+      ),
+    ).toEqual({
+      runtimeRole: "crm_app",
+      authRole: "crm_app",
+      runtimeLogins: [{ role: "crm_app", password: rolePassword }],
+    });
+    expect(() =>
+      runtimeRoles(
+        "postgres://neondb_owner:ownerpass@ep-acme-123.us-east-2.aws.neon.tech/acme?sslmode=prefer",
         `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=verify-full`,
       ),
-    ).toThrow(/uses sslmode=require; remote connections require sslmode=verify-full/);
+    ).toThrow(/uses sslmode=prefer; remote connections require sslmode=verify-full/);
     expect(() =>
       runtimeRoles(
         "postgres://neondb_owner:ownerpass@ep-acme-123.us-east-2.aws.neon.tech/acme?sslmode=verify-full",
-        `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=require`,
+        `postgres://crm_app:${rolePassword}@ep-acme-123-pooler.us-east-2.aws.neon.tech/acme?sslmode=prefer`,
       ),
     ).toThrow(
-      /APP_DATABASE_URL.*uses sslmode=require; remote connections require sslmode=verify-full/,
+      /APP_DATABASE_URL.*uses sslmode=prefer; remote connections require sslmode=verify-full/,
     );
     await expect(
       rehearse({
