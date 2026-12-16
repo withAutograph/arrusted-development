@@ -285,4 +285,62 @@ describe("Stage A2 Canvas parity", () => {
       );
     });
   });
+
+  it("paginates duplicate-title relation_list targets beyond the first 100 records", async () => {
+    const user = userEvent.setup();
+    const tags = Array.from({ length: 105 }, (_, idx) => {
+      const n = String(idx + 1).padStart(3, "0");
+      return {
+        id: `00000000-0000-4000-8000-000000002${n}`,
+        values: { label: { type: "text" as const, value: "Shared Label" } },
+      };
+    });
+    const tag105Id = tags[104]!.id;
+    const memory = createMemoryCanvasClient({
+      definition: manyRelDefinition,
+      rows: {
+        tag: tags,
+        task: [{ id: TASK_1, values: { title: { type: "text", value: "Duplicate title task" } } }],
+      },
+      session: {
+        id: SESSION_REL,
+        title: "Paginated Target Session",
+        as_of: "2026-11-27",
+        layout: { units: [] },
+      },
+    });
+
+    render(
+      <RecordPanelHarness
+        client={memory.client}
+        sessionId={SESSION_REL}
+        modelId="task"
+        recordId={TASK_1}
+      />,
+    );
+
+    const loadMoreBtn = await waitFor(() => {
+      const el = document.querySelector<HTMLButtonElement>('[data-relation-load-more="tags"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    await user.click(loadMoreBtn);
+
+    await waitFor(() => {
+      const opt = document.querySelector<HTMLOptionElement>(
+        `[data-relation-add="tags"] option[value="${tag105Id}"]`,
+      );
+      expect(opt?.textContent).toBe("Shared Label");
+    });
+
+    const addSelect = document.querySelector<HTMLSelectElement>('[data-relation-add="tags"]')!;
+    await user.selectOptions(addSelect, tag105Id);
+
+    await waitFor(() => {
+      expect(document.querySelector(`[data-relation-chip="${tag105Id}"]`)?.textContent).toContain(
+        "Shared Label",
+      );
+    });
+  });
 });

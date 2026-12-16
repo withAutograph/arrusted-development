@@ -88,9 +88,9 @@ async function readLinkNames(
 }
 
 type TargetOption = { id: string; label: string };
-const noOptions: ReadonlyMap<string, readonly TargetOption[]> = new Map();
+const PAGE_SIZE = 100;
 
-/** Inline multi-select chip editor for a `relation_list` field with searchable target lookup. */
+/** Inline multi-select chip editor for a `relation_list` field with paginated + searchable target lookup. */
 function RelationListEditor({
   client,
   labels,
@@ -100,7 +100,6 @@ function RelationListEditor({
   sessionId,
   currentKeys,
   names,
-  initialOptions,
   editable,
   onStage,
   error,
@@ -113,49 +112,85 @@ function RelationListEditor({
   sessionId: string | null;
   currentKeys: readonly RelationKey[];
   names: ReadonlyMap<string, string>;
-  initialOptions: readonly TargetOption[];
   editable: boolean;
   onStage: (nextKeys: readonly RelationKey[]) => Promise<void>;
   error: string | null;
 }) {
   const [query, setQuery] = useState("");
-  const [searched, setSearched] = useState<readonly TargetOption[] | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [options, setOptions] = useState<readonly TargetOption[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [searchable, setSearchable] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const target = labels.modelById(targetId);
+  const title = titleField(target);
+  const scopeKey = `${targetId}|${asOf ?? ""}|${sessionId ?? ""}|${editable ? "1" : "0"}|${query.trim()}`;
+
   useEffect(() => {
-    const trimmed = query.trim();
-    if (!editable || trimmed === "" || asOf === null || sessionId === null) {
-      setSearched(null);
+    setOffset(0);
+  }, [scopeKey]);
+
+  useEffect(() => {
+    if (!editable || target === undefined || asOf === null || sessionId === null) {
+      setOptions([]);
+      setHasMore(false);
+      setLoadingMore(false);
       return;
     }
-    const target = labels.modelById(targetId);
-    const title = titleField(target);
-    if (target === undefined || title === undefined) return;
+    const trimmed = query.trim();
     let live = true;
+    if (offset > 0) setLoadingMore(true);
     void client.data
       .list(target.id, {
         asOf,
         work: { sessionId },
-        search: { query: trimmed, fields: [title.name] },
-        orderBy: [{ field: title.name, direction: "asc" }],
-        limit: 100,
+        ...(trimmed !== "" && title !== undefined
+          ? { search: { query: trimmed, fields: [title.name] } }
+          : {}),
+        ...(title !== undefined ? { orderBy: [{ field: title.name, direction: "asc" }] } : {}),
+        limit: PAGE_SIZE,
+        offset,
       })
       .then((items) => {
-        if (live) {
-          setSearched(items.map((item) => ({ id: item.id, label: recordTitle(target, item) })));
-        }
+        if (!live) return;
+        const page = items.map((item) => ({ id: item.id, label: recordTitle(target, item) }));
+        setOptions((prev) => {
+          if (offset === 0) return page;
+          const seen = new Set(prev.map((item) => item.id));
+          const next = [...prev];
+          for (const item of page) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              next.push(item);
+            }
+          }
+          return next;
+        });
+        setHasMore(items.length === PAGE_SIZE);
+        if (trimmed === "" && items.length === PAGE_SIZE) setSearchable(true);
       })
       .catch(() => {
-        if (live) setSearched([]);
+        if (!live) return;
+        if (offset === 0) setOptions([]);
+        setHasMore(false);
+      })
+      .finally(() => {
+        if (live) setLoadingMore(false);
       });
     return () => {
       live = false;
     };
-  }, [client, labels, targetId, asOf, sessionId, editable, query]);
+  }, [client, target, title, asOf, sessionId, editable, query, offset]);
 
-  const pool = searched ?? initialOptions;
+  const loadMore = () => {
+    if (loadingMore || !hasMore) return;
+    setOffset(options.length);
+  };
+
   const selectedIds = new Set(currentKeys.map((key) => key.value));
-  const available = pool.filter((option) => !selectedIds.has(option.id));
+  const available = options.filter((option) => !selectedIds.has(option.id));
   const targetLabel = labels.modelLabel(targetId);
 
   const runStage = (nextKeys: readonly RelationKey[]) => {
@@ -174,8 +209,7 @@ function RelationListEditor({
         currentKeys.map((key) => {
           const label =
             names.get(linkId(targetId, key)) ??
-            pool.find((option) => option.id === key.value)?.label ??
-            initialOptions.find((option) => option.id === key.value)?.label ??
+            options.find((option) => option.id === key.value)?.label ??
             "Unknown record";
           return (
             <span
@@ -204,7 +238,7 @@ function RelationListEditor({
       )}
       {editable ? (
         <div className="flex flex-wrap items-center gap-[var(--space-1)]">
-          {initialOptions.length >= 100 || query !== "" ? (
+          {title !== undefined && (searchable || query !== "") ? (
             <input
               aria-label={`Search ${targetLabel}`}
               className="h-[var(--size-control-xs)] w-28 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
@@ -212,7 +246,10 @@ function RelationListEditor({
               placeholder={`Search ${targetLabel}…`}
               type="search"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setOffset(0);
+                setQuery(event.target.value);
+              }}
             />
           ) : null}
           {available.length > 0 ? (
@@ -235,6 +272,17 @@ function RelationListEditor({
                 </option>
               ))}
             </select>
+          ) : null}
+          {hasMore ? (
+            <Button
+              data-relation-load-more={fieldId}
+              disabled={loadingMore}
+              intent="ghost"
+              size="xs"
+              onClick={loadMore}
+            >
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
           ) : null}
         </div>
       ) : null}
@@ -260,8 +308,6 @@ type Loaded =
       read: number;
       /** Linked records' names; null while their read is still out. */
       names: ReadonlyMap<string, string> | null;
-      /** Target options for editable relation_list fields, keyed by target model id. */
-      options: ReadonlyMap<string, readonly TargetOption[]>;
     };
 
 /** A value still being read: a quiet bar in the design system's skeleton tokens. */
@@ -410,8 +456,6 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
         record: record ?? null,
         read: readNumber,
         names: current.identity === identity && current.status === "ready" ? current.names : null,
-        options:
-          current.identity === identity && current.status === "ready" ? current.options : noOptions,
       }));
       // Linked records are named by their title column, by target model, key type and value.
       const staged = session.entries.filter(
@@ -437,46 +481,13 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           relationKeys(value).map((key) => ({ target: field.target_model as string, key })),
         );
       });
-      const listTargets = [
-        ...new Set(
-          shownFields(model)
-            .filter(
-              (field) => field.type === "relation_list" && typeof field.target_model === "string",
-            )
-            .map((field) => field.target_model as string),
-        ),
-      ];
-      const [names, optionEntries] = await Promise.all([
-        readLinkNames(client, labels, { asOf, work }, [
-          ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
-        ]),
-        Promise.all(
-          listTargets.map(async (targetId): Promise<[string, readonly TargetOption[]]> => {
-            const target = labels.modelById(targetId);
-            if (target === undefined) return [targetId, []];
-            const title = titleField(target);
-            const items = await client.data
-              .list(target.id, {
-                asOf,
-                work,
-                ...(title === undefined
-                  ? {}
-                  : { orderBy: [{ field: title.name, direction: "asc" }] }),
-                limit: 100,
-              })
-              .catch(() => []);
-            return [
-              targetId,
-              items.map((item) => ({ id: item.id, label: recordTitle(target, item) })),
-            ];
-          }),
-        ),
+      const names = await readLinkNames(client, labels, { asOf, work }, [
+        ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
       ]);
-      const options = new Map(optionEntries);
       if (live)
         setLoaded((current) =>
           current.identity === identity && current.status === "ready"
-            ? { ...current, names, options }
+            ? { ...current, names }
             : current,
         );
     };
@@ -501,7 +512,6 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
   // updating, until a read begun after it left shows the value beneath.
   const leaving = left.leaving(loaded.status === "ready" ? loaded.read : null);
   const names = loaded.status === "ready" ? (loaded.names ?? noNames) : noNames;
-  const optionsByTarget = loaded.status === "ready" ? loaded.options : noOptions;
   // Link fields whose names are still being read show a skeleton, not "Unknown record".
   // While the record itself is still being read, its names are pending too.
   const namesPending =
@@ -682,7 +692,6 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           !("expression" in source) &&
           origin?.created == null &&
           (source.mutable !== false || committedKeys.length === 0);
-        const targetOptions = optionsByTarget.get(targetId) ?? [];
         const stageNext = async (nextKeys: readonly RelationKey[]) => {
           setStageError((prev) =>
             prev?.identity === identity && prev.fieldId === item.id ? null : prev,
@@ -711,7 +720,6 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
                 : null
             }
             fieldId={item.id}
-            initialOptions={targetOptions}
             key={`${identity}:${item.id}`}
             labels={labels}
             names={names}
