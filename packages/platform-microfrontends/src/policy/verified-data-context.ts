@@ -68,7 +68,8 @@ const assertRuntime = (runtime: VerifiedDataRuntime) => {
     url.searchParams.getAll("sslmode").length === 1,
     url.searchParams.get("sslmode") ===
       (runtime.environment === "local" ? "disable" : "verify-full"),
-    runtime.environment !== "local" || runtime.hostname === "127.0.0.1",
+    runtime.environment !== "local" ||
+      ["127.0.0.1", "localhost", "[::1]", "::1"].includes(runtime.hostname.toLowerCase()),
     [...url.searchParams.keys()].every((key) => ["sslmode", "channel_binding"].includes(key)),
     url.searchParams.getAll("channel_binding").length <= 1,
     !url.searchParams.has("channel_binding") ||

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import * as auth from "../src/auth/index";
 import * as authAgent from "../src/auth/agent";
 import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
@@ -51,6 +53,8 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
     expect(typeof canvasClient.createCanvasHttpClient).toBe("function");
     expect(typeof canvasServer.createCanvasHost).toBe("function");
     expect(canvasProtocol.draftPaths).toBeDefined();
+    expect(typeof auth.createAppAuth).toBe("function");
+    expect("createSingleOrganizationAuth" in auth).toBe(false);
     expect(typeof authAgent.createSingleOrganizationAuth).toBe("function");
     expect(typeof authAgent.withCanvasFrameCors).toBe("function");
     expect(typeof authAgent.agentResourceMetadata).toBe("function");
@@ -60,6 +64,23 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
     expect(typeof authUi.agentAuthClient.signIn.email).toBe("function");
     // oauthProviderClient() registers the oauth2 namespace on the Better Auth client.
     expect(typeof authUi.agentAuthClient.oauth2?.consent).toBe("function");
+
+    const loopbackNoSsl = canvasServer.runtimeFromDatabaseUrl(
+      "postgresql://runtime:secret@127.0.0.1:5432/starter",
+    );
+    expect(loopbackNoSsl.environment).toBe("local");
+    expect(loopbackNoSsl.databaseUrl).toContain("sslmode=disable");
+
+    const localhostNoSsl = canvasServer.runtimeFromDatabaseUrl(
+      "postgresql://runtime:secret@localhost:5432/starter",
+    );
+    expect(localhostNoSsl.environment).toBe("local");
+    expect(localhostNoSsl.databaseUrl).toContain("sslmode=disable");
+
+    const hosted = canvasServer.runtimeFromDatabaseUrl(
+      "postgresql://runtime:secret@ep-demo.us-east-1.aws.neon.tech:5432/starter?sslmode=verify-full",
+    );
+    expect(hosted.environment).toBe("hosted");
   });
 
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
@@ -112,6 +133,19 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const styles = readFileSync(distUiStyles, "utf8");
       expect(styles).toContain(".org-chart-canvas");
       expect(styles).toContain(".relation-graph-frame");
+      expect(styles).toContain("--color-bg-page");
+      expect(styles).not.toMatch(/^\s*@(?:theme|source)\b/mu);
+
+      // Verify dist/canvas/index.js evaluates cleanly in Node (no DOM / SSR safety).
+      const ssrCheck = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `import(${JSON.stringify(distCanvasEntry)}).then((m) => { if (typeof m.Canvas !== "function") process.exit(1); })`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(ssrCheck).toBeDefined();
 
       const gridAdvanced = readFileSync(distUiGridAdvanced, "utf8");
       expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');

@@ -47,13 +47,27 @@ function sha256(value: Buffer): string {
  * Next's app config includes the CUE source and selected immutable release and
  * excludes historical releases inferred from these dynamic filesystem reads.
  */
+function formatMemberMismatch(actual: readonly string[], expected: readonly string[]): string {
+  const expectedSet = new Set(expected);
+  const actualSet = new Set(actual);
+  const unexpected = actual.filter((name) => !expectedSet.has(name));
+  const missing = expected.filter((name) => !actualSet.has(name));
+  const parts: string[] = [];
+  if (unexpected.length > 0) parts.push(`unexpected: [${unexpected.join(", ")}]`);
+  if (missing.length > 0) parts.push(`missing: [${missing.join(", ")}]`);
+  return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+}
+
 export function verifyCheckedRelease(
   releaseDirectory: string,
   sourceCue?: string,
 ): ReleaseManifest {
   const names = readdirSync(releaseDirectory).sort();
-  if (names.join("\n") !== releaseMembers.toSorted().join("\n"))
-    throw new Error(`Generated release ${releaseDirectory} has unexpected or missing members`);
+  const expected = releaseMembers.toSorted();
+  if (names.join("\n") !== expected.join("\n"))
+    throw new Error(
+      `Generated release ${releaseDirectory} has unexpected or missing members${formatMemberMismatch(names, expected)}`,
+    );
   const members = new Map(
     releaseMembers.map((name) => [
       name,
@@ -72,8 +86,12 @@ export function verifyCheckedReleaseMembers(
   members: ReadonlyMap<string, Buffer>,
   sourceCue?: string,
 ): ReleaseManifest {
-  if (members.size !== releaseMembers.length || releaseMembers.some((name) => !members.has(name)))
-    throw new Error("Generated release snapshot has unexpected or missing members");
+  const names = [...members.keys()].sort();
+  const expected = releaseMembers.toSorted();
+  if (names.join("\n") !== expected.join("\n"))
+    throw new Error(
+      `Generated release snapshot has unexpected or missing members${formatMemberMismatch(names, expected)}`,
+    );
   const member = (name: (typeof releaseMembers)[number]) => {
     const value = members.get(name);
     if (!value) throw new Error(`Generated release snapshot is missing ${name}`);

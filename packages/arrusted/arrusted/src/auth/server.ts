@@ -185,8 +185,6 @@ export function createAppAuth(input: AppAuthConfig) {
   };
 }
 
-export const createSingleOrganizationAuth = createAppAuth;
-
 export type AddPersonInput = {
   database: Pool;
   authSchema?: string;

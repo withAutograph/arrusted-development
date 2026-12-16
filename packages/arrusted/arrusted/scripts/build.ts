@@ -10,6 +10,8 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import tailwindcss from "@tailwindcss/postcss";
+import postcss from "postcss";
 import { build as packBuild } from "vite-plus/pack";
 
 const pkgRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -101,7 +103,6 @@ const canvasServerEntries = ["src/canvas/server.ts", "src/canvas/mcp-app.ts"];
 const nodeExternals = [
   "pg",
   "zod",
-  "@libpg-query/parser",
   "@modelcontextprotocol/server",
   "next",
   "react",
@@ -193,15 +194,17 @@ runChecked("bunx", [
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 
-// 2. Pack UI + Canvas + Auth UI browser entries together into dist/ so shared design-system
-// components and React contexts (ToastProvider, SheetProvider) live in a single shared chunk.
+// 2. Pack UI + Canvas + Auth UI entries together into dist/ with platform="neutral" so shared
+// design-system components and React contexts (ToastProvider, SheetProvider) live in a single
+// shared chunk AND Next.js App Router SSR can evaluate "use client" modules in Node without
+// triggering browser-only export conditions (e.g. react-textarea-autosize top-level document access).
 // Keep literal `process.env.NODE_ENV` un-folded so downstream Next.js/Webpack builds and
 // runtime checks (e.g. bootstrapAdvancedGrid, bootstrapAdvancedCharts) evaluate NODE_ENV accurately.
 await packBuild({
   cwd: pkgRoot,
   entry: [...uiEntries, ...canvasClientEntries, ...authUiEntries],
   format: "esm",
-  platform: "browser",
+  platform: "neutral",
   fixedExtension: false,
   dts: false,
   clean: false,
@@ -209,6 +212,12 @@ await packBuild({
   config: false,
   failOnWarn: false,
   deps: { neverBundle: canvasClientExternals },
+  inputOptions: {
+    resolve: {
+      mainFields: ["module", "main"],
+      conditionNames: ["import", "module", "default"],
+    },
+  },
   define: { "process.env.NODE_ENV": "process.env.NODE_ENV" },
 });
 rmSync(path.join(distDir, "style.css"), { force: true });
@@ -398,7 +407,7 @@ for (const file of readdirSync(path.join(distDir, "canvas"))) {
 
 // Ensure dist/cli.js never eagerly imports optional peer better-auth so minimal installs can run --help / compile / migrate.
 const cliJs = readFileSync(path.join(distDir, "cli.js"), "utf8");
-if (cliJs.includes("better-auth")) {
+if (/(?:from\s+|import\s*\(\s*|import\s+)["']better-auth/u.test(cliJs)) {
   throw new Error(
     "Build invariant violated: dist/cli.js must not eagerly import optional peer better-auth.",
   );
@@ -420,7 +429,8 @@ for (const relPath of [
   }
 }
 
-// 6. Bundle Tailwind + editable-grid CSS under dist/ui/styles.css so @source only scans dist/ui/**.
+// 6. Compile standalone dist/ui/styles.css via Tailwind CSS v4 so consumers do not need
+// Tailwind v4 PostCSS configured to get full design tokens, utility classes, and grid/canvas CSS.
 const themeCssRaw = readFileSync(
   path.join(repoRoot, "packages/design-systems/core/tokens/theme.css"),
   "utf8",
@@ -441,7 +451,8 @@ const orgChartCssFiles = ["canvas.css", "org-chart.css", "node-card.css", "relat
   (file) => readFileSync(path.join(repoRoot, "packages/modules/org-chart", file), "utf8"),
 );
 
-const bundledStyles = [
+const tailwindSourceCss = [
+  '@import "tailwindcss";',
   '@source "../*.js";',
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
@@ -452,4 +463,14 @@ const bundledStyles = [
   "",
 ].join("\n\n");
 
-writeFileSync(path.join(distDir, "ui/styles.css"), bundledStyles, "utf8");
+const stylesOutPath = path.join(distDir, "ui/styles.css");
+const compiledStyles = await postcss([tailwindcss({ base: distDir })]).process(tailwindSourceCss, {
+  from: stylesOutPath,
+  to: stylesOutPath,
+});
+if (/^\s*@(?:theme|source)\b/mu.test(compiledStyles.css)) {
+  throw new Error(
+    "Build invariant violated: dist/ui/styles.css must be precompiled standalone CSS without raw @theme or @source directives.",
+  );
+}
+writeFileSync(stylesOutPath, compiledStyles.css, "utf8");

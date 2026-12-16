@@ -496,6 +496,16 @@ async function locked<T>(
   const pool = new Pool({ connectionString: url, max: 1 });
   const client = await pool.connect();
   try {
+    const versionRow = (
+      await client.query<{ server_version_num: string }>("show server_version_num")
+    ).rows[0];
+    const versionNum = Number(versionRow?.server_version_num);
+    if (Number.isFinite(versionNum) && versionNum < 150000) {
+      const major = Math.floor(versionNum / 10000);
+      throw new Error(
+        `PostgreSQL 15 or newer is required (connected to PostgreSQL ${major}). Upgrade PostgreSQL before running arrusted migrate.`,
+      );
+    }
     await verifyDatabaseConnection(client, resource, "migrator");
     if (!(await client.query(lockSQL, [migrationLock])).rows[0]?.acquired)
       throw new Error("Another migration or undo is running. Wait for it to finish, then retry.");

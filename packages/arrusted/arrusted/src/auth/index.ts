@@ -2,7 +2,6 @@ export {
   addPerson,
   createAppAuth,
   createPasswordResetLink,
-  createSingleOrganizationAuth,
   removePerson,
   resetPersonPassword,
   toNextJsHandler,
