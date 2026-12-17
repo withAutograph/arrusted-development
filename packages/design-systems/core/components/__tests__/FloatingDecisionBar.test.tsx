@@ -114,4 +114,23 @@ describe("FloatingDecisionBar", () => {
     expect(onVisible).toHaveBeenCalledTimes(1);
     expect(onSecond).toHaveBeenCalledTimes(1);
   });
+
+  it("ignores Cmd+Enter when the inner action region is hidden via className", async () => {
+    const user = userEvent.setup();
+    const onHiddenClass = vi.fn();
+
+    render(
+      <>
+        <style>{".test-hidden { display: none; }"}</style>
+        <FloatingDecisionBar
+          enablePrimaryShortcut
+          className="test-hidden"
+          actions={[{ id: "approve", label: "Approve", intent: "primary", onClick: onHiddenClass }]}
+        />
+      </>,
+    );
+
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onHiddenClass).not.toHaveBeenCalled();
+  });
 });

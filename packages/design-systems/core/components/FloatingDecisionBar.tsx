@@ -103,7 +103,7 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
       // When focus is inside another decision bar, yield to that focused bar.
       const activeEl =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const focusedBar = activeEl?.closest("[data-floating-decision-bar-wrapper]") ?? null;
+      const focusedBar = activeEl?.closest("[data-floating-decision-bar]") ?? null;
       if (focusedBar && focusedBar !== barRef.current) return;
       const primary =
         actionsRef.current.find((a) => a.isPrimaryShortcut) ??
@@ -118,12 +118,12 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
 
   return (
     <div
-      ref={barRef}
       data-floating-decision-bar-wrapper
       data-position={position}
       className={POSITION_WRAPPER[position]}
     >
       <div
+        ref={barRef}
         role="region"
         aria-label={ariaLabel}
         data-floating-decision-bar
