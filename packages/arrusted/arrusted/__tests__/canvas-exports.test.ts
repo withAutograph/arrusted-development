@@ -243,7 +243,7 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       // @theme static guarantees every public token is emitted even if unused by dist/**/*.js,
       // and theme.css's --color-border is not overwritten by auth's @theme inline.
       expect(styles).toContain("--color-chart-coral");
-      expect(styles).toContain("--color-border: rgba(41, 41, 41, 0.08)");
+      expect(styles).toContain("--color-border: #e5e7eb");
       // Auth UI tokens and .auth-page styles are included for standalone arrusted/auth/ui consumers.
       expect(styles).toContain(".bg-primary");
       expect(styles).toContain(".bg-card");

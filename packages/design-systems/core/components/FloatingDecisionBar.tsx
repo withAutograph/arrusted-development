@@ -100,6 +100,11 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key !== "Enter") return;
       if (isEditableTarget(event.target)) return;
       if (!isElementVisible(barRef.current)) return;
+      // When focus is inside another decision bar, yield to that focused bar.
+      const activeEl =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusedBar = activeEl?.closest("[data-floating-decision-bar-wrapper]") ?? null;
+      if (focusedBar && focusedBar !== barRef.current) return;
       const primary =
         actionsRef.current.find((a) => a.isPrimaryShortcut) ??
         actionsRef.current.find((a) => a.intent === "primary");

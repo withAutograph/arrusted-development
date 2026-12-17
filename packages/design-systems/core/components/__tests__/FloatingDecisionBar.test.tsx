@@ -107,5 +107,11 @@ describe("FloatingDecisionBar", () => {
     expect(onHidden).not.toHaveBeenCalled();
     expect(onVisible).toHaveBeenCalledTimes(1);
     expect(onSecond).not.toHaveBeenCalled();
+
+    // When focus is inside the second bar, Cmd+Enter dispatches to the focused bar
+    screen.getByRole("button", { name: "Second" }).focus();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onVisible).toHaveBeenCalledTimes(1);
+    expect(onSecond).toHaveBeenCalledTimes(1);
   });
 });
