@@ -216,10 +216,10 @@ export function DataImporter({
     if (!file || locked) return;
     const gen = ++loadGenRef.current;
     invalidatePreview();
+    setLoadedSource(null);
+    setMapping(null);
 
     if (file.size > maxImportBytes) {
-      setLoadedSource(null);
-      setMapping(null);
       setError("Choose a CSV file no larger than 512 KiB.");
       return;
     }

@@ -15,8 +15,8 @@ import { maxImportRows } from "./csv";
 import {
   applyImportMapping,
   editableImportFields,
-  eligibleRelationLookupFields,
   uuidPattern,
+  validateMappingStructure,
   type ImportMapping,
   type ImportTransformResult,
   type ResolvedRelationMap,
@@ -74,13 +74,6 @@ async function resolveRelationValues(
         ? input.mapping.relationLookup[field.id]
         : undefined;
     if (!lookupFieldId) continue;
-
-    const eligible = eligibleRelationLookupFields(field, definition.models);
-    if (!eligible.some((candidate) => candidate.id === lookupFieldId)) {
-      throw new WorkSessionToolInputError(
-        `Lookup field "${lookupFieldId}" is not an eligible text field on "${field.target_model}".`,
-      );
-    }
 
     for (const row of input.rows) {
       if (!Object.hasOwn(row, column)) continue;
@@ -210,8 +203,12 @@ export async function previewMappedImport(
     throw new WorkSessionToolInputError(`Unknown model "${input.mapping.model}".`);
   }
 
-  // Validate matchBy and column target fields before issuing any DB query.
-  const fieldsById = new Map(editableImportFields(model).map((field) => [field.id, field]));
+  // Validate matchBy and mapping structure before issuing any DB query.
+  const { fieldsById, issues: structureIssues } = validateMappingStructure(
+    model,
+    definition.models,
+    input.mapping,
+  );
   if (input.mapping.matchBy) {
     const matchField = fieldsById.get(input.mapping.matchBy);
     if (!matchField || matchField.is_unique !== true) {
@@ -220,54 +217,8 @@ export async function previewMappedImport(
       );
     }
   }
-  const activePairs = Object.entries(input.mapping.columns).filter(
-    ([, target]) => typeof target === "string" && target !== "",
-  );
-  if (!activePairs.length) {
-    return {
-      ok: false,
-      transform: {
-        rows: [],
-        issues: [{ code: "empty_mapping", message: "Map at least one column to a target field." }],
-      },
-    };
-  }
-  const seenTargets = new Set<string>();
-  for (const [column, fieldId] of activePairs) {
-    const field = fieldsById.get(fieldId);
-    if (!field) {
-      return {
-        ok: false,
-        transform: {
-          rows: [],
-          issues: [
-            {
-              code: "unknown_field",
-              column,
-              fieldId,
-              message: `Target field "${fieldId}" is not an editable field on ${model.name}.`,
-            },
-          ],
-        },
-      };
-    }
-    if (seenTargets.has(fieldId)) {
-      return {
-        ok: false,
-        transform: {
-          rows: [],
-          issues: [
-            {
-              code: "duplicate_target",
-              column,
-              fieldId,
-              message: `Field "${String(field.label ?? field.name)}" is mapped more than once.`,
-            },
-          ],
-        },
-      };
-    }
-    seenTargets.add(fieldId);
+  if (structureIssues.length > 0) {
+    return { ok: false, transform: { rows: [], issues: structureIssues } };
   }
 
   const resolvedRelations = await resolveRelationValues(definition, context, {

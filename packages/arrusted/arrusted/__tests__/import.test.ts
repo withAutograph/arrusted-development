@@ -135,6 +135,27 @@ describe("arrusted/import mapping engine", () => {
     expect(competing.columns.Email).toBe("email");
   });
 
+  it("preserves leading/trailing whitespace in text values and unique match keys while omitting blank cells", () => {
+    const result = applyImportMapping({
+      model: contactModel,
+      models: allModels,
+      rows: [
+        { Name: "  Ada  ", Email: " ada@example.com ", Company: "   " },
+        { Name: "Grace", Email: "ada@example.com", Company: "" },
+      ],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", Company: "company" },
+        matchBy: "email",
+      },
+    });
+    expect(result.issues).toEqual([]);
+    expect(result.rows).toEqual([
+      { values: { full_name: "  Ada  ", email: " ada@example.com " } },
+      { values: { full_name: "Grace", email: "ada@example.com" } },
+    ]);
+  });
+
   it("handles enum resolution with exact labels, unambiguous normalization, and user overrides", () => {
     const langModel: DataModel = {
       id: "snippet",
@@ -329,17 +350,17 @@ describe("arrusted/import/server previewMappedImport", () => {
 
     // Non-text relationLookup field ("revenue" is number) rejected before querying.
     authorize.mockClear();
-    await expect(
-      previewMappedImport(testDefinition, context, {
-        mapping: {
-          model: "contact",
-          columns: { "Full Name": "full_name", Email: "email", Company: "company" },
-          relationLookup: { company: "revenue" },
-        },
-        rows: [{ "Full Name": "Ada", Email: "ada@acme.io", Company: "Acme" }],
-        asOf: "2026-12-17",
-      }),
-    ).rejects.toBeInstanceOf(WorkSessionToolInputError);
+    const invalidLookup = await previewMappedImport(testDefinition, context, {
+      mapping: {
+        model: "contact",
+        columns: { "Full Name": "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "revenue" },
+      },
+      rows: [{ "Full Name": "Ada", Email: "ada@acme.io", Company: "Acme" }],
+      asOf: "2026-12-17",
+    });
+    expect(invalidLookup.ok).toBe(false);
+    expect(invalidLookup.transform.issues[0]?.code).toBe("invalid_relation_lookup");
     expect(authorize).not.toHaveBeenCalled();
 
     // Invalid asOf rejected before querying.

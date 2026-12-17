@@ -17,7 +17,6 @@ export type ImportMapping = {
 export type ImportMappingIssue = {
   code:
     | "empty_mapping"
-    | "unknown_column"
     | "unknown_field"
     | "duplicate_target"
     | "unresolved_enum"
@@ -306,32 +305,29 @@ export function inspectMappingDiagnostics(input: {
 }
 
 /**
- * Thin deterministic row transformer. Applies column mapping, explicit enum overrides
- * + `resolveEnumCell`, and `resolvedRelations` substitution, omitting empty cells.
- * Canonical validation (`asOf`, `requestId`, required fields, duplicate targets,
- * `matchBy` uniqueness, cell encoding) stays in `prepareRecordImport`.
+ * Validate mapping structure (non-empty columns, editable target fields, no duplicate
+ * target mappings, eligible text relation lookup fields). Shared by `previewMappedImport`
+ * (before any DB query) and `applyImportMapping`.
  */
-export function applyImportMapping(input: {
-  model: DataModel;
-  models?: readonly DataModel[];
-  rows: readonly Record<string, unknown>[];
-  mapping: ImportMapping;
-  resolvedRelations?: ResolvedRelationMap;
-}): ImportTransformResult {
-  const fields = editableImportFields(input.model);
-  const fieldsById = new Map(fields.map((field) => [field.id, field]));
-  const models = input.models ?? [input.model];
+export function validateMappingStructure(
+  model: DataModel,
+  models: readonly DataModel[],
+  mapping: ImportMapping,
+): {
+  fieldsById: Map<string, DataField>;
+  activePairs: [string, string][];
+  issues: ImportMappingIssue[];
+} {
+  const fieldsById = new Map(editableImportFields(model).map((field) => [field.id, field]));
   const issues: ImportMappingIssue[] = [];
-
-  const activePairs = Object.entries(input.mapping.columns ?? {}).filter(
+  const activePairs = Object.entries(mapping.columns ?? {}).filter(
     ([, target]) => typeof target === "string" && target !== "",
   );
   if (!activePairs.length) {
     issues.push({ code: "empty_mapping", message: "Map at least one column to a target field." });
-    return { rows: [], issues };
+    return { fieldsById, activePairs, issues };
   }
 
-  // Validate target field ids, duplicate targets, and relationLookup targets.
   const seenTargets = new Set<string>();
   for (const [column, fieldId] of activePairs) {
     if (!fieldsById.has(fieldId)) {
@@ -339,7 +335,7 @@ export function applyImportMapping(input: {
         code: "unknown_field",
         column,
         fieldId,
-        message: `Target field "${fieldId}" is not an editable field on ${input.model.name}.`,
+        message: `Target field "${fieldId}" is not an editable field on ${model.name}.`,
       });
       continue;
     }
@@ -353,7 +349,8 @@ export function applyImportMapping(input: {
     }
     seenTargets.add(fieldId);
   }
-  for (const [fieldId, lookupFieldId] of Object.entries(input.mapping.relationLookup ?? {})) {
+
+  for (const [fieldId, lookupFieldId] of Object.entries(mapping.relationLookup ?? {})) {
     if (!lookupFieldId) continue;
     const field = fieldsById.get(fieldId);
     if (!field || field.type !== "relation" || !field.target_model) continue;
@@ -366,6 +363,30 @@ export function applyImportMapping(input: {
       });
     }
   }
+
+  return { fieldsById, activePairs, issues };
+}
+
+/**
+ * Thin deterministic row transformer. Applies column mapping, explicit enum overrides
+ * + `resolveEnumCell`, and `resolvedRelations` substitution, omitting empty cells
+ * while preserving non-empty text values verbatim.
+ * Canonical validation (`asOf`, `requestId`, required fields, `matchBy` uniqueness,
+ * cell encoding) stays in `prepareRecordImport`.
+ */
+export function applyImportMapping(input: {
+  model: DataModel;
+  models?: readonly DataModel[];
+  rows: readonly Record<string, unknown>[];
+  mapping: ImportMapping;
+  resolvedRelations?: ResolvedRelationMap;
+}): ImportTransformResult {
+  const models = input.models ?? [input.model];
+  const { fieldsById, activePairs, issues } = validateMappingStructure(
+    input.model,
+    models,
+    input.mapping,
+  );
   if (issues.length > 0) {
     return { rows: [], issues };
   }
@@ -385,7 +406,8 @@ export function applyImportMapping(input: {
       const rawText = typeof rawCell === "string" ? rawCell.trim() : String(rawCell).trim();
       if (rawText === "") continue;
 
-      let finalValue: unknown = typeof rawCell === "string" ? rawText : rawCell;
+      let finalValue: unknown =
+        typeof rawCell === "string" && field.type !== "text" ? rawText : rawCell;
 
       if (field.type === "enum" && (field.option_set?.length ?? 0) > 0) {
         const resolved = resolveEnumCell(field, rawText, input.mapping.enumValues?.[field.id]);
