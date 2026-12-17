@@ -19,6 +19,7 @@ pub const LOOKUP_LIFECYCLE_FIELD_ID: &str = "__lookup_lifecycle";
 pub const RECORD_METADATA_FIELD_ID: &str = "__record_metadata";
 
 /// Matching policies accepted by the generated source identity resolver.
+#[cfg(feature = "postgres-engine")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceIdentityMatchPolicy {

@@ -102,7 +102,6 @@ jobs:
           [
             test:work-session-tools,
             test:data-plane,
-            test:integration-runtime,
             test:verified-gateway-data-context,
           ]
     steps:

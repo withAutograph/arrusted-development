@@ -263,24 +263,65 @@ runChecked("bunx", [
 ]);
 
 // 3. Emit and bundle declaration files.
+// Include bundled workspace source directories directly as program roots so
+// tsgo/tsc never races with node_modules/@autograph/* symlinks and skips
+// emitting sibling .d.ts files (a deterministic failure under --singleThreaded
+// and intermittent flake under parallel CI runs).
 const tmpDtsDir = mkdtempSync(path.join(pkgRoot, ".dts-tmp-"));
 try {
-  runChecked("bunx", [
-    "tsc",
-    "--noEmit",
-    "false",
-    "--declaration",
-    "--emitDeclarationOnly",
-    "-p",
-    "tsconfig.json",
-    "--outDir",
-    tmpDtsDir,
-    "--rootDir",
-    repoRoot,
-    "--noCheck",
-    "--incremental",
-    "false",
-  ]);
+  const emitTsconfigPath = path.join(tmpDtsDir, "tsconfig.emit.json");
+  writeFileSync(
+    emitTsconfigPath,
+    JSON.stringify({
+      extends: path.join(pkgRoot, "tsconfig.json"),
+      compilerOptions: {
+        noEmit: false,
+        declaration: true,
+        emitDeclarationOnly: true,
+        outDir: tmpDtsDir,
+        rootDir: repoRoot,
+        incremental: false,
+      },
+      include: [
+        path.join(pkgRoot, "src/**/*.ts"),
+        path.join(pkgRoot, "src/**/*.tsx"),
+        path.join(repoRoot, "packages/auth/**/*.ts"),
+        path.join(repoRoot, "packages/auth/**/*.tsx"),
+        path.join(repoRoot, "packages/canvas/**/*.ts"),
+        path.join(repoRoot, "packages/canvas/**/*.tsx"),
+        path.join(repoRoot, "packages/canvas-host/**/*.ts"),
+        path.join(repoRoot, "packages/canvas-host/**/*.tsx"),
+        path.join(repoRoot, "packages/contracts/**/*.ts"),
+        path.join(repoRoot, "packages/design-systems/core/**/*.ts"),
+        path.join(repoRoot, "packages/design-systems/core/**/*.tsx"),
+        path.join(repoRoot, "packages/engines/**/*.ts"),
+        path.join(repoRoot, "packages/generated-app-runtime/**/*.ts"),
+        path.join(repoRoot, "packages/kernel-client/**/*.ts"),
+        path.join(repoRoot, "packages/modules/**/*.ts"),
+        path.join(repoRoot, "packages/modules/**/*.tsx"),
+        path.join(repoRoot, "packages/platform-microfrontends/src/policy/**/*.ts"),
+        path.join(repoRoot, "packages/protected-installer/database-target.ts"),
+        path.join(repoRoot, "packages/work-session-tools/**/*.ts"),
+      ],
+      exclude: [
+        path.join(repoRoot, "**/node_modules/**"),
+        path.join(repoRoot, "**/dist/**"),
+        path.join(repoRoot, "packages/**/__tests__/**"),
+        path.join(repoRoot, "packages/**/*.test.ts"),
+        path.join(repoRoot, "packages/**/*.test.tsx"),
+        path.join(repoRoot, "packages/**/*.stories.ts"),
+        path.join(repoRoot, "packages/**/*.stories.tsx"),
+        path.join(repoRoot, "packages/canvas-host/mcp-app/**"),
+        path.join(repoRoot, "packages/canvas-host/vite.config.ts"),
+        path.join(repoRoot, "packages/canvas/vite.config.ts"),
+        path.join(repoRoot, "packages/auth/vite.config.ts"),
+        path.join(repoRoot, "packages/modules/*/vite.config.ts"),
+        path.join(repoRoot, "packages/modules/*/test-setup.ts"),
+      ],
+    }),
+    "utf8",
+  );
+  runChecked("bunx", ["tsc", "-p", emitTsconfigPath, "--noCheck", "--singleThreaded"]);
   const dtsTsconfigPath = path.join(tmpDtsDir, "tsconfig.dts.json");
   writeFileSync(
     dtsTsconfigPath,

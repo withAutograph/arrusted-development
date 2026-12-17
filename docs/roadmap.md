@@ -1,31 +1,23 @@
 # Arrusted Roadmap
 
-> **Single source of truth** for Arrusted's post-`0.1.0-alpha.2` roadmap, package
-> keep/litigate/delete posture, and 0.1-alpha parallelization rules. Mirrors open
-> GitHub Issues & Milestones in `withAutograph/arrusted-development`.
+> **Single source of truth** for Arrusted's `0.2` / `0.3` / `1.0` roadmap and
+> package keep/hold/cut posture. Mirrors open GitHub Issues & Milestones in
+> `withAutograph/arrusted-development`.
 
 ---
 
-## Current State (`0.1.0-alpha.2` Shipped — 0.1 Alpha Ready)
+## Current State (`0.2.1` Shipped)
 
-- **Published on npm (`latest` + `alpha`, Sigstore provenance):**
-  - `@arrusted/core@0.1.0-alpha.2`
-  - `@arrusted/auth@0.1.0-alpha.2`
-  - `@arrusted/ui@0.1.0-alpha.2`
-  - `@arrusted/cli-darwin-arm64@0.1.0-alpha.2`
-  - `@arrusted/cli-linux-x64@0.1.0-alpha.2`
-  - `0.1.0-alpha.1` deprecated across all 5 packages; git tag `v0.1.0-alpha.2` pushed on `45830bf`.
-- **CI & Governance on `main`:**
-  - 22/22 CI checks passing (`check / Check` green on `main`).
-  - Repository Ruleset `28258085` enforcing `check / Check` + resolved review threads on `main`.
-  - Release workflow (`.github/workflows/release-arrusted.yml`) switched to npm **OIDC Trusted Publishing** via protected `npm-deploy` environment (no `NPM_TOKEN`), two-pass `promote_latest`, and pre-publish `macos-15` `darwin-arm64` smoke check (PR #22).
-- **Multi-app readiness:** Unlocked on `0.1.0-alpha.2` for two separately deployed Next.js apps (**Acme CRM** and **Acme Company Data**) sharing one Neon Postgres database, one CUE schema, isolated `auth_*` schemas, DB-enforced CUE table privacy (`policy_declared = true`), and human `mainline` saves via `EditableRowVersionGrid` (`analytics: "advanced"`).
-
----
-
-## 0.2 Packaging Baseline (Hold Lifted After `0.1.0-alpha.4`)
-
-`0.1.0-alpha.4` shipped and closed the `0.1` alpha hotfix hold. In `0.2`, `@arrusted/{core,auth,ui}` are consolidated into a single unscoped `arrusted` package (retaining the invisible `@arrusted/cli-{darwin-arm64,linux-x64}` optional platform packages), `migrate.ts` / `restore-points.ts` / `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`, `arrusted-auth` is folded into `arrusted auth`, and starter `app/` is cut over to `arrusted/*` (#27, PR #96).
+- **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**
+  - `arrusted@0.2.1` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
+  - `@arrusted/cli-darwin-arm64@0.2.1`
+  - `@arrusted/cli-linux-x64@0.2.1`
+- **Packaging & Runtime:**
+  - Single unscoped `arrusted` package with layered `arrusted/ui/styles.css` + opt-in `arrusted/ui/base.css`, SSR-safe `arrusted/canvas`, Node-safe `arrusted/canvas/server`, `arrusted/auth/{agent,ui}`, MIT `ag-charts-community` default, and packaged `assets/mcp-app.html`.
+  - `migrate.ts`, `restore-points.ts`, and `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`; starter `app/` consumes `arrusted/*`.
+  - `external_key` retired across CLI/UI/MCP, Rust kernel, and SQL runtime (Part A of `#31`).
+  - `domain-libs/*` and `engines/schema-catalog` extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) (`#28`).
+  - `packages/provisioning`, `packages/integration-runtime`, `packages/modules/integrations`, `packages/agents/reference-resolution`, and obsolete v1 docs removed; `packages/kernel` `postgres-engine` feature-gated out of `schema-compiler`.
 
 ---
 
@@ -47,9 +39,9 @@
   - Repoint the 7 remaining test fixtures (`generated-app-runtime`, `currency-rates`, `work-session-tools`, etc.) to `compileSchema()`.
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
 - [x] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
-  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `integration-runtime` + `modules/integrations` + `docs/integrations/*` (kept for template/adapter extraction), `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
-  - **Held for post-0.1-alpha:** `packages/auth`, `provisioning`, `platform-microfrontends`, `protected-installer`, `next-config`.
-  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, and 17 obsolete hosted-Gateway / Microfrontends / App-Builder docs.
+  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for `arrusted/canvas`), `currency-rates` (+ `engines/currency`), `csv-workspace` / `modules/source-import` (for `#31` CSV importer), `modules/org-chart`, `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
+  - **Held for post-0.2 cleanup:** `packages/auth`, `platform-microfrontends`, `protected-installer`, `next-config`.
+  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, `provisioning`, `integration-runtime`, `modules/integrations`, `agents/reference-resolution`, and obsolete v1 Gateway / Microfrontends / Ampersand / App-Builder docs.
 
 ---
 

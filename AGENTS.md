@@ -3,8 +3,8 @@
 - [`docs/`](docs/README.md) is the implementation contract. Follow the
   ownership rules in [`docs/principles.md`](docs/principles.md) and
   [`docs/contracts.md`](docs/contracts.md); update code and contracts together.
-- Read [`docs/roadmap.md`](docs/roadmap.md) for the current Arrusted roadmap,
-  package keep-vs-cut posture, and 0.1-alpha parallelization boundaries.
+- Read [`docs/roadmap.md`](docs/roadmap.md) for the current Arrusted roadmap and
+  package keep-vs-cut posture.
 - Keep changes task-scoped. Use Git and commit completed task changes with
   `HK=true` so repository hooks validate the staged tree.
 - New repository operations are mise tasks, not root scripts. Global repository
@@ -25,33 +25,21 @@
   re-reads every view and leaves the work it affects for review at Save,
   never rewriting it silently. Otherwise set the fact at the start of the
   run and show it read-only.
+- **Public `arrusted` package & OSS library invariants:**
+  - This repository ships an open-source library (`arrusted`) and retained
+    reusable packages (`packages/currency-rates`, `packages/engines/*`, etc.).
+    Never assume a package, module, or export is dead just because nothing in
+    the starter `app/` or monorepo imports it — end consumer apps and templates
+    consume them.
+  - `packages/arrusted/arrusted` must work in external Next.js apps both *with*
+    and *without* Tailwind (`arrusted/ui/styles.css` layered cleanly; opt-in
+    `arrusted/ui/base.css` for non-Tailwind apps) and must never leak
+    `@autograph/*` workspace types in packed `.d.ts` files.
+  - Pre-`1.0` hard cuts on persisted state, compiled SQL, or public exports must
+    either fail loudly on upgrade or be explicitly documented in the package
+    `README.md` upgrade section — never silently orphan data or break imports.
 - Read [`docs/agent-tooling.md`](docs/agent-tooling.md) only when its tooling
   applies.
-- Any task that changes Vercel deployment, Microfrontends routing, aliases,
-  environments, release selection, rollback, or deployed proof must follow
-  these rules. Use the pinned MIT `@vercel/microfrontends` library directly, but do not
-  enable Vercel's paid Microfrontends product, project groups, native
-  shared-domain routing, or product fallback. The bounded custom authenticated
-  Gateway is the final deployed composition plane.
-  Do not add or expand Git merge, pull-request, commit-containment, ancestry,
-  or branch-up-to-date state as deployment authority. The current stable
-  Preview alias/merged-PR selector is a documented migration source to contain
-  and remove, not a precedent to extend. Provider-generic Gateway and Vercel
-  adapter code belongs in the open-sourceable neutral boundary; only
-  Autograph-specific policy belongs in the private platform package. The deployment-policy checker and its containment ledgers were removed with
-  deployment orchestration in this spike; the deployment authority rules above
-  still apply to any later deployment work.
-  The supported delivery sequence is `Git push → independent native Vercel
-  deployments → provider-owned activation → Gateway routing → read-only CD
-  proof`. Repository CD must never deploy, promote, alias, roll back, or select
-  a Vercel deployment. `REPOSITORY_RELEASE_ENABLED` is template-instance safety
-  only: active Arrusted enables its repository CD lanes, while generated
-  repositories remain disabled by default. Ampersand source ordering is allowed
-  only inside its own manifest mutation lane and must resolve superseded
-  candidates as successful no-ops without influencing Vercel or Gateway results.
-
-- For startup or troubleshooting in a Cursor Cloud VM, read
-  [Cursor Cloud setup](docs/guides/cursor-cloud-setup.md).
 - Prefer maintained official packages and repository-owned components. Keep
   project-specific agent guidance in this repository and load detailed workflows
   only when the task needs them.
@@ -66,6 +54,13 @@ reuse valid unchanged evidence, run integrated local validation once ready, and
 reserve hosted checks for provider bindings, native deployment and authenticated
 behavior. Preserve credential, tenant-isolation, approval and cancellation
 boundaries.
+
+`hk` hooks and read-only `fr mrr` reviews are static-only — they do not run
+package builds or integration tests. Before marking a PR ready, run the
+affected local tests (and `bun run build` in `packages/arrusted/arrusted` when
+touching packaged code or configs); after marking a PR ready, watch `gh pr
+checks` / `fr gate bots` until CI finishes and fix any failures before handing
+the PR back to the developer.
 
 Keep CI focused on observable functionality, actual command failures, and
 credential, tenant-isolation and approval boundaries. React Doctor findings,

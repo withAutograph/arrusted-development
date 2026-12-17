@@ -14,10 +14,10 @@ release to run.
   deployment metadata. The historical names distinguish the two schema shapes.
 - `historical-sql/*.sql` are exact predecessor compiler outputs. The v52 bundle
   exercises actor-membership fence protection after a legacy release replay.
-  The v78, v82, v83, and v115 bundles exercise real work-session upgrades; v82
-  also supplies the predecessor table definitions. Do not regenerate these
-  historical inputs with the current compiler: their old SQL is the regression
-  condition. Current SQL is compiled from test-owned manifests.
+  The v82 bundle exercises work-session legacy-release refusal and supplies the
+  predecessor table definitions. Do not regenerate these historical inputs with
+  the current compiler: their old SQL is the regression condition. Current SQL
+  is compiled from test-owned manifests.
 
 No application source, complete release directory, or current release selector
 is retained. New cases should use a minimal test-owned manifest and compile it

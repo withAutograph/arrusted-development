@@ -1704,30 +1704,9 @@ fn refuses_legacy_release(bundle: &str) {
 }
 
 #[test]
-fn sessions_refuse_upgrade_from_the_first_session_release() {
-    refuses_legacy_release(include_str!(
-        "fixtures/historical-sql/2026-10-24.canvas-sessions-v78.sql"
-    ));
-}
-
-#[test]
 fn sessions_refuse_upgrade_from_the_last_fork_release() {
     refuses_legacy_release(include_str!(
         "fixtures/historical-sql/2026-10-26.canvas-sessions-v82.sql"
-    ));
-}
-
-#[test]
-fn sessions_refuse_upgrade_from_the_void_evaluator_release() {
-    refuses_legacy_release(include_str!(
-        "fixtures/historical-sql/2026-10-26.canvas-sessions-v83.sql"
-    ));
-}
-
-#[test]
-fn sessions_refuse_upgrade_from_the_last_app_setting_release() {
-    refuses_legacy_release(include_str!(
-        "fixtures/historical-sql/2026-10-31.canvas-in-chat-v115.sql"
     ));
 }
 

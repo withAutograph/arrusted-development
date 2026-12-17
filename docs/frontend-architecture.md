@@ -274,18 +274,6 @@ matching is `resolveImportIdentity`; there is no upstream identity-graph
 classifier. See `import-principles.md` for the detailed contract and
 current resource limits.
 
-Optional app integration presentation lives in `packages/modules/integrations`.
-`IntegrationsSurface` receives safe authorized summaries and explicit action
-references; it never receives tenant credentials or chooses authority. An
-app-bound Server Component reads through the app DAL and renders this same
-surface both embedded and on the optional standard page. Text, provider subset
-and order, section visibility, and placement are the supported customization
-surface. Filters only narrow presentation. Use existing semantic tokens and
-desktop-window resizing, with small client islands and lazy external setup UI.
-Shared server mechanics live in `packages/integration-runtime` and central
-authority in `packages/integration-control-plane`; app-owned recipe instances
-continue to own provider semantics and target bindings.
-
 `packages/integrations` is the reusable wrapper boundary for external
 integration libraries. It owns Ampersand React/prebuilt UI adapters,
 external-library styles, and generic Ampersand token request types.
