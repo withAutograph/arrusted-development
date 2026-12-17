@@ -27,6 +27,13 @@ import {
 } from "@autograph/platform-microfrontends/verified-data-context";
 import { mainModelOrder } from "@autograph/work-session-tools/labels";
 import { newSessionLayout } from "@autograph/work-session-tools/layout";
+import {
+  applyRecordImport,
+  previewMappedImport,
+  WorkSessionToolInputError,
+  type RecordImport,
+} from "@autograph/work-session-tools/import/server";
+import type { ImportMapping } from "@autograph/work-session-tools/import";
 import { createWorkSessionMcpHandler } from "@autograph/work-session-tools/mcp";
 
 import { canvasResourceContents, type CanvasChat } from "./mcp-app/resource";
@@ -376,8 +383,16 @@ const canvasApiRequest = z.discriminatedUnion("call", [
   z.strictObject({ call: z.literal("drafts"), path: z.unknown(), body: z.unknown() }),
   z.strictObject({ call: z.literal("threads"), operation: z.unknown(), input: z.unknown() }),
   z.strictObject({ call: z.literal("create_session"), input: z.unknown() }),
+  z.strictObject({ call: z.literal("import_preview"), input: z.unknown() }),
+  z.strictObject({ call: z.literal("import_save"), input: z.unknown() }),
   z.strictObject({ call: z.literal("viewer") }),
 ]);
+
+const importSaveRequest = z.strictObject({
+  input: z.unknown(),
+  mode: z.enum(["mainline", "draft"]),
+  schemaRevisionId: z.string().regex(/^\d+$/u),
+});
 
 /** Request keys only the server sets. */
 const scopeKeys = ["app_id", "customer_id", "actor_id", "owner_id", "schema_version"];
@@ -487,6 +502,8 @@ function readableFailure(error: unknown): CanvasHostFailure | null {
     isAuthBoundary(error)
   )
     return { code: error.code, message: error.message };
+  if (error instanceof WorkSessionToolInputError)
+    return { code: "invalid_request", message: error.message };
   if (error instanceof z.ZodError)
     return { code: "contract_validation_failed", message: "The request is not valid." };
   if (error !== null && typeof error === "object" && "envelope" in error) {
@@ -1076,6 +1093,46 @@ export function createCanvasHost(config: CanvasHostConfig) {
         }),
     };
 
+    const importPreviewCall = (rawInput: unknown) =>
+      answer(async () => {
+        const input = plainObject(rawInput, "import preview");
+        const now = await access();
+        return await write(now, dto(normalized(input)), async (context) => {
+          const result = await previewMappedImport(definition, context, {
+            mapping: input.mapping as ImportMapping,
+            rows: input.rows as readonly Record<string, unknown>[],
+            asOf: input.asOf as string,
+            ...(input.mode !== undefined ? { mode: input.mode as "mainline" | "draft" } : {}),
+          });
+          if (!result.ok) {
+            return {
+              ok: false as const,
+              error: result.transform.issues[0]?.message ?? "Check the column mapping.",
+              issues: result.transform.issues,
+            };
+          }
+          return {
+            ok: true as const,
+            schemaRevisionId: result.preview.schemaRevisionId,
+            rows: result.preview.input.rows,
+            frozenInput: result.preview.input,
+            ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
+          };
+        });
+      });
+
+    const importSaveCall = (rawInput: unknown) =>
+      answer(async () => {
+        const parsed = importSaveRequest.parse(rawInput);
+        const now = await access(parsed.mode === "mainline");
+        return await write(now, dto(normalized(parsed)), (context) =>
+          applyRecordImport(definition, context, parsed.input as RecordImport, {
+            mode: parsed.mode,
+            schemaRevisionId: parsed.schemaRevisionId,
+          }),
+        );
+      });
+
     return {
       access,
       read,
@@ -1086,6 +1143,8 @@ export function createCanvasHost(config: CanvasHostConfig) {
       draftsCall,
       threadsCall,
       readCall,
+      importPreviewCall,
+      importSaveCall,
       mutations,
     };
   };
@@ -1236,6 +1295,10 @@ export function createCanvasHost(config: CanvasHostConfig) {
                 return await ops.threadsCall(call.operation, call.input, false);
               case "create_session":
                 return await ops.mutations.createSession(call.input);
+              case "import_preview":
+                return await ops.importPreviewCall(call.input);
+              case "import_save":
+                return await ops.importSaveCall(call.input);
               case "viewer":
                 return await answer(async () => {
                   const now = await ops.access();

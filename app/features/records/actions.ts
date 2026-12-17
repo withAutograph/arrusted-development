@@ -110,6 +110,7 @@ export async function previewMappedCsvRecords(
         schemaRevisionId: result.preview.schemaRevisionId,
         rows: result.preview.input.rows,
         frozenInput: result.preview.input,
+        ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
       };
     } catch (error) {
       const failed = validationFailure(error);

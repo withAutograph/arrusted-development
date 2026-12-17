@@ -472,6 +472,36 @@ test("MCP: without a built view, open_canvas answers in text and no resource is 
     expect((opened.content as { text: string }[])[0]!.text).toContain(
       `https://apps.test/app/${sessionId}`,
     );
+
+    const openImporter = tools.find((tool) => tool.name === "open_importer");
+    expect(openImporter).toBeDefined();
+    expect(openImporter?._meta).toBeUndefined();
+    const imported = await client.callTool({
+      name: "open_importer",
+      arguments: {
+        model: "item",
+        as_of: "2026-12-17",
+        rows: [{ Owner: "Ada", Score: "10" }],
+        mapping: { columns: { Owner: "owner", Score: "score" } },
+      },
+    });
+    expect(imported.isError).toBeFalsy();
+    expect(imported.structuredContent).toEqual({
+      mode: "import",
+      model: "item",
+      as_of: "2026-12-17",
+      save_mode: "draft",
+      file_name: "agent-import.csv",
+      headers: ["Owner", "Score"],
+      rows: [{ Owner: "Ada", Score: "10" }],
+      mapping: { model: "item", columns: { Owner: "owner", Score: "score" } },
+    });
+
+    const badModel = await client.callTool({
+      name: "open_importer",
+      arguments: { model: "nonexistent" },
+    });
+    expect(badModel.isError).toBe(true);
   } finally {
     await client.close();
     await handler.close();

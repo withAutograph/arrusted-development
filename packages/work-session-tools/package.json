@@ -9,7 +9,10 @@
     "./mcp": "./mcp.ts",
     "./chat": "./chat.ts",
     "./layout": "./layout.ts",
-    "./records": "./records.ts"
+    "./records": "./records.ts",
+    "./import": "./import/index.ts",
+    "./import/mapping": "./import/mapping.ts",
+    "./import/server": "./import/server.ts"
   },
   "scripts": {
     "check": "tsc -p tsconfig.json --noEmit",

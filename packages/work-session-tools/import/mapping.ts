@@ -1,4 +1,4 @@
-import type { DataField, DataModel } from "../../../../generated-app-runtime/data";
+import type { DataField, DataModel } from "@autograph/generated-app-runtime/data";
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -118,6 +118,11 @@ export function eligibleRelationLookupFields(
   });
 }
 
+/** Active (non-retired) enum options for a field. */
+export function activeEnumOptions(field: DataField) {
+  return (field.option_set ?? []).filter((opt) => opt.lifecycle !== "retired");
+}
+
 /**
  * Single source of truth for implicit enum cell resolution, shared by
  * live UI diagnostics and `applyImportMapping`.
@@ -127,7 +132,7 @@ export function resolveEnumCell(
   rawValue: string,
   userOverrides?: Record<string, string>,
 ): string | undefined {
-  const options = field.option_set ?? [];
+  const options = activeEnumOptions(field);
   if (!options.length) return undefined;
   const trimmed = rawValue.trim();
   if (!trimmed) return undefined;

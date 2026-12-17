@@ -8,6 +8,7 @@ import {
 } from "@autograph/generated-app-runtime/data";
 import { z } from "zod";
 import { createWorkSessionToolCore } from "./core";
+import { maxImportBytes, maxImportRows } from "./import/csv";
 
 /** An already verified agent: the route authenticates the user before building this. */
 export type WorkSessionMcpInput = {
@@ -50,7 +51,7 @@ export const WORK_SESSION_MCP_INSTRUCTIONS =
   "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. A human reviews the staged changes and Saves; you cannot Save, but you may ask them to with request_save. For new records or CSV imports, propose_records and import_csv return a proposal only; give the person the JSON to paste into Claude proposal in the web Canvas. These tools do not save or stage new records. Name models and columns as describe_workspace does. Staging, unstaging, discarding, the as-of date and the canvas layout are last-write-wins and take no revision; other changes pass the revision you last read, and on revision_conflict you re-read the session and retry with its revision.";
 /** The instructions' sentence when the server shows the canvas in the chat. */
 export const OPEN_CANVAS_INSTRUCTION =
-  "Call open_canvas when the person wants to see or continue working in a session.";
+  "Call open_canvas when the person wants to see or continue working in a session. Call open_importer when the person wants to import CSV rows or bulk-create records directly in the chat (optionally preloading rows and a proposed mapping so they can review and save without copy-pasting JSON).";
 
 const continueSessionArgs = z.object({
   session: z
@@ -65,6 +66,37 @@ const openCanvasInput = z.object({
     .min(1)
     .max(200)
     .describe("The session to show: its session_id, or its title."),
+});
+
+const openImporterInput = z.object({
+  model: z.string().min(1).max(200).describe("Target table id or name to import records into."),
+  as_of: z.iso.date().optional().describe("Effective date (YYYY-MM-DD). Defaults to today."),
+  save_mode: z
+    .enum(["mainline", "draft"])
+    .optional()
+    .describe('Default save mode ("draft" for review, or "mainline"). Defaults to "draft".'),
+  file_name: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe("Optional source filename label when preloading rows."),
+  rows: z
+    .array(z.record(z.string(), z.string()))
+    .min(1)
+    .max(maxImportRows)
+    .optional()
+    .describe(`Optional pre-parsed rows (1 to ${maxImportRows} rows, <= 512 KiB).`),
+  mapping: z
+    .object({
+      model: z.string().min(1).optional(),
+      columns: z.record(z.string(), z.string()),
+      enumValues: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+      relationLookup: z.record(z.string(), z.string()).optional(),
+      matchBy: z.string().optional(),
+    })
+    .optional()
+    .describe("Optional proposed ImportMapping for the preloaded rows."),
 });
 
 /** The conversation identity for one MCP call: the route's id plus the MCP session, if any. */
@@ -268,6 +300,84 @@ function registerCanvas(
           },
         ],
         structuredContent: { session_id: found.id },
+      };
+    },
+  );
+  server.registerTool(
+    "open_importer",
+    {
+      title: "Opening the data importer",
+      description:
+        "Show the interactive CSV/record importer in the chat, where the person maps columns, previews changes, and saves as themselves. Optionally preload rows and a proposed mapping.",
+      inputSchema: openImporterInput,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      ...(read === undefined
+        ? {}
+        : {
+            _meta: {
+              ui: { resourceUri: CANVAS_RESOURCE_URI },
+              "ui/resourceUri": CANVAS_RESOURCE_URI,
+            },
+          }),
+    },
+    async ({ model, as_of, save_mode, file_name, rows, mapping }) => {
+      const wanted = model.trim().toLowerCase();
+      const targetModel = input.definition.models.find(
+        (candidate) =>
+          candidate.id.toLowerCase() === wanted || candidate.name.trim().toLowerCase() === wanted,
+      );
+      if (targetModel === undefined) {
+        const available = input.definition.models.map((candidate) => candidate.id).join(", ");
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Unknown table "${model}". Available tables: ${available}.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+      if (rows !== undefined || mapping !== undefined) {
+        const payloadBytes = new TextEncoder().encode(JSON.stringify({ rows, mapping })).length;
+        if (payloadBytes > maxImportBytes) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Preloaded import payload (rows and mapping) exceeds the 512 KiB limit. Split into smaller batches.",
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+      const effectiveDate = as_of ?? new Date().toISOString().slice(0, 10);
+      const saveMode = save_mode ?? "draft";
+      const headerSet = new Set<string>();
+      if (rows !== undefined) {
+        for (const row of rows) {
+          for (const key of Object.keys(row)) headerSet.add(key);
+        }
+      }
+      const headers = [...headerSet];
+      const fileName = file_name ?? "agent-import.csv";
+      const summary =
+        read === undefined
+          ? `Interactive importer view is unavailable in this client. Open the web app to import into ${targetModel.name}, or use propose_records / import_csv to return a proposal JSON.`
+          : rows !== undefined
+            ? `Opened importer for ${targetModel.name} (${rows.length} preloaded ${rows.length === 1 ? "row" : "rows"}, as of ${effectiveDate}, default mode: ${saveMode}).`
+            : `Opened importer for ${targetModel.name} (as of ${effectiveDate}, default mode: ${saveMode}). Upload a CSV file to map and preview.`;
+      return {
+        content: [{ type: "text", text: summary }],
+        structuredContent: {
+          mode: "import",
+          model: targetModel.id,
+          as_of: effectiveDate,
+          save_mode: saveMode,
+          ...(rows !== undefined ? { file_name: fileName, headers, rows } : {}),
+          ...(mapping !== undefined ? { mapping: { ...mapping, model: targetModel.id } } : {}),
+        },
       };
     },
   );
