@@ -512,11 +512,12 @@ describe("Draft threads in the author's Comments pane", () => {
     ]);
     mount(memory);
     fireEvent.click(await review());
-    await waitFor(() => expect(cards()).toHaveLength(3));
-    await waitFor(() =>
-      expect(cards().some((card) => card.textContent?.includes("Customer portal"))).toBe(true),
-    );
-    expect(cards().some((card) => card.textContent?.includes("Staged rename"))).toBe(false);
+    await waitFor(() => {
+      const rendered = cards();
+      expect(rendered).toHaveLength(3);
+      expect(rendered.some((card) => card.textContent?.includes("Customer portal"))).toBe(true);
+      expect(rendered.some((card) => card.textContent?.includes("Staged rename"))).toBe(false);
+    });
   });
 
   it("shows the author a rejection note on a draft that had no threads", async () => {
