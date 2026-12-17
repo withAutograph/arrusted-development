@@ -1,14 +1,18 @@
 mod contracts;
+#[cfg(feature = "postgres-engine")]
 mod db;
 mod error;
 mod expressions;
 mod identifiers;
 mod iso_codes;
+#[cfg(feature = "postgres-engine")]
 mod postgres_connection;
+#[cfg(feature = "postgres-engine")]
 mod sql_parity;
 
 /// Canonical transport for databases installed by the generated SQL runtime.
 /// These operations never fall back to the reference Rust storage implementation.
+#[cfg(feature = "postgres-engine")]
 pub mod generated {
     pub use crate::contracts::SourceIdentityMatchPolicy;
     pub use crate::sql_parity::{
@@ -21,6 +25,7 @@ pub mod generated {
 }
 mod validation;
 
+#[cfg(feature = "postgres-engine")]
 mod facade;
 
 pub mod api {
@@ -47,6 +52,7 @@ pub mod api {
         TenantSchemaRevisionDryRunResult, TenantSchemaRevisionRequest, TenantSchemaRevisionResult,
         VersionStage, AGENT_SOURCE_KIND, LOOKUP_LIFECYCLE_FIELD_ID, RECORD_METADATA_FIELD_ID,
     };
+    #[cfg(feature = "postgres-engine")]
     pub use crate::db::{
         ActiveSchemaRevision, AppliedChangeSet, DraftRecord, DraftSummary,
         ReadVisibleRecordsByModelRequest, SchemaRevisionProvenance, StoredAgentRun, VisibleRecord,
@@ -57,6 +63,7 @@ pub mod api {
     pub use crate::expressions::{
         Aggregate, Comparison, ConstraintExpr, DerivedExpr, TypedLiteral,
     };
+    #[cfg(feature = "postgres-engine")]
     pub use crate::facade::{
         apply_change_set, apply_change_set_in_transaction, approve_draft_change_set,
         begin_tenant_transaction, change_set_diff, commit_enum_option_set_revision,
@@ -74,10 +81,12 @@ pub mod api {
     };
     pub use crate::identifiers::{bounded_physical_identifier, normalize_identifier};
     pub use crate::iso_codes::{is_iso_3166_1_alpha_2, is_iso_4217_tender_currency};
+    #[cfg(feature = "postgres-engine")]
     pub use crate::postgres_connection::{
         connect_postgres, describe_postgres_connection_target, postgres_connection_config,
         postgres_connection_targets_match, PostgresConnectionError, PostgresConnectionTarget,
     };
+    #[cfg(feature = "postgres-engine")]
     pub use crate::sql_parity::{
         apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
         call_generated_sql, read_generated_sql_recent_activity,

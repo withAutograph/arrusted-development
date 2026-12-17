@@ -3820,12 +3820,10 @@ router and Auth client and keeps its wording in props.
 
 ## Currency rates
 
-The reusable [currency-rate contract](currency-rates.md) supplies opt-in exchange-rate
-schema vocabulary, a tenant-bound adapter over ordinary kernel operations, a pure
-conversion function, and a package editor. Kernel versions remain the sole effective
-history authority. Custom rates override automatic rates over their inclusive effective
-periods; the latest monthly automatic version has no end until a successor is applied.
-Provider fetching is explicit preparation outside reads and calculations.
+Currency conversion uses `packages/engines/currency` and the editable-grid rate editor.
+Kernel versions remain the sole effective history authority. Custom rates override
+automatic rates over their inclusive effective periods; the latest monthly automatic
+version has no end until a successor is applied.
 
 ### Managed Production app signup
 

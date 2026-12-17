@@ -99,13 +99,6 @@
         "server-only": "0.0.1",
       },
     },
-    "packages/agents/reference-resolution": {
-      "name": "@autograph/agent-reference-resolution",
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
-        "vitest": "catalog:",
-      },
-    },
     "packages/arrusted/arrusted": {
       "name": "arrusted",
       "version": "0.2.1",
@@ -283,15 +276,6 @@
         "react": ">=19.0.0 <20.0.0",
       },
     },
-    "packages/currency-rates": {
-      "name": "@autograph/currency-rates",
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
-        "@autograph/vite-config": "workspace:*",
-        "pg": "catalog:",
-        "vite-plus": "catalog:",
-      },
-    },
     "packages/generated-app-runtime": {
       "name": "@autograph/generated-app-runtime",
       "dependencies": {
@@ -303,32 +287,6 @@
         "vite-plus": "catalog:",
         "vitest": "catalog:",
       },
-    },
-    "packages/integration-runtime": {
-      "name": "@autograph/integration-runtime",
-      "dependencies": {
-        "@autograph/generated-app-runtime": "workspace:*",
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@testing-library/react": "catalog:",
-        "@types/react": "catalog:",
-        "@types/react-dom": "catalog:",
-        "jsdom": "catalog:",
-        "next": "catalog:",
-        "pg": "catalog:",
-        "react": "catalog:",
-        "react-dom": "catalog:",
-        "vitest": "catalog:",
-      },
-      "peerDependencies": {
-        "next": ">=16.0.0",
-        "react": ">=19.0.0 <20.0.0",
-      },
-      "optionalPeers": [
-        "next",
-        "react",
-      ],
     },
     "packages/next-config": {
       "name": "@autograph/next-config",
@@ -549,8 +507,6 @@
 
     "@ast-grep/cli-win32-x64-msvc": ["@ast-grep/cli-win32-x64-msvc@0.51.4", "", { "os": "win32", "cpu": "x64" }, "sha512-knC9sUiwNvWTRNCGuJUMN0Is4Yr2c8r5nysV7T+2epex6GQFI0Bmpm/7p8N05LbzIYmkfby/DP05QdzyqCkaYA=="],
 
-    "@autograph/agent-reference-resolution": ["@autograph/agent-reference-resolution@workspace:packages/agents/reference-resolution"],
-
     "@autograph/auth": ["@autograph/auth@workspace:packages/auth"],
 
     "@autograph/canvas": ["@autograph/canvas@workspace:packages/canvas"],
@@ -559,11 +515,7 @@
 
     "@autograph/csv-workspace": ["@autograph/csv-workspace@workspace:packages/csv-workspace"],
 
-    "@autograph/currency-rates": ["@autograph/currency-rates@workspace:packages/currency-rates"],
-
     "@autograph/generated-app-runtime": ["@autograph/generated-app-runtime@workspace:packages/generated-app-runtime"],
-
-    "@autograph/integration-runtime": ["@autograph/integration-runtime@workspace:packages/integration-runtime"],
 
     "@autograph/next-config": ["@autograph/next-config@workspace:packages/next-config"],
 

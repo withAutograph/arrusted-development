@@ -2,6 +2,7 @@ use crate::error::ValidationIssue;
 
 pub const POSTGRES_IDENTIFIER_LIMIT: usize = 63;
 
+#[cfg(feature = "postgres-engine")]
 pub fn quote_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
 }
