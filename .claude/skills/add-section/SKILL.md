@@ -30,6 +30,10 @@ comes from the compiler and the migrator, not from the builder reading a plan.
   (`schemas/{accounting,compensation,contractor,employee,org-assignment,position,recruiting,requisition,revenue,shared-lookups,vendor}.cue`
   or `catalog.json`) and reuse their field ids, labels and types (see
   `references/cue-patterns.md`).
+- If the request also calls for saved recurring CSV mappings or syncing from an
+  external tool (webhooks, cron/MCP pulls), finish the core domain tables here
+  first, then follow the `add-integration` skill to add the opt-in
+  `import_mapping` / `connection` / `sync_log` models and `importRecords()`.
 
 ## 1. Decide the tables
 

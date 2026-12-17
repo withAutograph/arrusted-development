@@ -55,6 +55,11 @@ Read `references/questions.md` before asking anything.
   deployment. Translate those yourself.
 - Read `app/schema/app.cue` and the navigation first, so you can say "this will
   use your existing People table" instead of asking.
+- If the builder mentions recurring CSV uploads or syncing data from an external
+  tool (Stripe, HubSpot, Rippling, webhooks, etc.), note it in the summary as a
+  follow-up for the `add-integration` skill after `add-section` builds the core
+  tables — do not add `import_mapping`, `connection`, or `sync_log` tables during
+  prototyping.
 
 Then say back, in three to six lines: who uses it, what they do first, what
 things it keeps track of, and the defaults you chose. Start building

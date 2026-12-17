@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, test } from "vitest";
 import { createDataClient } from "@autograph/generated-app-runtime/data";
 import { workSessionEventsResponse } from "../../platform-microfrontends/src/policy/verified-data-context";
 import { createWorkSessionToolCore } from "../index";
+import { importRecords } from "../import/integrations";
 import { applyRecordImport, previewMappedImport } from "../import/server";
 import { createWorkSessionMcpHandler } from "../mcp";
 import {
@@ -709,6 +710,40 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         schemaRevisionId: previewResult.preview.schemaRevisionId,
       });
       assert.equal(replayed.changeSetId, saved.changeSetId);
+
+      // importRecords commits cleanly and pauses on unmapped-column drift over live PostgreSQL.
+      const syncReqId = randomUUID();
+      const synced = await importRecords(app.definition, ctx, {
+        table: "item",
+        source: "external_sync",
+        records: [{ Owner: "Linus", Score: "30", Phase: "Done" }],
+        mapping: {
+          model: "item",
+          columns: { Owner: "owner", Score: "score", Phase: "phase" },
+        },
+        asOf: "2026-03-01",
+        mode: "mainline",
+        requestId: syncReqId,
+      });
+      assert.equal(synced.status, "imported");
+      if (synced.status === "imported") {
+        assert.equal(synced.count, 1);
+        assert.equal(synced.requestId, syncReqId);
+      }
+      const drifted = await importRecords(app.definition, ctx, {
+        table: "item",
+        source: "external_sync",
+        records: [{ Owner: "Linus", Score: "30", UnexpectedCol: "drift" }],
+        mapping: {
+          model: "item",
+          columns: { Owner: "owner", Score: "score" },
+        },
+        asOf: "2026-03-01",
+      });
+      assert.equal(drifted.status, "needs_mapping");
+      if (drifted.status === "needs_mapping") {
+        assert.deepEqual(drifted.unmappedColumns, ["UnexpectedCol"]);
+      }
     }, 600_000);
   },
 );

@@ -138,7 +138,9 @@ export function resolveEnumCell(
   if (!trimmed) return undefined;
 
   const override = getOwnString(userOverrides, trimmed);
-  if (override && options.some((opt) => opt.id === override)) return override;
+  if (override) {
+    return options.some((opt) => opt.id === override) ? override : undefined;
+  }
 
   const optionAliases = (opt: { id: string; [key: string]: unknown }): string[] =>
     Array.isArray(opt.aliases)
@@ -301,11 +303,17 @@ export function inspectMappingDiagnostics(input: {
       ),
     ];
 
-    if (field.type === "enum" && (field.option_set?.length ?? 0) > 0) {
-      // Check without user overrides so values requiring explicit mapping remain visible
-      // in the UI after selection (allowing users to review or change a mis-click).
+    if (field.type === "enum" && activeEnumOptions(field).length > 0) {
+      // Surface both values that cannot resolve implicitly (so user picks stay visible
+      // for correction) AND values whose explicit override points to an invalid/retired option.
+      const fieldOverrides =
+        input.mapping.enumValues && Object.hasOwn(input.mapping.enumValues, field.id)
+          ? input.mapping.enumValues[field.id]
+          : undefined;
       const needingOverride = distinctValues.filter(
-        (raw) => resolveEnumCell(field, raw) === undefined,
+        (raw) =>
+          resolveEnumCell(field, raw) === undefined ||
+          resolveEnumCell(field, raw, fieldOverrides) === undefined,
       );
       if (needingOverride.length > 0) {
         const existing = Object.hasOwn(unresolvedEnums, field.id) ? unresolvedEnums[field.id]! : [];

@@ -28,8 +28,20 @@ public `arrusted` package rather than private `@autograph/*` workspaces:
   on the agent's connection — eliminating JSON copy-paste for MCP App hosts while
   retaining a text fallback for text-only clients.
 
-Saved-mapping persistence (`#32`) and legacy `packages/csv-workspace` removal
-(`#115`) are tracked separately.
+- **Integrations & Saved Mappings (`#32`)**:
+  - `importRecords()` (`arrusted/import/server`) runs the exact same
+    `ImportMapping` + `previewMappedImport` pipeline for webhooks and scheduled
+    syncs: valid mappings commit automatically via `applyRecordImport`
+    (idempotent on `requestId`), while unmapped new columns, unknown enum
+    values, or relation lookup drift return `{ status: "needs_mapping", ... }`
+    with `sampleRows` ready to open in `<DataImporter />`.
+  - Opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`,
+    `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`,
+    `INTEGRATION_MODELS_CUE_TEMPLATE`) and optional `savedMappings` /
+    `onSaveMapping` props on `<DataImporter />` keep starter `app/schema/app.cue`
+    domain-only until an app opts in (guided by `.claude/skills/add-integration/SKILL.md`).
+
+Legacy `packages/csv-workspace` removal (`#115`) is tracked separately.
 
 ---
 

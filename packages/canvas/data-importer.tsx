@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DataModel } from "@autograph/generated-app-runtime/data";
-import { maxImportBytes, readImportCsv } from "@autograph/work-session-tools/import";
+import {
+  maxImportBytes,
+  readImportCsv,
+  type SavedImportMapping,
+} from "@autograph/work-session-tools/import";
 import {
   activeEnumOptions,
   editableImportFields,
@@ -72,6 +76,13 @@ export type DataImporterProps = {
   initialSource?: DataImporterSource;
   /** Optional pre-populated mapping for `initialSource`. */
   initialMapping?: ImportMapping;
+  /** Optional saved mappings loaded from the app's `import_mapping` table (filtered to `model.id`). */
+  savedMappings?: readonly SavedImportMapping[];
+  /** Optional callback to persist the current mapping into the app's `import_mapping` table. */
+  onSaveMapping?: (input: {
+    name: string;
+    mapping: ImportMapping;
+  }) => Promise<{ ok: true; saved: SavedImportMapping } | { ok: false; error: string }>;
   /** Server action / API call running relation lookup + canonical dry-run validation. */
   onPreview: (payload: DataImporterPreviewPayload) => Promise<DataImporterPreviewResult>;
   /**
@@ -123,6 +134,85 @@ function sampleValuesForColumn(rows: readonly Record<string, string>[], header: 
   return samples.join(", ") || "—";
 }
 
+function reconcileMappingForSource(
+  model: DataModel,
+  models: readonly DataModel[],
+  mapping: ImportMapping,
+  headers: readonly string[],
+  rows: readonly Record<string, string>[],
+): ImportMapping {
+  const fieldsMap = new Map(editableImportFields(model).map((field) => [field.id, field]));
+  const reconciledColumns: Record<string, string> = {};
+  for (const header of headers) {
+    const rawTarget =
+      mapping.columns && Object.hasOwn(mapping.columns, header) ? mapping.columns[header] : "";
+    const validTarget = typeof rawTarget === "string" && fieldsMap.has(rawTarget) ? rawTarget : "";
+    Object.defineProperty(reconciledColumns, header, {
+      value: validTarget,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  const validMatchBy =
+    mapping.matchBy && fieldsMap.get(mapping.matchBy)?.is_unique === true
+      ? mapping.matchBy
+      : undefined;
+  const mappedFieldIds = new Set(Object.values(reconciledColumns).filter(Boolean));
+  const sanitizedLookup: Record<string, string> = {};
+  for (const fieldId of mappedFieldIds) {
+    const field = fieldsMap.get(fieldId);
+    if (!field || field.type !== "relation" || !field.target_model) continue;
+    const candidates = eligibleRelationLookupFields(field, models);
+    if (candidates.length === 0) continue;
+    const existing =
+      mapping.relationLookup && Object.hasOwn(mapping.relationLookup, fieldId)
+        ? mapping.relationLookup[fieldId]
+        : undefined;
+    if (existing && candidates.some((candidate) => candidate.id === existing)) {
+      Object.defineProperty(sanitizedLookup, fieldId, {
+        value: existing,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+  const baseMapping: ImportMapping = {
+    model: model.id,
+    columns: reconciledColumns,
+    ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
+    ...(Object.keys(sanitizedLookup).length > 0 ? { relationLookup: sanitizedLookup } : {}),
+    ...(validMatchBy ? { matchBy: validMatchBy } : {}),
+  };
+
+  const diagnosticsForMapping = inspectMappingDiagnostics({
+    model,
+    models,
+    mapping: baseMapping,
+    rows,
+  });
+  if (diagnosticsForMapping.relationFieldsNeedingLookup.length === 0) return baseMapping;
+  const nextLookup: Record<string, string> = { ...sanitizedLookup };
+  let changed = false;
+  for (const fieldId of diagnosticsForMapping.relationFieldsNeedingLookup) {
+    if (Object.hasOwn(nextLookup, fieldId) && nextLookup[fieldId]) continue;
+    const field = fieldsMap.get(fieldId);
+    if (!field) continue;
+    const candidates = eligibleRelationLookupFields(field, models);
+    if (candidates.length > 0) {
+      Object.defineProperty(nextLookup, fieldId, {
+        value: candidates[0]!.id,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+      changed = true;
+    }
+  }
+  return changed ? { ...baseMapping, relationLookup: nextLookup } : baseMapping;
+}
+
 export function DataImporter({
   model,
   models,
@@ -130,6 +220,8 @@ export function DataImporter({
   mode,
   initialSource,
   initialMapping,
+  savedMappings,
+  onSaveMapping,
   onPreview,
   onSave,
   onComplete,
@@ -148,32 +240,13 @@ export function DataImporter({
   const [mapping, setMapping] = useState<ImportMapping | null>(() => {
     if (!initialSource) return null;
     if (initialMapping && initialMapping.model === model.id) {
-      const diagnosticsForInitial = inspectMappingDiagnostics({
+      return reconcileMappingForSource(
         model,
         models,
-        mapping: initialMapping,
-        rows: initialSource.rows,
-      });
-      if (diagnosticsForInitial.relationFieldsNeedingLookup.length === 0) return initialMapping;
-      const fieldsMap = new Map(editableImportFields(model).map((field) => [field.id, field]));
-      const nextLookup: Record<string, string> = { ...initialMapping.relationLookup };
-      let changed = false;
-      for (const fieldId of diagnosticsForInitial.relationFieldsNeedingLookup) {
-        if (Object.hasOwn(nextLookup, fieldId) && nextLookup[fieldId]) continue;
-        const field = fieldsMap.get(fieldId);
-        if (!field) continue;
-        const candidates = eligibleRelationLookupFields(field, models);
-        if (candidates.length > 0) {
-          Object.defineProperty(nextLookup, fieldId, {
-            value: candidates[0]!.id,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-          changed = true;
-        }
-      }
-      return changed ? { ...initialMapping, relationLookup: nextLookup } : initialMapping;
+        initialMapping,
+        initialSource.headers,
+        initialSource.rows,
+      );
     }
     return suggestImportMapping({
       model,
@@ -182,6 +255,9 @@ export function DataImporter({
       rows: initialSource.rows,
     });
   });
+  const [selectedSavedId, setSelectedSavedId] = useState("");
+  const [saveMappingName, setSaveMappingName] = useState("");
+  const [savingMapping, setSavingMapping] = useState(false);
   const [previewState, setPreviewState] = useState<PreviewState | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -227,7 +303,7 @@ export function DataImporter({
     [fields, previewState],
   );
 
-  const locked = previewing || previewState !== null || saving || saveUncertain;
+  const locked = previewing || previewState !== null || saving || saveUncertain || savingMapping;
 
   useEffect(() => {
     onLockChangeRef.current?.(locked);
@@ -248,6 +324,9 @@ export function DataImporter({
     previewGenRef.current += 1;
     setLoadedSource(null);
     setMapping(null);
+    setSelectedSavedId("");
+    setSaveMappingName("");
+    setSavingMapping(false);
     setPreviewState(null);
     setPreviewing(false);
     setError("");
@@ -281,6 +360,8 @@ export function DataImporter({
     invalidatePreview();
     setLoadedSource(null);
     setMapping(null);
+    setSelectedSavedId("");
+    setSaveMappingName("");
 
     if (file.size > maxImportBytes) {
       setError("Choose a CSV file no larger than 512 KiB.");
@@ -475,6 +556,8 @@ export function DataImporter({
       setPreviewState(null);
       setLoadedSource(null);
       setMapping(null);
+      setSelectedSavedId("");
+      setSaveMappingName("");
       completed = { count: result.count, changeSetId: result.changeSetId };
     } catch (err) {
       setSaving(false);
@@ -498,6 +581,73 @@ export function DataImporter({
   const unresolvedEnumEntries = Object.entries(diagnostics.unresolvedEnums).filter(
     ([, values]) => values.length > 0,
   );
+
+  const modelSavedMappings = useMemo(
+    () => (savedMappings ?? []).filter((entry) => entry.mapping.model === model.id),
+    [savedMappings, model.id],
+  );
+
+  function applySavedMapping(savedId: string) {
+    setSelectedSavedId(savedId);
+    if (!savedId || !loadedSource || locked) return;
+    const found = modelSavedMappings.find((entry) => entry.id === savedId);
+    if (!found) return;
+    invalidatePreview();
+    setMapping(
+      reconcileMappingForSource(
+        model,
+        models,
+        found.mapping,
+        loadedSource.headers,
+        loadedSource.rows,
+      ),
+    );
+    setSaveMappingName(found.name);
+  }
+
+  async function handleSaveMapping() {
+    if (!onSaveMapping || !mapping || locked || savingMapping) return;
+    const trimmed = saveMappingName.trim();
+    if (!trimmed) {
+      setError("Enter a name to save this mapping.");
+      return;
+    }
+    // Materialize every loaded source header into `columns` (defaulting unmapped ones to "")
+    // so explicitly ignored drift columns do not re-trigger `strictHeaders` needs_mapping loops.
+    const materializedColumns: Record<string, string> = { ...mapping.columns };
+    if (loadedSource) {
+      for (const header of loadedSource.headers) {
+        if (!Object.hasOwn(materializedColumns, header)) {
+          Object.defineProperty(materializedColumns, header, {
+            value: "",
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+    }
+    const mappingToSave: ImportMapping = { ...mapping, columns: materializedColumns };
+    const modelAtSave = model.id;
+    setSavingMapping(true);
+    setError("");
+    try {
+      const result = await onSaveMapping({ name: trimmed, mapping: mappingToSave });
+      if (prevModelIdRef.current !== modelAtSave) return;
+      setSavingMapping(false);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setMapping(mappingToSave);
+      setSelectedSavedId(result.saved.id);
+      setStatusMessage(`Saved mapping "${result.saved.name}".`);
+    } catch (err) {
+      if (prevModelIdRef.current !== modelAtSave) return;
+      setSavingMapping(false);
+      setError(err instanceof Error ? err.message : "Could not save mapping.");
+    }
+  }
 
   return (
     <div
@@ -536,8 +686,54 @@ export function DataImporter({
       {/* Step 2: Column, Enum, Relation & Match Mapping */}
       {loadedSource && mapping && (
         <div className="mt-4 border-t border-border-subtle pt-4">
-          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
-            2. Map columns
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+              2. Map columns
+            </div>
+            {(modelSavedMappings.length > 0 || onSaveMapping) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {modelSavedMappings.length > 0 && (
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-medium text-text-muted">Saved mapping</span>
+                    <select
+                      aria-label="Saved mapping"
+                      className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                      disabled={locked}
+                      onChange={(event) => applySavedMapping(event.target.value)}
+                      value={selectedSavedId}
+                    >
+                      <option value="">Choose saved mapping...</option>
+                      {modelSavedMappings.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {onSaveMapping && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      aria-label="Mapping name"
+                      className="w-40 rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                      disabled={locked || savingMapping}
+                      onChange={(event) => setSaveMappingName(event.target.value)}
+                      placeholder="Mapping name..."
+                      type="text"
+                      value={saveMappingName}
+                    />
+                    <button
+                      className="rounded border border-border-strong bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                      disabled={locked || savingMapping}
+                      onClick={() => void handleSaveMapping()}
+                      type="button"
+                    >
+                      {savingMapping ? "Saving..." : "Save mapping"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="overflow-x-auto rounded border border-border-subtle">
@@ -619,12 +815,18 @@ export function DataImporter({
                               onChange={(event) =>
                                 updateEnumOverride(fieldId, rawValue, event.target.value)
                               }
-                              value={
-                                mapping.enumValues?.[fieldId] &&
-                                Object.hasOwn(mapping.enumValues[fieldId]!, rawValue)
-                                  ? (mapping.enumValues[fieldId]![rawValue] ?? "")
-                                  : ""
-                              }
+                              value={(() => {
+                                const rawOverride =
+                                  mapping.enumValues?.[fieldId] &&
+                                  Object.hasOwn(mapping.enumValues[fieldId]!, rawValue)
+                                    ? (mapping.enumValues[fieldId]![rawValue] ?? "")
+                                    : "";
+                                return activeEnumOptions(field).some(
+                                  (opt) => opt.id === rawOverride,
+                                )
+                                  ? rawOverride
+                                  : "";
+                              })()}
                             >
                               <option value="">Choose option...</option>
                               {activeEnumOptions(field).map((opt) => (

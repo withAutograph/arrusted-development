@@ -147,6 +147,8 @@ export async function previewMappedImport(
     rows: readonly Record<string, unknown>[];
     asOf: string;
     mode?: "mainline" | "draft";
+    /** Optional caller-supplied UUID for idempotent retries (defaults to a fresh server UUID). */
+    requestId?: string;
   },
 ): Promise<
   | { ok: false; transform: ImportTransformResult }
@@ -183,6 +185,9 @@ export async function previewMappedImport(
   }
   if (input.mode !== undefined && input.mode !== "mainline" && input.mode !== "draft") {
     throw new WorkSessionToolInputError("Choose how to save the records.");
+  }
+  if (input.requestId !== undefined && !uuidPattern.test(input.requestId)) {
+    throw new WorkSessionToolInputError("requestId must be a valid UUID.");
   }
   if (
     !Array.isArray(input.rows) ||
@@ -240,7 +245,7 @@ export async function previewMappedImport(
   const recordImport: RecordImport = {
     model: model.id,
     asOf: input.asOf,
-    requestId: randomUUID(),
+    requestId: input.requestId ?? randomUUID(),
     ...(input.mapping.matchBy ? { matchBy: input.mapping.matchBy } : {}),
     rows: transform.rows,
   };

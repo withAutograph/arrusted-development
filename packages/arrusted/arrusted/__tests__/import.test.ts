@@ -5,11 +5,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { DataContext, DataDefinition, DataModel } from "../../../generated-app-runtime/data";
 import {
   applyImportMapping,
+  IMPORT_MAPPING_CUE_MODEL,
+  INTEGRATION_MODELS_CUE_TEMPLATE,
   readImportCsv,
   suggestImportMapping,
   type ImportMapping,
 } from "../src/import/index";
-import { WorkSessionToolInputError, previewMappedImport } from "../src/import/server";
+import {
+  importRecords,
+  previewMappedImport,
+  WorkSessionToolInputError,
+} from "../src/import/server";
 
 const companyModel: DataModel = {
   id: "company",
@@ -202,6 +208,15 @@ describe("arrusted/import mapping engine", () => {
     });
     expect(overridden.issues).toEqual([]);
     expect(overridden.rows).toEqual([{ values: { lang: "cpp" } }]);
+
+    // Explicit override pointing to a retired option must fail closed instead of falling through.
+    const retiredOverride = applyImportMapping({
+      model: langModel,
+      rows: [{ Language: "C++" }],
+      mapping: { ...mapping, enumValues: { lang: { "C++": "legacy_cpp" } } },
+    });
+    expect(retiredOverride.issues).toHaveLength(1);
+    expect(retiredOverride.issues[0]?.code).toBe("unresolved_enum");
   });
 
   it("omits blank cells and handles __proto__ column headers safely", () => {
@@ -413,6 +428,7 @@ describe("arrusted/import/server previewMappedImport", () => {
            prepareRecordImport: typeof server.prepareRecordImport,
            applyRecordImport: typeof server.applyRecordImport,
            previewMappedImport: typeof server.previewMappedImport,
+           importRecords: typeof server.importRecords,
          }));`,
       ],
       { encoding: "utf8" },
@@ -424,6 +440,81 @@ describe("arrusted/import/server previewMappedImport", () => {
       prepareRecordImport: "function",
       applyRecordImport: "function",
       previewMappedImport: "function",
+      importRecords: "function",
     });
+  });
+
+  it("importRecords commits valid batches and pauses into needs_mapping on drift", async () => {
+    const dbCall = vi.fn(async (op: string) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "11" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 101 };
+      if (op === "kernel_apply_writes" || op === "kernel_apply_change_set") return { id: 102 };
+      return [];
+    });
+    const context: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) =>
+        fn({
+          actorId: "sync-bot",
+          sourceKind: "human",
+          call: dbCall,
+        }),
+    };
+
+    const explicitReqId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const imported = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Name: "Ada", Email: "ada@acme.io", IgnoredMeta: "x" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", IgnoredMeta: "" },
+        matchBy: "email",
+      },
+      asOf: "2026-12-17",
+      requestId: explicitReqId,
+    });
+    expect(imported).toMatchObject({
+      status: "imported",
+      table: "contact",
+      source: "stripe_customers",
+      count: 1,
+      requestId: explicitReqId,
+      schemaRevisionId: "11",
+    });
+
+    dbCall.mockClear();
+    // Row 12 (past the first 10 rows) introduces an unmapped column — must still appear in headers & sampleRows.
+    const twelveRows = [
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        Name: `User ${idx}`,
+        Email: `u${idx}@acme.io`,
+      })),
+      { Name: "Ada", Email: "ada@acme.io", NewTier: "enterprise" },
+    ];
+    const drifted = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: twelveRows,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+      },
+      asOf: "2026-12-17",
+    });
+    expect(drifted.status).toBe("needs_mapping");
+    if (drifted.status === "needs_mapping") {
+      expect(drifted.unmappedColumns).toEqual(["NewTier"]);
+      expect(drifted.headers).toContain("NewTier");
+      expect(drifted.sampleRows[0]).toEqual({
+        Name: "Ada",
+        Email: "ada@acme.io",
+        NewTier: "enterprise",
+      });
+    }
+    expect(dbCall).not.toHaveBeenCalledWith("kernel_apply_writes", expect.anything());
+    expect(IMPORT_MAPPING_CUE_MODEL).toContain('id: "import_mapping"');
+    expect(INTEGRATION_MODELS_CUE_TEMPLATE).toContain('id: "sync_log"');
   });
 });

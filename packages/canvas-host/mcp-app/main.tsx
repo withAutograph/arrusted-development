@@ -446,6 +446,9 @@ function FrameImporter(props: {
             payload,
           );
           if (!res.ok) return { ok: false, error: res.error.message };
+          if (typeof res.value?.count !== "number") {
+            throw new Error("Unexpected response from server.");
+          }
           return { ok: true, count: res.value.count, changeSetId: res.value.changeSetId };
         }}
       />
