@@ -174,6 +174,18 @@ export function DataImporter({
     setPreviewState(null);
   }
 
+  function resetLoadedSource() {
+    setFileName("");
+    setRawCsv("");
+    setHeaders([]);
+    setParsedRows([]);
+    setSampleValuesByCol({});
+    setMapping(null);
+    setMatchedSavedName(null);
+    setUnresolvedEnums({});
+    setRelationFieldsNeedingLookup([]);
+  }
+
   function applyCsvSource(csvText: string, sourceName: string, targetModel: DataModel) {
     clearFeedback();
     try {
@@ -207,10 +219,7 @@ export function DataImporter({
       setRelationFieldsNeedingLookup(suggestion.relationFieldsNeedingLookup);
       setMappingName(suggestion.matchedSavedMapping?.name ?? sourceName.replace(/\.csv$/iu, ""));
     } catch (err) {
-      setHeaders([]);
-      setParsedRows([]);
-      setMapping(null);
-      setMatchedSavedName(null);
+      resetLoadedSource();
       setError(err instanceof Error ? err.message : "Could not read CSV file.");
     }
   }
@@ -219,6 +228,7 @@ export function DataImporter({
     if (!file) return;
     if (file.size > maxImportBytes) {
       clearFeedback();
+      resetLoadedSource();
       setError("Choose a CSV file no larger than 512 KiB.");
       return;
     }
@@ -329,8 +339,17 @@ export function DataImporter({
           model: activeModel.id,
           headerFingerprint: fingerprintHeaders(headers),
         };
-        syncDiagnosticsFromMapping(normalizedProposed);
-        setMapping(normalizedProposed);
+        const nextSuggestion = syncDiagnosticsFromMapping(normalizedProposed);
+        const mergedRelationLookup = {
+          ...nextSuggestion.mapping.relationLookup,
+          ...normalizedProposed.relationLookup,
+        };
+        setMapping({
+          ...normalizedProposed,
+          ...(Object.keys(mergedRelationLookup).length > 0
+            ? { relationLookup: mergedRelationLookup }
+            : {}),
+        });
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not generate mapping suggestion.");
       }
@@ -362,6 +381,7 @@ export function DataImporter({
       rows: parsedRows,
       mapping,
       models,
+      allowUnresolvedRelations: true,
     });
     if (localCheck.issues.length > 0) {
       setIssues(localCheck.issues);

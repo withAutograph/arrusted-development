@@ -143,36 +143,43 @@ export function normalizeRelationLookupKey(fieldType: string, raw: string): stri
 }
 
 function matchFieldByHeader(header: string, fields: readonly DataField[]): DataField | undefined {
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  // Pass 1: exact unambiguous match against id, name, or label (case-insensitive).
+  const lower = trimmed.toLowerCase();
+  const exactMatches = fields.filter((field) =>
+    [field.id, field.name, fieldDisplayLabel(field)].some(
+      (candidate) => candidate.trim().toLowerCase() === lower,
+    ),
+  );
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return undefined;
+
+  // Pass 2: unambiguous punctuation-stripped match against id, name, or label.
   const normHeader = normalizeImportToken(header);
   if (!normHeader) return undefined;
-  // Pass 1: exact normalized match against id, name, or label.
-  for (const field of fields) {
-    const candidates = [field.id, field.name, fieldDisplayLabel(field)];
-    if (candidates.some((candidate) => normalizeImportToken(candidate) === normHeader)) {
-      return field;
-    }
-  }
-  // Pass 2: match when header has a common suffix/prefix like "email address" -> "email"
-  // or "company name" -> "company" (for relation fields).
-  for (const field of fields) {
+  const normMatches = fields.filter((field) =>
+    [field.id, field.name, fieldDisplayLabel(field)].some(
+      (candidate) => normalizeImportToken(candidate) === normHeader,
+    ),
+  );
+  if (normMatches.length === 1) return normMatches[0];
+  if (normMatches.length > 1) return undefined;
+
+  // Pass 3: unambiguous suffix match like "email address" -> "email" or "company name" -> "company".
+  const suffixMatches = fields.filter((field) => {
     const normId = normalizeImportToken(field.id);
     const normLabel = normalizeImportToken(fieldDisplayLabel(field));
-    if (
-      normId.length >= 4 &&
-      (normHeader === `${normId}name` ||
-        normHeader === `${normId}address` ||
-        normHeader === `${normId}id`)
-    ) {
-      return field;
-    }
-    if (
-      normLabel.length >= 4 &&
-      (normHeader === `${normLabel}name` || normHeader === `${normLabel}address`)
-    ) {
-      return field;
-    }
-  }
-  return undefined;
+    return (
+      (normId.length >= 4 &&
+        (normHeader === `${normId}name` ||
+          normHeader === `${normId}address` ||
+          normHeader === `${normId}id`)) ||
+      (normLabel.length >= 4 &&
+        (normHeader === `${normLabel}name` || normHeader === `${normLabel}address`))
+    );
+  });
+  return suffixMatches.length === 1 ? suffixMatches[0] : undefined;
 }
 
 function matchEnumOption(field: DataField, rawValue: string): string | undefined {
@@ -467,6 +474,12 @@ export function applyImportMapping(input: {
   mapping: ImportMapping;
   models?: readonly DataModel[];
   relationIndex?: RelationLookupIndex;
+  /**
+   * When true (used by client-side pre-validation before server relation lookup),
+   * non-UUID relation strings pass through without an index. Default is false so
+   * direct callers fail closed rather than emitting raw names as relation IDs.
+   */
+  allowUnresolvedRelations?: boolean;
 }): ImportTransformResult {
   const fields = editableImportFields(input.model);
   const fieldsById = new Map(fields.map((field) => [field.id, field]));
@@ -587,6 +600,20 @@ export function applyImportMapping(input: {
             continue;
           }
           finalValue = lookupHit;
+        } else if (!input.allowUnresolvedRelations) {
+          if (!unresolvedRelationsMap.has(field.id)) {
+            unresolvedRelationsMap.set(field.id, new Set());
+          }
+          unresolvedRelationsMap.get(field.id)!.add(rawText);
+          issues.push({
+            code: "unresolved_relation",
+            row: rowNumber,
+            column,
+            fieldId,
+            rawValue: rawText,
+            message: `Row ${rowNumber}: relation value "${rawText}" for ${fieldDisplayLabel(field)} requires a UUID or relation lookup index.`,
+          });
+          continue;
         }
       }
 

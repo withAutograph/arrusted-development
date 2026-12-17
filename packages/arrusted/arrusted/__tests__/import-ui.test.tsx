@@ -259,6 +259,7 @@ describe("DataImporter UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("Network timeout");
+      expect(screen.getByRole("button", { name: "Retry same save" })).toBeTruthy();
     });
     expect(
       (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,

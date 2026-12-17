@@ -179,15 +179,25 @@ export async function loadSavedImportMappings(
 
   await context.authorize(`${mappingModelId}.read`);
   return context.transaction(async (db) => {
-    const records = (await db.call("kernel_data_query", {
-      kind: "list",
-      schema_version: definition.schemaVersion,
-      model_id: mappingModelId,
-      as_of: input.asOf,
-      where: [{ field: "target_model", op: "eq", value: input.modelId }],
-      select: ["$id", "name", "target_model", "mapping_key", "mapping_json"],
-      limit: 100,
-    })) as { record_id: string; values?: Record<string, unknown> }[];
+    const records: { record_id: string; values?: Record<string, unknown> }[] = [];
+    const maxMappings = 1000;
+    let offset = 0;
+    while (records.length < maxMappings) {
+      const pageSize = Math.min(100, maxMappings - records.length);
+      const page = (await db.call("kernel_data_query", {
+        kind: "list",
+        schema_version: definition.schemaVersion,
+        model_id: mappingModelId,
+        as_of: input.asOf,
+        where: [{ field: "target_model", op: "eq", value: input.modelId }],
+        select: ["$id", "name", "target_model", "mapping_key", "mapping_json"],
+        limit: pageSize,
+        offset,
+      })) as { record_id: string; values?: Record<string, unknown> }[];
+      records.push(...page);
+      if (page.length < pageSize) break;
+      offset += page.length;
+    }
 
     const out: ImportMapping[] = [];
     for (const record of records) {
