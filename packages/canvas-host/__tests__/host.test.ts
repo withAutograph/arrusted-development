@@ -25,7 +25,23 @@ import { gatewayHeaders, verifier } from "./principal";
 const definition = {
   formatVersion: 1,
   schemaVersion: "canvas-host-v1",
-  models: [{ id: "item", name: "item", fields: [], relations: [] }],
+  models: [
+    {
+      id: "item",
+      name: "item",
+      fields: [
+        {
+          id: "owner",
+          name: "owner",
+          label: "Owner",
+          type: "text",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [],
+    },
+  ],
 } as unknown as DataDefinition;
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
@@ -119,6 +135,16 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
                 throw new Error("authorization_denied: the session is its owner's");
               return header(actorId);
             }
+            if (operation === "kernel_read_active_schema_revision") {
+              return { schema_revision_id: "5" };
+            }
+            if (
+              operation === "kernel_validate_change_set_dry_run" ||
+              operation === "kernel_apply_writes" ||
+              operation === "kernel_apply_change_set"
+            ) {
+              return { id: 77, change_set_id: 77 };
+            }
             if (operation === "kernel_work_session" && input.operation === "list") return [];
             if (operation === "kernel_work_session" && input.operation === "create")
               return { revision: 1, session_id: input.session_id };
@@ -146,6 +172,17 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
         state.calls.push({ kind: "action", options, payload });
         return await run({ context: context(options) });
       },
+      person: async () => ({
+        session,
+        read: async (options, run) => {
+          state.calls.push({ kind: "read", options });
+          return await run({ context: context(options) });
+        },
+        action: async (payload, options, run) => {
+          state.calls.push({ kind: "action", options, payload });
+          return await run({ context: context(options) });
+        },
+      }),
       events: () => ({
         runtime,
         connect: async () =>
@@ -921,10 +958,11 @@ describe("the canvas view in the MCP route", () => {
   test("with the built document: the resource and open_canvas's view", async () => {
     const { host } = harness({ agent, chat: chat("<html><head></head><body></body></html>") });
     expect((await rpc(host, "initialize")).result.capabilities?.resources).toBeDefined();
-    const open = (await rpc(host, "tools/list")).result.tools?.find(
-      (tool) => tool.name === "open_canvas",
-    );
+    const tools = (await rpc(host, "tools/list")).result.tools ?? [];
+    const open = tools.find((tool) => tool.name === "open_canvas");
     expect(open?._meta).toMatchObject({ ui: { resourceUri: "ui://autograph/canvas" } });
+    const openImporter = tools.find((tool) => tool.name === "open_importer");
+    expect(openImporter?._meta).toMatchObject({ ui: { resourceUri: "ui://autograph/canvas" } });
   });
 
   test("without it: text only, no resources capability and no resourceUri", async () => {
@@ -984,5 +1022,80 @@ describe("batched reads", () => {
         batch: Array.from({ length: 41 }, () => ({ read: "authors", actor_ids: [] })),
       }),
     ).toEqual(refusal("contract_validation_failed"));
+  });
+});
+
+describe("/api/canvas import_preview and import_save", () => {
+  test("member can preview and save drafts, mainline import_save requires approver", async () => {
+    const { host, state } = harness();
+    const postApi = async (call: string, input: unknown) => {
+      const response = await host.routes.canvas(
+        new Request("https://app.test/api/canvas", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ call, input }),
+        }),
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+
+    // Member is refused on mainline import_save before touching the kernel.
+    state.actorId = "person";
+    state.roles.set("person", ["member"]);
+    const denied = await postApi("import_save", {
+      input: {
+        model: "item",
+        asOf: "2026-12-17",
+        requestId,
+        rows: [{ values: { owner: "Ada" } }],
+      },
+      mode: "mainline",
+      schemaRevisionId: "5",
+    });
+    expect(denied.status).toBe(403);
+    expect(denied.body).toMatchObject({ ok: false, error: { code: "authorization_denied" } });
+    expect(state.kernel).toHaveLength(0);
+
+    // Invalid import_preview input returns 400 invalid_request without querying the kernel.
+    const invalidPreview = await postApi("import_preview", {
+      mapping: { model: "item", columns: { Owner: "owner" } },
+      rows: [],
+      asOf: "2026-12-17",
+    });
+    expect(invalidPreview.status).toBe(422);
+    expect(invalidPreview.body).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(state.kernel).toHaveLength(0);
+
+    // Member can preview and save drafts.
+    const previewed = await postApi("import_preview", {
+      mapping: { model: "item", columns: { Owner: "owner" } },
+      rows: [{ Owner: "Ada" }],
+      asOf: "2026-12-17",
+      mode: "draft",
+    });
+    expect(previewed.status).toBe(200);
+    expect(previewed.body).toMatchObject({
+      ok: true,
+      value: { ok: true, schemaRevisionId: "5" },
+    });
+    const frozenInput = (previewed.body.value as { frozenInput: unknown }).frozenInput;
+
+    const draftSaved = await postApi("import_save", {
+      input: frozenInput,
+      mode: "draft",
+      schemaRevisionId: "5",
+    });
+    expect(draftSaved.status).toBe(200);
+    expect(draftSaved.body).toMatchObject({ ok: true, value: { count: 1, changeSetId: 77 } });
+
+    // Approver can save directly to mainline.
+    state.roles.set("person", ["member", "approver"]);
+    const mainlineSaved = await postApi("import_save", {
+      input: frozenInput,
+      mode: "mainline",
+      schemaRevisionId: "5",
+    });
+    expect(mainlineSaved.status).toBe(200);
+    expect(mainlineSaved.body).toMatchObject({ ok: true, value: { count: 1, changeSetId: 77 } });
   });
 });

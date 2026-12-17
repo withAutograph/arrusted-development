@@ -1,8 +1,4 @@
-import {
-  inferCsvDelimiter,
-  parseCsv,
-  type CsvParseResult,
-} from "../../../../engines/csv-parser/index";
+import { inferCsvDelimiter, parseCsv, type CsvParseResult } from "../../engines/csv-parser/index";
 
 export const maxImportRows = 100;
 export const maxImportBytes = 512 * 1024;

@@ -244,4 +244,98 @@ describe("DataImporter UI", () => {
     // Stale read must be ignored — no mapping table rendered for noteModel.
     expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
   });
+
+  it("supports preloaded initialSource/initialMapping and renders resolvedLabels in preview", async () => {
+    const companyUuid = "00000000-0000-4000-8000-0000000000c1";
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      schemaRevisionId: "9",
+      rows: [{ values: { title: "Enterprise Renewal", stage: companyUuid } }],
+      frozenInput: { model: "deal", requestId: "req-2", rows: [] },
+      resolvedLabels: { stage: { [companyUuid]: "Acme Corp" } },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialMapping={{
+          model: "deal",
+          columns: { Name: "title", Status: "stage" },
+        }}
+        initialSource={{
+          fileName: "agent-batch.csv",
+          headers: ["Name", "Status"],
+          rows: [{ Name: "Enterprise Renewal", Status: "won" }],
+        }}
+        mode="draft"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    // Preloaded source renders mapping table immediately without file upload.
+    expect(screen.getByText(/agent-batch\.csv \(1 row\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+    });
+    expect(screen.getByText("Acme Corp")).toBeTruthy();
+    expect(screen.queryByText(companyUuid)).toBeNull();
+  });
+
+  it("backfills default relationLookup when initialMapping omits it for non-UUID relation values", async () => {
+    const companyModel: DataModel = {
+      id: "company",
+      name: "Company",
+      display_field_id: "name",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+      ],
+      relations: [],
+    };
+    const dealWithCompany: DataModel = {
+      ...dealModel,
+      fields: [
+        ...dealModel.fields,
+        {
+          id: "company",
+          name: "company",
+          label: "Company",
+          type: "relation",
+          target_model: "company",
+          required: false,
+          readOnly: false,
+        },
+      ],
+    };
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      schemaRevisionId: "9",
+      rows: [{ values: { title: "Deal 1" } }],
+      frozenInput: { model: "deal", requestId: "req-3", rows: [] },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialMapping={{ model: "deal", columns: { Name: "title", Account: "company" } }}
+        initialSource={{
+          fileName: "agent-batch.csv",
+          headers: ["Name", "Account"],
+          rows: [{ Name: "Deal 1", Account: "Acme Corp" }],
+        }}
+        mode="draft"
+        model={dealWithCompany}
+        models={[dealWithCompany, companyModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+    expect(onPreview.mock.calls[0]?.[0].mapping.relationLookup).toEqual({ company: "name" });
+  });
 });

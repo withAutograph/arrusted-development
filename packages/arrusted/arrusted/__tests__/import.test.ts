@@ -171,6 +171,7 @@ describe("arrusted/import mapping engine", () => {
           option_set: [
             { id: "cpp", label: "C++", aliases: ["cxx"] },
             { id: "csharp", label: "C#" },
+            { id: "legacy_cpp", label: "C++", aliases: ["cxx"], lifecycle: "retired" },
           ],
         },
       ],
@@ -290,6 +291,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       expect(okResult.preview.input.requestId).toMatch(/^[0-9a-f-]{36}$/iu);
       expect(okResult.preview.input.rows[0]?.values.company).toBe(acmeUuid);
       expect(okResult.preview.input.rows[1]?.values.company).toBe(acmeUuid);
+      expect(okResult.resolvedLabels).toEqual({ company: { [acmeUuid]: "Acme Corp" } });
     }
     const companyQueries = dbCall.mock.calls.filter(
       ([op, payload]) => op === "kernel_data_query" && payload.model_id === "company",

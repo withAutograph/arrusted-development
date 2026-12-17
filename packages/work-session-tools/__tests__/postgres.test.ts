@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, test } from "vitest";
 import { createDataClient } from "@autograph/generated-app-runtime/data";
 import { workSessionEventsResponse } from "../../platform-microfrontends/src/policy/verified-data-context";
 import { createWorkSessionToolCore } from "../index";
+import { applyRecordImport, previewMappedImport } from "../import/server";
 import { createWorkSessionMcpHandler } from "../mcp";
 import {
   agent,
@@ -678,6 +679,36 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
     }, 600_000);
     test("an agent may not remove a human edit; staging mainline over it keeps it", async () => {
       await agentKeepsHumanEdit(await install("tools-cleared", false));
+    }, 600_000);
+    test("previewMappedImport previews, saves, and replays idempotently over PostgreSQL", async () => {
+      const app = await install("tools-import", false);
+      const ctx = human(app);
+      const previewResult = await previewMappedImport(app.definition, ctx, {
+        mapping: {
+          model: "item",
+          columns: { Owner: "owner", Score: "score", Phase: "phase" },
+        },
+        rows: [
+          { Owner: "Ada", Score: "15", Phase: "Draft" },
+          { Owner: "Grace", Score: "25", Phase: "Done" },
+        ],
+        asOf: "2026-03-01",
+        mode: "draft",
+      });
+      assert.equal(previewResult.ok, true);
+      if (!previewResult.ok) return;
+      assert.equal(previewResult.preview.count, 2);
+      const saved = await applyRecordImport(app.definition, ctx, previewResult.preview.input, {
+        mode: "draft",
+        schemaRevisionId: previewResult.preview.schemaRevisionId,
+      });
+      assert.equal(saved.count, 2);
+      // Replaying the frozen request with the same requestId is idempotent.
+      const replayed = await applyRecordImport(app.definition, ctx, previewResult.preview.input, {
+        mode: "draft",
+        schemaRevisionId: previewResult.preview.schemaRevisionId,
+      });
+      assert.equal(replayed.changeSetId, saved.changeSetId);
     }, 600_000);
   },
 );

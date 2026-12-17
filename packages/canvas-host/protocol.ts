@@ -67,6 +67,8 @@ export type CanvasApiRequest =
   | { call: "drafts"; path: unknown; body: unknown }
   | { call: "threads"; operation: unknown; input: unknown }
   | { call: "create_session"; input: unknown }
+  | { call: "import_preview"; input: unknown }
+  | { call: "import_save"; input: unknown }
   | { call: "viewer" };
 
 /** A session as the session list shows it. */

@@ -17,10 +17,19 @@ public `arrusted` package rather than private `@autograph/*` workspaces:
   generates a server-owned `requestId`, and runs canonical dry-run validation).
 - **`arrusted/import/ui`** (`"use client"`): `<DataImporter />` (host-controlled
   `model`, `asOf`, `mode`, `onLockChange` with internal upload → map → preview →
-  explicit Save workflow and frozen-request retry on uncertain transport errors).
+  explicit Save workflow, optional preloaded `initialSource` / `initialMapping`,
+  resolved relation display labels in preview, and frozen-request retry on
+  uncertain transport errors).
+- **MCP App Door (`open_importer` + `/api/canvas`)**: `open_importer` renders the
+  exact same `<DataImporter />` inside the signed-in human's MCP App frame
+  (`ui://autograph/canvas`, `mode: "import"`), optionally preloaded with rows and
+  an agent-proposed `ImportMapping`. Preview (`import_preview`) and Save
+  (`import_save`) run over `/api/canvas` strictly as the signed-in human — never
+  on the agent's connection — eliminating JSON copy-paste for MCP App hosts while
+  retaining a text fallback for text-only clients.
 
-Saved-mapping persistence (`#32`), Stage-to-Canvas / MCP App import mode (`#31`),
-and legacy `packages/csv-workspace` removal (`#115`) are tracked separately.
+Saved-mapping persistence (`#32`) and legacy `packages/csv-workspace` removal
+(`#115`) are tracked separately.
 
 ---
 
