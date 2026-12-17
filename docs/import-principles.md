@@ -1,8 +1,34 @@
 # Import Principles
 
-This document is the current contract for agent-led CSV workspaces. Historical
-plans record the superseded plan/compiler/session architecture; they are not
-current implementation authority.
+## Public `arrusted/import*` Boundary (Web-First Deterministic CSV Import)
+
+Starter `app/` and downstream apps import CSV ingestion primitives from the
+public `arrusted` package rather than private `@autograph/*` workspaces:
+
+- **`arrusted/import`** (universal pure TS): `readImportCsv` (up to 100 rows /
+  512 KiB), `ImportMapping`, `suggestImportMapping` (2-pass bidirectional
+  unambiguous header auto-match, create-only `matchBy: undefined` by default),
+  and `applyImportMapping` (explicit user enum overrides + unambiguous enum
+  matching, relation ID substitution, blank cells omitted / unchanged on update).
+- **`arrusted/import/server`** (Node): `prepareRecordImport`, `applyRecordImport`,
+  `WorkSessionToolInputError`, and `previewMappedImport` (validates request bounds
+  before querying, resolves non-UUID scalar relation `text` lookups via targeted
+  `where: eq` (`limit: 2`) queries against the caller's authorized visible records,
+  generates a server-owned `requestId`, and runs canonical dry-run validation).
+- **`arrusted/import/ui`** (`"use client"`): `<DataImporter />` (host-controlled
+  `model`, `asOf`, `mode`, `onLockChange` with internal upload → map → preview →
+  explicit Save workflow and frozen-request retry on uncertain transport errors).
+
+Saved-mapping persistence (`#32`), Stage-to-Canvas / MCP App import mode (`#31`),
+and legacy `packages/csv-workspace` removal (`#115`) are tracked separately.
+
+---
+
+## Legacy Agent-Led CSV Workspace (`packages/csv-workspace`, tracked for removal in `#115`)
+
+The section below documents the legacy `packages/csv-workspace` contract still
+retained in-tree until `#115` removes it. Historical plans record the superseded
+plan/compiler/session architecture; they are not current implementation authority.
 
 ## Product contract
 

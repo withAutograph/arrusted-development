@@ -1,0 +1,247 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DataModel } from "../../../generated-app-runtime/data";
+import { DataImporter } from "../src/import/ui";
+
+afterEach(() => {
+  cleanup();
+});
+
+const dealModel: DataModel = {
+  id: "deal",
+  name: "Deal",
+  display_field_id: "title",
+  fields: [
+    {
+      id: "deal_code",
+      name: "deal_code",
+      label: "Deal Code",
+      type: "text",
+      is_unique: true,
+      required: true,
+      readOnly: false,
+    },
+    { id: "title", name: "title", label: "Title", type: "text", required: true, readOnly: false },
+    {
+      id: "stage",
+      name: "stage",
+      label: "Stage",
+      type: "enum",
+      required: true,
+      readOnly: false,
+      option_set: [
+        { id: "negotiation", label: "Negotiation" },
+        { id: "closed_won", label: "Closed Won" },
+      ],
+    },
+  ],
+  relations: [],
+};
+
+const noteModel: DataModel = {
+  id: "note",
+  name: "Note",
+  fields: [
+    { id: "title", name: "title", label: "Title", type: "text", required: true, readOnly: false },
+  ],
+  relations: [],
+};
+
+function makeCsvFile(name: string, content: string): File {
+  const file = new File([content], name, { type: "text/csv" });
+  // jsdom File.prototype.text may not be implemented in older versions; ensure it resolves cleanly.
+  if (typeof file.text !== "function") {
+    Object.defineProperty(file, "text", { value: async () => content });
+  }
+  return file;
+}
+
+describe("DataImporter UI", () => {
+  it("guides file upload -> enum remap -> preview (creates + updates) -> save with host lock lifecycle", async () => {
+    const lockEvents: boolean[] = [];
+    const frozenInput = { model: "deal", requestId: "srv-req-1" };
+    const onPreview = vi.fn(async () => ({
+      ok: true as const,
+      schemaRevisionId: "5",
+      frozenInput,
+      rows: [
+        {
+          recordId: "11111111-1111-4111-8111-111111111111",
+          values: { deal_code: "DL-1", title: "Acme", stage: "closed_won" },
+        },
+        { values: { deal_code: "DL-2", title: "Beta", stage: "negotiation" } },
+      ],
+    }));
+    const onSave = vi.fn(async () => ({ ok: true as const, count: 2, changeSetId: 88 }));
+    const onComplete = vi.fn();
+
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onComplete={onComplete}
+        onLockChange={(locked) => lockEvents.push(locked)}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+
+    const fileInput = screen.getByLabelText("CSV file");
+    fireEvent.change(fileInput, {
+      target: {
+        files: [
+          makeCsvFile(
+            "deals.csv",
+            "Deal Code,Title,Stage\nDL-1,Acme,Closed Won\nDL-2,Beta,In Progress",
+          ),
+        ],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Map unrecognized enum values")).toBeTruthy();
+    });
+    // Fresh upload defaults to create-only (matchBy = "").
+    expect((screen.getByLabelText("Match existing by") as HTMLSelectElement).value).toBe("");
+
+    // Map "In Progress" -> "negotiation" (control stays visible so mis-clicks can be corrected).
+    const enumSelect = screen.getByLabelText("Map Stage value In Progress") as HTMLSelectElement;
+    fireEvent.change(enumSelect, { target: { value: "negotiation" } });
+    expect((screen.getByLabelText("Map Stage value In Progress") as HTMLSelectElement).value).toBe(
+      "negotiation",
+    );
+    fireEvent.change(screen.getByLabelText("Match existing by"), {
+      target: { value: "deal_code" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+    });
+    expect(lockEvents.at(-1)).toBe(true);
+    expect(screen.getByText("1 new")).toBeTruthy();
+    expect(screen.getByText("1 update")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("2 rows saved");
+    });
+    expect(onSave).toHaveBeenCalledWith({
+      input: frozenInput,
+      schemaRevisionId: "5",
+      mode: "mainline",
+    });
+    expect(onComplete).toHaveBeenCalledWith({ count: 2, changeSetId: 88 });
+    expect(lockEvents.at(-1)).toBe(false);
+  });
+
+  it("retains frozen attempt on uncertain Save and does not unlock on a rejected retry", async () => {
+    const frozenInput = { model: "deal", requestId: "srv-req-idempotent" };
+    const onPreview = vi.fn(async () => ({
+      ok: true as const,
+      schemaRevisionId: "9",
+      frozenInput,
+      rows: [{ values: { deal_code: "DL-1", title: "Acme", stage: "closed_won" } }],
+    }));
+    const onSave = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Network timeout"))
+      .mockResolvedValueOnce({ ok: false as const, error: "Temporary auth check failed" })
+      .mockResolvedValueOnce({ ok: true as const, count: 1, changeSetId: 105 });
+
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("CSV file"), {
+      target: { files: [makeCsvFile("deals.csv", "Deal Code,Title,Stage\nDL-1,Acme,Closed Won")] },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Preview changes" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Apply records" })).toBeTruthy();
+    });
+
+    // 1. Thrown transport error -> enters uncertain state, disables Edit mapping.
+    fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Retry same save" })).toBeTruthy();
+    });
+    expect(
+      (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // 2. A rejected retry does NOT unlock Edit mapping (earlier Save may have committed).
+    fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Temporary auth check failed");
+    });
+    expect(
+      (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // 3. Successful retry replays the exact frozen payload and unlocks.
+    fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("1 row saved");
+    });
+    expect(onSave).toHaveBeenCalledTimes(3);
+    expect(onSave.mock.calls[0]?.[0].input).toBe(frozenInput);
+    expect(onSave.mock.calls[2]?.[0].input).toBe(frozenInput);
+  });
+
+  it("discards stale async file.text() completion when host switches target table mid-read", async () => {
+    let resolveFileText!: (value: string) => void;
+    const slowFile = new File(["Title\nHello"], "notes.csv", { type: "text/csv" });
+    Object.defineProperty(slowFile, "text", {
+      value: () =>
+        new Promise<string>((resolve) => {
+          resolveFileText = resolve;
+        }),
+    });
+
+    const { rerender } = render(
+      <DataImporter
+        asOf="2026-12-17"
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel, noteModel]}
+        onPreview={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("CSV file"), {
+      target: { files: [slowFile] },
+    });
+
+    // Host switches table while file.text() is still pending.
+    rerender(
+      <DataImporter
+        asOf="2026-12-17"
+        mode="mainline"
+        model={noteModel}
+        models={[dealModel, noteModel]}
+        onPreview={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    resolveFileText("Title\nHello");
+    await new Promise((r) => setTimeout(r, 20));
+    // Stale read must be ignored — no mapping table rendered for noteModel.
+    expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
+  });
+});

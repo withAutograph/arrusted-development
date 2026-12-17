@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
-import { mapImportCsv, readImportCsv } from "@autograph/csv-workspace/mapping";
-import { applyRecordImport } from "@autograph/work-session-tools/records";
+import { readImportCsv } from "arrusted/import";
+import { applyRecordImport } from "arrusted/import/server";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
 import type { DataDefinition } from "../../packages/generated-app-runtime/data";
 import { verifyCheckedRelease } from "../../packages/generated-app-runtime/release-verification";
@@ -40,11 +40,22 @@ export async function importRecords(input: {
   const { schema } = JSON.parse(
     readFileSync(path.join(input.releaseDirectory, "app-artifact.json"), "utf8"),
   );
-  const { headers } = readImportCsv(input.csv);
-  const rows = mapImportCsv(
-    input.csv,
-    Object.fromEntries(headers.map((header) => [header, header])),
-  );
+  const parsed = readImportCsv(input.csv);
+  const rows = parsed.rows.map((source) => {
+    const values: Record<string, unknown> = {};
+    for (const header of parsed.headers) {
+      const value = Object.hasOwn(source, header) ? (source[header] ?? "") : "";
+      if (value !== "") {
+        Object.defineProperty(values, header, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
+    return { values };
+  });
   const owner = new Pool({ connectionString: input.databaseUrl, max: 1 });
   const runtime = createGeneratedAppRuntime({
     databaseUrl: effectiveRuntimeUrl,

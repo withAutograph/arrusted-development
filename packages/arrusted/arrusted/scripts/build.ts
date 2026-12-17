@@ -25,6 +25,7 @@ mkdirSync(assetsDir, { recursive: true });
 mkdirSync(path.join(distDir, "auth"), { recursive: true });
 mkdirSync(path.join(distDir, "ui"), { recursive: true });
 mkdirSync(path.join(distDir, "canvas"), { recursive: true });
+mkdirSync(path.join(distDir, "import"), { recursive: true });
 
 cpSync(
   path.join(repoRoot, "packages/schema-compiler/cue/app-manifest.cue"),
@@ -99,6 +100,10 @@ const canvasClientEntries = [
 ];
 
 const canvasServerEntries = ["src/canvas/server.ts", "src/canvas/mcp-app.ts"];
+
+const importSharedEntries = ["src/import/index.ts"];
+const importUiEntries = ["src/import/ui.tsx"];
+const importServerEntries = ["src/import/server.ts"];
 
 const nodeExternals = [
   "pg",
@@ -202,7 +207,7 @@ runChecked("bunx", [
 // runtime checks (e.g. bootstrapAdvancedGrid, bootstrapAdvancedCharts) evaluate NODE_ENV accurately.
 await packBuild({
   cwd: pkgRoot,
-  entry: [...uiEntries, ...canvasClientEntries, ...authUiEntries],
+  entry: [...uiEntries, ...canvasClientEntries, ...authUiEntries, ...importUiEntries],
   format: "esm",
   platform: "neutral",
   fixedExtension: false,
@@ -241,6 +246,7 @@ rmSync(path.join(distDir, "style.css"), { force: true });
 rmSync(path.join(distDir, "ui/style.css"), { force: true });
 rmSync(path.join(distDir, "canvas/style.css"), { force: true });
 rmSync(path.join(distDir, "auth/style.css"), { force: true });
+rmSync(path.join(distDir, "import/style.css"), { force: true });
 
 // 2b. Pack Canvas server entry (node) into dist/canvas/.
 
@@ -257,6 +263,42 @@ runChecked("bunx", [
   "--no-clean",
   "--out-dir",
   "dist/canvas",
+  "--no-config",
+  "--no-fail-on-warn",
+  ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
+]);
+
+// 2c. Pack Import universal entry (neutral) and server entry (node) into dist/import/.
+runChecked("bunx", [
+  "vp",
+  "pack",
+  ...importSharedEntries,
+  "--format",
+  "esm",
+  "--platform",
+  "neutral",
+  "--no-fixed-extension",
+  "--no-dts",
+  "--no-clean",
+  "--out-dir",
+  "dist/import",
+  "--no-config",
+  "--no-fail-on-warn",
+]);
+
+runChecked("bunx", [
+  "vp",
+  "pack",
+  ...importServerEntries,
+  "--format",
+  "esm",
+  "--platform",
+  "node",
+  "--no-fixed-extension",
+  "--no-dts",
+  "--no-clean",
+  "--out-dir",
+  "dist/import",
   "--no-config",
   "--no-fail-on-warn",
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
@@ -388,6 +430,9 @@ try {
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
   packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
   packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
+  packDts(importSharedEntries, "dist/import", "neutral", []);
+  packDts(importUiEntries, "dist/import", "neutral", canvasClientExternals);
+  packDts(importServerEntries, "dist/import", "node", nodeExternals);
 } finally {
   rmSync(tmpDtsDir, { recursive: true, force: true });
 }
@@ -455,6 +500,9 @@ function walkDtsFiles(dir: string): string[] {
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
 assertNoEnterpriseLeak(path.join(distDir, "auth/ui.js"));
+assertNoEnterpriseLeak(path.join(distDir, "import/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "import/ui.js"));
+assertNoEnterpriseLeak(path.join(distDir, "import/server.js"));
 for (const file of readdirSync(path.join(distDir, "canvas"))) {
   const fullPath = path.join(distDir, "canvas", file);
   if (file.endsWith(".js") && file !== "charts-advanced.js") {
@@ -490,6 +538,7 @@ for (const relPath of [
   "ui/index.js",
   "canvas/index.js",
   "canvas/client.js",
+  "import/ui.js",
 ]) {
   const fullPath = path.join(distDir, relPath);
   const content = readFileSync(fullPath, "utf8");
@@ -536,6 +585,7 @@ const tailwindSourceCss = [
   '@source "./**/*.js";',
   '@source "../canvas/**/*.js";',
   '@source "../auth/**/*.js";',
+  '@source "../import/**/*.js";',
   authCssBody.trim(),
   themeCssBody.trim(),
   ...gridCssFiles.map((css) => css.trim()),

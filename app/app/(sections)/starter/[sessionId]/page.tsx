@@ -11,6 +11,7 @@ async function Workspace({ params }: { params: Promise<{ sessionId: string }> })
     <>
       <RecordEntry
         models={definition.models.filter((model) => session.models.includes(model.id))}
+        schemaModels={definition.models}
         initialDate={session.asOf}
       />
       <div className="canvas-shell">

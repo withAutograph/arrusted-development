@@ -1,0 +1,768 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DataModel } from "../../../../generated-app-runtime/data";
+import { maxImportBytes, readImportCsv } from "./csv";
+import {
+  editableImportFields,
+  eligibleRelationLookupFields,
+  fieldDisplayLabel,
+  inspectMappingDiagnostics,
+  suggestImportMapping,
+  uniqueMatchFields,
+  type ImportMapping,
+  type ImportMappingIssue,
+} from "./mapping";
+
+export type DataImporterPreviewRow = {
+  recordId?: string;
+  values: Record<string, unknown>;
+};
+
+export type DataImporterPreviewPayload = {
+  mapping: ImportMapping;
+  rows: readonly Record<string, string>[];
+  asOf: string;
+  mode: "mainline" | "draft";
+};
+
+export type DataImporterPreviewResult =
+  | {
+      ok: true;
+      schemaRevisionId: string;
+      rows: DataImporterPreviewRow[];
+      /** Server-frozen RecordImport (including server-generated requestId) replayed verbatim on Save. */
+      frozenInput: unknown;
+    }
+  | {
+      ok: false;
+      error: string;
+      issues?: ImportMappingIssue[];
+    };
+
+export type DataImporterSavePayload = {
+  input: unknown;
+  schemaRevisionId: string;
+  mode: "mainline" | "draft";
+};
+
+export type DataImporterSaveResult =
+  | { ok: true; count: number; changeSetId?: number | string }
+  | { ok: false; error: string };
+
+export type DataImporterProps = {
+  /** Active target table owned by the host. */
+  model: DataModel;
+  /** All models in the schema (for resolving scalar relation text lookup fields). */
+  models: readonly DataModel[];
+  /** Effective date (`YYYY-MM-DD`) owned by the host. */
+  asOf: string;
+  /** Save mode owned by the host. */
+  mode: "mainline" | "draft";
+  /** Server action / API call running relation lookup + canonical dry-run validation. */
+  onPreview: (payload: DataImporterPreviewPayload) => Promise<DataImporterPreviewResult>;
+  /**
+   * Server action / API call committing the frozen preview payload.
+   * Return `{ ok: false, error }` for definitive non-commit rejections; throw for
+   * transport/unknown-outcome failures so the importer retains the frozen request for replay.
+   */
+  onSave: (payload: DataImporterSavePayload) => Promise<DataImporterSaveResult>;
+  /** Optional callback invoked after confirmed Save success (outside Save error handling). */
+  onComplete?: (result: { count: number; changeSetId?: number | string }) => void;
+  /** Notifies the host whenever its own Table / Date / Entry method / Mode controls should lock. */
+  onLockChange?: (locked: boolean) => void;
+  className?: string;
+};
+
+type LoadedCsvSource = {
+  fileName: string;
+  headers: string[];
+  rows: Record<string, string>[];
+};
+
+type PreviewState = {
+  schemaRevisionId: string;
+  rows: DataImporterPreviewRow[];
+  frozenInput: unknown;
+  mode: "mainline" | "draft";
+};
+
+function formatPreviewCell(value: unknown): string {
+  if (value === undefined) return "—";
+  if (value === null) return "Clear";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function sampleValuesForColumn(rows: readonly Record<string, string>[], header: string): string {
+  const samples: string[] = [];
+  for (const row of rows) {
+    const val = Object.hasOwn(row, header) ? (row[header] ?? "").trim() : "";
+    if (val && !samples.includes(val)) {
+      samples.push(val);
+      if (samples.length === 3) break;
+    }
+  }
+  return samples.join(", ") || "—";
+}
+
+export function DataImporter({
+  model,
+  models,
+  asOf,
+  mode,
+  onPreview,
+  onSave,
+  onComplete,
+  onLockChange,
+  className,
+}: DataImporterProps) {
+  const [loadedSource, setLoadedSource] = useState<LoadedCsvSource | null>(null);
+  const [mapping, setMapping] = useState<ImportMapping | null>(null);
+  const [previewState, setPreviewState] = useState<PreviewState | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveUncertain, setSaveUncertain] = useState(false);
+  const [error, setError] = useState("");
+  const [issues, setIssues] = useState<ImportMappingIssue[]>([]);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  const loadGenRef = useRef(0);
+  const previewGenRef = useRef(0);
+  const onLockChangeRef = useRef(onLockChange);
+  onLockChangeRef.current = onLockChange;
+
+  const prevModelIdRef = useRef(model.id);
+  const prevContextRef = useRef({ asOf, mode });
+
+  const fields = useMemo(() => editableImportFields(model), [model]);
+  const fieldsById = useMemo(() => new Map(fields.map((field) => [field.id, field])), [fields]);
+  const uniqueFields = useMemo(() => uniqueMatchFields(model), [model]);
+
+  const diagnostics = useMemo(() => {
+    if (!loadedSource || !mapping) {
+      return {
+        unresolvedEnums: {} as Record<string, string[]>,
+        relationFieldsNeedingLookup: [] as string[],
+      };
+    }
+    return inspectMappingDiagnostics({
+      model,
+      models,
+      mapping,
+      rows: loadedSource.rows,
+    });
+  }, [model, models, mapping, loadedSource]);
+
+  const previewFields = useMemo(
+    () =>
+      previewState
+        ? fields.filter((field) =>
+            previewState.rows.some((row) => Object.hasOwn(row.values, field.id)),
+          )
+        : [],
+    [fields, previewState],
+  );
+
+  const locked = previewing || previewState !== null || saving || saveUncertain;
+
+  useEffect(() => {
+    onLockChangeRef.current?.(locked);
+  }, [locked]);
+
+  useEffect(() => {
+    return () => {
+      onLockChangeRef.current?.(false);
+    };
+  }, []);
+
+  // Reset source/mapping/preview when host switches target table (never while saving or uncertain).
+  useEffect(() => {
+    if (saving || saveUncertain) return;
+    if (prevModelIdRef.current === model.id) return;
+    prevModelIdRef.current = model.id;
+    loadGenRef.current += 1;
+    previewGenRef.current += 1;
+    setLoadedSource(null);
+    setMapping(null);
+    setPreviewState(null);
+    setPreviewing(false);
+    setError("");
+    setIssues([]);
+    setStatusMessage("");
+  }, [model.id, saving, saveUncertain]);
+
+  // Invalidate preview if host changes effective date or mode (never while saving or uncertain).
+  useEffect(() => {
+    if (saving || saveUncertain) return;
+    const prev = prevContextRef.current;
+    if (prev.asOf === asOf && prev.mode === mode) return;
+    prevContextRef.current = { asOf, mode };
+    previewGenRef.current += 1;
+    setPreviewState(null);
+    setPreviewing(false);
+  }, [asOf, mode, saving, saveUncertain]);
+
+  function invalidatePreview() {
+    previewGenRef.current += 1;
+    setPreviewState(null);
+    setPreviewing(false);
+    setError("");
+    setIssues([]);
+    setStatusMessage("");
+  }
+
+  async function handleFile(file: File | undefined) {
+    if (!file || locked) return;
+    const gen = ++loadGenRef.current;
+    invalidatePreview();
+    setLoadedSource(null);
+    setMapping(null);
+
+    if (file.size > maxImportBytes) {
+      setError("Choose a CSV file no larger than 512 KiB.");
+      return;
+    }
+
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      if (loadGenRef.current !== gen) return;
+      setLoadedSource(null);
+      setMapping(null);
+      setError("Could not read CSV file.");
+      return;
+    }
+
+    if (loadGenRef.current !== gen) return;
+
+    try {
+      const parsed = readImportCsv(text);
+      const suggested = suggestImportMapping({
+        model,
+        models,
+        headers: parsed.headers,
+        rows: parsed.rows,
+      });
+      setLoadedSource({
+        fileName: file.name,
+        headers: parsed.headers,
+        rows: parsed.rows,
+      });
+      setMapping(suggested);
+    } catch (err) {
+      setLoadedSource(null);
+      setMapping(null);
+      setError(err instanceof Error ? err.message : "Could not parse CSV file.");
+    }
+  }
+
+  function updateColumnMapping(header: string, targetFieldId: string) {
+    if (!mapping || !loadedSource || locked) return;
+    invalidatePreview();
+    const nextColumns: Record<string, string> = { ...mapping.columns };
+    Object.defineProperty(nextColumns, header, {
+      value: targetFieldId,
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+
+    const mappedTargets = new Set(Object.values(nextColumns).filter(Boolean));
+    const nextMatchBy =
+      mapping.matchBy && mappedTargets.has(mapping.matchBy) ? mapping.matchBy : undefined;
+
+    const nextRelationLookup: Record<string, string> = {};
+    for (const [fieldId, lookupId] of Object.entries(mapping.relationLookup ?? {})) {
+      if (mappedTargets.has(fieldId)) {
+        nextRelationLookup[fieldId] = lookupId;
+      }
+    }
+    // Auto-select default text lookup field when user newly maps a relation column.
+    if (targetFieldId && !Object.hasOwn(nextRelationLookup, targetFieldId)) {
+      const targetField = fieldsById.get(targetFieldId);
+      if (targetField?.type === "relation") {
+        const candidates = eligibleRelationLookupFields(targetField, models);
+        if (candidates.length > 0) {
+          nextRelationLookup[targetFieldId] = candidates[0]!.id;
+        }
+      }
+    }
+
+    setMapping({
+      model: model.id,
+      columns: nextColumns,
+      ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
+      ...(Object.keys(nextRelationLookup).length > 0 ? { relationLookup: nextRelationLookup } : {}),
+      ...(nextMatchBy ? { matchBy: nextMatchBy } : {}),
+    });
+  }
+
+  function updateEnumOverride(fieldId: string, rawValue: string, optionId: string) {
+    if (!mapping || locked) return;
+    invalidatePreview();
+    const nextFieldMap: Record<string, string> = { ...(mapping.enumValues?.[fieldId] ?? {}) };
+    if (optionId) {
+      Object.defineProperty(nextFieldMap, rawValue, {
+        value: optionId,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    } else {
+      delete nextFieldMap[rawValue];
+    }
+    setMapping({
+      ...mapping,
+      enumValues: {
+        ...(mapping.enumValues ?? {}),
+        [fieldId]: nextFieldMap,
+      },
+    });
+  }
+
+  function updateRelationLookup(fieldId: string, lookupFieldId: string) {
+    if (!mapping || locked) return;
+    invalidatePreview();
+    const nextLookup = { ...(mapping.relationLookup ?? {}) };
+    if (lookupFieldId) nextLookup[fieldId] = lookupFieldId;
+    else delete nextLookup[fieldId];
+    setMapping({
+      ...mapping,
+      relationLookup: nextLookup,
+    });
+  }
+
+  function updateMatchBy(nextMatchBy: string) {
+    if (!mapping || locked) return;
+    invalidatePreview();
+    setMapping({
+      ...mapping,
+      matchBy: nextMatchBy || undefined,
+    });
+  }
+
+  async function handlePreview() {
+    if (!loadedSource || !mapping || locked) return;
+    const gen = ++previewGenRef.current;
+    setPreviewing(true);
+    setError("");
+    setIssues([]);
+    setStatusMessage("");
+
+    try {
+      const result = await onPreview({
+        mapping,
+        rows: loadedSource.rows,
+        asOf,
+        mode,
+      });
+      if (previewGenRef.current !== gen) return;
+      setPreviewing(false);
+      if (!result.ok) {
+        setError(result.error);
+        setIssues(result.issues ?? []);
+        return;
+      }
+      setPreviewState({
+        schemaRevisionId: result.schemaRevisionId,
+        rows: result.rows,
+        frozenInput: result.frozenInput,
+        mode,
+      });
+    } catch (err) {
+      if (previewGenRef.current !== gen) return;
+      setPreviewing(false);
+      setError(err instanceof Error ? err.message : "Preview failed. Check your values.");
+    }
+  }
+
+  async function handleSave() {
+    if (!previewState || saving) return;
+    setSaving(true);
+    setError("");
+    let completed: { count: number; changeSetId?: number | string } | null = null;
+
+    try {
+      const result = await onSave({
+        input: previewState.frozenInput,
+        schemaRevisionId: previewState.schemaRevisionId,
+        mode: previewState.mode,
+      });
+      setSaving(false);
+      if (!result.ok) {
+        // Before uncertainty, a definitive rejection permits editing.
+        // After uncertainty, a rejected retry does NOT unlock editing because
+        // the earlier Save may have already committed.
+        setError(
+          saveUncertain
+            ? `${result.error} Retry the same save or reload the page to start over.`
+            : result.error,
+        );
+        return;
+      }
+      setSaveUncertain(false);
+      setStatusMessage(
+        `${result.count} row${result.count === 1 ? "" : "s"} ${
+          previewState.mode === "draft" ? "saved as drafts for review" : "saved"
+        }${result.changeSetId !== undefined ? `. Change ${result.changeSetId}` : ""}.`,
+      );
+      setPreviewState(null);
+      setLoadedSource(null);
+      setMapping(null);
+      completed = { count: result.count, changeSetId: result.changeSetId };
+    } catch (err) {
+      setSaving(false);
+      setSaveUncertain(true);
+      setError(
+        err instanceof Error
+          ? `${err.message}. Retry the same save to avoid duplicate records, or reload the page to start over.`
+          : "Could not confirm save. Retry the same save to avoid duplicate records, or reload the page to start over.",
+      );
+    }
+
+    if (completed) {
+      onComplete?.(completed);
+    }
+  }
+
+  const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
+  const updateCount = previewState
+    ? previewState.rows.filter((row) => Boolean(row.recordId)).length
+    : 0;
+  const unresolvedEnumEntries = Object.entries(diagnostics.unresolvedEnums).filter(
+    ([, values]) => values.length > 0,
+  );
+
+  return (
+    <div
+      className={`rounded-lg border border-border-subtle bg-bg-surface p-4 text-sm text-text-primary ${className ?? ""}`}
+      data-testid="data-importer"
+    >
+      {/* Step 1: CSV File Upload */}
+      <div>
+        <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-text-muted">
+          1. Source CSV
+        </div>
+        <label className="flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-border-strong bg-bg-subtle px-4 py-4 text-center hover:bg-bg-hover">
+          <input
+            accept=".csv,text/csv"
+            aria-label="CSV file"
+            className="sr-only"
+            disabled={locked}
+            onChange={(event) => {
+              void handleFile(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+            type="file"
+          />
+          <span className="font-medium text-text-primary">
+            {loadedSource
+              ? `${loadedSource.fileName} (${loadedSource.rows.length} row${loadedSource.rows.length === 1 ? "" : "s"})`
+              : "Choose a CSV file"}
+          </span>
+          <span className="mt-1 text-xs text-text-muted">
+            Up to 100 rows / 512 KiB · Blank cells are omitted (existing values stay unchanged on
+            updates)
+          </span>
+        </label>
+      </div>
+
+      {/* Step 2: Column, Enum, Relation & Match Mapping */}
+      {loadedSource && mapping && (
+        <div className="mt-4 border-t border-border-subtle pt-4">
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
+            2. Map columns
+          </div>
+
+          <div className="overflow-x-auto rounded border border-border-subtle">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="bg-bg-subtle text-text-muted">
+                <tr>
+                  <th className="border-b border-border-subtle px-3 py-2 font-medium">
+                    CSV Column
+                  </th>
+                  <th className="border-b border-border-subtle px-3 py-2 font-medium">Samples</th>
+                  <th className="border-b border-border-subtle px-3 py-2 font-medium">
+                    Target Field
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadedSource.headers.map((header) => (
+                  <tr className="border-b border-border-subtle last:border-b-0" key={header}>
+                    <td className="px-3 py-2 font-medium text-text-primary">{header}</td>
+                    <td className="px-3 py-2 text-text-muted">
+                      {sampleValuesForColumn(loadedSource.rows, header)}
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={`Map column ${header}`}
+                        className="w-full rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                        disabled={locked}
+                        onChange={(event) => updateColumnMapping(header, event.target.value)}
+                        value={
+                          Object.hasOwn(mapping.columns, header)
+                            ? (mapping.columns[header] ?? "")
+                            : ""
+                        }
+                      >
+                        <option value="">Ignore column</option>
+                        {fields.map((field) => (
+                          <option key={field.id} value={field.id}>
+                            {fieldDisplayLabel(field)}
+                            {field.required ? " *" : ""}
+                            {field.is_unique ? " (unique)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Conditional Enum Override Mapper */}
+          {unresolvedEnumEntries.length > 0 && (
+            <div className="mt-3 rounded border border-status-warning bg-status-warning-bg p-3">
+              <div className="text-xs font-semibold text-status-warning-ink">
+                Map unrecognized enum values
+              </div>
+              <div className="mt-2 flex flex-col gap-2">
+                {unresolvedEnumEntries.map(([fieldId, rawValues]) => {
+                  const field = fieldsById.get(fieldId);
+                  if (!field) return null;
+                  return (
+                    <div className="flex flex-col gap-1" key={fieldId}>
+                      <span className="text-xs font-medium text-text-primary">
+                        {fieldDisplayLabel(field)}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        {rawValues.map((rawValue) => (
+                          <label
+                            className="flex items-center gap-1.5 rounded border border-border-subtle bg-bg-surface px-2 py-1 text-xs"
+                            key={rawValue}
+                          >
+                            <span className="font-mono text-text-secondary">
+                              &ldquo;{rawValue}&rdquo; →
+                            </span>
+                            <select
+                              aria-label={`Map ${fieldDisplayLabel(field)} value ${rawValue}`}
+                              className="rounded border border-border-strong bg-bg-surface px-1.5 py-0.5 text-xs"
+                              disabled={locked}
+                              onChange={(event) =>
+                                updateEnumOverride(fieldId, rawValue, event.target.value)
+                              }
+                              value={
+                                mapping.enumValues?.[fieldId] &&
+                                Object.hasOwn(mapping.enumValues[fieldId]!, rawValue)
+                                  ? (mapping.enumValues[fieldId]![rawValue] ?? "")
+                                  : ""
+                              }
+                            >
+                              <option value="">Choose option...</option>
+                              {(field.option_set ?? []).map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {typeof opt.label === "string" ? opt.label : opt.id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Conditional Scalar Relation Text Lookup Selector */}
+          {diagnostics.relationFieldsNeedingLookup.length > 0 && (
+            <div className="mt-3 rounded border border-border-subtle bg-bg-subtle p-3">
+              <div className="text-xs font-semibold text-text-primary">
+                Match linked records by exact text field
+              </div>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {diagnostics.relationFieldsNeedingLookup.map((fieldId) => {
+                  const field = fieldsById.get(fieldId);
+                  if (!field) return null;
+                  const candidates = eligibleRelationLookupFields(field, models);
+                  return (
+                    <label className="flex items-center gap-2 text-xs" key={fieldId}>
+                      <span className="font-medium text-text-secondary">
+                        {fieldDisplayLabel(field)} ({field.target_model}):
+                      </span>
+                      <select
+                        aria-label={`Lookup ${fieldDisplayLabel(field)} by`}
+                        className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                        disabled={locked}
+                        onChange={(event) => updateRelationLookup(fieldId, event.target.value)}
+                        value={mapping.relationLookup?.[fieldId] ?? ""}
+                      >
+                        {candidates.map((candidate) => (
+                          <option key={candidate.id} value={candidate.id}>
+                            {fieldDisplayLabel(candidate)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Match existing by + Preview button */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            {uniqueFields.length > 0 ? (
+              <label className="flex items-center gap-2 text-xs">
+                <span className="font-medium text-text-muted">Match existing by (optional)</span>
+                <select
+                  aria-label="Match existing by"
+                  className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                  disabled={locked}
+                  onChange={(event) => updateMatchBy(event.target.value)}
+                  value={mapping.matchBy ?? ""}
+                >
+                  <option value="">Always create new records</option>
+                  {uniqueFields.map((field) => (
+                    <option key={field.id} value={field.id}>
+                      {fieldDisplayLabel(field)} (upsert)
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <span />
+            )}
+
+            {!previewState && (
+              <button
+                className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
+                disabled={previewing}
+                onClick={() => void handlePreview()}
+                type="button"
+              >
+                {previewing ? "Checking records..." : "Preview changes"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Errors / Validation Issues */}
+      {error && (
+        <div
+          className="mt-3 rounded border border-status-danger bg-status-danger-bg px-3 py-2 text-xs text-status-danger-ink"
+          role="alert"
+        >
+          <div className="font-medium">{error}</div>
+          {issues.length > 1 && (
+            <ul className="mt-1 list-disc pl-4">
+              {issues.slice(1, 6).map((issue, idx) => (
+                <li key={idx}>{issue.message}</li>
+              ))}
+              {issues.length > 6 && <li>+{issues.length - 6} more issues</li>}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* Success Banner */}
+      {statusMessage && (
+        <div
+          className="mt-3 rounded border border-status-success bg-status-success-bg px-3 py-2 text-xs font-medium text-status-success-ink"
+          role="status"
+        >
+          {statusMessage}
+        </div>
+      )}
+
+      {/* Step 3: Canonical Preview & Save */}
+      {previewState && (
+        <div className="mt-4 border-t border-border-subtle pt-4" data-testid="import-preview">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                3. Review {previewState.rows.length} row{previewState.rows.length === 1 ? "" : "s"}
+              </span>
+              {createCount > 0 && (
+                <span className="rounded bg-status-success-bg px-2 py-0.5 text-xs font-medium text-status-success-ink">
+                  {createCount} new
+                </span>
+              )}
+              {updateCount > 0 && (
+                <span className="rounded bg-status-info-bg px-2 py-0.5 text-xs font-medium text-status-info-ink">
+                  {updateCount} update{updateCount === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                className="rounded border border-border-strong bg-bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                disabled={saving || saveUncertain}
+                onClick={() => invalidatePreview()}
+                type="button"
+              >
+                Edit mapping
+              </button>
+              <button
+                className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                type="button"
+              >
+                {saving
+                  ? "Saving..."
+                  : saveUncertain
+                    ? "Retry same save"
+                    : previewState.mode === "draft"
+                      ? "Save drafts"
+                      : "Apply records"}
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-72 overflow-auto rounded border border-border-subtle">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead className="sticky top-0 bg-bg-subtle text-text-muted">
+                <tr>
+                  <th className="border-b border-border-subtle px-3 py-2 font-medium">Action</th>
+                  {previewFields.map((field) => (
+                    <th
+                      className="border-b border-border-subtle px-3 py-2 font-medium"
+                      key={field.id}
+                    >
+                      {fieldDisplayLabel(field)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {previewState.rows.map((row, index) => (
+                  <tr className="border-b border-border-subtle last:border-b-0" key={index}>
+                    <td className="px-3 py-1.5 font-medium">
+                      {row.recordId ? (
+                        <span className="text-status-info-ink">Update</span>
+                      ) : (
+                        <span className="text-status-success-ink">New record</span>
+                      )}
+                    </td>
+                    {previewFields.map((field) => (
+                      <td className="px-3 py-1.5 text-text-primary" key={field.id}>
+                        {formatPreviewCell(row.values[field.id])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
