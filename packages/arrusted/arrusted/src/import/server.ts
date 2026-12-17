@@ -11,11 +11,12 @@ import {
   type RecordImportRow,
 } from "../../../../work-session-tools/records";
 import { WorkSessionToolInputError } from "../../../../work-session-tools/labels";
-import { maxImportRows, normalizeImportToken } from "./csv";
+import { maxImportRows } from "./csv";
 import { IMPORT_MAPPING_MODEL_ID, scopedMappingKey } from "./cue-template";
 import {
   applyImportMapping,
   editableImportFields,
+  normalizeRelationLookupKey,
   relationLookupCandidates,
   validateImportMapping,
   type ImportMapping,
@@ -95,9 +96,11 @@ export async function buildRelationLookupIndex(
 
   await context.transaction(async (db) => {
     for (const [targetModelId, fieldSet] of targetFields.entries()) {
+      const targetModel = definition.models.find((candidate) => candidate.id === targetModelId);
       const selectFields = [...fieldSet];
       const rows: { record_id: string; values?: Record<string, unknown> }[] = [];
       let offset = 0;
+      let hitCap = false;
       while (rows.length < maxRowsPerTarget) {
         const pageSize = Math.min(kernelMaxPageSize, maxRowsPerTarget - rows.length);
         const page = (await db.call("kernel_data_query", {
@@ -112,15 +115,38 @@ export async function buildRelationLookupIndex(
         rows.push(...page);
         if (page.length < pageSize) break;
         offset += page.length;
+        if (rows.length >= maxRowsPerTarget) {
+          hitCap = true;
+        }
+      }
+      // Fail closed if the target table has records beyond the lookup cap so a partial
+      // window can never mask an ambiguous match and link rows to the wrong record.
+      if (hitCap) {
+        const overflowProbe = (await db.call("kernel_data_query", {
+          kind: "list",
+          schema_version: definition.schemaVersion,
+          model_id: targetModelId,
+          as_of: input.asOf,
+          select: ["$id"],
+          limit: 1,
+          offset: rows.length,
+        })) as { record_id: string }[];
+        if (overflowProbe.length > 0) {
+          throw new WorkSessionToolInputError(
+            `Target table "${targetModelId}" has more than ${maxRowsPerTarget} records; use record UUIDs instead of name lookup.`,
+          );
+        }
       }
 
       const byField = new Map<string, Map<string, string | "ambiguous">>();
       for (const lookupFieldId of selectFields) {
+        const lookupFieldType =
+          targetModel?.fields.find((candidate) => candidate.id === lookupFieldId)?.type ?? "text";
         const lookupMap = new Map<string, string | "ambiguous">();
         for (const record of rows) {
           const scalar = unwrapFieldScalar(record.values?.[lookupFieldId]);
           if (!scalar) continue;
-          const token = normalizeImportToken(scalar);
+          const token = normalizeRelationLookupKey(lookupFieldType, scalar);
           if (!token) continue;
           const existing = lookupMap.get(token);
           if (existing === undefined) {

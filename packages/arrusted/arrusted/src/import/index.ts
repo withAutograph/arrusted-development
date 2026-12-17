@@ -15,6 +15,8 @@ export {
   editableImportFields,
   fieldDisplayLabel,
   formatAgentImportHandoff,
+  normalizeHeaderKey,
+  normalizeRelationLookupKey,
   relationLookupCandidates,
   uniqueMatchFields,
   validateImportMapping,

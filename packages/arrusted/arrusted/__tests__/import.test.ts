@@ -10,6 +10,7 @@ import {
   autoSuggestImportMapping,
   fingerprintHeaders,
   formatAgentImportHandoff,
+  normalizeRelationLookupKey,
   profileImportCsv,
   readImportCsv,
   scopedMappingKey,
@@ -323,8 +324,8 @@ describe("arrusted/import deterministic mapping engine", () => {
           [
             "name",
             new Map<string, string | "ambiguous">([
-              ["acmecorp", acmeUuid],
-              ["duplicateinc", "ambiguous"],
+              ["acme corp", acmeUuid],
+              ["duplicate inc", "ambiguous"],
             ]),
           ],
         ]),
@@ -378,6 +379,43 @@ describe("arrusted/import deterministic mapping engine", () => {
       scopedMappingKey("deal", "v1:email|name"),
     );
   });
+
+  it("preserves absent matchBy and restores case/whitespace-shifted headers when recalling a saved mapping (F3, F4)", () => {
+    const saved: ImportMapping = {
+      version: 1,
+      model: "contact",
+      name: "Create-only Contacts",
+      headerFingerprint: fingerprintHeaders(["Full Name", "Email"]),
+      columns: { "Full Name": "full_name", Email: "email" },
+      // Explicitly omitted matchBy -> "Always create new records"
+    };
+    const recalled = autoSuggestImportMapping({
+      model: contactModel,
+      models: allModels,
+      headers: ["FULL  NAME", "email"],
+      sampleRows: [{ "FULL  NAME": "Ada", email: "ada@example.com" }],
+      savedMappings: [saved],
+    });
+    expect(recalled.matchedSavedMapping?.name).toBe("Create-only Contacts");
+    expect(recalled.mapping.columns).toEqual({
+      "FULL  NAME": "full_name",
+      email: "email",
+    });
+    expect(recalled.mapping.matchBy).toBeUndefined();
+  });
+
+  it("preserves numeric signs and email punctuation in relation lookup keys (F2)", () => {
+    expect(normalizeRelationLookupKey("int", "-12")).not.toBe(
+      normalizeRelationLookupKey("int", "12"),
+    );
+    expect(normalizeRelationLookupKey("number", "1.5")).not.toBe(
+      normalizeRelationLookupKey("number", "15"),
+    );
+    expect(normalizeRelationLookupKey("email", "a.b@example.com")).not.toBe(
+      normalizeRelationLookupKey("email", "ab@example.com"),
+    );
+    expect(normalizeRelationLookupKey("email", "Ada@Example.COM")).toBe("ada@example.com");
+  });
 });
 
 describe("arrusted/import/server helpers", () => {
@@ -423,7 +461,7 @@ describe("arrusted/import/server helpers", () => {
       asOf: "2026-12-17",
     });
     expect(authorize).toHaveBeenCalledWith("company.read");
-    expect(index.get("company")?.get("name")?.get("acmecorp")).toBe(acmeUuid);
+    expect(index.get("company")?.get("name")?.get("acme corp")).toBe(acmeUuid);
 
     const previewResult = await previewMappedImport(testDefinition, context, {
       mapping,
@@ -520,6 +558,52 @@ describe("arrusted/import/server helpers", () => {
         requestId: "12345678-1234-4123-8123-1234567890fe",
       }),
     ).rejects.toBeInstanceOf(WorkSessionToolInputError);
+  });
+
+  it("fails closed when target relation table exceeds lookup cap so overflow cannot hide ambiguity (F1, F5)", async () => {
+    const allCompanies = [
+      {
+        record_id: "11111111-1111-4111-8111-111111111111",
+        values: { name: { type: "text", value: "Acme Corp" } },
+      },
+      {
+        record_id: "22222222-2222-4222-8222-222222222222",
+        values: { name: { type: "text", value: "Beta LLC" } },
+      },
+      // Second "Acme Corp" sits beyond limitPerTarget=2
+      {
+        record_id: "33333333-3333-4333-8333-333333333333",
+        values: { name: { type: "text", value: "Acme Corp" } },
+      },
+    ];
+    const dbCall = vi.fn(async (op: string, payload: Record<string, unknown>) => {
+      if (op === "kernel_data_query" && payload.model_id === "company") {
+        const offset = Number(payload.offset ?? 0);
+        const limit = Number(payload.limit ?? 100);
+        return allCompanies.slice(offset, offset + limit);
+      }
+      return [];
+    });
+    const context: DataContext = {
+      authorize: vi.fn(async () => {}),
+      transaction: async <T>(
+        fn: (db: { actorId: string; sourceKind: string; call: typeof dbCall }) => Promise<T>,
+      ) => fn({ actorId: "user-1", sourceKind: "human", call: dbCall }),
+    } as unknown as DataContext;
+
+    await expect(
+      buildRelationLookupIndex(testDefinition, context, {
+        model: contactModel,
+        mapping: {
+          version: 1,
+          model: "contact",
+          columns: { Email: "email", Company: "company" },
+          relationLookup: { company: "name" },
+        },
+        asOf: "2026-12-17",
+        limitPerTarget: 2,
+      }),
+    ).rejects.toThrow(/more than 2 records/u);
   });
 
   it("loads built dist/import/index.js and dist/import/server.js cleanly in native Node ESM", () => {

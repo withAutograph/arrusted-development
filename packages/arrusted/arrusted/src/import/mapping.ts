@@ -121,6 +121,27 @@ export function relationLookupCandidates(
   });
 }
 
+export function normalizeHeaderKey(header: string): string {
+  return header.trim().toLowerCase().replace(/\s+/gu, " ");
+}
+
+/**
+ * Field-aware identity normalization for relation lookup keys.
+ * Preserves signs, decimal points, and punctuation so distinct numeric values
+ * (`-12` vs `12`) and distinct emails (`a.b@x.com` vs `ab@x.com`) never collide.
+ */
+export function normalizeRelationLookupKey(fieldType: string, raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (fieldType === "int" || fieldType === "number") {
+    return trimmed;
+  }
+  if (fieldType === "email" || fieldType === "url" || fieldType === "phone") {
+    return trimmed.toLowerCase();
+  }
+  return trimmed.toLowerCase().replace(/\s+/gu, " ");
+}
+
 function matchFieldByHeader(header: string, fields: readonly DataField[]): DataField | undefined {
   const normHeader = normalizeImportToken(header);
   if (!normHeader) return undefined;
@@ -196,8 +217,24 @@ export function autoSuggestImportMapping(input: {
   const usedFields = new Set<string>();
 
   if (savedMatch) {
+    // Build a case/whitespace-normalized column map matching `fingerprintHeaders`
+    // so minor header casing/spacing drift ("Notes" vs "NOTES") still restores cleanly.
+    const savedByNormalized = new Map<string, string | null>();
+    for (const [savedHeader, savedTarget] of Object.entries(savedMatch.columns ?? {})) {
+      const key = normalizeHeaderKey(savedHeader);
+      if (!key) continue;
+      if (savedByNormalized.has(key) && savedByNormalized.get(key) !== savedTarget) {
+        savedByNormalized.set(key, null);
+      } else {
+        savedByNormalized.set(key, savedTarget);
+      }
+    }
     for (const header of input.headers) {
-      const savedTarget = savedMatch.columns[header] ?? "";
+      const exact = Object.hasOwn(savedMatch.columns, header)
+        ? savedMatch.columns[header]
+        : undefined;
+      const normalized = savedByNormalized.get(normalizeHeaderKey(header));
+      const savedTarget = exact ?? (typeof normalized === "string" ? normalized : "");
       if (savedTarget && fieldsById.has(savedTarget) && !usedFields.has(savedTarget)) {
         columns[header] = savedTarget;
         usedFields.add(savedTarget);
@@ -277,14 +314,17 @@ export function autoSuggestImportMapping(input: {
     }
   }
 
-  // 3. Auto-suggest matchBy from saved mapping or first mapped is_unique field.
+  // 3. Preserve saved mapping's explicit matchBy choice (including undefined = "Always create"),
+  // or auto-suggest the first mapped is_unique field on fresh uploads.
   let matchBy: string | undefined;
-  if (
-    savedMatch?.matchBy &&
-    usedFields.has(savedMatch.matchBy) &&
-    fieldsById.get(savedMatch.matchBy)?.is_unique === true
-  ) {
-    matchBy = savedMatch.matchBy;
+  if (savedMatch) {
+    if (
+      savedMatch.matchBy &&
+      usedFields.has(savedMatch.matchBy) &&
+      fieldsById.get(savedMatch.matchBy)?.is_unique === true
+    ) {
+      matchBy = savedMatch.matchBy;
+    }
   } else {
     const firstUnique = uniqueMatchFields(input.model).find((field) => usedFields.has(field.id));
     if (firstUnique) matchBy = firstUnique.id;
@@ -503,8 +543,13 @@ export function applyImportMapping(input: {
       } else if (field.type === "relation" && field.target_model && !uuidPattern.test(rawText)) {
         const lookupFieldId = input.mapping.relationLookup?.[field.id];
         if (lookupFieldId && input.relationIndex) {
+          const targetModel = (input.models ?? [input.model]).find(
+            (candidate) => candidate.id === field.target_model,
+          );
+          const lookupFieldType =
+            targetModel?.fields.find((candidate) => candidate.id === lookupFieldId)?.type ?? "text";
           const byField = input.relationIndex.get(field.target_model)?.get(lookupFieldId);
-          const lookupHit = byField?.get(normalizeImportToken(rawText));
+          const lookupHit = byField?.get(normalizeRelationLookupKey(lookupFieldType, rawText));
           if (!lookupHit) {
             if (!unresolvedRelationsMap.has(field.id)) {
               unresolvedRelationsMap.set(field.id, new Set());

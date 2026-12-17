@@ -138,6 +138,19 @@ export function DataImporter({
   const fields = useMemo(() => (model ? editableImportFields(model) : []), [model]);
   const fieldsById = useMemo(() => new Map(fields.map((f) => [f.id, f])), [fields]);
   const uniqueFields = useMemo(() => (model ? uniqueMatchFields(model) : []), [model]);
+  const mappedFieldIds = useMemo(
+    () => new Set(Object.values(mapping?.columns ?? {}).filter(Boolean)),
+    [mapping],
+  );
+  const previewFields = useMemo(
+    () =>
+      previewState
+        ? fields.filter((field) =>
+            previewState.rows.some((row) => Object.hasOwn(row.values, field.id)),
+          )
+        : [],
+    [fields, previewState],
+  );
 
   if (!model) return null;
   const activeModel: DataModel = model;
@@ -435,19 +448,6 @@ export function DataImporter({
     });
   }
 
-  const mappedFieldIds = useMemo(
-    () => new Set(Object.values(mapping?.columns ?? {}).filter(Boolean)),
-    [mapping],
-  );
-  const previewFields = useMemo(
-    () =>
-      previewState
-        ? fields.filter((field) =>
-            previewState.rows.some((row) => Object.hasOwn(row.values, field.id)),
-          )
-        : [],
-    [fields, previewState],
-  );
   const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
   const updateCount = previewState
     ? previewState.rows.filter((row) => Boolean(row.recordId)).length
