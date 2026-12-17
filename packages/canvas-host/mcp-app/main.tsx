@@ -280,8 +280,9 @@ function FrameImporter(props: {
   session: FrameSession;
   view: OpenedImportView;
   context: ModelContext;
+  onLockChange?: (locked: boolean) => void;
 }) {
-  const { app, config, session, view, context } = props;
+  const { app, config, session, view, context, onLockChange } = props;
   const models = config.definition.models;
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
@@ -291,6 +292,16 @@ function FrameImporter(props: {
   const [asOf, setAsOf] = useState(view.asOf);
   const [mode, setMode] = useState<"mainline" | "draft">(view.saveMode);
   const [locked, setLocked] = useState(false);
+
+  useEffect(() => {
+    onLockChange?.(locked);
+  }, [locked, onLockChange]);
+
+  useEffect(() => {
+    return () => {
+      onLockChange?.(false);
+    };
+  }, [onLockChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -477,12 +488,22 @@ function FrameRoot(props: {
   const { app, config, session, opened, context } = props;
   const [signedIn, setSignedIn] = useState(session.hasStoredSignIn());
   const view = useSyncExternalStore(opened.subscribe, opened.get);
+  const [importerLocked, setImporterLocked] = useState(false);
+  const [activeView, setActiveView] = useState<OpenedView | null>(view);
+
+  useEffect(() => {
+    if (importerLocked) return;
+    setActiveView(view);
+  }, [view, importerLocked]);
   // Token loss, or pairing again, shows the sign-in panel; the canvas, its
   // stream and what the model heard of this person's work are cleared.
   useEffect(
     () =>
       session.onChange((next) => {
-        if (!next) context.reset();
+        if (!next) {
+          context.reset();
+          setImporterLocked(false);
+        }
         setSignedIn(next);
       }),
     [session, context],
@@ -511,8 +532,15 @@ function FrameRoot(props: {
       }
       data-frame-canvas
     >
-      {view?.kind === "import" ? (
-        <FrameImporter app={app} config={config} context={context} session={session} view={view} />
+      {activeView?.kind === "import" ? (
+        <FrameImporter
+          app={app}
+          config={config}
+          context={context}
+          onLockChange={setImporterLocked}
+          session={session}
+          view={activeView}
+        />
       ) : (
         <FrameCanvas
           app={app}
@@ -520,7 +548,7 @@ function FrameRoot(props: {
           context={context}
           fullscreen={fullscreen}
           session={session}
-          sessionId={view?.kind === "canvas" ? view.sessionId : null}
+          sessionId={activeView?.kind === "canvas" ? activeView.sessionId : null}
         />
       )}
     </div>

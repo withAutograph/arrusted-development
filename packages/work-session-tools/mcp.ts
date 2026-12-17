@@ -338,14 +338,14 @@ function registerCanvas(
           isError: true,
         };
       }
-      if (rows !== undefined) {
-        const payloadBytes = new TextEncoder().encode(JSON.stringify(rows)).length;
+      if (rows !== undefined || mapping !== undefined) {
+        const payloadBytes = new TextEncoder().encode(JSON.stringify({ rows, mapping })).length;
         if (payloadBytes > maxImportBytes) {
           return {
             content: [
               {
                 type: "text",
-                text: "Preloaded import rows exceed the 512 KiB limit. Split into smaller batches.",
+                text: "Preloaded import payload (rows and mapping) exceeds the 512 KiB limit. Split into smaller batches.",
               },
             ],
             isError: true,
@@ -363,9 +363,11 @@ function registerCanvas(
       const headers = [...headerSet];
       const fileName = file_name ?? "agent-import.csv";
       const summary =
-        rows !== undefined
-          ? `Opened importer for ${targetModel.name} (${rows.length} preloaded ${rows.length === 1 ? "row" : "rows"}, as of ${effectiveDate}, default mode: ${saveMode}).`
-          : `Opened importer for ${targetModel.name} (as of ${effectiveDate}, default mode: ${saveMode}). Upload a CSV file to map and preview.`;
+        read === undefined
+          ? `Interactive importer view is unavailable in this client. Open the web app to import into ${targetModel.name}, or use propose_records / import_csv to return a proposal JSON.`
+          : rows !== undefined
+            ? `Opened importer for ${targetModel.name} (${rows.length} preloaded ${rows.length === 1 ? "row" : "rows"}, as of ${effectiveDate}, default mode: ${saveMode}).`
+            : `Opened importer for ${targetModel.name} (as of ${effectiveDate}, default mode: ${saveMode}). Upload a CSV file to map and preview.`;
       return {
         content: [{ type: "text", text: summary }],
         structuredContent: {
