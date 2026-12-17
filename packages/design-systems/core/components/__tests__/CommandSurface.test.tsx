@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -241,12 +241,14 @@ describe("CommandSurface", () => {
     await user.type(combobox, "alpha");
     await user.keyboard("{Enter}");
 
-    // Edit the query before the first request resolves.
+    // Edit the query before the first request resolves, then flush the promise
+    // continuation inside `act` before asserting no stale UI appeared.
     await user.type(combobox, "2");
-    resolveFirst({ title: "Stale alpha", content: <div>Stale result</div> });
-
-    await waitFor(() => {
-      expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
+    await act(async () => {
+      resolveFirst({ title: "Stale alpha", content: <div>Stale result</div> });
+      await Promise.resolve();
     });
+
+    expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
   });
 });

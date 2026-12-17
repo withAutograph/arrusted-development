@@ -204,10 +204,13 @@ export function CommandSurface(props: CommandSurfaceProps) {
     };
   }, [open]);
 
-  // Invalidate in-flight dynamic queries if the query changes (including controlled updates).
+  // Invalidate in-flight dynamic queries and clear stale results if the query
+  // changes (including controlled updates).
   useEffect(() => {
     requestSeqRef.current += 1;
     setDynamicLoading(false);
+    setDynamicResult(null);
+    setDynamicError(null);
   }, [query]);
 
   const filteredItems = useMemo(
