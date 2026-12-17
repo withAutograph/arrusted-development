@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import {
@@ -58,22 +58,33 @@ function TactilePlaygroundInner() {
   const rightAnchorRef = useRef<HTMLSpanElement | null>(null);
 
   const scale = slowMo === "3x" ? 3 : 1;
-  const motionStyle: CSSProperties = {
-    ["--duration-fast" as string]: `${120 * scale}ms`,
-    ["--duration-press" as string]: `${120 * scale}ms`,
-    ["--duration-tooltip" as string]: `${150 * scale}ms`,
-    ["--duration-popover" as string]: `${160 * scale}ms`,
-    ["--duration-medium" as string]: `${200 * scale}ms`,
-    ["--duration-sheet" as string]: `${220 * scale}ms`,
-    ["--duration-modal-enter" as string]: `${200 * scale}ms`,
-    ["--duration-modal-exit" as string]: `${120 * scale}ms`,
-  };
+
+  // Apply duration overrides on :root so portaled Modal, BodyPortalPopover,
+  // and Toast surfaces inherit 3x slow-mo alongside inline controls.
+  useEffect(() => {
+    const root = document.documentElement;
+    const entries: Array<[string, string]> = [
+      ["--duration-fast", `${120 * scale}ms`],
+      ["--duration-press", `${120 * scale}ms`],
+      ["--duration-tooltip", `${150 * scale}ms`],
+      ["--duration-popover", `${160 * scale}ms`],
+      ["--duration-medium", `${200 * scale}ms`],
+      ["--duration-sheet", `${220 * scale}ms`],
+      ["--duration-modal-enter", `${200 * scale}ms`],
+      ["--duration-modal-exit", `${120 * scale}ms`],
+    ];
+    for (const [token, value] of entries) {
+      root.style.setProperty(token, value);
+    }
+    return () => {
+      for (const [token] of entries) {
+        root.style.removeProperty(token);
+      }
+    };
+  }, [scale]);
 
   return (
-    <div
-      style={motionStyle}
-      className="min-h-screen bg-[var(--color-bg-page)] px-[var(--space-6)] py-[var(--space-6)] pb-32 text-[var(--color-text-primary)]"
-    >
+    <div className="min-h-screen bg-[var(--color-bg-page)] px-[var(--space-6)] py-[var(--space-6)] pb-32 text-[var(--color-text-primary)]">
       <div className="mx-auto flex max-w-4xl flex-col gap-[var(--space-5)]">
         <header className="flex flex-wrap items-center justify-between gap-[var(--space-4)]">
           <div>

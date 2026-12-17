@@ -511,20 +511,28 @@
 
 .ds-tooltip-surface {
   opacity: 0;
+  visibility: hidden;
   transform: translate(-50%, 2px) scale(0.96);
   transform-origin: bottom center;
   transition:
     opacity var(--duration-tooltip) var(--ease-out),
-    transform var(--duration-tooltip) var(--ease-out);
+    transform var(--duration-tooltip) var(--ease-out),
+    visibility 0ms linear var(--duration-tooltip);
 }
 
 .ds-tooltip-surface[data-open="true"] {
   opacity: 1;
+  visibility: visible;
   transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--duration-tooltip) var(--ease-out),
+    transform var(--duration-tooltip) var(--ease-out),
+    visibility 0ms linear 0ms;
 }
 
 .ds-tooltip-surface[data-instant="true"] {
   transition-duration: 0ms;
+  transition-delay: 0ms;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -544,7 +552,7 @@
     animation: ds-popover-in var(--duration-popover) var(--ease-out);
   }
   .ds-toast-enter {
-    animation: ds-toast-in 180ms var(--ease-out);
+    animation: ds-toast-in var(--duration-medium) var(--ease-out);
   }
   .ds-sheet-enter {
     animation: ds-sheet-in var(--duration-sheet) var(--ease-out);
@@ -553,6 +561,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ds-tactile-press:active {
+    scale: none !important;
     transform: none !important;
   }
   .ds-tooltip-surface {

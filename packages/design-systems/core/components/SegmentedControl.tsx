@@ -181,7 +181,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
           className={cx(
             "pointer-events-none absolute left-0 top-0 z-0 rounded-[var(--radius-control)]",
             ready &&
-              "motion-safe:transition-[transform,width] motion-safe:duration-[180ms] motion-safe:ease-[var(--ease-in-out)]",
+              "motion-safe:transition-[transform,width] motion-safe:duration-[var(--duration-medium)] motion-safe:ease-[var(--ease-in-out)]",
             tokens.thumb,
           )}
         />
@@ -201,13 +201,13 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             className={cx(
               // Inner segment uses --radius-control so the active fill
               // matches the outer pill's curvature.
-              "ds-tactile-press relative z-[1] inline-flex items-center justify-center gap-[var(--space-1-5)] rounded-[var(--radius-control)] transition-[color,background-color,transform] duration-[var(--duration-press)] ease-[var(--ease-out)]",
+              "ds-tactile-press relative z-[1] inline-flex items-center justify-center gap-[var(--space-1-5)] rounded-[var(--radius-control)] transition-[color,background-color,transform,scale] duration-[var(--duration-press)] ease-[var(--ease-out)]",
               SIZE_SEGMENT_CLASS[size],
               active
                 ? thumb
                   ? tokens.activeText
                   : tokens.active
-                : cx(tokens.inactive, "active:scale-[0.98]"),
+                : cx(tokens.inactive, "motion-safe:active:scale-[0.98]"),
               focusRing,
             )}
           >

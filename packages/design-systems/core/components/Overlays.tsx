@@ -1,9 +1,12 @@
 import {
+  cloneElement,
+  isValidElement,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -348,10 +351,22 @@ export type TooltipProps = {
   children: ReactNode;
 };
 
+function matchesFocusVisible(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  try {
+    return target.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 export function Tooltip(props: TooltipProps) {
   const { content, children } = props;
+  const tooltipId = useId();
   const [open, setOpen] = useState(false);
   const [instant, setInstant] = useState(false);
+  const pointerOverRef = useRef(false);
+  const focusVisibleRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -378,7 +393,8 @@ export function Tooltip(props: TooltipProps) {
     }, TOOLTIP_OPEN_DELAY_MS);
   };
 
-  const hide = () => {
+  const hide = (force?: boolean) => {
+    if (!force && (pointerOverRef.current || focusVisibleRef.current)) return;
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
@@ -389,30 +405,49 @@ export function Tooltip(props: TooltipProps) {
     setOpen(false);
   };
 
+  const trigger = isValidElement<{ "aria-describedby"?: string }>(children)
+    ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, {
+        "aria-describedby": cx(children.props["aria-describedby"], open && tooltipId) || undefined,
+      })
+    : children;
+
   return (
     <span
       className="relative inline-flex"
       onPointerEnter={(event) => {
         if (event.pointerType === "touch") return;
+        pointerOverRef.current = true;
         show();
       }}
       onPointerLeave={(event) => {
         if (event.pointerType === "touch") return;
+        pointerOverRef.current = false;
         hide();
       }}
-      onFocus={() => show(true)}
-      onBlur={hide}
+      onFocus={(event) => {
+        if (!matchesFocusVisible(event.target)) return;
+        focusVisibleRef.current = true;
+        show(true);
+      }}
+      onBlur={() => {
+        focusVisibleRef.current = false;
+        hide();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          focusVisibleRef.current = false;
+          hide(true);
+        }
+      }}
     >
-      {children}
+      {trigger}
       <span
+        id={tooltipId}
         role="tooltip"
         aria-hidden={!open}
         data-open={open ? "true" : "false"}
         data-instant={instant ? "true" : "false"}
-        className={cx(
-          "ds-tooltip-surface pointer-events-none absolute bottom-full left-1/2 z-[var(--z-overlay)] mb-[var(--space-2)] whitespace-nowrap rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] shadow-[var(--shadow-subtle)]",
-          !open && "invisible",
-        )}
+        className="ds-tooltip-surface pointer-events-none absolute bottom-full left-1/2 z-[var(--z-overlay)] mb-[var(--space-2)] whitespace-nowrap rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] shadow-[var(--shadow-subtle)]"
       >
         {content}
       </span>
