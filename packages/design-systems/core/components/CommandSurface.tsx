@@ -180,11 +180,8 @@ export function CommandSurface(props: CommandSurfaceProps) {
     setDynamicResult(null);
     setDynamicError(null);
     setDynamicLoading(false);
-    const frame = requestAnimationFrame(() => {
-      inputRef.current?.focus();
-    });
+    inputRef.current?.focus();
     return () => {
-      cancelAnimationFrame(frame);
       const prev = previousFocusRef.current;
       if (prev instanceof HTMLElement && prev.isConnected) {
         prev.focus();
@@ -357,13 +354,14 @@ export function CommandSurface(props: CommandSurfaceProps) {
           { keys: "Esc", label: "Dismiss" },
         ]);
 
-  const showPreviewPane = !dynamicResult && hasAnyPreview && Boolean(activePreview);
+  const showPreviewPane = !dynamicResult && hasAnyPreview;
+  const useWideLayout = hasAnyPreview || Boolean(onSubmitQuery);
 
   return createPortal(
     <div
       data-command-surface-root
       onKeyDown={handleKeyDown}
-      className="fixed inset-0 z-[var(--z-overlay)] flex items-start justify-center px-[var(--space-4)] pt-[12vh]"
+      className="fixed inset-0 z-[var(--z-overlay)] flex items-start justify-center px-[var(--space-4)] pt-[10vh]"
     >
       {/* Backdrop: dim + subtle blur behind the opaque surface */}
       <button
@@ -374,7 +372,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
         className="fixed inset-0 cursor-default border-0 bg-[var(--color-bg-overlay)] backdrop-blur-[2px]"
       />
 
-      {/* Opaque, high-contrast command surface panel */}
+      {/* Opaque, high-contrast command surface panel (fixed width to prevent jank) */}
       <section
         role="dialog"
         aria-modal="true"
@@ -382,9 +380,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
         data-command-surface-panel
         className={cx(
           "relative z-[1] flex w-full flex-col overflow-hidden rounded-[var(--radius-shell)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-card)]",
-          showPreviewPane || dynamicResult
-            ? "max-w-[var(--size-modal-md)]"
-            : "max-w-[var(--size-modal-sm)]",
+          useWideLayout ? "max-w-[var(--size-modal-md)]" : "max-w-[var(--size-modal-sm)]",
           className,
         )}
       >
@@ -430,7 +426,10 @@ export function CommandSurface(props: CommandSurfaceProps) {
               if (dynamicError) setDynamicError(null);
             }}
             placeholder={placeholder}
-            className="min-w-0 flex-1 border-0 bg-transparent text-[length:var(--text-body)] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
+            // The dialog itself is the active search surface; suppress the
+            // global `:focus-visible` box outline inside the header bar.
+            style={{ outline: "none" }}
+            className="min-w-0 flex-1 border-0 bg-transparent text-[length:var(--text-body)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
           />
 
           {dynamicLoading ? (
@@ -449,7 +448,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
         {dynamicResult ? (
           <div
             data-command-surface-result
-            className="max-h-[60vh] overflow-auto p-[var(--space-5)]"
+            className="h-[380px] max-h-[60vh] overflow-auto p-[var(--space-5)]"
           >
             {dynamicResult.title ? (
               <div className="mb-[var(--space-3)]">
@@ -468,10 +467,10 @@ export function CommandSurface(props: CommandSurfaceProps) {
         ) : (
           <div
             className={cx(
-              "grid max-h-[60vh] min-h-0",
+              "grid min-h-0",
               showPreviewPane
-                ? "grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]"
-                : "grid-cols-1",
+                ? "h-[380px] max-h-[60vh] grid-cols-1 min-[560px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.2fr)]"
+                : "max-h-[60vh] grid-cols-1",
             )}
           >
             {/* Results list */}
@@ -480,8 +479,9 @@ export function CommandSurface(props: CommandSurfaceProps) {
               role="listbox"
               aria-label={ariaLabel}
               className={cx(
-                "max-h-[60vh] overflow-y-auto p-[var(--space-2)]",
-                showPreviewPane && "md:border-r md:border-[var(--color-border-subtle)]",
+                "h-full overflow-y-auto p-[var(--space-2)]",
+                showPreviewPane &&
+                  "min-[560px]:border-r min-[560px]:border-[var(--color-border-subtle)]",
               )}
             >
               {dynamicError ? (
@@ -606,9 +606,57 @@ export function CommandSurface(props: CommandSurfaceProps) {
             {showPreviewPane ? (
               <div
                 data-command-surface-preview
-                className="hidden max-h-[60vh] overflow-y-auto bg-[var(--color-bg-subtle)] p-[var(--space-4)] md:block"
+                className="hidden h-full overflow-y-auto bg-[var(--color-bg-subtle)] p-[var(--space-4)] min-[560px]:block"
               >
-                {activePreview}
+                {activePreview ? (
+                  activePreview
+                ) : resolvedActiveId === QUERY_ACTION_ID ? (
+                  <div className="flex h-full flex-col items-start justify-center gap-[var(--space-2)] text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
+                    <div className="inline-flex items-center gap-[var(--space-2)] font-[var(--font-weight-semibold)] text-[var(--color-text-primary)]">
+                      <Sparkles className="size-[var(--size-icon-md)] text-[var(--color-action-primary)]" />
+                      <span>{submitQueryLabel}</span>
+                    </div>
+                    <p className="m-0 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                      Press <strong className="text-[var(--color-text-primary)]">↵</strong> to run
+                      &ldquo;{trimmedQuery}&rdquo; and render the result inline.
+                    </p>
+                  </div>
+                ) : activeItem ? (
+                  <div className="flex h-full flex-col justify-between gap-[var(--space-4)]">
+                    <div className="flex flex-col gap-[var(--space-2)]">
+                      <div className="flex items-center gap-[var(--space-2-5)]">
+                        {activeItem.icon ? (
+                          <span className="flex size-[var(--size-control-sm)] shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]">
+                            {activeItem.icon}
+                          </span>
+                        ) : null}
+                        <div className="min-w-0">
+                          <div className="truncate text-[length:var(--text-title)] font-[var(--font-weight-semibold)] text-[var(--color-text-primary)]">
+                            {activeItem.label}
+                          </div>
+                          {activeItem.group ? (
+                            <div className="text-[length:var(--text-micro)] font-[var(--font-weight-semibold)] uppercase tracking-[var(--tracking-label)] text-[var(--color-text-muted)]">
+                              {activeItem.group}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                      {activeItem.subtitle ? (
+                        <p className="m-0 text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
+                          {activeItem.subtitle}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                      Press <strong className="text-[var(--color-text-primary)]">↵</strong> to open
+                      {activeItem.shortcut ? ` (${activeItem.shortcut})` : ""}.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex h-full items-center justify-center text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                    Select an item to preview
+                  </div>
+                )}
               </div>
             ) : null}
           </div>
