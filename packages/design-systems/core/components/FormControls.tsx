@@ -16,7 +16,7 @@ const sizeClass: Record<Size, string> = {
 };
 
 const controlClass =
-  "w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] font-[family-name:var(--font-ui)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-disabled)]";
+  "w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] font-[family-name:var(--font-ui)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-disabled)] disabled:cursor-not-allowed disabled:border-transparent disabled:bg-[var(--color-bg-subtle)] disabled:text-[var(--color-text-muted)]";
 
 export type FieldFrameProps = {
   label?: ReactNode;
@@ -37,14 +37,14 @@ export function FieldFrame(props: FieldFrameProps) {
         htmlFor ? (
           <label
             htmlFor={htmlFor}
-            className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-secondary)]"
+            className="text-[length:var(--text-control-sm)] font-[var(--font-weight-normal)] text-[var(--color-text-muted)]"
           >
             {label}
             {required ? (
               <>
                 <span
                   aria-hidden="true"
-                  className="ml-[var(--space-1)] text-[var(--color-status-danger)]"
+                  className="ml-[var(--space-1)] text-[var(--color-text-muted)]"
                 >
                   *
                 </span>
@@ -53,13 +53,13 @@ export function FieldFrame(props: FieldFrameProps) {
             ) : null}
           </label>
         ) : (
-          <span className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-secondary)]">
+          <span className="text-[length:var(--text-control-sm)] font-[var(--font-weight-normal)] text-[var(--color-text-muted)]">
             {label}
             {required ? (
               <>
                 <span
                   aria-hidden="true"
-                  className="ml-[var(--space-1)] text-[var(--color-status-danger)]"
+                  className="ml-[var(--space-1)] text-[var(--color-text-muted)]"
                 >
                   *
                 </span>

@@ -67,7 +67,7 @@ export function DescriptionList(props: DescriptionListProps) {
           </dd>
         );
         const label = (
-          <dt className="m-0 min-w-0 text-[length:var(--text-caption)] font-[var(--font-weight-medium)] leading-[var(--leading-caption)] text-[var(--color-text-secondary)]">
+          <dt className="m-0 min-w-0 text-[length:var(--text-control-sm)] font-[var(--font-weight-normal)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
             {item.label}
           </dt>
         );

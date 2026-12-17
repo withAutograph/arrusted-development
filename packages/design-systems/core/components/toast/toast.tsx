@@ -1,6 +1,13 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
-import { Close } from "../../icons";
+import {
+  CheckCircle,
+  Close,
+  ExclamationCircle,
+  ExclamationTriangle,
+  InformationCircle,
+  type IconComponent,
+} from "../../icons";
 import { cx, focusRing } from "../utils";
 
 // Visual primitive for a single toast. Pure — no portal, no timer, no
@@ -8,9 +15,8 @@ import { cx, focusRing } from "../utils";
 // portal, and the stack layout; this component renders one entry at a
 // chosen position in that stack.
 //
-// Variants are status-tinted with a thin left bar; the bar gives each
-// variant a glanceable identity without flooding the surface in tinted
-// background, which would compete with the page underneath.
+// Variants pair a crisp neutral surface with a leading 16px status icon so
+// each tone reads at a glance without heavy accent bars or tinted fills.
 export type ToastVariant = "success" | "warning" | "error" | "info";
 
 export type ToastAction = {
@@ -33,11 +39,18 @@ export type ToastProps = {
   ariaLive?: "polite" | "assertive";
 };
 
-const VARIANT_BAR: Record<ToastVariant, string> = {
-  success: "bg-[var(--color-status-success)]",
-  warning: "bg-[var(--color-status-warning)]",
-  error: "bg-[var(--color-status-danger)]",
-  info: "bg-[var(--color-action-primary)]",
+const VARIANT_ICON: Record<ToastVariant, IconComponent> = {
+  success: CheckCircle,
+  warning: ExclamationTriangle,
+  error: ExclamationCircle,
+  info: InformationCircle,
+};
+
+const VARIANT_ICON_CLASS: Record<ToastVariant, string> = {
+  success: "text-[var(--color-status-success-ink)]",
+  warning: "text-[var(--color-status-warning-ink)]",
+  error: "text-[var(--color-status-danger-ink)]",
+  info: "text-[var(--color-status-info-ink)]",
 };
 
 const VARIANT_LABEL: Record<ToastVariant, string> = {
@@ -49,6 +62,7 @@ const VARIANT_LABEL: Record<ToastVariant, string> = {
 
 export function Toast(props: ToastProps) {
   const { variant, message, action, onDismiss, ariaLive } = props;
+  const Icon = VARIANT_ICON[variant];
   return (
     <div
       role={variant === "error" ? "alert" : "status"}
@@ -56,54 +70,56 @@ export function Toast(props: ToastProps) {
       data-toast
       data-variant={variant}
       className={cx(
-        "ds-toast-enter pointer-events-auto flex w-[var(--size-toast-width)] max-w-[var(--size-toast-max-width)] items-start gap-[var(--space-3)]",
+        "ds-toast-enter pointer-events-auto flex w-[var(--size-toast-width)] max-w-[var(--size-toast-max-width)] items-start gap-[var(--space-2-5)]",
         "overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)]",
-        "bg-[var(--color-bg-surface)] shadow-[var(--shadow-raised)]",
+        "bg-[var(--color-bg-surface)] p-[var(--space-3)] shadow-[var(--shadow-raised)]",
       )}
     >
-      <div
-        aria-hidden
-        className={cx("self-stretch w-[var(--space-1)] shrink-0", VARIANT_BAR[variant])}
+      <Icon
+        aria-hidden="true"
+        data-toast-icon
+        className={cx(
+          "mt-[var(--space-0-5)] size-[var(--size-icon-md)] shrink-0",
+          VARIANT_ICON_CLASS[variant],
+        )}
       />
-      <div className="flex flex-1 items-start gap-[var(--space-3)] py-[var(--space-3)] pr-[var(--space-3)] pl-[var(--space-1)]">
-        <div className="min-w-[var(--space-0)] flex-1">
-          <span className="sr-only">{VARIANT_LABEL[variant]}: </span>
-          <div
-            data-toast-message
-            className="text-[length:var(--text-body)] text-[var(--color-text-primary)]"
-          >
-            {message}
-          </div>
+      <div className="min-w-[var(--space-0)] flex-1">
+        <span className="sr-only">{VARIANT_LABEL[variant]}: </span>
+        <div
+          data-toast-message
+          className="text-[length:var(--text-body)] text-[var(--color-text-primary)]"
+        >
+          {message}
         </div>
-        {action ? (
-          <button
-            type="button"
-            data-toast-action
-            onClick={action.onClick}
-            className={cx(
-              "shrink-0 self-start rounded-[var(--radius-control)] px-[var(--space-2)] py-[var(--space-1)]",
-              "text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-action-primary)]",
-              "hover:bg-[var(--color-bg-hover)]",
-              focusRing,
-            )}
-          >
-            {action.label}
-          </button>
-        ) : null}
+      </div>
+      {action ? (
         <button
           type="button"
-          aria-label="Dismiss"
-          data-toast-dismiss
-          onClick={onDismiss}
+          data-toast-action
+          onClick={action.onClick}
           className={cx(
-            "shrink-0 self-start inline-flex h-[var(--size-control-xs)] w-[var(--size-control-xs)] items-center justify-center",
-            "rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]",
+            "shrink-0 self-start rounded-[var(--radius-control)] px-[var(--space-2)] py-[var(--space-1)]",
+            "text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-action-primary)]",
+            "hover:bg-[var(--color-bg-hover)]",
             focusRing,
           )}
         >
-          <Close className="h-[var(--size-icon-sm)] w-[var(--size-icon-sm)]" />
+          {action.label}
         </button>
-      </div>
+      ) : null}
+      <button
+        type="button"
+        aria-label="Dismiss"
+        data-toast-dismiss
+        onClick={onDismiss}
+        className={cx(
+          "shrink-0 self-start inline-flex h-[var(--size-control-xs)] w-[var(--size-control-xs)] items-center justify-center",
+          "rounded-[var(--radius-control)] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]",
+          focusRing,
+        )}
+      >
+        <Close className="h-[var(--size-icon-sm)] w-[var(--size-icon-sm)]" />
+      </button>
     </div>
   );
 }

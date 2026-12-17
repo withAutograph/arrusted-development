@@ -63,11 +63,11 @@
   --color-status-danger: var(--color-danger);
   --color-status-danger-bg: var(--color-danger-bg);
   --color-status-danger-ink: var(--color-danger-ink);
-  /* Informational tone. Soft badges and banners pair a tinted fill with the
-     darker slate-blue ink for crisp contrast on neutral surfaces. */
-  --color-status-info: #2c4a6e;
-  --color-status-info-bg: #eef3f8;
-  --color-status-info-ink: #1b2f47;
+  /* Informational tone. Neutral slate so informational banners and toasts
+     stay calm and distinct from primary slate-blue actions and selections. */
+  --color-status-info: #475569;
+  --color-status-info-bg: #f1f5f9;
+  --color-status-info-ink: #334155;
   --color-chart-1: var(--color-chart-blue);
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);
