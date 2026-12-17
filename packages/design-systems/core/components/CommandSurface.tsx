@@ -93,8 +93,17 @@ function defaultFilter(item: CommandSurfaceItem, rawQuery: string): boolean {
 function isEditableRichText(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
-  return Boolean(target.closest("[contenteditable='true'], .ProseMirror"));
+  return Boolean(target.closest("[contenteditable='true'], .ProseMirror, [data-rich-text-editor]"));
 }
+
+const TABBABLE_SELECTOR = [
+  "a[href]:not([tabindex='-1'])",
+  "button:not([disabled]):not([tabindex='-1'])",
+  "input:not([disabled]):not([type='hidden']):not([tabindex='-1'])",
+  "select:not([disabled]):not([tabindex='-1'])",
+  "textarea:not([disabled]):not([tabindex='-1'])",
+  "[tabindex]:not([tabindex='-1'])",
+].join(", ");
 
 /**
  * Registers the global Cmd+K / Ctrl+K shortcut without hijacking rich-text
@@ -163,6 +172,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
   const [dynamicError, setDynamicError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
 
+  const panelRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<Element | null>(null);
   const listboxId = useId();
@@ -172,9 +182,13 @@ export function CommandSurface(props: CommandSurfaceProps) {
     enableShortcut,
   );
 
-  // Capture focus before opening and restore it on close.
+  // Capture focus before opening, invalidate any stale async query, and restore focus on close.
   useEffect(() => {
-    if (!open) return;
+    requestSeqRef.current += 1;
+    if (!open) {
+      setDynamicLoading(false);
+      return;
+    }
     previousFocusRef.current = document.activeElement;
     // Reset transient query result state when opening fresh.
     setDynamicResult(null);
@@ -182,12 +196,19 @@ export function CommandSurface(props: CommandSurfaceProps) {
     setDynamicLoading(false);
     inputRef.current?.focus();
     return () => {
+      requestSeqRef.current += 1;
       const prev = previousFocusRef.current;
       if (prev instanceof HTMLElement && prev.isConnected) {
         prev.focus();
       }
     };
   }, [open]);
+
+  // Invalidate in-flight dynamic queries if the query changes (including controlled updates).
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    setDynamicLoading(false);
+  }, [query]);
 
   const filteredItems = useMemo(
     () => items.filter((item) => filter(item, query)),
@@ -215,12 +236,15 @@ export function CommandSurface(props: CommandSurfaceProps) {
   const showSubmitQueryRow = Boolean(onSubmitQuery && trimmedQuery.length > 0);
 
   const navigableIds = useMemo(() => {
-    const ids = filteredItems.filter((item) => !item.disabled).map((item) => item.id);
+    const ids = grouped
+      .flatMap((section) => section.items)
+      .filter((item) => !item.disabled)
+      .map((item) => item.id);
     if (showSubmitQueryRow) {
       ids.push(QUERY_ACTION_ID);
     }
     return ids;
-  }, [filteredItems, showSubmitQueryRow]);
+  }, [grouped, showSubmitQueryRow]);
 
   const resolvedActiveId = useMemo(() => {
     if (activeId && navigableIds.includes(activeId)) {
@@ -228,6 +252,14 @@ export function CommandSurface(props: CommandSurfaceProps) {
     }
     return navigableIds[0] ?? null;
   }, [activeId, navigableIds]);
+
+  useEffect(() => {
+    if (!open || dynamicResult || !resolvedActiveId) return;
+    const el = document.getElementById(`${listboxId}-${resolvedActiveId}`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, dynamicResult, listboxId, resolvedActiveId]);
 
   const activeItem = useMemo(
     () => filteredItems.find((item) => item.id === resolvedActiveId) ?? null,
@@ -267,6 +299,8 @@ export function CommandSurface(props: CommandSurfaceProps) {
   const selectItem = useCallback(
     (item: CommandSurfaceItem) => {
       if (item.disabled) return;
+      requestSeqRef.current += 1;
+      setDynamicLoading(false);
       onOpenChange(false);
       item.onSelect();
     },
@@ -282,6 +316,32 @@ export function CommandSurface(props: CommandSurfaceProps) {
   }, [onOpenChange]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const tabbables = Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR));
+      if (tabbables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = tabbables[0]!;
+      const last = tabbables[tabbables.length - 1]!;
+      const active = document.activeElement;
+      if (!panel.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+
     if (event.key === "Escape") {
       event.preventDefault();
       if (dynamicResult) {
@@ -294,13 +354,19 @@ export function CommandSurface(props: CommandSurfaceProps) {
       return;
     }
 
+    const fromInput = event.target === inputRef.current;
+
     if (dynamicResult) {
-      if (event.key === "Enter" && dynamicResult.primaryAction) {
+      if (fromInput && event.key === "Enter" && dynamicResult.primaryAction) {
         event.preventDefault();
         const action = dynamicResult.primaryAction;
         closeSurface();
         action.onSelect();
       }
+      return;
+    }
+
+    if (!fromInput) {
       return;
     }
 
@@ -374,6 +440,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
 
       {/* Opaque, high-contrast command surface panel (fixed width to prevent jank) */}
       <section
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
@@ -413,6 +480,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
             ref={inputRef}
             type="text"
             role="combobox"
+            aria-label={ariaLabel}
             aria-expanded={!dynamicResult}
             aria-controls={listboxId}
             aria-activedescendant={
@@ -519,6 +587,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
                               id={`${listboxId}-${item.id}`}
                               type="button"
                               role="option"
+                              tabIndex={-1}
                               aria-selected={isActive}
                               disabled={item.disabled}
                               data-command-item={item.id}
@@ -573,6 +642,7 @@ export function CommandSurface(props: CommandSurfaceProps) {
                         id={`${listboxId}-${QUERY_ACTION_ID}`}
                         type="button"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={resolvedActiveId === QUERY_ACTION_ID}
                         data-command-submit-query
                         onMouseEnter={() => setActiveId(QUERY_ACTION_ID)}

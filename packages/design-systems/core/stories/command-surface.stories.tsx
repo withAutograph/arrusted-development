@@ -47,14 +47,14 @@ function SpotlightDemo() {
                 </div>
               </div>
             </div>
-            <StatusPill tone="success">Active</StatusPill>
+            <StatusPill tone="success" label="Active" />
           </div>
           <DescriptionList
             items={[
-              { label: "Email", value: "caleb@acme.test" },
-              { label: "Team", value: "Core Platform (24)" },
-              { label: "Location", value: "San Francisco, CA" },
-              { label: "Open drafts", value: "3 pending review" },
+              { id: "email", label: "Email", value: "caleb@acme.test" },
+              { id: "team", label: "Team", value: "Core Platform (24)" },
+              { id: "location", label: "Location", value: "San Francisco, CA" },
+              { id: "drafts", label: "Open drafts", value: "3 pending review" },
             ]}
           />
           <div className="flex gap-[var(--space-2)]">
@@ -104,13 +104,13 @@ function SpotlightDemo() {
                 </div>
               </div>
             </div>
-            <StatusPill tone="success">Active</StatusPill>
+            <StatusPill tone="success" label="Active" />
           </div>
           <DescriptionList
             items={[
-              { label: "Email", value: "maya@acme.test" },
-              { label: "Team", value: "Design Systems" },
-              { label: "Location", value: "New York, NY" },
+              { id: "email", label: "Email", value: "maya@acme.test" },
+              { id: "team", label: "Team", value: "Design Systems" },
+              { id: "location", label: "Location", value: "New York, NY" },
             ]}
           />
         </div>
@@ -130,8 +130,8 @@ function SpotlightDemo() {
             Pending decisions
           </div>
           <div className="grid grid-cols-2 gap-[var(--space-2)]">
-            <KpiCard label="Needs you" value="4" />
-            <KpiCard label="In progress" value="2" />
+            <KpiCard title="Needs you" value="4" />
+            <KpiCard title="In progress" value="2" />
           </div>
         </div>
       ),
@@ -165,15 +165,15 @@ function SpotlightDemo() {
       content: (
         <div className="flex flex-col gap-[var(--space-4)]">
           <div className="grid grid-cols-3 gap-[var(--space-3)]">
-            <KpiCard label="Matching records" value="3" />
-            <KpiCard label="Committed budget" value="$410,000" />
-            <KpiCard label="At risk" value="1" />
+            <KpiCard title="Matching records" value="3" />
+            <KpiCard title="Committed budget" value="$410,000" />
+            <KpiCard title="At risk" value="1" />
           </div>
           <DescriptionList
             items={[
-              { label: "Top match", value: "Q3 Platform Reliability (Delayed)" },
-              { label: "Owner", value: "Caleb Demir" },
-              { label: "Next checkpoint", value: "2026-12-20" },
+              { id: "top-match", label: "Top match", value: "Q3 Platform Reliability (Delayed)" },
+              { id: "owner", label: "Owner", value: "Caleb Demir" },
+              { id: "next-checkpoint", label: "Next checkpoint", value: "2026-12-20" },
             ]}
           />
         </div>

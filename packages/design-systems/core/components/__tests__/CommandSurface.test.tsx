@@ -165,4 +165,88 @@ describe("CommandSurface", () => {
     expect(onPrimary).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "Command menu" })).not.toBeInTheDocument();
   });
+
+  it("traps Tab focus inside the dialog, gives combobox an accessible name, and lets preview buttons handle Enter natively", async () => {
+    const user = userEvent.setup();
+    const onItemSelect = vi.fn();
+    const onPreviewButton = vi.fn();
+    const items: CommandSurfaceItem[] = [
+      {
+        id: "a",
+        label: "Alpha",
+        group: "First",
+        preview: (
+          <button type="button" onClick={onPreviewButton}>
+            Preview action
+          </button>
+        ),
+        onSelect: () => onItemSelect("a"),
+      },
+      {
+        id: "b",
+        label: "Beta",
+        group: "Second",
+        onSelect: () => onItemSelect("b"),
+      },
+      {
+        id: "c",
+        label: "Gamma",
+        group: "First",
+        onSelect: () => onItemSelect("c"),
+      },
+    ];
+
+    render(
+      <div>
+        <button type="button">Outside button</button>
+        <CommandSurface open onOpenChange={() => {}} items={items} ariaLabel="Quick jump" />
+      </div>,
+    );
+
+    const combobox = screen.getByRole("combobox", { name: "Quick jump" });
+    expect(combobox).toHaveFocus();
+
+    // ArrowDown follows rendered group order: Alpha (First) -> Gamma (First) -> Beta (Second).
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("option", { name: "Gamma" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByRole("option", { name: "Alpha" })).toHaveAttribute("aria-selected", "true");
+
+    // Tab moves to the preview button, and Tab again wraps back to the combobox (never Outside button).
+    await user.tab();
+    const previewButton = screen.getByRole("button", { name: "Preview action" });
+    expect(previewButton).toHaveFocus();
+
+    // Pressing Enter on the preview button activates it without invoking the list item's onSelect.
+    await user.keyboard("{Enter}");
+    expect(onPreviewButton).toHaveBeenCalledTimes(1);
+    expect(onItemSelect).not.toHaveBeenCalled();
+
+    await user.tab();
+    expect(combobox).toHaveFocus();
+  });
+
+  it("ignores stale dynamic query responses after the user edits the query", async () => {
+    const user = userEvent.setup();
+    let resolveFirst!: (value: CommandSurfaceQueryResult | null) => void;
+    const onSubmitQuery = vi.fn(
+      () =>
+        new Promise<CommandSurfaceQueryResult | null>((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+
+    render(<Harness initialOpen onSubmitQuery={onSubmitQuery} />);
+    const combobox = screen.getByRole("combobox", { name: "Command menu" });
+    await user.type(combobox, "alpha");
+    await user.keyboard("{Enter}");
+
+    // Edit the query before the first request resolves.
+    await user.type(combobox, "2");
+    resolveFirst({ title: "Stale alpha", content: <div>Stale result</div> });
+
+    await waitFor(() => {
+      expect(screen.queryByText("Stale result")).not.toBeInTheDocument();
+    });
+  });
 });
