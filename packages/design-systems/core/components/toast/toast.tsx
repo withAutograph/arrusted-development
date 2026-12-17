@@ -56,7 +56,7 @@ export function Toast(props: ToastProps) {
       data-toast
       data-variant={variant}
       className={cx(
-        "pointer-events-auto flex w-[var(--size-toast-width)] max-w-[var(--size-toast-max-width)] items-start gap-[var(--space-3)]",
+        "ds-toast-enter pointer-events-auto flex w-[var(--size-toast-width)] max-w-[var(--size-toast-max-width)] items-start gap-[var(--space-3)]",
         "overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)]",
         "bg-[var(--color-bg-surface)] shadow-[var(--shadow-raised)]",
       )}
