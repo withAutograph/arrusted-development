@@ -127,6 +127,7 @@ export function DataImporter({
     frozenInput: unknown;
     mode: "mainline" | "draft";
   } | null>(null);
+  const [uncertainCommit, setUncertainCommit] = useState<"save" | "stage" | null>(null);
   const [error, setError] = useState("");
   const [issues, setIssues] = useState<ImportMappingIssue[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
@@ -155,7 +156,7 @@ export function DataImporter({
     [fields, previewState],
   );
 
-  const isLocked = pending || previewState !== null;
+  const isLocked = pending || previewState !== null || uncertainCommit !== null;
   useEffect(() => {
     onBusyChange?.(isLocked);
     return () => {
@@ -399,6 +400,7 @@ export function DataImporter({
     if (!previewState || !mapping) return;
     setError("");
     startTransition(async () => {
+      let completedResult: { count: number; changeSetId?: number | string } | null = null;
       try {
         const result =
           stageToCanvas && onStageToCanvas
@@ -415,9 +417,12 @@ export function DataImporter({
                 mapping,
               });
         if (!result.ok) {
+          // Definitive server rejection (not_applied): safe to edit mapping and retry.
+          setUncertainCommit(null);
           setError(result.error);
           return;
         }
+        setUncertainCommit(null);
         let mappingWarning = "";
         if (saveMappingChecked && onSaveMapping) {
           try {
@@ -448,13 +453,19 @@ export function DataImporter({
         setRawCsv("");
         setFileName("");
         setMapping(null);
-        onComplete?.({ count: result.count, changeSetId: result.changeSetId });
+        completedResult = { count: result.count, changeSetId: result.changeSetId };
       } catch (err) {
+        // Transport / response-loss uncertainty: retain the exact frozenInput/requestId
+        // and only allow retrying the same action so we never duplicate or switch commit paths.
+        setUncertainCommit(stageToCanvas ? "stage" : "save");
         setError(
           err instanceof Error
-            ? err.message
-            : "Could not save import. Retry the same Save if the result is uncertain.",
+            ? `${err.message} Retry the same ${stageToCanvas ? "stage" : "Save"} to avoid duplicate records.`
+            : `Could not confirm ${stageToCanvas ? "stage" : "Save"}. Retry the same action to avoid duplicate records.`,
         );
+      }
+      if (completedResult) {
+        onComplete?.(completedResult);
       }
     });
   }
@@ -892,8 +903,8 @@ export function DataImporter({
             </div>
             <div className="flex items-center gap-2">
               <button
-                className="rounded border border-border-strong bg-bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover"
-                disabled={pending}
+                className="rounded border border-border-strong bg-bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                disabled={pending || uncertainCommit !== null}
                 onClick={() => setPreviewState(null)}
                 type="button"
               >
@@ -902,24 +913,26 @@ export function DataImporter({
               {onStageToCanvas && (
                 <button
                   className="rounded border border-action-primary bg-bg-surface px-3 py-1.5 text-xs font-medium text-action-primary hover:bg-bg-selected disabled:opacity-50"
-                  disabled={pending}
+                  disabled={pending || uncertainCommit === "save"}
                   onClick={() => handleCommit(true)}
                   type="button"
                 >
-                  Stage to Canvas
+                  {uncertainCommit === "stage" ? "Retry stage to Canvas" : "Stage to Canvas"}
                 </button>
               )}
               <button
                 className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
-                disabled={pending}
+                disabled={pending || uncertainCommit === "stage"}
                 onClick={() => handleCommit(false)}
                 type="button"
               >
                 {pending
                   ? "Saving..."
-                  : previewState.mode === "draft"
-                    ? "Save as drafts"
-                    : "Confirm and save"}
+                  : uncertainCommit === "save"
+                    ? "Retry same save"
+                    : previewState.mode === "draft"
+                      ? "Save as drafts"
+                      : "Confirm and save"}
               </button>
             </div>
           </div>

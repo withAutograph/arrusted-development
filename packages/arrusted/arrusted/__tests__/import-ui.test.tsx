@@ -83,6 +83,7 @@ describe("DataImporter UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
     await waitFor(() => {
       expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm and save" })).toBeTruthy();
     });
     expect(onPreview).toHaveBeenCalledTimes(1);
     expect(screen.getByText("1 new")).toBeTruthy();
@@ -202,6 +203,7 @@ describe("DataImporter UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
     await waitFor(() => {
       expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm and save" })).toBeTruthy();
     });
     expect(onPreview).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -216,7 +218,59 @@ describe("DataImporter UI", () => {
     resolveSave({ ok: true, count: 1, changeSetId: 99 });
     await waitFor(() => {
       expect(screen.getByRole("status").textContent).toContain("1 row saved");
+      expect(busyStates.at(-1)).toBe(false);
     });
-    expect(busyStates.at(-1)).toBe(false);
+  });
+
+  it("retains frozenInput and disables Edit mapping after uncertain Save transport error so retry replays the exact request (F10)", async () => {
+    const frozenPayload = { model: "deal", requestId: "req-idempotent-1234" };
+    const onPreview = vi.fn(async () => ({
+      ok: true as const,
+      schemaRevisionId: "5",
+      frozenInput: frozenPayload,
+      rows: [{ values: { deal_code: "DL-1", title: "Acme", stage: "closed_won" } }],
+    }));
+    const onSave = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Network timeout"))
+      .mockResolvedValueOnce({ ok: true as const, count: 1, changeSetId: 105 });
+
+    render(
+      <DataImporter
+        initialDate="2026-12-17"
+        models={[dealModel]}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste CSV text" }));
+    fireEvent.change(screen.getByLabelText("Paste CSV"), {
+      target: { value: "Deal Code,Title,Stage\nDL-1,Acme,Closed Won" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Load pasted CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Confirm and save" })).toBeTruthy();
+    });
+
+    // First Save throws (response lost) -> Edit mapping must be disabled and button switches to Retry same save.
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain("Network timeout");
+    });
+    expect(
+      (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Retry replays the exact same frozenPayload (same requestId).
+    fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("1 row saved");
+    });
+    expect(onSave).toHaveBeenCalledTimes(2);
+    expect(onSave.mock.calls[0]?.[0].frozenInput).toBe(frozenPayload);
+    expect(onSave.mock.calls[1]?.[0].frozenInput).toBe(frozenPayload);
   });
 });
