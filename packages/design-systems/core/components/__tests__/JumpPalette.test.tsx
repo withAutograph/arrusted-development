@@ -169,15 +169,15 @@ describe("JumpPalette", () => {
     expect(screen.getByRole("option")).toHaveTextContent("Alice");
   });
 
-  it("shows an alert when all model searches fail and supports click selection", async () => {
-    const search = vi.fn(async () => {
+  it("shows an alert when all model searches fail and supports click selection on results", async () => {
+    const failingSearch = vi.fn(async () => {
       throw new Error("Search service offline");
     });
 
-    render(
+    const { unmount } = render(
       <JumpPalette
         models={[MODELS[0]!]}
-        search={search}
+        search={failingSearch}
         onNavigate={vi.fn()}
         debounceMs={0}
         renderTrigger={({ open }) => (
@@ -191,7 +191,121 @@ describe("JumpPalette", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Jump" }));
     const input = await screen.findByRole("combobox");
     fireEvent.change(input, { target: { value: "ada" } });
-
     expect(await screen.findByRole("alert")).toHaveTextContent("Search service offline");
+    unmount();
+
+    const onNavigate = vi.fn();
+    render(
+      <JumpPalette
+        models={[MODELS[0]!]}
+        search={async () => [{ modelId: "person", recordId: "p-click", label: "Ada Lovelace" }]}
+        onNavigate={onNavigate}
+        debounceMs={0}
+        open
+      />,
+    );
+
+    const combobox = await screen.findByRole("combobox");
+    fireEvent.change(combobox, { target: { value: "ada" } });
+    const option = await screen.findByRole("option", { name: /Ada Lovelace/u });
+    fireEvent.mouseDown(option);
+    expect(onNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: "person", recordId: "p-click", label: "Ada Lovelace" }),
+    );
+  });
+
+  it("prevents Enter from selecting a stale result after the query changes while the new search is pending", async () => {
+    let resolveGrace: ((value: JumpPaletteResult[]) => void) | undefined;
+    const search = vi.fn((req: JumpPaletteSearchRequest) => {
+      if (req.query === "ada") {
+        return Promise.resolve([{ modelId: "person", recordId: "p-ada", label: "Ada Lovelace" }]);
+      }
+      return new Promise<JumpPaletteResult[]>((resolve) => {
+        resolveGrace = resolve;
+      });
+    });
+    const onNavigate = vi.fn();
+
+    render(
+      <JumpPalette models={[MODELS[0]!]} search={search} onNavigate={onNavigate} debounceMs={0} />,
+    );
+
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: "ada" } });
+    expect(await screen.findByRole("option", { name: /Ada Lovelace/u })).toBeInTheDocument();
+
+    // Replace the query with "grace" and immediately press Enter before "grace" resolves.
+    fireEvent.change(input, { target: { value: "grace" } });
+    expect(screen.queryByRole("option", { name: /Ada Lovelace/u })).not.toBeInTheDocument();
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // Once "grace" resolves, Enter selects Grace.
+    await waitFor(() => expect(resolveGrace).toBeDefined());
+    await act(async () => {
+      resolveGrace?.([{ modelId: "person", recordId: "p-grace", label: "Grace Hopper" }]);
+    });
+    expect(await screen.findByRole("option", { name: /Grace Hopper/u })).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onNavigate).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: "person", recordId: "p-grace", label: "Grace Hopper" }),
+    );
+  });
+
+  it("traps Tab focus inside the modal, dismisses on Escape even when dialog has focus, and restores focus on close", async () => {
+    render(
+      <div>
+        <button type="button">Background Action</button>
+        <JumpPalette
+          models={[MODELS[0]!]}
+          search={async () => [{ modelId: "person", recordId: "p-esc", label: "Ada Lovelace" }]}
+          onNavigate={vi.fn()}
+          debounceMs={0}
+          renderTrigger={({ open }) => (
+            <button type="button" onClick={open}>
+              Search Trigger
+            </button>
+          )}
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Search Trigger" });
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Jump to record" });
+    const input = screen.getByRole("combobox");
+    expect(input).toHaveFocus();
+
+    // Populate results so the combobox has aria-expanded="true" and verify Escape still closes.
+    fireEvent.change(input, { target: { value: "ada" } });
+    expect(await screen.findByRole("option", { name: /Ada Lovelace/u })).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-expanded", "true");
+
+    // Tab and Shift+Tab keep focus inside the dialog rather than moving to background controls.
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Focusing the dialog container (blurring the input) still closes on Escape and restores focus to trigger.
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Jump to record" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+
+    // Re-open with results visible and press Escape directly on the expanded combobox input.
+    fireEvent.click(trigger);
+    const input2 = await screen.findByRole("combobox");
+    fireEvent.change(input2, { target: { value: "ada" } });
+    expect(await screen.findByRole("option", { name: /Ada Lovelace/u })).toBeInTheDocument();
+    fireEvent.keyDown(input2, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Jump to record" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

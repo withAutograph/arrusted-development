@@ -33,7 +33,7 @@ export function normalizeSearchText(value: string): string | null {
  * Optimal string alignment distance (Damerau-Levenshtein with adjacent
  * transpositions), stopping early once every cell in a row exceeds `maxDistance`.
  */
-export function optimalStringAlignmentDistance(a: string, b: string, maxDistance: number): number {
+function optimalStringAlignmentDistance(a: string, b: string, maxDistance: number): number {
   const aChars = [...a];
   const bChars = [...b];
   const aLength = aChars.length;

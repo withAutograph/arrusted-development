@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { useFocusTrap } from "./focus-trap";
 import { cx } from "./utils";
 import {
   normalizeSearchText,
@@ -116,20 +117,46 @@ export function JumpPalette({
     [isControlled, onOpenChange],
   );
 
+  // Capture the focused element right before opening so useFocusTrap restores focus on close.
+  const [trigger, setTrigger] = useState<Element | null>(() =>
+    isOpen && typeof document !== "undefined" ? document.activeElement : null,
+  );
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
+    if (isOpen && typeof document !== "undefined") {
+      setTrigger(document.activeElement);
+    }
+  }
+
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<JumpPaletteResult[]>([]);
+  const [resultsState, setResultsState] = useState<{
+    query: string | null;
+    items: JumpPaletteResult[];
+    error: string | null;
+  }>({ query: null, items: [], error: null });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const searchRef = useRef(search);
-  const requestSeqRef = useRef(0);
+  const modelsRef = useRef(models);
   const listboxId = useId();
 
   useEffect(() => {
     searchRef.current = search;
   }, [search]);
+
+  useEffect(() => {
+    modelsRef.current = models;
+  }, [models]);
+
+  // Stable signature so inline `models={[...]}` literals don't abort in-flight searches on re-render.
+  const modelsKey = useMemo(
+    () => models.map((m) => `${m.id}:${m.limit ?? ""}:${m.searchFields.join(",")}`).join("|"),
+    [models],
+  );
 
   const modelMap = useMemo(() => {
     const byId = new Map<string, JumpPaletteModel>();
@@ -140,6 +167,13 @@ export function JumpPalette({
     });
     return { byId, order };
   }, [models]);
+
+  useFocusTrap(dialogRef, isOpen, {
+    onEscape: () => setOpen(false),
+    deferEscapeToPopups: false,
+    initialFocus: () => inputRef.current,
+    returnFocus: () => trigger,
+  });
 
   // Global ⌘K / Ctrl+K shortcut.
   useEffect(() => {
@@ -154,57 +188,56 @@ export function JumpPalette({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [disabled, isOpen, setOpen, shortcut]);
 
-  // Focus input when opened; reset transient query state when closed.
+  // Reset transient query state when closed.
   useEffect(() => {
-    if (isOpen) {
-      queueMicrotask(() => inputRef.current?.focus());
-      return;
-    }
-    requestSeqRef.current += 1;
+    if (isOpen) return;
     setQuery("");
-    setResults([]);
+    setResultsState({ query: null, items: [], error: null });
     setLoading(false);
-    setError(null);
     setActiveIndex(0);
   }, [isOpen]);
+
+  const trimmedQuery = query.trim().slice(0, MAX_KERNEL_SEARCH_QUERY_LENGTH);
+  const hasQuery = normalizeSearchText(trimmedQuery) !== null;
 
   // Debounced cross-model search backed by `kernel_data_query`'s `search` shape.
   useEffect(() => {
     if (!isOpen || disabled) return;
 
-    const trimmed = query.trim().slice(0, MAX_KERNEL_SEARCH_QUERY_LENGTH);
-    if (normalizeSearchText(trimmed) === null) {
-      requestSeqRef.current += 1;
-      setResults([]);
+    if (!hasQuery) {
+      setResultsState({ query: null, items: [], error: null });
       setLoading(false);
-      setError(null);
       setActiveIndex(0);
       return;
     }
 
-    const searchableModels = models.filter((model) => model.searchFields.length > 0);
+    const currentModels = modelsRef.current;
+    const searchableModels = currentModels.filter((model) => model.searchFields.length > 0);
     if (searchableModels.length === 0) {
-      setResults([]);
+      setResultsState({ query: trimmedQuery, items: [], error: null });
       setLoading(false);
-      setError(null);
       setActiveIndex(0);
       return;
     }
 
-    const seq = ++requestSeqRef.current;
     const controller = new AbortController();
+    // Clear stale results immediately so Enter during debounce never navigates to a prior query.
+    setResultsState({ query: null, items: [], error: null });
     setLoading(true);
-    setError(null);
+    setActiveIndex(0);
+
+    const modelOrder = new Map<string, number>();
+    currentModels.forEach((model, index) => modelOrder.set(model.id, index));
 
     const timer = window.setTimeout(
       () => {
         void Promise.allSettled(
           searchableModels.map((model) =>
             searchRef.current({
-              query: trimmed,
+              query: trimmedQuery,
               model,
               search: {
-                query: trimmed,
+                query: trimmedQuery,
                 fields: model.searchFields.slice(0, 10),
               },
               limit: model.limit ?? limitPerModel,
@@ -212,7 +245,7 @@ export function JumpPalette({
             }),
           ),
         ).then((settled) => {
-          if (controller.signal.aborted || requestSeqRef.current !== seq) return;
+          if (controller.signal.aborted) return;
 
           const collected: JumpPaletteResult[] = [];
           let firstError: string | null = null;
@@ -231,8 +264,7 @@ export function JumpPalette({
           }
 
           if (successCount === 0 && firstError !== null) {
-            setResults([]);
-            setError(firstError);
+            setResultsState({ query: trimmedQuery, items: [], error: firstError });
             setLoading(false);
             setActiveIndex(0);
             return;
@@ -247,12 +279,11 @@ export function JumpPalette({
             deduped.push(item);
           }
 
-          const ranked = rankJumpPaletteResults(deduped, trimmed, modelMap.order).slice(
+          const ranked = rankJumpPaletteResults(deduped, trimmedQuery, modelOrder).slice(
             0,
             Math.max(1, maxResults),
           );
-          setResults(ranked);
-          setError(null);
+          setResultsState({ query: trimmedQuery, items: ranked, error: null });
           setLoading(false);
           setActiveIndex(0);
         });
@@ -264,7 +295,13 @@ export function JumpPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [debounceMs, disabled, isOpen, limitPerModel, maxResults, modelMap.order, models, query]);
+  }, [debounceMs, disabled, hasQuery, isOpen, limitPerModel, maxResults, modelsKey, trimmedQuery]);
+
+  // Only expose results and errors whose query matches the current input.
+  const isCurrentResults = resultsState.query === trimmedQuery;
+  const results = isCurrentResults ? resultsState.items : [];
+  const error = isCurrentResults ? resultsState.error : null;
+  const isPending = loading || (hasQuery && !isCurrentResults);
 
   const selectResult = useCallback(
     (result: JumpPaletteResult) => {
@@ -275,11 +312,6 @@ export function JumpPalette({
   );
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setOpen(false);
-      return;
-    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (results.length > 0) {
@@ -303,7 +335,6 @@ export function JumpPalette({
     }
   };
 
-  const hasQuery = normalizeSearchText(query) !== null;
   const activeOptionId =
     results[activeIndex] !== undefined ? `${listboxId}-option-${activeIndex}` : undefined;
 
@@ -332,9 +363,12 @@ export function JumpPalette({
           }}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Jump to record"
+            tabIndex={-1}
+            style={{ outline: "none" }}
             className={cx(
               "flex w-full max-w-[560px] flex-col overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-raised)]",
               className,
@@ -373,7 +407,7 @@ export function JumpPalette({
                 >
                   {error}
                 </div>
-              ) : loading && results.length === 0 ? (
+              ) : isPending && results.length === 0 ? (
                 <div className="px-[var(--space-3)] py-[var(--space-6)] text-center text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
                   Searching…
                 </div>

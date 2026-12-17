@@ -59,6 +59,10 @@ function RecordDetailEditorDemo() {
       </div>
       <RecordDetailPanel
         title={String(editor.values.name ?? "Untitled")}
+        mode={editor.mode}
+        values={editor.values}
+        originalValues={editor.originalValues}
+        errors={editor.fieldErrors}
         sections={[
           {
             id: "details",
@@ -70,7 +74,6 @@ function RecordDetailEditorDemo() {
                 label: "Name",
                 value: editor.values.name ?? "",
                 control: "text",
-                error: editor.fieldErrors.name,
               },
               {
                 type: "field",
@@ -84,13 +87,13 @@ function RecordDetailEditorDemo() {
                 id: "active",
                 label: "Active",
                 value: Boolean(editor.values.active),
-                control: "boolean",
+                control: "checkbox",
               },
             ],
           },
         ]}
-        editing={editor.mode === "edit"}
-        onFieldChange={(fieldId, nextValue) => editor.setValue(fieldId, nextValue)}
+        onValueChange={editor.setValue}
+        onRevertField={(fieldId) => editor.revertField(fieldId)}
       />
     </div>
   );
