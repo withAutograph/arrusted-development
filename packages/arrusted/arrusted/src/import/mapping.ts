@@ -133,10 +133,10 @@ export function normalizeHeaderKey(header: string): string {
 export function normalizeRelationLookupKey(fieldType: string, raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
-  if (fieldType === "int" || fieldType === "number") {
+  if (fieldType === "int" || fieldType === "number" || fieldType === "url") {
     return trimmed;
   }
-  if (fieldType === "email" || fieldType === "url" || fieldType === "phone") {
+  if (fieldType === "email" || fieldType === "phone") {
     return trimmed.toLowerCase();
   }
   return trimmed.toLowerCase().replace(/\s+/gu, " ");
@@ -179,19 +179,25 @@ function matchEnumOption(field: DataField, rawValue: string): string | undefined
   const options = field.option_set ?? [];
   if (!options.length) return undefined;
   const trimmed = rawValue.trim();
-  // Exact id match first.
-  const exact = options.find((opt) => opt.id === trimmed);
-  if (exact) return exact.id;
-  // Case & punctuation-insensitive match against option id or label.
+  // 1. Exact id match first.
+  const exactId = options.find((opt) => opt.id === trimmed);
+  if (exactId) return exactId.id;
+  // 2. Exact unambiguous label match (preserves punctuation like "C++" vs "C#").
+  const exactLabelMatches = options.filter(
+    (opt) => typeof opt.label === "string" && opt.label.trim() === trimmed,
+  );
+  if (exactLabelMatches.length === 1) return exactLabelMatches[0]!.id;
+  if (exactLabelMatches.length > 1) return undefined;
+  // 3. Case & punctuation-insensitive match ONLY when it resolves to a single option unambiguously.
   const normRaw = normalizeImportToken(trimmed);
   if (!normRaw) return undefined;
-  const fuzzy = options.find((opt) => {
+  const fuzzyMatches = options.filter((opt) => {
     const normId = normalizeImportToken(opt.id);
     const label = typeof opt.label === "string" ? opt.label : "";
     const normLabel = normalizeImportToken(label);
     return (normId !== "" && normId === normRaw) || (normLabel !== "" && normLabel === normRaw);
   });
-  return fuzzy?.id;
+  return fuzzyMatches.length === 1 ? fuzzyMatches[0]!.id : undefined;
 }
 
 export function autoSuggestImportMapping(input: {

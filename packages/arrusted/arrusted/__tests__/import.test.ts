@@ -415,6 +415,43 @@ describe("arrusted/import deterministic mapping engine", () => {
       normalizeRelationLookupKey("email", "ab@example.com"),
     );
     expect(normalizeRelationLookupKey("email", "Ada@Example.COM")).toBe("ada@example.com");
+    // URL paths/queries are case-sensitive (F6).
+    expect(normalizeRelationLookupKey("url", "https://example.com/Account/A")).not.toBe(
+      normalizeRelationLookupKey("url", "https://example.com/Account/a"),
+    );
+  });
+
+  it("prefers exact enum labels and refuses ambiguous normalized enum matches (F7)", () => {
+    const langModel: DataModel = {
+      id: "snippet",
+      name: "Snippet",
+      fields: [
+        {
+          id: "lang",
+          name: "lang",
+          label: "Language",
+          type: "enum",
+          required: true,
+          readOnly: false,
+          option_set: [
+            { id: "cpp", label: "C++" },
+            { id: "csharp", label: "C#" },
+          ],
+        },
+      ],
+      relations: [],
+    };
+    const suggestion = autoSuggestImportMapping({
+      model: langModel,
+      headers: ["Language"],
+      sampleRows: [{ Language: "C++" }, { Language: "C#" }, { Language: "C" }],
+    });
+    expect(suggestion.mapping.enumValues?.lang).toEqual({
+      "C++": "cpp",
+      "C#": "csharp",
+    });
+    // "C" normalizes to "c", which collides with both "C++" and "C#", so it must stay unresolved.
+    expect(suggestion.unresolvedEnums).toEqual({ lang: ["C"] });
   });
 });
 
