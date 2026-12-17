@@ -180,6 +180,27 @@ describe("workspace templates", () => {
     expect(screen.getByText("Numbers include pending items")).toBeVisible();
     expect(screen.getByText("Group A")).toBeVisible();
   });
+
+  it("retains unbucketed items in Needs you when a review queue mixes bucketed and unbucketed items", () => {
+    render(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={[
+          { id: "a", label: "Unbucketed item" },
+          { id: "b", label: "Explicit needs you", bucket: "needs_you" },
+          { id: "c", label: "Closed item", bucket: "closed" },
+        ]}
+        selectedItemId="a"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /Unbucketed item/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Explicit needs you/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Closed item/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Needs you/ }).textContent).toContain("2");
+  });
 });
 
 describe("workspace spec validation", () => {

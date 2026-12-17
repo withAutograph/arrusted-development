@@ -57,6 +57,25 @@ const POSITION_WRAPPER: Record<"sticky" | "fixed" | "static", string> = {
   static: "flex justify-center",
 };
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
+function isElementVisible(element: HTMLElement | null): boolean {
+  if (!element || !element.isConnected) return false;
+  let current: HTMLElement | null = element;
+  while (current) {
+    if (current.hidden || current.getAttribute("aria-hidden") === "true") return false;
+    const style = window.getComputedStyle(current);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    current = current.parentElement;
+  }
+  return true;
+}
+
 export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
   const {
     summary,
@@ -68,6 +87,7 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
     className,
   } = props;
 
+  const barRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef(actions);
   useEffect(() => {
     actionsRef.current = actions;
@@ -76,7 +96,10 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
   useEffect(() => {
     if (!enablePrimaryShortcut) return;
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key !== "Enter") return;
+      if (isEditableTarget(event.target)) return;
+      if (!isElementVisible(barRef.current)) return;
       const primary =
         actionsRef.current.find((a) => a.isPrimaryShortcut) ??
         actionsRef.current.find((a) => a.intent === "primary");
@@ -90,6 +113,7 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
 
   return (
     <div
+      ref={barRef}
       data-floating-decision-bar-wrapper
       data-position={position}
       className={POSITION_WRAPPER[position]}

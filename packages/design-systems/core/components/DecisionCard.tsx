@@ -5,12 +5,19 @@ import { Surface } from "./Surface";
 import { cx } from "./utils";
 import { Check, ChevronLeft, ChevronRight } from "../icons";
 
+export type DecisionCardCheckDetail =
+  | string
+  | {
+      label: string;
+      status?: "pass" | "warning";
+    };
+
 export type DecisionCardCheckStatus = {
   /** Short status label (e.g. "4 of 4 checks", "1 policy exception"). */
   label: string;
   tone?: "success" | "warning";
   /** Detailed items revealed when expanding the checks panel. */
-  details: readonly string[];
+  details: readonly DecisionCardCheckDetail[];
 };
 
 export type DecisionCardFigure = {
@@ -45,7 +52,7 @@ export type DecisionCardProps = {
   reasoning?: string;
   /** Collapsible checks summary strip (Tastelint-style drill-down). */
   checks?: DecisionCardCheckStatus;
-  /** Primary verb-specific CTA (petrol primary fill, trailing ⌘↵). */
+  /** Primary verb-specific CTA (primary action fill, optional trailing shortcut hint). */
   primaryAction?: {
     label: string;
     shortcut?: string;
@@ -67,8 +74,7 @@ export type DecisionCardProps = {
 };
 
 /**
- * High-craft, equal-height decision surface built on the Instrument design
- * tokens (porcelain/paper elevation, petrol primary, signal-orange accents).
+ * Equal-height decision surface built on the design system's semantic tokens.
  */
 export function DecisionCard(props: DecisionCardProps) {
   const {
@@ -84,7 +90,7 @@ export function DecisionCard(props: DecisionCardProps) {
     secondaryAction,
     onSteer,
     steerAgentTag = "@agent",
-    steerPlaceholder = "Steer: e.g. hold max at $235K and re-run checks",
+    steerPlaceholder = "Steer agent...",
     className,
   } = props;
 
@@ -105,7 +111,7 @@ export function DecisionCard(props: DecisionCardProps) {
       <div className="flex flex-1 flex-col px-[var(--space-6)] pt-[var(--space-5)] pb-[var(--space-5)]">
         {/* Eyebrow + Stepper */}
         {provenance || stepper ? (
-          <div className="flex items-center justify-between gap-[var(--space-3)] font-[family-name:var(--font-mono)] text-[length:var(--text-micro)] leading-[16px] font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
+          <div className="flex items-center justify-between gap-[var(--space-3)] font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] leading-[16px] font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
             <span className="truncate">{provenance}</span>
             {stepper && stepper.total > 1 ? (
               <div className="-mr-1 flex shrink-0 items-center gap-[var(--space-1)] tabular-nums">
@@ -170,7 +176,7 @@ export function DecisionCard(props: DecisionCardProps) {
         {figure ? (
           <div className="mt-[var(--space-4)]">
             {figure.eyebrow ? (
-              <div className="font-[family-name:var(--font-mono)] text-[10.5px] leading-none font-[var(--font-weight-medium)] tracking-[0.08em] uppercase text-[var(--color-text-muted)]">
+              <div className="font-[family-name:var(--font-ui-mono)] text-[10.5px] leading-none font-[var(--font-weight-medium)] tracking-[0.08em] uppercase text-[var(--color-text-muted)]">
                 {figure.eyebrow}
               </div>
             ) : null}
@@ -217,29 +223,45 @@ export function DecisionCard(props: DecisionCardProps) {
                 {checks.label}
               </span>
               <span className="flex items-center gap-[3px]" aria-hidden="true">
-                {checks.details.map((line, i) => (
-                  <span
-                    key={line}
-                    className={cx(
-                      "size-[7px] rounded-[2px]",
-                      checks.tone === "warning" && i === 0
-                        ? "bg-[var(--color-status-warning)]"
-                        : "bg-[var(--color-action-primary)]",
-                    )}
-                  />
-                ))}
+                {checks.details.map((entry, i) => {
+                  const label = typeof entry === "string" ? entry : entry.label;
+                  const status =
+                    typeof entry === "string"
+                      ? checks.tone === "warning" && i === 0
+                        ? "warning"
+                        : "pass"
+                      : (entry.status ?? "pass");
+                  return (
+                    <span
+                      key={`${i}-${label}`}
+                      className={cx(
+                        "size-[7px] rounded-[2px]",
+                        status === "warning"
+                          ? "bg-[var(--color-status-warning)]"
+                          : "bg-[var(--color-action-primary)]",
+                      )}
+                    />
+                  );
+                })}
               </span>
-              <span className="ml-auto font-[family-name:var(--font-mono)] text-[length:var(--text-micro)] text-[var(--color-text-muted)]">
+              <span className="ml-auto font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] text-[var(--color-text-muted)]">
                 {checksOpen ? "Hide" : "Details"}
               </span>
             </button>
             {checksOpen ? (
               <div className="divide-y divide-[var(--color-border-subtle)] border-t border-[var(--color-border-subtle)]">
-                {checks.details.map((line, i) => {
-                  const isWarn = checks.tone === "warning" && i === 0;
+                {checks.details.map((entry, i) => {
+                  const label = typeof entry === "string" ? entry : entry.label;
+                  const status =
+                    typeof entry === "string"
+                      ? checks.tone === "warning" && i === 0
+                        ? "warning"
+                        : "pass"
+                      : (entry.status ?? "pass");
+                  const isWarn = status === "warning";
                   return (
                     <div
-                      key={line}
+                      key={`${i}-${label}`}
                       className="flex items-start gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)] text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]"
                     >
                       <span
@@ -251,9 +273,15 @@ export function DecisionCard(props: DecisionCardProps) {
                             : "bg-[var(--color-action-primary)]",
                         )}
                       >
-                        <Check className="size-2.5" />
+                        {isWarn ? (
+                          <span className="font-[family-name:var(--font-ui-mono)] text-[10px] leading-none font-bold">
+                            !
+                          </span>
+                        ) : (
+                          <Check className="size-2.5" />
+                        )}
                       </span>
-                      <span>{line}</span>
+                      <span>{label}</span>
                     </div>
                   );
                 })}
@@ -276,11 +304,12 @@ export function DecisionCard(props: DecisionCardProps) {
               }}
               className="flex h-[34px] min-w-0 flex-1 items-center gap-[var(--space-2)] rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-2 transition-[border-color,box-shadow] duration-[var(--duration-fast)] focus-within:border-[var(--color-action-primary)] focus-within:ring-2 focus-within:ring-[var(--color-action-primary)]/15"
             >
-              <span className="shrink-0 rounded-[4px] border border-[var(--color-action-primary)]/20 bg-[var(--color-bg-selected)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[11px] leading-none font-[var(--font-weight-semibold)] text-[var(--color-action-primary)]">
+              <span className="shrink-0 rounded-[4px] border border-[var(--color-action-primary)]/20 bg-[var(--color-bg-selected)] px-1.5 py-0.5 font-[family-name:var(--font-ui-mono)] text-[11px] leading-none font-[var(--font-weight-semibold)] text-[var(--color-action-primary)]">
                 {steerAgentTag}
               </span>
               <input
                 type="text"
+                aria-label={`Steer ${steerAgentTag}`}
                 value={steerText}
                 onChange={(e) => setSteerText(e.target.value)}
                 placeholder={steerPlaceholder}
@@ -312,7 +341,7 @@ export function DecisionCard(props: DecisionCardProps) {
                 className="px-3.5"
                 trailing={
                   primaryAction.shortcut ? (
-                    <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-1 py-0.5 font-[family-name:var(--font-mono)] text-[10.5px] leading-none font-[var(--font-weight-medium)] text-[var(--color-text-inverse)]/85">
+                    <kbd className="rounded-[4px] border border-white/20 bg-white/10 px-1 py-0.5 font-[family-name:var(--font-ui-mono)] text-[10.5px] leading-none font-[var(--font-weight-medium)] text-[var(--color-text-inverse)]/85">
                       {primaryAction.shortcut}
                     </kbd>
                   ) : undefined

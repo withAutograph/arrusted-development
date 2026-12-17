@@ -100,13 +100,15 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
       closed: 0,
     };
     for (const item of queue) {
-      if (item.bucket) counts[item.bucket] += 1;
+      counts[item.bucket ?? "needs_you"] += 1;
     }
     return counts;
   }, [queue]);
 
   const visibleQueue = useMemo(() => {
-    const filtered = hasBuckets ? queue.filter((item) => item.bucket === activeBucket) : queue;
+    const filtered = hasBuckets
+      ? queue.filter((item) => (item.bucket ?? "needs_you") === activeBucket)
+      : queue;
     const hasPriority = filtered.some((item) => item.priority !== undefined);
     if (!hasPriority) return filtered;
     return [...filtered].sort((a, b) => {
@@ -122,7 +124,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
     }
     onActiveBucketChange?.(next);
     if (onSelectedItemChange) {
-      const nextItems = queue.filter((item) => item.bucket === next);
+      const nextItems = queue.filter((item) => (item.bucket ?? "needs_you") === next);
       if (nextItems.length > 0 && !nextItems.some((item) => item.id === selectedItemId)) {
         const sorted = [...nextItems].sort((a, b) => {
           const rankA = a.priority ? PRIORITY_RANK[a.priority] : 3;
@@ -216,7 +218,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
                         {tab.count > 0 ? (
                           <span
                             className={cx(
-                              "font-[family-name:var(--font-mono)] text-[length:var(--text-micro)] font-[var(--font-weight-medium)] tabular-nums",
+                              "font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] font-[var(--font-weight-medium)] tabular-nums",
                               active && tab.value === "needs_you"
                                 ? "text-[var(--color-signal)]"
                                 : "text-[var(--color-text-muted)]",
@@ -276,11 +278,11 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
                           </span>
                         </span>
                         {item.impact ? (
-                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[length:var(--text-micro)] font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
+                          <span className="shrink-0 font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
                             {item.impact}
                           </span>
                         ) : item.updatedAt ? (
-                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[length:var(--text-micro)] text-[var(--color-text-muted)]">
+                          <span className="shrink-0 font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] text-[var(--color-text-muted)]">
                             {item.updatedAt}
                           </span>
                         ) : item.status ? (
@@ -290,7 +292,12 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
                         ) : null}
                       </span>
                       {item.author || item.updatedAt || item.description ? (
-                        <span className="truncate pl-[22px] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                        <span
+                          className={cx(
+                            "truncate text-[length:var(--text-caption)] text-[var(--color-text-muted)]",
+                            priorityInfo && "pl-[22px]",
+                          )}
+                        >
                           {item.impact
                             ? [item.author, item.updatedAt].filter(Boolean).join(" · ")
                             : [item.author, item.description].filter(Boolean).join(" · ")}

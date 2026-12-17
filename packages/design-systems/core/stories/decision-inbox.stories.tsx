@@ -86,9 +86,9 @@ const INITIAL_ITEMS: DecisionItem[] = [
       label: "1 policy exception",
       tone: "warning",
       details: [
-        "Base $294,000 exceeds L7 ceiling ($280,000)",
-        "Equity within standard grant band",
-        "Headcount slot approved",
+        { label: "Base $294,000 exceeds L7 ceiling ($280,000)", status: "warning" },
+        { label: "Equity within standard grant band", status: "pass" },
+        { label: "Headcount slot approved", status: "pass" },
       ],
     },
     reasoning:
@@ -834,7 +834,13 @@ function RankedDecisionInboxDemo() {
   } else if (selected.kind === "in_progress") {
     figure = { value: "3 of 5", caption: "checks complete · ~2m remaining" };
   } else if (selected.kind === "closed") {
-    figure = { value: "$94,200", caption: "18 entries · Change set #412" };
+    figure =
+      selected.id === "dec-q4-close"
+        ? { value: "$94,200", caption: "18 entries · Change set #412" }
+        : {
+            value: "Closed",
+            caption: `${selected.author ?? "Agent"} · ${selected.updatedAt ?? "just now"}`,
+          };
   }
 
   const liveQueue = items.map((item) =>

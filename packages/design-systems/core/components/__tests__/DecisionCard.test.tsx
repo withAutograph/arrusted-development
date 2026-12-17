@@ -109,4 +109,28 @@ describe("DecisionCard", () => {
     fireEvent.click(moreBtn);
     expect(screen.getByRole("button", { name: "Less" })).toBeTruthy();
   });
+
+  it("renders a warning indicator instead of a check glyph for warning check details", () => {
+    render(
+      <DecisionCard
+        ask="Approve exception"
+        checks={{
+          label: "1 policy exception",
+          tone: "warning",
+          details: [
+            { label: "Exceeds L7 ceiling", status: "warning" },
+            { label: "Headcount slot approved", status: "pass" },
+          ],
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /1 policy exception/i }));
+    const warnRow = screen.getByText("Exceeds L7 ceiling").parentElement!;
+    expect(warnRow.textContent).toContain("!");
+    expect(warnRow.querySelector("svg")).toBeNull();
+
+    const passRow = screen.getByText("Headcount slot approved").parentElement!;
+    expect(passRow.querySelector("svg")).not.toBeNull();
+  });
 });

@@ -142,7 +142,7 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-chart-2`                | `var(--color-chart-green)`       | Chart series 2 (categorical / secondary series)                  |
 | `--color-chart-3`                | `var(--color-chart-yellow)`      | Chart series 3                                                   |
 | `--color-chart-4`                | `var(--color-chart-coral)`       | Chart series 4                                                   |
-| `--color-chart-line`             | `#2c4a6e`                        | High-contrast overlaid line series (e.g. `CombinedBarLineChart`) |
+| `--color-chart-line`             | `#155840`                        | High-contrast overlaid line series (e.g. `CombinedBarLineChart`) |
 
 ---
 

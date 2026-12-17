@@ -67,4 +67,45 @@ describe("FloatingDecisionBar", () => {
     await user.keyboard("{Meta>}{Enter}{/Meta}");
     expect(onApprove).toHaveBeenCalledTimes(1);
   });
+
+  it("ignores Cmd+Enter when hidden, when typing in an input, or when already prevented", async () => {
+    const user = userEvent.setup();
+    const onVisible = vi.fn();
+    const onHidden = vi.fn();
+    const onSecond = vi.fn();
+
+    render(
+      <div>
+        <textarea aria-label="Draft reply" />
+        <div style={{ display: "none" }}>
+          <FloatingDecisionBar
+            enablePrimaryShortcut
+            actions={[{ id: "hidden", label: "Hidden", intent: "primary", onClick: onHidden }]}
+          />
+        </div>
+        <FloatingDecisionBar
+          enablePrimaryShortcut
+          actions={[{ id: "first", label: "First", intent: "primary", onClick: onVisible }]}
+        />
+        <FloatingDecisionBar
+          enablePrimaryShortcut
+          actions={[{ id: "second", label: "Second", intent: "primary", onClick: onSecond }]}
+        />
+      </div>,
+    );
+
+    // Typing inside textarea should not trigger any bar
+    await user.click(screen.getByLabelText("Draft reply"));
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onVisible).not.toHaveBeenCalled();
+    expect(onHidden).not.toHaveBeenCalled();
+    expect(onSecond).not.toHaveBeenCalled();
+
+    // Outside inputs: hidden bar does not fire; only the first visible bar handles the event
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onHidden).not.toHaveBeenCalled();
+    expect(onVisible).toHaveBeenCalledTimes(1);
+    expect(onSecond).not.toHaveBeenCalled();
+  });
 });
