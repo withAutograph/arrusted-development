@@ -46,3 +46,8 @@ required-features = ["testing"]
 name = "sql_transport"
 path = "tests/sql_transport.rs"
 required-features = ["testing"]
+
+[[test]]
+name = "wire_roundtrip"
+path = "tests/wire_roundtrip.rs"
+required-features = ["testing"]

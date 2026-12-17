@@ -5,9 +5,8 @@ me do X" and Canvas alone is not enough: a board, a dashboard, a guided form,
 adding new records (Canvas cannot create records or import CSV yet), or a view
 across tables.
 
-> Components & styles: import shared UI primitives and grids from `arrusted/ui`
-> (with `@import "arrusted/ui/styles.css";` in `app/app/styles.css`). See
-> `docs/guides/app-builder-components.md` for available components.
+> Components & styles: import shared UI primitives, compositions, and grids from
+> `arrusted/ui` (with `@import "arrusted/ui/styles.css";` in `app/app/styles.css`).
 
 ## Custom-page participation (One App, Two Doors)
 
