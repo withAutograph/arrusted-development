@@ -40,8 +40,8 @@
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
 - [x] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
   - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for `arrusted/canvas`), `currency-rates` (+ `engines/currency`), `csv-workspace` / `modules/source-import` (for `#31` CSV importer), `modules/org-chart`, `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
-  - **Held for post-0.2 cleanup:** `packages/auth`, `platform-microfrontends`, `protected-installer`, `next-config`.
-  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, `provisioning`, `integration-runtime`, `modules/integrations`, `agents/reference-resolution`, and obsolete v1 Gateway / Microfrontends / Ampersand / App-Builder docs.
+  - **Held for post-0.2 cleanup:** `packages/auth`, `platform-microfrontends`, `next-config`.
+  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, `provisioning`, `protected-installer`, `integration-runtime`, `modules/integrations`, `agents/reference-resolution`, and obsolete v1 Gateway / Microfrontends / Ampersand / App-Builder docs.
 
 ---
 

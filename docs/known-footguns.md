@@ -734,7 +734,7 @@ with root-package and package-subpath tests.
 
 ### Watch: the agent boundary lint is a name-blocklist tripwire, not class analysis
 
-The "no correctness above the kernel" lint (`docs/agent-foundation.md` §7) works
+The "no correctness above the kernel" lint works
 by flagging known validator names/patterns, not by classifying what code
 actually does. A restated kernel check written under a fresh name passes clean.
 Lint-green therefore means "no known pattern matched," NOT "no validation

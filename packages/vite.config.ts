@@ -17,7 +17,6 @@ export default defineConfig({
       "packages/engines/**/*.test.{ts,tsx}",
       "packages/kernel-client/**/*.test.{ts,tsx}",
       "packages/modules/**/*.test.{ts,tsx}",
-      "packages/protected-installer/**/*.test.{ts,tsx}",
     ],
     setupFiles: ["packages/canvas/test-setup.ts"],
     maxWorkers: 2,

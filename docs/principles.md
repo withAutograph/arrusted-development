@@ -128,19 +128,13 @@ tenant boundary.
 
 The kernel must not hardcode specific apps, models, provider catalogs, or domain semantics. Everything else is app-owned code/config unless a contract explicitly says the kernel reads it.
 
-Hosted integrations follow the same layer rule. Public setup is an app route
-contract for authorized integration management, health, and token minting.
-Provider manifests, object selection, mappings, source identity, normalization
-policy and provider-to-app recipes remain app-owned. Platform-maintained shared
-runtime packages may execute the transport, signature verification, exact
-installation checks, lifecycle and delivery mechanics supplied with that policy,
-as permitted by the optional integration handler contract. Provider semantics
-and connection authority do not move into the kernel. Generated apps compose
-the supported handlers through thin wiring, not arbitrary REST backends; see
-[Optional App Builder / Autograph integrations](integrations/optional-app-integrations.md).
-Provider objects are retrieved only when the app recipe needs them to produce
-app model rows. Raw provider payloads, signed URLs, and provider secrets remain
-transient and are never persisted or logged.
+Integrations follow the same layer rule. Provider manifests, object selection,
+mappings, source identity, normalization policy, and provider-to-app recipes
+remain app-owned; provider semantics and connection authority do not move into
+the kernel. Raw provider payloads, signed URLs, and provider secrets remain
+transient and are never persisted or logged. (The v1 Ampersand hosted
+control-plane runtime has been removed in favor of the lightweight `#32`
+`importRecords()` convention.)
 
 ### Tenant connection and app-binding boundary
 

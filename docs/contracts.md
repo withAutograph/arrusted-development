@@ -1739,14 +1739,15 @@ No public `write_order_conflict` exists. Deadlock, serialization, connection, an
 ## Hosted Integration Apply Contract
 
 Hosted integrations use the same row-version write contract as imports,
-agents, and human edits. Ampersand is the provider-connection system of record
-for V0: credentials, installation state, saved config, selected fields, field
-mappings, provider schemas, operation logs, health, retries, and backfill state
-stay in Ampersand. The Integrations app additionally owns only the tenant
-connection and app-binding control-plane metadata defined in [Integration Data
-Model](integrations/data-model.md#arrusted-owned-control-plane-metadata). That
-metadata authorizes/routes an app activation; it is not an Ampersand mirror and
-cannot contain provider configuration or payloads.
+agents, and human edits. Raw provider payloads, notification envelopes, signed
+URLs, OAuth/client secrets, API keys, JWT private keys, and webhook signing
+secrets are transient transport inputs and must not be persisted or logged;
+persist only canonical row-version writes, `change_set` metadata/idempotency,
+and bounded non-secret provenance (`source_kind = 'integration'`, `source_ref`,
+payload hashes). The v1 Ampersand hosted-integration runtime and control-plane
+packages (`packages/integration-runtime`, `packages/modules/integrations`,
+`packages/integrations`) have been removed in favor of the lightweight
+provider-neutral `#32` `importRecords()` convention.
 
 Public setup routes and private transport routes are separate contracts. Public
 setup surfaces expose platform-neutral install and health resources through the
@@ -1791,17 +1792,10 @@ non-secret provenance such as source refs and payload hashes. A policy name does
 not authorize raw-payload or secret storage.
 
 Autograph does not create local import, mapping, delivery, source-identity, or
-provider-schema tables for Ampersand V0. The only local connection records are
-the minimal tenant-owned connection, app-binding, and activation-grant
-control-plane metadata defined above; ownership, lifecycle, revocation,
-reconciliation, and safe disconnect are normative in [Integration Data
-Model](integrations/data-model.md#lifecycle-and-safe-disconnect). An integration
-delivery that should mutate canonical app data must compile to ordinary
-`ApplyChangeSet` input with `source_kind = 'integration'`, a delivery-derived
-`source_ref`, and an idempotency key derived from the verified delivery identity
-before any URL payload download. The payload hash is stored or compared as
-provenance after payload retrieval; it is not required to find an existing
-change_set on replay.
+provider-schema tables for v1 Ampersand. An integration delivery that should
+mutate canonical app data compiles to ordinary `ApplyChangeSet` input with
+`source_kind = 'integration'`, a delivery-derived `source_ref`, and an
+idempotency key derived from the verified delivery identity.
 
 Generic `kernel_resolve_source_identities` supplies transactional source and
 relation matching for already-normalized writes. It returns an ordinary apply

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import { verifyAuthOperatorConnection } from "../protected-installer/auth-operator";
+import { verifyAuthOperatorConnection } from "./auth-operator";
 import { z } from "zod";
 import { authDatabaseResourceDigest } from "./signup-policy";
 import { verifyAuthDatabaseResource, type AuthDatabaseResource } from "./database-resource";

@@ -173,4 +173,3 @@ A declared `field_id` may not collide with these (`validation.rs is_system_colum
 
 - `docs/contracts.md` — wire DTO contract.
 - `docs/known-footguns.md` — write-contract gotchas (no null/clear; etc.).
-- `docs/agent-foundation.md` §8 — agent-driven enum extension on unknown import values.

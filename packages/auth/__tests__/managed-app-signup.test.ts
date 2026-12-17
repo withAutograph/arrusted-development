@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { beforeAll, afterAll, describe, expect, it } from "vitest";
 import { Pool } from "pg";
-import { verifyAuthOperatorConnection } from "../../protected-installer/auth-operator";
+import { verifyAuthOperatorConnection } from "../auth-operator";
 import {
   claimManagedAppSignup,
   completeManagedAppSignup,
