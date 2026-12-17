@@ -132,26 +132,6 @@ transient and are never persisted or logged. (The v1 Ampersand hosted
 control-plane runtime has been removed in favor of the lightweight `#32`
 `importRecords()` convention.)
 
-### Tenant connection and app-binding boundary
-
-**Decision:** the Integrations app owns the platform control-plane record for a
-tenant-owned provider connection and the authorization/routing metadata that
-allows a domain app to activate it. A connection is not an app installation.
-It is a tenant-scoped opaque platform identity with one provider/system
-descriptor and no provider payload, credential, catalog, mapping, object
-selection, recipe, or health interpretation. An app binding names the one
-domain app permitted to use that connection and carries only the app-facing
-routing identity and lifecycle state needed to authorize an activation.
-
-The owning domain app creates and owns its installation/configuration after an
-activation grant. It owns provider catalog entries, manifests, object/field
-selection, mappings, provider ingress, sync/retry behavior, health
-interpretation, matching, normalized writes, and direct apply. It must not use
-an Integrations record as a substitute for app policy or permission to read
-another app's data. Kernel/Postgres remains the only persisted data-plane
-boundary: every canonical write stays scoped by `(app_id, customer_id)` and
-enters through ordinary app-owned apply.
-
 New cross-process DTOs are generated from their Rust/OpenAPI authority or live
 in `packages/contracts`; no consumer may hand-type a mirror.
 
@@ -268,8 +248,7 @@ Repository CD never deploys, promotes, aliases, rolls
 back, or selects a Vercel deployment. Its `REPOSITORY_RELEASE_ENABLED` value is
 template-instance safety only: active Arrusted enables its repository CD lanes,
 while generated repositories remain disabled by default. This flag never gates
-native Vercel delivery. Ampersand source ordering is an explicit exception for
-that lane's own manifest mutation and cannot affect Vercel proof or routing.
+native Vercel delivery.
 
 The pinned MIT `@vercel/microfrontends` library remains mandatory for standard
 configuration, validation, route matching, framework adapters, and local

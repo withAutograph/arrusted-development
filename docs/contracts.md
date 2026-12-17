@@ -618,21 +618,6 @@ delivery remains the delivery mechanism; a later read-only Preview proof is the
 hosted acceptance path. Retiring any dormant provider resources is separately
 authorized operator work, not a consequence of this manifest migration.
 
-### Deferred provider callback relay
-
-The two exact Vendor Ampersand callback paths remain private Autograph policy
-exported through the root entrypoint as public rewrites to the private `vendor-callbacks` Service until a separately accepted Gateway
-relay change. They are not browser routes and do not use browser-session
-authentication: Vendor preserves raw request bytes and verifies the configured
-Svix signature before processing. The future relay must make the Gateway the
-sole public ingress while forwarding the exact raw body and signature headers
-to Vendor, keeping signing secrets and provider-specific verification
-app-owned. This change does not alter those routes, their signature controls,
-or Vercel Deployment Protection/provider callback configuration.
-Because the root policy targets `vendor-callbacks`, configuration fails closed
-unless the checked Vendor catalog registration and native runtime definitions compose
-that exact private Service.
-
 The deployed private Shell builds its checked Next source in
 `packages/platform-microfrontends/shell` through the owning package's
 `build:shell` script (`next build shell`) and emits `shell/.next`. Its native
@@ -1057,24 +1042,6 @@ reads back SELECT on Vendor's three tenant-scoped readiness metadata tables and
 EXECUTE on their row-policy scope check for the generated runtime capability;
 forced RLS still requires the exact tenant binding. A failed bundle install,
 preparation, or activation leaves the previous active revision unchanged.
-
-The protected operator uses Vendor's fixed `protected-materialize` worker when
-installation must run under operator authority. The operator independently
-selects and verifies the pinned Vendor worker, clears its environment, and
-supplies a frozen context and the separately bound direct database URL on
-private stdin. Vendor rejects a context whose app, release, or explicit tenant
-set differs from its compiled contract, and verifies the database and
-restricted migrator identity before installation. It then applies the same
-app-owned legacy cleanup, checked bundle install, seed and lookup migration,
-readiness, activation, and post-install checks as the direct path. Every
-logical write, including readiness and activation, requires a fresh tenant-
-scoped operator authorization immediately before effect; a verified readback
-digest is checkpointed before the worker proceeds. Read-only inspection does
-not receive write authority. The worker's protocol carries typed authority
-requests only; receipts contain effect state and digests, never database
-credentials. Unknown readback or an unacknowledged checkpoint fails closed and
-requires reconciliation against the same frozen target set. The protected
-worker path does not establish hosted provider identity or hosted acceptance.
 
 Stored shape:
 
@@ -1761,28 +1728,6 @@ to administrator-provisioned `service` actors, independent of provider type.
 An exact authenticated-input digest permits an authorized receipt lookup before
 transient payload retrieval; both lookup and apply enforce current permissions.
 See [Generated Data Operations](generated-data-operations.md#atomic-source-identity-resolution).
-
-Provider transport adapters live under
-`apps/<app>/integrations/<system>/provider-adapters/`. They may fetch provider
-transport data, but an import allowlist limits them to adapter-local modules and
-Node transport built-ins. They
-cannot import generated app clients, kernel write contracts, trusted
-persistence bridges, database libraries, or app wrappers around those APIs.
-The repository ast-grep boundary owns that rule with allowed and forbidden
-TypeScript, TSX, and JavaScript fixtures. Raw downloaded payloads remain opaque,
-transient values at this boundary. Data-plane responses that leave a transport
-adapter cross an app-supplied runtime parser before app normalization;
-control-plane adapters reject malformed response collections while returning
-only normalized health/authority results. String, JSON, logger, and diagnostic
-rendering of opaque payloads are redacted.
-
-After parsing, app-owned recipe code compiles provider data into a branded
-normalized integration apply type. Only that type is accepted by the trusted
-persistence bridge. Provider DTOs and opaque payloads therefore cannot reach
-persistence by structural compatibility, and table-name spelling is irrelevant
-to the ownership boundary. Cargo dependency checks separately keep provider
-SDKs out of kernel and generic compiler crates and keep app crates out of the
-generic integration compiler.
 
 ## Reads And History
 
@@ -2649,114 +2594,6 @@ Lookup hydration is read-only and does not consume an HTTP nonce. Lookup
 availability changes use their existing canonical change-set receipt for exact
 replay and preserve current policy checks.
 
-### Protected installer wire schema (version 1)
-
-Frames are UTF-8 JSON, bounded to 1 MiB each. Structs reject unknown fields.
-The pipe transport sends the context object and then a JSON string containing
-the secret direct database URL on private stdin; the same reader continues with
-authority replies. The file-spool transport uses those same JSON payloads in
-its private startup/request/response files and separate ready markers containing
-`version`, `run_id`, and `frame_id`. Its stdout contains only a bounded frame
-notice, never a request payload. Secrets never enter authorization or checkpoint
-frames or stdout. Lifecycle facts use a separate `lifecycle/` counter and the
-same marker shape, with `kind` equal to `worker_started`, `worker_succeeded`, or
-`worker_failed`; only `worker_failed` has a required closed `failure_code`.
-Failure codes are `startup_rejected`, `authority_denied`, `effect_failed`,
-`readback_unknown`, `protocol_failure`, `cancelled`, and `timeout`. Lifecycle
-stdout notices use `protected_installer_lifecycle_ready` and carry no fact
-payload.
-
-| Object                | Required JSON fields                                                                                                                                                                                                       | Optional or nullable fields                                                                     |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Context               | `version: 1`, `operation: object`, `app_id: string`, `resource: object`, `release: object`, `installer: object`, `tenant_targets: string[]` (unique, frozen order; empty only for resource-wide Auth)                      | None                                                                                            |
-| Operation             | `operation_id: string`, `approval_digest: string` (SHA-256), `fence_generation: positive u64`                                                                                                                              | None                                                                                            |
-| Resource              | `resource_id: string`, `environment: "local" \| "preview" \| "production"`, `hostname: string`, `port: u16` (positive), `database: string`, `schema: "public"`, `migrator_role: string`, `runtime_role: string`            | `provider_project_id: string`, `provider_branch_id: string`; both required for hosted resources |
-| Release / installer   | `id: string`, `sha256: string` (64 lowercase hexadecimal characters)                                                                                                                                                       | None                                                                                            |
-| Authorization request | `kind: "authorize_effect"`, `version: 1`, `operation_id`, `approval_digest`, `context_digest`, `fence_generation`, `sequence: u64`, `effect_id`, `app_id`, `resource_id`, `release_id`, `installer_id`, `installer_sha256` | `tenant_id: string \| null`                                                                     |
-| Checkpoint request    | `kind: "checkpoint_effect"`, `version: 1`, `operation_id`, `context_digest`, `fence_generation`, `sequence: u64`, `effect_id`, `resource_id`, `receipt: object`                                                            | `tenant_id: string \| null`                                                                     |
-| Receipt               | `state: "applied" \| "no_change" \| "unknown"`                                                                                                                                                                             | `readback_sha256: string`; present only for confirmed sanitized readback                        |
-| Authorization reply   | `kind: "effect_authorized"`, `version: 1`, `operation_id`, `context_digest`, `fence_generation`, `sequence`, `effect_id`, `allowed: boolean`                                                                               | None                                                                                            |
-| Checkpoint reply      | `kind: "checkpoint_recorded"`, `version: 1`, `operation_id`, `context_digest`, `fence_generation`, `sequence`, `effect_id`, `recorded: boolean`                                                                            | None                                                                                            |
-
-Auth schema and owned-organization workers verify the complete approved operator
-plan before interpreting a worker projection. They accept the existing recursive
-canonical JSON digest or the Builder producer's exact full JSON wire digest.
-The accepted context approval digest stays unchanged for fencing, markers and
-replay; no subset digest or rehashed projection replaces it. Owned-organization
-startup also requires the release ID to equal that same accepted approval digest.
-This compatibility applies to Auth workers; it does not change generated access
-worker hashing.
-
-The source-owned generated installer binary also accepts the fixed
-`protected-generated-app-access --file-spool <directory> <run-id> <timeout-ms>
---release-directory <directory>` command. It consumes private startup files
-`approved-access-plan.json` and `access-connections.json`. Existing frozen operations
-retain their app and Auth migrator/runtime URLs. Repository Production plans bind
-`authOperatorRole` and supply `appMigrator`, `appRuntime`, `authOperator`, and
-`authRuntime`. The explicit `repository-production-setup-v1` plan kind requires
-that role before schema or access effects; its omission never selects the legacy
-schema-owner credential path. Frozen legacy plan kinds retain their original
-credential contract. `migratorRole` still identifies the Auth schema owner. The worker
-verifies the operator's login and bounded column permissions before effects.
-It locks membership through the fixed `lock_auth_operator_member` helper.
-The complete canonical approved operator plan must hash
-to the existing context approval digest before a subset is interpreted. Its
-app resource, roles, release manifest, installer binary pin and organization
-set must match the frozen context. The checked immutable release supplies the
-verified SQL bundle; no model SQL or separate access implementation is accepted.
-`prepare` calls the existing grant saga; `cleanup` calls its revoke saga, which
-closes and independently reads app authority before changing Auth assignments.
-Every existing saga fence callback uses the explicit exchange below. A single
-access checkpoint follows independent app/Auth reconciliation; a receipt never
-stands in for that observation. Startup credential and plan files are removed
-on success and rejection. The companion fixed
-`protected-generated-app-access-readback` command performs only SDK access
-inspection and fresh fence exchanges, publishes bounded `readback.json` with
-its exact operation/context/fence identity and `applied` or `incomplete` status,
-and emits no effect authorization or checkpoint. SQL/connection errors fail the
-worker and are never reported as absence.
-`createApprovedGeneratedAccessInspector` shares complete approved-plan and
-checked-release validation with the resource worker; each fixed caller still
-verifies its own binary pin and resource context first. Retirement readback
-additionally requires every currently active actor of the owned app principal
-and every Auth assignment or roleless admission for that app closed. Retirement
-and its read-only inspection accept the same strict credential variants as access:
-exact approved `authOperatorRole` with `authOperator`, or the frozen legacy Auth
-migrator. They verify the actual selected login before reading closure. Auth-only closure inspection
-continues to work after the owned app database is physically absent, validates
-the native fence of the approved assignments, and rejects any live assignment
-for the retired app. Shared Auth users, sessions and other app assignments remain
-outside app retirement. The trusted launcher must use a separate guard-only
-readback path with the actual leased context, without manufacturing a mutating
-worker attempt or claiming a SQL receipt from a journal.
-
-The Node fixed-worker spool supports `check_fence`. Its use requires the paired
-Builder launcher implementation; an older launcher rejects this frame. This
-Arrusted change alone does not deliver that companion or an operational host.
-The frame carries the authorization identity fields above without `sequence` or
-`effect_id`, with `kind: "check_fence"`. Its reply is
-`{kind:"fence_current",version:1,operation_id,context_digest,fence_generation,current:boolean}`.
-The paired launcher rechecks the current owner, durable approval, pending attempt and
-active lease before replying. This read-only exchange consumes a new transport
-frame but no effect sequence and records no receipt. It can run while an effect
-is pending; denial or mismatched identity prevents subsequent worker operations.
-It does not independently observe SQL or establish a business outcome. Existing
-Rust workers retain the authorization/checkpoint protocol above and do not
-require this Node extension.
-
-Unannotated identity fields above are strings; generations and sequence are
-unsigned 64-bit integers. Each effect increments sequence from 1 and must receive
-its matching authorization before execution and matching recorded checkpoint
-before another effect. Replies must echo the exact operation, context digest,
-fence, sequence and effect. Denial yields `AuthorityDenied`; malformed, oversized,
-missing or mismatched frames yield `Protocol`; an unconfirmed checkpoint yields
-`CheckpointUnconfirmed`; uncertain effect readback yields `ReadbackUnknown`.
-Errors are sanitized and never contain the connection URL. Invalid context,
-installer pin and direct binding failures occur before effects. Local bindings
-require loopback and literal `sslmode=disable`; hosted bindings require literal
-`sslmode=verify-full`. Duplicate or encoded query declarations are rejected to
-match the connector. Installation databases exclude `postgres` and `neondb`.
-
 ## Generated application operation projection
 
 For generated Next applications, the default request path is Server Components
@@ -2915,66 +2752,7 @@ provider project/branch identity or grant app access.
 Repository Auth provisioning commands take `AUTH_CATALOG_APP_IDS` as a nonempty
 JSON array of unique app IDs for both planning and applying. They do not infer
 app access from the checkout's deployment layout. The same catalog must be used
-for the reviewed plan and access reconciliation. Standalone proposals receive
-`catalogAppIds` in their input, and protected workers use the approved plan's
-catalog. Platform tests supply their own catalog independently of deployed apps.
-
-### Protected Auth worker launch contract
-
-The fixed standalone Auth worker is invoked as:
-
-```text
-<catalogued-auth-worker> auth-protected-migrate --file-spool <private-spool-directory> <run-id> <timeout-ms>
-```
-
-The CLI requires exactly those five arguments after the executable. `run-id`
-contains 1–128 ASCII letters, digits, `_` or `-`; `timeout-ms` is a positive
-safe integer. The host supplies the executable from its independently pinned
-Auth installer catalog, uses a private working directory and spool, and does
-not pass credentials in arguments or environment variables.
-
-The worker reads these private `startup/` files before it requests authority:
-
-- `context.json`: version-1 protected installer context with `app_id: "auth"`,
-  empty `tenant_targets`, the enrolled Auth resource, the fixed Auth installer
-  identity, and `release.id` / `release.sha256` equal to the schema plan's
-  `targetDigest` / `planDigest`.
-- `direct-database-url.json`: a JSON string containing the secret direct
-  migrator URL. It is never included in notices, logs, receipts or effect
-  frames.
-- `ready.json`: version 1, the exact `run_id`, and startup `frame_id: 0`.
-- `auth-schema-plan.json`: `{version: 1, resource, schemaPlan}`. The plan binds
-  the same resource, `toolchain: "better-auth@1.7.28"`, the
-  `_auth_schema_history` contract, sorted unique `catalogAppIds`, target and
-  before-schema SHA-256 digests, the exact ordered SQL effects with owners and
-  hashes, and `planDigest`.
-
-The worker requests the closed effects `auth:apply-schema-plan` and then
-`auth:provision-access`. Each receives a matching durable authorization and
-checkpoint before the next effect. Schema changes and organization/access
-reconciliation commit separately; each is independently read back before its
-checkpoint. Only after both readbacks and checkpoint acknowledgements does the
-worker publish `worker_succeeded` and exit 0. Startup or effect failure exits
-nonzero and may publish one coarse `worker_failed` lifecycle fact. The stdout
-stream contains only the generic file-spool frame and lifecycle-ready notices;
-failure diagnostics go to stderr using closed categories. Unknown readback
-remains unknown and never becomes a successful receipt. This is the worker
-contract; it does not prove a hosted relay, provider resource, or deployment
-configuration.
-
-The closed `auth-protected-schema-readback` command uses the same schema-only
-installer identity, original `auth-schema-plan.json`, full approved
-`operator-plan.json`, resource and live authority fence. It never replans or
-authorizes migration effects. Read-only connections and a read-only transaction
-verify the complete original plan against owned, verified schema history, the
-current source target, configured schema, catalog hash, ACL fingerprint and
-published readiness. Success writes only a context-bound `readback.json` proof
-with `status: "applied"`; no DDL, grants, history/readiness publication or account
-changes occur. Missing or mismatched startup authority is `startup_rejected`.
-After startup, missing, incomplete or drifted migration state, or an unconfirmed
-live authority fence, remains `readback_unknown` for coordinator reconciliation.
-An applied migration whose
-coordinator checkpoint was lost can therefore be observed without replaying it.
+for the reviewed plan and access reconciliation. Standalone proposals receive `catalogAppIds` in their input. Platform tests supply their own catalog independently of deployed apps.
 
 Without enrollment, Production migrations retain the reviewed
 `AUTH_PRODUCTION_DATABASE_IDENTITY` dedicated database and same-named role;

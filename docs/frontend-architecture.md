@@ -129,13 +129,6 @@ The private HC agent calls its bound HC API Service with its app-scoped
 platform context. Source contains no automation-bypass-secret fallback or
 same-project public-route heuristic.
 
-HC and Vendor CSV workspace model calls use the shared `agent-foundation` execution-profile
-model resolution, which routes provider/model IDs such as `openai/gpt-5.4`
-through Vercel AI Gateway. Vercel deployments rely on Gateway OIDC instead of
-an app-managed `OPENAI_API_KEY`; local live-agent runs can use `VERCEL_OIDC_TOKEN`
-minted by the repository-owned Vercel pull client, with `AI_GATEWAY_API_KEY` as
-an optional fnox override.
-
 Public HC API URLs stay app-scoped (`/hc/api/*`). The HC Vite development
 config and app-owned static-zone runner route ordinary APIs to the HC Rust
 service and agent paths to the HC agent service. Discovery finds
