@@ -169,7 +169,7 @@ describe("arrusted/import mapping engine", () => {
           required: true,
           readOnly: false,
           option_set: [
-            { id: "cpp", label: "C++" },
+            { id: "cpp", label: "C++", aliases: ["cxx"] },
             { id: "csharp", label: "C#" },
           ],
         },
@@ -184,11 +184,12 @@ describe("arrusted/import mapping engine", () => {
 
     const exactAndAmbiguous = applyImportMapping({
       model: langModel,
-      rows: [{ Language: "C++" }, { Language: "C#" }, { Language: "C" }],
+      rows: [{ Language: "C++" }, { Language: "C#" }, { Language: "cxx" }, { Language: "C" }],
       mapping,
     });
     expect(exactAndAmbiguous.rows[0]?.values.lang).toBe("cpp");
     expect(exactAndAmbiguous.rows[1]?.values.lang).toBe("csharp");
+    expect(exactAndAmbiguous.rows[2]?.values.lang).toBe("cpp");
     expect(exactAndAmbiguous.issues).toHaveLength(1);
     expect(exactAndAmbiguous.issues[0]?.code).toBe("unresolved_enum");
 
@@ -335,7 +336,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       ) => fn({ actorId: "user-1", sourceKind: "human", call: dbCall }),
     } as unknown as DataContext;
 
-    // All cells are UUIDs -> zero company.read authorize or kernel_data_query calls.
+    // All cells are UUIDs -> zero company.list authorize or kernel_data_query calls.
     const uuidResult = await previewMappedImport(testDefinition, context, {
       mapping: {
         model: "contact",
@@ -346,7 +347,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       asOf: "2026-12-17",
     });
     expect(uuidResult.ok).toBe(true);
-    expect(authorize).not.toHaveBeenCalledWith("company.read");
+    expect(authorize).not.toHaveBeenCalledWith("company.list");
 
     // Non-text relationLookup field ("revenue" is number) rejected before querying.
     authorize.mockClear();

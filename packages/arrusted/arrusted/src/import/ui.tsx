@@ -178,9 +178,9 @@ export function DataImporter({
 
   // Reset source/mapping/preview when host switches target table (never while saving or uncertain).
   useEffect(() => {
+    if (saving || saveUncertain) return;
     if (prevModelIdRef.current === model.id) return;
     prevModelIdRef.current = model.id;
-    if (saving || saveUncertain) return;
     loadGenRef.current += 1;
     previewGenRef.current += 1;
     setLoadedSource(null);
@@ -194,10 +194,10 @@ export function DataImporter({
 
   // Invalidate preview if host changes effective date or mode (never while saving or uncertain).
   useEffect(() => {
+    if (saving || saveUncertain) return;
     const prev = prevContextRef.current;
     if (prev.asOf === asOf && prev.mode === mode) return;
     prevContextRef.current = { asOf, mode };
-    if (saving || saveUncertain) return;
     previewGenRef.current += 1;
     setPreviewState(null);
     setPreviewing(false);

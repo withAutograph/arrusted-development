@@ -135,25 +135,40 @@ export function resolveEnumCell(
   const override = getOwnString(userOverrides, trimmed);
   if (override && options.some((opt) => opt.id === override)) return override;
 
+  const optionAliases = (opt: { id: string; [key: string]: unknown }): string[] =>
+    Array.isArray(opt.aliases)
+      ? opt.aliases.filter((alias): alias is string => typeof alias === "string")
+      : [];
+
   // 1. Exact option id match.
   const exactId = options.find((opt) => opt.id === trimmed);
   if (exactId) return exactId.id;
 
-  // 2. Exact unambiguous label match (preserves punctuation like "C++" vs "C#").
-  const exactLabelMatches = options.filter(
-    (opt) => typeof opt.label === "string" && opt.label.trim() === trimmed,
+  // 2. Exact unambiguous label or alias match (preserves punctuation like "C++" vs "C#").
+  const exactLabelOrAliasMatches = options.filter(
+    (opt) =>
+      (typeof opt.label === "string" && opt.label.trim() === trimmed) ||
+      optionAliases(opt).some((alias) => alias.trim() === trimmed),
   );
-  if (exactLabelMatches.length === 1) return exactLabelMatches[0]!.id;
-  if (exactLabelMatches.length > 1) return undefined;
+  if (exactLabelOrAliasMatches.length === 1) return exactLabelOrAliasMatches[0]!.id;
+  if (exactLabelOrAliasMatches.length > 1) return undefined;
 
-  // 3. Unambiguous normalized token match.
+  // 3. Unambiguous normalized token match across id, label, and aliases.
   const normRaw = normalizeToken(trimmed);
   if (!normRaw) return undefined;
   const fuzzyMatches = options.filter((opt) => {
     const normId = normalizeToken(opt.id);
     const label = typeof opt.label === "string" ? opt.label : "";
     const normLabel = normalizeToken(label);
-    return (normId !== "" && normId === normRaw) || (normLabel !== "" && normLabel === normRaw);
+    const aliasMatch = optionAliases(opt).some((alias) => {
+      const normAlias = normalizeToken(alias);
+      return normAlias !== "" && normAlias === normRaw;
+    });
+    return (
+      (normId !== "" && normId === normRaw) ||
+      (normLabel !== "" && normLabel === normRaw) ||
+      aliasMatch
+    );
   });
   return fuzzyMatches.length === 1 ? fuzzyMatches[0]!.id : undefined;
 }

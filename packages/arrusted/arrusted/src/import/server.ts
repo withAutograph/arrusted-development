@@ -99,7 +99,7 @@ async function resolveRelationValues(
   if (!queriesByTarget.size) return new Map();
 
   for (const targetModelId of queriesByTarget.keys()) {
-    await context.authorize(`${targetModelId}.read`);
+    await context.authorize(`${targetModelId}.list`);
   }
 
   const resolved = new Map<string, Map<string, Map<string, string | "missing" | "ambiguous">>>();
