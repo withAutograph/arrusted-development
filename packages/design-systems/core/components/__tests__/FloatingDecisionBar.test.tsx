@@ -2,6 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ConfirmDialog } from "../ConfirmDialog";
 import { FloatingDecisionBar } from "../FloatingDecisionBar";
 import { Modal } from "../Overlays";
 
@@ -164,5 +165,33 @@ describe("FloatingDecisionBar", () => {
     await user.keyboard("{Meta>}{Enter}{/Meta}");
     expect(onBackground).not.toHaveBeenCalled();
     expect(onInsideModal).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses background bars while a ConfirmDialog (alertdialog) is open", async () => {
+    const user = userEvent.setup();
+    const onBackground = vi.fn();
+
+    render(
+      <div>
+        <FloatingDecisionBar
+          enablePrimaryShortcut
+          actions={[
+            { id: "bg", label: "Approve background", intent: "primary", onClick: onBackground },
+          ]}
+        />
+        <ConfirmDialog
+          open
+          title="Discard draft?"
+          consequence="This cannot be undone."
+          confirmLabel="Discard"
+          onConfirm={() => {}}
+          onCancel={() => {}}
+        />
+      </div>,
+    );
+
+    screen.getByRole("button", { name: "Cancel" }).focus();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onBackground).not.toHaveBeenCalled();
   });
 });

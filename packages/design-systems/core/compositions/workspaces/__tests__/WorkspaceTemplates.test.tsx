@@ -236,6 +236,34 @@ describe("workspace templates", () => {
       "true",
     );
     expect(screen.getByRole("button", { name: /In progress item/ })).toBeVisible();
+
+    // Selecting an unbucketed item in a mixed queue switches back to Needs you
+    const mixedQueue = [
+      { id: "u", label: "Unbucketed item" },
+      { id: "c", label: "Closed item", bucket: "closed" as const },
+    ];
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={mixedQueue}
+        selectedItemId="c"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /Closed/ })).toHaveAttribute("aria-selected", "true");
+
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={mixedQueue}
+        selectedItemId="u"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /Unbucketed item/ })).toBeVisible();
   });
 });
 

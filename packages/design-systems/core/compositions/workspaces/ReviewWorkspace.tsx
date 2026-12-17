@@ -91,9 +91,12 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
     setPreviousSelectedItemId(selectedItemId);
     if (selectedItemId) setConstrainedDetailOpen(true);
     if (controlledBucket === undefined) {
-      const selectedBucket = queue.find((item) => item.id === selectedItemId)?.bucket;
-      if (selectedBucket && selectedBucket !== uncontrolledBucket) {
-        setUncontrolledBucket(selectedBucket);
+      const selectedItem = queue.find((item) => item.id === selectedItemId);
+      if (selectedItem) {
+        const selectedBucket = selectedItem.bucket ?? "needs_you";
+        if (selectedBucket !== uncontrolledBucket) {
+          setUncontrolledBucket(selectedBucket);
+        }
       }
     }
   }
