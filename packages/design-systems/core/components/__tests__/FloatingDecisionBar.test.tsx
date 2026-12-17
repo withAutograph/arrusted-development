@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { FloatingDecisionBar } from "../FloatingDecisionBar";
+import { Modal } from "../Overlays";
 
 afterEach(cleanup);
 
@@ -132,5 +133,36 @@ describe("FloatingDecisionBar", () => {
 
     await user.keyboard("{Meta>}{Enter}{/Meta}");
     expect(onHiddenClass).not.toHaveBeenCalled();
+  });
+
+  it("suppresses background bars while a Modal is open, but allows a bar inside the Modal", async () => {
+    const user = userEvent.setup();
+    const onBackground = vi.fn();
+    const onInsideModal = vi.fn();
+
+    render(
+      <div>
+        <FloatingDecisionBar
+          enablePrimaryShortcut
+          actions={[
+            { id: "bg", label: "Approve background", intent: "primary", onClick: onBackground },
+          ]}
+        />
+        <Modal open onClose={() => {}} title="Confirm action">
+          <button type="button">Dialog button</button>
+          <FloatingDecisionBar
+            enablePrimaryShortcut
+            actions={[
+              { id: "in-modal", label: "Confirm modal", intent: "primary", onClick: onInsideModal },
+            ]}
+          />
+        </Modal>
+      </div>,
+    );
+
+    screen.getByRole("button", { name: "Dialog button" }).focus();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(onBackground).not.toHaveBeenCalled();
+    expect(onInsideModal).toHaveBeenCalledTimes(1);
   });
 });

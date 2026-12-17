@@ -100,6 +100,15 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key !== "Enter") return;
       if (isEditableTarget(event.target)) return;
       if (!isElementVisible(barRef.current)) return;
+      // When a modal dialog is open, suppress background bars while still
+      // permitting a bar rendered inside the topmost modal.
+      const openModals = document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][aria-modal="true"]',
+      );
+      if (openModals.length > 0) {
+        const topModal = openModals[openModals.length - 1]!;
+        if (!barRef.current || !topModal.contains(barRef.current)) return;
+      }
       // When focus is inside another decision bar, yield to that focused bar.
       const activeEl =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;

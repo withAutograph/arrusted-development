@@ -83,11 +83,19 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
   const effectiveQueueLabel = queueLabel ?? "Review queue";
   const [constrainedDetailOpen, setConstrainedDetailOpen] = useState(true);
   const [previousSelectedItemId, setPreviousSelectedItemId] = useState(selectedItemId);
-  const [uncontrolledBucket, setUncontrolledBucket] = useState<ReviewQueueBucket>("needs_you");
+  const [uncontrolledBucket, setUncontrolledBucket] = useState<ReviewQueueBucket>(
+    () => queue.find((item) => item.id === selectedItemId)?.bucket ?? "needs_you",
+  );
 
   if (selectedItemId !== previousSelectedItemId) {
     setPreviousSelectedItemId(selectedItemId);
     if (selectedItemId) setConstrainedDetailOpen(true);
+    if (controlledBucket === undefined) {
+      const selectedBucket = queue.find((item) => item.id === selectedItemId)?.bucket;
+      if (selectedBucket && selectedBucket !== uncontrolledBucket) {
+        setUncontrolledBucket(selectedBucket);
+      }
+    }
   }
 
   const hasBuckets = useMemo(() => queue.some((item) => item.bucket !== undefined), [queue]);
@@ -220,7 +228,7 @@ export function ReviewWorkspace(props: ReviewWorkspaceProps) {
                             className={cx(
                               "font-[family-name:var(--font-ui-mono)] text-[length:var(--text-micro)] font-[var(--font-weight-medium)] tabular-nums",
                               active && tab.value === "needs_you"
-                                ? "text-[var(--color-signal)]"
+                                ? "text-[var(--color-status-danger-ink)]"
                                 : "text-[var(--color-text-muted)]",
                             )}
                           >

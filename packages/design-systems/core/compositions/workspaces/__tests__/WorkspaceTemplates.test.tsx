@@ -201,6 +201,42 @@ describe("workspace templates", () => {
     expect(screen.queryByRole("button", { name: /Closed item/ })).toBeNull();
     expect(screen.getByRole("tab", { name: /Needs you/ }).textContent).toContain("2");
   });
+
+  it("initializes and syncs the uncontrolled bucket to match selectedItemId", () => {
+    const queue = [
+      { id: "a", label: "Pending item", bucket: "needs_you" as const },
+      { id: "b", label: "In progress item", bucket: "in_progress" as const },
+      { id: "c", label: "Closed item", bucket: "closed" as const },
+    ];
+    const { rerender } = render(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={queue}
+        selectedItemId="c"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /Closed/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /Closed item/ })).toBeVisible();
+
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={queue}
+        selectedItemId="b"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /In progress/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /In progress item/ })).toBeVisible();
+  });
 });
 
 describe("workspace spec validation", () => {
