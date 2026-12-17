@@ -2399,50 +2399,6 @@ activated on one connection inside one transaction. A preparation failure rolls
 back the entire set; retries retain each prepared revision's original activation
 expectation. Neither name authorizes deployment or provider activation.
 
-Workers may also publish closed lifecycle facts in the separate `lifecycle/`
-namespace. `worker_started` is emitted only after the caller verifies context,
-resource, and the running installer pin; `worker_succeeded` requires all
-readbacks and durable checkpoint acknowledgements. A coarse failure fact may
-precede `worker_started` for startup rejection. Success requires a prior start,
-and only one terminal fact is accepted. Lifecycle notices carry only run and
-frame IDs; facts contain no effect result, customer data, SQL, error text, or
-credentials. They require no host acknowledgement and do not replace the
-operator journal.
-
-Before each app-owned logical write, the adapter requests one authorization
-decision bound to the operation, approval digest, current fence generation,
-resource, release, installer, effect ID, and (when tenant-specific) one frozen
-tenant. The operator rechecks current approval and the live resource fence. A
-denial or protocol mismatch prevents the write. After the write and readback,
-the adapter sends only a sanitized outcome and readback digest and waits for the
-operator to acknowledge its durable journal checkpoint before continuing. The
-operator remains the sole journal owner; the Rust adapter retains no parallel
-operation state. A lost response or unknown readback remains unknown and must
-reconcile the same frozen targets. Database credentials never appear in
-protocol frames, diagnostics, or receipts. Local/disposable PostgreSQL evidence
-does not prove provider identity or protected hosted behavior.
-
-An effect's readback digest identifies stable installed facts across a replay
-of the same frozen operation. Generated response flags that describe only the
-current invocation, such as `idempotent`, are excluded from that digest.
-
-The verified database handle exposes its raw client only inside an authorized
-`perform` callback or an `inspect` callback running in a same-connection
-PostgreSQL `READ ONLY` transaction. Inspection always rolls back, including on
-success, so callback session settings do not persist. Persistent writes from
-inspection are rejected by PostgreSQL; access closes before the effect
-checkpoint is sent. This protects against accidental writes outside these
-callbacks. The pinned worker and its callbacks remain trusted code: raw SQL that
-changes transaction state is not contained as hostile code.
-
-### Protected resource bootstrap wire schema (version 1)
-
-The separate fixed database/role bootstrap context, credential serialization,
-owned creation recovery, and effect/lifecycle protocol (historical Local/Preview
-bootstrap protocol) prepares physical resources before
-application/Auth installation; it does not replace the protected installer
-context below or create another durable operation journal.
-
 ### Approved normal account preparation
 
 The protected Preview operator may prepare only the participants in a concrete
@@ -2473,17 +2429,7 @@ Closed diagnostics identify only transport, phase, fixed outcome and timeout
 presence; tokens, cookies, proofs, nonces, identities, URLs and exception text are
 excluded. These diagnostics do not establish account or capture success.
 
-The protected membership worker accepts the existing single-organization spec
-or an immutable `create-owned-organizations` list. A private
-`membership-target.json` selects exactly one approved organization per invocation.
-The approval digest covers the full unchanged operator plan; the release digest
-binds the selected signed owner proof. The existing normal-session proof, resource,
-native workload, fence, effect authorization and durable checkpoint checks still
-apply. Readback remains read-only. The host owns per-organization durable attempts
-and independently verifies each result. Neither this worker nor the capture
-transport grants app roles without the separately approved resolved access plan.
-
-Native sender/configuration readback, prepared worker delivery and real signed-in
+Native sender/configuration readback and real signed-in
 behavior must be observed independently; source review and local fixtures do not
 qualify hosted account preparation.
 
