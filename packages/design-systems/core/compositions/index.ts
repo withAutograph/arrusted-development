@@ -9,6 +9,7 @@ export * from "./DataTable.validation";
 export * from "./filters";
 export * from "./KanbanBoard";
 export * from "./KanbanBoard.validation";
+export * from "./OperationalDataTable";
 export * from "./PageSections";
 export * from "./RecordDetailPanel";
 export * from "./RecordDetailPanel.validation";

@@ -212,6 +212,23 @@ await packBuild({
   config: false,
   failOnWarn: false,
   deps: { neverBundle: canvasClientExternals },
+  plugins: [
+    {
+      name: "esm-use-sync-external-store-shim",
+      resolveId(id: string) {
+        if (
+          id === "use-sync-external-store/shim" ||
+          id === "use-sync-external-store/shim/index.js" ||
+          id === "use-sync-external-store/shim/with-selector" ||
+          id === "use-sync-external-store/shim/with-selector.js" ||
+          id === "use-sync-external-store/shim/with-selector/index.js"
+        ) {
+          return path.resolve(pkgRoot, "src/ui/use-sync-external-store-shim.ts");
+        }
+        return null;
+      },
+    },
+  ],
   inputOptions: {
     resolve: {
       mainFields: ["module", "main"],

@@ -1,7 +1,41 @@
 "use client";
 
 export * from "../../../../design-systems/core/components/index";
+export * from "../../../../design-systems/core/compositions/index";
 export * as Icons from "../../../../design-systems/core/icons/index";
+export * from "../../../../modules/record-detail/index";
+export * from "../../../../modules/org-chart/index";
+export {
+  avatarInitials,
+  buildDraftCards,
+  buildPublishedCards,
+  columnsForCard,
+  DraftReviewSurface,
+  formatEffectiveDate,
+  formatFieldValue,
+  isMaterialDiff,
+  isNamedDraft,
+  pluralizeChangeTypeLabel,
+  useDraftReview,
+  useDrafts,
+  usePublished,
+  type ApprovalCard,
+  type AuthorLabel,
+  type CardRow,
+  type CardStatus,
+  type ColumnSpec,
+  type DraftReviewController,
+  type DraftReviewSurfaceProps,
+  type DraftsLoadState,
+  type DraftWithDiff,
+  type EmptyStateProps as DraftReviewEmptyStateProps,
+  type RelationLabelLookup,
+  type RenderCardFooter,
+  type RenderDiffCell,
+  type RenderPrimaryCell,
+  type ReviewTab,
+  type UseDraftReviewConfig,
+} from "../../../../modules/draft-review/index";
 export { bootstrapBasicGrid } from "./grid-basic";
 export {
   TieredEditableRowVersionGrid as EditableRowVersionGrid,

@@ -133,7 +133,7 @@ Standard Next.js App Router route map:
 | `arrusted/auth/cli` | Programmatic auth CLI entrypoint |
 | `arrusted/auth/agent` | Single-org OAuth, agent grants, and Canvas frame CORS helpers (`createSingleOrganizationAuth`, `withCanvasFrameCors`, `agentResourceMetadata`) |
 | `arrusted/auth/ui` | OAuth consent, device authorization pages, and OAuth-aware React auth client (`AgentGrantPage`, `CanvasDevicePage`, `agentAuthClient`, `createAgentAuthClient`, `"use client"`) |
-| `arrusted/ui` | Design-system components, `EditableRowVersionGrid`, `ResetPasswordForm`, `Icons` (`"use client"`) |
+| `arrusted/ui` | Design-system components (`JumpPalette`, forms, dialogs, tabs), compositions (`DataTable`, `OperationalDataTable`, `KanbanBoard`, `RecordDetailPanel`, `RecordListDetailLayout`, `SchemaForm`, `ActivityFeed`, `StepRail`, `Charts`, `RelationNavigator`, `TableControls`, `TableViewManager`, `PageSections`, `ContentBlocks`, workspaces, documents), `EditableRowVersionGrid`, `useRecordDetailEditor`, `DraftReviewSurface` / `useDraftReview`, `OrgChart` / `RelationGraph`, `ResetPasswordForm`, `Icons` (`"use client"`) |
 | `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`, MIT) |
 | `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`, optional commercial peer) |
 | `arrusted/ui/styles.css` | Layered precompiled theme tokens + auth UI + editable-grid + org-chart styles |
