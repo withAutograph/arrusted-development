@@ -25,6 +25,8 @@ export * from "./editors/value-select";
 export * from "./FormControls";
 export * from "./FormModal";
 export * from "./InlineBanner";
+export * from "./JumpPalette";
+export * from "./jump-palette-search";
 export * from "./KpiCard";
 export {
   NativeSelect,

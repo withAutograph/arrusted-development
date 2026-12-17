@@ -164,6 +164,44 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const canvasIndexSource = readFileSync(distCanvasEntry, "utf8");
       expect(canvasIndexSource).not.toContain("ag-charts-enterprise");
 
+      const uiIndexSource = readFileSync(distUiEntry, "utf8");
+      expect(uiIndexSource).not.toContain("ag-grid-enterprise");
+      expect(uiIndexSource).not.toContain("ag-charts-enterprise");
+
+      // Verify compositions, standalone modules, and JumpPalette are publicly exported from dist/ui.
+      const uiExports = distUi as Record<string, unknown>;
+      for (const name of [
+        "JumpPalette",
+        "gradeSearchMatch",
+        "normalizeSearchText",
+        "rankJumpPaletteResults",
+        "KanbanBoard",
+        "DataTable",
+        "OperationalDataTable",
+        "FilterToolbar",
+        "TableControls",
+        "TableViewManager",
+        "RecordDetailPanel",
+        "RecordListDetailLayout",
+        "RelationNavigator",
+        "ActivityFeedComposition",
+        "StepRailComposition",
+        "SchemaFormComposition",
+        "PageSections",
+        "BannerComposition",
+        "BreakdownChart",
+        "DonutChart",
+        "AppWorkspace",
+        "DocumentView",
+        "useRecordDetailEditor",
+        "DraftReviewSurface",
+        "useDraftReview",
+        "OrgChart",
+        "RelationGraph",
+      ]) {
+        expect(typeof uiExports[name], `expected arrusted/ui to export ${name}`).toBe("function");
+      }
+
       const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
       expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');
       expect(chartsAdvancedSource).toContain("process.env.NEXT_PUBLIC_AG_CHARTS_LICENSE_KEY");
@@ -260,6 +298,7 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         "canvas/mcp-app.js",
         "canvas/protocol.js",
         "canvas/index.js",
+        "ui/index.js",
       ].map((rel) => path.resolve(distDir, rel));
       const esmCheck = execFileSync(
         process.execPath,
