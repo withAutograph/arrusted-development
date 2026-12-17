@@ -255,6 +255,7 @@ export function DataImporter({
       rows: initialSource.rows,
     });
   });
+  const [localSavedMappings, setLocalSavedMappings] = useState<SavedImportMapping[]>([]);
   const [selectedSavedId, setSelectedSavedId] = useState("");
   const [saveMappingName, setSaveMappingName] = useState("");
   const [savingMapping, setSavingMapping] = useState(false);
@@ -262,12 +263,26 @@ export function DataImporter({
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveUncertain, setSaveUncertain] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(() => {
+    if (
+      initialSource &&
+      initialMapping &&
+      initialMapping.model === model.id &&
+      initialMapping.matchBy &&
+      !editableImportFields(model).some(
+        (field) => field.id === initialMapping.matchBy && field.is_unique === true,
+      )
+    ) {
+      return `Saved match field "${initialMapping.matchBy}" is no longer a unique field on ${model.name}. Choose a new match field or confirm "Always create new records" before importing.`;
+    }
+    return "";
+  });
   const [issues, setIssues] = useState<ImportMappingIssue[]>([]);
   const [statusMessage, setStatusMessage] = useState("");
 
   const loadGenRef = useRef(0);
   const previewGenRef = useRef(0);
+  const saveMappingGenRef = useRef(0);
   const onLockChangeRef = useRef(onLockChange);
   onLockChangeRef.current = onLockChange;
 
@@ -322,6 +337,7 @@ export function DataImporter({
     prevModelIdRef.current = model.id;
     loadGenRef.current += 1;
     previewGenRef.current += 1;
+    saveMappingGenRef.current += 1;
     setLoadedSource(null);
     setMapping(null);
     setSelectedSavedId("");
@@ -357,6 +373,7 @@ export function DataImporter({
   async function handleFile(file: File | undefined) {
     if (!file || locked) return;
     const gen = ++loadGenRef.current;
+    saveMappingGenRef.current += 1;
     invalidatePreview();
     setLoadedSource(null);
     setMapping(null);
@@ -582,10 +599,16 @@ export function DataImporter({
     ([, values]) => values.length > 0,
   );
 
-  const modelSavedMappings = useMemo(
-    () => (savedMappings ?? []).filter((entry) => entry.mapping.model === model.id),
-    [savedMappings, model.id],
-  );
+  const modelSavedMappings = useMemo(() => {
+    const byId = new Map<string, SavedImportMapping>();
+    for (const entry of savedMappings ?? []) {
+      if (entry.mapping.model === model.id) byId.set(entry.id, entry);
+    }
+    for (const entry of localSavedMappings) {
+      if (entry.mapping.model === model.id) byId.set(entry.id, entry);
+    }
+    return [...byId.values()];
+  }, [savedMappings, localSavedMappings, model.id]);
 
   function applySavedMapping(savedId: string) {
     setSelectedSavedId(savedId);
@@ -593,16 +616,20 @@ export function DataImporter({
     const found = modelSavedMappings.find((entry) => entry.id === savedId);
     if (!found) return;
     invalidatePreview();
-    setMapping(
-      reconcileMappingForSource(
-        model,
-        models,
-        found.mapping,
-        loadedSource.headers,
-        loadedSource.rows,
-      ),
+    const reconciled = reconcileMappingForSource(
+      model,
+      models,
+      found.mapping,
+      loadedSource.headers,
+      loadedSource.rows,
     );
+    setMapping(reconciled);
     setSaveMappingName(found.name);
+    if (found.mapping.matchBy && !reconciled.matchBy) {
+      setError(
+        `Saved match field "${found.mapping.matchBy}" is no longer a unique field on ${model.name}. Choose a new match field or confirm "Always create new records" before importing.`,
+      );
+    }
   }
 
   async function handleSaveMapping() {
@@ -628,22 +655,26 @@ export function DataImporter({
       }
     }
     const mappingToSave: ImportMapping = { ...mapping, columns: materializedColumns };
-    const modelAtSave = model.id;
+    const gen = ++saveMappingGenRef.current;
     setSavingMapping(true);
     setError("");
     try {
       const result = await onSaveMapping({ name: trimmed, mapping: mappingToSave });
-      if (prevModelIdRef.current !== modelAtSave) return;
+      if (saveMappingGenRef.current !== gen) return;
       setSavingMapping(false);
       if (!result.ok) {
         setError(result.error);
         return;
       }
       setMapping(mappingToSave);
+      setLocalSavedMappings((prev) => [
+        ...prev.filter((entry) => entry.id !== result.saved.id),
+        result.saved,
+      ]);
       setSelectedSavedId(result.saved.id);
       setStatusMessage(`Saved mapping "${result.saved.name}".`);
     } catch (err) {
-      if (prevModelIdRef.current !== modelAtSave) return;
+      if (saveMappingGenRef.current !== gen) return;
       setSavingMapping(false);
       setError(err instanceof Error ? err.message : "Could not save mapping.");
     }
@@ -908,7 +939,7 @@ export function DataImporter({
             {!previewState && (
               <button
                 className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
-                disabled={previewing}
+                disabled={locked}
                 onClick={() => void handlePreview()}
                 type="button"
               >

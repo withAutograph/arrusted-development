@@ -212,14 +212,15 @@ function findMissingColumnAndMatchDrift(
     }
   }
 
-  for (const [col, fieldId] of Object.entries(mapping.columns ?? {})) {
-    if (typeof fieldId !== "string" || !fieldId) continue;
-    if (fieldId === mapping.matchBy) continue;
-    const field = fieldsById.get(fieldId);
-    if (field?.required === true && !presentHeaders.has(col)) {
-      reasons.push(
-        `Mapped required column "${col}" (${field.name}) is missing from the incoming batch.`,
-      );
+  if (!mapping.matchBy) {
+    for (const [col, fieldId] of Object.entries(mapping.columns ?? {})) {
+      if (typeof fieldId !== "string" || !fieldId) continue;
+      const field = fieldsById.get(fieldId);
+      if (field?.required === true && !presentHeaders.has(col)) {
+        reasons.push(
+          `Mapped required column "${col}" (${field.name}) is missing from the incoming batch.`,
+        );
+      }
     }
   }
 
@@ -292,11 +293,20 @@ export async function importRecords(
   if (mode !== "mainline" && mode !== "draft") {
     throw new WorkSessionToolInputError("Choose how to save the records.");
   }
-  if (
-    new TextEncoder().encode(
-      JSON.stringify({ mapping: input.mapping, rows: input.records, asOf, mode }),
-    ).length > maxImportPayloadBytes
-  ) {
+  const previewPayload = {
+    mapping: input.mapping,
+    rows: input.records,
+    asOf,
+    mode,
+    ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+  };
+  let serializedPayload: string;
+  try {
+    serializedPayload = JSON.stringify(previewPayload);
+  } catch {
+    throw new WorkSessionToolInputError("Import records must be JSON-serializable.");
+  }
+  if (new TextEncoder().encode(serializedPayload).length > maxImportPayloadBytes) {
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
   }
   const strictHeaders = input.strictHeaders ?? true;

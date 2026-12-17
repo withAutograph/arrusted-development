@@ -638,7 +638,42 @@ describe("arrusted/import/server previewMappedImport", () => {
       expect(blankRequired.sampleRows[0]).toEqual({ Name: "", Email: "blank-name@acme.io" });
     }
 
-    // 6. Caller/programming errors still throw upfront.
+    // 6. Existing-record partial update via matchBy succeeds when a mapped required column is absent.
+    const existingRecordId = "11111111-1111-4111-8111-111111111111";
+    const partialDbCall = vi.fn(async (op: string) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "11" };
+      if (op === "kernel_data_query") return [{ record_id: existingRecordId }];
+      if (op === "kernel_validate_change_set_dry_run") return { id: 101 };
+      if (op === "kernel_apply_writes" || op === "kernel_apply_change_set") return { id: 103 };
+      return [];
+    });
+    const partialContext: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) =>
+        fn({
+          actorId: "sync-bot",
+          sourceKind: "human",
+          call: partialDbCall,
+        }),
+    };
+    const partialUpdate = await importRecords(testDefinition, partialContext, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Email: "ada@acme.io" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        matchBy: "email",
+      },
+      asOf: "2026-12-17",
+    });
+    expect(partialUpdate).toMatchObject({
+      status: "imported",
+      count: 1,
+    });
+
+    // 7. Caller/programming errors (including non-serializable BigInt / circular rows) still throw upfront.
     await expect(
       importRecords(testDefinition, context, {
         table: "contact",
@@ -652,5 +687,18 @@ describe("arrusted/import/server previewMappedImport", () => {
         asOf: "2026-12-17",
       }),
     ).rejects.toThrow(/Invalid matchBy field/);
+
+    await expect(
+      importRecords(testDefinition, context, {
+        table: "contact",
+        source: "stripe_customers",
+        records: [{ Name: 42n as unknown as string }],
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name" },
+        },
+        asOf: "2026-12-17",
+      }),
+    ).rejects.toThrow(/JSON-serializable/);
   });
 });

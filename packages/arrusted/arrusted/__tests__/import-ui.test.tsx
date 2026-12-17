@@ -388,5 +388,35 @@ describe("DataImporter UI", () => {
       ExtraDriftCol: "",
     });
     expect(screen.getByRole("status").textContent).toContain('Saved mapping "Monthly Deals"');
+    // Newly saved mapping is immediately selectable in the picker even before host updates savedMappings prop.
+    expect((screen.getByLabelText("Saved mapping") as HTMLSelectElement).value).toBe("map-2");
+    expect(screen.getByRole("option", { name: "Monthly Deals" })).toBeTruthy();
+  });
+
+  it("warns explicitly when a saved mapping's matchBy field is no longer unique", () => {
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialMapping={{
+          model: "deal",
+          columns: { Name: "title" },
+          matchBy: "retired_unique_field",
+        }}
+        initialSource={{
+          fileName: "deals.csv",
+          headers: ["Name"],
+          rows: [{ Name: "Renewal" }],
+        }}
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      'Saved match field "retired_unique_field" is no longer a unique field',
+    );
   });
 });
