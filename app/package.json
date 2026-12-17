@@ -16,8 +16,6 @@
     "records:import": "bun scripts/records-import.ts"
   },
   "dependencies": {
-    "@autograph/csv-workspace": "workspace:*",
-    "@autograph/work-session-tools": "workspace:*",
     "@better-auth/cimd": "catalog:",
     "@better-auth/oauth-provider": "catalog:",
     "arrusted": "workspace:*",

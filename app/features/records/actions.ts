@@ -3,9 +3,12 @@ import { revalidatePath } from "next/cache";
 import {
   applyRecordImport,
   prepareRecordImport,
+  previewMappedImport,
+  WorkSessionToolInputError,
   type RecordImport,
-} from "@autograph/work-session-tools/records";
-import { WorkSessionToolInputError } from "@autograph/work-session-tools/labels";
+} from "arrusted/import/server";
+import type { ImportMapping } from "arrusted/import";
+import type { DataImporterPreviewPayload, DataImporterPreviewResult } from "arrusted/import/ui";
 import { definition, withActionData } from "../../app/data/canvas";
 
 function validationFailure(error: unknown): { error: string } {
@@ -80,4 +83,39 @@ export async function saveRecords(
   }
   revalidatePath("/", "layout");
   return receipt;
+}
+
+export async function previewMappedCsvRecords(
+  payload: DataImporterPreviewPayload,
+): Promise<DataImporterPreviewResult> {
+  if (payload.mode !== "mainline" && payload.mode !== "draft") {
+    return { ok: false, error: "Choose how to save the records." };
+  }
+  return withActionData(async (context) => {
+    try {
+      const result = await previewMappedImport(definition, context, {
+        mapping: payload.mapping as ImportMapping,
+        rows: payload.rows,
+        asOf: payload.asOf,
+        requestId: payload.requestId,
+        mode: payload.mode,
+      });
+      if (!result.ok) {
+        return {
+          ok: false as const,
+          error: result.transform.issues[0]?.message ?? "Check the column mapping.",
+          issues: result.transform.issues,
+        };
+      }
+      return {
+        ok: true as const,
+        schemaRevisionId: result.preview.schemaRevisionId,
+        rows: result.preview.input.rows,
+        frozenInput: result.preview.input,
+      };
+    } catch (error) {
+      const failed = validationFailure(error);
+      return { ok: false as const, error: failed.error };
+    }
+  });
 }

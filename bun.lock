@@ -86,8 +86,6 @@
     "app": {
       "name": "@autograph/starter",
       "dependencies": {
-        "@autograph/csv-workspace": "workspace:*",
-        "@autograph/work-session-tools": "workspace:*",
         "@better-auth/cimd": "catalog:",
         "@better-auth/oauth-provider": "catalog:",
         "arrusted": "workspace:*",

@@ -2,9 +2,9 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { DataModel } from "arrusted/data";
-import type { RecordImport } from "@autograph/work-session-tools/records";
-import { mapImportCsv, maxImportBytes, readImportCsv } from "@autograph/csv-workspace/mapping";
-import { previewRecords, saveRecords } from "./actions";
+import type { RecordImport } from "arrusted/import/server";
+import { DataImporter } from "arrusted/import/ui";
+import { previewMappedCsvRecords, previewRecords, saveRecords } from "./actions";
 
 function previewValue(value: unknown) {
   if (value === undefined) return "Unchanged";
@@ -30,14 +30,9 @@ export function RecordEntry({
         field.lifecycle !== "retired" &&
         field.storage !== "custom",
     ) ?? [];
-  const uniqueFields = fields.filter((field) => field.is_unique === true);
   const [asOf, setAsOf] = useState(initialDate);
   const [entry, setEntry] = useState<"record" | "csv" | "proposal">("record");
   const [proposal, setProposal] = useState("");
-  const [csv, setCsv] = useState("");
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [mapping, setMapping] = useState<Record<string, string>>({});
-  const [matchBy, setMatchBy] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<"mainline" | "draft">("mainline");
   const [review, setReview] = useState<{
@@ -64,48 +59,15 @@ export function RecordEntry({
         : "Could not complete the request. Retry the same Save if its result is uncertain.",
     );
   }
-  async function loadCsv(file: File | undefined) {
-    resetReview();
-    if (!file) return;
-    try {
-      if (file.size > maxImportBytes) throw new Error("Choose a CSV file no larger than 512 KiB.");
-      const source = await file.text();
-      const parsed = readImportCsv(source);
-      setCsv(source);
-      setHeaders(parsed.headers);
-      setMapping(
-        Object.fromEntries(
-          parsed.headers.map((header) => {
-            const normalize = (text: string) => text.toLowerCase().replace(/[ _-]/g, "");
-            const field = fields.find((field) =>
-              [field.id, field.name, String(field.label ?? "")].some(
-                (name) => normalize(name) === normalize(header),
-              ),
-            );
-            return [header, field?.id ?? ""];
-          }),
-        ),
-      );
-    } catch (error) {
-      setCsv("");
-      setHeaders([]);
-      fail(error);
-    }
-  }
   function preview() {
     resetReview();
     startTransition(async () => {
       try {
-        const rows =
-          entry === "csv"
-            ? mapImportCsv(csv, mapping)
-            : [
-                {
-                  values: Object.fromEntries(
-                    Object.entries(values).filter(([, value]) => value !== ""),
-                  ),
-                },
-              ];
+        const rows = [
+          {
+            values: Object.fromEntries(Object.entries(values).filter(([, value]) => value !== "")),
+          },
+        ];
         const input: RecordImport =
           entry === "proposal"
             ? JSON.parse(proposal)
@@ -113,7 +75,6 @@ export function RecordEntry({
                 model: modelId,
                 asOf,
                 requestId: crypto.randomUUID(),
-                ...(entry === "csv" && matchBy ? { matchBy } : {}),
                 rows,
               };
         if (!models.some((model) => model.id === input.model))
@@ -145,9 +106,6 @@ export function RecordEntry({
         );
         setReview(null);
         setValues({});
-        setMatchBy("");
-        setCsv("");
-        setHeaders([]);
         router.refresh();
       } catch (error) {
         fail(error);
@@ -159,7 +117,7 @@ export function RecordEntry({
       <summary>Add records or import CSV</summary>
       <fieldset disabled={pending || review !== null}>
         <legend>Record entry</legend>
-        {models.length > 1 ? (
+        {entry !== "csv" && models.length > 1 ? (
           <label>
             Table
             <select
@@ -167,9 +125,6 @@ export function RecordEntry({
               onChange={(event) => {
                 setModelId(event.target.value);
                 setValues({});
-                setMatchBy("");
-                setCsv("");
-                setHeaders([]);
                 resetReview();
               }}
             >
@@ -181,17 +136,19 @@ export function RecordEntry({
             </select>
           </label>
         ) : null}
-        <label>
-          Effective date
-          <input
-            type="date"
-            value={asOf}
-            onChange={(event) => {
-              setAsOf(event.target.value);
-              resetReview();
-            }}
-          />
-        </label>
+        {entry !== "csv" ? (
+          <label>
+            Effective date
+            <input
+              type="date"
+              value={asOf}
+              onChange={(event) => {
+                setAsOf(event.target.value);
+                resetReview();
+              }}
+            />
+          </label>
+        ) : null}
         <label>
           Entry method
           <select
@@ -203,10 +160,27 @@ export function RecordEntry({
           >
             <option value="record">New record</option>
             <option value="csv">Import CSV</option>
-            <option value="proposal">Claude proposal</option>
+            <option value="proposal">Agent proposal JSON</option>
           </select>
         </label>
-        {entry === "record" ? (
+        {entry === "csv" ? (
+          <DataImporter
+            initialDate={asOf}
+            initialModelId={modelId}
+            models={models}
+            onComplete={() => router.refresh()}
+            onPreview={previewMappedCsvRecords}
+            onSave={async ({ frozenInput, mode: saveMode, schemaRevisionId }) => {
+              const result = await saveRecords(
+                frozenInput as RecordImport,
+                saveMode,
+                schemaRevisionId,
+              );
+              if ("error" in result) return { ok: false, error: result.error };
+              return { ok: true, count: result.count, changeSetId: result.changeSetId };
+            }}
+          />
+        ) : entry === "record" ? (
           <>
             {fields.map((field) => (
               <label key={field.id}>
@@ -257,76 +231,33 @@ export function RecordEntry({
               </label>
             ))}
           </>
-        ) : entry === "proposal" ? (
+        ) : (
           <label>
-            Proposal JSON from Claude
+            Proposal JSON
             <textarea
               rows={8}
               value={proposal}
               onChange={(event) => setProposal(event.target.value)}
             />
           </label>
-        ) : (
+        )}
+        {entry !== "csv" ? (
           <>
             <label>
-              CSV file
-              <input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={(event) => void loadCsv(event.target.files?.[0])}
-              />
+              Save as
+              <select
+                value={mode}
+                onChange={(event) => setMode(event.target.value as "mainline" | "draft")}
+              >
+                <option value="mainline">Apply directly</option>
+                <option value="draft">Drafts for review</option>
+              </select>
             </label>
-            <p>
-              Up to 100 rows. Choose a unique field to update matching records on repeat imports.
-              Duplicate match values within a file are refused. Empty cells leave existing values
-              unchanged.
-            </p>
-            {uniqueFields.length > 0 ? (
-              <label>
-                Match existing by (optional)
-                <select value={matchBy} onChange={(event) => setMatchBy(event.target.value)}>
-                  <option value="">Always create new records</option>
-                  {uniqueFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {String(field.label ?? field.name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-            {headers.map((header) => (
-              <label key={header}>
-                {header}
-                <select
-                  value={mapping[header] ?? ""}
-                  onChange={(event) =>
-                    setMapping((mapping) => ({ ...mapping, [header]: event.target.value }))
-                  }
-                >
-                  <option value="">Skip column</option>
-                  {fields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {String(field.label ?? field.name)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
+            <button type="button" onClick={preview}>
+              Preview changes
+            </button>
           </>
-        )}
-        <label>
-          Save as
-          <select
-            value={mode}
-            onChange={(event) => setMode(event.target.value as "mainline" | "draft")}
-          >
-            <option value="mainline">Apply directly</option>
-            <option value="draft">Drafts for review</option>
-          </select>
-        </label>
-        <button type="button" onClick={preview} disabled={entry === "csv" && !csv}>
-          Preview changes
-        </button>
+        ) : null}
       </fieldset>
       {review ? (
         <section aria-label="Import preview">

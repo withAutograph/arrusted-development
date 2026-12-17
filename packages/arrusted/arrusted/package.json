@@ -181,6 +181,24 @@
       "types": "./dist/canvas/mcp-app.d.ts",
       "import": "./dist/canvas/mcp-app.js",
       "default": "./dist/canvas/mcp-app.js"
+    },
+    "./import": {
+      "source": "./src/import/index.ts",
+      "types": "./dist/import/index.d.ts",
+      "import": "./dist/import/index.js",
+      "default": "./dist/import/index.js"
+    },
+    "./import/server": {
+      "source": "./src/import/server.ts",
+      "types": "./dist/import/server.d.ts",
+      "import": "./dist/import/server.js",
+      "default": "./dist/import/server.js"
+    },
+    "./import/ui": {
+      "source": "./src/import/ui.tsx",
+      "types": "./dist/import/ui.d.ts",
+      "import": "./dist/import/ui.js",
+      "default": "./dist/import/ui.js"
     }
   },
   "scripts": {

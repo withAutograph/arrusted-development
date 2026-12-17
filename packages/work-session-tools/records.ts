@@ -8,12 +8,11 @@ import type {
 import {
   buildWorkspaceWrites,
   maxImportRows,
-  type MappedImportRow,
   type WorkspaceDraft,
 } from "@autograph/csv-workspace/server";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
-export type RecordImportRow = MappedImportRow & { recordId?: string };
+export type RecordImportRow = { values: Record<string, unknown>; recordId?: string };
 
 export type RecordImport = {
   model: string;
