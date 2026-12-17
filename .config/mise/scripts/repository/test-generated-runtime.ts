@@ -6,8 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const suite = process.argv[2];
-if (suite !== undefined) throw new Error("Unknown runtime test suite");
-const testArguments = ["packages/generated-app-runtime/__tests__"];
+if (suite !== undefined && suite !== "currency-rates")
+  throw new Error("Unknown runtime test suite");
+const testArguments =
+  suite === "currency-rates"
+    ? ["--config", "packages/currency-rates/vite.config.ts"]
+    : ["packages/generated-app-runtime/__tests__"];
 
 // This suite owns its cluster and never uses a configured application database.
 const scratch = await mkdtemp(path.join(tmpdir(), "generated-runtime-tests-"));
@@ -57,7 +61,7 @@ try {
   for (const name of Object.keys(environment)) {
     if (name.endsWith("DATABASE_URL")) delete environment[name];
   }
-  if (!environment.SCHEMA_COMPILER_BIN) {
+  if (suite !== "currency-rates" && !environment.SCHEMA_COMPILER_BIN) {
     const cargoTargetDir = path.resolve(environment.CARGO_TARGET_DIR || "target");
     const build = spawnSync(
       "cargo",

@@ -276,6 +276,15 @@
         "react": ">=19.0.0 <20.0.0",
       },
     },
+    "packages/currency-rates": {
+      "name": "@autograph/currency-rates",
+      "devDependencies": {
+        "@autograph/typescript-config": "workspace:*",
+        "@autograph/vite-config": "workspace:*",
+        "pg": "catalog:",
+        "vite-plus": "catalog:",
+      },
+    },
     "packages/generated-app-runtime": {
       "name": "@autograph/generated-app-runtime",
       "dependencies": {
@@ -514,6 +523,8 @@
     "@autograph/canvas-host": ["@autograph/canvas-host@workspace:packages/canvas-host"],
 
     "@autograph/csv-workspace": ["@autograph/csv-workspace@workspace:packages/csv-workspace"],
+
+    "@autograph/currency-rates": ["@autograph/currency-rates@workspace:packages/currency-rates"],
 
     "@autograph/generated-app-runtime": ["@autograph/generated-app-runtime@workspace:packages/generated-app-runtime"],
 

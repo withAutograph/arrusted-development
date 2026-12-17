@@ -17,7 +17,7 @@
   - `migrate.ts`, `restore-points.ts`, and `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`; starter `app/` consumes `arrusted/*`.
   - `external_key` retired across CLI/UI/MCP, Rust kernel, and SQL runtime (Part A of `#31`).
   - `domain-libs/*` and `engines/schema-catalog` extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) (`#28`).
-  - `packages/provisioning`, `packages/integration-runtime`, `packages/modules/integrations`, `packages/currency-rates`, `packages/agents/reference-resolution`, and obsolete v1 docs removed; `packages/kernel` `postgres-engine` feature-gated out of `schema-compiler`.
+  - `packages/provisioning`, `packages/integration-runtime`, `packages/modules/integrations`, `packages/agents/reference-resolution`, and obsolete v1 docs removed; `packages/kernel` `postgres-engine` feature-gated out of `schema-compiler`.
 
 ---
 
@@ -39,9 +39,9 @@
   - Repoint the 7 remaining test fixtures (`generated-app-runtime`, `currency-rates`, `work-session-tools`, etc.) to `compileSchema()`.
   - Remove `schema-release*.ts`, its 3 test files, and `.config/mise/tasks/schema/release` (also eliminates the 60s `Platform (runtime)` CI timeout flake).
 - [x] **Litigated package keep-vs-cut audit (do NOT cut blindly)** ([#24](https://github.com/withAutograph/arrusted-development/issues/24)):
-  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for 0.2 `@arrusted/canvas`), `currency-rates` (+ `engines/currency`), `agents/reference-resolution` + deterministic `csv-workspace` / `modules/source-import` (for 0.2 MCP-App CSV importer), `modules/org-chart`, `integration-runtime` + `modules/integrations` + `docs/integrations/*` (kept for template/adapter extraction), `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
-  - **Held for post-0.1-alpha:** `packages/auth`, `provisioning`, `platform-microfrontends`, `protected-installer`, `next-config`.
-  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, and 17 obsolete hosted-Gateway / Microfrontends / App-Builder docs.
+  - **Kept:** `canvas`, `canvas-host`, `work-session-tools` (for `arrusted/canvas`), `currency-rates` (+ `engines/currency`), `csv-workspace` / `modules/source-import` (for `#31` CSV importer), `modules/org-chart`, `playwright-config` (for 1.0 E2E acceptance), and `.storybook`. (`domain-libs/*` and `engines/schema-catalog` were extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home) and removed from this repo.)
+  - **Held for post-0.2 cleanup:** `packages/auth`, `platform-microfrontends`, `protected-installer`, `next-config`.
+  - **Deleted:** `app-runtime`, `dashboard-agent-evals`, `platform-http`, `platform-service-runtime`, `rust-auth`, `provisioning`, `integration-runtime`, `modules/integrations`, `agents/reference-resolution`, and obsolete v1 Gateway / Microfrontends / Ampersand / App-Builder docs.
 
 ---
 

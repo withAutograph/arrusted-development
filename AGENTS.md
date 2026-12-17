@@ -25,7 +25,12 @@
   re-reads every view and leaves the work it affects for review at Save,
   never rewriting it silently. Otherwise set the fact at the start of the
   run and show it read-only.
-- **Public `arrusted` package invariants:**
+- **Public `arrusted` package & OSS library invariants:**
+  - This repository ships an open-source library (`arrusted`) and retained
+    reusable packages (`packages/currency-rates`, `packages/engines/*`, etc.).
+    Never assume a package, module, or export is dead just because nothing in
+    the starter `app/` or monorepo imports it — end consumer apps and templates
+    consume them.
   - `packages/arrusted/arrusted` must work in external Next.js apps both *with*
     and *without* Tailwind (`arrusted/ui/styles.css` layered cleanly; opt-in
     `arrusted/ui/base.css` for non-Tailwind apps) and must never leak
