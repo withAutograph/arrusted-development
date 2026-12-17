@@ -1703,21 +1703,24 @@ A new direct-mainline request runs in two phases inside one transaction:
 
 No public `write_order_conflict` exists. Deadlock, serialization, connection, and transaction failures remain operational failures rather than a caller-facing causal-order inversion contract.
 
-## Hosted Integration Apply Contract
+## Integration Apply Contract
 
-Hosted integrations use the same row-version write contract as imports,
+The v1 hosted integration runtime has been removed (replacement `#32`
+`importRecords()` is tracked on the roadmap); the kernel-level invariants below
+still govern any app-owned integration write and `kernel_resolve_source_identities`.
+Integration writes use the same row-version write contract as imports,
 agents, and human edits. Raw provider payloads, notification envelopes, signed
 URLs, OAuth/client secrets, API keys, JWT private keys, and webhook signing
 secrets are transient transport inputs and must not be persisted or logged;
 persist only canonical row-version writes, `change_set` metadata/idempotency,
 and bounded non-secret provenance (`source_kind = 'integration'`, `source_ref`,
-payload hashes). An integration delivery that mutates canonical app data
-compiles to ordinary `ApplyChangeSet` input with an idempotency key derived
-from the verified delivery identity before any URL payload download; the
-payload hash is stored or compared as provenance after retrieval and is not
-required to find an existing `change_set` on replay. Provider ids are not
-hidden kernel record keys; if a product workflow needs a provider id as durable
-app data, the app declares that field in its own schema.
+payload hashes). When an app compiles an integration delivery into
+`ApplyChangeSet` input, its idempotency key is derived from the verified
+delivery identity before any URL payload download; the payload hash is stored or
+compared as provenance after retrieval and is not required to find an existing
+`change_set` on replay. Provider ids are not hidden kernel record keys; if a
+product workflow needs a provider id as durable app data, the app declares that
+field in its own schema.
 
 Generic `kernel_resolve_source_identities` supplies transactional source and
 relation matching for already-normalized writes. It returns an ordinary apply
@@ -2465,8 +2468,10 @@ session's runtime capability and exact app/organization scope; it grants no raw
 membership-table access. The generated server bridge exports
 `readPostgresAppActorBinding` for this read through the app's runtime pool.
 
-The fixed protected installer marks runtime scopes with
-`actor_binding_required = true`. Activation is monotonic; ordinary runtime
+Historical protected-installer activations marked runtime scopes with
+`actor_binding_required = true` (the v1 `protected-installer` package has been
+removed; the enforcement rules below still apply to scopes where
+`actor_binding_required = true` is active). Activation is monotonic; ordinary runtime
 principals cannot assign, reopen, advance, or clear bindings. Existing legacy
 scopes retain their prior profile until this trusted activation. For protected
 scopes, runtime authorization requires the current active actor role and fence
