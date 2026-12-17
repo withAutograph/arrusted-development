@@ -42,13 +42,9 @@ Treat these as if they were separate repos where each layer imports only the lay
   under `packages/` does not need a `package.json`; Cargo workspace membership
   is its build identity.
 
-The repository has no root `crates/` directory. The consolidation maps the
-Rust substrate to explicit package owners such as `packages/platform-http` and
-`packages/integration-compiler`. The compiler stays a sibling of
-`packages/integrations`, never a child of it: the former compiles
-already-authorized app input into kernel contracts, while the latter owns only
-generic frontend external-library mechanics. This path convention changes no
-layering or dependency direction. New reusable Rust code follows the same
+The repository has no root `crates/` directory. Reusable Rust packages live
+under `packages/` (for example `packages/kernel`, `packages/schema-compiler`,
+and `packages/contracts/typegen`). New reusable Rust code follows the same
 `packages/` rule; it does not recreate `crates/`.
 
 ### Compiler And Runtime Authority
@@ -156,14 +152,8 @@ another app's data. Kernel/Postgres remains the only persisted data-plane
 boundary: every canonical write stays scoped by `(app_id, customer_id)` and
 enters through ordinary app-owned apply.
 
-`packages/integrations` remains generic external-library mechanics. It cannot
-own connection policy, app bindings, provider catalogs, generated app clients,
-kernel DTOs, or activation-grant verification. The generic integration compiler
-remains outside both kernel and provider policy: it may compile already-
-authorized app input, but cannot query connection metadata or make
-authorization decisions. New cross-process DTOs are generated from their
-Rust/OpenAPI authority or live in `packages/contracts`; no consumer may hand-
-type a mirror.
+New cross-process DTOs are generated from their Rust/OpenAPI authority or live
+in `packages/contracts`; no consumer may hand-type a mirror.
 
 The kernel may store generic platform/workflow evidence such as agent run
 records, source artifact references, or import job metadata when a contract

@@ -1744,58 +1744,13 @@ URLs, OAuth/client secrets, API keys, JWT private keys, and webhook signing
 secrets are transient transport inputs and must not be persisted or logged;
 persist only canonical row-version writes, `change_set` metadata/idempotency,
 and bounded non-secret provenance (`source_kind = 'integration'`, `source_ref`,
-payload hashes). The v1 Ampersand hosted-integration runtime and control-plane
-packages (`packages/integration-runtime`, `packages/modules/integrations`,
-`packages/integrations`) have been removed in favor of the lightweight
-provider-neutral `#32` `importRecords()` convention.
-
-Public setup routes and private transport routes are separate contracts. Public
-setup surfaces expose platform-neutral install and health resources through the
-owning app's route registry. Private
-Ampersand transport is server-to-server ingress or apply plumbing: webhooks,
-notifications, signed URL downloads, Platform API authority checks, proxy
-reads, and trusted integration apply. Setup wrappers may mint server-managed
-trusted integration-manager context only through the owning app's atomic
-authorization-and-signing API; they must replace spoofed client trusted-auth
-headers and must not sign private transport or generic app API routes.
-
-Each app with multiple integration providers owns one validated integration
-catalog. For the vendor app that authority is
-`apps/vendor/integrations/catalog.json`, parsed by both TypeScript and Rust.
-Provider keys, integration ids, capabilities, UI descriptors, per-environment
-`registered | active` launch state, and nested Ampersand operations/recipe
-references must be derived from that catalog rather than copied into route, UI,
-operations, or recipe registries. Public setup routes use the fixed template
-`GET|POST /api/integrations/:key/install` and
-`GET /api/integrations/:key/health`; catalog data cannot supply a custom route.
-The install POST mints the provider session for initial and refreshed setup and
-applies the same launch gate. Launch state gates only customer setup in the
-server-selected environment. It is not a direct-apply flag and must not disable,
-redirect, or otherwise govern private signed ingress or trusted apply.
-
-Catalog readers fail closed on unknown fields, duplicate provider keys, and
-duplicate integration ids. Adding a registered provider with no launched
-operations or recipe must require only a catalog entry; activating transport
-still requires the provider-owned operation/recipe artifacts and their normal
-proof. Provider catalogs remain app policy and are forbidden in kernel and
-`packages/integrations`.
-
-App-owned manifests retrieve only provider objects and fields required to
-produce the row-version writes named by the checked app recipe and app schema.
-Adding a provider object requires an app model target, recipe mapping,
-deterministic matching/update policy when needed, and no-secrets delivery proof.
-Raw provider payloads, notification envelopes, signed URLs, OAuth/client
-secrets, API keys, JWT private keys, and webhook signing secrets are transient
-transport inputs. They must not be persisted or logged. Persist only canonical
-row-version writes, existing `change_set` metadata/idempotency, and bounded
-non-secret provenance such as source refs and payload hashes. A policy name does
-not authorize raw-payload or secret storage.
-
-Autograph does not create local import, mapping, delivery, source-identity, or
-provider-schema tables for v1 Ampersand. An integration delivery that should
-mutate canonical app data compiles to ordinary `ApplyChangeSet` input with
-`source_kind = 'integration'`, a delivery-derived `source_ref`, and an
-idempotency key derived from the verified delivery identity.
+payload hashes). An integration delivery that mutates canonical app data
+compiles to ordinary `ApplyChangeSet` input with an idempotency key derived
+from the verified delivery identity before any URL payload download; the
+payload hash is stored or compared as provenance after retrieval and is not
+required to find an existing `change_set` on replay. Provider ids are not
+hidden kernel record keys; if a product workflow needs a provider id as durable
+app data, the app declares that field in its own schema.
 
 Generic `kernel_resolve_source_identities` supplies transactional source and
 relation matching for already-normalized writes. It returns an ordinary apply
@@ -1806,68 +1761,6 @@ to administrator-provisioned `service` actors, independent of provider type.
 An exact authenticated-input digest permits an authorized receipt lookup before
 transient payload retrieval; both lookup and apply enforce current permissions.
 See [Generated Data Operations](generated-data-operations.md#atomic-source-identity-resolution).
-
-The trusted path is:
-
-1. an app-owned webhook ingress route preserves raw request bytes and app route
-   context
-2. app-owned integration ingress verifies the Ampersand/Svix signature before
-   JSON parsing
-3. app-owned integration ingress parses and validates the Ampersand
-   envelope, configured project, installation identity, provider, signed
-   `groupRef` customer scope, and supported action type. Environment is derived
-   from the configured Ampersand project/destination, not from a required webhook
-   field
-4. app-owned integration code normalizes `mappedFields`, source refs, matching
-   policy, and delivery metadata through the app-owned integration recipe
-5. app-owned integration code compiles ordinary `ApplyChangeSet` input directly
-   or calls `packages/integration-compiler` with already-verified recipe input
-6. the app-owned apply endpoint or persistence bridge validates app policy,
-   accepts `source_kind = 'integration'` only from the trusted app integration
-   ingress path, and calls kernel apply
-
-Rollout gates may keep provider transport disabled until operational proof is
-complete. A checked deployed read manifest must nevertheless declare and ship
-the app-owned direct-apply path; enabling it must not switch to a local import,
-preview, mapping, or delivery-persistence workflow.
-
-`packages/integrations` is not part of this persistence contract. It wraps
-external integration libraries for frontend reuse and must not import app
-schemas, app-generated clients, kernel-client, kernel DTOs, or contracts that
-expose `ApplyChangeSet`.
-
-Connection/app-binding wire contracts follow generated-contract ownership. A
-Rust/OpenAPI contract is generated into its consumer DTOs; otherwise the sole
-shared TypeScript owner is `packages/contracts`. Hand-authored mirrors in the
-shell, a domain app, a provider adapter, or `packages/integrations` are
-forbidden. The control-plane API emits no raw provider values and provides no
-app configuration read/write endpoint.
-
-`packages/integration-compiler`, when present, is not kernel. It is reusable
-compiler substrate outside the app route boundary. It may compile a verified
-Ampersand mapped delivery plus an app-owned recipe into generic kernel write
-contracts, but it must not verify webhooks, fetch signed URLs, call Ampersand
-Platform APIs, depend on provider SDKs, import app crates, hardcode QuickBooks
-or vendor semantics, persist integration state, or invent hidden kernel record keys from provider/source refs.
-
-Provider ids are not hidden kernel record keys. A hashed source ref, QuickBooks id, Ampersand
-installation id, or other provider/source id is provider identity. Ampersand installation/source identity is
-delivery context and optional provenance unless a product workflow needs a
-provider id as durable app data; in that case, the app declares that field in
-its own schema. Automated update/delete events are rejected before apply unless
-the app-owned recipe can deterministically match the affected canonical record
-from app schema data and verified Ampersand delivery context. Source-reference
-recipe components use Ampersand `mappedFields.<mapToName>` for fields declared
-as mappings; raw provider `fields.*` paths are allowed only for deliberately
-unmapped provider envelope data.
-
-Integration recipes and deployed manifest responses cross app-owned runtime
-schemas before compilation. Required recipe collections such as accepted
-providers, objects, target fields, and source-reference components are
-non-empty; malformed manifest read objects are rejected individually rather
-than being coerced to missing values or skipped. The checked generated recipe
-artifacts and app-owned provider catalog remain the authoritative inputs. They
-are not installation or gateway routing data.
 
 Provider transport adapters live under
 `apps/<app>/integrations/<system>/provider-adapters/`. They may fetch provider
@@ -2560,103 +2453,6 @@ same implementation. An explicit nonempty, unique tenant set is prepared and
 activated on one connection inside one transaction. A preparation failure rolls
 back the entire set; retries retain each prepared revision's original activation
 expectation. Neither name authorizes deployment or provider activation.
-
-`createProtectedGeneratedInstaller` is a trusted process capability for a
-reviewed app, Auth resource, release and SQL bundle. It checks direct connection
-identities and actual database roles before effects, installs the checked release,
-then binds tenant scope and actor access. Grant requires existing Auth membership;
-revoke closes browser assignment before disabling database membership. The
-caller supplies independent reviewed installer trust, current authorization and
-durable effect reconciliation, and the journaled positive `fenceGeneration` for
-each protected access operation. This library does not allocate provider resources,
-bind Vercel environments, keep a journal or authorize an app process to install.
-Every observational read of tenant-protected schema or principal-scope rows uses
-a short read-only transaction with the exact app and approved customer in
-transaction-local settings; the transaction is rolled back before any later
-fence exchange or write. App-wide revision metadata uses the compiler-owned catalog policy to select
-activation or continuation; final target readback uses only the explicitly
-approved tenant set. The compiler and fixed worker share the canonical app-base
-activation SQL. The worker installs this trusted implementation after the checked
-release bundle, alongside the continuation implementation, so recovery preserves
-the immutable release bytes. Both functions establish transaction-local scope
-before protected row reads; app-wide observations use the catalog policy and
-each locked target read and write uses its exact app/customer scope. Function
-ownership, privileges, forced RLS, grouped target validation and atomic activation
-remain unchanged. Install
-reconciliation reports an exact matching prepared or partially completed
-revision as retryable so the same approved operation can resume its idempotent
-phases. It reports applied only after the full active install, runtime scopes,
-and capability membership read back; conflicting schema, release, hash, or
-scope facts remain incomplete.
-
-App-owned installers that cannot use the generic generated-app install path use
-the provider-neutral `protected-installer` Rust package. Its versioned context
-freezes the operation and approval digests, live fence generation, app and
-resource identities, release and installer artifact identities, and an explicit
-unique tenant target set. Generated-app, HC and Vendor contexts require a
-nonempty set; the dedicated Auth worker uses `app_id: "auth"` with an empty set
-because its effects are resource-wide. No synthetic Auth tenant is introduced.
-The trusted operator loads the installer pin
-from its own immutable catalog, verifies the exact worker artifact before
-launch, and independently reads provider project/branch/resource identity; the
-worker does not trust a release manifest to attest itself. The worker receives
-its direct database binding separately from the nonsecret operation context,
-rejects connection overrides and verifies endpoint, database, schema, migrator
-login, and session login before any effect. The verified database handle remains
-bound to that exact resource identity, and the live login is rechecked before
-each write so a prior role change cannot reuse the handle under altered authority.
-The reusable parent launcher selects only by the frozen installer identity from
-the operator-owned catalog, verifies the pinned bytes before spawn, clears the
-child environment, and sends the context and JSON-string encoded direct binding
-on separate bounded initial private-stdin frames. Workers use the shared
-`read_protected_installer_startup` decoder for these frames. Worker stdout is
-reserved for bounded typed authority requests; each request is checked against
-the frozen context and current target
-before the mandatory live authority is called. The launcher returns success only
-after acknowledged checkpoints and a clean worker exit, and kills the child on
-protocol failure or timeout. The deployment that constructs the catalog and
-authority remains responsible for sourcing both from protected operator state.
-
-For command hosts that expose structured file operations and command logs but
-not a duplex process pipe, the crate also provides a file-spool authority
-channel. The host creates a fresh private spool for one run, writes the same
-context and JSON-string direct-binding startup payloads, then publishes a
-startup-ready marker. The worker publishes each unchanged typed authority or
-checkpoint request as a file, then publishes a separate ready marker; stdout
-contains only the run ID and monotonically increasing frame ID notice. The host
-reads the completed request, rechecks current authority, and publishes the
-existing typed reply followed by its matching ready marker. Both markers bind
-the protocol version, run ID and frame ID. Payload publication is atomic and
-markers are published only after complete payloads; payload hashes are not a
-second transport admission check. Missing, malformed, stale-run, mismatched,
-denied or timed-out frames fail closed. The spool is transport state, not an
-effect journal; the host must durably record each checkpoint before replying,
-and delete the ephemeral spool after the run. The HC `protected-install` and
-Vendor `protected-materialize` commands accept an explicit `--file-spool`
-option and otherwise retain their stdio transport. The fixed
-`protected-generated-app-install` worker uses the same private spool for its
-generated-app release installation. It receives the checked release's twelve
-manifest and generated members through the private release directory, then
-independently checks every member against the selected manifest. Its closed
-effects install the compiled bundle, prepare and validate the selected app
-schema revisions, atomically activate the complete app-base target set, grant
-only the runtime capability, and bind runtime scopes for the frozen tenant
-targets. It has no Auth actor or assignment effects.
-
-For a newly added tenant on an already-current immutable app-base release, the
-fixed worker uses the compiler-owned app-base continuation function for only
-the frozen prepared targets. Continuation checks the current base identity,
-readiness, and each target's activation state in one PostgreSQL call; it rejects
-a different-base upgrade, active overlays, and stale target hashes. Initial
-activation and upgrades continue to use grouped app-base activation.
-
-Each protected effect and its durable operator checkpoint is a separate
-resumable step, so authority callbacks never run inside a database transaction.
-A failed run can leave earlier approved effects committed; a retry must use the
-same frozen resource, release, and tenant set and reconcile persisted revision,
-readiness, activation, capability, and scope state before continuing. Grouped
-app-base activation remains atomic across its selected target set. This app CLI
-wiring does not establish a hosted host relay or operator deployment.
 
 Workers may also publish closed lifecycle facts in the separate `lifecycle/`
 namespace. `worker_started` is emitted only after the caller verifies context,
@@ -3687,17 +3483,6 @@ apps with another configured body bound must align both settings. Absence of
 this trusted policy retains the explicit legacy contract and is not protected
 hosted evidence. Physical app/Gateway/operator environment separation remains
 a required independently observed boundary.
-
-`mise run test:verified-gateway-data-context`
-uses an owned disposable PostgreSQL cluster and current checked release to
-exercise a genuine runtime mutation, mutation/revoke lock ordering, and
-forged/cross-scope/stale/inactive/omitted rejection. Those checks do not establish
-hosted behavior or qualify the saved public Builder session.
-`mise run test:next-action-ingress` additionally exercises a real local browser
-multipart Server Action through Gateway and Next into two PostgreSQL mutations,
-independent receipt/nonce readback, concurrent exact replay and changed
-body/DTO/identity rejection. This local fixture is not public Builder generation
-or hosted product qualification.
 
 ### Auth schema readiness publication
 

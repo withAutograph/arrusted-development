@@ -159,14 +159,15 @@ description = "Run retained platform safety fixtures"
 env = { NODE_OPTIONS = "--no-experimental-webstorage" }
 run = """
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/schema-compiler/target}}"
-groups="${APP_PLATFORM_FIXTURE_GROUP:-runtime rust-hooks}"
+groups="${APP_PLATFORM_FIXTURE_GROUP:-auth-history runtime rust-hooks}"
 for group in $groups; do
   case "$group" in
     runtime) cargo build --locked -p schema-compiler ;;
-    rust-hooks) ;;
+    auth-history|rust-hooks) ;;
     *) echo "Invalid platform fixture group: $group" >&2; exit 2 ;;
   esac
   case "$group" in
+    auth-history) mise run --skip-tools auth:test:schema-history ;;
     runtime) bun x vp test --run .config/mise/scripts/repository/repository-source-conditions.test.ts .config/mise/scripts/repository/auth-schema-proposal-binary.test.ts ;;
     rust-hooks)
       mise run check:rust-validation-orchestration

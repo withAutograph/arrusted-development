@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [runtime, rust-hooks]
+        group: [auth-history, runtime, rust-hooks]
     env:
       APP_PLATFORM_FIXTURE_GROUP: ${{ matrix.group }}
     steps:
