@@ -261,6 +261,20 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--z-popover` | `40` | Popovers, menus, pickers |
 | `--z-overlay` | `50` | Modals, drawers, sheets |
 
+### Motion
+
+| Token | Default | Role |
+|---|---|---|
+| `--duration-fast` | `120ms` | Quick state & exit transitions |
+| `--duration-press` | `120ms` | Button press & hover transitions |
+| `--duration-tooltip` | `150ms` | Tooltip enter/exit transition |
+| `--duration-popover` | `160ms` | Popover enter transition |
+| `--duration-medium` | `200ms` | Modal enter & standard surface transitions |
+| `--duration-sheet` | `220ms` | Sheet slide-in transition |
+| `--ease-standard` | `cubic-bezier(0.2, 0.8, 0.2, 1)` | Legacy standard easing curve |
+| `--ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Decisive deceleration for enters, exits, popovers, and press feedback |
+| `--ease-in-out` | `cubic-bezier(0.77, 0, 0.175, 1)` | Symmetric curve for on-screen morphs (e.g. sliding segmented indicator) |
+
 ---
 
 ## 6. Component Sizing & Layout Tokens

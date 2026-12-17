@@ -22,15 +22,15 @@ export type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "childre
 
 const intentClass: Record<ButtonIntent, string> = {
   primary:
-    "border-transparent bg-[var(--color-action-primary)] text-[var(--color-text-inverse)] shadow-[var(--shadow-control-raised)] transition-colors hover:bg-[var(--color-action-primary-hover)]",
+    "border-transparent bg-[var(--color-action-primary)] text-[var(--color-text-inverse)] shadow-[var(--shadow-control-raised)] hover:bg-[var(--color-action-primary-hover)]",
   "primary-strong":
-    "border-transparent bg-[var(--color-action-primary-ink)] text-[var(--color-text-inverse)] shadow-[var(--shadow-control-raised)] transition-[color,background-color,border-color,box-shadow] hover:shadow-[var(--shadow-raised)]",
+    "border-transparent bg-[var(--color-action-primary-ink)] text-[var(--color-text-inverse)] shadow-[var(--shadow-control-raised)] hover:shadow-[var(--shadow-raised)]",
   secondary:
-    "border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-subtle)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-bg-subtle)]",
+    "border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-[var(--shadow-subtle)] hover:bg-[var(--color-bg-subtle)]",
   danger:
-    "border-[var(--color-status-danger)] bg-[var(--color-bg-surface)] text-[var(--color-status-danger-ink)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-status-danger-bg)]",
+    "border-[var(--color-status-danger)] bg-[var(--color-bg-surface)] text-[var(--color-status-danger-ink)] hover:bg-[var(--color-status-danger-bg)]",
   ghost:
-    "border-transparent bg-transparent text-[var(--color-text-secondary)] transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--duration-fast)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
+    "border-transparent bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
 };
 
 const sizeClass: Record<ButtonSize, string> = {
@@ -82,7 +82,7 @@ function baseButtonClass(
     // so the family silently became an invalid weight and clobbered the medium
     // beside it. (Written without the offending class spelled out: Tailwind
     // scans comments too, and would emit the broken rule from this very note.)
-    "inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-ui)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-ui-tight)] enabled:active:translate-y-px",
+    "ds-tactile-press inline-flex select-none items-center justify-center rounded-[var(--radius-control)] border font-[family-name:var(--font-ui)] font-[var(--font-weight-medium)] leading-[var(--leading-body)] tracking-[var(--tracking-ui-tight)] transition-[background-color,border-color,color,box-shadow,transform,scale] duration-[var(--duration-press)] ease-[var(--ease-out)] motion-safe:enabled:active:scale-[0.97]",
     focusRing,
     intentClass[intent],
     loading ? "cursor-wait opacity-85" : disabled && "cursor-not-allowed opacity-50",

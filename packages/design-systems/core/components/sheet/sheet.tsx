@@ -144,6 +144,7 @@ export function Sheet(props: SheetProps) {
         tabIndex={-1}
         style={sheetStyle}
         className={cx(
+          "ds-sheet-enter",
           placement === "edge"
             ? "fixed bottom-[var(--space-0)] left-auto right-[var(--space-0)] top-[var(--space-0)] z-[var(--z-overlay)] m-0 h-auto p-0 outline-none!"
             : "fixed bottom-[var(--space-4)] left-auto right-[var(--space-4)] top-[var(--space-4)] z-[var(--z-overlay)] m-0 p-0",

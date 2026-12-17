@@ -1,9 +1,12 @@
 import {
+  cloneElement,
+  isValidElement,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -326,8 +329,9 @@ export function Popover(props: PopoverProps) {
       {trigger}
       {open ? (
         <span
+          data-origin="top-left"
           className={cx(
-            "absolute left-0 top-full z-[var(--z-popover)] mt-[var(--space-2)] min-w-[var(--size-popover-min-width)] rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-2)] shadow-[var(--shadow-raised)]",
+            "ds-popover-enter absolute left-0 top-full z-[var(--z-popover)] mt-[var(--space-2)] min-w-[var(--size-popover-min-width)] rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-2)] shadow-[var(--shadow-raised)]",
             className,
           )}
         >
@@ -338,17 +342,113 @@ export function Popover(props: PopoverProps) {
   );
 }
 
+const TOOLTIP_OPEN_DELAY_MS = 250;
+const TOOLTIP_WARM_WINDOW_MS = 400;
+let lastTooltipClosedAt = 0;
+
 export type TooltipProps = {
   content: ReactNode;
   children: ReactNode;
 };
 
+function matchesFocusVisible(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  try {
+    return target.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
 export function Tooltip(props: TooltipProps) {
   const { content, children } = props;
+  const tooltipId = useId();
+  const [open, setOpen] = useState(false);
+  const [instant, setInstant] = useState(false);
+  const pointerOverRef = useRef(false);
+  const focusVisibleRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const show = (immediate?: boolean) => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const warm = immediate || Date.now() - lastTooltipClosedAt < TOOLTIP_WARM_WINDOW_MS;
+    if (warm) {
+      setInstant(true);
+      setOpen(true);
+      return;
+    }
+    setInstant(false);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setOpen(true);
+    }, TOOLTIP_OPEN_DELAY_MS);
+  };
+
+  const hide = (force?: boolean) => {
+    if (!force && (pointerOverRef.current || focusVisibleRef.current)) return;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (open) {
+      lastTooltipClosedAt = Date.now();
+    }
+    setOpen(false);
+  };
+
+  const trigger = isValidElement<{ "aria-describedby"?: string }>(children)
+    ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, {
+        "aria-describedby": cx(children.props["aria-describedby"], open && tooltipId) || undefined,
+      })
+    : children;
+
   return (
-    <span className="group relative inline-flex">
-      {children}
-      <span className="pointer-events-none absolute bottom-full left-1/2 z-[var(--z-overlay)] mb-[var(--space-2)] hidden -translate-x-1/2 whitespace-nowrap rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] group-hover:block">
+    <span
+      className="relative inline-flex"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch") return;
+        pointerOverRef.current = true;
+        show();
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "touch") return;
+        pointerOverRef.current = false;
+        hide();
+      }}
+      onFocus={(event) => {
+        if (!matchesFocusVisible(event.target)) return;
+        focusVisibleRef.current = true;
+        show(true);
+      }}
+      onBlur={() => {
+        focusVisibleRef.current = false;
+        hide();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && (open || timerRef.current !== null)) {
+          focusVisibleRef.current = false;
+          hide(true);
+        }
+      }}
+    >
+      {trigger}
+      <span
+        id={tooltipId}
+        role="tooltip"
+        aria-hidden={!open}
+        data-open={open ? "true" : "false"}
+        data-instant={instant ? "true" : "false"}
+        className="ds-tooltip-surface pointer-events-none absolute bottom-full left-1/2 z-[var(--z-overlay)] mb-[var(--space-2)] whitespace-nowrap rounded-[var(--radius-control)] bg-[var(--color-text-primary)] px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-inverse)] shadow-[var(--shadow-subtle)]"
+      >
         {content}
       </span>
     </span>
@@ -473,6 +573,7 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       ref={panelRef}
       role="dialog"
       aria-label={ariaLabel}
+      data-origin={align === "end" ? "top-right" : "top-left"}
       style={{
         position: "fixed",
         top: position?.top ?? 0,
@@ -481,6 +582,7 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
         visibility: position ? "visible" : "hidden",
       }}
       className={cx(
+        position && "ds-popover-enter",
         "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)]",
         "bg-[var(--color-bg-surface)] shadow-[var(--shadow-raised)]",
       )}

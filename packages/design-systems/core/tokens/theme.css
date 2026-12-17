@@ -273,8 +273,18 @@
   --shadow-kanban-lifted: 0 12px 28px rgba(41, 41, 41, 0.14), 0 2px 6px rgba(41, 41, 41, 0.08);
 
   --duration-fast: 120ms;
+  --duration-press: 120ms;
+  --duration-tooltip: 150ms;
+  --duration-popover: 160ms;
   --duration-medium: 200ms;
+  --duration-sheet: 220ms;
   --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Decisive deceleration for enters, exits, popovers, and button press
+     feedback. Never use ease-in for UI exits. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Symmetric acceleration/deceleration for on-screen morphs such as sliding
+     segmented indicators. */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
   --z-popover: 40;
   --z-overlay: 50;
@@ -459,29 +469,104 @@
 @keyframes modal-panel-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.98);
+    transform: translateY(6px) scale(0.96);
   }
 }
 
 @keyframes modal-panel-out {
   to {
     opacity: 0;
-    transform: translateY(4px) scale(0.99);
+    transform: translateY(3px) scale(0.97);
   }
+}
+
+@keyframes ds-popover-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(-2px);
+  }
+}
+
+@keyframes ds-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@keyframes ds-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+.ds-popover-enter[data-origin="top-left"] {
+  transform-origin: top left;
+}
+
+.ds-popover-enter[data-origin="top-right"] {
+  transform-origin: top right;
+}
+
+.ds-tooltip-surface {
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, 2px) scale(0.96);
+  transform-origin: bottom center;
+  transition:
+    opacity var(--duration-tooltip) var(--ease-out),
+    transform var(--duration-tooltip) var(--ease-out),
+    visibility 0ms linear var(--duration-tooltip);
+}
+
+.ds-tooltip-surface[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0) scale(1);
+  transition:
+    opacity var(--duration-tooltip) var(--ease-out),
+    transform var(--duration-tooltip) var(--ease-out),
+    visibility 0ms linear 0ms;
+}
+
+.ds-tooltip-surface[data-instant="true"] {
+  transition-duration: 0ms;
+  transition-delay: 0ms;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .ds-modal-backdrop[data-state="open"] {
-    animation: modal-backdrop-in var(--duration-modal-enter) var(--ease-standard);
+    animation: modal-backdrop-in var(--duration-modal-enter) var(--ease-out);
   }
   .ds-modal-backdrop[data-state="closing"] {
-    animation: modal-backdrop-out var(--duration-modal-exit) ease-in forwards;
+    animation: modal-backdrop-out var(--duration-modal-exit) var(--ease-out) forwards;
   }
   .ds-modal-panel[data-state="open"] {
-    animation: modal-panel-in var(--duration-modal-enter) var(--ease-standard);
+    animation: modal-panel-in var(--duration-modal-enter) var(--ease-out);
   }
   .ds-modal-panel[data-state="closing"] {
-    animation: modal-panel-out var(--duration-modal-exit) ease-in forwards;
+    animation: modal-panel-out var(--duration-modal-exit) var(--ease-out) forwards;
+  }
+  .ds-popover-enter {
+    animation: ds-popover-in var(--duration-popover) var(--ease-out);
+  }
+  .ds-toast-enter {
+    animation: ds-toast-in var(--duration-medium) var(--ease-out);
+  }
+  .ds-sheet-enter {
+    animation: ds-sheet-in var(--duration-sheet) var(--ease-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-tactile-press:active {
+    scale: none !important;
+    transform: none !important;
+  }
+  .ds-tooltip-surface {
+    transition: none;
+    transform: translate(-50%, 0) scale(1);
   }
 }
 

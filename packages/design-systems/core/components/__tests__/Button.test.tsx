@@ -45,13 +45,11 @@ describe("Button", () => {
 
     expect(screen.getByRole("button", { name: "Primary" })).toHaveClass(
       "bg-[var(--color-action-primary)]",
-      "transition-colors",
       "hover:bg-[var(--color-action-primary-hover)]",
     );
     expect(screen.getByRole("button", { name: "Strong primary" })).toHaveClass(
       "bg-[var(--color-action-primary-ink)]",
       "text-[var(--color-text-inverse)]",
-      "transition-[color,background-color,border-color,box-shadow]",
       "hover:shadow-[var(--shadow-raised)]",
     );
   });

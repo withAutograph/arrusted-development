@@ -19,6 +19,7 @@
 // values + a typed `onChange`. Use the function-declaration form below
 // (not `const = ...`) so JSX `<SegmentedControl<"a"|"b"> ...>` generics work.
 
+import { useLayoutEffect, useRef, useState } from "react";
 import { cx, focusRing } from "./utils";
 
 export type SegmentedControlSize = "sm" | "md" | "lg";
@@ -77,21 +78,25 @@ const SIZE_GROUP_PADDING: Record<SegmentedControlSize, string> = {
 // on the inner segment so the rounded fill matches the outer pill.
 const SEGMENT_CLASS: Record<
   SegmentedControlIntent,
-  { active: string; inactive: string; group: string }
+  { active: string; activeText: string; thumb: string; inactive: string; group: string }
 > = {
   primary: {
     group:
-      "inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
+      "relative inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
     active:
       "bg-[var(--color-action-primary)] text-[var(--color-text-inverse)] font-[var(--font-weight-medium)] shadow-[var(--shadow-control)]",
+    activeText: "bg-transparent text-[var(--color-text-inverse)] font-[var(--font-weight-medium)]",
+    thumb: "bg-[var(--color-action-primary)] shadow-[var(--shadow-control)]",
     inactive:
       "bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
   },
   neutral: {
     group:
-      "inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
+      "relative inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
     active:
       "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-[var(--font-weight-medium)] shadow-[var(--shadow-control)]",
+    activeText: "bg-transparent text-[var(--color-text-primary)] font-[var(--font-weight-medium)]",
+    thumb: "bg-[var(--color-bg-surface)] shadow-[var(--shadow-control)]",
     inactive:
       "bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
   },
@@ -100,8 +105,56 @@ const SEGMENT_CLASS: Record<
 export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>) {
   const { value, onChange, options, size = "md", intent = "primary", ariaLabel, className } = props;
   const tokens = SEGMENT_CLASS[intent];
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const [thumb, setThumb] = useState<{
+    left: number;
+    width: number;
+    top: number;
+    height: number;
+  } | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    if (!group) return;
+    const measure = () => {
+      const activeButton = group.querySelector<HTMLButtonElement>('[data-active="true"]');
+      if (!activeButton || activeButton.offsetWidth === 0) {
+        setThumb(null);
+        return;
+      }
+      setThumb((prev) => {
+        const next = {
+          left: activeButton.offsetLeft,
+          top: activeButton.offsetTop,
+          width: activeButton.offsetWidth,
+          height: activeButton.offsetHeight,
+        };
+        if (
+          prev &&
+          prev.left === next.left &&
+          prev.top === next.top &&
+          prev.width === next.width &&
+          prev.height === next.height
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+    measure();
+    const raf = requestAnimationFrame(() => setReady(true));
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(group);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+    };
+  }, [value, options, size, intent, className]);
+
   return (
     <div
+      ref={groupRef}
       role="radiogroup"
       aria-label={ariaLabel}
       data-segmented-control
@@ -116,6 +169,23 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
         className,
       )}
     >
+      {thumb ? (
+        <span
+          aria-hidden="true"
+          data-segmented-thumb
+          style={{
+            transform: `translate3d(${thumb.left}px, ${thumb.top}px, 0)`,
+            width: `${thumb.width}px`,
+            height: `${thumb.height}px`,
+          }}
+          className={cx(
+            "pointer-events-none absolute left-0 top-0 z-0 rounded-[var(--radius-control)]",
+            ready &&
+              "motion-safe:transition-[transform,width] motion-safe:duration-[var(--duration-medium)] motion-safe:ease-[var(--ease-in-out)]",
+            tokens.thumb,
+          )}
+        />
+      ) : null}
       {options.map((option) => {
         const active = option.value === value;
         return (
@@ -131,9 +201,13 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             className={cx(
               // Inner segment uses --radius-control so the active fill
               // matches the outer pill's curvature.
-              "inline-flex items-center justify-center gap-[var(--space-1-5)] rounded-[var(--radius-control)] transition-colors",
+              "ds-tactile-press relative z-[1] inline-flex items-center justify-center gap-[var(--space-1-5)] rounded-[var(--radius-control)] transition-[color,background-color,transform,scale] duration-[var(--duration-press)] ease-[var(--ease-out)]",
               SIZE_SEGMENT_CLASS[size],
-              active ? tokens.active : tokens.inactive,
+              active
+                ? thumb
+                  ? tokens.activeText
+                  : tokens.active
+                : cx(tokens.inactive, "motion-safe:active:scale-[0.98]"),
               focusRing,
             )}
           >
