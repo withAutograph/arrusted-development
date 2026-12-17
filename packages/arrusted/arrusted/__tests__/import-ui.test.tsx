@@ -157,4 +157,66 @@ describe("DataImporter UI", () => {
     fireEvent.change(screen.getByLabelText("Map column Title"), { target: { value: "" } });
     expect(matchSelect.value).toBe("");
   });
+
+  it("invalidates loaded mapping when pasted CSV is edited (F8) and reports busy lock during preview/save (F9)", async () => {
+    const busyStates: boolean[] = [];
+    let resolveSave!: (value: { ok: true; count: number; changeSetId: number }) => void;
+    const onPreview = vi.fn(async () => ({
+      ok: true as const,
+      schemaRevisionId: "5",
+      frozenInput: { model: "deal" },
+      rows: [{ values: { deal_code: "DL-1", title: "Updated", stage: "closed_won" } }],
+    }));
+    const onSave = vi.fn(
+      () =>
+        new Promise<{ ok: true; count: number; changeSetId: number }>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    render(
+      <DataImporter
+        initialDate="2026-12-17"
+        models={[dealModel]}
+        onBusyChange={(busy) => busyStates.push(busy)}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Paste CSV text" }));
+    fireEvent.change(screen.getByLabelText("Paste CSV"), {
+      target: { value: "Deal Code,Title,Stage\nDL-1,Old,Closed Won" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Load pasted CSV" }));
+    expect(screen.getByRole("button", { name: "Preview import" })).toBeTruthy();
+
+    // Editing pasted CSV must clear the stale mapping so Preview cannot submit old rows.
+    fireEvent.change(screen.getByLabelText("Paste CSV"), {
+      target: { value: "Deal Code,Title,Stage\nDL-1,Updated,Closed Won" },
+    });
+    expect(screen.queryByRole("button", { name: "Preview import" })).toBeNull();
+
+    // Reloading with the edited CSV restores mapping and sends the updated value to onPreview.
+    fireEvent.click(screen.getByRole("button", { name: "Load pasted CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("import-preview")).toBeTruthy();
+    });
+    expect(onPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rows: [{ "Deal Code": "DL-1", Title: "Updated", Stage: "Closed Won" }],
+      }),
+    );
+    expect(busyStates.at(-1)).toBe(true);
+
+    // Start deferred Save: busy lock stays true until Save settles.
+    fireEvent.click(screen.getByRole("button", { name: "Confirm and save" }));
+    expect(busyStates.at(-1)).toBe(true);
+    resolveSave({ ok: true, count: 1, changeSetId: 99 });
+    await waitFor(() => {
+      expect(screen.getByRole("status").textContent).toContain("1 row saved");
+    });
+    expect(busyStates.at(-1)).toBe(false);
+  });
 });

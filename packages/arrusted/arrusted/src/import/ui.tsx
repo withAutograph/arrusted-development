@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import type { DataModel } from "../../../../generated-app-runtime/data";
 import { fingerprintHeaders, maxImportBytes, profileImportCsv } from "./csv";
 import {
@@ -80,6 +80,8 @@ export type DataImporterProps = {
   onSaveMapping?: (mapping: ImportMapping) => Promise<void>;
   /** Optional callback invoked after a successful save or stage. */
   onComplete?: (result: { count: number; changeSetId?: number | string }) => void;
+  /** Optional callback notified whenever preview or save is in flight / locked. */
+  onBusyChange?: (busy: boolean) => void;
   className?: string;
 };
 
@@ -101,6 +103,7 @@ export function DataImporter({
   onSuggestMapping,
   onSaveMapping,
   onComplete,
+  onBusyChange,
   className,
 }: DataImporterProps) {
   const [modelId, setModelId] = useState(initialModelId ?? models[0]?.id ?? "");
@@ -151,6 +154,14 @@ export function DataImporter({
         : [],
     [fields, previewState],
   );
+
+  const isLocked = pending || previewState !== null;
+  useEffect(() => {
+    onBusyChange?.(isLocked);
+    return () => {
+      onBusyChange?.(false);
+    };
+  }, [isLocked, onBusyChange]);
 
   if (!model) return null;
   const activeModel: DataModel = model;
@@ -549,7 +560,18 @@ export function DataImporter({
               aria-label="Paste CSV"
               className="min-h-24 w-full rounded border border-border-strong bg-bg-surface p-2 font-mono text-xs"
               disabled={pending || previewState !== null}
-              onChange={(event) => setRawCsv(event.target.value)}
+              onChange={(event) => {
+                setRawCsv(event.target.value);
+                if (headers.length > 0 || mapping !== null) {
+                  setHeaders([]);
+                  setParsedRows([]);
+                  setMapping(null);
+                  setMatchedSavedName(null);
+                  setUnresolvedEnums({});
+                  setRelationFieldsNeedingLookup([]);
+                  clearFeedback();
+                }
+              }}
               placeholder="name,email,status&#10;Ada Lovelace,ada@example.com,active"
               value={rawCsv}
             />

@@ -32,6 +32,7 @@ export function RecordEntry({
     ) ?? [];
   const [asOf, setAsOf] = useState(initialDate);
   const [entry, setEntry] = useState<"record" | "csv" | "proposal">("record");
+  const [importerBusy, setImporterBusy] = useState(false);
   const [proposal, setProposal] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [mode, setMode] = useState<"mainline" | "draft">("mainline");
@@ -152,6 +153,7 @@ export function RecordEntry({
         <label>
           Entry method
           <select
+            disabled={pending || review !== null || importerBusy}
             value={entry}
             onChange={(event) => {
               setEntry(event.target.value as "record" | "csv" | "proposal");
@@ -168,6 +170,7 @@ export function RecordEntry({
             initialDate={asOf}
             initialModelId={modelId}
             models={models}
+            onBusyChange={setImporterBusy}
             onComplete={() => router.refresh()}
             onPreview={previewMappedCsvRecords}
             onSave={async ({ frozenInput, mode: saveMode, schemaRevisionId }) => {
