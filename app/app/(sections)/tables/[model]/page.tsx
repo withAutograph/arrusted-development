@@ -17,7 +17,11 @@ async function Table({ params }: { params: Promise<{ model: string }> }) {
         saving.
       </p>
       <NewSession title={model.name} models={[model.id]} />
-      <RecordEntry models={[model]} initialDate={new Date().toISOString().slice(0, 10)} />
+      <RecordEntry
+        models={[model]}
+        schemaModels={definition.models}
+        initialDate={new Date().toISOString().slice(0, 10)}
+      />
     </main>
   );
 }

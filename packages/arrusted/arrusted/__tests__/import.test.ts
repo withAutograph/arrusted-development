@@ -1,0 +1,405 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { DataContext, DataDefinition, DataModel } from "../../../generated-app-runtime/data";
+import {
+  applyImportMapping,
+  readImportCsv,
+  suggestImportMapping,
+  type ImportMapping,
+} from "../src/import/index";
+import { WorkSessionToolInputError, previewMappedImport } from "../src/import/server";
+
+const companyModel: DataModel = {
+  id: "company",
+  name: "Company",
+  display_field_id: "name",
+  fields: [
+    { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+    {
+      id: "revenue",
+      name: "revenue",
+      label: "Revenue",
+      type: "number",
+      required: false,
+      readOnly: false,
+    },
+  ],
+  relations: [],
+};
+
+const contactModel: DataModel = {
+  id: "contact",
+  name: "Contact",
+  display_field_id: "full_name",
+  fields: [
+    {
+      id: "full_name",
+      name: "full_name",
+      label: "Full Name",
+      type: "text",
+      required: true,
+      readOnly: false,
+    },
+    {
+      id: "email",
+      name: "email",
+      label: "Email",
+      type: "text",
+      is_unique: true,
+      required: true,
+      readOnly: false,
+    },
+    {
+      id: "company",
+      name: "company",
+      label: "Company",
+      type: "relation",
+      target_model: "company",
+      required: false,
+      readOnly: false,
+    },
+  ],
+  relations: [{ id: "company", name: "company", model: "company", through: "company" }],
+};
+
+const dealModel: DataModel = {
+  id: "deal",
+  name: "Deal",
+  display_field_id: "title",
+  fields: [
+    {
+      id: "deal_code",
+      name: "deal_code",
+      label: "Deal Code",
+      type: "text",
+      is_unique: true,
+      required: true,
+      readOnly: false,
+    },
+    { id: "title", name: "title", label: "Title", type: "text", required: true, readOnly: false },
+    {
+      id: "stage",
+      name: "stage",
+      label: "Stage",
+      type: "enum",
+      required: true,
+      readOnly: false,
+      option_set: [
+        { id: "negotiation", label: "Negotiation" },
+        { id: "closed_won", label: "Closed Won" },
+      ],
+    },
+  ],
+  relations: [],
+};
+
+const allModels: DataModel[] = [companyModel, contactModel, dealModel];
+const testDefinition: DataDefinition = {
+  schemaVersion: 1,
+  models: allModels,
+} as unknown as DataDefinition;
+
+describe("arrusted/import mapping engine", () => {
+  it("auto-matches unambiguous headers, leaves matchBy unset by default, and skips competing headers", () => {
+    const csv = [
+      "Full Name,Email,Unmapped",
+      "Ada Lovelace,ada@example.com,note",
+      "Grace Hopper,grace@example.com,",
+    ].join("\n");
+    const parsed = readImportCsv(csv);
+    const suggested = suggestImportMapping({
+      model: contactModel,
+      models: allModels,
+      headers: parsed.headers,
+      rows: parsed.rows,
+    });
+
+    expect(suggested.columns).toEqual({
+      "Full Name": "full_name",
+      Email: "email",
+      Unmapped: "",
+    });
+    expect(suggested.matchBy).toBeUndefined();
+
+    // Two headers competing for the same destination field must both stay unmapped.
+    const competing = suggestImportMapping({
+      model: contactModel,
+      models: allModels,
+      headers: ["full_name", "Full Name", "Email"],
+      rows: [{ full_name: "A", "Full Name": "B", Email: "a@b.com" }],
+    });
+    expect(competing.columns.full_name).toBe("");
+    expect(competing.columns["Full Name"]).toBe("");
+    expect(competing.columns.Email).toBe("email");
+  });
+
+  it("handles enum resolution with exact labels, unambiguous normalization, and user overrides", () => {
+    const langModel: DataModel = {
+      id: "snippet",
+      name: "Snippet",
+      fields: [
+        {
+          id: "lang",
+          name: "lang",
+          label: "Language",
+          type: "enum",
+          required: true,
+          readOnly: false,
+          option_set: [
+            { id: "cpp", label: "C++" },
+            { id: "csharp", label: "C#" },
+          ],
+        },
+      ],
+      relations: [],
+    };
+
+    const mapping: ImportMapping = {
+      model: "snippet",
+      columns: { Language: "lang" },
+    };
+
+    const exactAndAmbiguous = applyImportMapping({
+      model: langModel,
+      rows: [{ Language: "C++" }, { Language: "C#" }, { Language: "C" }],
+      mapping,
+    });
+    expect(exactAndAmbiguous.rows[0]?.values.lang).toBe("cpp");
+    expect(exactAndAmbiguous.rows[1]?.values.lang).toBe("csharp");
+    expect(exactAndAmbiguous.issues).toHaveLength(1);
+    expect(exactAndAmbiguous.issues[0]?.code).toBe("unresolved_enum");
+
+    // User override resolves the ambiguous value.
+    const overridden = applyImportMapping({
+      model: langModel,
+      rows: [{ Language: "C" }],
+      mapping: { ...mapping, enumValues: { lang: { C: "cpp" } } },
+    });
+    expect(overridden.issues).toEqual([]);
+    expect(overridden.rows).toEqual([{ values: { lang: "cpp" } }]);
+  });
+
+  it("omits blank cells and handles __proto__ column headers safely", () => {
+    const mapping: ImportMapping = {
+      model: "contact",
+      columns: Object.defineProperty({ Email: "email" } as Record<string, string>, "__proto__", {
+        value: "full_name",
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      }),
+    };
+    const row: Record<string, unknown> = { Email: "ada@example.com" };
+    Object.defineProperty(row, "__proto__", {
+      value: "Ada Lovelace",
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+
+    const result = applyImportMapping({
+      model: contactModel,
+      rows: [row, { Email: "grace@example.com" }],
+      mapping,
+    });
+    expect(result.issues).toEqual([]);
+    expect(result.rows).toEqual([
+      { values: { email: "ada@example.com", full_name: "Ada Lovelace" } },
+      { values: { email: "grace@example.com" } },
+    ]);
+
+    // Duplicate target field mappings must fail closed rather than silently overwriting.
+    const dupTarget = applyImportMapping({
+      model: contactModel,
+      rows: [{ A: "Ada", B: "Grace" }],
+      mapping: { model: "contact", columns: { A: "full_name", B: "full_name" } },
+    });
+    expect(dupTarget.issues.map((i) => i.code)).toEqual(["duplicate_target"]);
+  });
+});
+
+describe("arrusted/import/server previewMappedImport", () => {
+  it("resolves non-UUID text relations via targeted eq (limit: 2) queries and reports missing/ambiguous values", async () => {
+    const acmeUuid = "11111111-1111-4111-8111-111111111111";
+    const authorize = vi.fn(async () => {});
+    const dbCall = vi.fn(async (op: string, payload: Record<string, unknown>) => {
+      if (op === "kernel_data_query" && payload.model_id === "company") {
+        expect(payload.limit).toBe(2);
+        const val = (payload.where as { value: string }[])[0]?.value;
+        if (val === "Acme Corp") return [{ record_id: acmeUuid }];
+        if (val === "Duplicate Inc") {
+          return [
+            { record_id: "22222222-2222-4222-8222-222222222222" },
+            { record_id: "33333333-3333-4333-8333-333333333333" },
+          ];
+        }
+        return [];
+      }
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "7" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 42 };
+      return [];
+    });
+    const context: DataContext = {
+      authorize,
+      transaction: async <T>(
+        fn: (db: { actorId: string; sourceKind: string; call: typeof dbCall }) => Promise<T>,
+      ) => fn({ actorId: "user-1", sourceKind: "human", call: dbCall }),
+    } as unknown as DataContext;
+
+    // 1. Happy path with deduplicated lookup ("Acme Corp" appears twice -> queried once).
+    const okResult = await previewMappedImport(testDefinition, context, {
+      mapping: {
+        model: "contact",
+        columns: { "Full Name": "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+      },
+      rows: [
+        { "Full Name": "Ada", Email: "ada@acme.io", Company: "Acme Corp" },
+        { "Full Name": "Grace", Email: "grace@acme.io", Company: "Acme Corp" },
+      ],
+      asOf: "2026-12-17",
+      mode: "mainline",
+    });
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.preview.changeSetId).toBe(42);
+      expect(okResult.preview.input.requestId).toMatch(/^[0-9a-f-]{36}$/iu);
+      expect(okResult.preview.input.rows[0]?.values.company).toBe(acmeUuid);
+      expect(okResult.preview.input.rows[1]?.values.company).toBe(acmeUuid);
+    }
+    const companyQueries = dbCall.mock.calls.filter(
+      ([op, payload]) => op === "kernel_data_query" && payload.model_id === "company",
+    );
+    expect(companyQueries).toHaveLength(1);
+
+    // 2. Missing & ambiguous values fail closed with descriptive messages.
+    const failResult = await previewMappedImport(testDefinition, context, {
+      mapping: {
+        model: "contact",
+        columns: { "Full Name": "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+      },
+      rows: [
+        { "Full Name": "Alan", Email: "alan@unknown.io", Company: "Missing Co" },
+        { "Full Name": "Linus", Email: "linus@dup.io", Company: "Duplicate Inc" },
+      ],
+      asOf: "2026-12-17",
+    });
+    expect(failResult.ok).toBe(false);
+    if (!failResult.ok) {
+      expect(failResult.transform.issues.map((i) => i.code)).toEqual([
+        "unresolved_relation",
+        "ambiguous_relation",
+      ]);
+      expect(failResult.transform.issues[0]?.message).toContain(
+        'no visible record with Name = "Missing Co"',
+      );
+    }
+  });
+
+  it("skips relation queries when all cells are UUIDs and validates bounds/types before querying", async () => {
+    const existingUuid = "11111111-1111-4111-8111-111111111111";
+    const authorize = vi.fn(async () => {});
+    const dbCall = vi.fn(async (op: string) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "3" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 9 };
+      return [];
+    });
+    const context: DataContext = {
+      authorize,
+      transaction: async <T>(
+        fn: (db: { actorId: string; sourceKind: string; call: typeof dbCall }) => Promise<T>,
+      ) => fn({ actorId: "user-1", sourceKind: "human", call: dbCall }),
+    } as unknown as DataContext;
+
+    // All cells are UUIDs -> zero company.read authorize or kernel_data_query calls.
+    const uuidResult = await previewMappedImport(testDefinition, context, {
+      mapping: {
+        model: "contact",
+        columns: { "Full Name": "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+      },
+      rows: [{ "Full Name": "Ada", Email: "ada@acme.io", Company: existingUuid }],
+      asOf: "2026-12-17",
+    });
+    expect(uuidResult.ok).toBe(true);
+    expect(authorize).not.toHaveBeenCalledWith("company.read");
+
+    // Non-text relationLookup field ("revenue" is number) rejected before querying.
+    authorize.mockClear();
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        mapping: {
+          model: "contact",
+          columns: { "Full Name": "full_name", Email: "email", Company: "company" },
+          relationLookup: { company: "revenue" },
+        },
+        rows: [{ "Full Name": "Ada", Email: "ada@acme.io", Company: "Acme" }],
+        asOf: "2026-12-17",
+      }),
+    ).rejects.toBeInstanceOf(WorkSessionToolInputError);
+    expect(authorize).not.toHaveBeenCalled();
+
+    // Invalid asOf rejected before querying.
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        mapping: { model: "contact", columns: { Email: "email" } },
+        rows: [{ Email: "ada@acme.io" }],
+        asOf: "not-a-date",
+      }),
+    ).rejects.toBeInstanceOf(WorkSessionToolInputError);
+    expect(authorize).not.toHaveBeenCalled();
+
+    // Duplicate matchBy values throw WorkSessionToolInputError from prepareRecordImport.
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        mapping: {
+          model: "contact",
+          columns: { "Full Name": "full_name", Email: "email" },
+          matchBy: "email",
+        },
+        rows: [
+          { "Full Name": "Ada", Email: "dup@acme.io" },
+          { "Full Name": "Grace", Email: "dup@acme.io" },
+        ],
+        asOf: "2026-12-17",
+      }),
+    ).rejects.toBeInstanceOf(WorkSessionToolInputError);
+  });
+
+  it("loads built dist/import/index.js and dist/import/server.js cleanly in native Node ESM", () => {
+    const distDir = path.resolve(import.meta.dirname, "../dist");
+    const indexJs = path.join(distDir, "import/index.js");
+    const serverJs = path.join(distDir, "import/server.js");
+    if (!existsSync(indexJs) || !existsSync(serverJs)) return;
+
+    const output = execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const shared = await import(${JSON.stringify(indexJs)});
+         const server = await import(${JSON.stringify(serverJs)});
+         console.log(JSON.stringify({
+           readImportCsv: typeof shared.readImportCsv,
+           suggestImportMapping: typeof shared.suggestImportMapping,
+           applyImportMapping: typeof shared.applyImportMapping,
+           prepareRecordImport: typeof server.prepareRecordImport,
+           applyRecordImport: typeof server.applyRecordImport,
+           previewMappedImport: typeof server.previewMappedImport,
+         }));`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(JSON.parse(output)).toEqual({
+      readImportCsv: "function",
+      suggestImportMapping: "function",
+      applyImportMapping: "function",
+      prepareRecordImport: "function",
+      applyRecordImport: "function",
+      previewMappedImport: "function",
+    });
+  });
+});

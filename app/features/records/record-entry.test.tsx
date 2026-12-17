@@ -2,9 +2,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, test, vi } from "vitest";
 import { RecordEntry } from "./record-entry";
 import { definition } from "../../../packages/work-session-tools/__tests__/fixture";
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), save: vi.fn(), refresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  preview: vi.fn(),
+  previewMapped: vi.fn(),
+  save: vi.fn(),
+  refresh: vi.fn(),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh }) }));
-vi.mock("./actions", () => ({ previewRecords: mocks.preview, saveRecords: mocks.save }));
+vi.mock("./actions", () => ({
+  previewRecords: mocks.preview,
+  previewMappedCsvRecords: mocks.previewMapped,
+  saveRecords: mocks.save,
+}));
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
@@ -53,21 +62,47 @@ test("CSV column mapping previews mapped fields and optional is_unique matchBy w
   ];
   render(<RecordEntry models={modelsWithUnique} initialDate="2026-11-19" />);
   fireEvent.click(screen.getByText("Add records or import CSV"));
-  mocks.preview.mockImplementation(async (input) => ({ input, schemaRevisionId: "12" }));
+  mocks.previewMapped.mockImplementation(async (input) => {
+    const rows = [{ values: { owner: "Jane", code: "person-1" } }];
+    return {
+      ok: true,
+      schemaRevisionId: "12",
+      rows,
+      frozenInput: {
+        model: input.mapping.model,
+        asOf: input.asOf,
+        requestId: "01234567-0123-4012-8012-012345678901",
+        matchBy: input.mapping.matchBy,
+        rows,
+      },
+    };
+  });
   expect(screen.queryByLabelText(/External key/i)).toBeNull();
   fireEvent.change(screen.getByLabelText("Entry method"), { target: { value: "csv" } });
   const file = new File(["person,code\nJane,person-1"], "people.csv", { type: "text/csv" });
   Object.defineProperty(file, "text", { value: async () => "person,code\nJane,person-1" });
   fireEvent.change(screen.getByLabelText("CSV file"), { target: { files: [file] } });
-  fireEvent.change(await screen.findByLabelText("person"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("Match existing by (optional)"), {
+  fireEvent.change(await screen.findByLabelText("Map column person"), {
+    target: { value: "owner" },
+  });
+  fireEvent.change(screen.getByLabelText("Match existing by"), {
     target: { value: "code" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
-  await screen.findByRole("heading", { name: /Review 1 row/ });
-  expect(mocks.preview.mock.calls[0]?.[0]).toMatchObject({
-    matchBy: "code",
-    rows: [{ values: { owner: "Jane", code: "person-1" } }],
+  await screen.findByText(/3\. Review 1 row/);
+  expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(true);
+  expect(
+    (screen.getByRole("button", { name: "Apply records" }) as HTMLButtonElement).disabled,
+  ).toBe(false);
+  expect(mocks.previewMapped.mock.calls[0]?.[0]).toMatchObject({
+    asOf: "2026-11-19",
+    mode: "mainline",
+    mapping: {
+      model: "item",
+      columns: { person: "owner", code: "code" },
+      matchBy: "code",
+    },
+    rows: [{ person: "Jane", code: "person-1" }],
   });
   expect(mocks.save).not.toHaveBeenCalled();
 });

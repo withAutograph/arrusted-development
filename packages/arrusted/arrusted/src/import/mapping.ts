@@ -1,0 +1,448 @@
+import type { DataField, DataModel } from "../../../../generated-app-runtime/data";
+
+export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+
+export type ImportMapping = {
+  model: string;
+  /** Source CSV header -> target field id ("" or omitted = ignored). */
+  columns: Record<string, string>;
+  /** User-chosen enum overrides only: fieldId -> { rawSourceValue -> optionId }. */
+  enumValues?: Record<string, Record<string, string>>;
+  /** Per-relation lookup field: scalar relation fieldId -> target model `text` field id. */
+  relationLookup?: Record<string, string>;
+  /** Optional `is_unique: true` field id for upsert matching. Defaults to undefined (create-only). */
+  matchBy?: string;
+};
+
+export type ImportMappingIssue = {
+  code:
+    | "empty_mapping"
+    | "unknown_column"
+    | "unknown_field"
+    | "duplicate_target"
+    | "unresolved_enum"
+    | "invalid_relation_lookup"
+    | "unresolved_relation"
+    | "ambiguous_relation";
+  message: string;
+  row?: number;
+  column?: string;
+  fieldId?: string;
+  rawValue?: string;
+};
+
+/**
+ * Targeted relation resolution results keyed by `(targetModelId, lookupFieldId, exactTrimmedValue)`.
+ * Values are a unique `record_id`, `"missing"`, or `"ambiguous"`.
+ */
+export type ResolvedRelationMap = ReadonlyMap<
+  string,
+  ReadonlyMap<string, ReadonlyMap<string, string | "missing" | "ambiguous">>
+>;
+
+export type ImportTransformResult = {
+  rows: { values: Record<string, unknown> }[];
+  issues: ImportMappingIssue[];
+};
+
+export type MappingDiagnostics = {
+  unresolvedEnums: Record<string, string[]>;
+  relationFieldsNeedingLookup: string[];
+};
+
+function setOwnProperty<T>(target: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function getOwnString(record: Record<string, string> | undefined, key: string): string | undefined {
+  if (!record || !Object.hasOwn(record, key)) return undefined;
+  const val = record[key];
+  return typeof val === "string" ? val : undefined;
+}
+
+function normalizeToken(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+export function editableImportFields(model: DataModel): DataField[] {
+  return model.fields.filter(
+    (field) =>
+      !field.aliasOf &&
+      !field.readOnly &&
+      field.lifecycle !== "retired" &&
+      field.storage !== "custom",
+  );
+}
+
+export function uniqueMatchFields(model: DataModel): DataField[] {
+  return editableImportFields(model).filter((field) => field.is_unique === true);
+}
+
+export function fieldDisplayLabel(field: DataField): string {
+  return typeof field.label === "string" && field.label.trim().length > 0
+    ? field.label.trim()
+    : field.name;
+}
+
+/**
+ * Eligible `text` lookup fields on a scalar relation's target model.
+ * Restricted to `text` in PR 1 so exact `eq` queries in `kernel_data_query`
+ * never fail with Postgres type-cast errors on non-numeric/non-date CSV text.
+ */
+export function eligibleRelationLookupFields(
+  field: DataField,
+  models: readonly DataModel[],
+): DataField[] {
+  if (field.type !== "relation" || !field.target_model) return [];
+  const target = models.find((candidate) => candidate.id === field.target_model);
+  if (!target) return [];
+  const textFields = target.fields.filter(
+    (candidate) =>
+      !candidate.aliasOf &&
+      candidate.lifecycle !== "retired" &&
+      candidate.storage !== "custom" &&
+      candidate.type === "text",
+  );
+  return [...textFields].sort((left, right) => {
+    const leftRank = left.id === target.display_field_id ? 0 : left.is_unique ? 1 : 2;
+    const rightRank = right.id === target.display_field_id ? 0 : right.is_unique ? 1 : 2;
+    if (leftRank !== rightRank) return leftRank - rightRank;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  });
+}
+
+/**
+ * Single source of truth for implicit enum cell resolution, shared by
+ * live UI diagnostics and `applyImportMapping`.
+ */
+export function resolveEnumCell(
+  field: DataField,
+  rawValue: string,
+  userOverrides?: Record<string, string>,
+): string | undefined {
+  const options = field.option_set ?? [];
+  if (!options.length) return undefined;
+  const trimmed = rawValue.trim();
+  if (!trimmed) return undefined;
+
+  const override = getOwnString(userOverrides, trimmed);
+  if (override && options.some((opt) => opt.id === override)) return override;
+
+  // 1. Exact option id match.
+  const exactId = options.find((opt) => opt.id === trimmed);
+  if (exactId) return exactId.id;
+
+  // 2. Exact unambiguous label match (preserves punctuation like "C++" vs "C#").
+  const exactLabelMatches = options.filter(
+    (opt) => typeof opt.label === "string" && opt.label.trim() === trimmed,
+  );
+  if (exactLabelMatches.length === 1) return exactLabelMatches[0]!.id;
+  if (exactLabelMatches.length > 1) return undefined;
+
+  // 3. Unambiguous normalized token match.
+  const normRaw = normalizeToken(trimmed);
+  if (!normRaw) return undefined;
+  const fuzzyMatches = options.filter((opt) => {
+    const normId = normalizeToken(opt.id);
+    const label = typeof opt.label === "string" ? opt.label : "";
+    const normLabel = normalizeToken(label);
+    return (normId !== "" && normId === normRaw) || (normLabel !== "" && normLabel === normRaw);
+  });
+  return fuzzyMatches.length === 1 ? fuzzyMatches[0]!.id : undefined;
+}
+
+/**
+ * Suggest an initial `ImportMapping` for a freshly uploaded CSV.
+ * - 2-pass bidirectional unambiguous column auto-match (exact case-insensitive, then normalized token).
+ * - Never writes `enumValues` (reserved for user overrides).
+ * - Defaults `matchBy` to `undefined` ("Always create new records").
+ */
+export function suggestImportMapping(input: {
+  model: DataModel;
+  models?: readonly DataModel[];
+  headers: readonly string[];
+  rows: readonly Record<string, string>[];
+}): ImportMapping {
+  const fields = editableImportFields(input.model);
+  const models = input.models ?? [input.model];
+  const columns: Record<string, string> = {};
+  for (const header of input.headers) {
+    setOwnProperty(columns, header, "");
+  }
+
+  const assignedHeaders = new Set<string>();
+  const assignedFields = new Set<string>();
+
+  const runPass = (matchFn: (header: string, field: DataField) => boolean) => {
+    const headerToFields = new Map<string, DataField[]>();
+    const fieldToHeaders = new Map<string, string[]>();
+
+    for (const header of input.headers) {
+      if (assignedHeaders.has(header)) continue;
+      const matches = fields.filter(
+        (field) => !assignedFields.has(field.id) && matchFn(header, field),
+      );
+      if (matches.length === 1) {
+        const field = matches[0]!;
+        headerToFields.set(header, matches);
+        const list = fieldToHeaders.get(field.id) ?? [];
+        list.push(header);
+        fieldToHeaders.set(field.id, list);
+      }
+    }
+
+    // Assign only pairs that are unambiguous in BOTH directions (1 header <-> 1 field).
+    for (const [header, matches] of headerToFields.entries()) {
+      const field = matches[0]!;
+      if ((fieldToHeaders.get(field.id)?.length ?? 0) === 1) {
+        setOwnProperty(columns, header, field.id);
+        assignedHeaders.add(header);
+        assignedFields.add(field.id);
+      }
+    }
+  };
+
+  // Pass 1: exact case-insensitive match against id, name, or label.
+  runPass((header, field) => {
+    const lower = header.trim().toLowerCase();
+    if (!lower) return false;
+    return [field.id, field.name, fieldDisplayLabel(field)].some(
+      (candidate) => candidate.trim().toLowerCase() === lower,
+    );
+  });
+
+  // Pass 2: punctuation-stripped normalized token match.
+  runPass((header, field) => {
+    const norm = normalizeToken(header);
+    if (!norm) return false;
+    return [field.id, field.name, fieldDisplayLabel(field)].some(
+      (candidate) => normalizeToken(candidate) === norm,
+    );
+  });
+
+  // Default relationLookup for mapped scalar relation columns with non-UUID values.
+  const fieldsById = new Map(fields.map((field) => [field.id, field]));
+  const relationLookup: Record<string, string> = {};
+  for (const header of input.headers) {
+    const fieldId = getOwnString(columns, header);
+    if (!fieldId) continue;
+    const field = fieldsById.get(fieldId);
+    if (!field || field.type !== "relation" || !field.target_model) continue;
+    const hasNonUuid = input.rows.some((row) => {
+      const raw = Object.hasOwn(row, header) ? (row[header] ?? "").trim() : "";
+      return raw.length > 0 && !uuidPattern.test(raw);
+    });
+    if (!hasNonUuid) continue;
+    const candidates = eligibleRelationLookupFields(field, models);
+    if (candidates.length > 0) {
+      setOwnProperty(relationLookup, field.id, candidates[0]!.id);
+    }
+  }
+
+  return {
+    model: input.model.id,
+    columns,
+    ...(Object.keys(relationLookup).length > 0 ? { relationLookup } : {}),
+  };
+}
+
+/**
+ * Pure live diagnostics derived from `(model, models, mapping, rows)` for `<DataImporter />`.
+ */
+export function inspectMappingDiagnostics(input: {
+  model: DataModel;
+  models?: readonly DataModel[];
+  mapping: ImportMapping;
+  rows: readonly Record<string, string>[];
+}): MappingDiagnostics {
+  const fields = editableImportFields(input.model);
+  const fieldsById = new Map(fields.map((field) => [field.id, field]));
+  const models = input.models ?? [input.model];
+  const unresolvedEnums: Record<string, string[]> = {};
+  const relationFieldsSet = new Set<string>();
+
+  for (const [header, fieldId] of Object.entries(input.mapping.columns ?? {})) {
+    if (!fieldId) continue;
+    const field = fieldsById.get(fieldId);
+    if (!field) continue;
+
+    const distinctValues = [
+      ...new Set(
+        input.rows
+          .map((row) => (Object.hasOwn(row, header) ? (row[header] ?? "").trim() : ""))
+          .filter((value) => value.length > 0),
+      ),
+    ];
+
+    if (field.type === "enum" && (field.option_set?.length ?? 0) > 0) {
+      // Check without user overrides so values requiring explicit mapping remain visible
+      // in the UI after selection (allowing users to review or change a mis-click).
+      const needingOverride = distinctValues.filter(
+        (raw) => resolveEnumCell(field, raw) === undefined,
+      );
+      if (needingOverride.length > 0) {
+        const existing = Object.hasOwn(unresolvedEnums, field.id) ? unresolvedEnums[field.id]! : [];
+        setOwnProperty(unresolvedEnums, field.id, [...new Set([...existing, ...needingOverride])]);
+      }
+    }
+
+    if (field.type === "relation" && field.target_model) {
+      const hasNonUuid = distinctValues.some((value) => !uuidPattern.test(value));
+      if (hasNonUuid && eligibleRelationLookupFields(field, models).length > 0) {
+        relationFieldsSet.add(field.id);
+      }
+    }
+  }
+
+  return { unresolvedEnums, relationFieldsNeedingLookup: [...relationFieldsSet] };
+}
+
+/**
+ * Thin deterministic row transformer. Applies column mapping, explicit enum overrides
+ * + `resolveEnumCell`, and `resolvedRelations` substitution, omitting empty cells.
+ * Canonical validation (`asOf`, `requestId`, required fields, duplicate targets,
+ * `matchBy` uniqueness, cell encoding) stays in `prepareRecordImport`.
+ */
+export function applyImportMapping(input: {
+  model: DataModel;
+  models?: readonly DataModel[];
+  rows: readonly Record<string, unknown>[];
+  mapping: ImportMapping;
+  resolvedRelations?: ResolvedRelationMap;
+}): ImportTransformResult {
+  const fields = editableImportFields(input.model);
+  const fieldsById = new Map(fields.map((field) => [field.id, field]));
+  const models = input.models ?? [input.model];
+  const issues: ImportMappingIssue[] = [];
+
+  const activePairs = Object.entries(input.mapping.columns ?? {}).filter(
+    ([, target]) => typeof target === "string" && target !== "",
+  );
+  if (!activePairs.length) {
+    issues.push({ code: "empty_mapping", message: "Map at least one column to a target field." });
+    return { rows: [], issues };
+  }
+
+  // Validate target field ids, duplicate targets, and relationLookup targets.
+  const seenTargets = new Set<string>();
+  for (const [column, fieldId] of activePairs) {
+    if (!fieldsById.has(fieldId)) {
+      issues.push({
+        code: "unknown_field",
+        column,
+        fieldId,
+        message: `Target field "${fieldId}" is not an editable field on ${input.model.name}.`,
+      });
+      continue;
+    }
+    if (seenTargets.has(fieldId)) {
+      issues.push({
+        code: "duplicate_target",
+        column,
+        fieldId,
+        message: `Field "${fieldDisplayLabel(fieldsById.get(fieldId)!)}" is mapped more than once.`,
+      });
+    }
+    seenTargets.add(fieldId);
+  }
+  for (const [fieldId, lookupFieldId] of Object.entries(input.mapping.relationLookup ?? {})) {
+    if (!lookupFieldId) continue;
+    const field = fieldsById.get(fieldId);
+    if (!field || field.type !== "relation" || !field.target_model) continue;
+    const eligible = eligibleRelationLookupFields(field, models);
+    if (!eligible.some((candidate) => candidate.id === lookupFieldId)) {
+      issues.push({
+        code: "invalid_relation_lookup",
+        fieldId,
+        message: `Lookup field "${lookupFieldId}" is not an eligible text field on "${field.target_model}".`,
+      });
+    }
+  }
+  if (issues.length > 0) {
+    return { rows: [], issues };
+  }
+
+  const transformedRows: { values: Record<string, unknown> }[] = [];
+
+  for (let index = 0; index < input.rows.length; index++) {
+    const sourceRow = input.rows[index]!;
+    const rowNumber = index + 1;
+    const values: Record<string, unknown> = {};
+
+    for (const [column, fieldId] of activePairs) {
+      const field = fieldsById.get(fieldId)!;
+      if (!Object.hasOwn(sourceRow, column)) continue;
+      const rawCell = sourceRow[column];
+      if (rawCell === undefined || rawCell === null) continue;
+      const rawText = typeof rawCell === "string" ? rawCell.trim() : String(rawCell).trim();
+      if (rawText === "") continue;
+
+      let finalValue: unknown = typeof rawCell === "string" ? rawText : rawCell;
+
+      if (field.type === "enum" && (field.option_set?.length ?? 0) > 0) {
+        const resolved = resolveEnumCell(field, rawText, input.mapping.enumValues?.[field.id]);
+        if (!resolved) {
+          issues.push({
+            code: "unresolved_enum",
+            row: rowNumber,
+            column,
+            fieldId,
+            rawValue: rawText,
+            message: `Row ${rowNumber}: "${rawText}" is not a valid option for ${fieldDisplayLabel(field)}.`,
+          });
+          continue;
+        }
+        finalValue = resolved;
+      } else if (field.type === "relation" && field.target_model && !uuidPattern.test(rawText)) {
+        const lookupFieldId = getOwnString(input.mapping.relationLookup, field.id);
+        const lookupTarget = models.find((candidate) => candidate.id === field.target_model);
+        const lookupField = lookupTarget?.fields.find(
+          (candidate) => candidate.id === lookupFieldId,
+        );
+        const lookupLabel = lookupField ? fieldDisplayLabel(lookupField) : (lookupFieldId ?? "ID");
+        const hit =
+          lookupFieldId && input.resolvedRelations
+            ? input.resolvedRelations.get(field.target_model)?.get(lookupFieldId)?.get(rawText)
+            : undefined;
+
+        if (!hit || hit === "missing") {
+          issues.push({
+            code: "unresolved_relation",
+            row: rowNumber,
+            column,
+            fieldId,
+            rawValue: rawText,
+            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: no visible record with ${lookupLabel} = "${rawText}".`,
+          });
+          continue;
+        }
+        if (hit === "ambiguous") {
+          issues.push({
+            code: "ambiguous_relation",
+            row: rowNumber,
+            column,
+            fieldId,
+            rawValue: rawText,
+            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: multiple visible records have ${lookupLabel} = "${rawText}".`,
+          });
+          continue;
+        }
+        finalValue = hit;
+      }
+
+      setOwnProperty(values, field.id, finalValue);
+    }
+
+    transformedRows.push({ values });
+  }
+
+  return { rows: transformedRows, issues };
+}

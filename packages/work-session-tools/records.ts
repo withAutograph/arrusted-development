@@ -8,12 +8,11 @@ import type {
 import {
   buildWorkspaceWrites,
   maxImportRows,
-  type MappedImportRow,
   type WorkspaceDraft,
 } from "@autograph/csv-workspace/server";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
-export type RecordImportRow = MappedImportRow & { recordId?: string };
+export type RecordImportRow = { values: Record<string, unknown>; recordId?: string };
 
 export type RecordImport = {
   model: string;
@@ -87,9 +86,11 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     input.rows.length > maxImportRows ||
     (input.matchBy !== undefined && (typeof input.matchBy !== "string" || !input.matchBy.trim()))
   )
-    throw new Error("Invalid record import; choose a valid date and 1–100 rows.");
+    throw new WorkSessionToolInputError(
+      "Invalid record import; choose a valid date and 1–100 rows.",
+    );
   if (new TextEncoder().encode(JSON.stringify(input)).length > 768 * 1024)
-    throw new Error("Import exceeds 768 KiB.");
+    throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
   const labels = createLabelIndex(definition);
   const model = labels.model(input.model);
   let matchField: DataField | undefined;
@@ -112,7 +113,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     revision: 0,
     rows: input.rows.map((row, index) => {
       if (!row || !row.values || typeof row.values !== "object" || Array.isArray(row.values))
-        throw new Error(`Row ${index + 1}: expected field values.`);
+        throw new WorkSessionToolInputError(`Row ${index + 1}: expected field values.`);
       if ("externalKey" in row || "external_key" in row)
         throw new WorkSessionToolInputError(
           `Row ${index + 1}: externalKey has been retired; use matchBy with an is_unique field instead.`,
@@ -120,10 +121,12 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       let resolvedRecordId: string | undefined;
       if (row.recordId !== undefined) {
         if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
-          throw new Error(`Row ${index + 1}: invalid recordId.`);
+          throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
         const lower = row.recordId.toLowerCase();
         if (seenRecordIds.has(lower))
-          throw new Error(`Row ${index + 1}: duplicate recordId in this import.`);
+          throw new WorkSessionToolInputError(
+            `Row ${index + 1}: duplicate recordId in this import.`,
+          );
         seenRecordIds.add(lower);
         resolvedRecordId = lower;
       }
@@ -138,13 +141,15 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       for (const [name, original] of Object.entries(row.values)) {
         const field = labels.field(model, name);
         if (field.readOnly || field.lifecycle === "retired" || field.storage === "custom")
-          throw new Error(`Field ${name} is not available for record entry.`);
-        if (touched.has(field.id)) throw new Error(`Field ${name} is mapped more than once.`);
+          throw new WorkSessionToolInputError(`Field ${name} is not available for record entry.`);
+        if (touched.has(field.id))
+          throw new WorkSessionToolInputError(`Field ${name} is mapped more than once.`);
         touched.add(field.id);
         Object.defineProperty(normalized.values, field.id, { value: original, enumerable: true });
         let value = original;
         if (typeof value === "string" && field.type === "bool") {
-          if (!/^(true|false)$/i.test(value)) throw new Error(`${name}: use true or false.`);
+          if (!/^(true|false)$/i.test(value))
+            throw new WorkSessionToolInputError(`${name}: use true or false.`);
           value = value.toLowerCase() === "true";
         }
         if (
@@ -154,23 +159,24 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
           try {
             value = JSON.parse(value);
           } catch {
-            throw new Error(`${name}: enter valid JSON.`);
+            throw new WorkSessionToolInputError(`${name}: enter valid JSON.`);
           }
         }
         const encoded = encodeCell(labels, field, value);
         if (encoded === null) clearFields.push(field.id);
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
       }
-      if (!touched.size) throw new Error(`Row ${index + 1}: enter at least one field.`);
+      if (!touched.size)
+        throw new WorkSessionToolInputError(`Row ${index + 1}: enter at least one field.`);
       if (matchField !== undefined && resolvedRecordId === undefined) {
         if (!Object.hasOwn(values, matchField.id))
-          throw new Error(
+          throw new WorkSessionToolInputError(
             `Row ${index + 1}: ${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
           );
         const filterVal = matchFilterValue(matchField, values[matchField.id]);
         const key = JSON.stringify(filterVal);
         if (seenMatchValues.has(key))
-          throw new Error(
+          throw new WorkSessionToolInputError(
             `Row ${index + 1}: duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
           );
         seenMatchValues.add(key);
