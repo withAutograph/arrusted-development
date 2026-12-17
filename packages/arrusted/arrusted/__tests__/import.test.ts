@@ -517,4 +517,140 @@ describe("arrusted/import/server previewMappedImport", () => {
     expect(IMPORT_MAPPING_CUE_MODEL).toContain('id: "import_mapping"');
     expect(INTEGRATION_MODELS_CUE_TEMPLATE).toContain('id: "sync_log"');
   });
+
+  it("importRecords returns needs_mapping (instead of throwing) on missing/blank matchBy, missing required columns, retired matchBy, and row-level create errors", async () => {
+    const dbCall = vi.fn(async (op: string) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "11" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 101 };
+      return [];
+    });
+    const context: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) =>
+        fn({
+          actorId: "sync-bot",
+          sourceKind: "human",
+          call: dbCall,
+        }),
+    };
+
+    // 1. Mapped matchBy column completely disappears from batch.
+    const missingMatch = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Name: "Ada" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        matchBy: "email",
+      },
+      asOf: "2026-12-17",
+    });
+    expect(missingMatch.status).toBe("needs_mapping");
+    if (missingMatch.status === "needs_mapping") {
+      expect(missingMatch.reasons.some((r) => r.includes('Mapped match column "Email"'))).toBe(
+        true,
+      );
+    }
+
+    // 2. Row 12 has a blank matchBy cell — must return needs_mapping with row 12 prioritized in sampleRows.
+    const blankMatchRows = [
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        Name: `User ${idx}`,
+        Email: `u${idx}@acme.io`,
+      })),
+      { Name: "No Email User", Email: "   " },
+    ];
+    const blankMatch = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: blankMatchRows,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        matchBy: "email",
+      },
+      asOf: "2026-12-17",
+    });
+    expect(blankMatch.status).toBe("needs_mapping");
+    if (blankMatch.status === "needs_mapping") {
+      expect(blankMatch.reasons.some((r) => r.includes("row(s) 12"))).toBe(true);
+      expect(blankMatch.sampleRows[0]).toEqual({ Name: "No Email User", Email: "   " });
+    }
+
+    // 3. Mapped required column disappears from batch.
+    const missingRequired = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Email: "ada@acme.io" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+      },
+      asOf: "2026-12-17",
+    });
+    expect(missingRequired.status).toBe("needs_mapping");
+    if (missingRequired.status === "needs_mapping") {
+      expect(missingRequired.reasons.some((r) => r.includes('Mapped required column "Name"'))).toBe(
+        true,
+      );
+    }
+
+    // 4. matchBy field is no longer unique on the model.
+    const nonUniqueMatch = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Name: "Ada", Email: "ada@acme.io" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        matchBy: "full_name",
+      },
+      asOf: "2026-12-17",
+    });
+    expect(nonUniqueMatch.status).toBe("needs_mapping");
+    if (nonUniqueMatch.status === "needs_mapping") {
+      expect(nonUniqueMatch.reasons.some((r) => r.includes('Match field "full_name"'))).toBe(true);
+    }
+
+    // 5. Row-level missing required cell on create (row 12) caught from previewMappedImport -> needs_mapping.
+    const blankRequiredRows = [
+      ...Array.from({ length: 11 }, (_, idx) => ({
+        Name: `User ${idx}`,
+        Email: `u${idx}@acme.io`,
+      })),
+      { Name: "", Email: "blank-name@acme.io" },
+    ];
+    const blankRequired = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: blankRequiredRows,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+      },
+      asOf: "2026-12-17",
+    });
+    expect(blankRequired.status).toBe("needs_mapping");
+    if (blankRequired.status === "needs_mapping") {
+      expect(blankRequired.reasons.length).toBeGreaterThan(0);
+      expect(blankRequired.sampleRows[0]).toEqual({ Name: "", Email: "blank-name@acme.io" });
+    }
+
+    // 6. Caller/programming errors still throw upfront.
+    await expect(
+      importRecords(testDefinition, context, {
+        table: "contact",
+        source: "stripe_customers",
+        records: [{ Name: "Ada" }],
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name" },
+          matchBy: 123 as unknown as string,
+        },
+        asOf: "2026-12-17",
+      }),
+    ).rejects.toThrow(/Invalid matchBy field/);
+  });
 });

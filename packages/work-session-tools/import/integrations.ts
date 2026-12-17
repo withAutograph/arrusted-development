@@ -2,7 +2,12 @@ import type { DataContext, DataDefinition } from "@autograph/generated-app-runti
 import { WorkSessionToolInputError } from "../labels";
 import { applyRecordImport } from "../records";
 import { maxImportRows } from "./csv";
-import { uuidPattern, type ImportMapping, type ImportMappingIssue } from "./mapping";
+import {
+  editableImportFields,
+  uuidPattern,
+  type ImportMapping,
+  type ImportMappingIssue,
+} from "./mapping";
 import { previewMappedImport } from "./server";
 
 export type ImportRecordsInput = {
@@ -125,6 +130,13 @@ function toSampleStringRows(
   return { headers, sampleRows };
 }
 
+function cellToTrimmedString(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw === "string") return raw.trim();
+  if (typeof raw === "object") return JSON.stringify(raw).trim();
+  return String(raw).trim();
+}
+
 function findUnmappedColumns(
   records: readonly Record<string, unknown>[],
   mapping: ImportMapping,
@@ -136,21 +148,82 @@ function findUnmappedColumns(
     const record = records[idx]!;
     for (const key of Object.keys(record)) {
       if (Object.hasOwn(knownColumns, key)) continue;
-      const raw = record[key];
-      if (raw === undefined || raw === null) continue;
-      const text =
-        typeof raw === "string"
-          ? raw.trim()
-          : typeof raw === "object"
-            ? JSON.stringify(raw).trim()
-            : String(raw).trim();
-      if (text !== "") {
+      if (cellToTrimmedString(record[key]) !== "") {
         unmapped.add(key);
         rowIndices.add(idx);
       }
     }
   }
   return { unmappedColumns: [...unmapped], rowIndices };
+}
+
+function findMissingColumnAndMatchDrift(
+  model: DataDefinition["models"][number],
+  records: readonly Record<string, unknown>[],
+  mapping: ImportMapping,
+): { reasons: string[]; rowIndices: Set<number> } {
+  const reasons: string[] = [];
+  const rowIndices = new Set<number>();
+  const fieldsById = new Map(editableImportFields(model).map((field) => [field.id, field]));
+  const presentHeaders = new Set<string>();
+  for (const record of records) {
+    for (const key of Object.keys(record)) presentHeaders.add(key);
+  }
+
+  const columnsByFieldId = new Map<string, string>();
+  for (const [col, fieldId] of Object.entries(mapping.columns ?? {})) {
+    if (typeof fieldId === "string" && fieldId && !columnsByFieldId.has(fieldId)) {
+      columnsByFieldId.set(fieldId, col);
+    }
+  }
+
+  if (mapping.matchBy) {
+    const matchField = fieldsById.get(mapping.matchBy);
+    if (!matchField || matchField.is_unique !== true) {
+      reasons.push(
+        `Match field "${mapping.matchBy}" is no longer a unique editable field on ${model.name}.`,
+      );
+    } else {
+      const matchColumn = columnsByFieldId.get(mapping.matchBy);
+      if (!matchColumn) {
+        reasons.push(`Match field "${matchField.name}" is not mapped to any source column.`);
+      } else if (!presentHeaders.has(matchColumn)) {
+        reasons.push(
+          `Mapped match column "${matchColumn}" (${matchField.name}) is missing from the incoming batch.`,
+        );
+      } else {
+        const blankRows: number[] = [];
+        for (let idx = 0; idx < records.length; idx++) {
+          const record = records[idx]!;
+          const raw = Object.hasOwn(record, matchColumn) ? record[matchColumn] : undefined;
+          if (cellToTrimmedString(raw) === "") {
+            rowIndices.add(idx);
+            blankRows.push(idx + 1);
+          }
+        }
+        if (blankRows.length > 0) {
+          const previewList = blankRows.slice(0, 5).join(", ");
+          const suffix = blankRows.length > 5 ? ` (+${blankRows.length - 5} more)` : "";
+          reasons.push(
+            `Mapped match column "${matchColumn}" (${matchField.name}) is blank on row(s) ${previewList}${suffix}.`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const [col, fieldId] of Object.entries(mapping.columns ?? {})) {
+    if (typeof fieldId !== "string" || !fieldId) continue;
+    if (fieldId === mapping.matchBy) continue;
+    const field = fieldsById.get(fieldId);
+    if (field?.required === true && !presentHeaders.has(col)) {
+      reasons.push(
+        `Mapped required column "${col}" (${field.name}) is missing from the incoming batch.`,
+      );
+    }
+  }
+
+  return { reasons, rowIndices };
 }
 
 /**
@@ -181,7 +254,22 @@ export async function importRecords(
   if (!isPlainRecord(input.mapping.columns)) {
     throw new WorkSessionToolInputError("Choose a column mapping.");
   }
-  if (!definition.models.some((candidate) => candidate.id === input.table)) {
+  if (input.mapping.enumValues !== undefined) {
+    if (
+      !isPlainRecord(input.mapping.enumValues) ||
+      Object.values(input.mapping.enumValues).some((entry) => !isPlainRecord(entry))
+    ) {
+      throw new WorkSessionToolInputError("Invalid enum mapping.");
+    }
+  }
+  if (input.mapping.relationLookup !== undefined && !isPlainRecord(input.mapping.relationLookup)) {
+    throw new WorkSessionToolInputError("Invalid relation lookup mapping.");
+  }
+  if (input.mapping.matchBy !== undefined && typeof input.mapping.matchBy !== "string") {
+    throw new WorkSessionToolInputError("Invalid matchBy field.");
+  }
+  const model = definition.models.find((candidate) => candidate.id === input.table);
+  if (!model) {
     throw new WorkSessionToolInputError(`Unknown model "${input.table}".`);
   }
   if (input.requestId !== undefined && !uuidPattern.test(input.requestId)) {
@@ -213,21 +301,31 @@ export async function importRecords(
   }
   const strictHeaders = input.strictHeaders ?? true;
 
-  // Check for unmapped new columns BEFORE previewMappedImport so a renamed required/matchBy
-  // column surfaces cleanly as needs_mapping rather than throwing a validation error.
+  // Check for unmapped new columns and disappeared/blank required or matchBy columns
+  // BEFORE previewMappedImport so schema/source drift surfaces cleanly as needs_mapping.
   const unmappedCheck = strictHeaders
     ? findUnmappedColumns(input.records, input.mapping)
     : { unmappedColumns: [] as string[], rowIndices: new Set<number>() };
+  const driftCheck = findMissingColumnAndMatchDrift(model, input.records, input.mapping);
 
-  if (unmappedCheck.unmappedColumns.length > 0) {
-    const { headers, sampleRows } = toSampleStringRows(input.records, unmappedCheck.rowIndices);
+  if (unmappedCheck.unmappedColumns.length > 0 || driftCheck.reasons.length > 0) {
+    const priorityIndices = new Set<number>([
+      ...unmappedCheck.rowIndices,
+      ...driftCheck.rowIndices,
+    ]);
+    const reasons: string[] = [];
+    if (unmappedCheck.unmappedColumns.length > 0) {
+      reasons.push(
+        `New unmapped source columns detected: ${unmappedCheck.unmappedColumns.join(", ")}.`,
+      );
+    }
+    reasons.push(...driftCheck.reasons);
+    const { headers, sampleRows } = toSampleStringRows(input.records, priorityIndices);
     return {
       status: "needs_mapping",
       table: input.table,
       source: input.source,
-      reasons: [
-        `New unmapped source columns detected: ${unmappedCheck.unmappedColumns.join(", ")}.`,
-      ],
+      reasons,
       issues: [],
       unmappedColumns: unmappedCheck.unmappedColumns,
       sampleRows,
@@ -236,13 +334,41 @@ export async function importRecords(
     };
   }
 
-  const previewResult = await previewMappedImport(definition, context, {
-    mapping: input.mapping,
-    rows: input.records,
-    asOf,
-    mode,
-    ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
-  });
+  let previewResult: Awaited<ReturnType<typeof previewMappedImport>>;
+  try {
+    previewResult = await previewMappedImport(definition, context, {
+      mapping: input.mapping,
+      rows: input.records,
+      asOf,
+      mode,
+      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+    });
+  } catch (error) {
+    // Caller/shape errors were validated above, so any WorkSessionToolInputError from
+    // previewMappedImport represents row/mapping drift (e.g. blank required cell on create).
+    if (error instanceof WorkSessionToolInputError) {
+      const priorityIndices = new Set<number>();
+      for (const match of error.message.matchAll(/\b[Rr]ow\s+(\d+)\b/gu)) {
+        const rowNum = Number(match[1]);
+        if (Number.isInteger(rowNum) && rowNum >= 1) {
+          priorityIndices.add(rowNum - 1);
+        }
+      }
+      const { headers, sampleRows } = toSampleStringRows(input.records, priorityIndices);
+      return {
+        status: "needs_mapping",
+        table: input.table,
+        source: input.source,
+        reasons: [error.message],
+        issues: [],
+        unmappedColumns: [],
+        sampleRows,
+        headers,
+        mapping: input.mapping,
+      };
+    }
+    throw error;
+  }
 
   if (!previewResult.ok) {
     const issues = previewResult.transform.issues;
