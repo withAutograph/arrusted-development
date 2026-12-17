@@ -55,6 +55,13 @@ reserve hosted checks for provider bindings, native deployment and authenticated
 behavior. Preserve credential, tenant-isolation, approval and cancellation
 boundaries.
 
+`hk` hooks and read-only `fr mrr` reviews are static-only — they do not run
+package builds or integration tests. Before marking a PR ready, run the
+affected local tests (and `bun run build` in `packages/arrusted/arrusted` when
+touching packaged code or configs); after marking a PR ready, watch `gh pr
+checks` / `fr gate bots` until CI finishes and fix any failures before handing
+the PR back to the developer.
+
 Keep CI focused on observable functionality, actual command failures, and
 credential, tenant-isolation and approval boundaries. React Doctor findings,
 style preferences and design scores are advisory: retain their reports without
