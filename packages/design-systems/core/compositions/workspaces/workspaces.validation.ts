@@ -78,15 +78,35 @@ export function validateDashboardWorkspaceSpec(value: unknown): DashboardWorkspa
   };
 }
 
+const REVIEW_BUCKETS = new Set(["needs_you", "in_progress", "closed"]);
+const REVIEW_PRIORITIES = new Set(["high", "medium", "low"]);
+
 function validateQueueItem(value: unknown, index: number): ReviewQueueItemSpec {
   const path = `review_workspace.queue[${index}]`;
   const object = requireObject(value, path);
-  rejectUnknownKeys(object, ["id", "label", "description", "status"], path);
+  rejectUnknownKeys(
+    object,
+    ["id", "label", "description", "status", "bucket", "priority", "author", "updatedAt", "impact"],
+    path,
+  );
+  const bucket = optionalString(object.bucket, `${path}.bucket`);
+  if (bucket !== undefined && !REVIEW_BUCKETS.has(bucket)) {
+    throw new Error(`${path}.bucket must be one of needs_you, in_progress, closed`);
+  }
+  const priority = optionalString(object.priority, `${path}.priority`);
+  if (priority !== undefined && !REVIEW_PRIORITIES.has(priority)) {
+    throw new Error(`${path}.priority must be one of high, medium, low`);
+  }
   return {
     id: requireString(object.id, `${path}.id`),
     label: requireString(object.label, `${path}.label`),
     description: optionalString(object.description, `${path}.description`),
     status: validateStatus(object.status, `${path}.status`),
+    bucket: bucket as ReviewQueueItemSpec["bucket"],
+    priority: priority as ReviewQueueItemSpec["priority"],
+    author: optionalString(object.author, `${path}.author`),
+    updatedAt: optionalString(object.updatedAt, `${path}.updatedAt`),
+    impact: optionalString(object.impact, `${path}.impact`),
   };
 }
 

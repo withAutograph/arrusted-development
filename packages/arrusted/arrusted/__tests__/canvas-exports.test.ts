@@ -257,7 +257,7 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(baseStyles).toContain("@layer base");
 
       // Compile the documented Tailwind v4 consumer import pair (styles.css BEFORE tailwindcss)
-      // and verify: (1) Arrusted's --color-action-primary and --font-ui ("Inter") survive Tailwind
+      // and verify: (1) Arrusted's --color-action-primary and --font-ui ("Schibsted Grotesk") survive Tailwind
       // defaults, (2) consumer @theme overrides win over Arrusted defaults, and (3) consumer
       // utilities (e.g. .pt-7) come after Arrusted's .p-4 in @layer utilities.
       const consumerCompiled = await postcss([tailwindcss({ base: distDir })]).process(
@@ -266,9 +266,11 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       );
       const lastFontUiIdx = consumerCompiled.css.lastIndexOf("--font-ui:");
       expect(lastFontUiIdx).toBeGreaterThan(-1);
-      expect(consumerCompiled.css.slice(lastFontUiIdx, lastFontUiIdx + 60)).toContain('"Inter"');
+      expect(consumerCompiled.css.slice(lastFontUiIdx, lastFontUiIdx + 80)).toContain(
+        '"Schibsted Grotesk"',
+      );
       for (const [tokenName, expectedValue] of [
-        ["--font-ui-mono", '"SFMono-Regular"'],
+        ["--font-ui-mono", '"IBM Plex Mono"'],
         ["--tracking-ui-tight", "-0.02em"],
         ["--radius-ui-xs", "4px"],
       ] as const) {
@@ -276,7 +278,7 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         expect(lastIdx).toBeGreaterThan(-1);
         expect(consumerCompiled.css.slice(lastIdx, lastIdx + 80)).toContain(expectedValue);
       }
-      const defaultIdx = consumerCompiled.css.indexOf("--color-action-primary: #4f5bd5");
+      const defaultIdx = consumerCompiled.css.indexOf("--color-action-primary: #2c4a6e");
       const overrideIdx = consumerCompiled.css.lastIndexOf("--color-action-primary: #1d4ed8");
       expect(defaultIdx).toBeGreaterThan(-1);
       expect(overrideIdx).toBeGreaterThan(defaultIdx);

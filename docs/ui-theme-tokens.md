@@ -65,33 +65,34 @@ Define `@font-face` rules (or load via `next/font`) in your application styleshe
 
 Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, `--color-bg-accent-soft`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
-| Token | Default | Role |
-|---|---|---|
-| `--color-blue-500` | `#4f5bd5` | Primary accent base |
-| `--color-blue-600` | `#414cc2` | Primary accent hover |
-| `--color-blue-700` | `#3640a8` | Primary accent dark ink |
-| `--color-blue-50` | `#eef0ff` | Primary accent soft tint |
-| `--color-ink-900` | `#292929` | Primary ink / foreground |
-| `--color-ink-700` | `#4e5253` | Secondary ink |
-| `--color-ink-500` | `#747778` | Muted ink |
-| `--color-ink-300` | `#a9adaf` | Disabled ink |
-| `--color-canvas` | `#fafaf9` | Page canvas background |
-| `--color-surface` | `#fefefe` | Elevated surface background |
-| `--color-border` | `rgba(41, 41, 41, 0.08)` | Subtle hairline border |
-| `--color-ink-border-strong` | `rgba(41, 41, 41, 0.16)` | Strong border |
-| `--color-success` | `#17b196` | Success accent |
-| `--color-success-bg` | `#e6fbf7` | Success soft surface |
-| `--color-success-ink` | `#087463` | Success text ink |
-| `--color-warning` | `#eb8526` | Warning accent |
-| `--color-warning-bg` | `#ffeede` | Warning soft surface |
-| `--color-warning-ink` | `#9a4a09` | Warning text ink |
-| `--color-danger` | `#f45d48` | Danger / error accent |
-| `--color-danger-bg` | `#ffebe9` | Danger soft surface |
-| `--color-danger-ink` | `#a72f20` | Danger text ink |
-| `--color-chart-yellow` | `#f0b24a` | Chart series palette (yellow) |
-| `--color-chart-green` | `#17b196` | Chart series palette (green) |
-| `--color-chart-blue` | `#8192ff` | Chart series palette (blue) |
-| `--color-chart-coral` | `#cf6045` | Chart series palette (coral) |
+| Token                       | Default   | Role                                      |
+| --------------------------- | --------- | ----------------------------------------- |
+| `--color-blue-500`          | `#2c4a6e` | Primary accent base (deep slate-blue)     |
+| `--color-blue-600`          | `#223b59` | Primary accent hover                      |
+| `--color-blue-700`          | `#1b2f47` | Primary accent dark ink                   |
+| `--color-blue-50`           | `#eef3f8` | Primary accent soft tint                  |
+| `--color-ink-900`           | `#18181b` | Primary ink / foreground                  |
+| `--color-ink-700`           | `#52525b` | Secondary ink                             |
+| `--color-ink-500`           | `#6b7280` | Muted ink                                 |
+| `--color-ink-300`           | `#a1a1aa` | Disabled ink                              |
+| `--color-canvas`            | `#f8f9fa` | Page canvas background                    |
+| `--color-surface`           | `#ffffff` | Elevated surface background               |
+| `--color-border`            | `#e5e7eb` | Subtle hairline border                    |
+| `--color-ink-border-strong` | `#d1d5db` | Strong border                             |
+| `--color-success`           | `#1f7a5a` | Success accent                            |
+| `--color-success-bg`        | `#eaf6f0` | Success soft surface                      |
+| `--color-success-ink`       | `#155840` | Success text ink                          |
+| `--color-warning`           | `#b4690e` | Warning accent                            |
+| `--color-warning-bg`        | `#fef4e6` | Warning soft surface                      |
+| `--color-warning-ink`       | `#854d0e` | Warning text ink                          |
+| `--color-danger`            | `#c43d2b` | Danger / error accent                     |
+| `--color-danger-bg`         | `#fdeceb` | Danger soft surface                       |
+| `--color-danger-ink`        | `#992a1c` | Danger text ink                           |
+| `--color-signal`            | `#d9532f` | Urgent attention / live impact-delta mark |
+| `--color-chart-yellow`      | `#d19428` | Chart series palette (yellow)             |
+| `--color-chart-green`       | `#1f7a5a` | Chart series palette (green)              |
+| `--color-chart-blue`        | `#2c4a6e` | Chart series palette (slate-blue)         |
+| `--color-chart-coral`       | `#d9532f` | Chart series palette (signal vermilion)   |
 
 ---
 
@@ -99,49 +100,49 @@ Base color values that semantic tokens reference by default (note: `--color-acti
 
 Components reference these tokens directly. Prefer overriding semantic tokens when re-theming surfaces, text, actions, borders, and statuses.
 
-| Token | Default | Role |
-|---|---|---|
-| `--color-bg-page` | `var(--color-canvas)` | App / page background |
-| `--color-bg-surface` | `var(--color-surface)` | Card, panel, and input surface |
-| `--color-bg-subtle` | `#f8f8f8` | Subtle secondary surface |
-| `--color-bg-selected` | `#eef0ff` | Selected row / option fill |
-| `--color-bg-hover` | `rgba(41, 41, 41, 0.04)` | Interactive hover tint |
-| `--color-bg-muted` | `rgba(41, 41, 41, 0.06)` | Muted control fill |
-| `--color-bg-accent-soft` | `#eef0ff` | Soft accent highlight |
-| `--color-bg-pill-subtle` | `rgba(41, 41, 41, 0.05)` | Subtle pill / badge fill |
-| `--color-bg-skeleton` | `rgba(41, 41, 41, 0.08)` | Skeleton placeholder fill |
-| `--color-bg-toggle-off` | `rgba(41, 41, 41, 0.16)` | Off-state toggle track |
-| `--color-bg-overlay` | `rgba(41, 41, 41, 0.18)` | Modal / sheet backdrop |
-| `--color-bg-canvas-grid` | `rgba(245, 246, 247, 0.96)` | Canvas workspace background |
-| `--color-canvas-grid-dot` | `rgba(156, 163, 175, 0.26)` | Canvas background dot grid |
-| `--color-bg-translucent-surface` | `rgba(254, 254, 254, 0.9)` | Translucent floating surface |
-| `--color-text-primary` | `var(--color-ink-900)` | Primary body & heading text |
-| `--color-text-secondary` | `var(--color-ink-700)` | Secondary labels & subtitles |
-| `--color-text-muted` | `var(--color-ink-500)` | Muted metadata & captions |
-| `--color-text-disabled` | `var(--color-ink-300)` | Disabled control text |
-| `--color-text-inverse` | `var(--color-surface)` | Text on dark / accent fills |
-| `--color-action-primary` | `#4f5bd5` | Primary button / focus accent |
-| `--color-action-primary-hover` | `#414cc2` | Primary button hover |
-| `--color-action-primary-ink` | `#3640a8` | Primary link / accent text |
-| `--color-border-subtle` | `var(--color-border)` | Default divider / card border |
-| `--color-border-strong` | `var(--color-ink-border-strong)` | Emphasized / input border |
-| `--color-status-success` | `var(--color-success)` | Success indicator |
-| `--color-status-success-bg` | `var(--color-success-bg)` | Success banner / badge fill |
-| `--color-status-success-ink` | `var(--color-success-ink)` | Success text |
-| `--color-status-warning` | `var(--color-warning)` | Warning indicator |
-| `--color-status-warning-bg` | `var(--color-warning-bg)` | Warning banner / badge fill |
-| `--color-status-warning-ink` | `var(--color-warning-ink)` | Warning text |
-| `--color-status-danger` | `var(--color-danger)` | Error / danger indicator |
-| `--color-status-danger-bg` | `var(--color-danger-bg)` | Error banner / invalid cell fill |
-| `--color-status-danger-ink` | `var(--color-danger-ink)` | Error text |
-| `--color-status-info` | `#4f5bd5` | Informational indicator |
-| `--color-status-info-bg` | `#eef0ff` | Informational banner / badge fill |
-| `--color-status-info-ink` | `#3640a8` | Informational text |
-| `--color-chart-1` | `var(--color-chart-blue)` | Chart series 1 |
-| `--color-chart-2` | `var(--color-chart-green)` | Chart series 2 (categorical / secondary series) |
-| `--color-chart-3` | `var(--color-chart-yellow)` | Chart series 3 |
-| `--color-chart-4` | `var(--color-chart-coral)` | Chart series 4 |
-| `--color-chart-line` | `#087463` | High-contrast overlaid line series (e.g. `CombinedBarLineChart`) |
+| Token                            | Default                          | Role                                                             |
+| -------------------------------- | -------------------------------- | ---------------------------------------------------------------- |
+| `--color-bg-page`                | `var(--color-canvas)`            | App / page background                                            |
+| `--color-bg-surface`             | `var(--color-surface)`           | Card, panel, and input surface                                   |
+| `--color-bg-subtle`              | `#f4f5f7`                        | Subtle secondary / recessed instrument surface                   |
+| `--color-bg-selected`            | `#eef3f8`                        | Selected row / option fill                                       |
+| `--color-bg-hover`               | `rgba(24, 24, 27, 0.04)`         | Interactive hover tint                                           |
+| `--color-bg-muted`               | `#eceef2`                        | Muted control fill                                               |
+| `--color-bg-accent-soft`         | `#eef3f8`                        | Soft accent highlight                                            |
+| `--color-bg-pill-subtle`         | `rgba(24, 24, 27, 0.05)`         | Subtle pill / badge fill                                         |
+| `--color-bg-skeleton`            | `rgba(24, 24, 27, 0.08)`         | Skeleton placeholder fill                                        |
+| `--color-bg-toggle-off`          | `rgba(24, 24, 27, 0.16)`         | Off-state toggle track                                           |
+| `--color-bg-overlay`             | `rgba(24, 24, 27, 0.22)`         | Modal / sheet backdrop                                           |
+| `--color-bg-canvas-grid`         | `rgba(244, 245, 247, 0.96)`      | Canvas workspace background                                      |
+| `--color-canvas-grid-dot`        | `rgba(156, 163, 175, 0.28)`      | Canvas background dot grid                                       |
+| `--color-bg-translucent-surface` | `rgba(255, 255, 255, 0.94)`      | Translucent floating surface                                     |
+| `--color-text-primary`           | `var(--color-ink-900)`           | Primary body & heading text                                      |
+| `--color-text-secondary`         | `var(--color-ink-700)`           | Secondary labels & subtitles                                     |
+| `--color-text-muted`             | `var(--color-ink-500)`           | Muted metadata & captions                                        |
+| `--color-text-disabled`          | `var(--color-ink-300)`           | Disabled control text                                            |
+| `--color-text-inverse`           | `#ffffff`                        | Text on dark / accent fills                                      |
+| `--color-action-primary`         | `#2c4a6e`                        | Primary button / focus accent                                    |
+| `--color-action-primary-hover`   | `#223b59`                        | Primary button hover                                             |
+| `--color-action-primary-ink`     | `#1b2f47`                        | Primary link / accent text                                       |
+| `--color-border-subtle`          | `var(--color-border)`            | Default divider / card border                                    |
+| `--color-border-strong`          | `var(--color-ink-border-strong)` | Emphasized / input border                                        |
+| `--color-status-success`         | `var(--color-success)`           | Success indicator                                                |
+| `--color-status-success-bg`      | `var(--color-success-bg)`        | Success banner / badge fill                                      |
+| `--color-status-success-ink`     | `var(--color-success-ink)`       | Success text                                                     |
+| `--color-status-warning`         | `var(--color-warning)`           | Warning indicator                                                |
+| `--color-status-warning-bg`      | `var(--color-warning-bg)`        | Warning banner / badge fill                                      |
+| `--color-status-warning-ink`     | `var(--color-warning-ink)`       | Warning text                                                     |
+| `--color-status-danger`          | `var(--color-danger)`            | Error / danger indicator                                         |
+| `--color-status-danger-bg`       | `var(--color-danger-bg)`         | Error banner / invalid cell fill                                 |
+| `--color-status-danger-ink`      | `var(--color-danger-ink)`        | Error text                                                       |
+| `--color-status-info`            | `#2c4a6e`                        | Informational indicator                                          |
+| `--color-status-info-bg`         | `#eef3f8`                        | Informational banner / badge fill                                |
+| `--color-status-info-ink`        | `#1b2f47`                        | Informational text                                               |
+| `--color-chart-1`                | `var(--color-chart-blue)`        | Chart series 1                                                   |
+| `--color-chart-2`                | `var(--color-chart-green)`       | Chart series 2 (categorical / secondary series)                  |
+| `--color-chart-3`                | `var(--color-chart-yellow)`      | Chart series 3                                                   |
+| `--color-chart-4`                | `var(--color-chart-coral)`       | Chart series 4                                                   |
+| `--color-chart-line`             | `#2c4a6e`                        | High-contrast overlaid line series (e.g. `CombinedBarLineChart`) |
 
 ---
 
@@ -149,57 +150,57 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 
 Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter indicators.
 
-| Token | Default | Role |
-|---|---|---|
-| `--color-bg-edit-strip` | `#ecf0fb` | Staged row-meta annotation strip background |
-| `--color-bg-filter-indicator` | `#fef9e8` | Active bulk-filter banner background |
-| `--color-border-filter-indicator` | `#f0d56b` | Active bulk-filter banner border |
-| `--color-border-filter-indicator-strong` | `#d4b85b` | Active bulk-filter banner strong border |
-| `--color-text-filter-indicator` | `#7a5b00` | Active bulk-filter banner text |
-| `--color-text-filter-indicator-strong` | `#5a4400` | Active bulk-filter banner emphasized text |
+| Token                                    | Default   | Role                                        |
+| ---------------------------------------- | --------- | ------------------------------------------- |
+| `--color-bg-edit-strip`                  | `#eef3f8` | Staged row-meta annotation strip background |
+| `--color-bg-filter-indicator`            | `#fef4e6` | Active bulk-filter banner background        |
+| `--color-border-filter-indicator`        | `#e6c48a` | Active bulk-filter banner border            |
+| `--color-border-filter-indicator-strong` | `#c99d4e` | Active bulk-filter banner strong border     |
+| `--color-text-filter-indicator`          | `#854d0e` | Active bulk-filter banner text              |
+| `--color-text-filter-indicator-strong`   | `#5c3409` | Active bulk-filter banner emphasized text   |
 
 ---
 
 ## 4. Typography Tokens
 
-| Token | Default | Role |
-|---|---|---|
-| `--font-ui` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`) |
-| `--font-ui-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
-| `--font-sans` | `"Inter", ui-sans-serif, system-ui, sans-serif` | Compatibility font token (Arrusted UI components read `--font-ui`) |
-| `--font-mono` | `ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`) |
-| `--font-weight-normal` | `400` | Regular weight |
-| `--font-weight-medium` | `500` | Medium weight |
-| `--font-weight-semibold` | `600` | Semibold weight |
-| `--text-micro` | `11px` | Micro labels |
-| `--text-caption` | `12px` | Captions & helper text |
-| `--text-control-xs` | `12px` | Extra-small control text |
-| `--text-control-sm` | `13px` | Small control text |
-| `--text-control-md` | `14px` | Default control text |
-| `--text-control-lg` | `15px` | Large control text |
-| `--text-body` | `14px` | Body copy |
-| `--text-badge-xs` | `10px` | Compact badge text |
-| `--text-record-detail-meta` | `10px` | Record detail metadata |
-| `--text-record-detail-title` | `24px` | Record detail heading |
-| `--text-title` | `16px` | Card / panel title |
-| `--text-section-title` | `18px` | Section heading |
-| `--text-page-title` | `32px` | Page title |
-| `--text-display-sm` | `32px` | Compact display figure |
-| `--leading-micro` | `16px` | Line height for `--text-micro` |
-| `--leading-caption` | `20px` | Line height for `--text-caption` |
-| `--leading-body` | `20px` | Line height for `--text-body` |
-| `--leading-badge-xs` | `12px` | Line height for `--text-badge-xs` |
-| `--leading-record-detail-meta` | `12px` | Line height for record detail metadata |
-| `--leading-record-detail-title` | `36px` | Line height for record detail heading |
-| `--leading-prose` | `24px` | Line height for multi-line prose |
-| `--leading-title` | `24px` | Line height for `--text-title` |
-| `--leading-section-title` | `28px` | Line height for `--text-section-title` |
-| `--leading-page-title` | `48px` | Line height for `--text-page-title` |
-| `--tracking-normal` | `0` | Default letter spacing |
-| `--tracking-label` | `0.06em` | Uppercase label tracking |
-| `--tracking-micro` | `0.08em` | Micro uppercase tracking |
-| `--tracking-ui-tight` | `-0.02em` | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`) |
-| `--tracking-tight` | `-0.02em` | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`) |
+| Token                           | Default                                                               | Role                                                                                              |
+| ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `--font-ui`                     | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`)                       |
+| `--font-ui-mono`                | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
+| `--font-sans`                   | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Compatibility font token (Arrusted UI components read `--font-ui`)                                |
+| `--font-mono`                   | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`)                      |
+| `--font-weight-normal`          | `400`                                                                 | Regular weight                                                                                    |
+| `--font-weight-medium`          | `500`                                                                 | Medium weight                                                                                     |
+| `--font-weight-semibold`        | `600`                                                                 | Semibold weight                                                                                   |
+| `--text-micro`                  | `11px`                                                                | Micro labels                                                                                      |
+| `--text-caption`                | `12px`                                                                | Captions & helper text                                                                            |
+| `--text-control-xs`             | `12px`                                                                | Extra-small control text                                                                          |
+| `--text-control-sm`             | `13px`                                                                | Small control text                                                                                |
+| `--text-control-md`             | `14px`                                                                | Default control text                                                                              |
+| `--text-control-lg`             | `15px`                                                                | Large control text                                                                                |
+| `--text-body`                   | `14px`                                                                | Body copy                                                                                         |
+| `--text-badge-xs`               | `10px`                                                                | Compact badge text                                                                                |
+| `--text-record-detail-meta`     | `10px`                                                                | Record detail metadata                                                                            |
+| `--text-record-detail-title`    | `24px`                                                                | Record detail heading                                                                             |
+| `--text-title`                  | `16px`                                                                | Card / panel title                                                                                |
+| `--text-section-title`          | `18px`                                                                | Section heading                                                                                   |
+| `--text-page-title`             | `32px`                                                                | Page title                                                                                        |
+| `--text-display-sm`             | `32px`                                                                | Compact display figure                                                                            |
+| `--leading-micro`               | `16px`                                                                | Line height for `--text-micro`                                                                    |
+| `--leading-caption`             | `20px`                                                                | Line height for `--text-caption`                                                                  |
+| `--leading-body`                | `20px`                                                                | Line height for `--text-body`                                                                     |
+| `--leading-badge-xs`            | `12px`                                                                | Line height for `--text-badge-xs`                                                                 |
+| `--leading-record-detail-meta`  | `12px`                                                                | Line height for record detail metadata                                                            |
+| `--leading-record-detail-title` | `36px`                                                                | Line height for record detail heading                                                             |
+| `--leading-prose`               | `24px`                                                                | Line height for multi-line prose                                                                  |
+| `--leading-title`               | `24px`                                                                | Line height for `--text-title`                                                                    |
+| `--leading-section-title`       | `28px`                                                                | Line height for `--text-section-title`                                                            |
+| `--leading-page-title`          | `48px`                                                                | Line height for `--text-page-title`                                                               |
+| `--tracking-normal`             | `0`                                                                   | Default letter spacing                                                                            |
+| `--tracking-label`              | `0.06em`                                                              | Uppercase label tracking                                                                          |
+| `--tracking-micro`              | `0.08em`                                                              | Micro uppercase tracking                                                                          |
+| `--tracking-ui-tight`           | `-0.02em`                                                             | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`)         |
+| `--tracking-tight`              | `-0.02em`                                                             | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`)            |
 
 ---
 
@@ -207,73 +208,73 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 ### Spacing
 
-| Token | Default |
-|---|---|
-| `--space-px` | `1px` |
-| `--space-0` | `0` |
-| `--space-0-5` | `2px` |
-| `--space-1` | `4px` |
-| `--space-1-5` | `6px` |
-| `--space-2` | `8px` |
-| `--space-2-5` | `10px` |
-| `--space-3` | `12px` |
-| `--space-4` | `16px` |
-| `--space-5` | `20px` |
-| `--space-6` | `24px` |
-| `--space-8` | `32px` |
+| Token               | Default          |
+| ------------------- | ---------------- |
+| `--space-px`        | `1px`            |
+| `--space-0`         | `0`              |
+| `--space-0-5`       | `2px`            |
+| `--space-1`         | `4px`            |
+| `--space-1-5`       | `6px`            |
+| `--space-2`         | `8px`            |
+| `--space-2-5`       | `10px`           |
+| `--space-3`         | `12px`           |
+| `--space-4`         | `16px`           |
+| `--space-5`         | `20px`           |
+| `--space-6`         | `24px`           |
+| `--space-8`         | `32px`           |
 | `--space-control-x` | `var(--space-3)` |
 | `--space-control-y` | `var(--space-2)` |
 
 ### Border Radii
 
-| Token | Default | Role |
-|---|---|---|
-| `--radius-ui-xs` | `4px` | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`) |
-| `--radius-xs` | `4px` | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
-| `--radius-badge` | `6px` | Badges, status pills, tags, and KPI pills |
-| `--radius-control` | `6px` | Buttons, inputs, selects |
-| `--radius-panel` | `10px` | Popovers, menus |
-| `--radius-shell` | `12px` | App shell containers |
-| `--radius-card` | `10px` | Standard cards |
-| `--radius-banner` | `12px` | Status & summary banners |
-| `--radius-card-lg` | `14px` | Large dashboard cards |
-| `--radius-record-detail-panel` | `12px` | Record detail drawer / panel |
-| `--radius-pill` | `9999px` | Circular dots, avatars, switches, and rounded pill chips |
+| Token                          | Default  | Role                                                                                  |
+| ------------------------------ | -------- | ------------------------------------------------------------------------------------- |
+| `--radius-ui-xs`               | `4px`    | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`)   |
+| `--radius-xs`                  | `4px`    | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
+| `--radius-badge`               | `6px`    | Badges, status pills, tags, and KPI pills                                             |
+| `--radius-control`             | `6px`    | Buttons, inputs, selects                                                              |
+| `--radius-panel`               | `10px`   | Popovers, menus                                                                       |
+| `--radius-shell`               | `12px`   | App shell containers                                                                  |
+| `--radius-card`                | `10px`   | Standard cards                                                                        |
+| `--radius-banner`              | `12px`   | Status & summary banners                                                              |
+| `--radius-card-lg`             | `14px`   | Large dashboard cards                                                                 |
+| `--radius-record-detail-panel` | `12px`   | Record detail drawer / panel                                                          |
+| `--radius-pill`                | `9999px` | Circular dots, avatars, switches, and rounded pill chips                              |
 
 ### Shadows
 
-| Token | Default | Role |
-|---|---|---|
-| `--shadow-subtle` | `0 1px 2px rgba(41, 41, 41, 0.06)` | Hairline surface lift |
-| `--shadow-control` | `0 2px 8px rgba(99, 102, 241, 0.2)` | Primary control emphasis |
-| `--shadow-control-raised` | `0 2px 1px rgba(0, 0, 0, 0.06)` | Raised button / segmented control |
-| `--shadow-raised` | `0 4px 24px rgba(0, 0, 0, 0.08)` | Floating popovers & menus |
-| `--shadow-card` | `0 10px 30px rgba(41, 41, 41, 0.08)` | Modals & elevated cards |
-| `--shadow-card-soft` | `0 1px 12px 1px rgba(68, 102, 136, 0.04)` | Soft dashboard card lift |
-| `--shadow-banner` | `0 1px 6px rgba(68, 102, 136, 0.04)` | Soft banner lift |
+| Token                     | Default                                                                     | Role                                  |
+| ------------------------- | --------------------------------------------------------------------------- | ------------------------------------- |
+| `--shadow-subtle`         | `0 1px 2px rgba(24, 24, 27, 0.05)`                                          | Hairline surface lift                 |
+| `--shadow-control`        | `0 1px 2px rgba(27, 47, 71, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14)` | Primary control emphasis              |
+| `--shadow-control-raised` | `0 1px 2px rgba(24, 24, 27, 0.08)`                                          | Raised button / segmented control     |
+| `--shadow-raised`         | `0 1px 2px rgba(24, 24, 27, 0.05), 0 8px 24px -12px rgba(24, 24, 27, 0.12)` | Floating popovers & elevated surfaces |
+| `--shadow-card`           | `0 10px 30px rgba(41, 41, 41, 0.08)`                                        | Modals & elevated cards               |
+| `--shadow-card-soft`      | `0 1px 12px 1px rgba(68, 102, 136, 0.04)`                                   | Soft dashboard card lift              |
+| `--shadow-banner`         | `0 1px 6px rgba(68, 102, 136, 0.04)`                                        | Soft banner lift                      |
 
 ### Focus Ring & Z-Index
 
-| Token | Default | Role |
-|---|---|---|
-| `--ring-focus-width` | `2px` | `:focus-visible` outline width |
-| `--ring-focus-offset` | `2px` | `:focus-visible` outline offset |
-| `--z-popover` | `40` | Popovers, menus, pickers |
-| `--z-overlay` | `50` | Modals, drawers, sheets |
+| Token                 | Default | Role                            |
+| --------------------- | ------- | ------------------------------- |
+| `--ring-focus-width`  | `2px`   | `:focus-visible` outline width  |
+| `--ring-focus-offset` | `2px`   | `:focus-visible` outline offset |
+| `--z-popover`         | `40`    | Popovers, menus, pickers        |
+| `--z-overlay`         | `50`    | Modals, drawers, sheets         |
 
 ### Motion
 
-| Token | Default | Role |
-|---|---|---|
-| `--duration-fast` | `120ms` | Quick state & exit transitions |
-| `--duration-press` | `120ms` | Button press & hover transitions |
-| `--duration-tooltip` | `150ms` | Tooltip enter/exit transition |
-| `--duration-popover` | `160ms` | Popover enter transition |
-| `--duration-medium` | `200ms` | Modal enter & standard surface transitions |
-| `--duration-sheet` | `220ms` | Sheet slide-in transition |
-| `--ease-standard` | `cubic-bezier(0.2, 0.8, 0.2, 1)` | Legacy standard easing curve |
-| `--ease-out` | `cubic-bezier(0.23, 1, 0.32, 1)` | Decisive deceleration for enters, exits, popovers, and press feedback |
-| `--ease-in-out` | `cubic-bezier(0.77, 0, 0.175, 1)` | Symmetric curve for on-screen morphs (e.g. sliding segmented indicator) |
+| Token                | Default                           | Role                                                                    |
+| -------------------- | --------------------------------- | ----------------------------------------------------------------------- |
+| `--duration-fast`    | `120ms`                           | Quick state & exit transitions                                          |
+| `--duration-press`   | `120ms`                           | Button press & hover transitions                                        |
+| `--duration-tooltip` | `150ms`                           | Tooltip enter/exit transition                                           |
+| `--duration-popover` | `160ms`                           | Popover enter transition                                                |
+| `--duration-medium`  | `200ms`                           | Modal enter & standard surface transitions                              |
+| `--duration-sheet`   | `220ms`                           | Sheet slide-in transition                                               |
+| `--ease-standard`    | `cubic-bezier(0.2, 0.8, 0.2, 1)`  | Legacy standard easing curve                                            |
+| `--ease-out`         | `cubic-bezier(0.23, 1, 0.32, 1)`  | Decisive deceleration for enters, exits, popovers, and press feedback   |
+| `--ease-in-out`      | `cubic-bezier(0.77, 0, 0.175, 1)` | Symmetric curve for on-screen morphs (e.g. sliding segmented indicator) |
 
 ---
 

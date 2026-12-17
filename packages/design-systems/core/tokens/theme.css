@@ -1,56 +1,57 @@
 @import "tailwindcss";
 
 @theme {
-  /* Value tokens. Apps may remap these without changing component code. */
-  --color-blue-500: #4f5bd5;
-  --color-blue-600: #414cc2;
-  --color-blue-700: #3640a8;
-  --color-blue-50: #eef0ff;
-  --color-ink-900: #292929;
-  --color-ink-700: #4e5253;
-  --color-ink-500: #747778;
-  --color-ink-300: #a9adaf;
-  --color-canvas: #fafaf9;
-  --color-surface: #fefefe;
-  --color-border: rgba(41, 41, 41, 0.08);
-  --color-ink-border-strong: rgba(41, 41, 41, 0.16);
-  --color-success: #17b196;
-  --color-success-bg: #e6fbf7;
-  --color-success-ink: #087463;
-  --color-warning: #eb8526;
-  --color-warning-bg: #ffeede;
-  --color-warning-ink: #9a4a09;
-  --color-danger: #f45d48;
-  --color-danger-bg: #ffebe9;
-  --color-danger-ink: #a72f20;
-  --color-chart-yellow: #f0b24a;
-  --color-chart-green: #17b196;
-  --color-chart-blue: #8192ff;
-  --color-chart-coral: #cf6045;
+  /* Value tokens — clean neutral gray ramp with calm deep slate-blue accent. */
+  --color-blue-500: #2c4a6e;
+  --color-blue-600: #223b59;
+  --color-blue-700: #1b2f47;
+  --color-blue-50: #eef3f8;
+  --color-ink-900: #18181b;
+  --color-ink-700: #52525b;
+  --color-ink-500: #6b7280;
+  --color-ink-300: #a1a1aa;
+  --color-canvas: #f8f9fa;
+  --color-surface: #ffffff;
+  --color-border: #e5e7eb;
+  --color-ink-border-strong: #d1d5db;
+  --color-success: #1f7a5a;
+  --color-success-bg: #eaf6f0;
+  --color-success-ink: #155840;
+  --color-warning: #b4690e;
+  --color-warning-bg: #fef4e6;
+  --color-warning-ink: #854d0e;
+  --color-danger: #c43d2b;
+  --color-danger-bg: #fdeceb;
+  --color-danger-ink: #992a1c;
+  --color-signal: #d9532f;
+  --color-chart-yellow: #d19428;
+  --color-chart-green: #1f7a5a;
+  --color-chart-blue: #2c4a6e;
+  --color-chart-coral: #d9532f;
 
   /* Semantic tokens. Components reference these, not value tokens. */
   --color-bg-page: var(--color-canvas);
   --color-bg-surface: var(--color-surface);
-  --color-bg-subtle: #f8f8f8;
-  --color-bg-selected: #eef0ff;
-  --color-bg-hover: rgba(41, 41, 41, 0.04);
-  --color-bg-muted: rgba(41, 41, 41, 0.06);
-  --color-bg-accent-soft: #eef0ff;
-  --color-bg-pill-subtle: rgba(41, 41, 41, 0.05);
-  --color-bg-skeleton: rgba(41, 41, 41, 0.08);
-  --color-bg-toggle-off: rgba(41, 41, 41, 0.16);
-  --color-bg-overlay: rgba(41, 41, 41, 0.18);
-  --color-bg-canvas-grid: rgba(245, 246, 247, 0.96);
-  --color-canvas-grid-dot: rgba(156, 163, 175, 0.26);
-  --color-bg-translucent-surface: rgba(254, 254, 254, 0.9);
+  --color-bg-subtle: #f4f5f7;
+  --color-bg-selected: #eef3f8;
+  --color-bg-hover: rgba(24, 24, 27, 0.04);
+  --color-bg-muted: #eceef2;
+  --color-bg-accent-soft: #eef3f8;
+  --color-bg-pill-subtle: rgba(24, 24, 27, 0.05);
+  --color-bg-skeleton: rgba(24, 24, 27, 0.08);
+  --color-bg-toggle-off: rgba(24, 24, 27, 0.16);
+  --color-bg-overlay: rgba(24, 24, 27, 0.22);
+  --color-bg-canvas-grid: rgba(244, 245, 247, 0.96);
+  --color-canvas-grid-dot: rgba(156, 163, 175, 0.28);
+  --color-bg-translucent-surface: rgba(255, 255, 255, 0.94);
   --color-text-primary: var(--color-ink-900);
   --color-text-secondary: var(--color-ink-700);
   --color-text-muted: var(--color-ink-500);
   --color-text-disabled: var(--color-ink-300);
-  --color-text-inverse: var(--color-surface);
-  --color-action-primary: #4f5bd5;
-  --color-action-primary-hover: #414cc2;
-  --color-action-primary-ink: #3640a8;
+  --color-text-inverse: #ffffff;
+  --color-action-primary: #2c4a6e;
+  --color-action-primary-hover: #223b59;
+  --color-action-primary-ink: #1b2f47;
   --color-border-subtle: var(--color-border);
   --color-border-strong: var(--color-ink-border-strong);
   --color-status-success: var(--color-success);
@@ -63,36 +64,28 @@
   --color-status-danger-bg: var(--color-danger-bg);
   --color-status-danger-ink: var(--color-danger-ink);
   /* Informational tone. Soft badges and banners pair a tinted fill with the
-     darker ink, because the brand blue on white is too light for small text. */
-  --color-status-info: #4f5bd5;
-  --color-status-info-bg: #eef0ff;
-  --color-status-info-ink: #3640a8;
+     darker slate-blue ink for crisp contrast on neutral surfaces. */
+  --color-status-info: #2c4a6e;
+  --color-status-info-bg: #eef3f8;
+  --color-status-info-ink: #1b2f47;
   --color-chart-1: var(--color-chart-blue);
   --color-chart-2: var(--color-chart-green);
   --color-chart-3: var(--color-chart-yellow);
   --color-chart-4: var(--color-chart-coral);
-  --color-chart-line: #087463;
+  --color-chart-line: #2c4a6e;
 
-  /* Editable-grid surface tokens. The row-meta strip beneath any row with
-   * stages renders in `edit-strip-bg` (slate, distinct from the lavender of
-   * dirty cells so the eye reads "annotation" not "another dirty cell"); its
-   * left-accent uses `--color-action-primary`.
-   *
-   * The bulk-filter indicator above the grid renders in the warning-flavored
-   * `filter-indicator-*` triplet — different from `--color-status-warning-*`
-   * because the indicator is informational ("you're filtered to this group"),
-   * not a warning state. */
-  --color-bg-edit-strip: #ecf0fb;
-  --color-bg-filter-indicator: #fef9e8;
-  --color-border-filter-indicator: #f0d56b;
-  --color-border-filter-indicator-strong: #d4b85b;
-  --color-text-filter-indicator: #7a5b00;
-  --color-text-filter-indicator-strong: #5a4400;
+  /* Editable-grid surface tokens. */
+  --color-bg-edit-strip: #eef3f8;
+  --color-bg-filter-indicator: #fef4e6;
+  --color-border-filter-indicator: #e6c48a;
+  --color-border-filter-indicator-strong: #c99d4e;
+  --color-text-filter-indicator: #854d0e;
+  --color-text-filter-indicator-strong: #5c3409;
 
-  --font-ui: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-ui-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --font-ui: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-ui-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --font-sans: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -154,10 +147,10 @@
   --radius-card-lg: 14px;
   --radius-record-detail-panel: 12px;
   --radius-pill: 9999px;
-  --shadow-raised: 0 4px 24px rgba(0, 0, 0, 0.08);
-  --shadow-control: 0 2px 8px rgba(99, 102, 241, 0.2);
-  --shadow-control-raised: 0 2px 1px rgba(0, 0, 0, 0.06);
-  --shadow-subtle: 0 1px 2px rgba(41, 41, 41, 0.06);
+  --shadow-raised: 0 1px 2px rgba(24, 24, 27, 0.05), 0 8px 24px -12px rgba(24, 24, 27, 0.12);
+  --shadow-control: 0 1px 2px rgba(27, 47, 71, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --shadow-control-raised: 0 1px 2px rgba(24, 24, 27, 0.08);
+  --shadow-subtle: 0 1px 2px rgba(24, 24, 27, 0.05);
   --shadow-card: 0 10px 30px rgba(41, 41, 41, 0.08);
   /* The dashboard shadows are a hairline lift, not a drop: on a page this pale
      a heavy shadow reads as a modal rather than as a card. */
@@ -687,6 +680,126 @@
 .checkbox:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+/* Tactile Braun/Instrument range slider with petrol filled progress track,
+ * 18px hit area, and brushed rectangular thumb with signal-orange index line
+ * (WebKit + Firefox parity). Consumers set `--ds-slider-pct` inline. */
+.ds-slider {
+  --ds-slider-pct: 0%;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.ds-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--color-action-primary) var(--ds-slider-pct),
+    #d8dce3 var(--ds-slider-pct)
+  );
+  box-shadow: inset 0 1px 0 rgba(24, 24, 27, 0.06);
+}
+
+.ds-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #d8dce3;
+  box-shadow: inset 0 1px 0 rgba(24, 24, 27, 0.06);
+}
+
+.ds-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-action-primary);
+}
+
+.ds-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 18px;
+  margin-top: -7px;
+  border: 1px solid #b4bac4;
+  border-radius: 4px;
+  background:
+    linear-gradient(
+        to right,
+        transparent calc(50% - 0.75px),
+        var(--color-signal) calc(50% - 0.75px),
+        var(--color-signal) calc(50% + 0.75px),
+        transparent calc(50% + 0.75px)
+      )
+      center / 100% 9px no-repeat,
+    linear-gradient(#ffffff, #f1f3f5);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.16);
+  transition:
+    border-color var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-press) var(--ease-out);
+}
+
+.ds-slider:hover::-webkit-slider-thumb {
+  border-color: var(--color-action-primary);
+}
+
+.ds-slider:active::-webkit-slider-thumb {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 1px 2px rgba(22, 32, 30, 0.18),
+    0 0 0 3px color-mix(in srgb, var(--color-action-primary) 18%, transparent);
+}
+
+.ds-slider:focus-visible::-webkit-slider-thumb {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 1px 2px rgba(22, 32, 30, 0.18),
+    0 0 0 3px color-mix(in srgb, var(--color-action-primary) 24%, transparent);
+}
+
+.ds-slider::-moz-range-thumb {
+  width: 14px;
+  height: 18px;
+  border: 1px solid #b4bac4;
+  border-radius: 4px;
+  background:
+    linear-gradient(
+        to right,
+        transparent calc(50% - 0.75px),
+        var(--color-signal) calc(50% - 0.75px),
+        var(--color-signal) calc(50% + 0.75px),
+        transparent calc(50% + 0.75px)
+      )
+      center / 100% 9px no-repeat,
+    linear-gradient(#ffffff, #f1f3f5);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.16);
+  transition:
+    border-color var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-press) var(--ease-out);
+}
+
+.ds-slider:hover::-moz-range-thumb {
+  border-color: var(--color-action-primary);
+}
+
+.ds-slider:active::-moz-range-thumb {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 1px 2px rgba(22, 32, 30, 0.18),
+    0 0 0 3px color-mix(in srgb, var(--color-action-primary) 18%, transparent);
+}
+
+.ds-slider:focus-visible::-moz-range-thumb {
+  border-color: var(--color-action-primary);
+  box-shadow:
+    0 1px 2px rgba(22, 32, 30, 0.18),
+    0 0 0 3px color-mix(in srgb, var(--color-action-primary) 24%, transparent);
 }
 
 /* Document view and document generator. The page keeps a 68ch measure and a
