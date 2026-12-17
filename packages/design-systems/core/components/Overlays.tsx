@@ -434,7 +434,7 @@ export function Tooltip(props: TooltipProps) {
         hide();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && open) {
+        if (event.key === "Escape" && (open || timerRef.current !== null)) {
           focusVisibleRef.current = false;
           hide(true);
         }

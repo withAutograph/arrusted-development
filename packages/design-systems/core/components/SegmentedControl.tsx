@@ -150,7 +150,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
       cancelAnimationFrame(raf);
       observer?.disconnect();
     };
-  }, [value, options, size, intent]);
+  }, [value, options, size, intent, className]);
 
   return (
     <div
