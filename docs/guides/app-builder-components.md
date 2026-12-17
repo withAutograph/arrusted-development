@@ -31,6 +31,7 @@ operations, domain MCP tools, and bookmarkable deep links into each view.
 | Read a document (SSR-capable)   | `MarkdownDocument`, `DocumentView`           | Supply supported Markdown content, metadata, and signatures     |
 | Open or preview a PDF           | `DocumentCard`                               | Supply authorized open/download handlers or preview URLs        |
 | Fill a document template        | `DocumentGenerator`, `document_generator`    | Handle host actions and store the merged Markdown               |
+| Quick-jump or Spotlight search  | `CommandSurface` (`⌘K`)                      | Supply local items with optional inline previews or `onSubmitQuery` |
 
 Use `RecordDetailComposition` (or `RecordDetailPanel` via `detailSlot`) inside
 `ReviewWorkspace`, which composes `RecordListDetailLayout` for side-by-side

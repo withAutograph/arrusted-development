@@ -1,6 +1,7 @@
 export * from "./as-of-date-pill";
 export * from "./Avatar";
 export * from "./Button";
+export * from "./CommandSurface";
 export * from "./ConfirmButton";
 export * from "./ConfirmDialog";
 export * from "./date-picker";
