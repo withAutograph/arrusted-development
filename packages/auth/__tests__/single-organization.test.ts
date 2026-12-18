@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { Pool } from "pg";
 import { createSingleOrganizationAuth } from "../single-organization";
 import { eligibleAgentOrganizations } from "../agent-grant";
+import { claudeFrameOrigin } from "../canvas-frame";
 import { authorize, call, register, type Realm } from "./agent-grant-fixture";
 
 const ORIGIN = "http://127.0.0.1:4555";
@@ -161,15 +162,21 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
   }, 60_000);
 
   afterAll(async () => {
-    await pool?.end();
-    if (admin) {
-      await admin.query(`drop database if exists ${dbName} with (force)`);
-      await admin.end();
-    }
-    if (startedCluster) {
-      spawnSync("pg_ctl", ["-D", path.join(scratch, "data"), "-m", "immediate", "stop"]);
-      await rm(scratch, { recursive: true, force: true });
-      startedCluster = false;
+    try {
+      await pool?.end();
+      if (admin) {
+        try {
+          await admin.query(`drop database if exists ${dbName} with (force)`);
+        } finally {
+          await admin.end();
+        }
+      }
+    } finally {
+      if (startedCluster) {
+        spawnSync("pg_ctl", ["-D", path.join(scratch, "data"), "-m", "immediate", "stop"]);
+        await rm(scratch, { recursive: true, force: true });
+        startedCluster = false;
+      }
     }
   });
 
@@ -265,6 +272,20 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
       "team",
     );
 
+    const frameRedirect = `${claudeFrameOrigin(ORIGIN, "canvas")}/steal`;
+    const blockedReq = await identity.auth.handler(
+      new Request(`${ORIGIN}/api/auth/request-password-reset`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN },
+        body: JSON.stringify({
+          email: "member1@example.test",
+          redirectTo: frameRedirect,
+        }),
+      }),
+    );
+    expect(blockedReq.status).toBe(403);
+    expect(resetDeliveries.length).toBe(0);
+
     const reqRes = await identity.auth.handler(
       new Request(`${ORIGIN}/api/auth/request-password-reset`, {
         method: "POST",
@@ -278,6 +299,15 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     expect(reqRes.status, await reqRes.text()).toBe(200);
     expect(resetDeliveries.length).toBe(1);
     expect(resetDeliveries[0]!.email).toBe("member1@example.test");
+
+    const blockedCallback = await identity.auth.handler(
+      new Request(
+        `${ORIGIN}/api/auth/reset-password/${encodeURIComponent(resetDeliveries[0]!.token)}?callbackURL=${encodeURIComponent(frameRedirect)}`,
+        { method: "GET" },
+      ),
+    );
+    expect(blockedCallback.status).toBe(403);
+    expect(blockedCallback.headers.get("location")).toBeNull();
 
     const resetRes = await identity.auth.handler(
       new Request(`${ORIGIN}/api/auth/reset-password`, {

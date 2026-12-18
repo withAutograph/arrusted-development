@@ -35,7 +35,11 @@ export type SingleOrganizationAuthConfig = {
 };
 
 export type BaseSingleOrgAuthOptions = {
-  extraTrustedOrigins?: readonly string[];
+  /**
+   * Optional factory invoked after base input validation, returning a per-request
+   * list of additional trusted origins (e.g. scoped strictly to specific endpoints).
+   */
+  extraTrustedOrigins?: () => (request?: Request) => readonly string[];
   extraPlugins?: (database: Pool) => BetterAuthPlugin[];
 };
 
@@ -72,13 +76,19 @@ export function createBaseSingleOrgAuth(
     throw new Error("resetPasswordTokenExpiresIn must be an integer between 60 and 86400 seconds.");
   }
   const passwordResetEnabled = typeof input.sendResetPassword === "function";
+  const resolveExtraTrustedOrigins = options.extraTrustedOrigins?.();
 
   const auth = betterAuth({
     appName: input.name,
     baseURL: input.origin,
     database,
     secret: input.secret,
-    trustedOrigins: [input.origin, ...(options.extraTrustedOrigins ?? [])],
+    trustedOrigins: resolveExtraTrustedOrigins
+      ? (request) => [input.origin, ...resolveExtraTrustedOrigins(request)]
+      : [input.origin],
+    advanced: {
+      disableOriginCheck: false,
+    },
     emailAndPassword: {
       enabled: true,
       disableSignUp: !allowSignUp,

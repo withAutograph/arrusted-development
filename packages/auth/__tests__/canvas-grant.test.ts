@@ -209,9 +209,19 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
       expect(() => readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: `${FRAME}/path` })).toThrow();
       const claude = claudeFrameOrigin(ORIGIN, APP);
       expect(claude).toMatch(/^https:\/\/[0-9a-f]{32}\.claudemcpcontent\.com$/u);
-      const trusted = identity.auth.options.trustedOrigins as string[];
-      expect(trusted).toContain(FRAME);
-      expect(trusted).toContain(claude);
+      const trustedOrigins = identity.auth.options.trustedOrigins as (
+        request?: Request,
+      ) => string[];
+      for (const endpoint of CANVAS_AUTH_ENDPOINTS) {
+        const trusted = trustedOrigins(new Request(`${ORIGIN}${endpoint}`, { method: "POST" }));
+        expect(trusted).toContain(FRAME);
+        expect(trusted).toContain(claude);
+      }
+      const resetTrusted = trustedOrigins(
+        new Request(`${ORIGIN}/api/auth/request-password-reset`, { method: "POST" }),
+      );
+      expect(resetTrusted).toEqual([ORIGIN]);
+      expect(trustedOrigins(undefined)).toEqual([ORIGIN]);
     });
 
     test("CORS answers the frame on device and token endpoints only, strips cookies, and omits credentials", async () => {
