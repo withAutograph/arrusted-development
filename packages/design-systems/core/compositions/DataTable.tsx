@@ -281,7 +281,7 @@ function DataTableCellContent(props: {
         <a
           href={value.href}
           className={cx(
-            "rounded-[var(--radius-ui-xs)] font-[var(--font-weight-medium)] text-[var(--color-action-primary-ink)] underline-offset-2 hover:underline",
+            "rounded-[var(--radius-ui-xs)] font-[var(--font-weight-medium)] text-[var(--color-link)] underline-offset-2 hover:text-[var(--color-link-hover)] hover:underline",
             focusRing,
           )}
         >

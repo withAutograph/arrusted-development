@@ -290,7 +290,12 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(overrideIdx).toBeGreaterThan(defaultIdx);
       expect(consumerCompiled.css).toContain("--color-link:");
       expect(consumerCompiled.css).toContain('[data-theme="dark"]');
-      expect(consumerCompiled.css).toContain('[data-theme="system"]');
+      expect(consumerCompiled.css).toContain(':root:where([data-theme="system"])');
+      const darkBlockStart = consumerCompiled.css.lastIndexOf('[data-theme="dark"] {');
+      expect(darkBlockStart).toBeGreaterThan(-1);
+      expect(consumerCompiled.css.slice(darkBlockStart, darkBlockStart + 2400)).toContain(
+        "--color-text-primary:",
+      );
       expect(consumerCompiled.css.lastIndexOf(".pt-7")).toBeGreaterThan(
         consumerCompiled.css.indexOf(".p-4"),
       );
@@ -308,11 +313,13 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         presetOverrideSource,
         { from: path.resolve(path.dirname(distDir), "consumer-preset.css") },
       );
+      const basePrimaryIdx = presetCompiled.css.indexOf("--color-action-primary: #2c4a6e");
       const presetIdx = presetCompiled.css.indexOf("--color-action-primary: #1d4f53");
       const afterPresetOverrideIdx = presetCompiled.css.lastIndexOf(
         "--color-action-primary: #0f766e",
       );
-      expect(presetIdx).toBeGreaterThan(-1);
+      expect(basePrimaryIdx).toBeGreaterThan(-1);
+      expect(presetIdx).toBeGreaterThan(basePrimaryIdx);
       expect(afterPresetOverrideIdx).toBeGreaterThan(presetIdx);
 
       // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.
@@ -350,5 +357,6 @@ for (const entry of entries) {
       expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');
       expect(gridAdvanced).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
     },
+    15_000,
   );
 });

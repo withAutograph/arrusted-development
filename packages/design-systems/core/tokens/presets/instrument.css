@@ -13,7 +13,7 @@
  *   @import "tailwindcss";
  */
 @layer theme {
-  :root {
+  :root:where(:not([data-theme="dark"]):not([data-theme="system"])) {
     --color-ink-900: #16201e;
     --color-ink-700: #4b5653;
     --color-ink-500: #5c6460;
@@ -55,8 +55,6 @@
     --color-action-primary: #1d4f53;
     --color-action-primary-hover: #174044;
     --color-action-primary-ink: #133a3d;
-    --color-link: var(--color-action-primary);
-    --color-link-hover: var(--color-action-primary-hover);
     --color-status-info: #1d4f53;
     --color-status-info-bg: #e7efee;
     --color-status-info-ink: #133a3d;

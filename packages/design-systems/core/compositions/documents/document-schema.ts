@@ -11,7 +11,7 @@ export const DOCUMENT_MARKDOWN_OPTIONS = {
 } as const;
 
 export const DOCUMENT_PROSE_CLASS =
-  "min-h-[180px] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-body)] leading-[var(--leading-prose)] text-[var(--color-text-primary)] outline-none [&_a]:text-[var(--color-action-primary-ink)] [&_a]:underline [&_h1]:mb-[var(--space-4)] [&_h1]:text-[length:var(--text-page-title)] [&_h1]:font-[var(--font-weight-semibold)] [&_h2]:mb-[var(--space-3)] [&_h2]:text-[length:var(--text-section-title)] [&_h2]:font-[var(--font-weight-semibold)] [&_h3]:mb-[var(--space-2)] [&_h3]:text-[length:var(--text-title)] [&_h3]:font-[var(--font-weight-semibold)] [&_ol]:list-decimal [&_ol]:pl-[var(--space-6)] [&_p]:mb-[var(--space-3)] [&_ul]:list-disc [&_ul]:pl-[var(--space-6)]";
+  "min-h-[180px] px-[var(--space-4)] py-[var(--space-3)] text-[length:var(--text-body)] leading-[var(--leading-prose)] text-[var(--color-text-primary)] outline-none [&_a]:text-[var(--color-link)] [&_a:hover]:text-[var(--color-link-hover)] [&_a]:underline [&_h1]:mb-[var(--space-4)] [&_h1]:text-[length:var(--text-page-title)] [&_h1]:font-[var(--font-weight-semibold)] [&_h2]:mb-[var(--space-3)] [&_h2]:text-[length:var(--text-section-title)] [&_h2]:font-[var(--font-weight-semibold)] [&_h3]:mb-[var(--space-2)] [&_h3]:text-[length:var(--text-title)] [&_h3]:font-[var(--font-weight-semibold)] [&_ol]:list-decimal [&_ol]:pl-[var(--space-6)] [&_p]:mb-[var(--space-3)] [&_ul]:list-disc [&_ul]:pl-[var(--space-6)]";
 
 export function documentExtensions(openLinks: boolean) {
   return [

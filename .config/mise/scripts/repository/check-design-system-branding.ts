@@ -15,7 +15,8 @@ const RASTER_ASSETS = new Set([".gif", ".ico", ".jpeg", ".jpg", ".png", ".webp"]
 const PACKAGE_SPECIFIER = /@(?:arrusted|autograph)\/[a-z0-9._/-]+/gi;
 const CSS_VARIABLE_REFERENCE = /var\(\s*(--[a-z0-9-]+)(?=\s*[,)]|$)/g;
 const CSS_VARIABLE_DECLARATION = /(--[a-z0-9-]+)\s*:/g;
-const RAW_COLOR_LITERAL = /(?<![&\w])#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\s*\(/;
+const RAW_COLOR_LITERAL =
+  /(?<![&\w])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b|\b(?:rgba?|hsla?|oklch)\s*\(/;
 const TOKEN_GUARD_IGNORE = /token-guard-ignore/;
 const RAW_COLOR_SKIP_PATH =
   /(?:^|\/)(?:tokens|stories|__tests__)\/|\.(?:test|spec|stories)\.[a-z]+$/i;
@@ -41,27 +42,26 @@ export const checkDesignSystemBranding = (context: BoundaryContext): void => {
       );
       continue;
     }
-    if (PRODUCT_IDENTITY.test(readText(path).replace(PACKAGE_SPECIFIER, ""))) {
+    const content = readText(path);
+    if (PRODUCT_IDENTITY.test(content.replace(PACKAGE_SPECIFIER, ""))) {
       context.violations.push(
         `${relativePath}: core design-system content must not contain product identity`,
       );
     }
-  }
 
-  // Raw color guard: components and compositions must consume theme tokens
-  // rather than hardcoding hex/rgb/hsl/oklch literals outside tokens/.
-  for (const path of filesUnder(core)) {
-    const relativePath = rel(context, path);
-    if (!RAW_COLOR_EXTENSIONS.has(extname(path).toLowerCase())) continue;
+    // Raw color guard: components and compositions must consume theme tokens
+    // rather than hardcoding hex/rgb/hsl/oklch literals outside tokens/.
+    if (!RAW_COLOR_EXTENSIONS.has(extension)) continue;
     const withinCore = relativePath.replace(/^packages\/design-systems\/core\//, "");
     if (RAW_COLOR_SKIP_PATH.test(withinCore)) continue;
-    const lines = readText(path).split(/\r?\n/);
+    const lines = content.split(/\r?\n/);
     for (let idx = 0; idx < lines.length; idx += 1) {
       const line = lines[idx]!;
       if (TOKEN_GUARD_IGNORE.test(line)) continue;
       const trimmed = line.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
-      if (RAW_COLOR_LITERAL.test(line)) {
+      const codeOnly = line.replace(/\/\/.*$/, "");
+      if (RAW_COLOR_LITERAL.test(codeOnly)) {
         context.violations.push(
           `${relativePath}:${idx + 1}: raw color literal outside token layer (use a --color-* token)`,
         );

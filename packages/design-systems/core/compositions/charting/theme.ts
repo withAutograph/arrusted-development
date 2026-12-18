@@ -74,7 +74,12 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
       attributes: true,
       attributeFilter: ["class", "style", "data-theme"],
     });
-    return () => observer.disconnect();
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener?.("change", resolve);
+    return () => {
+      observer.disconnect();
+      media?.removeEventListener?.("change", resolve);
+    };
   }, []);
 
   return theme;

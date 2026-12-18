@@ -233,7 +233,7 @@ function PreviousValue(props: {
       {onFieldRevert ? (
         <button
           type="button"
-          className="text-[var(--color-action-primary)] underline"
+          className="text-[var(--color-link)] underline hover:text-[var(--color-link-hover)]"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
