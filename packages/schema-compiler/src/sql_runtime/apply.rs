@@ -763,11 +763,21 @@ begin
           'the stored change set cannot be mapped to one durable request subject'
         );
       end if;
-      -- A later write closes effective_end on the historical row, so the old
-      -- image is selected from preceding audit events rather than visibility at
-      -- the replay date. Include preceding rows in this same receipt; a
-      -- same-date ordinary event is the predecessor of its tombstone.
-      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and (($7::bigint is null and (cs.applied_order < $8 or (cs.applied_order = $8 and cs.id < $4))) or ($7::bigint is not null and (cs.applied_order < $7 or (cs.applied_order = $7 and cs.id < $4))))) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,coalesce(cs.applied_order,cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false), replay_set.applied_order, replay_set.created_order into old_row;
+      -- Reuse the canonical historical predecessor selector (including same-receipt
+      -- earlier rows and predecessors reverted after replay_set.applied_order).
+      old_row := kernel_policy_predecessor_row(
+        app,
+        customer,
+        case when model->>'kind' = 'lookup' then 'lookup_version' else kernel_apply_identifier(kernel_apply_identifier(model_id) || '_version') end,
+        version_filter,
+        row_json,
+        replay_change_set_id,
+        row_json->>'stage',
+        replay_set.applied_order,
+        replay_set.created_order,
+        false,
+        null
+      );
       old_values := case when old_row is null then null else kernel_apply_policy_record_values(kernel_apply_snapshot(old_row, model), old_row->'custom_fields', old_row->'metadata', old_row->'many_relations') end;
       new_values := kernel_apply_policy_record_values(kernel_apply_snapshot(row_json, model), row_json->'custom_fields', row_json->'metadata', row_json->'many_relations');
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
@@ -4010,30 +4020,25 @@ begin
       execute format('insert into %s (%s) values (%s)',version_table,insert_columns,insert_values)
         using version_id,record_id,app_id,customer_id,request_mode,effective_start,effective_end,change_set_id,applied_at,tombstone,case when write ? 'provenance' then write->'provenance' else null end,custom_output,snapshot,metadata_json,coalesce(many_relations_snapshot,'{}'::jsonb);
     end if;
-    -- A draft records the fields each write names (set or cleared, declared
-    -- or custom), keyed model, record and effective start: reads with
-    -- pending drafts overlay exactly these, whatever their values. A
-    -- deletion (tombstone) names no field but still records its record and
-    -- date, so those reads find the records a draft deletes.
-    if request_mode='draft' then
-      draft_written := draft_written || jsonb_build_object(model_id,
-        coalesce(draft_written->model_id,'{}'::jsonb) || jsonb_build_object(record_id::text,
-          coalesce(draft_written->model_id->(record_id::text),'{}'::jsonb) || jsonb_build_object(to_char(effective_start,'YYYY-MM-DD'),
-            case when tombstone then coalesce(draft_written->model_id->(record_id::text)->to_char(effective_start,'YYYY-MM-DD'),'[]'::jsonb) else
-            (select coalesce(jsonb_agg(distinct written.field_id order by written.field_id),'[]'::jsonb) from (
-              select jsonb_object_keys(case when jsonb_typeof(values_json)='object' then values_json else '{}'::jsonb end) field_id
-              union select jsonb_array_elements_text(clear_fields_json)
-              union select item->>'field_id' from jsonb_array_elements(case when jsonb_typeof(custom_fields_json)='array' then custom_fields_json else '[]'::jsonb end) item
-              union select jsonb_array_elements_text(clear_custom_fields_json)
-              union select '$metadata' where write ? 'metadata_patch' and write->'metadata_patch' <> 'null'::jsonb
-            ) written where written.field_id<>'__lookup_lifecycle') end)));
-    end if;
+    -- Record the fields each write names (set or cleared, declared or custom,
+    -- plus $metadata) keyed by model, record, and effective start for both
+    -- draft and mainline change sets so overlays and policy checks share one
+    -- exact written-field mask.
+    draft_written := draft_written || jsonb_build_object(model_id,
+      coalesce(draft_written->model_id,'{}'::jsonb) || jsonb_build_object(record_id::text,
+        coalesce(draft_written->model_id->(record_id::text),'{}'::jsonb) || jsonb_build_object(to_char(effective_start,'YYYY-MM-DD'),
+          case when tombstone then coalesce(draft_written->model_id->(record_id::text)->to_char(effective_start,'YYYY-MM-DD'),'[]'::jsonb) else
+          (select coalesce(jsonb_agg(distinct written.field_id order by written.field_id),'[]'::jsonb) from (
+            select jsonb_object_keys(case when jsonb_typeof(values_json)='object' then values_json else '{}'::jsonb end) field_id
+            union select jsonb_array_elements_text(clear_fields_json)
+            union select item->>'field_id' from jsonb_array_elements(case when jsonb_typeof(custom_fields_json)='array' then custom_fields_json else '[]'::jsonb end) item
+            union select jsonb_array_elements_text(clear_custom_fields_json)
+            union select '$metadata' where write ? 'metadata_patch' and write->'metadata_patch' <> 'null'::jsonb
+          ) written where written.field_id<>'__lookup_lifecycle') end)));
   end loop;
-  if request_mode='draft' then
-    update change_set set written_fields=draft_written
-    where change_set.id=apply_runtime.change_set_id and change_set.app_id=apply_runtime.app_id
-      and change_set.customer_id=apply_runtime.customer_id;
-  end if;
+  update change_set set written_fields=draft_written
+  where change_set.id=apply_runtime.change_set_id and change_set.app_id=apply_runtime.app_id
+    and change_set.customer_id=apply_runtime.customer_id;
   -- Cross-record constraints evaluate the complete planned mainline state.
   if request_mode = 'mainline' then
     select jsonb_object_agg(scoped.model_id, scoped.record_ids) into interval_scope

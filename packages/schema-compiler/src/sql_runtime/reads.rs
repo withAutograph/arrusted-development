@@ -1319,7 +1319,7 @@ begin
                 or (not $7::boolean and (v.stage not in ('mainline', 'reverted') or pcs.applied_order < vcs.applied_order or (pcs.applied_order = vcs.applied_order and pcs.id <= vcs.id)))
               )
             )
-            or (not $7::boolean and v.stage = 'reverted' and candidate.change_set_id = v.change_set_id and candidate.stage = 'reverted')
+            or (not $7::boolean and v.stage in ('reverted', 'discarded') and candidate.change_set_id = v.change_set_id and candidate.stage = v.stage)
             or (v.stage = 'draft' and candidate.change_set_id = v.change_set_id and candidate.stage = 'draft' and pcs.status = 'draft' and pcs.applied_order is null)
           )
           and (
@@ -1336,7 +1336,7 @@ begin
         order by candidate.effective_start desc,
           candidate.tombstones_record desc,
           candidate.untombstones_record desc,
-          case when candidate.stage = 'draft' then 1 else 0 end desc,
+          case when candidate.change_set_id = v.change_set_id then 1 else 0 end desc,
           case when candidate.stage in ('mainline', 'reverted') then pcs.applied_order else pcs.created_order end desc,
           candidate.id desc
         limit 1
