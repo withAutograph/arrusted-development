@@ -148,11 +148,6 @@ const resolveImport = (
 
 export const checkWorkspaceImports = (context: BoundaryContext): void => {
   const workspaces = workspace(context);
-  const csvWorkspaceRoot = join(context.packages, "csv-workspace");
-  const publicCsvWorkspaceImports = new Set([
-    "@autograph/csv-workspace",
-    "@autograph/csv-workspace/server",
-  ]);
   const scanned = [
     ...sourceFiles(context.packages).filter(
       (path) => !path.startsWith(join(context.packages, "rust-auth")) || !path.endsWith(".rs"),
@@ -174,25 +169,6 @@ export const checkWorkspaceImports = (context: BoundaryContext): void => {
           `${relativePath}: internal import \`${entry.specifier}\` resolves outside repository root`,
         );
         continue;
-      }
-      if (
-        resolved &&
-        isUnder(resolved, csvWorkspaceRoot) &&
-        !isUnder(path, csvWorkspaceRoot) &&
-        !publicCsvWorkspaceImports.has(entry.specifier)
-      ) {
-        context.violations.push(
-          `${relativePath}: consume the CSV workspace through its public client or server export, not \`${entry.specifier}\``,
-        );
-      }
-      if (
-        resolved &&
-        isUnder(path, csvWorkspaceRoot) &&
-        isUnder(resolved, join(context.root, "apps"))
-      ) {
-        context.violations.push(
-          `${relativePath}: the CSV workspace receives domain and app context from its consumer, not \`${entry.specifier}\``,
-        );
       }
     }
   }

@@ -208,8 +208,6 @@
           "@hc-client/*",
           "@autograph/hc/*",
           "@modules/*",
-          "@source-import",
-          "@source-import/*",
           "@vendor-client",
           "@vendor-client/*"
         ],
@@ -227,8 +225,6 @@
           "@hc-client/*",
           "@autograph/hc/*",
           "@modules/*",
-          "@source-import",
-          "@source-import/*",
           "@vendor-client",
           "@vendor-client/*"
         ]

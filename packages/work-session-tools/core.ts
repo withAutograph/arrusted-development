@@ -39,7 +39,7 @@ import {
   type CanvasUnit,
 } from "./layout";
 import * as schema from "./schemas";
-import { mapImportCsv } from "@autograph/csv-workspace/server";
+import { mapImportCsv } from "./import/csv";
 import { prepareRecordImport } from "./records";
 
 export type WorkSessionToolId =
