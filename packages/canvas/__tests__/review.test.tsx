@@ -196,12 +196,15 @@ describe("staged-change log", () => {
       m.removeRecord("m_project", ids.project("Field app"));
     });
     const view = await mount(memory.client, log);
-    await screen.findByText("Changed since the edit");
-    const stale = view.container.querySelector("[data-stale]") as HTMLElement;
-    expect(stale).toHaveTextContent("Mobile checkout");
-    expect(stale).toHaveTextContent("Changed since the editNow $355,000");
-    const gone = view.container.querySelector("[data-gone='record_gone']") as HTMLElement;
-    expect(within(gone).getByText("Record removed")).toBeInTheDocument();
+    await waitFor(() => {
+      const stale = view.container.querySelector("[data-stale]") as HTMLElement | null;
+      expect(stale).not.toBeNull();
+      expect(stale).toHaveTextContent("Mobile checkout");
+      expect(stale).toHaveTextContent("Changed since the editNow $355,000");
+      const gone = view.container.querySelector("[data-gone='record_gone']") as HTMLElement | null;
+      expect(gone).not.toBeNull();
+      expect(within(gone!).getByText("Record removed")).toBeInTheDocument();
+    });
   });
 
   test("shows a record's new name after someone else renames it, at the same revision", async () => {
@@ -371,7 +374,9 @@ describe("save bar", () => {
     await mount(client, saveBar);
     await userEvent.click(await screen.findByRole("button", { name: "Save 8 changes" }));
     const dialog = screen.getByRole("dialog", { name: "Check 2 changes before you Save" });
-    expect(dialog).toHaveTextContent("Mobile checkout");
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent("Mobile checkout");
+    });
     expect(dialog).toHaveTextContent("Annual budget");
     expect(dialog).toHaveTextContent("Now $355,000; Save writes $362,000.");
     // A record removed before the canvas read it has no name to show, only what it was.

@@ -120,14 +120,15 @@ describe("DataImporter UI", () => {
     fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() => {
       expect(screen.getByTestId("import-preview")).toBeTruthy();
+      expect(lockEvents.at(-1)).toBe(true);
     });
-    expect(lockEvents.at(-1)).toBe(true);
     expect(screen.getByText("1 new")).toBeTruthy();
     expect(screen.getByText("1 update")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
     await waitFor(() => {
       expect(screen.getByRole("status").textContent).toContain("2 rows saved");
+      expect(lockEvents.at(-1)).toBe(false);
     });
     expect(onSave).toHaveBeenCalledWith({
       input: frozenInput,
@@ -135,7 +136,6 @@ describe("DataImporter UI", () => {
       mode: "mainline",
     });
     expect(onComplete).toHaveBeenCalledWith({ count: 2, changeSetId: 88 });
-    expect(lockEvents.at(-1)).toBe(false);
   });
 
   it("retains frozen attempt on uncertain Save and does not unlock on a rejected retry", async () => {
@@ -381,13 +381,15 @@ describe("DataImporter UI", () => {
 
     fireEvent.change(screen.getByLabelText("Mapping name"), { target: { value: "Monthly Deals" } });
     fireEvent.click(screen.getByRole("button", { name: "Save mapping" }));
-    await waitFor(() => expect(onSaveMapping).toHaveBeenCalledOnce());
+    await waitFor(() => {
+      expect(onSaveMapping).toHaveBeenCalledOnce();
+      expect(screen.getByRole("status").textContent).toContain('Saved mapping "Monthly Deals"');
+    });
     expect(onSaveMapping.mock.calls[0]?.[0].mapping.columns).toEqual({
       Name: "title",
       Status: "stage",
       ExtraDriftCol: "",
     });
-    expect(screen.getByRole("status").textContent).toContain('Saved mapping "Monthly Deals"');
     // Newly saved mapping is immediately selectable in the picker even before host updates savedMappings prop.
     expect((screen.getByLabelText("Saved mapping") as HTMLSelectElement).value).toBe("map-2");
     expect(screen.getByRole("option", { name: "Monthly Deals" })).toBeTruthy();
