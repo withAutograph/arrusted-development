@@ -135,9 +135,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-status-danger`          | `var(--color-danger)`            | Error / danger indicator                                         |
 | `--color-status-danger-bg`       | `var(--color-danger-bg)`         | Error banner / invalid cell fill                                 |
 | `--color-status-danger-ink`      | `var(--color-danger-ink)`        | Error text                                                       |
-| `--color-status-info`            | `#2c4a6e`                        | Informational indicator                                          |
-| `--color-status-info-bg`         | `#eef3f8`                        | Informational banner / badge fill                                |
-| `--color-status-info-ink`        | `#1b2f47`                        | Informational text                                               |
+| `--color-status-info`            | `#475569`                        | Informational indicator                                          |
+| `--color-status-info-bg`         | `#f1f5f9`                        | Informational banner / badge fill                                |
+| `--color-status-info-ink`        | `#334155`                        | Informational text                                               |
 | `--color-chart-1`                | `var(--color-chart-blue)`        | Chart series 1                                                   |
 | `--color-chart-2`                | `var(--color-chart-green)`       | Chart series 2 (categorical / secondary series)                  |
 | `--color-chart-3`                | `var(--color-chart-yellow)`      | Chart series 3                                                   |

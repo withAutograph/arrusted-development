@@ -539,7 +539,7 @@ function RecordDetailSection(props: {
     >
       {section.collapsible === false ? (
         <>
-          <h3 className="m-0 p-[var(--space-6)] pb-[var(--space-2)] text-[length:var(--text-section-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)]">
+          <h3 className="m-0 p-[var(--space-6)] pb-[var(--space-2)] text-[length:var(--text-control-lg)] font-[var(--font-weight-semibold)] leading-[var(--leading-title)]">
             {section.title}
           </h3>
           {content}
@@ -553,7 +553,7 @@ function RecordDetailSection(props: {
           caretSize="md"
           caretMotion="up-down"
           className="[&[open]>summary]:pb-[var(--space-2)]"
-          summaryClassName="p-[var(--space-6)] text-[length:var(--text-section-title)] font-[var(--font-weight-medium)] leading-[var(--leading-title)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-action-primary)]"
+          summaryClassName="p-[var(--space-6)] text-[length:var(--text-control-lg)] font-[var(--font-weight-semibold)] leading-[var(--leading-title)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-action-primary)]"
         >
           {content}
         </Disclosure>
@@ -750,10 +750,10 @@ function RecordDetailItem(props: {
       >
         <dt
           className={cx(
-            "min-w-[var(--space-0)] font-[var(--font-weight-semibold)]",
+            "min-w-[var(--space-0)]",
             props.panelProps.labelEmphasis === "primary"
-              ? "text-[length:var(--text-body)] leading-[var(--leading-body)] text-[var(--color-text-primary)]"
-              : "text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]",
+              ? "font-[var(--font-weight-semibold)] text-[length:var(--text-body)] leading-[var(--leading-body)] text-[var(--color-text-primary)]"
+              : "font-[var(--font-weight-normal)] text-[length:var(--text-control-sm)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]",
           )}
         >
           {props.mode === "read" && props.panelProps.onFieldSelect ? (

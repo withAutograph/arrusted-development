@@ -96,7 +96,8 @@ describe("RecordDetailPanel", () => {
     rerender(<RecordDetailPanel {...spec} labelEmphasis="secondary" />);
     expect(screen.getByText("Count", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Count", { exact: true }).closest("dt")).toHaveClass(
-      "text-[length:var(--text-caption)]",
+      "text-[length:var(--text-control-sm)]",
+      "font-[var(--font-weight-normal)]",
       "leading-[var(--leading-caption)]",
       "text-[var(--color-text-muted)]",
     );
@@ -174,8 +175,8 @@ describe("RecordDetailPanel", () => {
   it("uses readable label typography for read-only detail fields", () => {
     render(<RecordDetailPanel {...spec} />);
     expect(screen.getByText("Name").closest("dt")).toHaveClass(
-      "text-[length:var(--text-caption)]",
-      "font-[var(--font-weight-semibold)]",
+      "text-[length:var(--text-control-sm)]",
+      "font-[var(--font-weight-normal)]",
       "text-[var(--color-text-muted)]",
     );
   });

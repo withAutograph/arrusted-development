@@ -1,6 +1,6 @@
 // Message — user + agent turns, built on assistant-ui MessagePrimitive.
 //
-// The human turn is a right-aligned lavender bubble. The agent turn is a
+// The human turn is a right-aligned neutral bubble. The agent turn is a
 // left-aligned, borderless prose block with a small sparkle avatar — the
 // playground idiom (assistant text reads as document prose, not a chat
 // bubble). Tool calls nest inside the agent turn via MessagePrimitive.Parts,
@@ -76,8 +76,8 @@ function UserMessage() {
     <MessagePrimitive.Root className={cx("flex justify-end", motion)}>
       <div
         className={cx(
-          "w-fit max-w-full rounded-[var(--radius-panel)]",
-          "bg-[var(--color-action-primary)] text-[var(--color-text-inverse)]",
+          "w-fit max-w-[80%] rounded-[var(--radius-panel)]",
+          "border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] text-[var(--color-text-primary)]",
           "px-[var(--space-4)] py-[var(--space-2-5)]",
           "text-[length:var(--text-body)] leading-[var(--leading-prose)]",
         )}

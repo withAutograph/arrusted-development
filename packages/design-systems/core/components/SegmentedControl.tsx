@@ -44,9 +44,9 @@ export type SegmentedControlProps<T extends string> = {
   /** Visual size. Defaults to "md". */
   size?: SegmentedControlSize;
   /**
-   * Active-segment treatment. Defaults to "primary" (action-primary fill +
-   * inverse text) for clearly-glanceable active state. Use "neutral" when
-   * sitting next to a primary CTA where the control shouldn't compete.
+   * Active-segment treatment. Defaults to "neutral" (raised surface pill on a
+   * subtle track) so segmented controls don't compete with primary CTAs. Pass
+   * "primary" when an explicit action-primary fill is required.
    */
   intent?: SegmentedControlIntent;
   /** Optional aria-label for the radiogroup. */
@@ -63,11 +63,7 @@ const SIZE_SEGMENT_CLASS: Record<SegmentedControlSize, string> = {
   lg: "px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--text-body)]",
 };
 
-// Wrapper inner padding for the PRIMARY intent only: a hairline so the
-// active fill has a 1px ring of bg-subtle around it. The neutral intent
-// uses NO inner padding — segments butt up against the border so the
-// active surface-on-subtle treatment reads as a tab strip, not a chip.
-// See `intent === "neutral"` branch below.
+// Hairline track inset so the active pill sits cleanly inside the outer border.
 const SIZE_GROUP_PADDING: Record<SegmentedControlSize, string> = {
   sm: "p-[var(--space-0-5)]",
   md: "p-[var(--space-0-5)]",
@@ -82,7 +78,7 @@ const SEGMENT_CLASS: Record<
 > = {
   primary: {
     group:
-      "relative inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
+      "relative inline-flex w-fit items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
     active:
       "bg-[var(--color-action-primary)] text-[var(--color-text-inverse)] font-[var(--font-weight-medium)] shadow-[var(--shadow-control)]",
     activeText: "bg-transparent text-[var(--color-text-inverse)] font-[var(--font-weight-medium)]",
@@ -92,18 +88,18 @@ const SEGMENT_CLASS: Record<
   },
   neutral: {
     group:
-      "relative inline-flex items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
+      "relative inline-flex w-fit items-center rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
     active:
-      "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-[var(--font-weight-medium)] shadow-[var(--shadow-control)]",
+      "bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-[var(--font-weight-medium)] shadow-[var(--shadow-subtle)]",
     activeText: "bg-transparent text-[var(--color-text-primary)] font-[var(--font-weight-medium)]",
-    thumb: "bg-[var(--color-bg-surface)] shadow-[var(--shadow-control)]",
+    thumb: "bg-[var(--color-bg-surface)] shadow-[var(--shadow-subtle)]",
     inactive:
       "bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]",
   },
 };
 
 export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>) {
-  const { value, onChange, options, size = "md", intent = "primary", ariaLabel, className } = props;
+  const { value, onChange, options, size = "md", intent = "neutral", ariaLabel, className } = props;
   const tokens = SEGMENT_CLASS[intent];
   const groupRef = useRef<HTMLDivElement | null>(null);
   const [thumb, setThumb] = useState<{
@@ -160,14 +156,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
       data-segmented-control
       data-intent={intent}
       data-size={size}
-      className={cx(
-        tokens.group,
-        // Neutral intent: no inner padding (per the comment on
-        // SIZE_GROUP_PADDING above). Primary intent: hairline padding so
-        // the active fill has a ring of bg-subtle around it.
-        intent === "neutral" ? null : SIZE_GROUP_PADDING[size],
-        className,
-      )}
+      className={cx(tokens.group, SIZE_GROUP_PADDING[size], className)}
     >
       {thumb ? (
         <span

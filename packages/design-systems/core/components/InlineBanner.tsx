@@ -31,23 +31,23 @@ export type InlineBannerProps = {
 
 const toneClass: Record<InlineBannerTone, { surface: string; icon: string }> = {
   info: {
-    surface: "border-[var(--color-status-info)]/30 bg-[var(--color-status-info-bg)]",
+    surface: "bg-[var(--color-status-info-bg)]",
     icon: "text-[var(--color-status-info-ink)]",
   },
   success: {
-    surface: "border-[var(--color-status-success)]/30 bg-[var(--color-status-success-bg)]",
+    surface: "bg-[var(--color-status-success-bg)]/55",
     icon: "text-[var(--color-status-success-ink)]",
   },
   warning: {
-    surface: "border-[var(--color-status-warning)]/30 bg-[var(--color-status-warning-bg)]",
+    surface: "bg-[var(--color-status-warning-bg)]/55",
     icon: "text-[var(--color-status-warning-ink)]",
   },
   danger: {
-    surface: "border-[var(--color-status-danger)]/30 bg-[var(--color-status-danger-bg)]",
+    surface: "bg-[var(--color-status-danger-bg)]/55",
     icon: "text-[var(--color-status-danger-ink)]",
   },
   neutral: {
-    surface: "border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
+    surface: "border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)]",
     icon: "text-[var(--color-text-muted)]",
   },
 };
@@ -85,7 +85,7 @@ export function InlineBanner(props: InlineBannerProps) {
       data-inline-banner
       data-tone={tone}
       className={cx(
-        "flex min-w-0 items-start gap-[var(--space-3)] rounded-[var(--radius-panel)] border px-[var(--space-4)] py-[var(--space-3)]",
+        "flex min-w-0 items-start gap-[var(--space-3)] rounded-[var(--radius-panel)] px-[var(--space-4)] py-[var(--space-3)]",
         toneClass[tone].surface,
         className,
       )}
