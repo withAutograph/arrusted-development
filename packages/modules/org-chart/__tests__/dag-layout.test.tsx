@@ -398,4 +398,68 @@ describe("computeOrgChartLayout (DAG mode)", () => {
       }
     },
   );
+
+  it("clears taller sibling cards when a shorter card in the same layer connects across", () => {
+    const mixedNodes: OrgChartNode[] = [
+      { ...makeNode("vroot", "Virtual Root"), isVirtualRoot: true },
+      makeNode("tall", "Tall Sibling"),
+      makeNode("child", "Target Child"),
+    ];
+    const mixedLinks: OrgChartLink[] = [
+      { from: "vroot", to: "child" },
+      { from: "tall", to: "child" },
+    ];
+    const result = computeOrgChartLayout(
+      mixedNodes,
+      mixedLinks,
+      new Set<string>(),
+      undefined,
+      undefined,
+      false,
+      true,
+      false,
+      undefined,
+      { layoutMode: "dag", direction: "top-to-bottom", collapsibleDepth: Infinity },
+    );
+
+    for (const edge of result.edges) {
+      const samples = sampleSvgPath(edge.path);
+      for (const node of result.nodes) {
+        if (node.id === edge.source || node.id === edge.target) continue;
+        for (const pt of samples) {
+          expect(
+            strictlyInside(pt, node),
+            `mixed-height edge ${edge.id} clipped sibling ${node.id} at (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("preserves distinct links when node IDs contain NUL characters", () => {
+    const nulNodes = [
+      makeNode("a", "A"),
+      makeNode("b\0c", "BC"),
+      makeNode("a\0b", "AB"),
+      makeNode("c", "C"),
+    ];
+    const nulLinks: OrgChartLink[] = [
+      { from: "a", to: "b\0c" },
+      { from: "a\0b", to: "c" },
+    ];
+    const result = computeOrgChartLayout(
+      nulNodes,
+      nulLinks,
+      new Set<string>(),
+      undefined,
+      undefined,
+      false,
+      false,
+      false,
+      undefined,
+      { layoutMode: "dag", collapsibleDepth: Infinity },
+    );
+
+    expect(result.edges.length).toBe(2);
+  });
 });

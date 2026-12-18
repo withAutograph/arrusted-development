@@ -227,6 +227,29 @@ function countCountableChildren(ids: string[] | undefined, nodeMap: Map<string, 
 }
 
 /**
+ * Single cubic-bezier SVG command (`C ...`) connecting `(x1, y1)` to `(x2, y2)`
+ * along `direction` with clamped horizontal/vertical control handles.
+ */
+export function buildCubicSegment(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  direction: OrgChartLayoutDirection = "top-to-bottom",
+): string {
+  if (direction !== "top-to-bottom") {
+    const sign = direction === "left-to-right" ? 1 : -1;
+    const spanX = Math.max((x2 - x1) * sign, 0);
+    const controlOffset = Math.max(Math.min(spanX / 2, 72), 24);
+    return `C ${x1 + sign * controlOffset} ${y1} ${x2 - sign * controlOffset} ${y2} ${x2} ${y2}`;
+  }
+
+  const spanY = Math.max(y2 - y1, 0);
+  const controlOffset = Math.max(Math.min(spanY / 2, 72), 24);
+  return `C ${x1} ${y1 + controlOffset} ${x2} ${y2 - controlOffset} ${x2} ${y2}`;
+}
+
+/**
  * Soft cubic connector from a parent to a child, leaving the parent on the
  * side that faces the child. Vertical trees run bottom-centre to top-centre;
  * horizontal trees run between the facing vertical edges at mid-height.
@@ -237,27 +260,18 @@ export function buildEdgePath(
   direction: OrgChartLayoutDirection = "top-to-bottom",
 ): string {
   if (direction !== "top-to-bottom") {
-    const sign = direction === "left-to-right" ? 1 : -1;
     const sx = direction === "left-to-right" ? source.x + source.width : source.x;
     const sy = source.y + source.height / 2;
     const tx = direction === "left-to-right" ? target.x : target.x + target.width;
     const ty = target.y + target.height / 2;
-
-    const spanX = Math.max((tx - sx) * sign, 0);
-    const controlOffset = Math.max(Math.min(spanX / 2, 72), 24);
-
-    return `M ${sx} ${sy} C ${sx + sign * controlOffset} ${sy} ${tx - sign * controlOffset} ${ty} ${tx} ${ty}`;
+    return `M ${sx} ${sy} ${buildCubicSegment(sx, sy, tx, ty, direction)}`;
   }
 
   const sx = source.x + source.width / 2;
   const sy = source.y + source.height;
   const tx = target.x + target.width / 2;
   const ty = target.y;
-
-  const spanY = Math.max(ty - sy, 0);
-  const controlOffset = Math.max(Math.min(spanY / 2, 72), 24);
-
-  return `M ${sx} ${sy} C ${sx} ${sy + controlOffset} ${tx} ${ty - controlOffset} ${tx} ${ty}`;
+  return `M ${sx} ${sy} ${buildCubicSegment(sx, sy, tx, ty, direction)}`;
 }
 
 function getEmptyBounds(): OrgChartLayoutBounds {
@@ -694,7 +708,7 @@ type AssembleLayoutInput = {
   visibleNodes: OrgChartNode[];
   visibleLinks: OrgChartLink[];
   layoutBoxes: Map<string, { x: number; y: number; width: number; height: number }>;
-  edgePaths?: Map<string, string>;
+  edgePaths?: Map<string, Map<string, string>>;
   nodeMap: Map<string, OrgChartNode>;
   expandedNodes: Set<string>;
   collapsibleDepth: number;
@@ -772,7 +786,7 @@ function assembleLayoutResult(input: AssembleLayoutInput): OrgChartLayoutResult 
         descendantCount: descendantCounts.get(node.id) ?? 0,
         isVirtualRoot: node.isVirtualRoot ?? false,
         ...(node.interactive === undefined ? {} : { interactive: node.interactive }),
-        hasParent: parentMap.has(node.id),
+        hasParent: (parentsMap.get(node.id)?.length ?? 0) > 0,
         matchesFilter: nodeMatchesFilter,
         filterActive,
         filterCacheKey: filterActive ? `filtered-${nodeMatchesFilter}` : "unfiltered",
@@ -805,7 +819,7 @@ function assembleLayoutResult(input: AssembleLayoutInput): OrgChartLayoutResult 
         source: link.from,
         target: link.to,
         path:
-          edgePaths?.get(`${link.from}\0${link.to}`) ??
+          edgePaths?.get(link.from)?.get(link.to) ??
           buildEdgePath(sourceNode, targetNode, direction),
       } satisfies OrgChartLayoutEdge;
     })

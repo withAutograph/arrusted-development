@@ -526,7 +526,7 @@ function useOrgChartCanvasElement({
     slotMap,
     { direction, layoutMode, nodeSize, siblingGap, collapsibleDepth },
   );
-  const { parentMap, parentsMap, childrenMap } = computedLayout;
+  const { parentsMap, childrenMap } = computedLayout;
   const layoutNodes = layout?.nodes ?? computedLayout.nodes;
   const edges = layout?.edges ?? computedLayout.edges;
   const bounds = layout?.bounds ?? computedLayout.bounds;
@@ -773,7 +773,6 @@ function useOrgChartCanvasElement({
 
     const focusNodeIdsLocal = buildExpandFocusNodeIds({
       nodeId: pendingExpandFocus.nodeId,
-      parentMap,
       parentsMap,
       childrenMap,
     });
@@ -787,7 +786,6 @@ function useOrgChartCanvasElement({
     );
   }, [
     pendingExpandFocus,
-    parentMap,
     parentsMap,
     childrenMap,
     nodesWithState,

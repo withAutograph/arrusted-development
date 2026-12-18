@@ -10,7 +10,12 @@
 //   6. Alternating barycenter sweeps to reduce edge crossings within layers
 //   7. Centered non-overlapping box + waypoint placement and multi-segment routing
 
-import type { OrgChartLayoutDirection, OrgChartLink, OrgChartNode } from "./layout";
+import {
+  buildCubicSegment,
+  type OrgChartLayoutDirection,
+  type OrgChartLink,
+  type OrgChartNode,
+} from "./layout";
 
 export type DagAxisSpacing = {
   mainGap: number;
@@ -33,8 +38,8 @@ export type DagLayoutComputation = {
   visibleNodes: OrgChartNode[];
   visibleLinks: OrgChartLink[];
   layoutBoxes: Map<string, DagLayoutBox>;
-  /** Multi-segment SVG paths for edges that span >1 layer (keyed by `${from}\0${to}`). */
-  edgePaths: Map<string, string>;
+  /** Custom SVG paths (multi-layer routes or mixed-height source-layer clearance), keyed by from -> to. */
+  edgePaths: Map<string, Map<string, string>>;
 };
 
 export type ComputeDagLayoutInput = {
@@ -56,17 +61,15 @@ const BARYCENTER_PASSES = 4;
 const DUMMY_LANE_CROSS = 24;
 
 type DummyWaypoint = {
-  id: string;
-  linkKey: string;
-  layer: number;
   crossCenter: number;
   mainStart: number;
   mainEnd: number;
 };
 
-function buildMultiSegmentPath(
+function buildRoutedDagPath(
   source: DagLayoutBox,
   target: DagLayoutBox,
+  sourceLayerExit: number | null,
   waypoints: DummyWaypoint[],
   direction: OrgChartLayoutDirection,
 ): string {
@@ -79,23 +82,22 @@ function buildMultiSegmentPath(
     const parts: string[] = [`M ${sx} ${sy}`];
     let prevX = sx;
     let prevY = sy;
+    // If the source card is shorter than a taller sibling in the same layer,
+    // exit straight past the source layer before curving across.
+    if (sourceLayerExit != null && sourceLayerExit > prevY + 0.5) {
+      parts.push(`L ${prevX} ${sourceLayerExit}`);
+      prevY = sourceLayerExit;
+    }
     for (const wp of waypoints) {
-      const spanY = Math.max(wp.mainStart - prevY, 0);
-      const ctrl = Math.max(Math.min(spanY / 2, 72), 24);
-      parts.push(
-        `C ${prevX} ${prevY + ctrl} ${wp.crossCenter} ${wp.mainStart - ctrl} ${wp.crossCenter} ${wp.mainStart}`,
-      );
+      parts.push(buildCubicSegment(prevX, prevY, wp.crossCenter, wp.mainStart, direction));
       parts.push(`L ${wp.crossCenter} ${wp.mainEnd}`);
       prevX = wp.crossCenter;
       prevY = wp.mainEnd;
     }
-    const spanY = Math.max(ty - prevY, 0);
-    const ctrl = Math.max(Math.min(spanY / 2, 72), 24);
-    parts.push(`C ${prevX} ${prevY + ctrl} ${tx} ${ty - ctrl} ${tx} ${ty}`);
+    parts.push(buildCubicSegment(prevX, prevY, tx, ty, direction));
     return parts.join(" ");
   }
 
-  const sign = direction === "left-to-right" ? 1 : -1;
   const sx = direction === "left-to-right" ? source.x + source.width : source.x;
   const sy = source.y + source.height / 2;
   const tx = direction === "left-to-right" ? target.x : target.x + target.width;
@@ -104,21 +106,20 @@ function buildMultiSegmentPath(
   const parts: string[] = [`M ${sx} ${sy}`];
   let prevX = sx;
   let prevY = sy;
+  if (
+    sourceLayerExit != null &&
+    (direction === "left-to-right" ? sourceLayerExit > prevX + 0.5 : sourceLayerExit < prevX - 0.5)
+  ) {
+    parts.push(`L ${sourceLayerExit} ${prevY}`);
+    prevX = sourceLayerExit;
+  }
   for (const wp of waypoints) {
-    const entryX = wp.mainStart;
-    const exitX = wp.mainEnd;
-    const spanX = Math.max((entryX - prevX) * sign, 0);
-    const ctrl = Math.max(Math.min(spanX / 2, 72), 24);
-    parts.push(
-      `C ${prevX + sign * ctrl} ${prevY} ${entryX - sign * ctrl} ${wp.crossCenter} ${entryX} ${wp.crossCenter}`,
-    );
-    parts.push(`L ${exitX} ${wp.crossCenter}`);
-    prevX = exitX;
+    parts.push(buildCubicSegment(prevX, prevY, wp.mainStart, wp.crossCenter, direction));
+    parts.push(`L ${wp.mainEnd} ${wp.crossCenter}`);
+    prevX = wp.mainEnd;
     prevY = wp.crossCenter;
   }
-  const spanX = Math.max((tx - prevX) * sign, 0);
-  const ctrl = Math.max(Math.min(spanX / 2, 72), 24);
-  parts.push(`C ${prevX + sign * ctrl} ${prevY} ${tx - sign * ctrl} ${ty} ${tx} ${ty}`);
+  parts.push(buildCubicSegment(prevX, prevY, tx, ty, direction));
   return parts.join(" ");
 }
 
@@ -153,17 +154,21 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
   const parentsMap = new Map<string, string[]>();
   const parentMap = new Map<string, string>();
   const dedupedLinks: OrgChartLink[] = [];
-  const seenLinkKeys = new Set<string>();
+  const seenTargetsBySource = new Map<string, Set<string>>();
 
   for (const link of links) {
     if (!nodeMap.has(link.from) || !nodeMap.has(link.to)) {
       continue;
     }
-    const key = `${link.from}\0${link.to}`;
-    if (seenLinkKeys.has(key)) {
+    let seenTargets = seenTargetsBySource.get(link.from);
+    if (!seenTargets) {
+      seenTargets = new Set<string>();
+      seenTargetsBySource.set(link.from, seenTargets);
+    }
+    if (seenTargets.has(link.to)) {
       continue;
     }
-    seenLinkKeys.add(key);
+    seenTargets.add(link.to);
     dedupedLinks.push(link);
 
     const children = childrenMap.get(link.from);
@@ -306,9 +311,19 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
   // Insert virtual dummy waypoints for visible links that span >1 layer so
   // every edge connects strictly adjacent layers and routes cleanly around cards.
   const dummyById = new Map<string, DummyWaypoint>();
-  const dummyChainByLink = new Map<string, DummyWaypoint[]>();
+  const dummyChains = new Map<string, Map<string, DummyWaypoint[]>>();
   const adjParentsMap = new Map<string, string[]>();
   const adjChildrenMap = new Map<string, string[]>();
+  let dummySeq = 0;
+
+  const allocateDummyId = (): string => {
+    while (true) {
+      const candidate = `__dag_wp_${dummySeq++}__`;
+      if (!nodeMap.has(candidate) && !dummyById.has(candidate)) {
+        return candidate;
+      }
+    }
+  };
 
   const addAdj = (from: string, to: string) => {
     const p = adjParentsMap.get(to);
@@ -328,19 +343,11 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
       continue;
     }
 
-    const linkKey = `${link.from}\0${link.to}`;
     const chain: DummyWaypoint[] = [];
     let prevId = link.from;
     for (let layer = fromLayer + 1; layer < toLayer; layer += 1) {
-      const dummyId = `__dag_dummy__:${link.from}->${link.to}@${layer}`;
-      const wp: DummyWaypoint = {
-        id: dummyId,
-        linkKey,
-        layer,
-        crossCenter: 0,
-        mainStart: 0,
-        mainEnd: 0,
-      };
+      const dummyId = allocateDummyId();
+      const wp: DummyWaypoint = { crossCenter: 0, mainStart: 0, mainEnd: 0 };
       dummyById.set(dummyId, wp);
       chain.push(wp);
       const bucket = layerMap.get(layer);
@@ -350,7 +357,13 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
       prevId = dummyId;
     }
     addAdj(prevId, link.to);
-    dummyChainByLink.set(linkKey, chain);
+
+    let byTarget = dummyChains.get(link.from);
+    if (!byTarget) {
+      byTarget = new Map<string, DummyWaypoint[]>();
+      dummyChains.set(link.from, byTarget);
+    }
+    byTarget.set(link.to, chain);
   }
 
   const sortedLayers = Array.from(layerMap.keys()).sort((a, b) => a - b);
@@ -409,6 +422,7 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     depthMain.set(layer, cursorMain);
     let maxMain = 0;
     for (const id of layerMap.get(layer)!) {
+      if (dummyById.has(id)) continue;
       const node = visibleNodeMap.get(id);
       if (!node) continue;
       const size = mainSizeOf(node);
@@ -421,6 +435,7 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
   // Cross-axis coordinates: pack real cards and dummy lanes with `spacing.crossGap`
   // and center every layer against the widest layer so fan-out and fan-in stay balanced.
   const itemCrossSize = (id: string): number => {
+    if (dummyById.has(id)) return DUMMY_LANE_CROSS;
     const node = visibleNodeMap.get(id);
     return node ? crossSizeOf(node) : DUMMY_LANE_CROSS;
   };
@@ -446,49 +461,88 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     let crossCursor = (maxCrossSpan - (layerSpan.get(layer) ?? 0)) / 2;
     for (const id of ids) {
       const crossSize = itemCrossSize(id);
-      const node = visibleNodeMap.get(id);
-      if (node) {
-        const height = heightOf(node);
-        layoutBoxes.set(
-          id,
-          isVertical
-            ? { x: crossCursor, y: main, width: nodeWidth, height }
-            : { x: main, y: crossCursor, width: nodeWidth, height },
-        );
+      const wp = dummyById.get(id);
+      if (wp) {
+        wp.crossCenter = crossCursor + crossSize / 2;
+        wp.mainStart = main;
+        wp.mainEnd = main + layerMainLen;
       } else {
-        const wp = dummyById.get(id);
-        if (wp) {
-          wp.crossCenter = crossCursor + crossSize / 2;
-          wp.mainStart = main;
-          wp.mainEnd = main + layerMainLen;
+        const node = visibleNodeMap.get(id);
+        if (node) {
+          const height = heightOf(node);
+          layoutBoxes.set(
+            id,
+            isVertical
+              ? { x: crossCursor, y: main, width: nodeWidth, height }
+              : { x: main, y: crossCursor, width: nodeWidth, height },
+          );
         }
       }
       crossCursor += crossSize + spacing.crossGap;
     }
   }
 
+  // Track each layer's main-axis exit boundary so connectors from shorter cards
+  // clear taller siblings in the same layer before curving.
+  const layerExit = new Map<number, number>();
+  const mainExtent = Math.max(cursorMain - spacing.mainGap, 0);
+  for (const layer of sortedLayers) {
+    const exitPos = (depthMain.get(layer) ?? 0) + (depthMainSize.get(layer) ?? 0);
+    layerExit.set(layer, direction === "right-to-left" ? mainExtent - exitPos : exitPos);
+  }
+
   // Mirror horizontally for right-to-left while keeping coordinates non-negative.
   if (direction === "right-to-left") {
-    const mainExtent = Math.max(cursorMain - spacing.mainGap, 0);
     for (const box of layoutBoxes.values()) {
       box.x = mainExtent - box.x - box.width;
     }
     for (const wp of dummyById.values()) {
-      const mirroredStart = mainExtent - wp.mainStart;
-      const mirroredEnd = mainExtent - wp.mainEnd;
-      wp.mainStart = mirroredStart;
-      wp.mainEnd = mirroredEnd;
+      wp.mainStart = mainExtent - wp.mainStart;
+      wp.mainEnd = mainExtent - wp.mainEnd;
     }
   }
 
-  // Build multi-segment paths for links that span >1 layer.
-  const edgePaths = new Map<string, string>();
-  for (const [linkKey, chain] of dummyChainByLink.entries()) {
-    const [fromId, toId] = linkKey.split("\0") as [string, string];
-    const sourceBox = layoutBoxes.get(fromId);
-    const targetBox = layoutBoxes.get(toId);
+  // Build custom paths for multi-layer links and for links exiting a card
+  // shorter than its source layer's tallest sibling.
+  const edgePaths = new Map<string, Map<string, string>>();
+  for (const link of visibleLinks) {
+    const sourceBox = layoutBoxes.get(link.from);
+    const targetBox = layoutBoxes.get(link.to);
     if (!sourceBox || !targetBox) continue;
-    edgePaths.set(linkKey, buildMultiSegmentPath(sourceBox, targetBox, chain, direction));
+
+    const chain = dummyChains.get(link.from)?.get(link.to) ?? [];
+    const srcLayer = depths.get(link.from) ?? 0;
+    const srcLayerExit = layerExit.get(srcLayer) ?? null;
+    const sourceEnd = isVertical
+      ? sourceBox.y + sourceBox.height
+      : direction === "left-to-right"
+        ? sourceBox.x + sourceBox.width
+        : sourceBox.x;
+    const needsSourceClearance =
+      srcLayerExit != null &&
+      (direction === "right-to-left"
+        ? srcLayerExit < sourceEnd - 0.5
+        : srcLayerExit > sourceEnd + 0.5);
+
+    if (chain.length === 0 && !needsSourceClearance) {
+      continue;
+    }
+
+    let byTarget = edgePaths.get(link.from);
+    if (!byTarget) {
+      byTarget = new Map<string, string>();
+      edgePaths.set(link.from, byTarget);
+    }
+    byTarget.set(
+      link.to,
+      buildRoutedDagPath(
+        sourceBox,
+        targetBox,
+        needsSourceClearance ? srcLayerExit : null,
+        chain,
+        direction,
+      ),
+    );
   }
 
   return {
