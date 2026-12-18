@@ -97,12 +97,6 @@ describe("Konsistent repository conventions", () => {
         'import { createFetchKernelClient } from "@kernel-client";\nexport const leaked = createFetchKernelClient;\n',
     },
     {
-      convention: "agent-foundation-direct-import-boundary",
-      path: "packages/agent-foundation/index.ts",
-      source:
-        'import { KernelClient } from "@contracts";\nexport const leaked = null as KernelClient | null;\n',
-    },
-    {
       convention: "auth-direct-import-boundary",
       path: "packages/auth/index.ts",
       source:

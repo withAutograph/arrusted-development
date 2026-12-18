@@ -453,9 +453,8 @@ may mint and verify short-lived Ed25519 delegated-identity envelopes, but owns
 only expiry, audience, method, request-target, optional body digest, and replay
 binding. Principal fields and their meanings, session mapping, authorization,
 tenant/organization vocabulary, entitlement decisions, and private headers
-remain caller-owned. The neutral package must not depend on `@autograph/auth`
-or `@autograph/platform-microfrontends`; private session-to-principal adapters
-belong in `@autograph/platform-microfrontends`. Zone API delegation there mints
+remain caller-owned. The neutral package must not depend on `@autograph/auth`.
+Zone API delegation mints
 a fresh trusted-auth replay id for each delegated backend call, including
 repeated calls with the same method, private target, and body digest, so one
 browser request can issue multiple backend POSTs without sharing a mutation
@@ -516,9 +515,7 @@ prevalidated build inputs compare actual catalog keys without an `apps-*` naming
 The portable Gateway adds an HTTP hop and is not a
 claim of hosted-product performance or independent-release parity.
 
-The private `@autograph/platform-microfrontends/vercel-config` factory assembles
-the neutral catalog graph with the remaining Gateway, native private Shell, and
-HC/Vendor runtimes using native Vercel fields. Frontend physical Service names
+Frontend physical Service names
 preserve catalog keys that meet Vercel's lowercase-letter/hyphen/underscore
 grammar and 64-character limit. Other keys use `app_` followed by the first
 32 SHA-256 hex digits of the logical key encoded with `a`–`p` instead of
@@ -617,15 +614,6 @@ Deployment Protection, provider callback URLs, or callback secrets. Native Git
 delivery remains the delivery mechanism; a later read-only Preview proof is the
 hosted acceptance path. Retiring any dormant provider resources is separately
 authorized operator work, not a consequence of this manifest migration.
-
-The deployed private Shell builds its checked Next source in
-`packages/platform-microfrontends/shell` through the owning package's
-`build:shell` script (`next build shell`) and emits `shell/.next`. Its native
-`next.config.mjs` imports the official Microfrontends integration and derives the
-default application identity from the official catalog. Authentication, browser
-policy, public build settings, routes, and rendering remain private Shell code.
-The deployed build does not invoke the portable CLI or generate another Next
-project.
 
 `@autograph/microfrontends-shell` separately owns the neutral, source-free
 Next.js Vercel Service build boundary for portable consumers and existing local
