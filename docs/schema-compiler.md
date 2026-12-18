@@ -67,9 +67,9 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   refusals. Work sessions remain pinned to exact `schemaVersion` matching.
 - In `@arrusted/*` `0.1.0-alpha.2`, schemas declaring `authorization`
   (`policy_declared = true`) support role-scoped mainline reads (`list`, `get`,
-  `aggregate`, `history` field values) and mainline `apply` writes; `draft`
-  staging, `revert`, recent-activity feeds, change-set diff/comparison, and
-  actor/notes disclosure in `history` are deferred to `0.2`. For
+  `aggregate`, `history`), mainline and draft `apply`, draft/revert lifecycles,
+  `change_set_diff`, `recent_activity`, Canvas Save, and `agent_run` recording
+  (see `docs/contracts.md`). For
   `arrusted/ui`, `EditableRowVersionGrid` with `analytics="advanced"` requires
   an AG Grid Enterprise license key via `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or
   `bootstrapAdvancedGrid({ licenseKey })` in production builds
@@ -78,7 +78,7 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   `source_kind = "agent"` and `source_ref`, and cannot self-approve drafts or
   revert mainline change sets) on policy-absent schemas; on policy-declared
   schemas, agent mainline writes are also refused unless allowed by
-  `agent_writes` (while policy-aware drafts remain deferred). To permit
+  `agent_writes`. To permit
   selective direct mainline writes for an agent, declare `agent_writes` in
   `#AppManifest` (`default: "draft"` and
   `allow_mainline: [{change_type, operations}]`). The kernel enforces the

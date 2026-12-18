@@ -418,15 +418,7 @@ begin
       session := jsonb_set(session, array['threads', thread_key], thread);
     when 'save' then
       -- Save always writes one draft; an approver publishes it through draft
-      -- approval, which stays a separate human act. Declared policies reject
-      -- drafts (policy-aware drafts are a follow-up), so Save refuses under one
-      -- before any work, including an all-gone Save that would never reach
-      -- canonical apply.
-      if coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false) then
-        raise exception using errcode = 'AR001', message = jsonb_build_object('ok', false, 'error', jsonb_build_object(
-          'code', 'unsupported_capability', 'message', 'Policy-enabled writes support mainline changes only',
-          'details', jsonb_build_array(jsonb_build_object('path', 'mode', 'code', 'unsupported_policy_lifecycle', 'message', 'draft'))))::text;
-      end if;
+      -- approval, which stays a separate human act.
       -- The expected revision identifies the overlay the caller saw; stale and
       -- gone entries still need explicit confirmation of the current version.
       state := kernel_work_state(request);

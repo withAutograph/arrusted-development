@@ -111,17 +111,19 @@ export type DataAuthorization = {
     | "history"
     | "relation_list"
     | "work_sessions"
+    | "draft_lifecycle"
+    | "revert_lifecycle"
+    | "change_set_diff"
+    | "recent_activity"
+    | "agent_run_endpoints"
   )[];
   unsupported: readonly (
     | "legacy_raw_sql"
     | "legacy_prepared_query"
     | "native_request_endpoints"
-    | "draft_lifecycle"
-    | "revert_lifecycle"
     | "lookup_lifecycle"
     | "lookup_hydration"
     | "lookup_reference_count"
-    | "agent_run_endpoints"
   )[];
 };
 type OptionalTextPredecessorCompatibility = {

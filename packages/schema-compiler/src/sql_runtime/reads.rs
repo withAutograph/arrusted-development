@@ -1170,6 +1170,12 @@ declare
   relation_id text;
   records_json jsonb := '[]'::jsonb;
   sorted_json jsonb;
+  policy_snapshot jsonb;
+  policy jsonb;
+  policy_declared boolean := false;
+  access jsonb;
+  before_policy_values jsonb;
+  after_policy_values jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     raise exception 'contract_validation_failed: request must be a JSON object';
@@ -1182,9 +1188,11 @@ begin
   end if;
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
-  perform kernel_policy_reject_unsupported_capability(
-    app_id, customer_id, 'change-set diff'
-  );
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
+  if policy_declared then
+    perform kernel_policy_request_actor(app_id, customer_id);
+  end if;
   select schema_revision_id, change_set.source_kind, change_set.source_ref
   into source_schema_revision_id, source_kind, source_ref
   from change_set
@@ -1193,6 +1201,13 @@ begin
     and change_set.customer_id = read_diff.customer_id;
   if source_schema_revision_id is null then
     raise exception 'record_target_missing: change_set `%` did not resolve', requested_change_set_id;
+  end if;
+  if policy_declared then
+    access := kernel_policy_change_set_authorize(app_id, customer_id, requested_change_set_id, 'read', policy_snapshot);
+    if not coalesce((access->>'allowed')::boolean, false) then
+      raise exception 'authorization_denied: change-set diff is not authorized by the current policy';
+    end if;
+    policy := policy_snapshot->'policy';
   end if;
   if source_kind = 'revert' then
     if source_ref is null or source_ref !~ '^-?[0-9]+$' then
@@ -1259,7 +1274,9 @@ begin
         (%s) version_many,
         (%s) previous_many,
         (%s) version_availability,
-        (%s) previous_availability
+        (%s) previous_availability,
+        to_jsonb(v) version_row_json,
+        case when p.id is null then null else to_jsonb(p) end previous_row_json
       from %I v
       join %I r on r.id = v.record_id and r.app_id = v.app_id and r.customer_id = v.customer_id%s
       join change_set vcs on vcs.id = v.change_set_id and vcs.app_id = v.app_id and vcs.customer_id = v.customer_id
@@ -1339,11 +1356,41 @@ begin
         before_availability := version_row.previous_availability;
         after_availability := version_row.version_availability;
       end if;
+      if policy_declared then
+        before_policy_values := case
+          when source_is_revert and not version_row.tombstones_record then kernel_apply_policy_record_values(
+            kernel_apply_snapshot(version_row.version_row_json, model_json), version_row.version_row_json->'custom_fields',
+            version_row.version_row_json->'metadata', version_row.version_row_json->'many_relations'
+          )
+          when not source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_apply_policy_record_values(
+            kernel_apply_snapshot(version_row.previous_row_json, model_json), version_row.previous_row_json->'custom_fields',
+            version_row.previous_row_json->'metadata', version_row.previous_row_json->'many_relations'
+          )
+          else null
+        end;
+        after_policy_values := case
+          when source_is_revert and version_row.previous_exists and not version_row.previous_tombstones_record then kernel_apply_policy_record_values(
+            kernel_apply_snapshot(version_row.previous_row_json, model_json), version_row.previous_row_json->'custom_fields',
+            version_row.previous_row_json->'metadata', version_row.previous_row_json->'many_relations'
+          )
+          when not source_is_revert and not version_row.tombstones_record then kernel_apply_policy_record_values(
+            kernel_apply_snapshot(version_row.version_row_json, model_json), version_row.version_row_json->'custom_fields',
+            version_row.version_row_json->'metadata', version_row.version_row_json->'many_relations'
+          )
+          else null
+        end;
+      end if;
       fields_json := '[]'::jsonb;
       for field_json in select field.value from jsonb_array_elements(model_json->'fields') with ordinality field(value, ordinal) order by field.ordinal loop
         field_id := field_json->>'id';
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? field_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (before_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(field_id), before_policy_values))
+          or (after_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(field_id), after_policy_values))
+        ) then
           continue;
         end if;
         before_value := before_values->field_id;
@@ -1371,6 +1418,12 @@ begin
         relation_id := relation_json->>'id';
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? relation_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (before_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(relation_id), before_policy_values))
+          or (after_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(relation_id), after_policy_values))
+        ) then
           continue;
         end if;
         before_value := case
@@ -1405,6 +1458,10 @@ begin
          and model_json#>'{extensions,record_metadata}' <> 'null'::jsonb
          and (jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) = 0
            or coalesce(request->'project', '[]'::jsonb) ? '__record_metadata')
+         and (not policy_declared or (
+           (before_policy_values is null or kernel_policy_record_allowed(policy, model_id, 'read', '["$metadata"]'::jsonb, before_policy_values))
+           and (after_policy_values is null or kernel_policy_record_allowed(policy, model_id, 'read', '["$metadata"]'::jsonb, after_policy_values))
+         ))
          and before_metadata is distinct from after_metadata then
         fields_json := fields_json || jsonb_build_array(jsonb_build_object(
           'field_id', '__record_metadata',
@@ -1434,6 +1491,12 @@ begin
       loop
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? custom_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (before_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(custom_id), before_policy_values))
+          or (after_policy_values is not null and not kernel_policy_record_allowed(policy, model_id, 'read', jsonb_build_array(custom_id), after_policy_values))
+        ) then
           continue;
         end if;
         before_value := before_custom->custom_id;
@@ -1873,6 +1936,9 @@ declare
   touched_count bigint;
   query_sql text;
   entries_json jsonb := '[]'::jsonb;
+  policy_snapshot jsonb;
+  policy_declared boolean := false;
+  access jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     raise exception 'contract_validation_failed: request must be a JSON object';
@@ -1888,9 +1954,11 @@ begin
   into source_kinds
   from jsonb_array_elements_text(coalesce(request->'source_kinds', '[]'::jsonb)) with ordinality source(value, ordinal);
   schema_json := kernel_read_scope_schema(app_id, customer_id);
-  perform kernel_policy_reject_unsupported_capability(
-    app_id, customer_id, 'recent activity'
-  );
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
+  if policy_declared then
+    perform kernel_policy_request_actor(app_id, customer_id);
+  end if;
   for activity_row in
     select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
     from change_set
@@ -1899,8 +1967,16 @@ begin
       and status = any(statuses)
       and (cardinality(source_kinds) = 0 or source_kind = any(source_kinds))
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
-    limit requested_limit
+    limit case when policy_declared then null else requested_limit end
   loop
+    if policy_declared then
+      access := kernel_policy_change_set_authorize(app_id, customer_id, activity_row.id, 'read', policy_snapshot);
+      if not coalesce((access->>'allowed')::boolean, false) then
+        continue;
+      end if;
+    else
+      access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
+    end if;
     if activity_row.source_kind = 'revert' then
       if activity_row.source_ref is null or activity_row.source_ref !~ '^-?[0-9]+$' then
         raise exception 'schema_drift: change_set.source_ref|revert change_set `%` source_ref is not a change_set id', activity_row.id;
@@ -1932,15 +2008,16 @@ begin
     entries_json := entries_json || jsonb_build_array(jsonb_build_object(
       'change_set_id', activity_row.id,
       'status', activity_row.status,
-      'actor_id', activity_row.actor_id,
+      'actor_id', case when coalesce((access->>'allow_actor_id')::boolean, false) then activity_row.actor_id else null end,
       'source_kind', activity_row.source_kind,
       'source_ref', activity_row.source_ref,
       'change_type_id', activity_row.change_type_id,
-      'notes', activity_row.notes,
+      'notes', case when coalesce((access->>'allow_notes')::boolean, false) then activity_row.notes else null end,
       'created_at', regexp_replace(to_char(activity_row.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '\.000000Z$', 'Z'),
       'applied_at', case when activity_row.applied_at is null then null else regexp_replace(to_char(activity_row.applied_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '\.000000Z$', 'Z') end,
       'touched_record_count', touched_count
     ));
+    exit when jsonb_array_length(entries_json) >= requested_limit;
   end loop;
   return jsonb_build_object('ok', true, 'data', entries_json);
 exception when others then

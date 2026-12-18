@@ -548,23 +548,19 @@ fn sessions_store_one_row_per_staged_field_without_rewriting_others() {
 }
 
 #[test]
-fn sessions_policy_save_rejection_preserves_overlay_and_revision() {
+fn sessions_policy_save_creates_authorized_draft_and_clears_overlay() {
     let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
     stage(&mut f, 1, "stage", "12");
-    // Save always drafts, and a declared policy refuses drafts (policy-aware
-    // drafts are a follow-up): Save is refused before any work.
-    let before = f.work(json!({"operation":"get"}));
-    let rejected = f.work(json!({"operation":"save","expected_revision":2,"request_id":"draft"}));
-    assert_error(&rejected, "unsupported_capability");
-    assert_eq!(
-        rejected["error"]["details"][0]["code"],
-        "unsupported_policy_lifecycle"
-    );
+    // Save always writes a draft, including under a declared policy.
+    let saved = f.work(json!({"operation":"save","expected_revision":2,"request_id":"draft"}));
+    assert_ok(&saved);
+    assert_eq!(saved["data"]["cleared"], true);
+    assert!(saved["data"]["change_set"]["id"].as_i64().is_some());
     let current = f.work(json!({"operation":"get"}));
     assert_ok(&current);
-    assert_eq!(current["data"]["revision"], 2);
-    assert_eq!(current, before);
+    assert_eq!(current["data"]["revision"], 3);
+    assert_eq!(current["data"]["overlay"], json!([]));
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
@@ -576,7 +572,7 @@ fn sessions_policy_save_rejection_preserves_overlay_and_revision() {
         )
         .unwrap()
         .get(0);
-    assert_eq!(count, 0);
+    assert_eq!(count, 1);
 }
 
 #[test]

@@ -2089,11 +2089,11 @@ none. An approver publishes it through ordinary draft approval
 (`kernel_approve_draft_change_set`), which refuses any context marked as an
 agent. A canvas approver's "Save and approve" is that Save followed by that
 approval of the draft it wrote, through the host's approve route (approvers
-only); a refused approval leaves the draft pending in Review. A declared
-authorization policy refuses drafts, so under one Save refuses
-(`unsupported_capability`, `unsupported_policy_lifecycle`) before any work,
-without changing overlay or revision;
-policy-aware drafts remain a follow-up. Save copies the rule notes of the
+only); a refused approval leaves the draft pending in Review. Under a declared
+authorization policy, Save routes through canonical draft apply, which enforces
+current CRUD and read grants (`write ⊆ read`) on every staged write before
+clearing the overlay; any unauthorized write rolls back without changing
+overlay or revision. Save copies the rule notes of the
 entries it writes onto the change set's `entry_notes` (a map from
 `model:record:field` to note). Save requires an active trusted human-kind membership. Actor kind belongs to
 the principal/actor membership, not a claimed request source. Distinct human and
@@ -2164,7 +2164,14 @@ mismatched statuses fail with `draft_status_conflict`, and reusing an
 `idempotency_key` owned by another change set fails with
 `idempotency_conflict`.
 
-Drafts are a per-write mode, not an app-level capability toggle. Declared-policy revisions continue to reject draft apply and draft lifecycle APIs; their field and record write-policy checks apply to mainline writes. Saving a draft validates and reserves its complete write set, locks written subjects and required relation targets canonically, rechecks the ordered mainline baseline, and only then records `created_order`. It writes `stage = 'draft'` version rows and a `status = 'draft'` change set with null `applied_order`; it does **not** close, reopen, supersede, or otherwise mutate mainline version rows. Same-date draft values may overlay the ordered mainline winner, but duplicate ordinary `(change_set_id, record_id, effective_start)` snapshots remain invalid.
+Drafts are a per-write mode, not an app-level capability toggle. Under a declared authorization policy, the runtime enforces a monotonic permission hierarchy (`approve ⊂ write ⊆ read`):
+- **Write & replay authority:** Every mainline or draft write (`apply` and idempotent replay), draft management operation (`update_notes`, `discard`, `replace`), approval (`approve`), and revert (`revert`) derives authority from existing `create`, `update`, and `delete` model+field+record grants (no separate draft CUE verbs) **and** requires `read` grants on written/changed fields (plus `$id`, or all non-null predecessor fields on `delete`) against before- and after-images.
+- **Draft management:** `update_notes`, `discard`, and `replace` require current write+read grants on every write in the draft **and** either original draft authorship (`cs.actor_id = request_actor`) or human authority (no revoked-author bypass; non-author agents are refused).
+- **Read visibility, projection & uniform metadata disclosure:** `list_drafts`, `read_draft`, `draft_threads`, `change_set_diff`, and `recent_activity` authorize on touched fields (`written_fields` for drafts; before/after diff for mainline), project `read_draft` and `change_set_diff` per field by caller `read` grants (tombstone rows return empty payloads), and uniformly withhold `actor_id` and free-text notes (`notes`, `discard_reason`, `entry_notes`, thread messages/authors) unless matching `$historyActorId` / `$historyNotes` grants allow them across all statuses.
+- **Approve & revert:** Require human authority, re-authorize after acquiring canonical `FOR UPDATE` locks, and re-authorize relation targets on approve.
+- **Agent runs:** `kernel_record_agent_run` and `kernel_update_agent_run_status` require active membership, reject turn-marked agents, and bind `actor_id` to the current trusted actor.
+
+Saving a draft validates and reserves its complete write set, locks written subjects and required relation targets canonically, rechecks the ordered mainline baseline, and only then records `created_order`. It writes `stage = 'draft'` version rows and a `status = 'draft'` change set with null `applied_order`; it does **not** close, reopen, supersede, or otherwise mutate mainline version rows. Same-date draft values may overlay the ordered mainline winner, but duplicate ordinary `(change_set_id, record_id, effective_start)` snapshots remain invalid.
 
 A draft that creates a record may also create the record-table identity row so version rows have a stable subject. That record row is not visible without an earlier draft or mainline version, and discard does not delete it. It flips draft version rows and the change set to `discarded` without allocating a mainline order.
 

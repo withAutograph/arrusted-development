@@ -240,7 +240,13 @@ fn policy_activation_serializes_legacy_mutations_before_rechecking_policy() {
                 let response = caller
                     .join()
                     .map_err(|_| format!("{name} caller panicked"))??;
-                assert_error(&response, "unsupported_capability");
+                if name == "agent status" {
+                    assert_ok(&response);
+                } else if name == "agent record" {
+                    assert_error(&response, "stale_schema_revision");
+                } else {
+                    assert_error(&response, "authorization_denied");
+                }
             }
             let agent_count: i64 = installer
                 .query_one(
@@ -261,8 +267,8 @@ fn policy_activation_serializes_legacy_mutations_before_rechecking_policy() {
             .map_err(|error| format!("read legacy agent status: {error}"))?
             .get(0);
             assert_eq!(
-                legacy_status, "recorded",
-                "blocked status call must not mutate legacy run"
+                legacy_status, "completed",
+                "authorized owner status call completes under active policy"
             );
             let change_set_count: i64 = installer
                 .query_one(

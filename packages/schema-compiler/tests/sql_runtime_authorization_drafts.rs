@@ -1,0 +1,408 @@
+#[path = "support/work_sessions.rs"]
+mod support;
+
+use serde_json::{json, Value};
+use support::{assert_error, assert_ok, Fixture, APP, CUSTOMER, OTHER_RECORD, RECORD};
+
+#[test]
+fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection() {
+    let Some(mut f) = Fixture::new() else { return };
+
+    // Seed a secret value on RECORD (unreadable to `editor` role) via superuser/seed.
+    f.client
+        .batch_execute(&format!(
+            "reset session authorization;
+             update item_version set secret = 999 where record_id = '{RECORD}'::uuid;"
+        ))
+        .unwrap();
+
+    // 1. Draft staging enforces record-scoped CRUD + write ⊆ read.
+    f.actor("human");
+    let draft_req = json!({
+        "app_id": APP,
+        "customer_id": CUSTOMER,
+        "actor_id": "human",
+        "source_kind": "human",
+        "idempotency_key": "policy-draft-1",
+        "notes": "Draft note",
+        "mode": "draft",
+        "writes": [{
+            "model_id": "item",
+            "record_key": {"type": "record_id", "value": RECORD},
+            "effective_start": "2026-01-02",
+            "values": {"score": {"type": "number", "value": "42"}}
+        }]
+    });
+    let staged = f.call("kernel_apply_change_set", draft_req.clone());
+    assert_ok(&staged);
+    let draft_id = staged["data"]["id"].as_i64().unwrap();
+
+    // Idempotent replay of draft apply succeeds for authorized actor.
+    assert_ok(&f.call("kernel_apply_change_set", draft_req));
+
+    // Staging a draft touching another actor's record fails authorization_denied.
+    let bad_record = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "policy-draft-bad-record",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": OTHER_RECORD},
+                "effective_start": "2026-01-02",
+                "values": {"score": {"type": "number", "value": "77"}}
+            }]
+        }),
+    );
+    assert_error(&bad_record, "authorization_denied");
+
+    // 2. Visibility, uniform metadata gating, and per-field projection.
+    // `human` sees their draft in list_drafts, with actor_id and notes uniformly null
+    // because Fixture's `editor` role has no `$historyActorId` / `$historyNotes` grants.
+    let human_list = f.call(
+        "kernel_list_draft_change_sets",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&human_list);
+    let drafts = human_list["data"].as_array().unwrap();
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0]["id"], draft_id);
+    assert_eq!(drafts[0]["actor_id"], Value::Null);
+    assert_eq!(drafts[0]["notes"], Value::Null);
+
+    // `read_draft` succeeds for `human` and projects out unreadable `secret`.
+    let human_read = f.call(
+        "kernel_read_draft_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
+    );
+    assert_ok(&human_read);
+    let values = &human_read["data"][0]["values"];
+    assert_eq!(values["score"]["value"], "42");
+    assert!(
+        values.get("secret").is_none(),
+        "read_draft must omit unreadable fields: {values}"
+    );
+
+    // `other` cannot see `human`'s draft in list_drafts, read_draft, diff, or manage it.
+    f.actor("other");
+    let other_list = f.call(
+        "kernel_list_draft_change_sets",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&other_list);
+    assert_eq!(other_list["data"], json!([]));
+    assert_error(
+        &f.call(
+            "kernel_read_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_update_draft_notes",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "notes": "hijack"}),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_discard_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "other"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 3. Draft management: author with current grants can update_notes; agent cannot approve.
+    f.actor("human");
+    assert_ok(&f.call(
+        "kernel_update_draft_notes",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "notes": "Updated note"}),
+    ));
+
+    // Agent bound as `human` cannot approve (human authority required).
+    f.actor("agent");
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 4. Human approves and can idempotently replay approve; `other` cannot replay approve or revert.
+    f.actor("human");
+    let approve_req = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human"});
+    assert_ok(&f.call("kernel_approve_draft_change_set", approve_req.clone()));
+    assert_ok(&f.call("kernel_approve_draft_change_set", approve_req));
+
+    f.actor("other");
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "other"}),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "other", "idempotency_key": "other-revert"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 5. Agent cannot revert; human reverts and can idempotently replay revert.
+    f.actor("agent");
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human", "idempotency_key": "agent-revert"}),
+        ),
+        "authorization_denied",
+    );
+
+    f.actor("human");
+    let revert_req = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human", "idempotency_key": "human-revert"});
+    assert_ok(&f.call("kernel_revert_change_set", revert_req.clone()));
+    assert_ok(&f.call("kernel_revert_change_set", revert_req));
+
+    // 6. Replace & discard flow: authorized human can replace and discard a pending draft;
+    // revoked author cannot manage their own draft.
+    let second_draft = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "policy-draft-2",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": RECORD},
+                "effective_start": "2026-01-03",
+                "values": {"score": {"type": "number", "value": "55"}}
+            }]
+        }),
+    );
+    assert_ok(&second_draft);
+    let second_id = second_draft["data"]["id"].as_i64().unwrap();
+
+    let replaced = f.call(
+        "kernel_replace_draft_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "change_set_id": second_id,
+            "reason": "updated score",
+            "replacement": {
+                "actor_id": "human",
+                "source_kind": "human",
+                "idempotency_key": "policy-draft-2-replacement",
+                "writes": [{
+                    "model_id": "item",
+                    "record_key": {"type": "record_id", "value": RECORD},
+                    "effective_start": "2026-01-03",
+                    "values": {"score": {"type": "number", "value": "56"}}
+                }]
+            }
+        }),
+    );
+    assert_ok(&replaced);
+    let replacement_id = replaced["data"]["id"].as_i64().unwrap();
+
+    // Revoke `human`'s membership -> cannot discard their own draft.
+    f.client
+        .batch_execute(
+            "reset session authorization;
+             update kernel_actor_membership set active = false where actor_id = 'human';",
+        )
+        .unwrap();
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_discard_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": replacement_id}),
+        ),
+        "authorization_denied",
+    );
+}
+
+#[test]
+fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
+    let Some(mut f) = Fixture::new() else { return };
+
+    f.actor("human");
+    let human_cs = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "activity-human",
+            "notes": "Human private note",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": RECORD},
+                "effective_start": "2026-01-02",
+                "values": {"score": {"type": "number", "value": "99"}}
+            }]
+        }),
+    );
+    assert_ok(&human_cs);
+    let human_cs_id = human_cs["data"]["id"].as_i64().unwrap();
+
+    // `other` cannot diff `human`'s change set and does not see it in recent_activity.
+    f.actor("other");
+    assert_error(
+        &f.call(
+            "kernel_change_set_diff",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": human_cs_id}),
+        ),
+        "authorization_denied",
+    );
+    let other_activity = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&other_activity);
+    assert!(
+        !other_activity["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["change_set_id"].as_i64() == Some(human_cs_id)),
+        "unauthorized change set leaked into recent_activity: {other_activity}"
+    );
+
+    // `human` sees their change set in diff & recent_activity, with actor_id and notes withheld.
+    f.actor("human");
+    let diff = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": human_cs_id}),
+    );
+    assert_ok(&diff);
+    assert_eq!(diff["data"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(diff["data"]["records"][0]["fields"][0]["field_id"], "score");
+
+    let human_activity = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&human_activity);
+    let entry = human_activity["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["change_set_id"].as_i64() == Some(human_cs_id))
+        .expect("human change set should appear in recent_activity");
+    assert_eq!(entry["actor_id"], Value::Null);
+    assert_eq!(entry["notes"], Value::Null);
+}
+
+#[test]
+fn policy_agent_run_recording_and_status_enforces_actor_ownership_and_blocks_turn_marked_agent() {
+    let Some(mut f) = Fixture::new() else { return };
+
+    // Human can record their own agent run and update its status.
+    f.actor("human");
+    let record_req = json!({
+        "app_id": APP,
+        "customer_id": CUSTOMER,
+        "run_id": "policy-run-1",
+        "actor_id": "human",
+        "agent_identity_id": "assistant",
+        "execution_profile_id": "default"
+    });
+    assert_ok(&f.call("kernel_record_agent_run", record_req.clone()));
+    assert_ok(&f.call("kernel_record_agent_run", record_req));
+
+    // Spoofing another actor_id is rejected.
+    assert_error(
+        &f.call(
+            "kernel_record_agent_run",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "run_id": "policy-run-spoof",
+                "actor_id": "other",
+                "agent_identity_id": "assistant",
+                "execution_profile_id": "default"
+            }),
+        ),
+        "authorization_denied",
+    );
+
+    // Another actor cannot update `human`'s agent run.
+    f.actor("other");
+    assert_error(
+        &f.call(
+            "kernel_update_agent_run_status",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "run_id": "policy-run-1",
+                "status": "completed"
+            }),
+        ),
+        "authorization_denied",
+    );
+
+    // Turn-marked agent cannot record or update agent runs.
+    f.actor("human");
+    f.client
+        .batch_execute("set kernel.actor_kind = 'agent'")
+        .unwrap();
+    assert_error(
+        &f.call(
+            "kernel_record_agent_run",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "run_id": "policy-run-turn-agent",
+                "actor_id": "human",
+                "agent_identity_id": "assistant",
+                "execution_profile_id": "default"
+            }),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_update_agent_run_status",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "run_id": "policy-run-1",
+                "status": "completed"
+            }),
+        ),
+        "authorization_denied",
+    );
+
+    // Resetting turn mark lets `human` complete their own run.
+    f.client.batch_execute("reset kernel.actor_kind").unwrap();
+    assert_ok(&f.call(
+        "kernel_update_agent_run_status",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "run_id": "policy-run-1",
+            "status": "completed"
+        }),
+    ));
+}
