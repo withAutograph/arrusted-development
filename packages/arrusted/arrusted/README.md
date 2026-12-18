@@ -158,6 +158,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 | **Saved Recurring CSV Mappings** | Add `IMPORT_MAPPING_CUE_MODEL` to `schema/app.cue`, run `arrusted compile && arrusted migrate`, and pass `savedMappings` + `onSaveMapping` to `<DataImporter />`. |
 | **External Syncs & Webhooks (`importRecords`)** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, call `importRecords()` from `arrusted/import/server`, and mount `<DataImporter />` on `status: "needs_mapping"` drift items (see the `add-integration` skill). |
 | **Enterprise Grid & Advanced Charts** | Install `ag-grid-enterprise` / `ag-charts-enterprise` and call `bootstrapAdvancedGrid()` (`arrusted/ui/grid-advanced`) or `bootstrapAdvancedCharts()` (`arrusted/canvas/charts-advanced`). |
+| **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches; `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=auto` (uses transactional `pg_dump`/`pg_restore` preserving live Better Auth tables when local `libpq` is installed, or automatically uses Neon's `POST /branches/{id}/restore` API with `preserve_under_name` when `libpq` is absent). Set `NEON_UNDO_MODE=branch_restore` to always use the Neon API (note: rolls back the entire branch including Better Auth tables, preserving pre-undo state in a `pre-undo-*` branch), or `NEON_UNDO_MODE=pg_dump` to require local `libpq`. |
 
 ## CLI
 

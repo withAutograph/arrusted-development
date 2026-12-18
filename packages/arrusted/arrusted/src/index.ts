@@ -29,8 +29,11 @@ export {
   type MigrationInput,
 } from "./migrate";
 export {
+  hasLocalLibpq,
+  NeonRestorePoints,
   PgDumpRestorePoints,
   restorePointsFromEnvironment,
+  type NeonRestoreMode,
   type RestorePoint,
   type RestorePoints,
 } from "./restore-points";

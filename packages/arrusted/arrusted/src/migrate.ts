@@ -501,7 +501,12 @@ async function locked<T>(
 ): Promise<T> {
   const { url, resource } = connectionTarget(input.databaseUrl);
   const pool = new Pool({ connectionString: url, max: 1 });
+  pool.on("error", () => {});
   const client = await pool.connect();
+  let clientError: Error | undefined;
+  client.on("error", (err) => {
+    clientError = err;
+  });
   try {
     const versionRow = (
       await client.query<{ server_version_num: string }>("show server_version_num")
@@ -518,11 +523,13 @@ async function locked<T>(
       throw new Error("Another migration or undo is running. Wait for it to finish, then retry.");
     return await run(client, url);
   } finally {
-    await client
-      .query("select pg_advisory_unlock(hashtextextended($1, 0))", [migrationLock])
-      .catch(() => {});
-    client.release();
-    await pool.end();
+    if (!clientError) {
+      await client
+        .query("select pg_advisory_unlock(hashtextextended($1, 0))", [migrationLock])
+        .catch(() => {});
+    }
+    client.release(clientError);
+    await pool.end().catch(() => {});
   }
 }
 

@@ -81,9 +81,9 @@
   - Retired `external_key` / `$externalKey` / `records:import --key` across the user-facing import/CLI/UI/MCP surfaces (PR #99) and low-level Rust kernel, SQL substrate/forward migration, CUE contracts, and TypeScript runtime (PR #100), in favor of explicit `is_unique` field matching (`matchBy` / `--match`) + client-generated UUIDs (`new_record_id`).
 - [x] **Lightweight Integration Convention (`importRecords()`)** (PR #123; closes [#32](https://github.com/withAutograph/arrusted-development/issues/32)):
   - Provider-neutral `importRecords({ table, source, records })` helper sharing the `#31` Mapping artifact + opt-in `import_mapping` / `connection` / `sync_log` CUE templates + `add-integration` skill for MCP-pull crons and webhook-push routes.
-- [ ] **Managed-Postgres Undo Without Local `libpq` & Restore Conversational Pre-Build Design Flow** ([#33](https://github.com/withAutograph/arrusted-development/issues/33)):
-  - Option to use Neon branch snapshots via API without local `pg_dump`/`pg_restore`.
-  - Bring forward the conversational pre-build design workflow from `app-builder` / `arrusted-development-v1`.
+- [x] **Managed-Postgres Undo Without Local `libpq` & Restore Conversational Pre-Build Design Flow** (closes [#33](https://github.com/withAutograph/arrusted-development/issues/33)):
+  - Neon API branch-snapshot undo (`NEON_UNDO_MODE=auto|branch_restore|pg_dump`) via `POST /branches/{branch_id}/restore` with `preserve_under_name` and Node `pg` post-restore verification — zero local `pg_dump`/`pg_restore`/`psql` required.
+  - Conversational pre-build design workflow restored in `.claude/skills/design-app/SKILL.md`.
 
 ---
 

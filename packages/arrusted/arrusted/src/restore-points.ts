@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
+import { Client as PgClient } from "pg";
 import { migrationLock } from "./migration-lock";
 import {
   chmod,
@@ -863,32 +864,125 @@ export class PgDumpRestorePoints implements RestorePoints {
 
 type Endpoint = { id: string; host: string; branch_id: string; type: string };
 type Operation = { id: string; status: string };
+type NeonBranchInfo = { id: string; parent_id?: string | null; name?: string };
 type BranchResult = {
-  branch: { id: string; parent_id: string };
+  branch: NeonBranchInfo;
   endpoints: Endpoint[];
   operations: Operation[];
 };
+type RestoreBranchResult = {
+  branch?: NeonBranchInfo;
+  operations: Operation[];
+};
+
+export type NeonRestoreMode = "auto" | "branch_restore" | "pg_dump";
+
 type NeonOptions = {
   apiKey: string;
   projectId: string;
   branchId: string;
   directory?: string;
+  /**
+   * Undo strategy:
+   * - `"auto"` (default when `dumps` is not injected): uses transactional `pg_dump`/`pg_restore`
+   *   when local `libpq` (`psql`, `pg_dump`, `pg_restore`) is installed, and automatically falls
+   *   back to Neon API `branch_restore` when local `libpq` is absent.
+   * - `"branch_restore"`: always restores via Neon API `POST /branches/{branch_id}/restore`
+   *   with `preserve_under_name` (requires zero local `libpq`; rolls back the entire branch
+   *   including Better Auth tables).
+   * - `"pg_dump"`: always dumps the read-only snapshot branch and restores transactionally via
+   *   local `libpq` (preserves live Better Auth tables).
+   */
+  mode?: NeonRestoreMode;
   fetch?: typeof fetch;
   dumps?: RestorePoints;
+  hasLibpq?: () => boolean;
+  verifyRestoredHash?: (input: {
+    databaseUrl: string;
+    expectedRestoredHash: string | null;
+  }) => Promise<void>;
   pollIntervalMs?: number;
 };
 
+export function hasLocalLibpq(): boolean {
+  for (const bin of ["psql", "pg_dump", "pg_restore"]) {
+    const check = spawnSync(bin, ["--version"], { stdio: "ignore" });
+    if (check.status !== 0) return false;
+  }
+  return true;
+}
+
+async function verifyNeonRestoredHash(input: {
+  databaseUrl: string;
+  expectedRestoredHash: string | null;
+  pollIntervalMs?: number;
+}): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    const client = new PgClient({
+      connectionString: input.databaseUrl,
+      connectionTimeoutMillis: 5_000,
+    });
+    client.on("error", () => {});
+    try {
+      await client.connect();
+      const tableCheck = await client.query<{ present: string | null }>(
+        "SELECT to_regclass('public.autograph_applied_schema')::text AS present",
+      );
+      let restoredHash: string | null = null;
+      if (tableCheck.rows[0]?.present) {
+        const latest = await client.query<{ release_hash: string }>(
+          "SELECT release_hash FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1",
+        );
+        restoredHash = latest.rows[0]?.release_hash ?? null;
+      }
+      if (restoredHash !== input.expectedRestoredHash) {
+        throw new Error("Restored migration history does not match expected predecessor");
+      }
+      return;
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === "Restored migration history does not match expected predecessor"
+      ) {
+        throw error;
+      }
+      lastError = error;
+      await delay(input.pollIntervalMs ?? 500);
+    } finally {
+      await client.end().catch(() => {});
+    }
+  }
+  throw new Error(
+    `Timed out reconnecting to Neon branch after restore to verify migration history${
+      lastError instanceof Error ? `: ${lastError.message}` : "."
+    }`,
+  );
+}
+
 /**
- * Provider code only in phase 2a; tests inject fetch and dump adapters.
+ * Neon branch-snapshot restore points (`#33`).
  * Snapshot branches are retained for undo and may incur Neon storage/compute cost.
- * Undo dumps the read-only snapshot and uses the transactional local restore path.
- * It never resets/restarts the target branch, which would release its advisory lock.
+ * - In `pg_dump` mode (or `auto` with local `libpq`), undo dumps the read-only snapshot
+ *   and runs the transactional local restore path (preserving live Better Auth tables).
+ * - In `branch_restore` mode (or `auto` without local `libpq`), undo calls Neon's
+ *   `POST /branches/{branch_id}/restore` API with `preserve_under_name` so undo works
+ *   with zero local `libpq` (`pg_dump`/`pg_restore`/`psql`) installed.
  * API: https://neon.com/docs/reference/api/branches/create-project-branch
+ *      https://neon.com/docs/reference/api/branches/restore-branch
  *      https://neon.com/docs/reference/api/projects/get-connection-uri
  */
 export class NeonRestorePoints implements RestorePoints {
   private readonly request: typeof fetch;
   private readonly dumps: RestorePoints;
+  private readonly mode: NeonRestoreMode;
+  private readonly checkLibpq: () => boolean;
+  private readonly verifyHash: (input: {
+    databaseUrl: string;
+    expectedRestoredHash: string | null;
+  }) => Promise<void>;
+
   constructor(private readonly options: NeonOptions) {
     if (!options.apiKey || !options.projectId || !options.branchId)
       throw new Error(
@@ -896,6 +990,15 @@ export class NeonRestorePoints implements RestorePoints {
       );
     this.request = options.fetch ?? fetch;
     this.dumps = options.dumps ?? new PgDumpRestorePoints({ directory: options.directory });
+    this.mode = options.mode ?? (options.dumps ? "pg_dump" : "auto");
+    this.checkLibpq = options.hasLibpq ?? hasLocalLibpq;
+    this.verifyHash =
+      options.verifyRestoredHash ??
+      ((input) =>
+        verifyNeonRestoredHash({
+          ...input,
+          pollIntervalMs: options.pollIntervalMs,
+        }));
   }
 
   private async api<T>(path: string, body?: unknown): Promise<T> {
@@ -982,6 +1085,23 @@ export class NeonRestorePoints implements RestorePoints {
     };
   }
 
+  private async hasValidSnapshotLineage(
+    branch: NeonBranchInfo,
+    targetBranchId: string,
+    snapshotId: string,
+  ): Promise<boolean> {
+    if (branch.parent_id === targetBranchId) return true;
+    // Consecutive Neon branch restores reparent existing child snapshots directly onto
+    // the `pre-undo-*` branch created by `preserve_under_name`. Fail closed on any
+    // unrelated intermediate branch or renamed snapshot.
+    if (!branch.parent_id || branch.name !== `restore-${snapshotId}`) return false;
+    const parentResponse: { branch: NeonBranchInfo } = await this.api<{ branch: NeonBranchInfo }>(
+      `/branches/${encodeURIComponent(branch.parent_id)}`,
+    );
+    const parent = parentResponse.branch;
+    return typeof parent.name === "string" && parent.name.startsWith("pre-undo-");
+  }
+
   async restore({
     databaseUrl,
     point,
@@ -997,8 +1117,20 @@ export class NeonRestorePoints implements RestorePoints {
     ) {
       throw new Error("Restore point does not belong to this Neon database target.");
     }
+    if (
+      (expectedAppliedId !== undefined && !/^[a-f0-9-]{36}$/i.test(expectedAppliedId)) ||
+      (expectedRestoredHash !== undefined &&
+        expectedRestoredHash !== null &&
+        !/^[a-f0-9]{64}$/i.test(expectedRestoredHash))
+    ) {
+      throw new Error("Invalid expected migration identity.");
+    }
+    checkId(point.id);
+    const useBranchRestore =
+      this.mode === "branch_restore" || (this.mode === "auto" && !this.checkLibpq());
+
     await this.verifyTarget(databaseUrl);
-    const { branch } = await this.api<{ branch: BranchResult["branch"] }>(
+    const { branch } = await this.api<{ branch: NeonBranchInfo }>(
       `/branches/${encodeURIComponent(point.backupBranchId)}`,
     );
     const { endpoints } = await this.api<{ endpoints: Endpoint[] }>("/endpoints");
@@ -1008,9 +1140,10 @@ export class NeonRestorePoints implements RestorePoints {
         value.branch_id === point.backupBranchId &&
         value.type === "read_only",
     );
+    const lineageOk = await this.hasValidSnapshotLineage(branch, point.branchId, point.id);
     if (
       branch.id !== point.backupBranchId ||
-      branch.parent_id !== point.branchId ||
+      !lineageOk ||
       !endpoint ||
       endpoints.some(
         (value) => value.branch_id === point.backupBranchId && value.type === "read_write",
@@ -1018,6 +1151,29 @@ export class NeonRestorePoints implements RestorePoints {
     ) {
       throw new Error("Snapshot branch lineage or read-only endpoint changed.");
     }
+
+    if (useBranchRestore) {
+      const preservedName = `pre-undo-${point.id.slice(0, 40)}-${randomUUID().slice(0, 8)}`;
+      console.warn(
+        `[arrusted] Restoring Neon branch ${point.branchId} from snapshot ${point.backupBranchId} via Neon API (no local libpq required). Pre-undo state will be preserved in branch "${preservedName}". Note: Neon branch restore rolls back the entire branch, including Better Auth tables.`,
+      );
+      // Keep the coordinator's Postgres advisory lock held across the Neon API call:
+      // Neon's compute restart terminates the connection atomically, closing any
+      // concurrent-migration window (unlike psql, Neon's API does not re-acquire the lock).
+      const restored = await this.api<RestoreBranchResult>(
+        `/branches/${encodeURIComponent(point.branchId)}/restore`,
+        {
+          source_branch_id: point.backupBranchId,
+          preserve_under_name: preservedName,
+        },
+      );
+      await this.wait(restored.operations ?? []);
+      if (expectedRestoredHash !== undefined) {
+        await this.verifyHash({ databaseUrl, expectedRestoredHash });
+      }
+      return;
+    }
+
     const { env } = connection(databaseUrl);
     const params = new URLSearchParams({
       branch_id: point.backupBranchId,
@@ -1054,13 +1210,24 @@ export function restorePointsFromEnvironment(directory?: string): RestorePoints 
     NEON_API_KEY: apiKey,
     NEON_PROJECT_ID: projectId,
     NEON_BRANCH_ID: branchId,
+    NEON_UNDO_MODE: rawMode,
   } = process.env;
   if (apiKey || projectId || branchId) {
     if (!apiKey || !projectId || !branchId)
       throw new Error(
         "Set all three Neon restore-point environment variables, or none for pg_dump.",
       );
-    return new NeonRestorePoints({ apiKey, projectId, branchId, directory });
+    const trimmedMode = rawMode?.trim();
+    let mode: NeonRestoreMode = "auto";
+    if (trimmedMode) {
+      if (trimmedMode !== "auto" && trimmedMode !== "branch_restore" && trimmedMode !== "pg_dump") {
+        throw new Error(
+          `Invalid NEON_UNDO_MODE "${trimmedMode}". Expected "auto", "branch_restore", or "pg_dump".`,
+        );
+      }
+      mode = trimmedMode;
+    }
+    return new NeonRestorePoints({ apiKey, projectId, branchId, directory, mode });
   }
   return new PgDumpRestorePoints({ directory });
 }
