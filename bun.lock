@@ -256,24 +256,6 @@
         "vitest": "catalog:",
       },
     },
-    "packages/csv-workspace": {
-      "name": "@autograph/csv-workspace",
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
-        "@autograph/vite-config": "workspace:*",
-        "@testing-library/jest-dom": "catalog:",
-        "@testing-library/react": "catalog:",
-        "@testing-library/user-event": "catalog:",
-        "playwright": "catalog:",
-        "react-dom": "catalog:",
-        "typescript": "catalog:",
-        "vite-plus": "catalog:",
-        "vitest": "catalog:",
-      },
-      "peerDependencies": {
-        "react": ">=19.0.0 <20.0.0",
-      },
-    },
     "packages/currency-rates": {
       "name": "@autograph/currency-rates",
       "devDependencies": {
@@ -348,7 +330,6 @@
     "packages/work-session-tools": {
       "name": "@autograph/work-session-tools",
       "dependencies": {
-        "@autograph/csv-workspace": "workspace:*",
         "@autograph/generated-app-runtime": "workspace:*",
         "@modelcontextprotocol/server": "catalog:",
         "zod": "catalog:",
@@ -503,8 +484,6 @@
     "@autograph/canvas": ["@autograph/canvas@workspace:packages/canvas"],
 
     "@autograph/canvas-host": ["@autograph/canvas-host@workspace:packages/canvas-host"],
-
-    "@autograph/csv-workspace": ["@autograph/csv-workspace@workspace:packages/csv-workspace"],
 
     "@autograph/currency-rates": ["@autograph/currency-rates@workspace:packages/currency-rates"],
 

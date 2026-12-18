@@ -368,7 +368,6 @@ running, verify the daemon directly on its resolved local port:
 
 ```sh
 open "$(mise daemons urls --json | jq -r '.[] | select(.name == "apps") | .url')/"
-curl -sS "$(mise daemons urls --json | jq -r '.[] | select(.name == "hc-agent") | .url')/api/csv-workspace/workspace?as_of=$(date +%F)"
 open "$(mise daemons urls --json | jq -r '.[] | select(.name == "storybook") | .url')/"
 ```
 
@@ -380,19 +379,8 @@ For a first checkout, run a small health pass before feature work:
 mise run test:app
 mise run check:types
 mise run test:kernel
-mise run test:csv-workspace
+mise run test:work-session-tools
 ```
-
-With the authenticated local stack and live model credentials running, the
-installed HC/Vendor browser flow is exercised by
-
-```sh
-mise run test:csv-workspace-installed
-```
-
-Installed HC/Vendor acceptance has passed locally. The retained live runs and
-subsequent deterministic repairs are distinguished in the CSV migration report;
-this command alone does not establish hosted acceptance.
 
 Run the canonical repository check before a handoff:
 
@@ -612,9 +600,6 @@ remove.
   with `du -sh "${XDG_STATE_HOME:-$HOME/.local/state}/pitchfork/logs"`. Preserve
   any logs you still need before clearing daemon logs with
   `pitchfork logs --clear`; setup never deletes the shared log history.
-- If HC data-import requests return `502`, check `mise daemons ls` for hc-agent;
-  Vite proxies `/hc/api/csv-workspace/*` to that daemon. Vendor serves its
-  authenticated `/vendor/api/csv-workspace/*` adapter from the Vendor app.
 - If a proxy URL fails while the direct daemon URL works, rerun
   `mise daemons register`, then inspect
   `pitchfork proxy status`.

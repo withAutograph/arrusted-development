@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mapImportCsv, readImportCsv } from "@autograph/csv-workspace/server";
+import { mapImportCsv, readImportCsv } from "../import/csv";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
 

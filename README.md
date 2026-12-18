@@ -47,8 +47,8 @@ Run checks and tests with `mise run check` and `mise run test`.
   and the Rust/Postgres kernel that enforces every write.
 - `packages/auth`: Better Auth integration (email/password, plus OAuth for agents).
 - `packages/canvas`, `packages/canvas-host`: grids, draft review and history.
-- `packages/generated-app-runtime`, `packages/csv-workspace`: the runtime and
-  CSV import.
+- `packages/generated-app-runtime`, `packages/work-session-tools`: the runtime,
+  MCP/work-session tools, and CSV/integration import core.
 
 Architecture and rules:
 - [AGENTS.md](AGENTS.md)

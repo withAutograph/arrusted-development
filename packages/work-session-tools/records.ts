@@ -5,12 +5,32 @@ import type {
   DataField,
   DataModel,
 } from "@autograph/generated-app-runtime/data";
-import {
-  buildWorkspaceWrites,
-  maxImportRows,
-  type WorkspaceDraft,
-} from "@autograph/csv-workspace/server";
+import type { FieldValue, RowVersionWrite } from "../contracts/index";
+import { maxImportRows } from "./import/csv";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
+
+type WorkspaceRow = {
+  rowId: string;
+  modelId: string;
+  recordId: string;
+  operation: "create" | "update";
+  effectiveStart: string;
+  values: Record<string, FieldValue>;
+  clearFields: string[];
+};
+type WorkspaceDraft = { revision: number; rows: WorkspaceRow[] };
+
+function buildWorkspaceWrites(draft: WorkspaceDraft): RowVersionWrite[] {
+  return draft.rows.map((row) => ({
+    model_id: row.modelId,
+    ...(row.operation === "create"
+      ? { new_record_id: row.recordId }
+      : { record_key: { type: "record_id" as const, value: row.recordId } }),
+    effective_start: row.effectiveStart,
+    values: structuredClone(row.values),
+    clear_fields: [...row.clearFields],
+  }));
+}
 
 export type RecordImportRow = { values: Record<string, unknown>; recordId?: string };
 

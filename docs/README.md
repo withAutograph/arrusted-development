@@ -14,7 +14,7 @@ These docs are the source of truth for Autograph.
 8. [`arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `arrusted/ui/styles.css`.
 9. [AG2 Reference](ag2-reference.md): product lessons and explicit non-port list.
 10. [AG2 Baseline Vocabulary](ag2-baseline-vocabulary.md): headcount schema template, HC subset, and intentional departures.
-11. [Import Principles](import-principles.md): current agent-led CSV workspace contract, authority split, recovery semantics, and limits.
+11. [Import Principles](import-principles.md): public `arrusted/import*` contract for web-first CSV and integration imports, MCP App door, and drift handling.
 12. [Known Footguns](known-footguns.md): bounded V0 risks with explicit hardening triggers — substrate / contract layer.
 13. [Interaction Footguns](interaction-footguns.md): UX / interaction questions with multiple defensible answers; current behavior + deferred-debate triggers.
 14. [Release Plan](release-plan.md): `1.0` product release bar and workstream overview (see [roadmap.md](roadmap.md) for current execution state).
