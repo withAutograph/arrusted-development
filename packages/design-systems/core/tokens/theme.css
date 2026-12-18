@@ -41,9 +41,9 @@
   --color-bg-skeleton: rgba(24, 24, 27, 0.08);
   --color-bg-toggle-off: rgba(24, 24, 27, 0.16);
   --color-bg-overlay: rgba(24, 24, 27, 0.22);
-  --color-bg-canvas-grid: rgba(244, 245, 247, 0.96);
+  --color-bg-canvas-grid: color-mix(in srgb, var(--color-bg-subtle) 96%, transparent);
   --color-canvas-grid-dot: rgba(156, 163, 175, 0.28);
-  --color-bg-translucent-surface: rgba(255, 255, 255, 0.94);
+  --color-bg-translucent-surface: color-mix(in srgb, var(--color-bg-surface) 94%, transparent);
   --color-text-primary: var(--color-ink-900);
   --color-text-secondary: var(--color-ink-700);
   --color-text-muted: var(--color-ink-500);
@@ -141,13 +141,13 @@
   --radius-badge: var(--radius-control);
   --radius-control: 6px;
   --radius-panel: 10px;
-  --radius-shell: 12px;
+  --radius-shell: calc(var(--radius-panel) * 1.2);
   --radius-card: var(--radius-panel);
   /* Legacy accent radii remain available for existing consumers. Ordinary
      card surfaces use --radius-panel and retain their subtle border. */
-  --radius-banner: 12px;
-  --radius-card-lg: 14px;
-  --radius-record-detail-panel: 12px;
+  --radius-banner: calc(var(--radius-panel) * 1.2);
+  --radius-card-lg: calc(var(--radius-panel) * 1.4);
+  --radius-record-detail-panel: calc(var(--radius-panel) * 1.2);
   --radius-pill: 9999px;
   --shadow-raised: 0 1px 2px rgba(24, 24, 27, 0.05), 0 8px 24px -12px rgba(24, 24, 27, 0.12);
   --shadow-control: 0 1px 2px rgba(27, 47, 71, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -981,11 +981,14 @@
 /* Opt-in dark color scheme. Apply `data-theme="dark"` to <html> (or any
  * subtree), or `data-theme="system"` on <html> to follow
  * `prefers-color-scheme: dark`. Placed in `@layer theme` at specificity
- * (0, 1, 0) so later consumer `@theme` or unlayered `:root` overrides always
- * win uniformly across light, dark, and system modes. All semantic alias
- * tokens are redeclared so subtree `[data-theme="dark"]` containers resolve
- * dark ink, borders, and statuses rather than inheriting light `:root` values. */
+ * (0, 2, 0) for `:root[...]` so dark mode beats light preset `@layer theme { :root }`
+ * defaults in both `dark` and `system` modes without disabling presets in light
+ * mode, while unlayered consumer overrides always win cleanly. All semantic
+ * alias tokens are redeclared so subtree `[data-theme="dark"]` containers
+ * resolve dark ink, borders, and statuses rather than inheriting light `:root`
+ * values. */
 @layer theme {
+  :root[data-theme="dark"],
   [data-theme="dark"] {
     color-scheme: dark;
     --color-ink-900: #f4f4f5;
@@ -1072,7 +1075,7 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root:where([data-theme="system"]) {
+    :root[data-theme="system"] {
       color-scheme: dark;
       --color-ink-900: #f4f4f5;
       --color-ink-700: #d4d4d8;

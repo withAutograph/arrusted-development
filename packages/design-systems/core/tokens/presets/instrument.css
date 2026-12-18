@@ -13,7 +13,7 @@
  *   @import "tailwindcss";
  */
 @layer theme {
-  :root:where(:not([data-theme="dark"]):not([data-theme="system"])) {
+  :root {
     --color-ink-900: #16201e;
     --color-ink-700: #4b5653;
     --color-ink-500: #5c6460;
@@ -43,7 +43,6 @@
     --color-bg-selected: #e7efee;
     --color-bg-hover: rgba(22, 32, 30, 0.04);
     --color-bg-muted: #ebe7de;
-    --color-bg-accent-soft: #e7efee;
     --color-bg-pill-subtle: rgba(22, 32, 30, 0.05);
     --color-bg-skeleton: rgba(22, 32, 30, 0.08);
     --color-bg-toggle-off: rgba(22, 32, 30, 0.16);
@@ -60,11 +59,8 @@
     --color-status-info-ink: #133a3d;
     --color-chart-line: #16201e;
 
-    --color-bg-edit-strip: #e7efee;
-    --color-bg-filter-indicator: #f5ecd6;
     --color-border-filter-indicator: #d8be7d;
     --color-border-filter-indicator-strong: #b8984c;
-    --color-text-filter-indicator: #6e4b0a;
     --color-text-filter-indicator-strong: #4e3404;
 
     --shadow-raised: 0 1px 2px rgba(22, 32, 30, 0.05), 0 8px 24px -12px rgba(19, 58, 61, 0.14);

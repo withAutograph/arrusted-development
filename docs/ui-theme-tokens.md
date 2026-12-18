@@ -163,14 +163,14 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-bg-selected`            | `#eef3f8`                        | Selected row / option fill                                       |
 | `--color-bg-hover`               | `rgba(24, 24, 27, 0.04)`         | Interactive hover tint                                           |
 | `--color-bg-muted`               | `#eceef2`                        | Muted control fill                                               |
-| `--color-bg-accent-soft`         | `#eef3f8`                        | Soft accent highlight                                            |
+| `--color-bg-accent-soft`         | `var(--color-bg-selected)`       | Soft accent highlight                                            |
 | `--color-bg-pill-subtle`         | `rgba(24, 24, 27, 0.05)`         | Subtle pill / badge fill                                         |
 | `--color-bg-skeleton`            | `rgba(24, 24, 27, 0.08)`         | Skeleton placeholder fill                                        |
 | `--color-bg-toggle-off`          | `rgba(24, 24, 27, 0.16)`         | Off-state toggle track                                           |
 | `--color-bg-overlay`             | `rgba(24, 24, 27, 0.22)`         | Modal / sheet backdrop                                           |
-| `--color-bg-canvas-grid`         | `rgba(244, 245, 247, 0.96)`      | Canvas workspace background                                      |
+| `--color-bg-canvas-grid`         | `color-mix(in srgb, var(--color-bg-subtle) 96%, transparent)` | Canvas workspace background                                      |
 | `--color-canvas-grid-dot`        | `rgba(156, 163, 175, 0.28)`      | Canvas background dot grid                                       |
-| `--color-bg-translucent-surface` | `rgba(255, 255, 255, 0.94)`      | Translucent floating surface                                     |
+| `--color-bg-translucent-surface` | `color-mix(in srgb, var(--color-bg-surface) 94%, transparent)` | Translucent floating surface                                     |
 | `--color-text-primary`           | `var(--color-ink-900)`           | Primary body & heading text                                      |
 | `--color-text-secondary`         | `var(--color-ink-700)`           | Secondary labels & subtitles                                     |
 | `--color-text-muted`             | `var(--color-ink-500)`           | Muted metadata & captions                                        |
@@ -209,11 +209,11 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token                                    | Default   | Role                                        |
 | ---------------------------------------- | --------- | ------------------------------------------- |
-| `--color-bg-edit-strip`                  | `#eef3f8` | Staged row-meta annotation strip background |
-| `--color-bg-filter-indicator`            | `#fef4e6` | Active bulk-filter banner background        |
-| `--color-border-filter-indicator`        | `#e6c48a` | Active bulk-filter banner border            |
-| `--color-border-filter-indicator-strong` | `#c99d4e` | Active bulk-filter banner strong border     |
-| `--color-text-filter-indicator`          | `#854d0e` | Active bulk-filter banner text              |
+| `--color-bg-edit-strip`                  | `var(--color-bg-selected)`       | Staged row-meta annotation strip background |
+| `--color-bg-filter-indicator`            | `var(--color-status-warning-bg)` | Active bulk-filter banner background        |
+| `--color-border-filter-indicator`        | `#e6c48a`                        | Active bulk-filter banner border            |
+| `--color-border-filter-indicator-strong` | `#c99d4e`                        | Active bulk-filter banner strong border     |
+| `--color-text-filter-indicator`          | `var(--color-status-warning-ink)` | Active bulk-filter banner text             |
 | `--color-text-filter-indicator-strong`   | `#5c3409` | Active bulk-filter banner emphasized text   |
 
 ---
@@ -224,8 +224,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `--font-ui`                     | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`)                       |
 | `--font-ui-mono`                | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
-| `--font-sans`                   | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Compatibility font token (Arrusted UI components read `--font-ui`)                                |
-| `--font-mono`                   | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`)                      |
+| `--font-sans`                   | `var(--font-ui)`                                                      | Compatibility font token (Arrusted UI components read `--font-ui`)                                |
+| `--font-mono`                   | `var(--font-ui-mono)`                                                 | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`)                      |
 | `--font-weight-normal`          | `400`                                                                 | Regular weight                                                                                    |
 | `--font-weight-medium`          | `500`                                                                 | Medium weight                                                                                     |
 | `--font-weight-semibold`        | `600`                                                                 | Semibold weight                                                                                   |
@@ -288,14 +288,14 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------- |
 | `--radius-ui-xs`               | `4px`    | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`)   |
 | `--radius-xs`                  | `4px`    | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
-| `--radius-badge`               | `6px`    | Badges, status pills, tags, and KPI pills                                             |
-| `--radius-control`             | `6px`    | Buttons, inputs, selects                                                              |
-| `--radius-panel`               | `10px`   | Popovers, menus                                                                       |
-| `--radius-shell`               | `12px`   | App shell containers                                                                  |
-| `--radius-card`                | `10px`   | Standard cards                                                                        |
-| `--radius-banner`              | `12px`   | Status & summary banners                                                              |
-| `--radius-card-lg`             | `14px`   | Large dashboard cards                                                                 |
-| `--radius-record-detail-panel` | `12px`   | Record detail drawer / panel                                                          |
+| `--radius-badge`               | `var(--radius-control)`         | Badges, status pills, tags, and KPI pills                                             |
+| `--radius-control`             | `6px`                           | Buttons, inputs, selects                                                              |
+| `--radius-panel`               | `10px`                          | Popovers, menus                                                                       |
+| `--radius-shell`               | `calc(var(--radius-panel) * 1.2)` | App shell containers                                                                |
+| `--radius-card`                | `var(--radius-panel)`           | Standard cards                                                                        |
+| `--radius-banner`              | `calc(var(--radius-panel) * 1.2)` | Status & summary banners                                                            |
+| `--radius-card-lg`             | `calc(var(--radius-panel) * 1.4)` | Large dashboard cards                                                               |
+| `--radius-record-detail-panel` | `calc(var(--radius-panel) * 1.2)` | Record detail drawer / panel                                                        |
 | `--radius-pill`                | `9999px` | Circular dots, avatars, switches, and rounded pill chips                              |
 
 ### Shadows

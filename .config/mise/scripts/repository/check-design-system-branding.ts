@@ -60,7 +60,7 @@ export const checkDesignSystemBranding = (context: BoundaryContext): void => {
       if (TOKEN_GUARD_IGNORE.test(line)) continue;
       const trimmed = line.trim();
       if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
-      const codeOnly = line.replace(/\/\/.*$/, "");
+      const codeOnly = line.replace(/(?:^|\s)\/\/.*$/, "");
       if (RAW_COLOR_LITERAL.test(codeOnly)) {
         context.violations.push(
           `${relativePath}:${idx + 1}: raw color literal outside token layer (use a --color-* token)`,
