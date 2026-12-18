@@ -806,18 +806,6 @@ owns only its root and auth UI. Applications keep their entire framework root,
 document, route tree, data wiring, and style ownership inside their own
 directories; the gateway selects the route owner before React is involved.
 
-The shell may compose the public `@autograph/auth/ui` surface, but it must not
-import Better Auth UI component internals. Shell-owned presentation copies the
-needed utility classes instead of sharing auth presentation primitives. The Bun
-graph-resolution boundary lane enforces the allowed public-barrel edge and
-rejects both package-subpath and relative imports into `packages/auth/components`.
-The shell application selector uses the public microfrontend-aware `Link`.
-That component preserves Next's native `next/link` behavior for same-zone
-targets, renders a document-navigation anchor for cross-zone targets, and
-enables the official cross-zone prefetch support at the root layout. Handwritten
-router hooks and app-specific navigation branches remain violations for this
-server-rendered dispatch surface.
-
 The modules-own-lifecycle rule is the single most important wiring decision. It prevents the "auth-wiring-rebuilt-everywhere" disease — substrate calls that are repetitive and bug-prone live in one place per workflow.
 
 If a page starts owning preview/commit/apply/discard/idempotency for a reusable

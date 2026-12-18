@@ -1,165 +1,18 @@
-// A private PostgreSQL cluster with the realm's Auth schema, and the HTTP
-// steps of the agent OAuth flow (register, authorize, pick the organization,
-// consent, token) as an MCP client and its signed-in user perform them.
-import { spawnSync } from "node:child_process";
+// HTTP helpers for the agent OAuth flow (register, authorize, pick the
+// organization, consent, token) against a Better Auth handler.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { hashPassword } from "better-auth/crypto";
-import { Pool } from "pg";
 
 import { agentResourceIdentifier } from "../agent-grant-policy";
-import { createAuth } from "../server";
 
-const password = randomBytes(12).toString("hex");
-let scratch = "";
-let port = 0;
-let started = false;
-let stopping = false;
-const pools: Pool[] = [];
-
-function command(name: string, args: string[]) {
-  const result = spawnSync(name, args, { encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`${name} failed: ${result.stderr}`);
-}
-
-export async function startCluster() {
-  scratch = await mkdtemp(path.join(tmpdir(), "auth-agent-grant-"));
-  port = await new Promise<number>((resolve, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") return reject(new Error("no port"));
-      server.close(() => resolve(address.port));
-    });
-  });
-  await writeFile(path.join(scratch, "pwfile"), password);
-  command("initdb", [
-    "-D",
-    path.join(scratch, "data"),
-    "-U",
-    "postgres",
-    "--auth=scram-sha-256",
-    `--pwfile=${path.join(scratch, "pwfile")}`,
-    "--no-locale",
-    "--encoding=UTF8",
-  ]);
-  command("pg_ctl", [
-    "-D",
-    path.join(scratch, "data"),
-    "-l",
-    path.join(scratch, "pg.log"),
-    "-o",
-    `-h 127.0.0.1 -p ${port} -k ${scratch}`,
-    "-w",
-    "start",
-  ]);
-  started = true;
-  stopping = false;
-}
-
-export async function stopCluster() {
-  stopping = true;
-  for (const pool of pools) await pool.end().catch(() => {});
-  pools.length = 0;
-  if (started) command("pg_ctl", ["-D", path.join(scratch, "data"), "-m", "fast", "-w", "stop"]);
-  if (scratch) await rm(scratch, { recursive: true, force: true });
-}
-
-const root = path.resolve(import.meta.dirname, "..");
 export const ORIGIN = "http://127.0.0.1:4555";
 export const APP = "canvas";
 export const RESOURCE = agentResourceIdentifier(ORIGIN, APP);
-/** A second enrolled app, granted by org-a only. */
-export const APP2 = "ledger";
-export const RESOURCE2 = agentResourceIdentifier(ORIGIN, APP2);
-export const ISSUER = `${ORIGIN}/api/auth`;
-export const USER_PASSWORD = "agent-grant-password";
 
-/** A fresh Auth database with the realm schema, two organizations and two users. */
-export async function realm(
-  options: { appIds?: readonly string[]; env?: Record<string, string> } = {},
-) {
-  const name = `realm_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
-  const admin = new Pool({
-    connectionString: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
-    max: 1,
-  });
-  await admin.query(`create database ${name}`);
-  await admin.end();
-  const url = `postgresql://postgres:${password}@127.0.0.1:${port}/${name}`;
-  const pool = new Pool({ connectionString: url, max: 6 });
-  pool.on("error", (error) => {
-    if (!stopping) throw error;
-  });
-  pools.push(pool);
-  await pool.query(await readFile(path.join(root, "schema.sql"), "utf8"));
-  await pool.query(
-    (await readFile(path.join(root, "provision-organizations.sql"), "utf8")).replace(
-      "__CATALOG_APP_IDS__",
-      JSON.stringify([APP]),
-    ),
-  );
-  const users = { member: "user-member", other: "user-other" };
-  for (const [index, id] of Object.values(users).entries()) {
-    await pool.query(
-      `insert into "user" ("id","name","email","emailVerified") values ($1,$2,$3,true)`,
-      [id, `User ${index}`, `${id}@example.test`],
-    );
-    await pool.query(
-      `insert into "account" ("id","accountId","providerId","userId","password","updatedAt")
-       values ($1,$2,'credential',$2,$3,now())`,
-      [`account-${id}`, id, await hashPassword(USER_PASSWORD)],
-    );
-  }
-  for (const [id, apps] of [
-    ["org-a", [APP, APP2]],
-    ["org-b", [APP]],
-    ["org-c", ["other-app"]],
-  ] as const) {
-    await pool.query(
-      `insert into "organization" ("id","name","slug","createdAt","appIds") values ($1,$1,$1,now(),$2::jsonb)`,
-      [id, JSON.stringify(apps)],
-    );
-    await pool.query(
-      `insert into "member" ("id","organizationId","userId","role","createdAt") values ($1,$2,$3,'member',now())`,
-      [`${id}:${users.member}`, id, users.member],
-    );
-  }
-  // The member works in org-a and org-b; org-c does not grant the app.
-  // Only org-a also grants the second app.
-  for (const organizationId of ["org-a", "org-b"])
-    await pool.query(
-      `insert into "app_actor_assignment" ("organizationId","actorId","appId","role","active","fence_generation")
-       values ($1,$2,$3,'member',true,1)`,
-      [organizationId, users.member, APP],
-    );
-  await pool.query(
-    `insert into "app_actor_assignment" ("organizationId","actorId","appId","role","active","fence_generation")
-     values ('org-a',$1,$2,'member',true,1)`,
-    [users.member, APP2],
-  );
-  const env = {
-    PLATFORM_AUTH_DATABASE_URL: url,
-    BETTER_AUTH_URL: ORIGIN,
-    BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
-    BETTER_AUTH_APP_NAME: "Agent grant test",
-    PLATFORM_AUTH_TRUSTED_ORIGINS: ORIGIN,
-    ...options.env,
+export type Realm = {
+  auth: {
+    handler: (request: Request) => Promise<Response>;
   };
-  const auth = createAuth({
-    appName: "Agent grant test",
-    env,
-    databaseOverride: pool,
-    agentAppIds: options.appIds ?? [APP, APP2],
-  });
-  return { pool, auth, users, env };
-}
-
-export type Realm = Awaited<ReturnType<typeof realm>>;
+};
 
 /** One HTTP call to the realm's Better Auth handler. */
 export async function call(
@@ -199,17 +52,6 @@ export async function call(
     json = null;
   }
   return { response, json, text };
-}
-
-export async function signIn(r: Realm, email: string, oauthQuery?: string) {
-  const { response, json } = await call(r, "POST", "/api/auth/sign-in/email", {
-    body: { email, password: USER_PASSWORD, ...(oauthQuery ? { oauth_query: oauthQuery } : {}) },
-  });
-  const cookie = response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  return { cookie, json, status: response.status };
 }
 
 export async function register(r: Realm, body: Record<string, unknown> = {}) {

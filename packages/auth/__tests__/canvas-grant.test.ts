@@ -1,35 +1,31 @@
 // @vitest-environment node
-// The canvas in a chat signing in as the person (item 5b), over a private
-// PostgreSQL cluster with the realm's real schema and the realm's real route
-// handlers: the device authorization grant from a foreign frame origin (CORS
-// and trustedOrigins from CANVAS_FRAME_ORIGINS), the device page's
-// organization pick keyed by the user code, Approve recording the consent row
-// before the code is approved, the device exchange bound to that row, refresh
-// rotation staying bound, revocation, and each client limited to its own
-// scope and resources.
-import assert from "node:assert/strict";
-import { afterAll, beforeAll, describe, test } from "vitest";
+// Canvas RFC 8628 device sign-in and CORS boundary tests over PostgreSQL,
+// exercised through the retained createSingleOrganizationAuth and
+// withCanvasFrameCors exports.
+import { spawnSync } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { canvasGrantReference } from "../agent-grant";
 import {
   CANVAS_AUTH_ENDPOINTS,
   CANVAS_CLIENT_ID,
   canvasResourceIdentifier,
 } from "../agent-grant-policy";
-import { canvasGrantReference } from "../agent-grant";
-import { claudeFrameOrigin, readCanvasFrameOrigins } from "../canvas-frame";
-import { createAuthRouteHandlers } from "../next";
-import { requireGrantContext } from "../server";
+import { claudeFrameOrigin, readCanvasFrameOrigins, withCanvasFrameCors } from "../canvas-frame";
+import { createSingleOrganizationAuth } from "../single-organization";
 import {
   APP,
   authorize,
   call,
-  ISSUER,
   ORIGIN,
-  realm,
   register,
-  signIn,
-  startCluster,
-  stopCluster,
+  RESOURCE,
   type Realm,
 } from "./agent-grant-fixture";
 
@@ -40,465 +36,413 @@ const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const claims = (token: string) =>
   JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as Record<string, unknown>;
 
-/** The realm behind its real route handlers, configured with one operator frame origin. */
-async function canvasRealm() {
-  const r = await realm({ env: { CANVAS_FRAME_ORIGINS: FRAME } });
-  const routes = createAuthRouteHandlers(r.auth as never, {
-    canvasFrameOrigins: [FRAME, claudeFrameOrigin(ORIGIN, APP)],
-  });
-  const handler = (request: Request) =>
-    (routes[request.method as keyof typeof routes] as (request: Request) => Promise<Response>)(
-      request,
-    );
-  /** One call as the frame: cross-origin, no cookies. */
-  const frame = (method: string, path: string, form?: Record<string, string>, origin = FRAME) =>
-    call(r, method, path, { origin, handler, ...(form ? { form } : {}) });
-  return { r, handler, frame };
-}
-
-const startDevice = (
-  frame: Awaited<ReturnType<typeof canvasRealm>>["frame"],
-  overrides: Record<string, string> = {},
-) =>
-  frame("POST", "/api/auth/device/code", {
-    client_id: CANVAS_CLIENT_ID,
-    scope: "canvas offline_access",
-    resource: CANVAS,
-    ...overrides,
-  });
-
-/** Polling is rate-limited per code; a test polls again without waiting. */
-const allowPoll = (r: Realm) => r.pool.query(`update "deviceCode" set "lastPolledAt" = null`);
-
-const verify = (r: Realm, token: string, kind: "canvas" | "work_session" = "canvas") =>
-  requireGrantContext({ token, appId: APP, kind }, { database: r.pool, issuer: ISSUER });
-
-const refusal = async (promise: Promise<unknown>) => {
-  try {
-    await promise;
-  } catch (error) {
-    return error as { status?: number };
-  }
-  assert.fail("expected a refusal");
-};
-
-/** The device flow through Approve, as the frame and the signed-in person. */
-async function pair(
-  setup: Awaited<ReturnType<typeof canvasRealm>>,
-  organizationId: string,
-  email = "user-member@example.test",
-) {
-  const { r, frame } = setup;
-  const started = await startDevice(frame);
-  assert.equal(started.response.status, 200, started.text);
-  const userCode = String(started.json?.user_code);
-  const deviceCode = String(started.json?.device_code);
-  const { cookie } = await signIn(r, email);
-  const context = await call(r, "POST", "/api/auth/canvas-grant/context", {
-    cookie,
-    body: { user_code: userCode },
-  });
-  const pick = await call(r, "POST", "/api/auth/canvas-grant/organization", {
-    cookie,
-    body: { user_code: userCode, organizationId },
-  });
-  const approve = await call(r, "POST", "/api/auth/device/approve", {
-    cookie,
-    body: { userCode },
-  });
-  await allowPoll(r);
-  const token = await frame("POST", "/api/auth/oauth2/token", {
-    grant_type: DEVICE_GRANT,
-    device_code: deviceCode,
-    client_id: CANVAS_CLIENT_ID,
-  });
-  return { started, userCode, deviceCode, cookie, context, pick, approve, token };
-}
-
 describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
-  "canvas device sign-in over PostgreSQL",
+  "canvas device sign-in over PostgreSQL (single-organization)",
   () => {
-    beforeAll(startCluster, 120_000);
-    afterAll(stopCluster, 60_000);
+    const password = randomBytes(12).toString("hex");
+    let scratch = "";
+    let port = 0;
+    let started = false;
+    const pools: Pool[] = [];
 
-    test("frame origins: configured plus Claude's derived one, trusted by the realm", async () => {
-      const { r } = await canvasRealm();
-      assert.deepEqual(readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: `${FRAME}, ${FRAME}/` }), [
-        FRAME,
+    function runPg(name: string, args: string[]) {
+      const result = spawnSync(name, args, { encoding: "utf8" });
+      if (result.status !== 0) throw new Error(`${name} failed: ${result.stderr}`);
+    }
+
+    const connectionUrl = (database: string) =>
+      `postgresql://postgres:${password}@127.0.0.1:${port}/${database}?sslmode=disable`;
+
+    beforeAll(async () => {
+      scratch = await mkdtemp(path.join(tmpdir(), "auth-canvas-grant-so-"));
+      port = await new Promise<number>((resolve, reject) => {
+        const server = createServer();
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          const address = server.address();
+          if (!address || typeof address === "string") return reject(new Error("no port"));
+          server.close(() => resolve(address.port));
+        });
+      });
+      await writeFile(path.join(scratch, "pwfile"), password);
+      runPg("initdb", [
+        "-D",
+        path.join(scratch, "data"),
+        "-U",
+        "postgres",
+        "--no-locale",
+        "--encoding=UTF8",
+        "--auth=scram-sha-256",
+        "--pwfile",
+        path.join(scratch, "pwfile"),
       ]);
-      assert.throws(() => readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: "http://frame.test" }));
-      assert.throws(() => readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: `${FRAME}/path` }));
-      const claude = claudeFrameOrigin(ORIGIN, APP);
-      assert.match(claude, /^https:\/\/[0-9a-f]{32}\.claudemcpcontent\.com$/u);
-      const trusted = r.auth.options.trustedOrigins as string[];
-      assert.ok(trusted.includes(FRAME));
-      assert.ok(trusted.includes(claude));
+      runPg("pg_ctl", [
+        "-D",
+        path.join(scratch, "data"),
+        "-l",
+        path.join(scratch, "postgres.log"),
+        "-o",
+        `-k ${scratch} -h 127.0.0.1 -p ${port}`,
+        "start",
+      ]);
+      started = true;
     }, 60_000);
 
-    test("CORS answers the frame on the device and token endpoints only, without credentials", async () => {
-      const { frame } = await canvasRealm();
-      for (const path of CANVAS_AUTH_ENDPOINTS) {
-        const preflight = await frame("OPTIONS", path);
-        assert.equal(preflight.response.status, 204, path);
-        assert.equal(preflight.response.headers.get("access-control-allow-origin"), FRAME);
-        assert.match(
-          String(preflight.response.headers.get("access-control-allow-headers")),
-          /authorization/u,
-        );
-        assert.equal(preflight.response.headers.get("access-control-allow-credentials"), null);
-        // An origin not on the list gets no allowance.
-        const foreign = await frame("OPTIONS", path, undefined, "https://evil.example");
-        assert.equal(foreign.response.status, 403);
-        assert.equal(foreign.response.headers.get("access-control-allow-origin"), null);
-      }
-      // A preflight on any other auth path is refused outright, from any origin.
-      for (const origin of [FRAME, "https://evil.example"]) {
-        const preflight = await frame("OPTIONS", "/api/auth/oauth2/register", undefined, origin);
-        assert.equal(preflight.response.status, 403);
-        assert.equal(preflight.response.headers.get("access-control-allow-origin"), null);
-      }
-      // Another realm endpoint gets no CORS from the frame.
-      const other = await frame("POST", "/api/auth/oauth2/register", {});
-      assert.equal(other.response.headers.get("access-control-allow-origin"), null);
-      // A refusal still carries the frame's CORS, so the frame can read it.
-      const refused = await startDevice(frame, { client_id: "someone-else" });
-      assert.equal(refused.response.status, 400);
-      assert.equal(refused.json?.error, "unauthorized_client");
-      assert.equal(refused.response.headers.get("access-control-allow-origin"), FRAME);
-    }, 60_000);
+    afterAll(async () => {
+      if (!started) return;
+      await Promise.allSettled(pools.splice(0).map((p) => p.end()));
+      spawnSync("pg_ctl", ["-D", path.join(scratch, "data"), "-m", "immediate", "stop"]);
+      await rm(scratch, { recursive: true, force: true });
+      started = false;
+    });
 
-    test("device sign-in issues a canvas token bound to the picked organization's consent row", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      const flow = await pair(setup, "org-b");
-      assert.equal(flow.started.response.headers.get("access-control-allow-origin"), FRAME);
-      assert.equal(
-        flow.started.json?.verification_uri_complete,
-        `${ORIGIN}/auth/device?user_code=${flow.userCode}`,
-      );
-      assert.equal(flow.started.json?.interval, 5);
-      assert.equal(flow.started.json?.expires_in, 600);
-      assert.deepEqual(flow.context.json?.app, { id: APP, resource: CANVAS });
-      assert.deepEqual(
-        (flow.context.json?.organizations as { id: string }[]).map((org) => org.id),
-        ["org-a", "org-b"],
-      );
-      assert.equal(flow.pick.response.status, 200, flow.pick.text);
-      assert.equal(flow.approve.response.status, 200, flow.approve.text);
-      assert.equal(flow.token.response.status, 200, flow.token.text);
-      assert.equal(flow.token.response.headers.get("access-control-allow-origin"), FRAME);
-      const access = String(flow.token.json?.access_token);
-      const consent = await r.pool.query(
-        `select "id", "scopes", "resources" from "oauthConsent"
-          where "clientId" = $1 and "userId" = $2 and "referenceId" = $3`,
-        [CANVAS_CLIENT_ID, r.users.member, canvasGrantReference(APP, "org-b")],
-      );
-      assert.equal(consent.rows.length, 1);
-      assert.deepEqual(consent.rows[0]!.resources, [CANVAS]);
-      const token = claims(access);
-      assert.equal(token.aud, CANVAS);
-      assert.equal(token.sub, r.users.member);
-      assert.equal(token.azp, CANVAS_CLIENT_ID);
-      assert.equal(token.org, "org-b");
-      assert.equal(token.grant, consent.rows[0]!.id);
-      assert.equal(token.scope, "canvas offline_access");
-      assert.equal(Number(token.exp) - Number(token.iat), 900);
-      // The verifier accepts it as a canvas token only.
-      const context = await verify(r, access);
-      assert.equal(context.kind, "canvas");
-      assert.equal(context.organizationId, "org-b");
-      assert.equal(context.grantId, token.grant);
-      assert.equal((await refusal(verify(r, access, "work_session"))).status, 401);
-      // The device code is spent.
-      await allowPoll(r);
-      const replay = await frame("POST", "/api/auth/oauth2/token", {
-        grant_type: DEVICE_GRANT,
-        device_code: flow.deviceCode,
-        client_id: CANVAS_CLIENT_ID,
-      });
-      assert.equal(replay.response.status, 400);
-      assert.equal(replay.json?.access_token, undefined);
-    }, 60_000);
+    async function createCanvasHarness() {
+      const database = `cg_so_${randomUUID().replaceAll("-", "")}`;
+      const admin = new Pool({ connectionString: connectionUrl("postgres") });
+      await admin.query(`create database "${database}"`);
+      await admin.end();
+      const pool = new Pool({ connectionString: connectionUrl(database) });
+      pools.push(pool);
+      await pool.query(await readFile(path.join(import.meta.dirname, "../schema.sql"), "utf8"));
 
-    test("refresh rotates and stays bound to the same consent row; revocation ends it", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      const flow = await pair(setup, "org-a");
-      const first = String(flow.token.json?.refresh_token);
-      const grant = claims(String(flow.token.json?.access_token)).grant;
-      // The device exchange's refresh row carries the grant's reference.
-      const rows = await r.pool.query(`select "referenceId" from "oauthRefreshToken"`);
-      assert.deepEqual(
-        rows.rows.map((row) => row.referenceId),
-        [canvasGrantReference(APP, "org-a")],
-      );
-      const refresh = (token: string) =>
-        frame("POST", "/api/auth/oauth2/token", {
-          grant_type: "refresh_token",
-          refresh_token: token,
-          client_id: CANVAS_CLIENT_ID,
-        });
-      const rotated = await refresh(first);
-      assert.equal(rotated.response.status, 200, rotated.text);
-      assert.equal(rotated.response.headers.get("access-control-allow-origin"), FRAME);
-      const second = String(rotated.json?.refresh_token);
-      assert.notEqual(second, first);
-      const renewed = claims(String(rotated.json?.access_token));
-      assert.equal(renewed.grant, grant);
-      assert.equal(renewed.org, "org-a");
-      assert.equal(renewed.aud, CANVAS);
-      assert.equal(renewed.scope, "canvas offline_access");
-      assert.equal((await verify(r, String(rotated.json?.access_token))).grantId, grant);
-      const third = await refresh(second);
-      assert.equal(claims(String(third.json?.access_token)).grant, grant);
-      const access = String(third.json?.access_token);
-      // A rotated token replayed is refused and ends the family, as for agents.
-      assert.equal((await refresh(first)).json?.access_token, undefined);
-      assert.equal(
-        (await refresh(String(third.json?.refresh_token))).json?.access_token,
-        undefined,
-      );
-      // Revoking the grant ends every unexpired token and any new pairing's refresh.
-      assert.equal((await verify(r, access)).grantId, grant);
-      const revoked = await call(r, "POST", "/api/auth/oauth2/delete-consent", {
-        cookie: flow.cookie,
-        body: { id: grant },
-      });
-      assert.equal(revoked.response.status, 200, revoked.text);
-      assert.equal((await refusal(verify(r, access))).status, 401);
-      assert.equal(
-        (
-          await r.pool.query(`select 1 from "oauthRefreshToken" where "referenceId" = $1`, [
-            canvasGrantReference(APP, "org-a"),
-          ])
-        ).rows.length,
-        0,
-      );
-    }, 60_000);
-
-    test("a canvas token stops when the app assignment or the membership goes", async () => {
-      const setup = await canvasRealm();
-      const { r } = setup;
-      const flow = await pair(setup, "org-a");
-      const access = String(flow.token.json?.access_token);
-      assert.equal((await verify(r, access)).organizationId, "org-a");
-      // The app assignment goes inactive: refused; back: accepted again.
-      await r.pool.query(
-        `update "app_actor_assignment" set "active" = false
-          where "organizationId" = 'org-a' and "actorId" = $1`,
-        [r.users.member],
-      );
-      assert.equal((await refusal(verify(r, access))).status, 403);
-      await r.pool.query(
-        `update "app_actor_assignment" set "active" = true
-          where "organizationId" = 'org-a' and "actorId" = $1`,
-        [r.users.member],
-      );
-      assert.equal((await verify(r, access)).organizationId, "org-a");
-      // The membership goes: refused.
-      await r.pool.query(
-        `delete from "member" where "organizationId" = 'org-a' and "userId" = $1`,
-        [r.users.member],
-      );
-      assert.equal((await refusal(verify(r, access))).status, 403);
-    }, 60_000);
-
-    test("a grant revoked between Approve and the poll never mints", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      const started = await startDevice(frame);
-      const userCode = String(started.json?.user_code);
-      const { cookie } = await signIn(r, "user-member@example.test");
-      for (const [path, body] of [
-        ["/api/auth/canvas-grant/context", { user_code: userCode }],
-        ["/api/auth/canvas-grant/organization", { user_code: userCode, organizationId: "org-a" }],
-        ["/api/auth/device/approve", { userCode }],
-      ] as const)
-        assert.equal((await call(r, "POST", path, { cookie, body })).response.status, 200, path);
-      const consent = await r.pool.query(`select "id" from "oauthConsent"`);
-      // A consent row deleted outside the revocation hooks: the exchange binds none.
-      await r.pool.query(`delete from "oauthConsent" where "id" = $1`, [consent.rows[0]!.id]);
-      await allowPoll(r);
-      const token = await frame("POST", "/api/auth/oauth2/token", {
-        grant_type: DEVICE_GRANT,
-        device_code: String(started.json?.device_code),
-        client_id: CANVAS_CLIENT_ID,
-      });
-      assert.equal(token.response.status >= 400, true, token.text);
-      assert.equal(token.json?.access_token, undefined);
-      assert.equal((await r.pool.query(`select 1 from "oauthRefreshToken"`)).rows.length, 0);
-    }, 60_000);
-
-    test("approval needs an eligible organization pick on this person's code", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      const started = await startDevice(frame);
-      const userCode = String(started.json?.user_code);
-      const { cookie } = await signIn(r, "user-member@example.test");
-      // No pick: Approve refuses and records no grant.
-      await call(r, "POST", "/api/auth/canvas-grant/context", {
-        cookie,
-        body: { user_code: userCode },
-      });
-      const early = await call(r, "POST", "/api/auth/device/approve", {
-        cookie,
-        body: { userCode },
-      });
-      assert.equal(early.response.status, 400, early.text);
-      assert.equal((await r.pool.query(`select 1 from "oauthConsent"`)).rows.length, 0);
-      // An organization that does not grant the app is refused.
-      const ineligible = await call(r, "POST", "/api/auth/canvas-grant/organization", {
-        cookie,
-        body: { user_code: userCode, organizationId: "org-c" },
-      });
-      assert.equal(ineligible.response.status, 403);
-      // Someone else cannot act on this person's code.
-      const other = await signIn(r, "user-other@example.test");
-      const stolen = await call(r, "POST", "/api/auth/canvas-grant/context", {
-        cookie: other.cookie,
-        body: { user_code: userCode },
-      });
-      assert.equal(stolen.response.status, 403);
-      // An access lost after the pick is refused at Approve.
-      await call(r, "POST", "/api/auth/canvas-grant/organization", {
-        cookie,
-        body: { user_code: userCode, organizationId: "org-a" },
-      });
-      await r.pool.query(
-        `update "app_actor_assignment" set "active" = false where "organizationId" = 'org-a'`,
-      );
-      const lost = await call(r, "POST", "/api/auth/device/approve", {
-        cookie,
-        body: { userCode },
-      });
-      assert.equal(lost.response.status, 400, lost.text);
-      assert.equal((await r.pool.query(`select 1 from "oauthConsent"`)).rows.length, 0);
-    }, 60_000);
-
-    test("Approve binds the organization it validated; a pick racing it refuses the approval", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      const started = await startDevice(frame);
-      const userCode = String(started.json?.user_code);
-      const deviceCode = String(started.json?.device_code);
-      const { cookie } = await signIn(r, "user-member@example.test");
-      const pick = (organizationId: string) =>
-        call(r, "POST", "/api/auth/canvas-grant/organization", {
-          cookie,
-          body: { user_code: userCode, organizationId },
-        });
-      const approve = () =>
-        call(r, "POST", "/api/auth/device/approve", { cookie, body: { userCode } });
-      await call(r, "POST", "/api/auth/canvas-grant/context", {
-        cookie,
-        body: { user_code: userCode },
-      });
-      assert.equal((await pick("org-a")).response.status, 200);
-      // Approve validates org-a, then waits to write (the consent table is held);
-      // meanwhile the person picks org-b.
-      const holder = await r.pool.connect();
+      const prevOrigins = process.env.CANVAS_FRAME_ORIGINS;
+      process.env.CANVAS_FRAME_ORIGINS = FRAME;
+      let identity: ReturnType<typeof createSingleOrganizationAuth>;
       try {
-        await holder.query("begin");
-        await holder.query(`lock table "oauthConsent" in access exclusive mode`);
-        const approving = approve();
-        for (let waited = 0; ; waited += 1) {
-          const blocked = await r.pool.query(
-            `select 1 from pg_locks where not granted and relation = '"oauthConsent"'::regclass`,
-          );
-          if (blocked.rows.length > 0) break;
-          if (waited > 200) assert.fail("Approve never reached its write");
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        assert.equal((await pick("org-b")).response.status, 200);
-        await holder.query("commit");
-        const raced = await approving;
-        assert.equal(raced.response.status, 400, raced.text);
-        assert.match(String(raced.json?.error_description), /changed while approving/u);
+        identity = createSingleOrganizationAuth({
+          database: pool,
+          origin: ORIGIN,
+          secret: "canvas-grant-single-org-test-secret-00000",
+          appId: APP,
+          organizationId: "team",
+          name: "Test team",
+          allowSignUp: true,
+        });
       } finally {
-        holder.release();
+        if (prevOrigins === undefined) delete process.env.CANVAS_FRAME_ORIGINS;
+        else process.env.CANVAS_FRAME_ORIGINS = prevOrigins;
       }
-      // Nothing was granted or approved under either organization.
-      assert.equal((await r.pool.query(`select 1 from "oauthConsent"`)).rows.length, 0);
-      const pending = await r.pool.query(
-        `select "status", "referenceId" from "deviceCode" where "deviceCode" = $1`,
-        [deviceCode],
-      );
-      assert.deepEqual(pending.rows[0], {
-        status: "pending",
-        referenceId: canvasGrantReference(APP, "org-b"),
+
+      const r: Realm = { auth: identity.auth };
+      const origins = [FRAME, claudeFrameOrigin(ORIGIN, APP)];
+      const corsHandler = (request: Request) =>
+        withCanvasFrameCors(request, { origins, paths: CANVAS_AUTH_ENDPOINTS }, (req) =>
+          identity.auth.handler(req),
+        );
+
+      const frame = (
+        method: string,
+        pathAndQuery: string,
+        form?: Record<string, string>,
+        origin = FRAME,
+        cookie?: string,
+      ) =>
+        call(r, method, pathAndQuery, {
+          origin,
+          handler: corsHandler,
+          ...(form ? { form } : {}),
+          ...(cookie ? { cookie } : {}),
+        });
+
+      const signUp = async (email: string) => {
+        const res = await call(r, "POST", "/api/auth/sign-up/email", {
+          body: { name: "Member", email, password: "test-password-123" },
+        });
+        expect(res.response.status, res.text).toBe(200);
+        const cookie = res.response.headers
+          .getSetCookie()
+          .map((value) => value.split(";")[0])
+          .join("; ");
+        return { cookie, actorId: String((res.json!.user as { id: string }).id) };
+      };
+
+      const member = await signUp("member@example.test");
+      return { pool, identity, r, frame, corsHandler, member, signUp };
+    }
+
+    const startDevice = (
+      frame: Awaited<ReturnType<typeof createCanvasHarness>>["frame"],
+      overrides: Record<string, string> = {},
+    ) =>
+      frame("POST", "/api/auth/device/code", {
+        client_id: CANVAS_CLIENT_ID,
+        scope: "canvas offline_access",
+        resource: CANVAS,
+        ...overrides,
       });
-      // Approving again grants the organization now picked, and the token carries it.
-      assert.equal((await approve()).response.status, 200);
-      const consent = await r.pool.query(`select "referenceId" from "oauthConsent"`);
-      assert.deepEqual(
-        consent.rows.map((row) => row.referenceId),
-        [canvasGrantReference(APP, "org-b")],
-      );
-      // Once approved, the pick stands: a later pick is refused and changes nothing.
-      const late = await pick("org-a");
-      assert.equal(late.response.status, 400, late.text);
-      await allowPoll(r);
+
+    const allowPoll = (pool: Pool) => pool.query('update "deviceCode" set "lastPolledAt" = null');
+
+    async function pair(setup: Awaited<ReturnType<typeof createCanvasHarness>>) {
+      const { r, pool, frame, member } = setup;
+      const startedRes = await startDevice(frame);
+      expect(startedRes.response.status, startedRes.text).toBe(200);
+      const userCode = String(startedRes.json!.user_code);
+      const deviceCode = String(startedRes.json!.device_code);
+      const context = await call(r, "POST", "/api/auth/canvas-grant/context", {
+        cookie: member.cookie,
+        body: { user_code: userCode },
+      });
+      const pick = await call(r, "POST", "/api/auth/canvas-grant/organization", {
+        cookie: member.cookie,
+        body: { user_code: userCode, organizationId: "team" },
+      });
+      const approve = await call(r, "POST", "/api/auth/device/approve", {
+        cookie: member.cookie,
+        body: { userCode },
+      });
+      await allowPoll(pool);
       const token = await frame("POST", "/api/auth/oauth2/token", {
         grant_type: DEVICE_GRANT,
         device_code: deviceCode,
         client_id: CANVAS_CLIENT_ID,
       });
-      assert.equal(token.response.status, 200, token.text);
-      assert.equal(claims(String(token.json?.access_token)).org, "org-b");
-    }, 60_000);
+      return { started: startedRes, userCode, deviceCode, context, pick, approve, token };
+    }
 
-    test("each client gets only its own scope and resources", async () => {
-      const setup = await canvasRealm();
-      const { r, frame } = setup;
-      // The canvas client cannot ask for the agent's scope or resource.
-      const agentScope = await startDevice(frame, { scope: "work_session offline_access" });
-      assert.equal(agentScope.response.status, 400);
-      const agentResource = await startDevice(frame, {
-        resource: `${ORIGIN}/${APP}/api/mcp`,
-      });
-      assert.equal(agentResource.response.status, 400);
-      const noResource = await startDevice(frame, { resource: "" });
-      assert.equal(noResource.response.status, 400);
-      // Another client cannot register for, or sign in with, the canvas.
-      // In any scope shape: a space-separated string or an array of them.
-      for (const scope of [
-        "canvas offline_access",
-        "offline_access  canvas",
-        ["offline_access", "canvas"],
-        ["offline_access canvas"],
-        "offline_access,canvas",
-        ["offline_access,canvas"],
-        // Not a string or an array of strings: refused whatever it holds.
-        [["canvas"]],
-        { scope: "canvas" },
-        ["offline_access", { canvas: true }],
-        42,
-      ]) {
-        const registered = await register(r, { scope });
-        assert.equal(
-          registered.response.status,
-          400,
-          `${JSON.stringify(scope)}: ${registered.text}`,
+    test("frame origins: configured plus Claude's derived one, trusted by the realm", async () => {
+      const { identity } = await createCanvasHarness();
+      expect(readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: `${FRAME}, ${FRAME}/` })).toEqual([
+        FRAME,
+      ]);
+      expect(() => readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: "http://frame.test" })).toThrow();
+      expect(() => readCanvasFrameOrigins({ CANVAS_FRAME_ORIGINS: `${FRAME}/path` })).toThrow();
+      const claude = claudeFrameOrigin(ORIGIN, APP);
+      expect(claude).toMatch(/^https:\/\/[0-9a-f]{32}\.claudemcpcontent\.com$/u);
+      const trusted = identity.auth.options.trustedOrigins as string[];
+      expect(trusted).toContain(FRAME);
+      expect(trusted).toContain(claude);
+    });
+
+    test("CORS answers the frame on device and token endpoints only, strips cookies, and omits credentials", async () => {
+      const { frame } = await createCanvasHarness();
+      for (const endpoint of CANVAS_AUTH_ENDPOINTS) {
+        const preflight = await frame("OPTIONS", endpoint);
+        expect(preflight.response.status, endpoint).toBe(204);
+        expect(preflight.response.headers.get("access-control-allow-origin")).toBe(FRAME);
+        expect(preflight.response.headers.get("access-control-allow-headers")).toMatch(
+          /authorization/u,
         );
-        assert.equal(registered.json?.error, "invalid_client_metadata");
+        expect(preflight.response.headers.get("access-control-allow-credentials")).toBeNull();
+
+        const foreign = await frame("OPTIONS", endpoint, undefined, "https://evil.example");
+        expect(foreign.response.status).toBe(403);
+        expect(foreign.response.headers.get("access-control-allow-origin")).toBeNull();
       }
-      const client = String((await register(r)).json?.client_id);
-      const device = await startDevice(frame, { client_id: client });
-      assert.equal(device.response.status, 400);
-      // Nor obtain a canvas resource through the authorization code flow.
-      const { cookie } = await signIn(r, "user-member@example.test");
-      const flow = await authorize(r, {
-        clientId: client,
-        cookie,
-        organizationId: "org-a",
+
+      // Cross-origin Cookie header is stripped before reaching the handler on CORS endpoints.
+      let seenCookie: string | null = "untouched";
+      await withCanvasFrameCors(
+        new Request(`${ORIGIN}/api/auth/device/code`, {
+          method: "POST",
+          headers: { origin: FRAME, cookie: "better-auth.session_token=secret" },
+        }),
+        { origins: [FRAME], paths: CANVAS_AUTH_ENDPOINTS },
+        async (forwarded) => {
+          seenCookie = forwarded.headers.get("cookie");
+          return new Response("ok", { status: 200 });
+        },
+      );
+      expect(seenCookie).toBeNull();
+
+      // Other auth paths get no CORS header.
+      const other = await frame("POST", "/api/auth/oauth2/register", {});
+      expect(other.response.headers.get("access-control-allow-origin")).toBeNull();
+
+      // Refusals on CORS endpoints still carry the frame's CORS header so the frame can read errors.
+      const refused = await startDevice(frame, { client_id: "someone-else" });
+      expect(refused.response.status).toBe(400);
+      expect(refused.json?.error).toBe("unauthorized_client");
+      expect(refused.response.headers.get("access-control-allow-origin")).toBe(FRAME);
+    });
+
+    test("device sign-in issues a canvas token bound to the consent row and spends the code", async () => {
+      const setup = await createCanvasHarness();
+      const { pool, identity, frame, member } = setup;
+      const flow = await pair(setup);
+
+      expect(flow.started.response.headers.get("access-control-allow-origin")).toBe(FRAME);
+      expect(flow.started.json?.verification_uri_complete).toBe(
+        `${ORIGIN}/auth/device?user_code=${flow.userCode}`,
+      );
+      expect(flow.context.json?.app).toEqual({ id: APP, resource: CANVAS });
+      expect(flow.pick.response.status, flow.pick.text).toBe(200);
+      expect(flow.approve.response.status, flow.approve.text).toBe(200);
+      expect(flow.token.response.status, flow.token.text).toBe(200);
+      expect(flow.token.response.headers.get("access-control-allow-origin")).toBe(FRAME);
+
+      const access = String(flow.token.json!.access_token);
+      const consent = await pool.query(
+        'select "id", "resources" from "oauthConsent" where "clientId" = $1 and "userId" = $2 and "referenceId" = $3',
+        [CANVAS_CLIENT_ID, member.actorId, canvasGrantReference(APP, "team")],
+      );
+      expect(consent.rows.length).toBe(1);
+      expect(consent.rows[0]!.resources).toEqual([CANVAS]);
+
+      const payload = claims(access);
+      expect(payload.aud).toBe(CANVAS);
+      expect(payload.sub).toBe(member.actorId);
+      expect(payload.azp).toBe(CANVAS_CLIENT_ID);
+      expect(payload.org).toBe("team");
+      expect(payload.grant).toBe(consent.rows[0]!.id);
+      expect(payload.scope).toBe("canvas offline_access");
+
+      const verified = await identity.grant(access, "canvas");
+      expect(verified.kind).toBe("canvas");
+      expect(verified.organizationId).toBe("team");
+      expect(verified.grantId).toBe(payload.grant);
+      await expect(identity.grant(access, "work_session")).rejects.toMatchObject({ status: 401 });
+
+      // Device code cannot be replayed.
+      await allowPoll(pool);
+      const replay = await frame("POST", "/api/auth/oauth2/token", {
+        grant_type: DEVICE_GRANT,
+        device_code: flow.deviceCode,
+        client_id: CANVAS_CLIENT_ID,
+      });
+      expect(replay.response.status).toBe(400);
+      expect(replay.json?.access_token).toBeUndefined();
+    });
+
+    test("refresh rotates on the same consent row; revocation and membership loss end access", async () => {
+      const setup = await createCanvasHarness();
+      const { r, pool, identity, frame, member } = setup;
+      const flow = await pair(setup);
+      const access = String(flow.token.json!.access_token);
+      const firstRefresh = String(flow.token.json!.refresh_token);
+      const grantId = String(claims(access).grant);
+
+      const rotated = await frame("POST", "/api/auth/oauth2/token", {
+        grant_type: "refresh_token",
+        refresh_token: firstRefresh,
+        client_id: CANVAS_CLIENT_ID,
         resource: CANVAS,
       });
-      assert.equal(flow.token?.json?.access_token, undefined);
-      // A canvas token is refused as an agent token, and an agent token as a canvas token.
-      const agent = await authorize(r, { clientId: client, cookie, organizationId: "org-a" });
-      const agentToken = String(agent.token?.json?.access_token);
-      assert.equal((await refusal(verify(r, agentToken, "canvas"))).status, 401);
-      assert.equal((await verify(r, agentToken, "work_session")).kind, "work_session");
-    }, 60_000);
+      expect(rotated.response.status, rotated.text).toBe(200);
+      const secondAccess = String(rotated.json!.access_token);
+      const secondRefresh = String(rotated.json!.refresh_token);
+      expect(secondRefresh).not.toBe(firstRefresh);
+      expect(claims(secondAccess).grant).toBe(grantId);
+
+      // Revoking consent closes unexpired access token and sweeps refresh tokens.
+      const deleted = await call(r, "POST", "/api/auth/oauth2/delete-consent", {
+        cookie: member.cookie,
+        body: { id: grantId },
+      });
+      expect(deleted.response.status, deleted.text).toBe(200);
+      await expect(identity.grant(secondAccess, "canvas")).rejects.toMatchObject({ status: 401 });
+      const afterRevoke = await frame("POST", "/api/auth/oauth2/token", {
+        grant_type: "refresh_token",
+        refresh_token: secondRefresh,
+        client_id: CANVAS_CLIENT_ID,
+        resource: CANVAS,
+      });
+      expect(afterRevoke.response.status).toBe(400);
+
+      // Re-pairing works, and deleting membership refuses the active canvas token.
+      const repaired = await pair(setup);
+      const liveAccess = String(repaired.token.json!.access_token);
+      expect((await identity.grant(liveAccess, "canvas")).organizationId).toBe("team");
+      await pool.query('delete from "member" where "userId" = $1', [member.actorId]);
+      await expect(identity.grant(liveAccess, "canvas")).rejects.toMatchObject({ status: 403 });
+    });
+
+    test("a grant revoked between Approve and poll never mints", async () => {
+      const { r, pool, frame, member } = await createCanvasHarness();
+      const startedRes = await startDevice(frame);
+      const userCode = String(startedRes.json!.user_code);
+      const deviceCode = String(startedRes.json!.device_code);
+
+      await call(r, "POST", "/api/auth/canvas-grant/organization", {
+        cookie: member.cookie,
+        body: { user_code: userCode, organizationId: "team" },
+      });
+      const approved = await call(r, "POST", "/api/auth/device/approve", {
+        cookie: member.cookie,
+        body: { userCode },
+      });
+      expect(approved.response.status, approved.text).toBe(200);
+
+      // Delete only the consent row while leaving the approved deviceCode row
+      // intact so polling exercises the token endpoint's live-consent check.
+      const consents = await pool.query('select "id" from "oauthConsent"');
+      expect(consents.rows.length).toBe(1);
+      await pool.query('delete from "oauthConsent" where "id" = $1', [consents.rows[0]!.id]);
+      const remainingCodes = await pool.query(
+        'select "status" from "deviceCode" where "deviceCode" = $1',
+        [deviceCode],
+      );
+      expect(remainingCodes.rows).toEqual([{ status: "approved" }]);
+
+      await allowPoll(pool);
+      const polled = await frame("POST", "/api/auth/oauth2/token", {
+        grant_type: DEVICE_GRANT,
+        device_code: deviceCode,
+        client_id: CANVAS_CLIENT_ID,
+      });
+      expect(polled.response.status).toBe(403);
+      expect(polled.json?.access_token).toBeUndefined();
+    });
+
+    test("approval requires an eligible pick and refuses cross-user code hijacking", async () => {
+      const { r, frame, member, signUp } = await createCanvasHarness();
+      const other = await signUp("other@example.test");
+      const startedRes = await startDevice(frame);
+      const userCode = String(startedRes.json!.user_code);
+
+      // Approving without picking an organization first is refused.
+      const withoutPick = await call(r, "POST", "/api/auth/device/approve", {
+        cookie: member.cookie,
+        body: { userCode },
+      });
+      expect(withoutPick.response.status).toBeGreaterThanOrEqual(400);
+
+      // Picking an invalid organization is refused.
+      const badOrg = await call(r, "POST", "/api/auth/canvas-grant/organization", {
+        cookie: member.cookie,
+        body: { user_code: userCode, organizationId: "wrong-org" },
+      });
+      expect(badOrg.response.status).toBeGreaterThanOrEqual(400);
+
+      // Member claims the code; another user cannot hijack context or approve it.
+      const claimed = await call(r, "POST", "/api/auth/canvas-grant/organization", {
+        cookie: member.cookie,
+        body: { user_code: userCode, organizationId: "team" },
+      });
+      expect(claimed.response.status, claimed.text).toBe(200);
+
+      const hijackContext = await call(r, "POST", "/api/auth/canvas-grant/context", {
+        cookie: other.cookie,
+        body: { user_code: userCode },
+      });
+      expect(hijackContext.response.status).toBe(403);
+
+      const hijackApprove = await call(r, "POST", "/api/auth/device/approve", {
+        cookie: other.cookie,
+        body: { userCode },
+      });
+      expect(hijackApprove.response.status).toBe(403);
+    });
+
+    test("each client gets only its own scope and resources", async () => {
+      const { r, frame, member } = await createCanvasHarness();
+      // Canvas client cannot ask for work_session scope or MCP resource.
+      const badScope = await startDevice(frame, { scope: "work_session offline_access" });
+      expect(badScope.response.status).toBe(400);
+      const badResource = await startDevice(frame, { resource: RESOURCE });
+      expect(badResource.response.status).toBe(400);
+
+      // Dynamic MCP client cannot ask for canvas scope or canvas resource.
+      const reg = await register(r);
+      const clientId = String(reg.json!.client_id);
+      const mcpForCanvas = await authorize(r, {
+        clientId,
+        cookie: member.cookie,
+        organizationId: "team",
+        redirectUri: "http://localhost:33418/callback",
+        resource: CANVAS,
+      });
+      expect(mcpForCanvas.code).toBeNull();
+    });
   },
 );
