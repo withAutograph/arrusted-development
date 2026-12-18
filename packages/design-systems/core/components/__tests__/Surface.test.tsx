@@ -21,7 +21,7 @@ describe("shared surface styling", () => {
       const panel = screen.getByRole("region", { name: "Panel" });
       expect(panel).toHaveClass(
         "rounded-[var(--radius-panel)]",
-        "border",
+        "border-[length:var(--border-width-default)]",
         "border-[var(--color-border-subtle)]",
       );
       expect(panel).not.toHaveClass("border-0", "rounded-[var(--radius-record-detail-panel)]");
@@ -35,7 +35,7 @@ describe("shared surface styling", () => {
     const { container } = render(<KpiCard title="Items" value="12" />);
     expect(container.querySelector("[data-kpi-card]")).toHaveClass(
       "rounded-[var(--radius-panel)]",
-      "border",
+      "border-[length:var(--border-width-default)]",
       "border-[var(--color-border-subtle)]",
     );
   });
@@ -48,7 +48,7 @@ describe("shared surface styling", () => {
     );
     expect(container.querySelector("section")).toHaveClass(
       "rounded-[var(--radius-panel)]",
-      "border",
+      "border-[length:var(--border-width-default)]",
       "border-[var(--color-border-subtle)]",
       "shadow-[var(--shadow-card-soft)]",
     );

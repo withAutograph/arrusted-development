@@ -102,7 +102,7 @@ export function Badge(props: {
       data-badge={variant}
       data-tone={tone}
       className={cx(
-        "inline-flex items-center whitespace-nowrap rounded-[var(--radius-badge)] border font-[var(--font-weight-medium)] [font-variant-numeric:tabular-nums]",
+        "inline-flex items-center whitespace-nowrap rounded-[var(--radius-badge)] border-[length:var(--border-width-default)] font-[var(--font-weight-medium)] [font-variant-numeric:tabular-nums]",
         size === "xs"
           ? "px-[var(--space-1-5)] py-[var(--space-px)] text-[length:var(--text-micro)] leading-[var(--leading-badge-xs)]"
           : "px-[var(--space-2)] py-[var(--space-px)] text-[length:var(--text-caption)] leading-[var(--leading-caption)]",

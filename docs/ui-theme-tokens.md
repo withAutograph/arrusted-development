@@ -259,6 +259,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--tracking-micro`              | `0.08em`                                                              | Micro uppercase tracking                                                                          |
 | `--tracking-ui-tight`           | `-0.02em`                                                             | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`)         |
 | `--tracking-tight`              | `-0.02em`                                                             | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`)            |
+| `--label-letter-spacing`        | `var(--tracking-micro)`                                               | Letter spacing for `Typography` `micro` labels                                                    |
+| `--label-text-transform`        | `uppercase`                                                           | Text transform for `Typography` `micro` labels (`uppercase`, `none`, etc.)                        |
 
 ---
 
@@ -289,14 +291,15 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------- |
 | `--radius-ui-xs`               | `4px`    | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`)   |
 | `--radius-xs`                  | `4px`    | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
-| `--radius-badge`               | `var(--radius-control)`         | Badges, status pills, tags, and KPI pills                                             |
-| `--radius-control`             | `6px`                           | Buttons, inputs, selects                                                              |
-| `--radius-panel`               | `10px`                          | Popovers, menus                                                                       |
-| `--radius-shell`               | `calc(var(--radius-panel) * 1.2)` | App shell containers                                                                |
-| `--radius-card`                | `var(--radius-panel)`           | Standard cards                                                                        |
-| `--radius-banner`              | `calc(var(--radius-panel) * 1.2)` | Status & summary banners                                                            |
-| `--radius-card-lg`             | `calc(var(--radius-panel) * 1.4)` | Large dashboard cards                                                               |
-| `--radius-record-detail-panel` | `calc(var(--radius-panel) * 1.2)` | Record detail drawer / panel                                                        |
+| `--radius-badge`               | `var(--radius-control)`           | Badges, status pills, and KPI pills                                                   |
+| `--radius-tag`                 | `var(--radius-badge)`             | Tag chips (`Tag` component; defaults to `--radius-badge`)                             |
+| `--radius-control`             | `6px`                             | Buttons, inputs, selects                                                              |
+| `--radius-panel`               | `10px`                            | Popovers, menus                                                                       |
+| `--radius-shell`               | `calc(var(--radius-panel) * 1.2)` | App shell containers                                                                  |
+| `--radius-card`                | `var(--radius-panel)`             | Standard cards                                                                        |
+| `--radius-banner`              | `calc(var(--radius-panel) * 1.2)` | Status & summary banners                                                              |
+| `--radius-card-lg`             | `calc(var(--radius-panel) * 1.4)` | Large dashboard cards                                                                 |
+| `--radius-record-detail-panel` | `calc(var(--radius-panel) * 1.2)` | Record detail drawer / panel                                                          |
 | `--radius-pill`                | `9999px` | Circular dots, avatars, switches, and rounded pill chips                              |
 
 ### Shadows
@@ -311,14 +314,29 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--shadow-card-soft`      | `0 1px 12px 1px rgba(68, 102, 136, 0.04)`                                   | Soft dashboard card lift              |
 | `--shadow-banner`         | `0 1px 6px rgba(68, 102, 136, 0.04)`                                        | Soft banner lift                      |
 
+### Border Widths
+
+| Token                     | Default | Role                                                                |
+| ------------------------- | ------- | ------------------------------------------------------------------- |
+| `--border-width-default`  | `1px`   | Default hairline border width (`Surface`, `Badge`, `StatusPill`)    |
+| `--border-width-emphasis` | `2px`   | Emphasized active indicator width (`PageTabs` active tab underline) |
+
 ### Focus Ring & Z-Index
 
-| Token                 | Default | Role                            |
-| --------------------- | ------- | ------------------------------- |
-| `--ring-focus-width`  | `2px`   | `:focus-visible` outline width  |
-| `--ring-focus-offset` | `2px`   | `:focus-visible` outline offset |
-| `--z-popover`         | `40`    | Popovers, menus, pickers        |
-| `--z-overlay`         | `50`    | Modals, drawers, sheets         |
+| Token                 | Default                                                          | Role                                                                          |
+| --------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--focus-ring-color`  | `color-mix(in srgb, var(--color-action-primary) 30%, transparent)` | Component focus ring color (`focusRing` utility)                              |
+| `--focus-ring-width`  | `2px`                                                            | Focus ring width (`focusRing` utility and global `:focus-visible` fallback)   |
+| `--focus-ring-offset` | `0px`                                                            | Component focus ring offset (`focusRing` utility)                             |
+| `--ring-focus-width`  | `var(--focus-ring-width)`                                        | Compatibility alias for global `:focus-visible` outline width                 |
+| `--ring-focus-offset` | `2px`                                                            | Global `:focus-visible` outline offset                                        |
+| `--z-popover`         | `40`                                                             | Popovers, menus, pickers                                                      |
+| `--z-overlay`         | `50`                                                             | Modals, drawers, sheets                                                       |
+
+### Pill Style & Icon Overrides
+
+- **Pill style switch:** `Badge` and `StatusPill` accept `variant="soft" | "outline"` (default `"soft"`). To flip all default soft pills to hairline outlines across an app or subtree without passing `variant="outline"` at every call site, set `data-pill-style="outline"` on `<html>` or any ancestor container.
+- **Icon overrides (`IconProvider`):** Every semantic icon rendered by `arrusted/ui` components reads `IconProvider` context. Wrap your app (or a subtree) in `<IconProvider icons={{ Check: MyCheckIcon, Search: MySearchIcon }}>` to swap any subset of icons (e.g., Lucide, Phosphor, or custom SVGs); omitted icons fall back to any parent `IconProvider` or the bundled Heroicons defaults. `ICON_NAMES` lists all supported semantic icon keys.
 
 ### Motion
 

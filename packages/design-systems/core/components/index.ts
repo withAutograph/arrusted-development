@@ -60,3 +60,13 @@ export * from "./StatusPill";
 export * from "./Tag";
 export * from "./Typography";
 export * from "./utils";
+export {
+  ICON_NAMES,
+  IconProvider,
+  useIconMap,
+  type IconComponent,
+  type IconMap,
+  type IconName,
+  type IconProps,
+  type IconProviderProps,
+} from "../icons/provider";

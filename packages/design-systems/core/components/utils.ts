@@ -24,4 +24,4 @@ export type Size = "xs" | "sm" | "md" | "lg";
 export type Intent = "primary" | "secondary" | "danger" | "ghost";
 
 export const focusRing =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-action-primary)]/30";
+  "focus-visible:outline-none focus-visible:ring-[length:var(--focus-ring-width)] focus-visible:ring-[var(--focus-ring-color)] focus-visible:ring-offset-[length:var(--focus-ring-offset)]";
