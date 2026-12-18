@@ -289,10 +289,10 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 ### Border Widths
 
-| Token                     | Default | Role                                      |
-| ------------------------- | ------- | ----------------------------------------- |
-| `--border-width-default`  | `1px`   | Default hairline border width             |
-| `--border-width-emphasis` | `2px`   | Emphasized / active / selected edge width |
+| Token                     | Default | Role                                                                |
+| ------------------------- | ------- | ------------------------------------------------------------------- |
+| `--border-width-default`  | `1px`   | Default hairline border width (`Surface`, `Badge`, `StatusPill`)    |
+| `--border-width-emphasis` | `2px`   | Emphasized active indicator width (`PageTabs` active tab underline) |
 
 ### Focus Ring & Z-Index
 
