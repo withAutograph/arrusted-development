@@ -37,6 +37,33 @@ import type {
 } from "./layout";
 import type { NodeActivateOptions, OrgChartAtom, OrgChartNodeActivatePayload } from "./types";
 
+function collectAncestorIds(
+  seedIds: readonly string[],
+  links: readonly OrgChartLink[],
+  base?: ReadonlySet<string>,
+): Set<string> {
+  const parentsByChildId = new Map<string, string[]>();
+  for (const link of links) {
+    const existing = parentsByChildId.get(link.to);
+    if (existing) existing.push(link.from);
+    else parentsByChildId.set(link.to, [link.from]);
+  }
+
+  const next = base ? new Set(base) : new Set<string>();
+  const seen = new Set<string>();
+  const stack = [...seedIds];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    next.add(current);
+    for (const parentId of parentsByChildId.get(current) ?? []) {
+      stack.push(parentId);
+    }
+  }
+  return next;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -358,31 +385,11 @@ function useOrgChartCanvasElement({
   // an override for the active expansion key, so stale overrides self-evict.
   const filterExpandedNodes = useMemo(() => {
     if (!filterActive) return EMPTY_EXPANDED_NODES;
-    const matchingIds = data.nodes.filter((node) => node.matchesFilter ?? true);
+    const matchingIds = data.nodes
+      .filter((node) => node.matchesFilter ?? true)
+      .map((node) => node.id);
     if (matchingIds.length === 0) return EMPTY_EXPANDED_NODES;
-
-    const parentsByChildId = new Map<string, string[]>();
-    for (const link of data.links) {
-      const existing = parentsByChildId.get(link.to);
-      if (existing) existing.push(link.from);
-      else parentsByChildId.set(link.to, [link.from]);
-    }
-
-    const next = new Set<string>();
-    for (const match of matchingIds) {
-      const stack = [match.id];
-      const seen = new Set<string>();
-      while (stack.length > 0) {
-        const current = stack.pop()!;
-        if (seen.has(current)) continue;
-        seen.add(current);
-        next.add(current);
-        for (const parentId of parentsByChildId.get(current) ?? []) {
-          stack.push(parentId);
-        }
-      }
-    }
-    return next;
+    return collectAncestorIds(matchingIds, data.links);
   }, [data.links, data.nodes, filterActive]);
 
   const [expandedNodesState, setExpandedNodesState] = useState<ExpandedNodesState>(() => ({
@@ -402,29 +409,7 @@ function useOrgChartCanvasElement({
   const focusNodeIdsKey = focusNodeIds.join("|");
   const layoutExpandedNodes = useMemo(() => {
     if (!focusNodeIdsKey) return expandedNodes;
-
-    const parentsByChildId = new Map<string, string[]>();
-    for (const link of data.links) {
-      const existing = parentsByChildId.get(link.to);
-      if (existing) existing.push(link.from);
-      else parentsByChildId.set(link.to, [link.from]);
-    }
-
-    const next = new Set(expandedNodes);
-    for (const focusNodeId of focusNodeIds) {
-      const stack = [focusNodeId];
-      const seen = new Set<string>();
-      while (stack.length > 0) {
-        const current = stack.pop()!;
-        if (seen.has(current)) continue;
-        seen.add(current);
-        next.add(current);
-        for (const parentId of parentsByChildId.get(current) ?? []) {
-          stack.push(parentId);
-        }
-      }
-    }
-    return next;
+    return collectAncestorIds(focusNodeIds, data.links, expandedNodes);
   }, [data.links, expandedNodes, focusNodeIds, focusNodeIdsKey]);
   const pendingExpandFocus =
     expandedNodesState.key === expansionKey ? expandedNodesState.pendingFocus : null;
