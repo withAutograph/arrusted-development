@@ -20,8 +20,6 @@
         "importValuesFrom": [
           "@contracts",
           "@contracts/*",
-          "@agent-foundation",
-          "@agent-foundation/*",
           "@autograph/integrations",
           "@autograph/integrations/*",
           "@autograph/auth",
@@ -100,19 +98,8 @@
       }
     },
     {
-      "name": "agent-foundation-direct-import-boundary",
-      "description": "Agent foundation consumes shared contracts as types only.",
-      "paths": "packages/agent-foundation/**/*.{ts,tsx,mts,cts}",
-      "mustNot": {
-        "importValuesFrom": [
-          "@contracts",
-          "@contracts/*"
-        ]
-      }
-    },
-    {
       "name": "work-session-tools-direct-import-boundary",
-      "description": "The work-session tool core is provider-neutral: it reaches data only through the generated runtime clients and imports no app, authentication, hosting, model-provider or UI surface; shared contracts and agent foundation are types only.",
+      "description": "The work-session tool core is provider-neutral: it reaches data only through the generated runtime clients and imports no app, authentication, hosting, model-provider or UI surface; shared contracts are types only.",
       "paths": [
         "packages/work-session-tools/**/*.{ts,tsx,mts,cts}",
         "!packages/work-session-tools/node_modules/**"
@@ -121,14 +108,10 @@
         "importValuesFrom": [
           "@contracts",
           "@contracts/*",
-          "@agent-foundation",
-          "@agent-foundation/*",
           "@kernel-client",
           "@kernel-client/*",
           "@autograph/auth",
           "@autograph/auth/*",
-          "@autograph/platform-microfrontends",
-          "@autograph/platform-microfrontends/*",
           "@autograph/components",
           "@autograph/components/*",
           "@autograph/compositions",
@@ -151,8 +134,6 @@
           "@kernel-client/*",
           "@autograph/auth",
           "@autograph/auth/*",
-          "@autograph/platform-microfrontends",
-          "@autograph/platform-microfrontends/*",
           "@autograph/components",
           "@autograph/components/*",
           "@autograph/compositions",
@@ -195,8 +176,6 @@
       "paths": "packages/kernel-client/**/*.{ts,tsx,mts,cts}",
       "mustNot": {
         "importValuesFrom": [
-          "@agent-foundation",
-          "@agent-foundation/*",
           "@autograph/components",
           "@autograph/compositions",
           "@autograph/icons",
@@ -212,8 +191,6 @@
           "@vendor-client/*"
         ],
         "importTypesFrom": [
-          "@agent-foundation",
-          "@agent-foundation/*",
           "@autograph/components",
           "@autograph/compositions",
           "@autograph/icons",
