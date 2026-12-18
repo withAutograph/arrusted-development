@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "packages/kernel",
-    "packages/protected-installer",
     "packages/contracts/typegen",
     "packages/schema-compiler",
 ]

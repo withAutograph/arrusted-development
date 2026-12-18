@@ -342,7 +342,6 @@ try {
         path.join(repoRoot, "packages/modules/**/*.ts"),
         path.join(repoRoot, "packages/modules/**/*.tsx"),
         path.join(repoRoot, "packages/platform-microfrontends/src/policy/**/*.ts"),
-        path.join(repoRoot, "packages/protected-installer/database-target.ts"),
         path.join(repoRoot, "packages/work-session-tools/**/*.ts"),
       ],
       exclude: [

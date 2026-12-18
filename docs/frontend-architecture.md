@@ -129,13 +129,6 @@ The private HC agent calls its bound HC API Service with its app-scoped
 platform context. Source contains no automation-bypass-secret fallback or
 same-project public-route heuristic.
 
-HC and Vendor CSV workspace model calls use the shared `agent-foundation` execution-profile
-model resolution, which routes provider/model IDs such as `openai/gpt-5.4`
-through Vercel AI Gateway. Vercel deployments rely on Gateway OIDC instead of
-an app-managed `OPENAI_API_KEY`; local live-agent runs can use `VERCEL_OIDC_TOKEN`
-minted by the repository-owned Vercel pull client, with `AI_GATEWAY_API_KEY` as
-an optional fnox override.
-
 Public HC API URLs stay app-scoped (`/hc/api/*`). The HC Vite development
 config and app-owned static-zone runner route ordinary APIs to the HC Rust
 service and agent paths to the HC agent service. Discovery finds
@@ -273,81 +266,6 @@ deleted `packages/agents/csv`, `packages/csv-import-host`, and
 matching is `resolveImportIdentity`; there is no upstream identity-graph
 classifier. See `import-principles.md` for the detailed contract and
 current resource limits.
-
-`packages/integrations` is the reusable wrapper boundary for external
-integration libraries. It owns Ampersand React/prebuilt UI adapters,
-external-library styles, and generic Ampersand token request types.
-The package's Ampersand runtime entries share one side-effect module that imports
-Ampersand's published stylesheet. Its UI adapter supplies an external wrapper;
-while that wrapper is mounted, the package declares a light `color-scheme` on
-the document root where Ampersand defines its `light-dark()` theme values. This
-lets CSS compilers resolve those values without overriding Ampersand tokens,
-generated class names, or internal component DOM. Any future custom theme must
-load after that stylesheet and use only Ampersand's documented `--amp-*`
-properties, never generated class names or internal component DOM.
-It must not import apps, app-generated clients, kernel-client, kernel DTOs, or
-contracts that expose `ApplyChangeSet`; it must not own app manifests,
-Platform API clients, manifest/config schema helpers, provider capability
-catalogs, provider-to-app normalization, webhook ingestion, or QuickBooks
-helpers.
-
-Apps import the package and provide customer scope, actor id, route mounts,
-app-specific schema authority, app-owned manifest/config choices, and app copy
-or policy. Apps also own integration recipes that encode app/provider field
-meaning, matching policy, and source-reference policy. App-owned integration
-ingress verifies webhooks, parses Ampersand envelopes, validates authority,
-normalizes through those recipes, and then either compiles ordinary
-`ApplyChangeSet` input directly or calls the reusable
-`packages/integration-compiler` crate with already-verified recipe input.
-
-An app with a provider catalog derives provider keys, launch state, UI copy,
-and setup route descriptors from that single app-owned artifact. A
-`registered` provider may render an unavailable descriptor, but only an
-`active` provider may start customer setup in that environment. Page shells
-must not recreate provider arrays or literal setup-route tables. Catalog launch
-state is public setup policy only; private signed ingress remains independently
-authorized at the app integration boundary.
-
-Active integration cards load `GET /api/integrations/:key/install` and
-`GET /api/integrations/:key/health`, render every authenticated installation
-returned by the install resource, and use `POST /api/integrations/:key/install`
-for both initial and refreshed Ampersand sessions. Page code must not expose
-Ampersand, install-config, or token route vocabulary.
-
-For server-rendered integration routes, the vendor-owned server entry issues
-the catalog-environment, activity, install, and health requests concurrently
-with tenant authentication and `no-store` semantics. The app validates and
-renders the settled provider cards, installed accounts, health, and activity as
-RSC output. Small app-owned client islands handle search/view state, retry via
-`router.refresh()`, and Add/Manage dialogs. Successful bootstrap requests are
-not repeated during hydration; install/update completion closes the dialog and
-refreshes the RSC route. Ampersand provider components and hooks load only
-after a selected setup dialog opens.
-
-`packages/integration-compiler`, when present, is reusable compiler substrate, not
-kernel and not app code. It may know generic kernel write contracts and generic
-recipe/delivery shapes. It must not know provider SDKs, Svix/webhook
-verification, Platform API clients, QuickBooks or vendor semantics, app crates,
-local integration tables, or source identity encoded as model `external_key`.
-Rust app code may provide route glue, schema materialization, app policy checks,
-and the kernel apply bridge, but provider ingress and app/provider policy stay
-at the app boundary. Core kernel apply stays provider-agnostic: it validates and
-persists the already-compiled write envelope. Do not create local integration
-tables for Ampersand V0; Ampersand owns installation, config, mapping, selected
-fields, health, logs, and provider operation state. The
-`packages/integrations` and `packages/integration-compiler` boundary is active and
-scanner-enforced as documented in
-[Ampersand Integrations](integrations/ampersand.md#boundary).
-
-High-confidence local integration import shapes within this boundary are also
-checked by the scoped ast-grep lane documented in
-[Ampersand Integrations](integrations/ampersand.md#boundary). The central scanner
-continues to own graph-aware and semantic checks. The narrower provider-adapter
-import rule is authoritative for the provider-to-persistence edge: adapters can
-import only local transport modules and Node built-ins, while persistence
-accepts only the branded app-normalized apply type. Existing broad table-name
-tripwires remain active for compiler/package invariants, but provider ownership
-does not rely on those spellings.
 
 A page can contain zero, one, or many modules. A page should not become a module
 by default, and a module that owns more than one job should be split.

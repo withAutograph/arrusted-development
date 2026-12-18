@@ -237,21 +237,6 @@ test("a read with pending drafts decodes what came from them by field name", asy
   expectTypeOf<FullRecord["pendingDraft"]>().toEqualTypeOf<PendingDraft | undefined>();
 });
 
-test("protected installer accepts only explicit trusted actor kinds", async () => {
-  const { protectedGeneratedPlanSchema } = await import("../protected-installer");
-  const actorSchema = protectedGeneratedPlanSchema.shape.organizations.element.shape.actors.element;
-  expect(
-    actorSchema.parse({ actorId: "actor", actorKind: "human", roles: ["editor"] }).actorKind,
-  ).toBe("human");
-  expect(
-    actorSchema.parse({ actorId: "agent", actorKind: "agent", roles: ["editor"] }).actorKind,
-  ).toBe("agent");
-  expect(() => actorSchema.parse({ actorId: "old", roles: ["editor"] })).toThrow();
-  expect(() =>
-    actorSchema.parse({ actorId: "bad", actorKind: "system", roles: ["editor"] }),
-  ).toThrow();
-}, 30000);
-
 test("session read validates tagged staged values rather than trusting the transport", async () => {
   const bad = {
     ...state,

@@ -31,7 +31,6 @@ class RustSelectionTest(unittest.TestCase):
             selected = selector.select_packages(self.metadata, [source])
             self.assertIn('kernel', selected)
             self.assertIn('schema-compiler', selected)
-            self.assertIn('protected-installer', selected)
             self.assertNotIn('hc', selected)
             self.assertNotIn('vendor', selected)
 

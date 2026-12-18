@@ -1,9 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import {
-  assertAuthOperatorConnection,
-  verifyAuthOperatorConnection,
-} from "../../protected-installer/auth-operator";
+import { assertAuthOperatorConnection, verifyAuthOperatorConnection } from "../auth-operator";
 
 const resource = {
   environment: "production" as const,

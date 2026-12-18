@@ -241,80 +241,6 @@ Trigger to revisit: false positives surface in normal analytical SQL. Tighten to
 
 Trigger to revisit: Postgres major version upgrades or SQL surface expansion. Re-test catalog rejection cases after each upgrade.
 
-## Hosted Integration Receivers
-
-Ampersand is the integration system of record. Autograph should treat webhook
-deliveries as signed external write requests that compile into ordinary kernel
-apply calls.
-
-### Watch: webhook verification needs the raw body
-
-Ampersand webhook destinations use Svix signatures. Verify the signature over
-the raw request body before parsing JSON. A route that parses the body first and
-then verifies a reconstructed string can reject valid deliveries or accept a
-payload that was not the signed byte sequence.
-
-Trigger to fix: any framework route middleware consumes the request body before
-the app-owned integration ingress verifies the signed raw bytes.
-
-### Watch: URL result payloads expire
-
-Ampersand read deliveries may point at a short-lived result URL. Fetch that URL
-server-side inside the verified webhook handling path, then process the payload.
-Do not enqueue the URL itself for later workers; by the time the worker runs,
-the URL may have expired and the original signed delivery context is gone.
-
-Trigger to fix: integration processing moves to an async worker. The queued
-unit must be the downloaded payload plus verified metadata, not the download
-URL alone.
-
-### Watch: `mappedFields` is the app-facing mapping contract
-
-Ampersand owns object/field mapping and delivers mapped values under
-`mappedFields`. Re-creating mapping JSON, selected-field manifests, provider
-schema manifests, or accepted integration plans in Autograph duplicates the
-hosted provider abstraction and reintroduces a second source of truth.
-
-Trigger to fix: any new table or app state stores Ampersand installation config,
-field mappings, selected fields, provider schemas, operation logs, or
-notification envelopes.
-
-### Watch: the shared integration package is only an external-library wrapper
-
-`packages/integrations` wraps Ampersand and future external integration
-libraries for reuse. It must not import apps, app-generated clients,
-kernel-client, kernel DTOs, or `ApplyChangeSet`, and it must not contain
-provider-to-app compilers such as QuickBooks-to-vendor mapping. App semantics
-belong in app-owned integration recipes; verified ingestion, authority checks,
-and provider-specific policy belong at the app boundary before core kernel
-apply. A reusable `packages/integration-compiler` crate may compile
-already-verified recipe input to generic kernel write contracts, but it must not
-depend on provider SDKs, import app crates, hardcode QuickBooks/vendor
-semantics, reference local integration tables, or invent synthetic kernel
-identities for provider/source refs. Rust app code may be route glue, schema materialization,
-app policy, or kernel apply bridge, but provider ingress must not move there.
-
-Trigger to fix: a package boundary scanner allows `packages/integrations` to
-import app or kernel layers, package code starts exporting app-specific provider
-compilers, `packages/integration-compiler` accepts provider SDK/app dependencies
-or app/provider literals, app Rust code starts owning Ampersand/Svix parsing, or
-core kernel code starts owning Ampersand, QuickBooks, provider webhook, or
-integration recipe surfaces.
-
-### Watch: provider ids are not kernel record identity
-
-The kernel addresses records only by UUID (`RecordKey::RecordId`), and does not
-provide a generic `integration_keys` table for Ampersand V0. Hashing or prefixing
-a provider source ref does not make it safe to bypass app-owned matching.
-Automated update/delete from an integration needs deterministic app-recipe
-matching from app schema data plus verified Ampersand delivery context. If the
-product needs a provider id as durable data, model it as an app-schema field for
-that app.
-
-Trigger to fix: a compiler or persistence bridge tries to overload kernel record
-identity with a provider/source id, or update/delete logic mutates a canonical
-record without a deterministic app-owned match.
-
 ## Agent-led CSV workspace
 
 ### Watch: unfinished work is deliberately transient
@@ -734,7 +660,7 @@ with root-package and package-subpath tests.
 
 ### Watch: the agent boundary lint is a name-blocklist tripwire, not class analysis
 
-The "no correctness above the kernel" lint (`docs/agent-foundation.md` §7) works
+The "no correctness above the kernel" lint works
 by flagging known validator names/patterns, not by classifying what code
 actually does. A restated kernel check written under a fresh name passes clean.
 Lint-green therefore means "no known pattern matched," NOT "no validation

@@ -42,13 +42,9 @@ Treat these as if they were separate repos where each layer imports only the lay
   under `packages/` does not need a `package.json`; Cargo workspace membership
   is its build identity.
 
-The repository has no root `crates/` directory. The consolidation maps the
-Rust substrate to explicit package owners such as `packages/platform-http` and
-`packages/integration-compiler`. The compiler stays a sibling of
-`packages/integrations`, never a child of it: the former compiles
-already-authorized app input into kernel contracts, while the latter owns only
-generic frontend external-library mechanics. This path convention changes no
-layering or dependency direction. New reusable Rust code follows the same
+The repository has no root `crates/` directory. Reusable Rust packages live
+under `packages/` (for example `packages/kernel`, `packages/schema-compiler`,
+and `packages/contracts/typegen`). New reusable Rust code follows the same
 `packages/` rule; it does not recreate `crates/`.
 
 ### Compiler And Runtime Authority
@@ -128,48 +124,16 @@ tenant boundary.
 
 The kernel must not hardcode specific apps, models, provider catalogs, or domain semantics. Everything else is app-owned code/config unless a contract explicitly says the kernel reads it.
 
-Hosted integrations follow the same layer rule. Public setup is an app route
-contract for authorized integration management, health, and token minting.
-Provider manifests, object selection, mappings, source identity, normalization
-policy and provider-to-app recipes remain app-owned. Platform-maintained shared
-runtime packages may execute the transport, signature verification, exact
-installation checks, lifecycle and delivery mechanics supplied with that policy,
-as permitted by the optional integration handler contract. Provider semantics
-and connection authority do not move into the kernel. Generated apps compose
-the supported handlers through thin wiring, not arbitrary REST backends; see
-[Optional App Builder / Autograph integrations](integrations/optional-app-integrations.md).
-Provider objects are retrieved only when the app recipe needs them to produce
-app model rows. Raw provider payloads, signed URLs, and provider secrets remain
-transient and are never persisted or logged.
+Integrations follow the same layer rule. Provider manifests, object selection,
+mappings, source identity, normalization policy, and provider-to-app recipes
+remain app-owned; provider semantics and connection authority do not move into
+the kernel. Raw provider payloads, signed URLs, and provider secrets remain
+transient and are never persisted or logged. (The v1 Ampersand hosted
+control-plane runtime has been removed in favor of the lightweight `#32`
+`importRecords()` convention.)
 
-### Tenant connection and app-binding boundary
-
-**Decision:** the Integrations app owns the platform control-plane record for a
-tenant-owned provider connection and the authorization/routing metadata that
-allows a domain app to activate it. A connection is not an app installation.
-It is a tenant-scoped opaque platform identity with one provider/system
-descriptor and no provider payload, credential, catalog, mapping, object
-selection, recipe, or health interpretation. An app binding names the one
-domain app permitted to use that connection and carries only the app-facing
-routing identity and lifecycle state needed to authorize an activation.
-
-The owning domain app creates and owns its installation/configuration after an
-activation grant. It owns provider catalog entries, manifests, object/field
-selection, mappings, provider ingress, sync/retry behavior, health
-interpretation, matching, normalized writes, and direct apply. It must not use
-an Integrations record as a substitute for app policy or permission to read
-another app's data. Kernel/Postgres remains the only persisted data-plane
-boundary: every canonical write stays scoped by `(app_id, customer_id)` and
-enters through ordinary app-owned apply.
-
-`packages/integrations` remains generic external-library mechanics. It cannot
-own connection policy, app bindings, provider catalogs, generated app clients,
-kernel DTOs, or activation-grant verification. The generic integration compiler
-remains outside both kernel and provider policy: it may compile already-
-authorized app input, but cannot query connection metadata or make
-authorization decisions. New cross-process DTOs are generated from their
-Rust/OpenAPI authority or live in `packages/contracts`; no consumer may hand-
-type a mirror.
+New cross-process DTOs are generated from their Rust/OpenAPI authority or live
+in `packages/contracts`; no consumer may hand-type a mirror.
 
 The kernel may store generic platform/workflow evidence such as agent run
 records, source artifact references, or import job metadata when a contract
@@ -284,8 +248,7 @@ Repository CD never deploys, promotes, aliases, rolls
 back, or selects a Vercel deployment. Its `REPOSITORY_RELEASE_ENABLED` value is
 template-instance safety only: active Arrusted enables its repository CD lanes,
 while generated repositories remain disabled by default. This flag never gates
-native Vercel delivery. Ampersand source ordering is an explicit exception for
-that lane's own manifest mutation and cannot affect Vercel proof or routing.
+native Vercel delivery.
 
 The pinned MIT `@vercel/microfrontends` library remains mandatory for standard
 configuration, validation, route matching, framework adapters, and local

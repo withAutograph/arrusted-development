@@ -20,7 +20,7 @@ import {
   verifyDatabaseConnection,
   verifyRuntimeRolePrivileges,
   type DatabaseTarget,
-} from "../../../protected-installer/database-target";
+} from "./database-target";
 import {
   type RestorePoints,
   type RestorePoint,
