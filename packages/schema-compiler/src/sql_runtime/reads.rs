@@ -1170,6 +1170,11 @@ declare
   relation_id text;
   records_json jsonb := '[]'::jsonb;
   sorted_json jsonb;
+  policy_snapshot jsonb;
+  policy_declared boolean := false;
+  read_grants jsonb;
+  policy_before_values jsonb;
+  policy_after_values jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     raise exception 'contract_validation_failed: request must be a JSON object';
@@ -1187,7 +1192,11 @@ begin
     where revision.app_id = read_diff.app_id
       and revision.customer_id = read_diff.customer_id
       and revision.activated_at is not null
-  ) and coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false) then
+  ) then
+    policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+    policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
+  end if;
+  if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
   select schema_revision_id, change_set.source_kind, change_set.source_ref
@@ -1199,13 +1208,8 @@ begin
   if source_schema_revision_id is null then
     raise exception 'record_target_missing: change_set `%` did not resolve', requested_change_set_id;
   end if;
-  if exists (
-    select 1 from schema_revision revision
-    where revision.app_id = read_diff.app_id
-      and revision.customer_id = read_diff.customer_id
-      and revision.activated_at is not null
-  ) and coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false)
-    and not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, requested_change_set_id, source_kind = 'revert')->>'allowed')::boolean, false)
+  if policy_declared
+    and not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, requested_change_set_id, policy_snapshot)->>'allowed')::boolean, false)
   then
     raise exception 'authorization_denied: change set diff is not authorized by the current policy';
   end if;
@@ -1233,6 +1237,9 @@ begin
     order by model.ordinal
   loop
     model_id := model_json->>'id';
+    if policy_declared then
+      read_grants := kernel_policy_capture_grants(policy_snapshot->'policy', model_id, 'read');
+    end if;
     if model_json->>'kind'='lookup' then
       perform kernel_read_assert_lookup_storage_authority(app_id, customer_id, model_id);
       record_table:='lookup_record'; version_table:='lookup_version';
@@ -1355,10 +1362,26 @@ begin
         after_availability := version_row.version_availability;
       end if;
       fields_json := '[]'::jsonb;
+      if policy_declared then
+        policy_before_values := case
+          when (not version_row.previous_exists and not source_is_revert) or (source_is_revert and version_row.tombstones_record) then null
+          else kernel_apply_policy_record_values(before_values, '[]'::jsonb, before_metadata, before_many) || coalesce(before_custom, '{}'::jsonb)
+        end;
+        policy_after_values := case
+          when (source_is_revert and not version_row.previous_exists) or (not source_is_revert and version_row.tombstones_record) then null
+          else kernel_apply_policy_record_values(after_values, '[]'::jsonb, after_metadata, after_many) || coalesce(after_custom, '{}'::jsonb)
+        end;
+      end if;
       for field_json in select field.value from jsonb_array_elements(model_json->'fields') with ordinality field(value, ordinal) order by field.ordinal loop
         field_id := field_json->>'id';
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? field_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (policy_before_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', field_id), policy_before_values))
+          or (policy_after_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', field_id), policy_after_values))
+        ) then
           continue;
         end if;
         before_value := before_values->field_id;
@@ -1386,6 +1409,12 @@ begin
         relation_id := relation_json->>'id';
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? relation_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (policy_before_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', relation_id), policy_before_values))
+          or (policy_after_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', relation_id), policy_after_values))
+        ) then
           continue;
         end if;
         before_value := case
@@ -1420,7 +1449,11 @@ begin
          and model_json#>'{extensions,record_metadata}' <> 'null'::jsonb
          and (jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) = 0
            or coalesce(request->'project', '[]'::jsonb) ? '__record_metadata')
-         and before_metadata is distinct from after_metadata then
+         and before_metadata is distinct from after_metadata
+         and (not policy_declared or (
+           (policy_before_values is null or kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', '$metadata'), policy_before_values))
+           and (policy_after_values is null or kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', '$metadata'), policy_after_values))
+         )) then
         fields_json := fields_json || jsonb_build_array(jsonb_build_object(
           'field_id', '__record_metadata',
           'before', jsonb_build_object('type', 'json', 'value', before_metadata),
@@ -1449,6 +1482,12 @@ begin
       loop
         if jsonb_array_length(coalesce(request->'project', '[]'::jsonb)) > 0
            and not (coalesce(request->'project', '[]'::jsonb) ? custom_id) then
+          continue;
+        end if;
+        if policy_declared and (
+          (policy_before_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', custom_id), policy_before_values))
+          or (policy_after_values is not null and not kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', custom_id), policy_after_values))
+        ) then
           continue;
         end if;
         before_value := before_custom->custom_id;
@@ -1887,7 +1926,9 @@ declare
   model_count bigint;
   touched_count bigint;
   query_sql text;
+  policy_snapshot jsonb;
   policy_declared boolean := false;
+  scan_limit bigint;
   read_access jsonb;
   entries_json jsonb := '[]'::jsonb;
 begin
@@ -1905,10 +1946,15 @@ begin
   into source_kinds
   from jsonb_array_elements_text(coalesce(request->'source_kinds', '[]'::jsonb)) with ordinality source(value, ordinal);
   schema_json := kernel_read_scope_schema(app_id, customer_id);
-  policy_declared := coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false);
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
+  scan_limit := case
+    when policy_declared then least(greatest(requested_limit * 50, 500), 5000)
+    else requested_limit
+  end;
   for activity_row in
     select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
     from change_set
@@ -1917,6 +1963,7 @@ begin
       and status = any(statuses)
       and (cardinality(source_kinds) = 0 or source_kind = any(source_kinds))
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
+    limit scan_limit
   loop
     exit when jsonb_array_length(entries_json) >= requested_limit;
     if activity_row.source_kind = 'revert' then
@@ -1929,7 +1976,7 @@ begin
     end if;
     if policy_declared then
       read_access := kernel_policy_change_set_read_access(
-        app_id, customer_id, activity_row.id, activity_row.source_kind = 'revert'
+        app_id, customer_id, activity_row.id, policy_snapshot
       );
       if not coalesce((read_access->>'allowed')::boolean, false) then
         continue;

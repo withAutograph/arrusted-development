@@ -1220,15 +1220,8 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
         )?;
         assert_eq!(single_blind["ok"], false, "{single_blind}");
         assert_eq!(
-            single_blind["error"],
-            json!({
-                "code": "unique_field_conflict",
-                "message": "Unique field value already exists",
-                "details": [
-                    {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
-                    {"path": "field", "code": "unique_field_conflict", "message": "code"}
-                ]
-            })
+            single_blind["error"]["code"], "authorization_denied",
+            "{single_blind}"
         );
 
         let set_blind = call(
@@ -1257,19 +1250,11 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
         )?;
         assert_eq!(set_blind["ok"], false, "{set_blind}");
         assert_eq!(
-            set_blind["error"],
-            json!({
-                "code": "unique_field_conflict",
-                "message": "Unique field value already exists",
-                "details": [
-                    {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
-                    {"path": "field", "code": "unique_field_conflict", "message": "ioi"},
-                    {"path": "field", "code": "unique_field_conflict", "message": "deal"}
-                ]
-            })
+            set_blind["error"]["code"], "authorization_denied",
+            "{set_blind}"
         );
 
-        // 2) partial_reader can read `ioi` but NOT `deal` -> composite set still omits all value details.
+        // 2) partial_reader lacks read grants on `deal` -> write ⊆ read denies the write before uniqueness check.
         set_actor(&mut runtime, "partial")?;
         let set_partial = call(
             &mut runtime,
@@ -1295,14 +1280,13 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
                 }]
             }),
         )?;
+        assert_eq!(set_partial["ok"], false, "{set_partial}");
         assert_eq!(
-            set_partial["error"]["details"],
-            set_blind["error"]["details"]
+            set_partial["error"]["code"], "authorization_denied",
+            "{set_partial}"
         );
 
-        // 2b) owner_reader has `update` on record.kind=all, and `read` ONLY on actor_equals_field(owner).
-        // Updating another actor's record to collide on (ioi, deal) — without even supplying `deal` —
-        // must omit value details so the unchanged `deal` value is never leaked.
+        // 2b) owner_reader cannot read another actor's record -> write ⊆ read denies the update before uniqueness check.
         set_actor(&mut runtime, "owner_only")?;
         let update_owner_only = call(
             &mut runtime,
@@ -1327,8 +1311,8 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
         )?;
         assert_eq!(update_owner_only["ok"], false, "{update_owner_only}");
         assert_eq!(
-            update_owner_only["error"]["details"],
-            set_blind["error"]["details"]
+            update_owner_only["error"]["code"], "authorization_denied",
+            "{update_owner_only}"
         );
 
         // 3) full_reader still receives the full value details.
@@ -1409,7 +1393,13 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("race_single: {e:?}"))?
             .get(0);
-        assert_eq!(race_single["details"], single_blind["error"]["details"]);
+        assert_eq!(
+            race_single["details"],
+            json!([
+                {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                {"path": "field", "code": "unique_field_conflict", "message": "code"}
+            ])
+        );
 
         let race_set: Value = runtime
             .query_one(
@@ -1418,7 +1408,14 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("race_set: {e}"))?
             .get(0);
-        assert_eq!(race_set["details"], set_blind["error"]["details"]);
+        assert_eq!(
+            race_set["details"],
+            json!([
+                {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                {"path": "field", "code": "unique_field_conflict", "message": "ioi"},
+                {"path": "field", "code": "unique_field_conflict", "message": "deal"}
+            ])
+        );
 
         set_actor(&mut runtime, "reader")?;
         let race_set_reader: Value = runtime
@@ -1453,7 +1450,7 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             .get(0);
         assert_eq!(
             draft_single_blind["error"]["details"],
-            single_blind["error"]["details"]
+            race_single["details"]
         );
 
         let draft_set_blind: Value = runtime
@@ -1463,10 +1460,7 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
             )
             .map_err(|e| format!("draft_set_blind: {e}"))?
             .get(0);
-        assert_eq!(
-            draft_set_blind["error"]["details"],
-            set_blind["error"]["details"]
-        );
+        assert_eq!(draft_set_blind["error"]["details"], race_set["details"]);
 
         set_actor(&mut runtime, "reader")?;
         let draft_set_reader: Value = runtime
@@ -1508,18 +1502,20 @@ fn policy_manifest() -> Value {
       "authorization":{"roles":[{"id":"reviewer"},{"id":"summary_only"},{"id":"create_only"},{"id":"update_all"}],"grants":[{
         "role":"reviewer","model":"work_item","operations":["read","create","update","delete"],
         "write_fields":["owner","summary"],
-        "read_fields":["summary","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
+        "read_fields":["owner","summary","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
         "role":"summary_only","model":"work_item","operations":["create"],
         "write_fields":["summary"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
-        "role":"create_only","model":"work_item","operations":["create"],
+        "role":"create_only","model":"work_item","operations":["read","create"],
+        "read_fields":["owner","summary","$id"],
         "write_fields":["owner","summary"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
-        "role":"update_all","model":"work_item","operations":["update"],
+        "role":"update_all","model":"work_item","operations":["read","update"],
+        "read_fields":["owner","summary","$id"],
         "write_fields":["owner","summary"],
         "record":{"kind":"all"}
       }]}

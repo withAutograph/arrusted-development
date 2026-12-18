@@ -376,9 +376,11 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
         return;
     };
 
-    // `human` stages a draft on `RECORD` (which has `secret=123` on the version row, unread by `editor`).
-    // Because `editor` cannot read `secret`, strict all-or-nothing read visibility denies `diff`
-    // and filters the change set from `recent_activity` / `list_drafts`!
+    // `human` stages a draft editing `score` on `RECORD` (which carries an untouched restricted
+    // `secret=123` column). Under written-fields read visibility + `approve ⊂ write ⊆ read`,
+    // `human` CAN see their own draft in `list_drafts`, `read_draft`, `change_set_diff`, and
+    // `recent_activity`, while untouched `secret` is projected out of `read_draft` and omitted
+    // from `change_set_diff`.
     f.actor("human");
     let staged = f.call(
         "kernel_apply_change_set",
@@ -387,7 +389,7 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
             "customer_id": CUSTOMER,
             "actor_id": "human",
             "source_kind": "human",
-            "notes": "Hidden note",
+            "notes": "Active collaboration note",
             "mode": "draft",
             "writes": [{
                 "model_id": "item",
@@ -400,83 +402,48 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
     assert_ok(&staged);
     let draft_id = staged["data"]["id"].as_i64().expect("draft id");
 
-    // Strict all-or-nothing: `RECORD` carries unreadable field `secret=123`, so diff fails closed
-    // and recent_activity filters it out.
-    assert_error(
-        &f.call(
-            "kernel_change_set_diff",
-            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
-        ),
-        "authorization_denied",
-    );
-    let activity = f.call(
-        "kernel_recent_activity",
-        json!({"app_id": APP, "customer_id": CUSTOMER}),
-    );
-    assert_ok(&activity);
-    assert_eq!(activity["data"], json!([]));
-
-    // Now create a fresh record with ONLY readable fields (`owner`, `score`) so `editor` has full read access!
-    let fresh_id = "00000000-0000-0000-0000-000000000099";
-    let fresh_draft = f.call(
-        "kernel_apply_change_set",
-        json!({
-            "app_id": APP,
-            "customer_id": CUSTOMER,
-            "actor_id": "human",
-            "source_kind": "human",
-            "notes": "Should be withheld without $historyNotes",
-            "mode": "draft",
-            "writes": [{
-                "model_id": "item",
-                "new_record_id": fresh_id,
-                "effective_start": "2026-01-01",
-                "values": {
-                    "owner": {"type": "text", "value": "human"},
-                    "score": {"type": "number", "value": "15"}
-                }
-            }]
-        }),
-    );
-    assert_ok(&fresh_draft);
-    let fresh_draft_id = fresh_draft["data"]["id"].as_i64().expect("fresh draft id");
-
-    // `human` can read draft, diff, list_drafts, and recent_activity — with actor_id and notes withheld!
-    assert_ok(&f.call(
+    // `read_draft` succeeds and projects out untouched unreadable `secret` (never leaking it).
+    let draft_read = f.call(
         "kernel_read_draft_change_set",
-        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": fresh_draft_id}),
-    ));
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
+    );
+    assert_ok(&draft_read);
+    let draft_values = &draft_read["data"][0]["values"];
+    assert_eq!(draft_values["score"]["value"], json!("88"));
+    assert!(
+        draft_values.get("secret").is_none(),
+        "read_draft must omit untouched unreadable fields: {draft_read}"
+    );
+
+    // `change_set_diff` succeeds and emits only the readable changed field `score`.
     let diff = f.call(
         "kernel_change_set_diff",
-        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": fresh_draft_id}),
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
     );
     assert_ok(&diff);
-    assert_eq!(diff["data"]["records"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        diff["data"]["records"][0]["fields"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        diff["data"]["records"][0]["fields"][0]["field_id"],
+        json!("score")
+    );
 
+    // Active pending draft exposes collaboration metadata (`actor_id`, `notes`) to authorized draft collaborators.
     let list = f.call(
         "kernel_list_draft_change_sets",
         json!({"app_id": APP, "customer_id": CUSTOMER}),
     );
     assert_ok(&list);
     assert_eq!(list["data"].as_array().map(Vec::len), Some(1));
-    assert_eq!(list["data"][0]["id"], json!(fresh_draft_id));
-    assert_eq!(list["data"][0]["actor_id"], Value::Null);
-    assert_eq!(list["data"][0]["notes"], Value::Null);
+    assert_eq!(list["data"][0]["id"], json!(draft_id));
+    assert_eq!(list["data"][0]["actor_id"], json!("human"));
+    assert_eq!(list["data"][0]["notes"], json!("Active collaboration note"));
 
-    let activity_after = f.call(
-        "kernel_recent_activity",
-        json!({"app_id": APP, "customer_id": CUSTOMER}),
-    );
-    assert_ok(&activity_after);
-    assert_eq!(activity_after["data"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        activity_after["data"][0]["change_set_id"],
-        json!(fresh_draft_id)
-    );
-    assert_eq!(activity_after["data"][0]["actor_id"], Value::Null);
-    assert_eq!(activity_after["data"][0]["notes"], Value::Null);
-
-    // `other` still cannot see `human`'s fresh draft in list, activity, read, or diff
+    // `other` cannot see `human`'s draft in list, activity, read, or diff.
     f.actor("other");
     assert_eq!(
         f.call(
@@ -495,10 +462,66 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
     assert_error(
         &f.call(
             "kernel_change_set_diff",
-            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": fresh_draft_id}),
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id}),
         ),
         "authorization_denied",
     );
+
+    // Once approved (committed to mainline), historical `recent_activity` withholds `actor_id`
+    // and `notes` when `$historyActorId` / `$historyNotes` are not granted.
+    f.actor("human");
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human"}),
+    ));
+    let activity_after = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&activity_after);
+    let committed_entry = activity_after["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["change_set_id"] == json!(draft_id))
+        .expect("approved draft should appear in recent_activity");
+    assert_eq!(committed_entry["actor_id"], Value::Null);
+    assert_eq!(committed_entry["notes"], Value::Null);
+
+    // Discarded drafts also gate `actor_id`, `notes`, `discard_reason`, and `entry_notes` on history grants.
+    let discard_draft = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "notes": "Private discarded note",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": RECORD},
+                "effective_start": "2026-01-01",
+                "values": {"score": {"type": "number", "value": "91"}}
+            }]
+        }),
+    );
+    assert_ok(&discard_draft);
+    let discard_draft_id = discard_draft["data"]["id"].as_i64().unwrap();
+    assert_ok(&f.call(
+        "kernel_discard_draft_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": discard_draft_id, "reason": "Private discard reason"}),
+    ));
+    let discarded_list = f.call(
+        "kernel_list_draft_change_sets",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "status": "discarded"}),
+    );
+    assert_ok(&discarded_list);
+    assert_eq!(discarded_list["data"][0]["id"], json!(discard_draft_id));
+    assert_eq!(discarded_list["data"][0]["actor_id"], Value::Null);
+    assert_eq!(discarded_list["data"][0]["notes"], Value::Null);
+    assert_eq!(discarded_list["data"][0]["discard_reason"], Value::Null);
+    assert_eq!(discarded_list["data"][0]["entry_notes"], json!({}));
 }
 
 #[test]
@@ -760,6 +783,121 @@ fn policy_approve_reauthorizes_relation_targets_and_backdated_updates() {
         &f.call(
             "kernel_revert_change_set",
             json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": revert_target_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 5. Revoked author (ownership moved away) cannot manage (update_notes / discard) their own draft!
+    assert_error(
+        &f.call(
+            "kernel_update_draft_notes",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": backdated_draft_id, "notes": "Revoked author edit"}),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
+            "kernel_discard_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": backdated_draft_id}),
+        ),
+        "authorization_denied",
+    );
+
+    // 6. Reverting an update that would restore a relation target (`target` field) no longer readable
+    //    by `human` must fail closed with `authorization_denied` (Qodo #2).
+    const REL_OWNER_REC: &str = "00000000-0000-0000-0000-000000000088";
+    const REL_TARGET_REC: &str = "00000000-0000-0000-0000-000000000089";
+    f.actor("human");
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "new_record_id": REL_TARGET_REC,
+                "effective_start": "2026-01-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "1"}
+                }
+            }, {
+                "model_id": "item",
+                "new_record_id": REL_OWNER_REC,
+                "effective_start": "2026-01-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "2"},
+                    "parent": {"type": "relation", "value": {"type": "record_id", "value": REL_TARGET_REC}}
+                }
+            }]
+        }),
+    ));
+    let clear_rel = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": REL_OWNER_REC},
+                "effective_start": "2026-02-01",
+                "values": {"score": {"type": "number", "value": "3"}},
+                "clear_fields": ["parent"]
+            }]
+        }),
+    );
+    assert_ok(&clear_rel);
+    let clear_rel_id = clear_rel["data"]["id"].as_i64().unwrap();
+
+    // Transfer REL_TARGET_REC to `other` via a normal versioned 2026-02-01 mainline update (leaving
+    // the historical 2026-01-01 version owned by `human`), then try to revert `clear_rel` at 2026-02-01.
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let transfer_order: i64 = f
+        .client
+        .query_one("select nextval('change_set_lifecycle_order_seq')", &[])
+        .unwrap()
+        .get(0);
+    let transfer_cs_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, applied_order, applied_at, written_fields) \
+             values($1, $2, 1, 'other', 'human', 'mainline', 'mainline', $3, $3, now(), $4::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &transfer_order,
+                &json!({"item": {REL_TARGET_REC: {"2026-02-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "update item_version set effective_end = '2026-02-01' where record_id = $1::text::uuid and stage = 'mainline' and effective_start = '2026-01-01'",
+            &[&REL_TARGET_REC],
+        )
+        .unwrap();
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score) \
+             values('00000000-0000-0000-0000-00000000008a'::uuid, $1::text::uuid, $2, $3, 'mainline', '2026-02-01', $4, now(), 'other', 1)",
+            &[&REL_TARGET_REC, &APP, &CUSTOMER, &transfer_cs_id],
+        )
+        .unwrap();
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": clear_rel_id, "actor_id": "human"}),
         ),
         "authorization_denied",
     );

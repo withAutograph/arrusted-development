@@ -65,13 +65,14 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   builds project only that build's declared fields and metadata so newly added
   fields private to another app's role do not trigger unauthorized-field
   refusals. Work sessions remain pinned to exact `schemaVersion` matching.
-- In `@arrusted/*` `0.1.0-alpha.2`, schemas declaring `authorization`
-  (`policy_declared = true`) support role-scoped mainline reads (`list`, `get`,
-  `aggregate`, `history` field values), `apply` writes (mainline and `draft`),
-  draft/revert lifecycles, `change_set_diff`, `recent_activity`, Canvas Save,
-  and actor-bound `agent_run` recording (with `$historyActorId` / `$historyNotes`
-  independent disclosure). For `arrusted/ui`, `EditableRowVersionGrid` with
-  `analytics="advanced"` requires an AG Grid Enterprise license key via
+- Schemas declaring `authorization` (`policy_declared = true`) enforce a strict
+  monotonic hierarchy (`approve ⊂ write ⊆ read`) across role-scoped mainline
+  reads (`list`, `get`, `aggregate`, `history` field values), `apply` writes
+  (mainline and `draft`), draft/revert lifecycles, `change_set_diff`,
+  `recent_activity`, Canvas Save, and actor-bound `agent_run` recording (with
+  `$historyActorId` / `$historyNotes` independent disclosure on committed,
+  reverted, and discarded history). For `arrusted/ui`, `EditableRowVersionGrid`
+  with `analytics="advanced"` requires an AG Grid Enterprise license key via
   `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or `bootstrapAdvancedGrid({ licenseKey })`
   in production builds (`NODE_ENV=production`).
 - Actors bound with `actor_kind = "agent"` default to drafts-only (requiring

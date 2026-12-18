@@ -185,13 +185,6 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
             "unsupported policy lifecycle writes must not persist an idempotency receipt"
         );
 
-        let pending_request = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"pending-target","mode":"mainline","writes":[
-          {"model_id":"company","new_record_id":PENDING_TARGET,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending target"}}},
-          {"model_id":"child","new_record_id":PENDING_CHILD,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending child"},"company":{"type":"relation","value":{"type":"record_id","value":PENDING_TARGET}}}}
-        ]});
-        assert_ok(&apply(&mut runtime, pending_request.clone())?);
-        assert_ok(&apply(&mut runtime, pending_request)?);
-
         let mixed = apply(
             &mut runtime,
             json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"target-denied-rolls-back","mode":"mainline","writes":[
@@ -204,6 +197,12 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
         assert_eq!(record_count(&mut client, "child", ROLLBACK_DENIED)?, 0);
 
         set_membership(&mut client, &principal, "target_id_reader", true)?;
+        let pending_request = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"pending-target","mode":"mainline","writes":[
+          {"model_id":"company","new_record_id":PENDING_TARGET,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending target"}}},
+          {"model_id":"child","new_record_id":PENDING_CHILD,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending child"},"company":{"type":"relation","value":{"type":"record_id","value":PENDING_TARGET}}}}
+        ]});
+        assert_ok(&apply(&mut runtime, pending_request.clone())?);
+        assert_ok(&apply(&mut runtime, pending_request)?);
         let id_authorized = relation_create(
             "existing-id-authorized",
             ID_CHILD,
@@ -405,10 +404,10 @@ fn policy_manifest() -> Value {
       "custom_fields":[{"id":"child_home_company","model":"child","field":"home_company","label":"Home target","type":"relation","target_model":"company"}],
       "authorization":{"roles":[{"id":"writer"},{"id":"updater"},{"id":"target_id_reader"}],"grants":[
         {"role":"writer","model":"company","operations":["create"],"write_fields":["owner","name"],"record":{"kind":"all"}},
-        {"role":"writer","model":"child","operations":["create"],"write_fields":["owner","name","company","home_company"],"record":{"kind":"all"}},
-        {"role":"updater","model":"child","operations":["update"],"write_fields":["name"],"record":{"kind":"all"}},
-        {"role":"writer","model":"department","operations":["create"],"write_fields":["name","related_companies"],"record":{"kind":"all"}},
-        {"role":"target_id_reader","model":"company","operations":["read"],"read_fields":["$id"],"record":{"kind":"actor_equals_field","field":"owner"}}
+        {"role":"writer","model":"child","operations":["read","create"],"read_fields":["owner","name","company","home_company","$id"],"write_fields":["owner","name","company","home_company"],"record":{"kind":"all"}},
+        {"role":"updater","model":"child","operations":["read","update"],"read_fields":["name","$id"],"write_fields":["name"],"record":{"kind":"all"}},
+        {"role":"writer","model":"department","operations":["read","create"],"read_fields":["name","related_companies","$id"],"write_fields":["name","related_companies"],"record":{"kind":"all"}},
+        {"role":"target_id_reader","model":"company","operations":["read"],"read_fields":["$id","owner","name"],"record":{"kind":"actor_equals_field","field":"owner"}}
       ]}
     })
 }

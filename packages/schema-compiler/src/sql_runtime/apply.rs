@@ -719,7 +719,7 @@ const AUTHORIZE_REPLAY_SQL: &str = r#"
 create or replace function kernel_apply_authorize_replay(replay_change_set_id bigint, app text, customer text, replay_request jsonb, policy jsonb, active_schema jsonb)
 returns void language plpgsql volatile security invoker set search_path from current
 as $kernel_apply$
-declare replay_set record; replay_schema jsonb; model jsonb; model_id text; version_table text; version_filter text := ''; row_json jsonb; old_row jsonb; old_values jsonb; new_values jsonb; fields jsonb; operation text;
+declare replay_set record; replay_schema jsonb; model jsonb; model_id text; version_table text; version_filter text := ''; row_json jsonb; old_row jsonb; old_values jsonb; new_values jsonb; fields jsonb; read_fields jsonb; operation text;
   replay_write jsonb;
   replay_matches bigint;
   relation_field jsonb;
@@ -773,9 +773,31 @@ begin
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
       elsif replay_write ? 'new_record_id' and replay_write->'new_record_id' <> 'null'::jsonb then operation := 'create'; fields := kernel_apply_policy_write_fields(replay_write);
       else operation := 'update'; fields := kernel_apply_policy_write_fields(replay_write); end if;
+      if operation = 'delete' then
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+        into read_fields
+        from (
+          select '$id' as k
+          union
+          select key as k from jsonb_each(coalesce(old_values, '{}'::jsonb))
+          where key <> '$id' and value <> 'null'::jsonb
+            and (key <> '$metadata' or (jsonb_typeof(old_row->'metadata') = 'object' and old_row->'metadata' <> '{}'::jsonb))
+        ) keys;
+      else
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+        into read_fields
+        from (
+          select '$id' as k
+          union
+          select jsonb_array_elements_text(coalesce(fields, '[]'::jsonb)) as k
+        ) keys;
+      end if;
       if not kernel_policy_required_fields_allowed(policy, model_id, operation, fields)
         or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, operation, fields, old_values))
-        or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, operation, fields, new_values)) then
+        or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, operation, fields, new_values))
+        or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+        or (operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, old_values))
+        or (operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, new_values)) then
         perform kernel_apply_fail('authorization_denied', 'Replay is not authorized under the current policy', 'idempotency_key', 'replay_not_authorized', model_id);
       end if;
     end loop;
@@ -2374,6 +2396,7 @@ declare
   request_actor text;
   integration_actor_bound boolean := false;
   policy_fields jsonb;
+  policy_read_fields jsonb;
   policy_old_values jsonb;
   policy_new_values jsonb;
   policy_operation text;
@@ -3738,14 +3761,40 @@ begin
       if tombstone then
         policy_operation := 'delete';
         policy_fields := '[]'::jsonb;
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+        into policy_read_fields
+        from (
+          select '$id' as k
+          union
+          select key as k from jsonb_each(coalesce(policy_old_values, '{}'::jsonb))
+          where key <> '$id' and value <> 'null'::jsonb
+            and (key <> '$metadata' or (jsonb_typeof(predecessor_json->'metadata') = 'object' and predecessor_json->'metadata' <> '{}'::jsonb))
+        ) keys;
       elsif write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
         policy_operation := 'create';
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+        into policy_read_fields
+        from (
+          select '$id' as k
+          union
+          select jsonb_array_elements_text(coalesce(policy_fields, '[]'::jsonb)) as k
+        ) keys;
       else
         policy_operation := 'update';
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+        into policy_read_fields
+        from (
+          select '$id' as k
+          union
+          select jsonb_array_elements_text(coalesce(policy_fields, '[]'::jsonb)) as k
+        ) keys;
       end if;
       if not kernel_policy_required_fields_allowed(policy, model_id, policy_operation, policy_fields)
         or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_old_values))
         or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, policy_operation, policy_fields, policy_new_values))
+        or not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
+        or (policy_operation in ('update', 'delete') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values))
+        or (policy_operation in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_new_values))
       then
         perform kernel_apply_fail(
           'authorization_denied', 'Write is not authorized',

@@ -2,7 +2,7 @@
 
 Arrusted separates **staging** a proposed change (`mode: "draft"`) from **committing** it to mainline (`drafts.approve`). Agents default to draft-only writes and attach provenance via `sourceRef` (an agent run ID), while people inspect typed diffs, refine or replace pending drafts, and approve or discard them.
 
-> **Note:** Draft staging and lifecycle APIs apply to policy-absent schemas today; policy-enabled draft staging follows in `#29`.
+> **Note:** Draft staging, draft/revert lifecycles, `change_set_diff`, `recent_activity`, Canvas Save, and actor-bound `agent_run` recording work on both policy-absent and policy-declared schemas (`approve ⊂ write ⊆ read`).
 
 ## Immutable Draft Replacement Model
 

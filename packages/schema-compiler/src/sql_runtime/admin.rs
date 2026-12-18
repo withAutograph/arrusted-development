@@ -40,6 +40,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             "kernel_schema_revision_is_active_with_materialized_tables(jsonb)",
             KERNEL_SCHEMA_REVISION_IS_ACTIVE_WITH_MATERIALIZED_TABLES,
         ),
+        function(
+            "kernel_admin_policy_agent_run_error(text,text,text,text,text,text,text)",
+            KERNEL_ADMIN_POLICY_AGENT_RUN_ERROR,
+        ),
         function("kernel_record_agent_run(jsonb)", KERNEL_RECORD_AGENT_RUN),
         function(
             "kernel_update_agent_run_status(jsonb)",
@@ -1922,6 +1926,67 @@ end;
 $kernel$
 "#;
 
+const KERNEL_ADMIN_POLICY_AGENT_RUN_ERROR: &str = r#"
+create or replace function kernel_admin_policy_agent_run_error(
+  app_id_value text,
+  customer_id_value text,
+  expected_actor_id text,
+  action_label text,
+  mismatch_path text,
+  mismatch_message text,
+  mismatch_detail text
+)
+returns jsonb
+language plpgsql
+volatile
+security invoker
+set search_path from current
+as $kernel$
+declare
+  policy_snapshot jsonb;
+  policy_actor text;
+begin
+  policy_snapshot := kernel_policy_active_snapshot(app_id_value, customer_id_value);
+  if not coalesce((policy_snapshot->>'declared')::boolean, false) then
+    return null;
+  end if;
+  if kernel_request_marked_agent() then
+    return kernel_admin_error(
+      'authorization_denied',
+      format('Turn-marked canvas agents cannot %s agent runs', action_label),
+      jsonb_build_array(jsonb_build_object(
+        'path', 'actor_id', 'code', 'agent_context_forbidden',
+        'message', format('turn-marked canvas agents cannot %s agent runs', action_label)
+      ))
+    );
+  end if;
+  begin
+    policy_actor := kernel_policy_request_actor(app_id_value, customer_id_value);
+  exception when raise_exception then
+    if sqlerrm like 'authorization_denied:%' then
+      return kernel_admin_error(
+        'authorization_denied',
+        btrim(substring(sqlerrm from position(':' in sqlerrm) + 1)),
+        '[]'::jsonb
+      );
+    end if;
+    raise;
+  end;
+  if expected_actor_id is distinct from policy_actor then
+    return kernel_admin_error(
+      'authorization_denied',
+      mismatch_message,
+      jsonb_build_array(jsonb_build_object(
+        'path', mismatch_path, 'code', 'actor_mismatch',
+        'message', mismatch_detail
+      ))
+    );
+  end if;
+  return null;
+end;
+$kernel$
+"#;
+
 const KERNEL_RECORD_AGENT_RUN: &str = r#"
 create or replace function kernel_record_agent_run(request jsonb)
 returns jsonb
@@ -2033,56 +2098,35 @@ begin
       )));
     end if;
   else
-    policy_snapshot := kernel_policy_active_snapshot(app_id_value, customer_id_value);
-    if coalesce((policy_snapshot->>'declared')::boolean, false) then
-      if kernel_request_marked_agent() then
-        return kernel_admin_error(
-          'authorization_denied',
-          'Turn-marked canvas agents cannot record agent runs',
-          jsonb_build_array(jsonb_build_object(
-            'path', 'actor_id', 'code', 'agent_context_forbidden',
-            'message', 'turn-marked canvas agents cannot record agent runs'
-          ))
-        );
-      end if;
-      begin
-        policy_actor := kernel_policy_request_actor(app_id_value, customer_id_value);
-      exception when raise_exception then
-        if sqlerrm like 'authorization_denied:%' then
-          return kernel_admin_error(
-            'authorization_denied',
-            btrim(substring(sqlerrm from position(':' in sqlerrm) + 1)),
-            '[]'::jsonb
-          );
-        end if;
-        raise;
-      end;
-      if nullif(request->>'actor_id', '') is distinct from policy_actor then
-        return kernel_admin_error(
-          'authorization_denied',
-          'Agent-run actor_id must match the bound runtime actor',
-          jsonb_build_array(jsonb_build_object(
-            'path', 'actor_id', 'code', 'actor_mismatch',
-            'message', 'agent runs may only be recorded for the bound runtime actor'
-          ))
-        );
-      end if;
+    policy_snapshot := kernel_admin_policy_agent_run_error(
+      app_id_value,
+      customer_id_value,
+      nullif(request->>'actor_id', ''),
+      'record',
+      'actor_id',
+      'Agent-run actor_id must match the bound runtime actor',
+      'agent runs may only be recorded for the bound runtime actor'
+    );
+    if policy_snapshot is not null then
+      return policy_snapshot;
     end if;
   end if;
   select * into existing from agent_run
   where app_id = app_id_value and customer_id = customer_id_value and run_id = run_id_value;
   if found then
-    if coalesce((policy_snapshot->>'declared')::boolean, false)
-      and existing.actor_id is distinct from policy_actor
-    then
-      return kernel_admin_error(
-        'authorization_denied',
+    if active_revision_id is not null then
+      policy_snapshot := kernel_admin_policy_agent_run_error(
+        app_id_value,
+        customer_id_value,
+        existing.actor_id,
+        'record',
+        'run_id',
         'Agent-run actor_id must match the bound runtime actor',
-        jsonb_build_array(jsonb_build_object(
-          'path', 'run_id', 'code', 'actor_mismatch',
-          'message', 'agent runs may only be accessed by the recording actor'
-        ))
+        'agent runs may only be accessed by the recording actor'
       );
+      if policy_snapshot is not null then
+        return policy_snapshot;
+      end if;
     end if;
     if supplied_revision_id is not null and supplied_revision_id <> existing.schema_revision_id then
       return kernel_admin_error('agent_run_schema_mismatch', format(
@@ -2265,40 +2309,17 @@ begin
       'message', app_id_value || '/' || customer_id_value || ': materialize a schema before applying or reading records'
     )));
   end if;
-  policy_snapshot := kernel_policy_active_snapshot(app_id_value, customer_id_value);
-  if coalesce((policy_snapshot->>'declared')::boolean, false) then
-    if kernel_request_marked_agent() then
-      return kernel_admin_error(
-        'authorization_denied',
-        'Turn-marked canvas agents cannot update agent runs',
-        jsonb_build_array(jsonb_build_object(
-          'path', 'actor_id', 'code', 'agent_context_forbidden',
-          'message', 'turn-marked canvas agents cannot update agent runs'
-        ))
-      );
-    end if;
-    begin
-      policy_actor := kernel_policy_request_actor(app_id_value, customer_id_value);
-    exception when raise_exception then
-      if sqlerrm like 'authorization_denied:%' then
-        return kernel_admin_error(
-          'authorization_denied',
-          btrim(substring(sqlerrm from position(':' in sqlerrm) + 1)),
-          '[]'::jsonb
-        );
-      end if;
-      raise;
-    end;
-    if existing.id is null or existing.actor_id is distinct from policy_actor then
-      return kernel_admin_error(
-        'authorization_denied',
-        'Agent-run status update requires the recording actor',
-        jsonb_build_array(jsonb_build_object(
-          'path', 'run_id', 'code', 'actor_mismatch',
-          'message', 'only the actor that recorded an agent run may update its status'
-        ))
-      );
-    end if;
+  policy_snapshot := kernel_admin_policy_agent_run_error(
+    app_id_value,
+    customer_id_value,
+    case when existing.id is null then null else existing.actor_id end,
+    'update',
+    'run_id',
+    'Agent-run status update requires the recording actor',
+    'only the actor that recorded an agent run may update its status'
+  );
+  if policy_snapshot is not null then
+    return policy_snapshot;
   end if;
   if existing.id is null then
     return kernel_admin_error('agent_run_missing', format('agent run `%s` has not been recorded', run_id_value), '[]'::jsonb);

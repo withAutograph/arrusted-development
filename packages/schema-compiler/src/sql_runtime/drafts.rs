@@ -129,32 +129,183 @@ begin
 end
 $kernel$;
 
-create or replace function kernel_policy_row_required_read_fields(
+create or replace function kernel_policy_non_null_fields(
   row_data jsonb,
   policy_values jsonb
 )
 returns jsonb language sql immutable parallel safe
 as $kernel$
+  select coalesce((
+    select jsonb_agg(distinct to_jsonb(key) order by to_jsonb(key))
+    from jsonb_each(coalesce(policy_values, '{}'::jsonb))
+    where key <> '$id'
+      and value <> 'null'::jsonb
+      and (
+        key <> '$metadata'
+        or (jsonb_typeof(row_data->'metadata') = 'object' and row_data->'metadata' <> '{}'::jsonb)
+      )
+  ), '[]'::jsonb)
+$kernel$;
+
+create or replace function kernel_policy_predecessor_row(
+  requested_app_id text,
+  requested_customer_id text,
+  version_table text,
+  version_filter text,
+  row_data jsonb,
+  target_change_set_id bigint,
+  target_stage text,
+  cs_applied_order bigint,
+  cs_created_order bigint,
+  is_revert boolean default false
+)
+returns jsonb language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare
+  prev_row jsonb;
+  row_stage text := coalesce(row_data->>'stage', target_stage);
+  row_lifecycle integer := case
+    when coalesce((row_data->>'tombstones_record')::boolean, false) then 2
+    when coalesce((row_data->>'untombstones_record')::boolean, false) then 1
+    else 0
+  end;
+  row_order bigint := case
+    when row_stage in ('mainline', 'reverted') then cs_applied_order
+    else cs_created_order
+  end;
+begin
+  execute format(
+    'select to_jsonb(p) from %I p ' ||
+    'join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id ' ||
+    'where p.record_id=$1 and p.app_id=$2 and p.customer_id=$3 and p.id<>$4%s and (' ||
+    '  (p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
+    '    $10::boolean and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5)))' ||
+    '    or (not $10::boolean and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
+    '  ))' ||
+    '  or (not $10::boolean and p.change_set_id=$5 and p.stage=$9 and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end) < $7::integer)))' ||
+    ') and p.effective_start <= $6::date ' ||
+    'order by p.effective_start desc, p.tombstones_record desc, p.untombstones_record desc, case when p.change_set_id=$5 then 1 else 0 end desc, coalesce(pcs.applied_order, pcs.created_order) desc, p.id desc limit 1',
+    version_table,
+    replace(version_filter, 'v.', 'p.')
+  ) using
+    (row_data->>'record_id')::uuid,
+    requested_app_id,
+    requested_customer_id,
+    (row_data->>'id')::uuid,
+    target_change_set_id,
+    (row_data->>'effective_start')::date,
+    row_lifecycle,
+    row_order,
+    row_stage,
+    is_revert
+  into prev_row;
+  return prev_row;
+end
+$kernel$;
+
+create or replace function kernel_policy_authorize_relation_targets(
+  policy jsonb,
+  requested_app_id text,
+  requested_customer_id text,
+  schema_json jsonb,
+  model jsonb,
+  row_data jsonb,
+  target_change_set_id bigint,
+  target_stage text,
+  skip_created_in_draft boolean default false,
+  as_of_override date default null
+)
+returns boolean language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare
+  relation_target jsonb;
+  target_model_json jsonb;
+  target_version_table text;
+  target_version_filter text;
+  created_in_draft boolean := false;
+begin
+  if row_data is null or coalesce((row_data->>'tombstones_record')::boolean, false) then
+    return true;
+  end if;
+  for relation_target in
+    select value from jsonb_array_elements(kernel_draft_relation_targets(schema_json, model, row_data))
+  loop
+    select value into target_model_json
+    from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) item(value)
+    where item.value->>'id' = relation_target->>'model_id';
+    if target_model_json is null then
+      return false;
+    end if;
+    created_in_draft := false;
+    if skip_created_in_draft then
+      target_version_table := kernel_draft_version_table(target_model_json);
+      target_version_filter := kernel_draft_model_filter(target_model_json, 'tv');
+      execute format(
+        'select exists (select 1 from %1$I tv where tv.app_id=$1 and tv.customer_id=$2 and tv.record_id=$3 and tv.change_set_id=$4 and tv.stage=%2$L and not tv.tombstones_record%3$s) ' ||
+        'and not exists (select 1 from %1$I tm join change_set tmcs on tmcs.id=tm.change_set_id and tmcs.app_id=tm.app_id and tmcs.customer_id=tm.customer_id where tm.app_id=$1 and tm.customer_id=$2 and tm.record_id=$3 and tm.stage=''mainline'' and tmcs.status=''mainline'' and tmcs.applied_order is not null and tm.change_set_id<>$4%4$s)',
+        target_version_table,
+        target_stage,
+        target_version_filter,
+        replace(target_version_filter, 'tv.', 'tm.')
+      ) using
+        requested_app_id,
+        requested_customer_id,
+        (relation_target->>'record_id')::uuid,
+        target_change_set_id
+      into created_in_draft;
+    end if;
+    if not created_in_draft then
+      begin
+        perform kernel_apply_authorize_existing_target(
+          policy,
+          requested_app_id,
+          requested_customer_id,
+          schema_json,
+          relation_target->>'model_id',
+          (relation_target->>'record_id')::uuid,
+          coalesce(as_of_override, (row_data->>'effective_start')::date)
+        );
+      exception when others then
+        if sqlstate = 'AR001' or (sqlstate = 'P0001' and sqlerrm like 'kernel_apply:%') then
+          return false;
+        end if;
+        raise;
+      end;
+    end if;
+  end loop;
+  return true;
+end
+$kernel$;
+
+create or replace function kernel_policy_redact_threads(
+  threads_json jsonb,
+  allow_actor_id boolean,
+  allow_notes boolean
+)
+returns jsonb language sql immutable parallel safe
+as $kernel$
   select case
-    when coalesce((row_data->>'tombstones_record')::boolean, false) then
-      jsonb_build_array('$id')
-    else
-      coalesce((
-        select jsonb_agg(distinct to_jsonb(field_id) order by to_jsonb(field_id))
-        from (
-          select '$id' as field_id
-          union
-          select key as field_id
-          from jsonb_each(coalesce(policy_values, '{}'::jsonb))
-          where key <> '$id'
-            and key <> '$metadata'
-            and value <> 'null'::jsonb
-          union
-          select '$metadata' as field_id
-          where jsonb_typeof(row_data->'metadata') = 'object'
-            and row_data->'metadata' <> '{}'::jsonb
-        ) fields
-      ), jsonb_build_array('$id'))
+    when threads_json is null or jsonb_typeof(threads_json) <> 'object' then coalesce(threads_json, '{}'::jsonb)
+    when allow_actor_id and allow_notes then threads_json
+    else coalesce((
+      select jsonb_object_agg(
+        thread_entry.key,
+        jsonb_set(
+          thread_entry.value,
+          '{messages}',
+          coalesce((
+            select jsonb_agg(
+              msg.value
+              || case when allow_actor_id then '{}'::jsonb else jsonb_build_object('actor_id', null) end
+              || case when allow_notes then '{}'::jsonb else jsonb_build_object('message', null) end
+              order by msg.ordinal
+            )
+            from jsonb_array_elements(coalesce(thread_entry.value->'messages', '[]'::jsonb)) with ordinality msg(value, ordinal)
+          ), '[]'::jsonb)
+        )
+      )
+      from jsonb_each(threads_json) thread_entry(key, value)
+    ), '{}'::jsonb)
   end
 $kernel$;
 
@@ -162,7 +313,7 @@ create or replace function kernel_policy_change_set_read_access(
   requested_app_id text,
   requested_customer_id text,
   target_change_set_id bigint,
-  only_reverted boolean default false
+  preloaded_policy_snapshot jsonb default null
 )
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
@@ -173,7 +324,7 @@ declare
   version_change_set_id bigint;
   version_cs_applied_order bigint;
   version_cs_created_order bigint;
-  effective_only_reverted boolean;
+  effective_only_reverted boolean := false;
   schema_json jsonb;
   model jsonb;
   model_id text;
@@ -185,20 +336,24 @@ declare
   prev_row jsonb;
   row_values jsonb;
   prev_values jsonb;
+  draft_written_fields jsonb;
   required_fields jsonb;
-  prev_required_fields jsonb;
   is_tombstone boolean;
   history_eval_values jsonb;
   allow_actor boolean := true;
   allow_notes boolean := true;
   saw_any_row boolean := false;
+  has_written_models boolean := false;
 begin
-  policy_snapshot := kernel_policy_active_snapshot(requested_app_id, requested_customer_id);
+  policy_snapshot := coalesce(
+    preloaded_policy_snapshot,
+    kernel_policy_active_snapshot(requested_app_id, requested_customer_id)
+  );
   if not coalesce((policy_snapshot->>'declared')::boolean, false) then
     return jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
   end if;
   policy := policy_snapshot->'policy';
-  select schema_revision_id, source_kind, source_ref, applied_order, created_order
+  select schema_revision_id, status, source_kind, source_ref, applied_order, created_order, written_fields
   into cs
   from change_set
   where id = target_change_set_id
@@ -223,7 +378,6 @@ begin
     end if;
   else
     version_change_set_id := target_change_set_id;
-    effective_only_reverted := only_reverted;
     version_cs_applied_order := cs.applied_order;
     version_cs_created_order := cs.created_order;
   end if;
@@ -235,9 +389,15 @@ begin
   if schema_json is null then
     return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
   end if;
+  has_written_models := cs.source_kind <> 'revert'
+    and jsonb_typeof(cs.written_fields) = 'object'
+    and cs.written_fields <> '{}'::jsonb;
 
   for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
     model_id := model->>'id';
+    if has_written_models and not (cs.written_fields ? model_id) then
+      continue;
+    end if;
     version_table := kernel_draft_version_table(model);
     version_filter := kernel_draft_model_filter(model, 'v');
     read_grants := kernel_policy_capture_grants(policy, model_id, 'read');
@@ -250,25 +410,18 @@ begin
     ) using requested_app_id, requested_customer_id, version_change_set_id loop
       saw_any_row := true;
       is_tombstone := coalesce((row_data->>'tombstones_record')::boolean, false);
-      -- Match read_diff's exact predecessor selection so before-image and
-      -- tombstone policy checks can never diverge across any lifecycle stage.
-      execute format(
-        'select to_jsonb(candidate) from %I candidate join change_set pcs on pcs.id=candidate.change_set_id and pcs.app_id=candidate.app_id and pcs.customer_id=candidate.customer_id where candidate.record_id=$1 and candidate.app_id=$2 and candidate.customer_id=$3 and candidate.id<>$4%s and ((candidate.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null) or ($5=''draft'' and candidate.change_set_id=$6 and candidate.stage=''draft'' and pcs.status=''draft'' and pcs.applied_order is null)) and (candidate.effective_start, case when candidate.tombstones_record then 2 when candidate.untombstones_record then 1 else 0 end, case when candidate.stage=''draft'' then 1 else 0 end, case when candidate.stage=''mainline'' then pcs.applied_order else pcs.created_order end) < ($7::date, case when $8::boolean then 2 when $9::boolean then 1 else 0 end, case when $5=''draft'' then 1 else 0 end, $10::bigint) order by candidate.effective_start desc, candidate.tombstones_record desc, candidate.untombstones_record desc, case when candidate.stage=''draft'' then 1 else 0 end desc, case when candidate.stage=''mainline'' then pcs.applied_order else pcs.created_order end desc, candidate.id desc limit 1',
-        version_table,
-        replace(version_filter, 'v.', 'candidate.')
-      ) using
-        (row_data->>'record_id')::uuid,
+      prev_row := kernel_policy_predecessor_row(
         requested_app_id,
         requested_customer_id,
-        (row_data->>'id')::uuid,
-        row_data->>'stage',
+        version_table,
+        version_filter,
+        row_data,
         version_change_set_id,
-        (row_data->>'effective_start')::date,
-        is_tombstone,
-        coalesce((row_data->>'untombstones_record')::boolean, false),
-        case when (row_data->>'stage') in ('mainline', 'reverted') then version_cs_applied_order else version_cs_created_order end
-      into prev_row;
-
+        row_data->>'stage',
+        version_cs_applied_order,
+        version_cs_created_order,
+        effective_only_reverted
+      );
       prev_values := case when prev_row is null then null else
         kernel_apply_policy_record_values(
           kernel_draft_record_values(model, prev_row),
@@ -278,13 +431,11 @@ begin
         ) end;
 
       if is_tombstone then
-        -- Tombstone rows store NULL for all model fields; authorize against the
-        -- preceding non-tombstone image and fail closed if none exists.
         if prev_row is null then
           return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
         end if;
-        prev_required_fields := kernel_policy_row_required_read_fields(prev_row, prev_values);
-        if not kernel_policy_grants_record_allowed(read_grants, prev_required_fields, prev_values) then
+        required_fields := jsonb_build_array('$id') || kernel_policy_non_null_fields(prev_row, prev_values);
+        if not kernel_policy_grants_record_allowed(read_grants, required_fields, prev_values) then
           return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
         end if;
         history_eval_values := prev_values;
@@ -295,24 +446,54 @@ begin
           row_data->'metadata',
           row_data->'many_relations'
         );
-        required_fields := kernel_policy_row_required_read_fields(row_data, row_values);
+        draft_written_fields := case when cs.source_kind = 'revert' then null
+          else cs.written_fields -> model_id -> (row_data->>'record_id') -> (row_data->>'effective_start') end;
+        if draft_written_fields is not null and jsonb_typeof(draft_written_fields) = 'array' and jsonb_array_length(draft_written_fields) > 0 then
+          select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+          into required_fields
+          from (
+            select '$id' as k
+            union
+            select jsonb_array_elements_text(draft_written_fields) as k
+          ) keys;
+        elsif prev_row is null then
+          required_fields := jsonb_build_array('$id') || kernel_policy_non_null_fields(row_data, row_values);
+        else
+          select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
+          into required_fields
+          from (
+            select '$id' as k
+            union
+            select key as k from (
+              select key from jsonb_each(coalesce(row_values, '{}'::jsonb))
+              union
+              select key from jsonb_each(coalesce(prev_values, '{}'::jsonb))
+            ) all_k
+            where key <> '$id'
+              and (coalesce(row_values, '{}'::jsonb)->key) is distinct from (coalesce(prev_values, '{}'::jsonb)->key)
+          ) keys;
+        end if;
         if not kernel_policy_grants_record_allowed(read_grants, required_fields, row_values) then
           return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
         end if;
-        if prev_row is not null then
-          prev_required_fields := kernel_policy_row_required_read_fields(prev_row, prev_values);
-          if not kernel_policy_grants_record_allowed(read_grants, prev_required_fields, prev_values) then
-            return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
-          end if;
+        if prev_row is not null
+          and not kernel_policy_grants_record_allowed(read_grants, required_fields, prev_values) then
+          return jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
         end if;
         history_eval_values := row_values;
       end if;
-      allow_actor := allow_actor and kernel_policy_grants_record_allowed(
-        history_grants, jsonb_build_array('$historyActorId'), history_eval_values
-      );
-      allow_notes := allow_notes and kernel_policy_grants_record_allowed(
-        history_grants, jsonb_build_array('$historyNotes'), history_eval_values
-      );
+
+      -- Active pending drafts disclose collaboration metadata (notes, entry_notes,
+      -- actor_id, threads) to authorized draft collaborators; committed/historical
+      -- and discarded change sets gate actor_id and notes on history grants.
+      if cs.status <> 'draft' then
+        allow_actor := allow_actor and kernel_policy_grants_record_allowed(
+          history_grants, jsonb_build_array('$historyActorId'), history_eval_values
+        );
+        allow_notes := allow_notes and kernel_policy_grants_record_allowed(
+          history_grants, jsonb_build_array('$historyNotes'), history_eval_values
+        );
+      end if;
     end loop;
   end loop;
 
@@ -328,7 +509,7 @@ create or replace function kernel_policy_change_set_write_allowed(
   requested_customer_id text,
   target_change_set_id bigint,
   operation_mode text,
-  target_stage_override text default null
+  preloaded_rows jsonb default null
 )
 returns boolean language plpgsql volatile security invoker set search_path from current
 as $kernel$
@@ -336,8 +517,11 @@ declare
   policy_snapshot jsonb;
   policy jsonb;
   request_actor text;
+  is_human boolean;
   cs record;
   schema_json jsonb;
+  rows_to_check jsonb;
+  item jsonb;
   model jsonb;
   model_id text;
   version_table text;
@@ -348,14 +532,10 @@ declare
   prev_values jsonb;
   draft_written_fields jsonb;
   required_fields jsonb;
+  read_fields jsonb;
   op text;
   target_stage text;
   saw_any_row boolean := false;
-  relation_target jsonb;
-  target_model_json jsonb;
-  target_version_table text;
-  target_version_filter text;
-  created_in_draft boolean;
 begin
   policy_snapshot := kernel_policy_active_snapshot(requested_app_id, requested_customer_id);
   if not coalesce((policy_snapshot->>'declared')::boolean, false) then
@@ -364,7 +544,7 @@ begin
   policy := policy_snapshot->'policy';
   request_actor := kernel_policy_request_actor(requested_app_id, requested_customer_id);
 
-  select change_set.schema_revision_id, change_set.actor_id, change_set.status, change_set.written_fields, change_set.applied_order
+  select change_set.schema_revision_id, change_set.actor_id, change_set.status, change_set.written_fields, change_set.applied_order, change_set.created_order
   into cs
   from change_set
   where change_set.id = target_change_set_id
@@ -373,9 +553,18 @@ begin
   if not found then
     return false;
   end if;
-  if operation_mode = 'manage' and cs.actor_id = request_actor then
-    return true;
+
+  -- Draft management (`update_notes`, `discard`, `replace`) requires current
+  -- write + read grants AND either original authorship or human authority, so
+  -- agents cannot clobber human/other-agent drafts and revoked authors lose
+  -- draft management immediately.
+  if operation_mode = 'manage' and cs.actor_id is distinct from request_actor then
+    is_human := not kernel_request_is_agent(requested_app_id, requested_customer_id, request_actor);
+    if not is_human then
+      return false;
+    end if;
   end if;
+
   select schema into schema_json
   from schema_revision
   where id = cs.schema_revision_id
@@ -384,113 +573,142 @@ begin
   if schema_json is null then
     return false;
   end if;
-  target_stage := coalesce(
-    target_stage_override,
-    case when operation_mode = 'revert' then 'mainline' else 'draft' end
-  );
+  target_stage := case
+    when operation_mode = 'revert' then 'reverted'
+    when cs.status in ('draft', 'mainline', 'reverted', 'discarded') then cs.status
+    else 'draft'
+  end;
 
-  for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
-    model_id := model->>'id';
-    version_table := kernel_draft_version_table(model);
-    version_filter := kernel_draft_model_filter(model, 'v');
-    for row_data in execute format(
-      'select to_jsonb(v) from %I v where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3 and v.stage=%L%s order by v.effective_start, v.id',
-      version_table,
-      target_stage,
-      version_filter
-    ) using requested_app_id, requested_customer_id, target_change_set_id loop
-      saw_any_row := true;
-      execute format(
-        'select to_jsonb(p) from %I p join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id where p.app_id=$1 and p.customer_id=$2 and p.record_id=$3 and p.id<>$4 and ((p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and ($6::bigint is null or ($9::boolean and p.effective_start < $7) or pcs.applied_order < $6 or (pcs.applied_order = $6 and pcs.id < $5))) or (p.change_set_id=$5 and p.stage=%L and (p.effective_start < $7 or (p.effective_start = $7 and $8::boolean and not p.tombstones_record)))) and p.effective_start <= $7%s order by p.effective_start desc, p.tombstones_record desc, p.untombstones_record desc, case when p.change_set_id=$5 then 1 else 0 end desc, coalesce(pcs.applied_order, pcs.created_order) desc, p.id desc limit 1',
+  if preloaded_rows is not null then
+    rows_to_check := preloaded_rows;
+  else
+    rows_to_check := '[]'::jsonb;
+    for model in select value from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) loop
+      model_id := model->>'id';
+      if jsonb_typeof(cs.written_fields) = 'object' and cs.written_fields <> '{}'::jsonb and not (cs.written_fields ? model_id) then
+        continue;
+      end if;
+      version_table := kernel_draft_version_table(model);
+      version_filter := kernel_draft_model_filter(model, 'v');
+      for row_data in execute format(
+        'select to_jsonb(v) from %I v where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3 and v.stage=%L%s order by v.effective_start, v.id',
         version_table,
         target_stage,
-        replace(version_filter, 'v.', 'p.')
-      ) using
-        requested_app_id,
-        requested_customer_id,
-        (row_data->>'record_id')::uuid,
-        (row_data->>'id')::uuid,
-        target_change_set_id,
-        cs.applied_order,
-        (row_data->>'effective_start')::date,
-        coalesce((row_data->>'tombstones_record')::boolean, false),
-        operation_mode = 'revert'
-      into prev_row;
+        version_filter
+      ) using requested_app_id, requested_customer_id, target_change_set_id loop
+        rows_to_check := rows_to_check || jsonb_build_array(jsonb_build_object(
+          'model', model, 'row', row_data, 'version_table', version_table
+        ));
+      end loop;
+    end loop;
+  end if;
 
-      row_values := kernel_apply_policy_record_values(
-        kernel_draft_record_values(model, row_data),
-        row_data->'custom_fields',
-        row_data->'metadata',
-        row_data->'many_relations'
-      );
-      prev_values := case when prev_row is null then null else
-        kernel_apply_policy_record_values(
-          kernel_draft_record_values(model, prev_row),
-          prev_row->'custom_fields',
-          prev_row->'metadata',
-          prev_row->'many_relations'
-        ) end;
+  for item in select value from jsonb_array_elements(rows_to_check) loop
+    saw_any_row := true;
+    model := item->'model';
+    model_id := model->>'id';
+    row_data := item->'row';
+    version_table := item->>'version_table';
+    version_filter := kernel_draft_model_filter(model, 'v');
 
-      draft_written_fields := cs.written_fields -> model_id -> (row_data->>'record_id') -> (row_data->>'effective_start');
-      if draft_written_fields is null or jsonb_typeof(draft_written_fields) <> 'array' or jsonb_array_length(draft_written_fields) = 0 then
-        select coalesce(jsonb_agg(to_jsonb(key) order by key), '[]'::jsonb)
-        into draft_written_fields
-        from jsonb_each(coalesce(row_values, '{}'::jsonb))
-        where key <> '$id'
-          and value <> 'null'::jsonb
-          and (key <> '$metadata' or (jsonb_typeof(row_data->'metadata') = 'object' and row_data->'metadata' <> '{}'::jsonb));
-      end if;
+    prev_row := kernel_policy_predecessor_row(
+      requested_app_id,
+      requested_customer_id,
+      version_table,
+      version_filter,
+      row_data,
+      target_change_set_id,
+      target_stage,
+      cs.applied_order,
+      cs.created_order,
+      operation_mode = 'revert'
+    );
+    row_values := kernel_apply_policy_record_values(
+      kernel_draft_record_values(model, row_data),
+      row_data->'custom_fields',
+      row_data->'metadata',
+      row_data->'many_relations'
+    );
+    prev_values := case when prev_row is null then null else
+      kernel_apply_policy_record_values(
+        kernel_draft_record_values(model, prev_row),
+        prev_row->'custom_fields',
+        prev_row->'metadata',
+        prev_row->'many_relations'
+      ) end;
 
-      if operation_mode = 'revert' then
-        if prev_row is null or coalesce((prev_row->>'tombstones_record')::boolean, false) then
-          op := 'delete';
-          required_fields := '[]'::jsonb;
-          if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
-            return false;
-          end if;
-        elsif coalesce((row_data->>'tombstones_record')::boolean, false) then
-          op := 'update';
-          select coalesce(jsonb_agg(to_jsonb(key) order by key), '[]'::jsonb)
-          into required_fields
-          from jsonb_each(coalesce(prev_values, '{}'::jsonb))
-          where key <> '$id'
-            and value <> 'null'::jsonb
-            and (key <> '$metadata' or (jsonb_typeof(prev_row->'metadata') = 'object' and prev_row->'metadata' <> '{}'::jsonb));
-          if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values) then
-            return false;
-          end if;
-        else
-          op := 'update';
-          select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), '[]'::jsonb)
-          into required_fields
-          from (
-            select key as k from jsonb_each(coalesce(row_values, '{}'::jsonb))
-            union
-            select key as k from jsonb_each(coalesce(prev_values, '{}'::jsonb))
-          ) all_keys
-          where k <> '$id'
-            and (coalesce(row_values, '{}'::jsonb)->k) is distinct from (coalesce(prev_values, '{}'::jsonb)->k);
-          if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values) then
-            return false;
-          end if;
+    draft_written_fields := cs.written_fields -> model_id -> (row_data->>'record_id') -> (row_data->>'effective_start');
+    if draft_written_fields is null or jsonb_typeof(draft_written_fields) <> 'array' or jsonb_array_length(draft_written_fields) = 0 then
+      draft_written_fields := kernel_policy_non_null_fields(row_data, row_values);
+    end if;
+
+    if operation_mode = 'revert' then
+      if prev_row is null or coalesce((prev_row->>'tombstones_record')::boolean, false) then
+        op := 'delete';
+        required_fields := '[]'::jsonb;
+        read_fields := jsonb_build_array('$id') || kernel_policy_non_null_fields(row_data, row_values);
+        if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values)
+          or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, row_values) then
+          return false;
+        end if;
+      elsif coalesce((row_data->>'tombstones_record')::boolean, false) then
+        op := 'update';
+        required_fields := kernel_policy_non_null_fields(prev_row, prev_values);
+        read_fields := jsonb_build_array('$id') || required_fields;
+        if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
+          or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, prev_values) then
+          return false;
         end if;
       else
-        if coalesce((row_data->>'tombstones_record')::boolean, false) then
-          op := 'delete';
-          required_fields := '[]'::jsonb;
-          if prev_values is null
-            or not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values) then
-            return false;
-          end if;
-        elsif prev_row is null then
+        op := 'update';
+        select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), '[]'::jsonb)
+        into required_fields
+        from (
+          select key as k from jsonb_each(coalesce(row_values, '{}'::jsonb))
+          union
+          select key as k from jsonb_each(coalesce(prev_values, '{}'::jsonb))
+        ) all_keys
+        where k <> '$id'
+          and (coalesce(row_values, '{}'::jsonb)->k) is distinct from (coalesce(prev_values, '{}'::jsonb)->k);
+        read_fields := jsonb_build_array('$id') || required_fields;
+        if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values)
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
+          or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, row_values)
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, prev_values) then
+          return false;
+        end if;
+      end if;
+      -- Re-authorize relation targets restored by reverting to prev_row at the reverted row's effective date.
+      if prev_row is not null
+        and not kernel_policy_authorize_relation_targets(
+          policy, requested_app_id, requested_customer_id, schema_json, model, prev_row, target_change_set_id, 'mainline', false, (row_data->>'effective_start')::date
+        ) then
+        return false;
+      end if;
+    else
+      if coalesce((row_data->>'tombstones_record')::boolean, false) then
+        op := 'delete';
+        required_fields := '[]'::jsonb;
+        if prev_values is null then
+          return false;
+        end if;
+        read_fields := jsonb_build_array('$id') || kernel_policy_non_null_fields(prev_row, prev_values);
+        if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
+          or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, prev_values) then
+          return false;
+        end if;
+      else
+        if prev_row is null then
           -- A backdated write targeting an existing record whose earliest
-          -- mainline version is after `effective_start` is an `update`, not a
-          -- `create`. Check whether any prior mainline version exists at any date.
+          -- mainline version is after `effective_start` is an `update`, not a `create`.
           execute format(
             'select to_jsonb(p) from %I p join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id where p.app_id=$1 and p.customer_id=$2 and p.record_id=$3 and p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$4 and ($5::bigint is null or pcs.applied_order < $5 or (pcs.applied_order = $5 and pcs.id < $4))%s order by p.effective_start asc, p.tombstones_record desc, p.untombstones_record desc, pcs.applied_order desc, p.id desc limit 1',
             version_table,
@@ -509,76 +727,27 @@ begin
               prev_row->'metadata',
               prev_row->'many_relations'
             );
-            op := 'update';
-            required_fields := draft_written_fields;
-            if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
-              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
-              return false;
-            end if;
-          else
-            op := 'create';
-            required_fields := draft_written_fields;
-            if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
-              return false;
-            end if;
-          end if;
-        else
-          op := 'update';
-          required_fields := draft_written_fields;
-          if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
-            return false;
           end if;
         end if;
-        if operation_mode = 'approve' and not coalesce((row_data->>'tombstones_record')::boolean, false) then
-          for relation_target in
-            select value from jsonb_array_elements(kernel_draft_relation_targets(schema_json, model, row_data))
-          loop
-            select value into target_model_json
-            from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) item(value)
-            where item.value->>'id' = relation_target->>'model_id';
-            if target_model_json is null then
-              return false;
-            end if;
-            target_version_table := kernel_draft_version_table(target_model_json);
-            target_version_filter := kernel_draft_model_filter(target_model_json, 'tv');
-            execute format(
-              'select exists (select 1 from %1$I tv where tv.app_id=$1 and tv.customer_id=$2 and tv.record_id=$3 and tv.change_set_id=$4 and tv.stage=%2$L and not tv.tombstones_record%3$s) and not exists (select 1 from %1$I tm join change_set tmcs on tmcs.id=tm.change_set_id and tmcs.app_id=tm.app_id and tmcs.customer_id=tm.customer_id where tm.app_id=$1 and tm.customer_id=$2 and tm.record_id=$3 and tm.stage=''mainline'' and tmcs.status=''mainline'' and tmcs.applied_order is not null and tm.change_set_id<>$4%4$s)',
-              target_version_table,
-              target_stage,
-              target_version_filter,
-              replace(target_version_filter, 'tv.', 'tm.')
-            ) using
-              requested_app_id,
-              requested_customer_id,
-              (relation_target->>'record_id')::uuid,
-              target_change_set_id
-            into created_in_draft;
-            if not created_in_draft then
-              begin
-                perform kernel_apply_authorize_existing_target(
-                  policy,
-                  requested_app_id,
-                  requested_customer_id,
-                  schema_json,
-                  relation_target->>'model_id',
-                  (relation_target->>'record_id')::uuid,
-                  (row_data->>'effective_start')::date
-                );
-              exception when others then
-                if sqlstate = 'AR001' or (sqlstate = 'P0001' and sqlerrm like 'kernel_apply:%') then
-                  return false;
-                end if;
-                raise;
-              end;
-            end if;
-          end loop;
+        op := case when prev_row is null then 'create' else 'update' end;
+        required_fields := draft_written_fields;
+        read_fields := jsonb_build_array('$id') || required_fields;
+        if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+          or (op = 'update' and not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values))
+          or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values)
+          or not kernel_policy_required_fields_allowed(policy, model_id, 'read', read_fields)
+          or (op = 'update' and not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, prev_values))
+          or not kernel_policy_record_allowed(policy, model_id, 'read', read_fields, row_values) then
+          return false;
         end if;
       end if;
-    end loop;
+      if operation_mode = 'approve'
+        and not kernel_policy_authorize_relation_targets(
+          policy, requested_app_id, requested_customer_id, schema_json, model, row_data, target_change_set_id, target_stage, true
+        ) then
+        return false;
+      end if;
+    end if;
   end loop;
 
   return saw_any_row;
@@ -1224,6 +1393,7 @@ returns jsonb language plpgsql volatile security invoker set search_path from cu
 as $kernel$
 <<kernel_draft_api>>
 declare app_id text; customer_id text; listed_status text; result jsonb;
+  policy_snapshot jsonb; policy_declared boolean := false;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object');
@@ -1240,24 +1410,43 @@ begin
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
-  select coalesce(jsonb_agg(jsonb_build_object(
-    'id', row.id, 'schema_revision_id', row.schema_revision_id,
-    'actor_id', case when (row.access->>'allow_actor_id')::boolean then row.actor_id else null end,
-    'source_kind', row.source_kind, 'source_ref', row.source_ref, 'change_type_id', row.change_type_id,
-    'notes', case when (row.access->>'allow_notes')::boolean then row.notes else null end,
-    'discard_reason', row.discard_reason, 'replaced_by_change_set_id', row.replaced_by_change_set_id,
-    'entry_notes', row.entry_notes, 'created_at', row.created_at
-  ) order by row.created_order desc, row.id desc), '[]'::jsonb) into result
-  from (
-    select c.*, kernel_policy_change_set_read_access(
-      kernel_draft_api.app_id, kernel_draft_api.customer_id, c.id, false
-    ) as access
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
+  if not policy_declared then
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', c.id, 'schema_revision_id', c.schema_revision_id,
+      'actor_id', c.actor_id,
+      'source_kind', c.source_kind, 'source_ref', c.source_ref, 'change_type_id', c.change_type_id,
+      'notes', c.notes,
+      'discard_reason', c.discard_reason, 'replaced_by_change_set_id', c.replaced_by_change_set_id,
+      'entry_notes', c.entry_notes, 'created_at', c.created_at
+    ) order by c.created_order desc, c.id desc), '[]'::jsonb) into result
     from change_set c
     where c.app_id = kernel_draft_api.app_id
       and c.customer_id = kernel_draft_api.customer_id
-      and c.status = listed_status
-  ) row
-  where (row.access->>'allowed')::boolean;
+      and c.status = listed_status;
+  else
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', row.id, 'schema_revision_id', row.schema_revision_id,
+      'actor_id', case when (row.access->>'allow_actor_id')::boolean then row.actor_id else null end,
+      'source_kind', row.source_kind, 'source_ref', row.source_ref, 'change_type_id', row.change_type_id,
+      'notes', case when (row.access->>'allow_notes')::boolean then row.notes else null end,
+      'discard_reason', case when (row.access->>'allow_notes')::boolean then row.discard_reason else null end,
+      'replaced_by_change_set_id', row.replaced_by_change_set_id,
+      'entry_notes', case when (row.access->>'allow_notes')::boolean then row.entry_notes else '{}'::jsonb end,
+      'created_at', row.created_at
+    ) order by row.created_order desc, row.id desc), '[]'::jsonb) into result
+    from (
+      select c.*, kernel_policy_change_set_read_access(
+        kernel_draft_api.app_id, kernel_draft_api.customer_id, c.id, policy_snapshot
+      ) as access
+      from change_set c
+      where c.app_id = kernel_draft_api.app_id
+        and c.customer_id = kernel_draft_api.customer_id
+        and c.status = listed_status
+    ) row
+    where (row.access->>'allowed')::boolean;
+  end if;
   return kernel_draft_ok(result);
 exception when others then
   if sqlstate = 'AR001' then return sqlerrm::jsonb; end if;
@@ -1275,6 +1464,9 @@ declare
   app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text;
   schema_json jsonb; model jsonb; row_data jsonb; records jsonb := '[]'::jsonb;
   version_table text; record_table text; version_filter text; record_filter text;
+  policy_snapshot jsonb; policy_declared boolean := false; policy jsonb; read_grants jsonb;
+  row_values jsonb; raw_values jsonb; raw_custom jsonb; raw_metadata jsonb; raw_many jsonb;
+  projected_values jsonb; projected_custom jsonb; projected_metadata jsonb; projected_many jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
@@ -1287,33 +1479,67 @@ begin
   where id = change_set_id and change_set.app_id = kernel_draft_api.app_id and change_set.customer_id = kernel_draft_api.customer_id;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('change_set `%s` has status `%s`, not `draft`', change_set_id, current_status)); end if;
-  if not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, false)->>'allowed')::boolean, false) then
-    perform kernel_draft_fail('authorization_denied', 'Draft change set is not authorized by the current policy');
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
+  if policy_declared then
+    policy := policy_snapshot->'policy';
+    if not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, policy_snapshot)->>'allowed')::boolean, false) then
+      perform kernel_draft_fail('authorization_denied', 'Draft change set is not authorized by the current policy');
+    end if;
   end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
   perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
     version_filter := kernel_draft_model_filter(model,'v'); record_filter := kernel_draft_model_filter(model,'r');
+    if policy_declared then
+      read_grants := kernel_policy_capture_grants(policy, model->>'id', 'read');
+    end if;
     for row_data in execute format(
       'select to_jsonb(v) from %I v join %I r on r.id=v.record_id and r.app_id=v.app_id and r.customer_id=v.customer_id%s%s where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3 and v.stage=''draft''%s order by v.effective_start, v.tombstones_record, v.untombstones_record, v.id',
       version_table, record_table,
       case when model->>'kind'='lookup' then ' and r.model_id=v.model_id' else '' end,
       record_filter, version_filter
     ) using app_id, customer_id, change_set_id loop
+      raw_values := kernel_draft_record_values(model, row_data);
+      raw_custom := kernel_read_custom_fields(schema_json, model->>'id', coalesce(row_data->'custom_fields', '[]'::jsonb));
+      raw_metadata := coalesce(row_data->'metadata', '{}'::jsonb);
+      raw_many := coalesce(row_data->'many_relations', '{}'::jsonb);
+      if policy_declared and not coalesce((row_data->>'tombstones_record')::boolean, false) then
+        row_values := kernel_apply_policy_record_values(
+          raw_values, row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
+        );
+        select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
+        into projected_values
+        from jsonb_each(coalesce(raw_values, '{}'::jsonb)) entry(key, value)
+        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
+        select coalesce(jsonb_agg(entry.value order by entry.ordinal), '[]'::jsonb)
+        into projected_custom
+        from jsonb_array_elements(coalesce(raw_custom, '[]'::jsonb)) with ordinality entry(value, ordinal)
+        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.value->>'field_id'), row_values);
+        projected_metadata := case
+          when kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', '$metadata'), row_values) then raw_metadata
+          else '{}'::jsonb
+        end;
+        select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
+        into projected_many
+        from jsonb_each(coalesce(raw_many, '{}'::jsonb)) entry(key, value)
+        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
+      else
+        projected_values := raw_values;
+        projected_custom := raw_custom;
+        projected_metadata := raw_metadata;
+        projected_many := raw_many;
+      end if;
       records := records || jsonb_build_array(jsonb_build_object(
         'change_set_id', change_set_id, 'model_id', model->>'id', 'record_id', row_data->'record_id',
         'effective_start', row_data->'effective_start',
         'effective_end', row_data->'effective_end', 'tombstones_record', row_data->'tombstones_record',
         'untombstones_record', row_data->'untombstones_record',
-        'values', kernel_draft_record_values(model, row_data),
-        'custom_fields', kernel_read_custom_fields(
-          schema_json,
-          model->>'id',
-          coalesce(row_data->'custom_fields', '[]'::jsonb)
-        ),
-        'metadata',coalesce(row_data->'metadata','{}'::jsonb),
-        'many_relations',coalesce(row_data->'many_relations','{}'::jsonb),
+        'values', projected_values,
+        'custom_fields', projected_custom,
+        'metadata', projected_metadata,
+        'many_relations', projected_many,
         'availability',case when model->>'kind'='lookup' then row_data->'availability' else null end
       ));
     end loop;
@@ -1376,13 +1602,7 @@ begin
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
   select schema_revision_id, status into revision_id, current_status from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
-  if not kernel_policy_change_set_write_allowed(
-    app_id,
-    customer_id,
-    change_set_id,
-    'manage',
-    case when current_status = 'discarded' then 'discarded' else 'draft' end
-  ) then
+  if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'manage') then
     perform kernel_draft_fail('authorization_denied', 'Discarding this draft is not authorized by the current policy');
   end if;
   if current_status = 'discarded' then return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id)); end if;
@@ -1490,7 +1710,7 @@ begin
          and r.customer_id = kernel_draft_api.customer_id
          and r.idempotency_key = replacement_key
      ) then
-    if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'manage', 'discarded') then
+    if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'manage') then
       perform kernel_draft_fail('authorization_denied', 'Draft replacement is not authorized by the current policy');
     end if;
     apply_result := kernel_apply_change_set(apply_request);
@@ -1579,6 +1799,7 @@ declare
   app_id text; customer_id text; op text; change_set_id bigint; session_key uuid;
   actor text; agent boolean; guard jsonb; fingerprint text; stored record;
   thread_key text; thread jsonb; thread_map jsonb; receipts jsonb; replay boolean := false; result jsonb;
+  policy_snapshot jsonb; policy_declared boolean := false; access jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id'; op := request->>'operation';
@@ -1588,6 +1809,8 @@ begin
     return kernel_draft_contract_error('operation', 'invalid', 'operation must be get, by_session, reply or resolve');
   end if;
   perform kernel_draft_require_scope(app_id, customer_id);
+  policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
+  policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
   if op = 'by_session' then
     -- The change sets a session saved (draft or mainline), newest first, each
     -- with its threads.
@@ -1600,21 +1823,36 @@ begin
         and s.customer_id = kernel_draft_api.customer_id and s.id = session_key and s.owner_id = actor) then
       perform kernel_draft_fail('authorization_denied', 'session is unavailable');
     end if;
-    select coalesce(jsonb_agg(jsonb_build_object(
-        'id', row.id, 'status', row.status,
-        'notes', case when (row.access->>'allow_notes')::boolean then row.notes else null end,
-        'discard_reason', row.discard_reason, 'entry_notes', row.entry_notes, 'created_at', row.created_at, 'threads', row.threads
-    ) order by row.created_order desc, row.id desc), '[]'::jsonb)
-    into result
-    from (
-      select c.*, kernel_policy_change_set_read_access(
-        kernel_draft_api.app_id, kernel_draft_api.customer_id, c.id, false
-      ) as access
+    if not policy_declared then
+      select coalesce(jsonb_agg(jsonb_build_object(
+          'id', c.id, 'status', c.status,
+          'notes', c.notes,
+          'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at, 'threads', c.threads
+      ) order by c.created_order desc, c.id desc), '[]'::jsonb)
+      into result
       from change_set c
       where c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
-        and c.source_kind = 'work_session' and c.source_ref = session_key::text
-    ) row
-    where (row.access->>'allowed')::boolean;
+        and c.source_kind = 'work_session' and c.source_ref = session_key::text;
+    else
+      select coalesce(jsonb_agg(jsonb_build_object(
+          'id', row.id, 'status', row.status,
+          'notes', case when (row.access->>'allow_notes')::boolean then row.notes else null end,
+          'discard_reason', case when (row.access->>'allow_notes')::boolean then row.discard_reason else null end,
+          'entry_notes', case when (row.access->>'allow_notes')::boolean then row.entry_notes else '{}'::jsonb end,
+          'created_at', row.created_at,
+          'threads', kernel_policy_redact_threads(row.threads, (row.access->>'allow_actor_id')::boolean, (row.access->>'allow_notes')::boolean)
+      ) order by row.created_order desc, row.id desc), '[]'::jsonb)
+      into result
+      from (
+        select c.*, kernel_policy_change_set_read_access(
+          kernel_draft_api.app_id, kernel_draft_api.customer_id, c.id, policy_snapshot
+        ) as access
+        from change_set c
+        where c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
+          and c.source_kind = 'work_session' and c.source_ref = session_key::text
+      ) row
+      where (row.access->>'allowed')::boolean;
+    end if;
     return kernel_draft_ok(result);
   end if;
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
@@ -1626,15 +1864,22 @@ begin
     ) then
       perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id));
     end if;
-    guard := kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, false);
-    if not coalesce((guard->>'allowed')::boolean, false) then
-      perform kernel_draft_fail('authorization_denied', 'Draft threads are not authorized by the current policy');
+    if policy_declared then
+      access := kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, policy_snapshot);
+      if not coalesce((access->>'allowed')::boolean, false) then
+        perform kernel_draft_fail('authorization_denied', 'Draft threads are not authorized by the current policy');
+      end if;
+    else
+      access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
     end if;
     select jsonb_build_object(
       'id', c.id, 'status', c.status,
-      'notes', case when coalesce((guard->>'allow_notes')::boolean, false) then c.notes else null end,
-      'discard_reason', c.discard_reason, 'entry_notes', c.entry_notes, 'created_at', c.created_at,
-      'source_kind', c.source_kind, 'source_ref', c.source_ref, 'threads', c.threads
+      'notes', case when coalesce((access->>'allow_notes')::boolean, false) then c.notes else null end,
+      'discard_reason', case when coalesce((access->>'allow_notes')::boolean, false) then c.discard_reason else null end,
+      'entry_notes', case when coalesce((access->>'allow_notes')::boolean, false) then c.entry_notes else '{}'::jsonb end,
+      'created_at', c.created_at,
+      'source_kind', c.source_kind, 'source_ref', c.source_ref,
+      'threads', kernel_policy_redact_threads(c.threads, coalesce((access->>'allow_actor_id')::boolean, false), coalesce((access->>'allow_notes')::boolean, false))
     )
     into result
     from change_set c
@@ -1657,8 +1902,13 @@ begin
   where c.id = change_set_id and c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
   for update;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
-  if not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, false)->>'allowed')::boolean, false) then
-    perform kernel_draft_fail('authorization_denied', 'Draft threads are not authorized by the current policy');
+  if policy_declared then
+    access := kernel_policy_change_set_read_access(app_id, customer_id, change_set_id, policy_snapshot);
+    if not coalesce((access->>'allowed')::boolean, false) then
+      perform kernel_draft_fail('authorization_denied', 'Draft threads are not authorized by the current policy');
+    end if;
+  else
+    access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
   end if;
   if stored.thread_receipts ? (request->>'request_id') then
     -- A replay repeats no effect: it answers from the current thread.
@@ -1691,6 +1941,11 @@ begin
     -- each canvas has open.
     perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
   end if;
+  thread := (kernel_policy_redact_threads(
+    jsonb_build_object(thread_key, thread),
+    coalesce((access->>'allow_actor_id')::boolean, false),
+    coalesce((access->>'allow_notes')::boolean, false)
+  ))->thread_key;
   result := kernel_draft_ok(case when op = 'reply'
     then jsonb_build_object('message', (
       select m from jsonb_array_elements(thread->'messages') m where m->>'id' = request->>'request_id' limit 1))
@@ -1780,15 +2035,12 @@ begin
   from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
   if current_status='mainline' and created_mode='draft' then
-    if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve', 'mainline') then
+    if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve') then
       perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
     end if;
     return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
   end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('cannot approve change_set `%s` with status `%s`', change_set_id, current_status)); end if;
-  if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve') then
-    perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
-  end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
   perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
 
@@ -1828,9 +2080,8 @@ begin
       using (item->>'record_id')::uuid, app_id, customer_id;
   end loop;
 
-  -- Re-check approval policy after acquiring canonical subject and relation-target FOR UPDATE locks
-  -- so concurrent READ COMMITTED ownership/grant mutations cannot bypass approval authorization.
-  if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve') then
+  -- Authoritative post-lock approval policy check over the locked draft_rows and relation targets.
+  if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve', draft_rows) then
     perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
   end if;
 
@@ -2101,7 +2352,7 @@ begin
       if existing.request_fingerprint is distinct from fingerprint then
         perform kernel_draft_fail('idempotency_conflict','Idempotency key was reused for a different request',jsonb_build_array(jsonb_build_object('path','idempotency_key','code','idempotency_conflict','message',format('Key `%s` was reused; use a new idempotency key or replay the exact equivalent request',idempotency_key_value))));
       end if;
-      if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert', 'reverted') then
+      if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert') then
         perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
       end if;
       return kernel_draft_ok(jsonb_build_object('id',existing.id,'schema_revision_id',existing.schema_revision_id));
@@ -2113,9 +2364,6 @@ begin
   if target_status<>'mainline' then perform kernel_draft_fail('revert_conflict',format('change_set `%s` has status `%s`, not `mainline`',target_id,target_status)); end if;
   if target_source='revert' then perform kernel_draft_fail('revert_conflict',format('change_set `%s` is itself a revert',target_id)); end if;
   if target_order is null then perform kernel_draft_fail('schema_drift','Schema drift detected',jsonb_build_array(jsonb_build_object('path','object','code','schema_drift','message',format('change_set.applied_order: mainline change_set `%s` has no applied_order',target_id)))); end if;
-  if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert') then
-    perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
-  end if;
   schema_json:=kernel_draft_active_schema(app_id,customer_id,revision_id);
   perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
@@ -2156,9 +2404,8 @@ begin
     record_table:=kernel_draft_record_table(lock_model); record_filter:=kernel_draft_model_filter(lock_model,'');
     execute format('select 1 from %I where id=$1 and app_id=$2 and customer_id=$3%s for update',record_table,record_filter) using (item->>'record_id')::uuid,app_id,customer_id;
   end loop;
-  -- Re-check revert policy after acquiring canonical subject and relation-target FOR UPDATE locks
-  -- so concurrent READ COMMITTED backdated writes or ownership changes cannot bypass revert authorization.
-  if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert') then
+  -- Authoritative post-lock revert policy check over the locked target_rows and restored relation targets.
+  if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert', target_rows) then
     perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
   end if;
   for model in select value from jsonb_array_elements(schema_json->'models') loop
