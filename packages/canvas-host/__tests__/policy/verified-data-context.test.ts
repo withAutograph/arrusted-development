@@ -5,19 +5,19 @@ import {
   createPrincipalSigner,
   createPrincipalVerifier,
   PRINCIPAL_HEADER,
-} from "../src/policy/identity";
+} from "../../policy/identity";
 import {
   agentCapabilityAllowed,
   createVerifiedAgentDataContext,
   createVerifiedGatewayDataContext,
   createVerifiedNextActionDataContext,
   createVerifiedNextReadDataContext,
-} from "../src/policy/verified-data-context";
+} from "../../policy/verified-data-context";
 import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "../src/policy/next-request-ingress";
+} from "../../policy/next-request-ingress";
 
 const actual = vi.hoisted(() => ({ headers: new Headers() }));
 vi.mock("next/headers", () => ({ headers: () => Promise.resolve(actual.headers) }));

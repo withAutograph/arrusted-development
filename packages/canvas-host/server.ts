@@ -15,7 +15,7 @@ import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/verified-request-headers";
+} from "./policy/verified-request-headers";
 import {
   agentCapabilityAllowed,
   createVerifiedAgentDataContext,
@@ -24,7 +24,7 @@ import {
   type VerifiedDataRuntime,
   type VerifiedDataVerification,
   type WorkSessionListener,
-} from "@autograph/platform-microfrontends/verified-data-context";
+} from "./policy/verified-data-context";
 import { mainModelOrder } from "@autograph/work-session-tools/labels";
 import { newSessionLayout } from "@autograph/work-session-tools/layout";
 import {

@@ -6,7 +6,7 @@ import {
   vercelOperationalDeploymentContext,
   vercelOperationalEnvironment,
   vercelRouteCategoryForApplication,
-} from "../hosting/vercel/observability";
+} from "./vercel-observability";
 
 import {
   VERIFIED_BODY_HEADER,

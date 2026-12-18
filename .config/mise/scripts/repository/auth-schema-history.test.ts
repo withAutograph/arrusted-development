@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
@@ -26,7 +26,6 @@ import {
   authSchemaHash,
   proposeEmptyAuthSchemaMigration,
   authSchemaDefinition,
-  readAuthSchemaMigration,
 } from "./auth-schema-history";
 import { createAuthSchemaOptions, provisionEnrolledAuthAccess } from "./auth-enrolled-provision";
 import { joinExistingRealmOrganization } from "../../../../packages/auth/owned-organization";

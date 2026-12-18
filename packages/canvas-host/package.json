@@ -17,9 +17,10 @@
   "dependencies": {
     "@autograph/canvas": "workspace:*",
     "@autograph/generated-app-runtime": "workspace:*",
-    "@autograph/platform-microfrontends": "workspace:*",
     "@autograph/work-session-tools": "workspace:*",
     "@modelcontextprotocol/ext-apps": "catalog:",
+    "next": "catalog:",
+    "pg": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "zod": "catalog:"
@@ -31,7 +32,6 @@
     "@types/pg": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "pg": "catalog:",
     "typescript": "catalog:",
     "vite-plugin-singlefile": "catalog:",
     "vite-plus": "catalog:",

@@ -22,7 +22,6 @@
     "test": "mise run --no-deps test:data-plane"
   },
   "dependencies": {
-    "@libpg-query/parser": "catalog:",
     "pg": "catalog:",
     "zod": "catalog:"
   },

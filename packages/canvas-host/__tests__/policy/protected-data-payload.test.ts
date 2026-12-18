@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { protectedDataPayloadSha256 } from "../src/policy/verified-data-context";
+import { protectedDataPayloadSha256 } from "../../policy/verified-data-context";
 
 it("hashes validated DTOs with stable field order while retaining ordered operations", () => {
   expect(protectedDataPayloadSha256({ amount: 20, notes: null })).toBe(

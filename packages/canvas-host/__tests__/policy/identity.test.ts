@@ -9,7 +9,7 @@ import {
   normalizedPrincipalRequestTarget,
   requireVerifiedAppActorGrant,
   requireCurrentVerifiedAppActorGrant,
-} from "../src/policy/identity";
+} from "../../policy/identity";
 
 describe("gateway principal", () => {
   it("keeps a bounded long-request principal valid through agent execution but rejects expiry and rebinding", () => {

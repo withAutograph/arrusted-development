@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, test } from "vitest";
 import { createDataClient } from "@autograph/generated-app-runtime/data";
-import { workSessionEventsResponse } from "../../platform-microfrontends/src/policy/verified-data-context";
+import { workSessionEventsResponse } from "../../canvas-host/policy/verified-data-context";
 import { createWorkSessionToolCore } from "../index";
 import { importRecords } from "../import/integrations";
 import { applyRecordImport, previewMappedImport } from "../import/server";

@@ -341,7 +341,6 @@ try {
         path.join(repoRoot, "packages/kernel-client/**/*.ts"),
         path.join(repoRoot, "packages/modules/**/*.ts"),
         path.join(repoRoot, "packages/modules/**/*.tsx"),
-        path.join(repoRoot, "packages/platform-microfrontends/src/policy/**/*.ts"),
         path.join(repoRoot, "packages/work-session-tools/**/*.ts"),
       ],
       exclude: [
@@ -377,9 +376,6 @@ try {
           "@autograph/generated-app-runtime/*": ["./packages/generated-app-runtime/*"],
           "@autograph/canvas": ["./packages/canvas/index.d.ts"],
           "@autograph/canvas/*": ["./packages/canvas/*"],
-          "@autograph/platform-microfrontends/*": [
-            "./packages/platform-microfrontends/src/policy/*.d.ts",
-          ],
           "@autograph/work-session-tools": ["./packages/work-session-tools/index.d.ts"],
           "@autograph/work-session-tools/*": ["./packages/work-session-tools/*"],
           "@autograph/components": ["./packages/design-systems/core/components/index.d.ts"],

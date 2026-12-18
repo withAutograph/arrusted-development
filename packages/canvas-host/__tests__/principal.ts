@@ -6,12 +6,12 @@ import {
   createPrincipalVerifier,
   PRINCIPAL_HEADER,
   REQUEST_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/identity";
+} from "../policy/identity";
 import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/next-request-ingress";
+} from "../policy/next-request-ingress";
 
 const keys = generateKeyPairSync("ed25519");
 const signer = createPrincipalSigner({
