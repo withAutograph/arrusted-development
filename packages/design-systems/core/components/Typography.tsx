@@ -24,7 +24,7 @@ const variantClass: Record<TypographyVariant, string> = {
   caption:
     "text-[length:var(--text-caption)] leading-[var(--leading-caption)] font-[var(--font-weight-normal)]",
   micro:
-    "text-[length:var(--text-micro)] leading-[var(--leading-micro)] font-[var(--font-weight-medium)] uppercase tracking-[var(--tracking-micro)]",
+    "text-[length:var(--text-micro)] leading-[var(--leading-micro)] font-[var(--font-weight-medium)] [text-transform:var(--label-text-transform)] tracking-[var(--label-letter-spacing)]",
 };
 
 const toneClass: Record<TypographyTone, string> = {

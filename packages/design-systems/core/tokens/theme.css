@@ -120,6 +120,8 @@
   --tracking-micro: 0.08em;
   --tracking-ui-tight: -0.02em;
   --tracking-tight: -0.02em;
+  --label-letter-spacing: var(--tracking-label);
+  --label-text-transform: uppercase;
 
   --space-px: 1px;
   --space-0: 0;
@@ -137,6 +139,7 @@
   --radius-ui-xs: 4px;
   --radius-xs: 4px;
   --radius-badge: 6px;
+  --radius-tag: var(--radius-badge);
   --radius-control: 6px;
   --radius-panel: 10px;
   --radius-shell: 12px;
@@ -147,6 +150,8 @@
   --radius-card-lg: 14px;
   --radius-record-detail-panel: 12px;
   --radius-pill: 9999px;
+  --border-width-default: 1px;
+  --border-width-emphasis: 2px;
   --shadow-raised: 0 1px 2px rgba(24, 24, 27, 0.05), 0 8px 24px -12px rgba(24, 24, 27, 0.12);
   --shadow-control: 0 1px 2px rgba(27, 47, 71, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   --shadow-control-raised: 0 1px 2px rgba(24, 24, 27, 0.08);
@@ -290,6 +295,9 @@
    * keyboard-navigation chrome unchanged. */
   --ring-focus-width: 2px;
   --ring-focus-offset: 2px;
+  --focus-ring-color: color-mix(in srgb, var(--color-action-primary) 30%, transparent);
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 0px;
 
   --layout-chart-row: 140px 1fr 72px;
   --layout-filter-row: 1fr 140px 1fr;
@@ -364,6 +372,31 @@
     background: var(--color-bg-page);
     font-family: var(--font-ui);
   }
+}
+
+/* Host-level pill style override: setting data-pill-style="outline" on <html>
+ * or any ancestor flips default soft badges and status pills to hairline
+ * outlines without changing per-callsite props. Unlayered so it overrides
+ * Badge's Tailwind utility fill classes cleanly. */
+[data-pill-style="outline"] [data-badge="soft"] {
+  background-color: transparent;
+  border-color: var(--color-border-strong);
+}
+
+[data-pill-style="outline"] [data-badge="soft"][data-tone="success"] {
+  border-color: var(--color-status-success);
+}
+
+[data-pill-style="outline"] [data-badge="soft"][data-tone="warning"] {
+  border-color: var(--color-status-warning);
+}
+
+[data-pill-style="outline"] [data-badge="soft"][data-tone="danger"] {
+  border-color: var(--color-status-danger);
+}
+
+[data-pill-style="outline"] [data-badge="soft"][data-tone="info"] {
+  border-color: var(--color-status-info);
 }
 
 /* Skeleton shimmer. A slow sweep across the placeholder fill tells the reader
