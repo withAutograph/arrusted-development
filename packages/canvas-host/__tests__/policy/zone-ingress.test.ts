@@ -3,12 +3,12 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createPrincipalSigner } from "../src/policy/identity";
+import { createPrincipalSigner } from "../../policy/identity";
 import {
   clearZoneJwksCache,
   verifyZoneRequestPrincipal,
   zoneRequestFailureDiagnostic,
-} from "../src/policy/zone-ingress";
+} from "../../policy/zone-ingress";
 
 afterEach(() => {
   clearZoneJwksCache();

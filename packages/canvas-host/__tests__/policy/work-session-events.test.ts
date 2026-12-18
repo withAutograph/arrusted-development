@@ -4,7 +4,7 @@ import type { PostgresDataContext } from "@autograph/generated-app-runtime/postg
 import {
   workSessionEventsResponse,
   type WorkSessionListener,
-} from "../src/policy/verified-data-context";
+} from "../../policy/verified-data-context";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const runtime = {

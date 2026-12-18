@@ -27,17 +27,17 @@ import {
   createPostgresDataContext,
   type PostgresDataContext,
 } from "@autograph/generated-app-runtime/postgres";
-import { PRINCIPAL_HEADER } from "@autograph/platform-microfrontends/identity";
+import { PRINCIPAL_HEADER } from "../policy/identity";
 import {
   protectedNextActionRequest,
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/next-request-ingress";
+} from "../policy/next-request-ingress";
 import {
   createVerifiedGatewayDataContext,
   type WorkSessionListener,
-} from "@autograph/platform-microfrontends/verified-data-context";
+} from "../policy/verified-data-context";
 import { Client } from "pg";
 import {
   human,

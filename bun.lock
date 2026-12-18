@@ -235,9 +235,10 @@
       "dependencies": {
         "@autograph/canvas": "workspace:*",
         "@autograph/generated-app-runtime": "workspace:*",
-        "@autograph/platform-microfrontends": "workspace:*",
         "@autograph/work-session-tools": "workspace:*",
         "@modelcontextprotocol/ext-apps": "catalog:",
+        "next": "catalog:",
+        "pg": "catalog:",
         "react": "catalog:",
         "react-dom": "catalog:",
         "zod": "catalog:",
@@ -249,7 +250,6 @@
         "@types/pg": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
-        "pg": "catalog:",
         "typescript": "catalog:",
         "vite-plugin-singlefile": "catalog:",
         "vite-plus": "catalog:",
@@ -286,7 +286,6 @@
     "packages/generated-app-runtime": {
       "name": "@autograph/generated-app-runtime",
       "dependencies": {
-        "@libpg-query/parser": "catalog:",
         "pg": "catalog:",
         "zod": "catalog:",
       },
@@ -313,21 +312,6 @@
       },
       "devDependencies": {
         "vite-plus": "catalog:",
-      },
-    },
-    "packages/platform-microfrontends": {
-      "name": "@autograph/platform-microfrontends",
-      "version": "0.0.0",
-      "dependencies": {
-        "@autograph/generated-app-runtime": "workspace:*",
-        "next": "catalog:",
-        "pg": "catalog:",
-      },
-      "devDependencies": {
-        "@autograph/typescript-config": "workspace:*",
-        "@types/pg": "catalog:",
-        "typescript": "catalog:",
-        "vitest": "catalog:",
       },
     },
     "packages/playwright-config": {
@@ -529,8 +513,6 @@
     "@autograph/next-config": ["@autograph/next-config@workspace:packages/next-config"],
 
     "@autograph/oxlint-config": ["@autograph/oxlint-config@workspace:packages/oxlint-config"],
-
-    "@autograph/platform-microfrontends": ["@autograph/platform-microfrontends@workspace:packages/platform-microfrontends"],
 
     "@autograph/playwright-config": ["@autograph/playwright-config@workspace:packages/playwright-config"],
 

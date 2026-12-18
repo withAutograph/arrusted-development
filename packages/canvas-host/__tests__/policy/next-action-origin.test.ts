@@ -11,9 +11,9 @@ import { handleAction, parseHostHeader } from "next/dist/server/app-render/actio
 import { getServerActionRequestMetadata } from "next/dist/server/lib/server-action-request-meta";
 import { setManifestsSingleton } from "next/dist/server/app-render/manifests-singleton";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPrincipalSigner, PRINCIPAL_HEADER } from "../src/policy/identity";
-import { createProtectedNextProxy } from "../src/policy/next-request-ingress";
-import { nextAppConfig } from "../../next-config/index.js";
+import { createPrincipalSigner, PRINCIPAL_HEADER } from "../../policy/identity";
+import { createProtectedNextProxy } from "../../policy/next-request-ingress";
+import { nextAppConfig } from "../../../next-config/index.js";
 
 const publicOrigin = "https://gateway.example.test:8443";
 const serviceHost = "sample.deployment-fixture.services.vercel-infra.com";

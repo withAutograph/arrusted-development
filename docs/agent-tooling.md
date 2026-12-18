@@ -14,8 +14,7 @@ implementation belongs under `.config/mise/scripts/repository/`.
 - In-project Service bindings supply reachability only and have no Production fallback.
 - The supported sequence is `Git push → one native Vercel Services deployment
 → provider-owned atomic activation/rollback → Gateway routing → read-only CD proof`.
-- Repository CD is read-only Vercel coordination/proof plus the separately
-  scoped Ampersand manifest lane. It never runs Vercel deployment, promotion,
+- Repository CD is read-only Vercel coordination/proof. It never runs Vercel deployment, promotion,
   alias, or rollback commands. It must not use
   pull-request association, commits, merge state, ancestry, containment,
   freshness, or other Git selection to choose provider deployment state.
@@ -25,8 +24,7 @@ implementation belongs under `.config/mise/scripts/repository/`.
   `vars` value case-sensitively in Bash; the separately authorized activation
   transaction must prove the repository-level source and reject a shared
   organization substitute because the workflow token cannot call the Variables
-  API. Ampersand may retain source ordering only for its own mutation, with
-  superseded candidates succeeding as no-ops.
+  API.
 - `mise run check:deployment-policy` checks the direct-library, Gateway-only,
   and neutral-to-private boundaries.
 

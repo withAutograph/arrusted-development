@@ -2,7 +2,7 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPrincipalSigner, PRINCIPAL_HEADER } from "../src/policy/identity";
+import { createPrincipalSigner, PRINCIPAL_HEADER } from "../../policy/identity";
 import {
   createProtectedNextProxy,
   protectedNextActionRequest,
@@ -10,7 +10,7 @@ import {
   VERIFIED_BODY_HEADER,
   VERIFIED_METHOD_HEADER,
   VERIFIED_TARGET_HEADER,
-} from "../src/policy/next-request-ingress";
+} from "../../policy/next-request-ingress";
 
 const actual = vi.hoisted(() => ({ headers: new Headers() }));
 vi.mock("next/headers", () => ({ headers: () => Promise.resolve(actual.headers) }));

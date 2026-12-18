@@ -16,8 +16,8 @@ import {
   createPrincipalSigner,
   createPrincipalVerifier,
   PRINCIPAL_HEADER,
-} from "../../platform-microfrontends/src/policy/identity";
-import { createVerifiedAgentDataContext } from "../../platform-microfrontends/src/policy/verified-data-context";
+} from "../../canvas-host/policy/identity";
+import { createVerifiedAgentDataContext } from "../../canvas-host/policy/verified-data-context";
 import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
 const root = path.resolve(import.meta.dirname, "../../..");

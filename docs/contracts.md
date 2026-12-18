@@ -1977,7 +1977,7 @@ replaced.
 Every committed new revision (create, duplicate and each mutation; never a
 receipt replay) notifies channel `kernel_work_session` with
 `<customer>:<session id>:<revision>` and no session data.
-`workSessionEventsResponse` (`platform-microfrontends`) streams one session's
+`workSessionEventsResponse` (`packages/canvas-host/policy/verified-data-context.ts`) streams one session's
 revisions as Server-Sent Events to a verified human: it listens on its own
 direct connection, then reads the session without its overlay as that human,
 so a session the human cannot read never streams, and forwards only that
@@ -3051,7 +3051,7 @@ Source changes alone do not prove the hosted asset path works.
 
 ### Verified Gateway to generated PostgreSQL context
 
-`@autograph/platform-microfrontends/verified-data-context` exports
+`packages/canvas-host/policy/verified-data-context.ts` exports
 `createVerifiedGatewayDataContext`. Its server-only input consists of the actual
 request headers/method/target, a public verifier or public JWKS configuration,
 an exact app/actor/organization scope, a server-selected role, the app's own
@@ -3071,7 +3071,7 @@ capability authorizer and app business policy remain necessary; this adapter
 alone does not establish hosted human sign-in or semantic product behavior.
 
 Protected Next hosts install `createProtectedNextProxy` from
-`@autograph/platform-microfrontends/next-request-ingress` as their mandatory
+`packages/canvas-host/policy/next-request-ingress.ts` as their mandatory
 `proxy.ts`, without matcher exclusions for mutation routes. Set the standard
 `skipProxyUrlNormalize: true` Next configuration option. The proxy uses the
 actual received downstream URL, including native `basePath` and query, verifies
@@ -3166,7 +3166,7 @@ hosted app behavior.
 `readVerifiedNextAppSession` derives server-only actor, organization and app
 grant facts from this verified request without a realm SQL URL or cookie
 secret. Normal Next Server Actions use `createVerifiedNextActionDataContext`
-from `@autograph/platform-microfrontends/verified-data-context`, which reads
+from `packages/canvas-host/policy/verified-data-context.ts`, which reads
 actual `await headers()` and requires the proxy's verified POST context. Supply
 the validated, server-normalized JSON DTO as `normalizedPayload`. Do not take principal headers,
 role, verb, target or expected runtime identity from form controls or caller

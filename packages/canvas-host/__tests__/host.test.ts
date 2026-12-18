@@ -7,7 +7,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
 import type { PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
-import type { WorkSessionListener } from "@autograph/platform-microfrontends/verified-data-context";
+import type { WorkSessionListener } from "../policy/verified-data-context";
 import {
   createCanvasHost,
   runtimeFromDatabaseUrl,
@@ -15,10 +15,7 @@ import {
   type CanvasDataOptions,
   type CanvasViewer,
 } from "../server";
-import {
-  VERIFIED_METHOD_HEADER,
-  VERIFIED_TARGET_HEADER,
-} from "@autograph/platform-microfrontends/next-request-ingress";
+import { VERIFIED_METHOD_HEADER, VERIFIED_TARGET_HEADER } from "../policy/next-request-ingress";
 import type { CanvasChat } from "../mcp-app/resource";
 import { gatewayHeaders, verifier } from "./principal";
 

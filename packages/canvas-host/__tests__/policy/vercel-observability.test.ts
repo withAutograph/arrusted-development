@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   serializeVercelOperationalEvent,
   vercelOperationalDeploymentContext,
-} from "../src/hosting/vercel/observability";
+} from "../../policy/vercel-observability";
 
 const base = {
   schemaVersion: 1 as const,

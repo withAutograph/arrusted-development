@@ -138,24 +138,18 @@ developer wants a long-lived Gateway key.
 `mise run setup` first generates local `PLATFORM_HC_DATABASE_URL`,
 `PLATFORM_VENDOR_DATABASE_URL`,
 `PLATFORM_AUTH_DATABASE_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and the
-OAuth proxy placeholders plus the known Ampersand integration env entries in
-the local fnox profile. Ampersand
-entries are created as missing-allowed placeholders so the vendor app can report
-which integration settings still need values instead of preventing local
-daemons from starting. It then runs `mise run setup:auth`, which applies Better
+OAuth proxy placeholders in
+the local fnox profile. It then runs `mise run setup:auth`, which applies Better
 Auth migrations in the dedicated Auth database's `public` schema, verifies the
 schema, and creates the local seeded users and `dev` memberships. After that,
 setup runs
 `mise run setup:vercel-env`, which reads the single `apps` project development
 environment through the repository-owned Vercel pull client on pinned Bun,
-imports shared Ampersand integration inputs from that project (`AMPERSAND_PROJECT_ID`, the non-secret
-`AMPERSAND_PRODUCTION_PROJECT_ID` separation sentinel, `AMPERSAND_API_KEY`,
-static integration identifiers, allowed hosts, and webhook secrets), imports default-app Google auth
+imports default-app Google auth
 UI/provider values plus `OAUTH_PROXY_PRODUCTION_URL` and `OAUTH_PROXY_SECRET`
 from the Vercel `apps` Gateway project when they exist, and preserves checkout-local database URLs, `BETTER_AUTH_URL`,
 and `BETTER_AUTH_SECRET` by default so local sessions and storage stay scoped to
-the current checkout or worktree. It does not import Ampersand JWT key
-ids or private keys from Vercel; those are developer-local. Set
+the current checkout or worktree. Set
 `PLATFORM_VERCEL_ENV_IMPORT_DATABASE_URLS=true` only when you intentionally want
 the fnox profile to use Vercel development database URLs. It also
 preserves existing fnox Gateway auth values or imports `VERCEL_OIDC_TOKEN` /

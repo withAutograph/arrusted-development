@@ -13,9 +13,6 @@
       "arrusted/*": ["../../packages/arrusted/arrusted/src/*"],
       "@autograph/generated-app-runtime": ["../../packages/generated-app-runtime/index.ts"],
       "@autograph/generated-app-runtime/*": ["../../packages/generated-app-runtime/*"],
-      "@autograph/platform-microfrontends/*": [
-        "../../packages/platform-microfrontends/src/policy/*"
-      ],
       "@autograph/work-session-tools": ["../../packages/work-session-tools/index.ts"],
       "@autograph/work-session-tools/*": ["../../packages/work-session-tools/*"],
       "@autograph/components": ["../../packages/design-systems/core/components/index.ts"],
