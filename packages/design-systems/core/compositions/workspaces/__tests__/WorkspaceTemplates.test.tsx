@@ -180,6 +180,91 @@ describe("workspace templates", () => {
     expect(screen.getByText("Numbers include pending items")).toBeVisible();
     expect(screen.getByText("Group A")).toBeVisible();
   });
+
+  it("retains unbucketed items in Needs you when a review queue mixes bucketed and unbucketed items", () => {
+    render(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={[
+          { id: "a", label: "Unbucketed item" },
+          { id: "b", label: "Explicit needs you", bucket: "needs_you" },
+          { id: "c", label: "Closed item", bucket: "closed" },
+        ]}
+        selectedItemId="a"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /Unbucketed item/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Explicit needs you/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Closed item/ })).toBeNull();
+    expect(screen.getByRole("tab", { name: /Needs you/ }).textContent).toContain("2");
+  });
+
+  it("initializes and syncs the uncontrolled bucket to match selectedItemId", () => {
+    const queue = [
+      { id: "a", label: "Pending item", bucket: "needs_you" as const },
+      { id: "b", label: "In progress item", bucket: "in_progress" as const },
+      { id: "c", label: "Closed item", bucket: "closed" as const },
+    ];
+    const { rerender } = render(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={queue}
+        selectedItemId="c"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /Closed/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /Closed item/ })).toBeVisible();
+
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={queue}
+        selectedItemId="b"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: /In progress/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /In progress item/ })).toBeVisible();
+
+    // Selecting an unbucketed item in a mixed queue switches back to Needs you
+    const mixedQueue = [
+      { id: "u", label: "Unbucketed item" },
+      { id: "c", label: "Closed item", bucket: "closed" as const },
+    ];
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={mixedQueue}
+        selectedItemId="c"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /Closed/ })).toHaveAttribute("aria-selected", "true");
+
+    rerender(
+      <ReviewWorkspace
+        title="Decision Inbox"
+        queue={mixedQueue}
+        selectedItemId="u"
+        onSelectedItemChange={() => {}}
+        detail={detail}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /Needs you/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: /Unbucketed item/ })).toBeVisible();
+  });
 });
 
 describe("workspace spec validation", () => {

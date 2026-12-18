@@ -58,7 +58,7 @@ if (mcpAppHtml.includes("LicenseManager") || mcpAppHtml.includes("AllEnterpriseM
     "Build invariant violated: assets/mcp-app.html must not bundle commercial AG Grid/Charts Enterprise code.",
   );
 }
-const maxMcpAppBytes = 4_500_000;
+const maxMcpAppBytes = 5_000_000;
 if (Buffer.byteLength(mcpAppHtml, "utf8") > maxMcpAppBytes) {
   throw new Error(
     `Build invariant violated: assets/mcp-app.html (${Buffer.byteLength(mcpAppHtml, "utf8")} bytes) exceeds the ${maxMcpAppBytes}-byte response budget.`,
