@@ -1715,13 +1715,8 @@ Reusable domain blueprints (formerly in-tree `packages/domain-libs/` +
 app-agnostic, optional starter layer between Libraries and Apps. They provide
 copyable `#AppManifest` CUE schemas, optional `catalog.json` seed vocabulary,
 and integration recipes; apps own their active schema and workflow decisions
-after adoption. The neutral `ImportIdentityPolicy` type has one owner in the
-reusable import classification engine; apps consuming imported identity policies
-must deterministically validate every policy against their active schema before
-compiling rows, including model, field, and composite relation-endpoint
-existence (missing or malformed policy data blocks compilation). Domain
-blueprints must not own I/O, derived app values, product workflow rules, or
-kernel invariants.
+after adoption. Domain blueprints must not own I/O, derived app values, product
+workflow rules, or kernel invariants.
 
 ## Protected app actor bindings
 

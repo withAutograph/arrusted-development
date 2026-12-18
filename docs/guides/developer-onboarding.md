@@ -471,7 +471,7 @@ mise run check:app
 ```
 
 For grouped packages, the package name joins path segments with hyphens. For
-example, `packages/engines/rules` becomes `@autograph/engines-rules`.
+example, `packages/engines/field-validation` becomes `@autograph/engines-field-validation`.
 
 The repo-wide generators live in `.config/turbo/generators/`. Add generators under
 `apps/<id>/turbo/generators/` or `packages/<path>/turbo/generators/` only when

@@ -179,7 +179,7 @@ that feed workflow modules and apps.
 2. **Tokens** — semantic theme contract (CSS custom properties). Two-tier: semantic tokens (`--color-text-primary`) map to value tokens (`--color-blue-500`). Components reference semantic only.
 3. **Components** — buttons, inputs, modals, popovers, tooltips, tabs, menus, pickers, dialogs. Pure presentational. Props in, callbacks out. No data, no state beyond local interaction.
 4. **Compositions** — reusable UI assemblies built from components. Nav, sidebar, filter builder, table (presentational or interactive), breadcrumbs, empty/error/loading states, charts, KPI strip, detail card, timeline, drilldown, prose/callout. Props-first for app/runtime use; spec-driven when a composition is saved, shared, generated, or rendered by a non-app caller (see Composition Spec Contract). Stories document compositions; stories are not runtime dependencies.
-5. **Engines** — pure non-UI logic. CSV parsing, field validation, value adaptation, import classification, formatting, stable hashing, UUID helpers, and column compilation. Often more reusable than UI; can be consumed by modules and apps directly. Engines never import UI, stories, modules, kernel-client, or apps.
+5. **Engines** — pure non-UI logic. CSV parsing, field validation, value adaptation, formatting, currency/decimal helpers, derived expressions, and UUID helpers. Often more reusable than UI; can be consumed by modules and apps directly. Engines never import UI, stories, modules, kernel-client, or apps.
 6. **Modules** — reusable workflow surfaces. Own substrate plumbing (preview/commit/idempotency, draft/apply/discard, error envelopes, tenant wiring). See Layer Discriminators.
 7. **Domain blueprints** — optional app-domain declarative CUE schemas and seed vocabulary published in [`withAutograph/model-home`](https://github.com/withAutograph/model-home) (formerly in-tree `packages/domain-libs/<domain>/`). They are borrowable app accelerants, not generic substrate or app workflow policy.
 8. **App sections/pages** — app-owned route/nav organization. Sections are top-level product areas (e.g., `comp`, `people-analytics`); pages are routes inside sections.
@@ -248,7 +248,7 @@ by default, and a module that owns more than one job should be split.
 **Engines** are substrate-aware, app-domain-agnostic transforms. They are pure
 logic: no React, no UI imports, no fetching, no kernel-client, no module imports.
 TypeScript engines may provide browser-side advisory transforms such as
-schema-to-form-spec, import classification, value adaptation, or formatting.
+field validation, value adaptation, derived expressions, or formatting.
 The active kernel path remains authoritative for persisted invariants. During
 the rewrite, each operation moves from the existing Rust/PostgreSQL path to
 generated SQL only after parity and caller cutover. When an advisory concern
