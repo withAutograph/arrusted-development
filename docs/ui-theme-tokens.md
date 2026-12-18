@@ -232,8 +232,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | `--tracking-micro`              | `0.08em`                                                              | Micro uppercase tracking                                                                          |
 | `--tracking-ui-tight`           | `-0.02em`                                                             | Tight display / title tracking (non-colliding with Tailwind's default `--tracking-tight`)         |
 | `--tracking-tight`              | `-0.02em`                                                             | Compatibility tight tracking token (Arrusted UI components read `--tracking-ui-tight`)            |
-| `--label-letter-spacing`        | `var(--tracking-label)`                                               | Letter spacing for micro / eyebrow labels                                                         |
-| `--label-text-transform`        | `uppercase`                                                           | Text transform for micro / eyebrow labels (`uppercase`, `none`, etc.)                             |
+| `--label-letter-spacing`        | `var(--tracking-micro)`                                               | Letter spacing for `Typography` `micro` labels                                                    |
+| `--label-text-transform`        | `uppercase`                                                           | Text transform for `Typography` `micro` labels (`uppercase`, `none`, etc.)                        |
 
 ---
 

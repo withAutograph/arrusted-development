@@ -5,7 +5,9 @@ import {
   Badge,
   ICON_NAMES,
   IconProvider,
+  PageTabs,
   StatusPill,
+  Surface,
   Tag,
   Typography,
   focusRing,
@@ -101,11 +103,34 @@ describe("IconProvider", () => {
     expect(screen.getByTestId("keys").textContent).toBe("Check,Search");
   });
 
-  it("forwards refs to default Heroicons and exports every ICON_NAMES entry", () => {
+  it("wires Surface and Badge to --border-width-default and PageTabs indicator to --border-width-emphasis", () => {
+    const { container } = render(
+      <div>
+        <Surface data-testid="surface">Content</Surface>
+        <Badge>Pill</Badge>
+        <PageTabs
+          value="a"
+          options={[
+            { id: "a", label: "Tab A" },
+            { id: "b", label: "Tab B" },
+          ]}
+          onChange={() => {}}
+        />
+      </div>,
+    );
+    expect(screen.getByTestId("surface").className).toContain("var(--border-width-default)");
+    expect(screen.getByText("Pill").className).toContain("var(--border-width-default)");
+    const indicator = container.querySelector('nav [aria-hidden="true"]') as HTMLElement | null;
+    expect(indicator?.style.height).toBe("var(--border-width-emphasis)");
+  });
+
+  it("forwards refs to default Heroicons and keeps Icons barrel strictly icon components", () => {
     const ref = createRef<SVGSVGElement>();
     render(<Icons.Close ref={ref} />);
     expect(ref.current).toBeInstanceOf(SVGSVGElement);
 
+    const exportedNames = Object.keys(Icons).sort();
+    expect(exportedNames).toEqual([...ICON_NAMES].sort());
     for (const name of ICON_NAMES) {
       expect(Icons[name]).toBeDefined();
     }

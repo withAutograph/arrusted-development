@@ -12,9 +12,9 @@ export type SurfaceProps = HTMLAttributes<HTMLElement> & {
 
 const appearanceClass: Record<SurfaceAppearance, string> = {
   outlined:
-    "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
+    "rounded-[var(--radius-panel)] border-[length:var(--border-width-default)] border-solid border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
   raised:
-    "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-card-soft)]",
+    "rounded-[var(--radius-panel)] border-[length:var(--border-width-default)] border-solid border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-card-soft)]",
 };
 
 export function Surface(props: SurfaceProps) {

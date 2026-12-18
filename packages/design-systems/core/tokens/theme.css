@@ -120,7 +120,7 @@
   --tracking-micro: 0.08em;
   --tracking-ui-tight: -0.02em;
   --tracking-tight: -0.02em;
-  --label-letter-spacing: var(--tracking-label);
+  --label-letter-spacing: var(--tracking-micro);
   --label-text-transform: uppercase;
 
   --space-px: 1px;

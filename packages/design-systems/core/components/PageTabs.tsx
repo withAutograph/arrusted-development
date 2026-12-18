@@ -211,8 +211,7 @@ export function PageTabs(props: PageTabsProps) {
         )}
         aria-hidden="true"
         style={{
-          // 2px = AG2's `h-0.5`. No matching token; single-consumer inline.
-          height: "2px",
+          height: "var(--border-width-emphasis)",
           width: `${indicatorStyle.width}px`,
           transform: indicatorStyle.transform,
         }}

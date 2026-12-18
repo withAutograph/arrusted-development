@@ -1,3 +1,5 @@
+"use client";
+
 /*
  * Core design-system icon barrel.
  *
@@ -54,15 +56,13 @@ import {
 } from "@heroicons/react/24/solid";
 import { createIcon } from "./provider";
 
-export {
-  ICON_NAMES,
-  IconProvider,
-  useIconMap,
-  type IconComponent,
-  type IconMap,
-  type IconName,
-  type IconProps,
-  type IconProviderProps,
+export type {
+  IconComponent,
+  IconMap,
+  IconName,
+  IconProps,
+  IconProviderProps,
+  SemanticIconComponent,
 } from "./provider";
 
 export const Undo = createIcon("Undo", ArrowUturnLeftIcon);
