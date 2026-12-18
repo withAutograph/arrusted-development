@@ -13,7 +13,7 @@ import { setManifestsSingleton } from "next/dist/server/app-render/manifests-sin
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrincipalSigner, PRINCIPAL_HEADER } from "../../policy/identity";
 import { createProtectedNextProxy } from "../../policy/next-request-ingress";
-import { nextAppConfig } from "../../../next-config/index.js";
+import { nextAppConfig } from "../../../arrusted/arrusted/src/next";
 
 const publicOrigin = "https://gateway.example.test:8443";
 const serviceHost = "sample.deployment-fixture.services.vercel-infra.com";

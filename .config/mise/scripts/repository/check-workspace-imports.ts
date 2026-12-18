@@ -82,7 +82,6 @@ const workspace = (context: BoundaryContext): Workspace => {
 const exactAliases = (context: BoundaryContext): Record<string, string> => ({
   "@contracts": join(context.packages, "contracts/index.ts"),
   "@kernel-client": join(context.packages, "kernel-client/index.ts"),
-  "@agent-foundation": join(context.packages, "agent-foundation/index.ts"),
   "@autograph/components": join(context.packages, "design-systems/core/components/index.ts"),
   "@autograph/compositions": join(context.packages, "design-systems/core/compositions/index.ts"),
   "@autograph/icons": join(context.packages, "design-systems/core/icons/index.ts"),

@@ -53,7 +53,8 @@ None of these steps may depend on a service we host.
 - See [docs/roadmap.md](roadmap.md) for the live keep/hold/cut disposition
   across workspace packages and docs:
   - **Cut:** `app-runtime`, `dashboard-agent-evals`, `platform-http`,
-    `platform-service-runtime`, `platform-microfrontends`, `rust-auth`,
+    `platform-service-runtime`, `platform-microfrontends`, `next-config`,
+    `agent-foundation`, `rust-auth`,
     `provisioning`, `protected-installer`, `integration-runtime`,
     `modules/integrations`, `agents/reference-resolution`, `csv-workspace`,
     `modules/source-import`, `domain-libs/*` + `engines/schema-catalog`
@@ -62,7 +63,7 @@ None of these steps may depend on a service we host.
   - **Kept for `0.2` / `0.3` / `1.0`:** `canvas`, `canvas-host`,
     `work-session-tools`, `currency-rates` (+ `engines/currency`),
     `modules/org-chart`, `playwright-config`, and `.storybook`.
-  - **Held for post-0.2 cleanup:** `packages/auth` and `next-config`.
+  - **Held for post-0.2 cleanup:** `packages/auth`.
 - Published npm distribution uses the unscoped `arrusted` package plus
   `@arrusted/cli-*` platform binaries (see [docs/roadmap.md](roadmap.md)).
 

@@ -12,7 +12,6 @@ export default defineConfig({
     environment: "jsdom",
     restoreMocks: true,
     include: [
-      "packages/agent-foundation/**/*.test.{ts,tsx}",
       "packages/design-systems/**/*.test.{ts,tsx}",
       "packages/engines/**/*.test.{ts,tsx}",
       "packages/kernel-client/**/*.test.{ts,tsx}",

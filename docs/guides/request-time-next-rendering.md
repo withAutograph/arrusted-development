@@ -1,7 +1,6 @@
 # Request-time rendering in generated Next apps
 
-Native Next apps use Cache Components and partial prefetching through
-`@autograph/next-config`. When adding authenticated forms or data views, keep
+Native Next apps use `nextAppConfig` from `arrusted/next`. When adding authenticated forms or data views, keep
 the static page shell synchronous and render request-dependent components
 inside a narrow `Suspense` boundary with a meaningful loading state.
 
