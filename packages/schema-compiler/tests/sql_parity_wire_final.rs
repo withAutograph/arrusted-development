@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::env;
+use support::connect_postgres;
 use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::GeneratedSqlFunction;
 use kernel::{
-    connect_postgres, ActiveSchemaRevision, App, AppId, AppliedChangeSet, ApplyChangeSet,
-    ApplyMode, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
+    ActiveSchemaRevision, App, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode,
+    CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
     CustomFieldValue, CustomerId, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
     KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey,
     RevertChangeSet, RowVersionWrite, Schema, SchemaVersion, VisibleRecord,
@@ -20,6 +20,7 @@ use schema_compiler::{
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
+use support::GeneratedSqlFunction;
 use uuid::Uuid;
 
 mod support;

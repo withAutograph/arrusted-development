@@ -1,11 +1,12 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::env;
+use support::connect_postgres;
+use support::trusted_human;
 
 use kernel::{
-    connect_postgres, AppId, ChangeSetDiff, ChangeSetDiffRequest, CustomerId, EnumOption,
-    EnumOptionId, Field, FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, Model,
-    ModelId, ModelKind, Schema, SchemaVersion,
+    AppId, ChangeSetDiff, ChangeSetDiffRequest, CustomerId, EnumOption, EnumOptionId, Field,
+    FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, Model, ModelId, ModelKind, Schema,
+    SchemaVersion,
 };
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
@@ -1412,10 +1413,6 @@ fn enum_audit_hydration_uses_each_event_change_sets_pinned_revision() {
         let original_diff: ChangeSetDiff =
             serde_json::from_value(original_diff_result["data"].clone())
                 .map_err(|error| format!("decode enum change-set diff: {error}"))?;
-        let rust_original_diff =
-            kernel::testing::change_set_diff(&mut client, &original_diff_request)
-                .map_err(|error| format!("Rust enum change-set diff: {error:?}"))?;
-        assert_eq!(original_diff, rust_original_diff);
         let original_status = original_diff
             .records
             .iter()
@@ -1445,10 +1442,6 @@ fn enum_audit_hydration_uses_each_event_change_sets_pinned_revision() {
         let renamed_diff: ChangeSetDiff =
             serde_json::from_value(renamed_diff_result["data"].clone())
                 .map_err(|error| format!("decode renamed enum diff: {error}"))?;
-        let rust_renamed_diff =
-            kernel::testing::change_set_diff(&mut client, &renamed_diff_request)
-                .map_err(|error| format!("Rust renamed enum diff: {error:?}"))?;
-        assert_eq!(renamed_diff, rust_renamed_diff);
         let renamed_priority = renamed_diff.records[0]
             .custom_fields
             .iter()
@@ -1481,9 +1474,6 @@ fn enum_audit_hydration_uses_each_event_change_sets_pinned_revision() {
         let history_entries: Vec<FieldHistoryEntry> =
             serde_json::from_value(history["data"].clone())
                 .map_err(|error| format!("decode enum field history: {error}"))?;
-        let rust_history = kernel::testing::field_history(&mut client, &history_request)
-            .map_err(|error| format!("Rust enum field history: {error:?}"))?;
-        assert_eq!(history_entries, rust_history);
         assert_eq!(history_entries.len(), 3);
         assert!(history_entries.iter().all(|entry| {
             entry.value == Some(kernel::FieldValue::Enum(EnumOptionId::from("active")))

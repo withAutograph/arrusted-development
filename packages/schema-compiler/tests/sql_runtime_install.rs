@@ -1,9 +1,10 @@
+mod support;
 use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-use kernel::connect_postgres;
 use serde_json::{json, Value};
+use support::connect_postgres;
 use uuid::Uuid;
 
 #[test]

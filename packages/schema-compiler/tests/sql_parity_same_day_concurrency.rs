@@ -1,25 +1,26 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::collections::BTreeMap;
 use std::env;
 use std::sync::{mpsc, Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
+use support::connect_postgres;
+use support::trusted_human;
 
-use kernel::testing::{
-    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
-    call_generated_sql, GeneratedSqlFunction,
-};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
-    CustomerId, ErrorEnvelope, Field, FieldId, FieldType, FieldValue, Model, ModelId, ModelKind,
-    RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId, CustomerId,
+    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, Model, ModelId, ModelKind, RecordKey,
+    RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras, SqlArtifactKind,
+};
+use support::{
+    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
+    call_generated_sql, GeneratedSqlFunction,
 };
 use uuid::Uuid;
 

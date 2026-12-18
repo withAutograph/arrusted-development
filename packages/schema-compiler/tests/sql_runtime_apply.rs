@@ -1,14 +1,14 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::collections::BTreeMap;
 use std::env;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use support::connect_postgres;
+use support::trusted_human;
 
-use kernel::testing::GeneratedSqlFunction;
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
     CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
     CustomFieldValue, CustomerId, EnumOption, EnumOptionId, Field, FieldId, FieldType, FieldValue,
     Model, ModelId, ModelKind, RecordKey, RowVersionWrite, Schema, SchemaElementLifecycle,
@@ -19,6 +19,7 @@ use schema_compiler::{
     NormalizedManifestExtras, SqlArtifactKind,
 };
 use serde_json::{json, Value};
+use support::GeneratedSqlFunction;
 use uuid::Uuid;
 
 fn field(id: &str, field_type: FieldType, required: bool) -> Field {

@@ -4,10 +4,9 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, normalize_identifier, AgentRunLedgerEntry, AgentRunStatusUpdate, AppId,
-    AppliedChangeSet, ApplyChangeSet, ChangeSetDiff, ChangeSetDiffRequest, CustomerId, DraftRecord,
+    normalize_identifier, AgentRunLedgerEntry, AgentRunStatusUpdate, AppId, AppliedChangeSet,
+    ApplyChangeSet, ChangeSetDiff, ChangeSetDiffRequest, CustomerId, DraftRecord,
     FieldHistoryEntry, FieldHistoryRequest, KernelError, ModelId, RecordId, RevertChangeSet,
     Schema, SchemaRevisionId, StoredAgentRun, VisibleRecord,
 };
@@ -21,6 +20,8 @@ use uuid::Uuid;
 
 use super::agent_run_scenarios::{AgentRunBackend, AgentRunEvidence};
 use super::parity_scenarios::ParityBackend;
+use super::postgres_connection::connect_postgres;
+use super::sql_parity::{call_generated_sql, GeneratedSqlFunction};
 
 pub struct GeneratedSqlBackend {
     client: Client,

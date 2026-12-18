@@ -1,12 +1,11 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fmt;
 use std::{env, result};
+use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
     AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeSetDiff, ChangeSetDiffRequest,
     ChangeType, ChangeTypeId, CustomerId, Field, FieldHistoryEntry, FieldHistoryRequest, FieldId,
@@ -24,6 +23,7 @@ use schema_compiler::{
     GeneratedQueryTransaction, NormalizedManifestExtras,
 };
 use serde_json::{json, Value};
+use support::{call_generated_sql, GeneratedSqlFunction};
 use uuid::Uuid;
 
 const APP_ID: &str = "query_app";
@@ -45,7 +45,7 @@ impl TestDatabase {
             }
             Err(error) => panic!("KERNEL_TEST_DATABASE_URL is invalid: {error}"),
         };
-        let mut client = kernel::connect_postgres(&database_url)
+        let mut client = support::connect_postgres(&database_url)
             .expect("connect generated SQL query parity test");
         let schema_name = format!("kernel_query_{}", Uuid::new_v4().simple());
         client

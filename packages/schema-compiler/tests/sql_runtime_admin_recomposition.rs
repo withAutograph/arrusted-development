@@ -1,11 +1,12 @@
+mod support;
 use std::env;
 
-use kernel::connect_postgres;
 use postgres::error::SqlState;
 use schema_compiler::{
     compile_sql_artifact_manifest, CompiledManifest, NormalizedManifestExtras, SqlArtifactKind,
 };
 use serde_json::{json, Value};
+use support::connect_postgres;
 use uuid::Uuid;
 
 struct RuntimeSqlFunction {

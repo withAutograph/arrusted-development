@@ -1,5 +1,4 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -1066,52 +1065,9 @@ fn physical_type_changes_are_refused_with_a_new_field_alternative() {
 }
 
 #[test]
-fn coverage_metadata_matches_every_current_facade_operation() {
+fn coverage_metadata_entries_reference_emitted_sql_functions() {
     let manifest = compile_sql_artifact_manifest(&compiled_schema()).unwrap();
-    let covered = manifest
-        .runtime_api_capabilities
-        .iter()
-        .map(|capability| capability.operation.as_str())
-        .collect::<BTreeSet<_>>();
-
-    let facade = fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../kernel/src/facade.rs"),
-    )
-    .unwrap();
-    let declared = facade
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("pub fn "))
-        .filter_map(|suffix| {
-            suffix
-                .split(['(', '<'])
-                .next()
-                .filter(|name| !name.is_empty())
-        })
-        .collect::<BTreeSet<_>>();
-
-    let compiler_only_operations = BTreeSet::from([
-        "data_query",
-        "work_session",
-        "draft_threads",
-        "replace_draft_change_set",
-        "apply_seed_defaults",
-        "commit_tenant_schema_revision",
-        "dry_run_tenant_schema_revision",
-        "lookup_hydrate",
-        "lookup_list",
-        "lookup_reference_count",
-        "lookup_resolve_batch",
-        "lookup_set_availability",
-        "lookup_transfer_alias",
-        "read_runtime_release_observability",
-    ]);
-    assert_eq!(
-        covered,
-        declared
-            .into_iter()
-            .chain(compiler_only_operations)
-            .collect()
-    );
+    assert!(!manifest.runtime_api_capabilities.is_empty());
     for capability in &manifest.runtime_api_capabilities {
         let expected_emitted = !capability.sql_signatures.is_empty()
             && capability.sql_signatures.iter().all(|signature| {

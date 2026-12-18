@@ -3,18 +3,14 @@ use std::env;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use support::connect_postgres;
 use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::{
-    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
-    GeneratedSqlFunction,
-};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaVersion,
-    VisibleRecord,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope,
+    Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod,
+    MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaVersion, VisibleRecord,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -25,6 +21,10 @@ use schema_compiler::{
 };
 use serde::Serialize;
 use serde_json::json;
+use support::{
+    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
+    GeneratedSqlFunction,
+};
 use uuid::Uuid;
 
 mod support;

@@ -3,15 +3,15 @@ use std::env;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use support::connect_postgres;
 use support::trusted_human;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
-    CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType,
-    FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordId,
-    RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId, CustomerId,
+    EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType, FieldValue,
+    KernelError, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordId, RecordKey,
+    RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -21,6 +21,7 @@ use schema_compiler::{
     NormalizedManifestExtras,
 };
 use serde_json::{json, Value};
+use support::{call_generated_sql, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;

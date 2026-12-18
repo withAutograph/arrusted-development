@@ -188,7 +188,6 @@ Rust compiler, validator, planner, and artifact verifier
         +--> SQL artifact manifest and checksum
         +--> non-destructive transition plan
         +--> generated PostgreSQL installation/runtime bundle
-        +--> parity and coverage ledgers
         |
         v
 PostgreSQL runtime API
@@ -536,16 +535,11 @@ not receive direct table or sequence DML. Definer helpers use fixed compiler
 search paths, authorize immutable principal-to-tenant bindings, pin schema
 hashes, and execute under forced RLS.
 
-The machine-readable operation ledger is
-[`sql-runtime-parity-coverage.json`](../packages/schema-compiler/tests/fixtures/sql-runtime-parity-coverage.json).
-It currently classifies all 34 Rust facade operations: 20 exact replacements,
-8 generated-client protocol replacements, 3 non-destructive retirement
-replacements, and 3 typed-activation replacements. All are at behavioral
-parity. The more detailed test inventory covers 291 kernel tests: 251 map to a
-generated SQL counterpart and 40 remain compiler, client, shared-wire,
-identifier, installer, or retired-Rust mechanics. The checked coverage test
-derives the inventory from current source tests and guards this documented
-baseline, so a count change cannot silently leave the canonical docs stale.
+The legacy Rust PostgreSQL storage engine (`packages/kernel/src/db.rs` and
+`packages/kernel/src/facade.rs`) has been retired: `packages/kernel` is a pure
+Rust contract/validation crate, and all live PostgreSQL execution is owned by
+the generated SQL runtime verified by the `sql_parity_*` and `sql_runtime_*`
+suites in `packages/schema-compiler/tests/`.
 
 ## Integrated Features
 
@@ -599,9 +593,9 @@ isolation, audit, latency/lock, and forward-recovery rehearsal is a completed
 release receipt; future releases must repeat the same proof for their exact
 immutable artifacts.
 
-Any new kernel facade operation, schema type, wire error, or behavior test must
-add or update a coverage-ledger entry and a generated counterpart before it can
-land. Unsupported constructs fail compilation; they are not silently omitted.
+Any new schema type, wire error, or SQL runtime behavior must add or update
+generated SQL test coverage before it can land. Unsupported constructs fail
+compilation; they are not silently omitted.
 
 ## Landing Steps
 

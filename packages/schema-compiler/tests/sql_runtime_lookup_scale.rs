@@ -1,14 +1,16 @@
+mod support;
 use std::collections::BTreeMap;
 use std::env;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant};
+use support::connect_postgres;
 
 use chrono::{Duration, NaiveDate};
 use kernel::{
-    connect_postgres, schema_hash, AppId, ApplyChangeSet, ApplyMode, CustomerId, Field, FieldId,
-    FieldType, FieldValue, LookupHydrateRequest, LookupHydrationReference, Model, ModelId,
-    ModelKind, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
+    schema_hash, AppId, ApplyChangeSet, ApplyMode, CustomerId, Field, FieldId, FieldType,
+    FieldValue, LookupHydrateRequest, LookupHydrationReference, Model, ModelId, ModelKind,
+    RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,

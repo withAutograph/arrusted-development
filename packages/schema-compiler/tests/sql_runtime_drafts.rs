@@ -1,13 +1,15 @@
+mod support;
 use kernel::{
-    connect_postgres, AppId, ChangeType, ChangeTypeId, CustomFieldDefinition,
-    CustomFieldDefinitionId, CustomFieldType, CustomerId, EnumOption, EnumOptionId, Field, FieldId,
-    FieldType, Model, ModelId, ModelKind, Schema, SchemaVersion,
+    AppId, ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId,
+    CustomFieldType, CustomerId, EnumOption, EnumOptionId, Field, FieldId, FieldType, Model,
+    ModelId, ModelKind, Schema, SchemaVersion,
 };
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras, SqlArtifactKind,
 };
 use serde_json::{json, Value};
+use support::connect_postgres;
 use uuid::Uuid;
 
 macro_rules! install_fixture {

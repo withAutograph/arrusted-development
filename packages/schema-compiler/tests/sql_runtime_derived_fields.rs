@@ -2,13 +2,14 @@
 //! generated PostgreSQL runtime: tenant authoring, validation, read-only
 //! writes, list projection, filters, ordering, aggregation and isolation.
 
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
+use support::connect_postgres;
+use support::trusted_human;
 
 use std::collections::BTreeMap;
 use std::env;
 
-use kernel::{connect_postgres, schema_hash, Schema, TenantSchemaRevisionResult};
+use kernel::{schema_hash, Schema, TenantSchemaRevisionResult};
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
 };

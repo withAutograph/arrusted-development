@@ -54,27 +54,8 @@ def select_packages(metadata, changed):
     return sorted(p['name'] for p in packages if p['id'] in affected and not directories[p['id']].is_relative_to(ROOT / 'apps'))
 
 
-def uses_kernel(metadata, selected):
-    packages = [p for p in metadata['packages'] if p['id'] in metadata['workspace_members']]
-    by_path = {str(Path(p['manifest_path']).resolve().parent): p for p in packages}
-    pending = [p for p in packages if p['name'] in selected]
-    visited = set()
-    while pending:
-        package = pending.pop()
-        if package['id'] in visited:
-            continue
-        visited.add(package['id'])
-        if package['name'] == 'kernel':
-            return True
-        for dep in package['dependencies']:
-            target = by_path.get(str(Path(dep['path']).resolve())) if dep.get('path') else None
-            if target:
-                pending.append(target)
-    return False
-
-
 def main():
-    fallback = ['test', '--workspace', '--features', 'kernel/testing']
+    fallback = ['test', '--workspace']
     args = fallback
     try:
         changed = json.loads(os.environ['CI_RUST_CHANGED_FILES'])
@@ -86,8 +67,6 @@ def main():
         if not selected:
             raise ValueError('no non-app crate selected')
         args = ['test'] + [item for package in selected for item in ('--package', package)]
-        if uses_kernel(metadata, selected):
-            args += ['--features', 'kernel/testing']
         print('Affected Rust workspace tests:', ', '.join(selected), flush=True)
     except (KeyError, ValueError, OSError, UnicodeError, subprocess.SubprocessError, json.JSONDecodeError) as error:
         print(f'Rust selection unavailable ({error}); running full workspace', file=sys.stderr, flush=True)

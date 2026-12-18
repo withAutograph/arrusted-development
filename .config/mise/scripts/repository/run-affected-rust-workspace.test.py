@@ -24,7 +24,6 @@ class RustSelectionTest(unittest.TestCase):
     def test_compiler_does_not_select_unrelated_workspace(self):
         selected = selector.select_packages(self.metadata, ['packages/schema-compiler/src/lib.rs'])
         self.assertEqual(selected, ['schema-compiler'])
-        self.assertTrue(selector.uses_kernel(self.metadata, selected))
 
     def test_kernel_and_embedded_fixture_select_consumers(self):
         for source in ['packages/kernel/src/lib.rs', 'packages/contracts/__fixtures__/wire-roundtrip.json']:
@@ -33,9 +32,6 @@ class RustSelectionTest(unittest.TestCase):
             self.assertIn('schema-compiler', selected)
             self.assertNotIn('hc', selected)
             self.assertNotIn('vendor', selected)
-
-    def test_independent_crate_does_not_enable_kernel_feature(self):
-        self.assertFalse(selector.uses_kernel(self.metadata, ['http-transport']))
 
     def test_unclassified_input_fails_closed(self):
         with self.assertRaises(ValueError):
@@ -61,7 +57,6 @@ class RustSelectionTest(unittest.TestCase):
             selector.main()
         self.assertEqual(execute.call_args.args[1], [
             'cargo', 'test', '--workspace',
-            '--features', 'kernel/testing',
         ])
 
 

@@ -2,11 +2,6 @@ use crate::error::ValidationIssue;
 
 pub const POSTGRES_IDENTIFIER_LIMIT: usize = 63;
 
-#[cfg(feature = "postgres-engine")]
-pub fn quote_identifier(identifier: &str) -> String {
-    format!("\"{}\"", identifier.replace('"', "\"\""))
-}
-
 pub fn normalize_identifier(input: &str) -> Result<String, ValidationIssue> {
     let mut output = String::new();
     let mut last_was_underscore = false;

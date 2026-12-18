@@ -1,16 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use support::connect_postgres;
 
 use chrono::NaiveDate;
-use kernel::testing::{
-    call_generated_sql, decode_generated_sql_result, DbError, GeneratedSqlFunction,
-};
 use kernel::{
-    connect_postgres, schema_hash, validate_schema, ActiveSchemaRevision, App, AppId,
-    ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId, CustomFieldEntry, CustomFieldValue,
-    CustomerId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError,
-    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
-    SchemaVersion,
+    schema_hash, validate_schema, ActiveSchemaRevision, App, AppId, ApplyChangeSet, ApplyMode,
+    ChangeType, ChangeTypeId, CustomFieldEntry, CustomFieldValue, CustomerId, ErrorDetail,
+    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
+    MoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema, SchemaVersion,
 };
 use postgres::Client;
 use rust_decimal::Decimal;
@@ -21,6 +18,7 @@ use schema_compiler::{
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
+use support::{call_generated_sql, decode_generated_sql_result, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;
@@ -371,12 +369,8 @@ fn validation_error_envelope_is_rust_validation_and_client_decoder_only() {
 }
 
 #[test]
-fn idempotency_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
+fn idempotency_db_error_envelope_is_client_decoder_only() {
     with_serde_only(|client| {
-        let source = KernelError::from(DbError::IdempotencyConflict {
-            key: "request-1".to_string(),
-        })
-        .into_envelope();
         let expected = ErrorEnvelope {
             code: "idempotency_conflict".to_string(),
             message: "Idempotency key was reused for a different request".to_string(),
@@ -387,20 +381,13 @@ fn idempotency_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
             }],
         };
 
-        assert_eq!(source, expected);
         assert_eq!(transport_error(client, &expected), expected);
     });
 }
 
 #[test]
-fn unique_field_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
+fn unique_field_db_error_envelope_is_client_decoder_only() {
     with_serde_only(|client| {
-        let source = KernelError::from(DbError::UniqueFieldConflict {
-            model: "employee".to_string(),
-            field: "ref".to_string(),
-            value: "EMP-1".to_string(),
-        })
-        .into_envelope();
         let expected = ErrorEnvelope {
             code: "unique_field_conflict".to_string(),
             message: "Unique field value already exists".to_string(),
@@ -423,35 +410,26 @@ fn unique_field_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
             ],
         };
 
-        assert_eq!(source, expected);
         assert_eq!(transport_error(client, &expected), expected);
     });
 }
 
 #[test]
-fn serialization_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
+fn serialization_db_error_envelope_is_client_decoder_only() {
     with_serde_only(|client| {
-        let source = serde_json::from_str::<Value>("{").unwrap_err();
-        let source = KernelError::from(DbError::Serde(source)).into_envelope();
         let expected = ErrorEnvelope {
             code: "serialization_error".to_string(),
             message: "Kernel serialization failed".to_string(),
             details: vec![],
         };
 
-        assert_eq!(source, expected);
         assert_eq!(transport_error(client, &expected), expected);
     });
 }
 
 #[test]
-fn schema_drift_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
+fn schema_drift_db_error_envelope_is_client_decoder_only() {
     with_serde_only(|client| {
-        let source = KernelError::from(DbError::SchemaDrift {
-            object: "change_set.status".to_string(),
-            details: "expected mainline/draft/discarded".to_string(),
-        })
-        .into_envelope();
         let expected = ErrorEnvelope {
             code: "schema_drift".to_string(),
             message: "Schema drift detected".to_string(),
@@ -462,25 +440,19 @@ fn schema_drift_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
             }],
         };
 
-        assert_eq!(source, expected);
         assert_eq!(transport_error(client, &expected), expected);
     });
 }
 
 #[test]
-fn bare_db_error_envelope_is_rust_mapping_and_client_decoder_only() {
+fn bare_db_error_envelope_is_client_decoder_only() {
     with_serde_only(|client| {
-        let source = KernelError::from(DbError::RevertConflict {
-            details: "target is not the current tip".to_string(),
-        })
-        .into_envelope();
         let expected = ErrorEnvelope {
             code: "revert_conflict".to_string(),
             message: "target is not the current tip".to_string(),
             details: vec![],
         };
 
-        assert_eq!(source, expected);
         assert_eq!(transport_error(client, &expected), expected);
     });
 }
@@ -596,11 +568,6 @@ const SERDE_OR_DECODER_ONLY_CONTRACTS: &[&str] = &[
     "app_contract_round_trips_through_json",
     "custom_field_entries_serialize_as_field_type_value_objects",
     "error_envelope_preserves_machine_readable_validation_details",
-    "db_error_envelope_uses_stable_machine_readable_codes",
-    "unique_field_conflict_envelope_carries_generic_structured_details",
-    "db_error_envelope_strips_internal_error_details",
-    "db_error_envelope_preserves_schema_drift_detail_shape",
-    "db_error_envelope_preserves_bare_details_shape",
     "record_ids_serialize_as_uuids_not_freeform_strings",
     "apply_contract_round_trips_through_json",
     "apply_contract_rejects_removed_reason_field",

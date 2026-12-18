@@ -54,8 +54,8 @@ local lint = new Mapping<String, Step> {
 local kernelLint = new Mapping<String, Step> {
   ["lint:kernel"] = new Step {
     glob = rustFilesGlob
-    check = "cargo clippy --workspace --all-targets --features kernel/testing -- -D warnings"
-    fix = "cargo clippy --workspace --all-targets --features kernel/testing --fix --allow-dirty --allow-staged -- -D warnings"
+    check = "cargo clippy --workspace --all-targets -- -D warnings"
+    fix = "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings"
   }
 }
 
@@ -125,7 +125,7 @@ local rustCheck = new Mapping<String, Step> {
     // Keep compilation-based Rust checks in one process lane. Running Cargo
     // check, clippy, and typegen concurrently makes them contend for the same
     // target directory; clippy already checks the workspace while covering
-    // every target and the testing-only kernel surface.
+    // every target.
     check = "mise //:kernel:check"
   }
 }

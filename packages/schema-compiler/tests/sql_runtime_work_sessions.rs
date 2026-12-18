@@ -657,7 +657,7 @@ fn sessions_save_racing_ordinary_apply_detects_versions_and_drops_revived_gone_e
         let (sender, receiver) = std::sync::mpsc::channel();
         let save = std::thread::spawn(move || {
             let mut client =
-                kernel::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap())
+                support::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap())
                     .unwrap();
             client.batch_execute(&format!("set search_path to {schema}; set session authorization {principal}; set kernel.actor_id='human'; set statement_timeout='30s'")).unwrap();
             let pid: i32 = client
@@ -759,7 +759,7 @@ fn sessions_concurrent_reads_keep_revision_and_record_entries_together() {
     let session_id = f.session_id.clone();
     let reader = std::thread::spawn(move || {
         let mut client =
-            kernel::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+            support::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
         client.batch_execute(&format!("set search_path to {schema}; set session authorization {principal}; set kernel.actor_id='human'")).unwrap();
         for _ in 0..40 {
             let result:Value=client.query_one("select kernel_work_session($1::jsonb)",&[&json!({"app_id":APP,"customer_id":CUSTOMER,"schema_version":VERSION,"session_id":session_id,"operation":"get"})]).unwrap().get(0);
@@ -1289,7 +1289,7 @@ fn sessions_install_preserves_legacy_rows_outside_a_repeatable_read_snapshot() {
         .get(0);
     assert_eq!(before_insert, 0);
     let url = std::env::var("KERNEL_TEST_DATABASE_URL").unwrap();
-    let mut writer = kernel::connect_postgres(&url).unwrap();
+    let mut writer = support::connect_postgres(&url).unwrap();
     writer
         .batch_execute(&format!(
             r#"set search_path to {}; insert into work_session values(1, '{{"draft":true}}')"#,
@@ -1326,7 +1326,7 @@ fn sessions_install_cannot_clean_up_a_concurrent_legacy_insert() {
         .batch_execute("begin; insert into work_session values(1, '{}')")
         .unwrap();
     let url = std::env::var("KERNEL_TEST_DATABASE_URL").unwrap();
-    let mut installer = kernel::connect_postgres(&url).unwrap();
+    let mut installer = support::connect_postgres(&url).unwrap();
     installer
         .batch_execute(&format!(
             "set search_path to {}; set lock_timeout='100ms'",
@@ -1438,7 +1438,7 @@ fn sessions_duplicate_copies_one_source_revision() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let duplicate = std::thread::spawn(move || {
         let mut client =
-            kernel::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+            support::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
         client.batch_execute(&format!("set search_path to {schema}; set session authorization {principal}; set kernel.actor_id='human'; set statement_timeout='30s'")).unwrap();
         let pid: i32 = client
             .query_one("select pg_backend_pid()", &[])
@@ -1453,7 +1453,7 @@ fn sessions_duplicate_copies_one_source_revision() {
         .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     let mut observer =
-        kernel::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+        support::connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
     let start = std::time::Instant::now();
     let waiting = loop {
         let waiting: bool = observer.query_one("select exists(select 1 from pg_locks where pid=$1 and locktype='advisory' and not granted)", &[&pid]).unwrap().get(0);

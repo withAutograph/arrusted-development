@@ -158,11 +158,9 @@ describe("git hook gate topology", () => {
   });
 
   test("exposes Rust Clippy autofixes only through the hk fix hook", () => {
+    expect(config).toContain('check = "cargo clippy --workspace --all-targets -- -D warnings"');
     expect(config).toContain(
-      'check = "cargo clippy --workspace --all-targets --features kernel/testing -- -D warnings"',
-    );
-    expect(config).toContain(
-      'fix = "cargo clippy --workspace --all-targets --features kernel/testing --fix --allow-dirty --allow-staged -- -D warnings"',
+      'fix = "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings"',
     );
     expect(config).toContain('      ...kernelLint\n    }\n  }\n  ["pre-commit"]');
     expect(config).not.toMatch(/\["pre-commit"\][\s\S]*?\.\.\.kernelLint/u);
@@ -274,7 +272,8 @@ describe("git hook gate topology", () => {
   });
 
   test("ignores a commented decoy when the Konsistent command is disabled", () => {
-    const command = 'check = "bash .config/mise/scripts/repository/check-konsistent-affected.sh {{ files }}"';
+    const command =
+      'check = "bash .config/mise/scripts/repository/check-konsistent-affected.sh {{ files }}"';
     const weakened = config.replace(command, `check = "true"\n    // ${command}`);
     expect(() => validateGitHookGates(weakened)).toThrow(
       "Konsistent gate must cover all governed application and package sources",

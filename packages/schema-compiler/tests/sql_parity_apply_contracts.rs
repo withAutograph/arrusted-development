@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 use std::env;
+use support::connect_postgres;
 use support::trusted_human;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
     CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType,
     CustomFieldValue, CustomerId, EnumOption, EnumOptionId, ErrorDetail, ErrorEnvelope, Field,
     FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RecordKey,
@@ -17,6 +17,7 @@ use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras,
 };
+use support::{call_generated_sql, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;

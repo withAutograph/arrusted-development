@@ -1,10 +1,11 @@
+mod support;
 use std::collections::BTreeSet;
 use std::env;
+use support::connect_postgres;
 
 use kernel::{
-    connect_postgres, AppId, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldType,
-    CustomerId, EnumOption, EnumOptionId, Field, FieldId, FieldType, Model, ModelId, ModelKind,
-    Schema, SchemaVersion,
+    AppId, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldType, CustomerId, EnumOption,
+    EnumOptionId, Field, FieldId, FieldType, Model, ModelId, ModelKind, Schema, SchemaVersion,
 };
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
