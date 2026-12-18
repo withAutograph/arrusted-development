@@ -91,12 +91,18 @@ export function computeViewportForBoundsAtScale(args: {
 export function buildExpandFocusNodeIds(args: {
   nodeId: string;
   parentMap: Map<string, string>;
+  parentsMap?: Map<string, string[]>;
   childrenMap: Map<string, string[]>;
 }): Set<string> {
-  const { nodeId, parentMap, childrenMap } = args;
+  const { nodeId, parentMap, parentsMap, childrenMap } = args;
   const focusNodeIds = new Set<string>([nodeId]);
-  const parentId = parentMap.get(nodeId);
-  if (parentId) focusNodeIds.add(parentId);
+  const parents = parentsMap?.get(nodeId);
+  if (parents && parents.length > 0) {
+    for (const parentId of parents) focusNodeIds.add(parentId);
+  } else {
+    const parentId = parentMap.get(nodeId);
+    if (parentId) focusNodeIds.add(parentId);
+  }
   for (const childId of childrenMap.get(nodeId) ?? []) focusNodeIds.add(childId);
   return focusNodeIds;
 }

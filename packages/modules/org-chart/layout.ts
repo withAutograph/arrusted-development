@@ -3,6 +3,7 @@
 
 import { useMemo } from "react";
 
+import { computeDagLayout } from "./dag-layout";
 import type { DynamicFieldValue, OrgChartAtom, OrgChartNodeKind } from "./types";
 
 const DEFAULT_VISIBLE_FIELDS: string[] = ["title", "group", "avatarUrl", "metric"];
@@ -112,9 +113,18 @@ export type OrgChartLayoutBounds = {
  */
 export type OrgChartLayoutDirection = "top-to-bottom" | "left-to-right" | "right-to-left";
 
+/**
+ * Graph layout engine. `"tree"` (the default) uses the classic org-chart
+ * single-parent tree layout. `"dag"` runs a layered flowchart layout that
+ * preserves multiple parents per node and throws on cycles.
+ */
+export type OrgChartLayoutMode = "tree" | "dag";
+
 export type OrgChartLayoutOptions = {
   /** Defaults to `top-to-bottom`. */
   direction?: OrgChartLayoutDirection;
+  /** Defaults to `"tree"`. */
+  layoutMode?: OrgChartLayoutMode;
   /**
    * Fixed box for every node. Omit to keep the built-in card sizes
    * (240px wide, height by node kind and slot mode).
@@ -277,6 +287,7 @@ export type OrgChartLayoutResult = {
   nodes: OrgChartLayoutNode[];
   edges: OrgChartLayoutEdge[];
   parentMap: Map<string, string>;
+  parentsMap: Map<string, string[]>;
   childrenMap: Map<string, string[]>;
   bounds: OrgChartLayoutBounds;
 };
@@ -298,6 +309,7 @@ export function useOrgChartLayout(
   options: OrgChartLayoutOptions = DEFAULT_LAYOUT_OPTIONS,
 ): OrgChartLayoutResult {
   const direction = options.direction ?? "top-to-bottom";
+  const layoutMode = options.layoutMode ?? "tree";
   const fixedWidth = options.nodeSize?.width;
   const fixedHeight = options.nodeSize?.height;
   const siblingGap = options.siblingGap;
@@ -316,6 +328,7 @@ export function useOrgChartLayout(
         slotMap,
         {
           direction,
+          layoutMode,
           nodeSize:
             fixedWidth != null && fixedHeight != null
               ? { width: fixedWidth, height: fixedHeight }
@@ -335,6 +348,7 @@ export function useOrgChartLayout(
       showNodeInsights,
       slotMap,
       direction,
+      layoutMode,
       fixedWidth,
       fixedHeight,
       siblingGap,
@@ -375,14 +389,49 @@ export function computeOrgChartLayout(
       nodes: [],
       edges: [],
       parentMap: new Map<string, string>(),
+      parentsMap: new Map<string, string[]>(),
       childrenMap: new Map<string, string[]>(),
       bounds: getEmptyBounds(),
     };
   }
 
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+  const collapsibleDepth = resolveCollapsibleDepth(options.collapsibleDepth);
+
+  if (options.layoutMode === "dag") {
+    const dag = computeDagLayout({
+      nodes,
+      links,
+      expandedNodes,
+      collapsibleDepth,
+      direction,
+      isVertical,
+      spacing,
+      nodeWidth,
+      heightOf,
+      mainSizeOf,
+      crossSizeOf,
+      getStableNodeLabel,
+    });
+    return assembleLayoutResult({
+      ...dag,
+      nodeMap,
+      expandedNodes,
+      collapsibleDepth,
+      direction,
+      nodeWidth,
+      heightOf,
+      visibleFields,
+      effectiveDate,
+      filterActive,
+      showSlots,
+      slotMap,
+    });
+  }
+
   const childrenMap = new Map<string, string[]>();
   const parentMap = new Map<string, string>();
+  const parentsMap = new Map<string, string[]>();
 
   for (const link of links) {
     const existing = childrenMap.get(link.from);
@@ -392,6 +441,7 @@ export function computeOrgChartLayout(
       childrenMap.set(link.from, [link.to]);
     }
     parentMap.set(link.to, link.from);
+    parentsMap.set(link.to, [link.from]);
   }
 
   sortChildrenByStableLabel(childrenMap, nodeMap);
@@ -437,7 +487,6 @@ export function computeOrgChartLayout(
     computeMetrics(root.id, 0);
   }
 
-  const collapsibleDepth = resolveCollapsibleDepth(options.collapsibleDepth);
   const alwaysVisibleDepth = collapsibleDepth + 1;
   const visibleNodeIds = new Set<string>();
   const isVisible = (nodeId: string): boolean => {
@@ -613,6 +662,74 @@ export function computeOrgChartLayout(
     }
   }
 
+  return assembleLayoutResult({
+    parentMap,
+    parentsMap,
+    childrenMap,
+    depths,
+    descendantCounts,
+    visibleNodes,
+    visibleLinks,
+    layoutBoxes,
+    nodeMap,
+    expandedNodes,
+    collapsibleDepth,
+    direction,
+    nodeWidth,
+    heightOf,
+    visibleFields,
+    effectiveDate,
+    filterActive,
+    showSlots,
+    slotMap,
+  });
+}
+
+type AssembleLayoutInput = {
+  parentMap: Map<string, string>;
+  parentsMap: Map<string, string[]>;
+  childrenMap: Map<string, string[]>;
+  depths: Map<string, number>;
+  descendantCounts: Map<string, number>;
+  visibleNodes: OrgChartNode[];
+  visibleLinks: OrgChartLink[];
+  layoutBoxes: Map<string, { x: number; y: number; width: number; height: number }>;
+  nodeMap: Map<string, OrgChartNode>;
+  expandedNodes: Set<string>;
+  collapsibleDepth: number;
+  direction: OrgChartLayoutDirection;
+  nodeWidth: number;
+  heightOf: (node: OrgChartNode) => number;
+  visibleFields: string[];
+  effectiveDate: string;
+  filterActive: boolean;
+  showSlots: boolean;
+  slotMap: Map<string, OrgChartAtom>;
+};
+
+function assembleLayoutResult(input: AssembleLayoutInput): OrgChartLayoutResult {
+  const {
+    parentMap,
+    parentsMap,
+    childrenMap,
+    depths,
+    descendantCounts,
+    visibleNodes,
+    visibleLinks,
+    layoutBoxes,
+    nodeMap,
+    expandedNodes,
+    collapsibleDepth,
+    direction,
+    nodeWidth,
+    heightOf,
+    visibleFields,
+    effectiveDate,
+    filterActive,
+    showSlots,
+    slotMap,
+  } = input;
+
   const layoutNodes: OrgChartLayoutNode[] = visibleNodes.map((node) => {
     const box = layoutBoxes.get(node.id) ?? {
       x: 0,
@@ -695,6 +812,7 @@ export function computeOrgChartLayout(
       nodes: [],
       edges: layoutEdges,
       parentMap,
+      parentsMap,
       childrenMap,
       bounds: getEmptyBounds(),
     };
@@ -718,6 +836,7 @@ export function computeOrgChartLayout(
     nodes: layoutNodes,
     edges: layoutEdges,
     parentMap,
+    parentsMap,
     childrenMap,
     bounds: {
       minX,
