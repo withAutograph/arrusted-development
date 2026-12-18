@@ -1,4 +1,8 @@
-export { createSingleOrganizationAuth } from "../../../../auth/single-organization";
+export {
+  createSingleOrganizationAuth,
+  type ResetPasswordEmailPayload,
+  type SingleOrganizationAuthConfig,
+} from "../../../../auth/single-organization";
 export {
   canvasCorsHeaders,
   canvasFrameOrigins,
