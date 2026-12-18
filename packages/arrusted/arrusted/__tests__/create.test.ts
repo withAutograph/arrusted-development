@@ -32,6 +32,8 @@ describe("arrusted create", () => {
   it("slugifies app IDs and package names and validates GitHub repo identifiers", () => {
     expect(slugifyAppId("Two-Shop Bakery Tracker")).toBe("two_shop_bakery_tracker");
     expect(slugifyAppId("123 Ops")).toBe("app_123_ops");
+    expect(slugifyAppId("Settings")).toBe("app_settings");
+    expect(slugifyAppId("API")).toBe("app_api");
     expect(slugifyAppId("!!!")).toBe("starter");
 
     expect(slugifyPackageName("Two-Shop Bakery Tracker")).toBe("two-shop-bakery-tracker");
@@ -135,6 +137,9 @@ describe("arrusted create", () => {
     expect(existsSync(path.join(targetDir, "AGENTS.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, "CLAUDE.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, ".cursor/rules/arrusted.mdc"))).toBe(true);
+    const vercelIgnore = readFileSync(path.join(targetDir, ".vercelignore"), "utf8");
+    expect(vercelIgnore).toContain(".env.*");
+    expect(vercelIgnore).toContain(".local/");
 
     // No monorepo test files copied into starter features/.
     expect(existsSync(path.join(targetDir, "features/records/record-entry.test.tsx"))).toBe(false);

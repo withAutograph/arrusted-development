@@ -214,6 +214,10 @@ function buildStarterGitignore(): string {
   ].join("\n");
 }
 
+function buildStarterVercelIgnore(): string {
+  return [".env", ".env.*", ".local/", ".generated/", ".next/", "node_modules/", ""].join("\n");
+}
+
 function buildStarterAppCue(appId: string, label: string): string {
   return [
     "package schema",
@@ -390,6 +394,8 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   }
   const deploy = options.deploy ?? true;
 
+  const { starterDir, skillsDir } = resolveStarterSources(options.starterDirectory);
+
   const targetDir = path.resolve(options.directory);
   if (existsSync(targetDir)) {
     const stat = lstatSync(targetDir);
@@ -402,8 +408,6 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   } else {
     mkdirSync(targetDir, { recursive: true });
   }
-
-  const { starterDir, skillsDir } = resolveStarterSources(options.starterDirectory);
   const starterFilter = (src: string) =>
     !/\.test\.tsx?$/u.test(src) &&
     path.basename(src) !== "__tests__" &&
@@ -460,6 +464,7 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   );
   writeFileSync(path.join(targetDir, "tsconfig.json"), buildStarterTsConfig(), "utf8");
   writeFileSync(path.join(targetDir, ".gitignore"), buildStarterGitignore(), "utf8");
+  writeFileSync(path.join(targetDir, ".vercelignore"), buildStarterVercelIgnore(), "utf8");
   writeFileSync(path.join(targetDir, "AGENTS.md"), buildAgentsMd(name), "utf8");
   writeFileSync(path.join(targetDir, "CLAUDE.md"), buildClaudeMd(), "utf8");
 
