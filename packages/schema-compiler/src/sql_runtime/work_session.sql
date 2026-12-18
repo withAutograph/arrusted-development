@@ -512,11 +512,15 @@ begin
           where not coalesce((t.value->>'resolved')::boolean, false)
             and t.value->>'kind' is distinct from 'save_request'
             and (
-              not (coalesce(t.value->'anchor', '{}'::jsonb) ?& array['model_id', 'record_id'])
+              not (coalesce(t.value->'anchor', '{}'::jsonb) ? 'model_id')
               or exists (
                 select 1 from jsonb_array_elements(live) e
                 where e->>'model_id' = t.value->'anchor'->>'model_id'
-                  and e->>'record_id' = t.value->'anchor'->>'record_id'
+                  and (
+                    not (t.value->'anchor' ? 'record_id')
+                    or coalesce(t.value->'anchor'->>'record_id', '') = ''
+                    or e->>'record_id' = t.value->'anchor'->>'record_id'
+                  )
                   and (
                     not (t.value->'anchor' ? 'field_id')
                     or coalesce(t.value->'anchor'->>'field_id', '') = ''

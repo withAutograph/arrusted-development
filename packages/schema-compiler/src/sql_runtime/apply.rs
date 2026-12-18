@@ -781,7 +781,7 @@ begin
       old_values := case when old_row is null then null else kernel_apply_policy_record_values(kernel_apply_snapshot(old_row, model), old_row->'custom_fields', old_row->'metadata', old_row->'many_relations') end;
       new_values := kernel_apply_policy_record_values(kernel_apply_snapshot(row_json, model), row_json->'custom_fields', row_json->'metadata', row_json->'many_relations');
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
-      elsif replay_write ? 'new_record_id' and replay_write->'new_record_id' <> 'null'::jsonb then operation := 'create'; fields := kernel_apply_policy_write_fields(replay_write);
+      elsif not (replay_write ? 'record_key' and replay_write->'record_key' <> 'null'::jsonb) then operation := 'create'; fields := kernel_apply_policy_write_fields(replay_write);
       else operation := 'update'; fields := kernel_apply_policy_write_fields(replay_write); end if;
       if operation = 'delete' then
         select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
@@ -3780,7 +3780,7 @@ begin
           where key <> '$id' and value <> 'null'::jsonb
             and (key <> '$metadata' or (jsonb_typeof(predecessor_json->'metadata') = 'object' and predecessor_json->'metadata' <> '{}'::jsonb))
         ) keys;
-      elsif write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb then
+      elsif not (write ? 'record_key' and write->'record_key' <> 'null'::jsonb) then
         policy_operation := 'create';
         select coalesce(jsonb_agg(distinct to_jsonb(k) order by to_jsonb(k)), jsonb_build_array('$id'))
         into policy_read_fields
