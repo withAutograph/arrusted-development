@@ -225,7 +225,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       (await identity.grant(String(rotated.json!.access_token), "work_session")).actor.actorId,
     ).toBe(actorId);
 
-    // Reusing the rotated-away refresh token must fail.
+    // Reusing the rotated-away refresh token must fail and revoke the family.
     const reused = await call(r, "POST", "/api/auth/oauth2/token", {
       origin: false,
       form: {
@@ -237,9 +237,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     });
     expect(reused.response.status).toBe(400);
 
-    // Removing membership blocks subsequent refresh issuance.
-    await pool.query('delete from "member" where "userId" = $1', [actorId]);
-    const afterLoss = await call(r, "POST", "/api/auth/oauth2/token", {
+    const familyRevoked = await call(r, "POST", "/api/auth/oauth2/token", {
       origin: false,
       form: {
         grant_type: "refresh_token",
@@ -248,8 +246,31 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
         resource: RESOURCE,
       },
     });
+    expect(familyRevoked.response.status).toBe(400);
+
+    // Mint a fresh live grant, then remove membership so we test membership loss
+    // against a live refresh token rather than the already-revoked family.
+    const fresh = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    expect(fresh.token?.response.status, fresh.token?.text).toBe(200);
+    const liveRefresh = String(fresh.token!.json!.refresh_token);
+
+    await pool.query('delete from "member" where "userId" = $1', [actorId]);
+    const afterLoss = await call(r, "POST", "/api/auth/oauth2/token", {
+      origin: false,
+      form: {
+        grant_type: "refresh_token",
+        refresh_token: liveRefresh,
+        client_id: clientId,
+        resource: RESOURCE,
+      },
+    });
     expect(afterLoss.response.status).toBeGreaterThanOrEqual(400);
-  });
+  }, 60_000);
 
   test("revoking the grant refuses unexpired tokens, revokes refresh tokens, and blocks prior codes", async () => {
     const { r, cookie, pool, identity } = await createHarness();
