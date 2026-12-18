@@ -317,11 +317,49 @@ function agentLaunchCommand(agent: CreateAgent): string {
   return "claude";
 }
 
+function buildStarterReadme(name: string, appId: string): string {
+  return [
+    `# ${name}`,
+    "",
+    "Built with [`arrusted`](https://www.npmjs.com/package/arrusted).",
+    "",
+    "## Local setup",
+    "",
+    "1. Install dependencies:",
+    "   ```sh",
+    "   bun install",
+    "   ```",
+    "2. Copy `.env.example` to `.env.local` and `.env.migrate.example` to `.env.migrate`, then set:",
+    "   - `MIGRATION_DATABASE_URL` in `.env.migrate` (direct PostgreSQL owner URL; never put in `.env.local` or Vercel)",
+    "   - `APP_DATABASE_URL` and `BETTER_AUTH_SECRET` (32+ chars) in `.env.local`",
+    "3. Compile schema, run the initial migration, and start the dev server:",
+    "   ```sh",
+    "   bun run compile",
+    "   bun --env-file=.env.local --env-file=.env.migrate run migrate",
+    "   bun run dev",
+    "   ```",
+    "4. Sign up as the first owner account, then close public sign-up (`APP_ALLOW_SIGN_UP=false`). Add teammates with:",
+    "   ```sh",
+    `   bun run people add <email> --org ${appId}`,
+    "   ```",
+    "",
+    "## Agent workflows",
+    "",
+    "See `AGENTS.md`, `BRIEF.md`, and `.agents/skills/` (`design-app`, `add-section`, `add-integration`, `deploy`).",
+    "",
+  ].join("\n");
+}
+
+function shellQuotePath(value: string): string {
+  if (/^[a-zA-Z0-9._/@:-]+$/u.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
 function replaceInFile(filePath: string, replacements: ReadonlyArray<[string, string]>): void {
   if (!existsSync(filePath)) return;
   let content = readFileSync(filePath, "utf8");
   for (const [target, replacement] of replacements) {
-    content = content.replaceAll(target, replacement);
+    content = content.replaceAll(target, () => replacement);
   }
   writeFileSync(filePath, content, "utf8");
 }
@@ -465,6 +503,7 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   writeFileSync(path.join(targetDir, "tsconfig.json"), buildStarterTsConfig(), "utf8");
   writeFileSync(path.join(targetDir, ".gitignore"), buildStarterGitignore(), "utf8");
   writeFileSync(path.join(targetDir, ".vercelignore"), buildStarterVercelIgnore(), "utf8");
+  writeFileSync(path.join(targetDir, "README.md"), buildStarterReadme(name, appId), "utf8");
   writeFileSync(path.join(targetDir, "AGENTS.md"), buildAgentsMd(name), "utf8");
   writeFileSync(path.join(targetDir, "CLAUDE.md"), buildClaudeMd(), "utf8");
 
@@ -496,28 +535,42 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   let githubCreated = false;
 
   if (git) {
-    exec("git", ["init"], { cwd: targetDir });
-    exec("git", ["add", "-A"], { cwd: targetDir });
-    exec("git", ["commit", "-m", `chore: scaffold ${name} with arrusted create`], {
-      cwd: targetDir,
-    });
-    gitInitialized = true;
+    try {
+      exec("git", ["init"], { cwd: targetDir });
+      exec("git", ["add", "-A"], { cwd: targetDir });
+      exec("git", ["commit", "-m", `chore: scaffold ${name} with arrusted create`], {
+        cwd: targetDir,
+      });
+      gitInitialized = true;
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `App files were created in ${targetDir}, but git initialization/commit failed (${detail}). Configure git user.name/user.email if needed, then run git add/commit inside ${shellQuotePath(targetDir)}.`,
+      );
+    }
 
     if (github) {
-      exec(
-        "gh",
-        ["repo", "create", github, "--private", "--source=.", "--remote=origin", "--push"],
-        {
-          cwd: targetDir,
-        },
-      );
-      githubCreated = true;
+      try {
+        exec(
+          "gh",
+          ["repo", "create", github, "--private", "--source=.", "--remote=origin", "--push"],
+          {
+            cwd: targetDir,
+          },
+        );
+        githubCreated = true;
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `App files and initial git commit were created in ${targetDir}, but \`gh repo create ${github}\` failed (${detail}). Run \`gh auth login\` or choose a free repo name, then push from ${shellQuotePath(targetDir)}.`,
+        );
+      }
     }
   }
 
   const relDir = path.relative(process.cwd(), targetDir) || ".";
   const nextSteps = [
-    `cd ${relDir}`,
+    `cd ${shellQuotePath(relDir)}`,
     "bun install",
     `${agentLaunchCommand(agent)}  # then ask: "Read BRIEF.md and AGENTS.md, then follow .agents/skills/design-app/SKILL.md to design and build this app."`,
   ];

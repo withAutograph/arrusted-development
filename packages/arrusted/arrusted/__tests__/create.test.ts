@@ -134,6 +134,10 @@ describe("arrusted create", () => {
     const claudeLink = path.join(targetDir, ".claude/skills");
     expect(lstatSync(claudeLink).isSymbolicLink()).toBe(true);
     expect(readlinkSync(claudeLink)).toBe("../.agents/skills");
+    expect(existsSync(path.join(targetDir, "README.md"))).toBe(true);
+    expect(readFileSync(path.join(targetDir, "README.md"), "utf8")).toContain(
+      "bun run people add <email> --org two_shop_bakery_tracker",
+    );
     expect(existsSync(path.join(targetDir, "AGENTS.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, "CLAUDE.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, ".cursor/rules/arrusted.mdc"))).toBe(true);
@@ -243,5 +247,33 @@ describe("arrusted create", () => {
       agent: "cursor",
       deploy: false,
     });
+  });
+
+  it("handles $ replacement sequences in app names, spaces in directory paths, and actionable gh failure recovery", () => {
+    const parent = makeTempDir("arrusted-create-edge-");
+    const spacedDir = path.join(parent, "my apps", "cash $$ app");
+
+    const res = createApp({
+      directory: spacedDir,
+      name: "Cash $$ & $& Tracker",
+      brief: "Track cash flow.",
+      git: false,
+    });
+    expect(res.nextSteps[0]).toMatch(/^cd '.*my apps\/cash \$\$ app'$/);
+    const authContent = readFileSync(path.join(spacedDir, "app/data/auth.ts"), "utf8");
+    expect(authContent).toContain('name: "Cash $$ & $& Tracker",');
+
+    const failDir = path.join(parent, "gh-fail");
+    expect(() =>
+      createApp({
+        directory: failDir,
+        name: "Ops",
+        brief: "Ops tracker.",
+        github: "acme/ops",
+        execFile: (cmd) => {
+          if (cmd === "gh") throw new Error("auth required");
+        },
+      }),
+    ).toThrow(/App files and initial git commit were created/);
   });
 });

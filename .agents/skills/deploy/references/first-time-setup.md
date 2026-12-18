@@ -35,7 +35,8 @@ Vercel. Use `.env.example` for remaining runtime settings.
 
 Follow the deploy skill: compile/check, owner `migrate`, then
 `vercel deploy --prod`. Sign up as the builder first, then add teammates via
-`bun run people add <email>` (which writes generated credentials to an ignored
-`.local/` file rather than printing passwords). Immediately after registering
-the first builder account, set `APP_ALLOW_SIGN_UP=false` in Vercel and redeploy
-so public sign-up is closed by default.
+`bun run people add <email> --org <appId>` (where `<appId>` matches
+`organizationId` in `app/data/auth.ts`; this writes generated credentials to an
+ignored `.local/` file rather than printing passwords). Immediately after
+registering the first builder account, set `APP_ALLOW_SIGN_UP=false` in Vercel
+and redeploy so public sign-up is closed by default.
