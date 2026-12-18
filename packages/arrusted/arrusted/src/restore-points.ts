@@ -900,6 +900,10 @@ type NeonOptions = {
   fetch?: typeof fetch;
   dumps?: RestorePoints;
   hasLibpq?: () => boolean;
+  verifyExpectedAppliedId?: (input: {
+    databaseUrl: string;
+    expectedAppliedId: string;
+  }) => Promise<void>;
   verifyRestoredHash?: (input: {
     databaseUrl: string;
     expectedRestoredHash: string | null;
@@ -913,6 +917,34 @@ export function hasLocalLibpq(): boolean {
     if (check.status !== 0) return false;
   }
   return true;
+}
+
+async function verifyNeonExpectedAppliedId(input: {
+  databaseUrl: string;
+  expectedAppliedId: string;
+}): Promise<void> {
+  const client = new PgClient({
+    connectionString: input.databaseUrl,
+    connectionTimeoutMillis: 15_000,
+  });
+  client.on("error", () => {});
+  try {
+    await client.connect();
+    const tableCheck = await client.query<{ present: string | null }>(
+      "SELECT to_regclass('public.autograph_applied_schema')::text AS present",
+    );
+    if (!tableCheck.rows[0]?.present) {
+      throw new Error("Migration history changed before restore");
+    }
+    const latest = await client.query<{ id: string }>(
+      "SELECT id::text AS id FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1",
+    );
+    if (latest.rows[0]?.id !== input.expectedAppliedId) {
+      throw new Error("Migration history changed before restore");
+    }
+  } finally {
+    await client.end().catch(() => {});
+  }
 }
 
 async function verifyNeonRestoredHash(input: {
@@ -967,11 +999,12 @@ async function verifyNeonRestoredHash(input: {
 /**
  * Neon branch-snapshot restore points (`#33`).
  * Snapshot branches are retained for undo and may incur Neon storage/compute cost.
- * - In `pg_dump` mode (or `auto` with local `libpq`), undo dumps the read-only snapshot
- *   and runs the transactional local restore path (preserving live Better Auth tables).
- * - In `branch_restore` mode (or `auto` without local `libpq`), undo calls Neon's
- *   `POST /branches/{branch_id}/restore` API with `preserve_under_name` so undo works
- *   with zero local `libpq` (`pg_dump`/`pg_restore`/`psql`) installed.
+ * - In `pg_dump` mode (default), undo dumps the read-only snapshot and runs the
+ *   transactional local restore path (preserving live Better Auth tables and sibling
+ *   databases; fails loudly with an actionable message if local `libpq` is absent).
+ * - In `branch_restore` mode (explicit opt-in via `NEON_UNDO_MODE=branch_restore`),
+ *   undo calls Neon's `POST /branches/{branch_id}/restore` API with `preserve_under_name`
+ *   so undo works with zero local `libpq` (`pg_dump`/`pg_restore`/`psql`) installed.
  * API: https://neon.com/docs/reference/api/branches/create-project-branch
  *      https://neon.com/docs/reference/api/branches/restore-branch
  *      https://neon.com/docs/reference/api/projects/get-connection-uri
@@ -981,6 +1014,10 @@ export class NeonRestorePoints implements RestorePoints {
   private readonly dumps: RestorePoints;
   private readonly mode: NeonRestoreMode;
   private readonly checkLibpq: () => boolean;
+  private readonly verifyAppliedId: (input: {
+    databaseUrl: string;
+    expectedAppliedId: string;
+  }) => Promise<void>;
   private readonly verifyHash: (input: {
     databaseUrl: string;
     expectedRestoredHash: string | null;
@@ -995,6 +1032,7 @@ export class NeonRestorePoints implements RestorePoints {
     this.dumps = options.dumps ?? new PgDumpRestorePoints({ directory: options.directory });
     this.mode = options.mode ?? "pg_dump";
     this.checkLibpq = options.hasLibpq ?? hasLocalLibpq;
+    this.verifyAppliedId = options.verifyExpectedAppliedId ?? verifyNeonExpectedAppliedId;
     this.verifyHash =
       options.verifyRestoredHash ??
       ((input) =>
@@ -1102,7 +1140,7 @@ export class NeonRestorePoints implements RestorePoints {
       `/branches/${encodeURIComponent(branch.parent_id)}`,
     );
     const parent = parentResponse.branch;
-    return typeof parent.name === "string" && parent.name.startsWith("pre-undo-");
+    return typeof parent.name === "string" && parent.name.startsWith(`pre-undo-${targetBranchId}-`);
   }
 
   async restore({
@@ -1170,7 +1208,10 @@ export class NeonRestorePoints implements RestorePoints {
           `Refusing Neon branch_restore on shared branch "${point.branchId}" containing multiple databases (${names}). Neon branch restore rolls back every database, role, and Better Auth schema on the branch. Re-run with --force to proceed.`,
         );
       }
-      const preservedName = `pre-undo-${point.id.slice(0, 40)}-${randomUUID().slice(0, 8)}`;
+      if (expectedAppliedId !== undefined) {
+        await this.verifyAppliedId({ databaseUrl, expectedAppliedId });
+      }
+      const preservedName = `pre-undo-${point.branchId}-${point.id.slice(0, 32)}-${randomUUID().slice(0, 8)}`;
       console.warn(
         `[arrusted] Restoring Neon branch ${point.branchId} from snapshot ${point.backupBranchId} via Neon API (NEON_UNDO_MODE=branch_restore; no local libpq required). Pre-undo state will be preserved in branch "${preservedName}". Note: Neon branch restore rolls back all databases, roles, and Better Auth tables (including user removals, password resets, and sessions) on this branch.`,
       );

@@ -198,7 +198,7 @@ test("Neon branch_restore restores via Neon API without pg_dump/psql, and defaul
     }
     if (url.pathname.endsWith("/branches/br-pre-undo-prev")) {
       return Response.json({
-        branch: { id: "br-pre-undo-prev", parent_id: null, name: "pre-undo-m2-abcdef12" },
+        branch: { id: "br-pre-undo-prev", parent_id: null, name: "pre-undo-br-target-m2-abcdef12" },
       });
     }
     if (method === "POST" && url.pathname.endsWith("/branches/br-target/restore")) {
@@ -258,6 +258,9 @@ test("Neon branch_restore restores via Neon API without pg_dump/psql, and defaul
       hasLibpq: () => false,
       fetch: mockedFetch,
       dumps,
+      verifyExpectedAppliedId: async ({ expectedAppliedId }) => {
+        events.push(`verifyExpectedAppliedId:${expectedAppliedId}`);
+      },
       verifyRestoredHash: async ({ expectedRestoredHash }) => {
         events.push("verifyRestoredHash");
         verifiedHashes.push(expectedRestoredHash);
@@ -279,10 +282,16 @@ test("Neon branch_restore restores via Neon API without pg_dump/psql, and defaul
   }
 
   expect(restoreBody?.source_branch_id).toBe("br-backup");
-  expect(restoreBody?.preserve_under_name).toMatch(/^pre-undo-m1-[a-f0-9]{8}$/);
+  expect(restoreBody?.preserve_under_name).toMatch(/^pre-undo-br-target-m1-[a-f0-9]{8}$/);
   expect(verifiedHashes).toEqual(["a".repeat(64)]);
   // Advisory lock stays held across Neon branch restore (beforeRestore is only for psql handoff).
   expect(events).not.toContain("beforeRestore");
+  expect(
+    events.indexOf("verifyExpectedAppliedId:11111111-1111-4111-8111-111111111111"),
+  ).toBeGreaterThan(-1);
+  expect(
+    events.indexOf("verifyExpectedAppliedId:11111111-1111-4111-8111-111111111111"),
+  ).toBeLessThan(events.indexOf("POST /api/v2/projects/project/branches/br-target/restore"));
   expect(events.indexOf("POST /api/v2/projects/project/branches/br-target/restore")).toBeLessThan(
     events.indexOf("verifyRestoredHash"),
   );
