@@ -694,6 +694,7 @@ type AssembleLayoutInput = {
   visibleNodes: OrgChartNode[];
   visibleLinks: OrgChartLink[];
   layoutBoxes: Map<string, { x: number; y: number; width: number; height: number }>;
+  edgePaths?: Map<string, string>;
   nodeMap: Map<string, OrgChartNode>;
   expandedNodes: Set<string>;
   collapsibleDepth: number;
@@ -717,6 +718,7 @@ function assembleLayoutResult(input: AssembleLayoutInput): OrgChartLayoutResult 
     visibleNodes,
     visibleLinks,
     layoutBoxes,
+    edgePaths,
     nodeMap,
     expandedNodes,
     collapsibleDepth,
@@ -802,7 +804,9 @@ function assembleLayoutResult(input: AssembleLayoutInput): OrgChartLayoutResult 
         id: `${link.from}-${link.to}`,
         source: link.from,
         target: link.to,
-        path: buildEdgePath(sourceNode, targetNode, direction),
+        path:
+          edgePaths?.get(`${link.from}\0${link.to}`) ??
+          buildEdgePath(sourceNode, targetNode, direction),
       } satisfies OrgChartLayoutEdge;
     })
     .filter((edge): edge is OrgChartLayoutEdge => edge != null);

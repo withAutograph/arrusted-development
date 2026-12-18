@@ -1,19 +1,20 @@
 // Layered DAG (flowchart) layout for OrgChartCanvas.
 //
 // Zero-dependency Sugiyama-style pass:
-//   1. Deduplicate links and build multi-parent adjacency
+//   1. Deduplicate nodes/links and build multi-parent adjacency
 //   2. Kahn's topological sort (throws a clear error on cycles)
 //   3. Longest-path layering so every edge flows forward along `direction`
 //   4. DAG-aware visibility (a node stays visible if any expanded visible parent reaches it)
-//   5. Alternating barycenter sweeps to reduce edge crossings within layers
-//   6. Centered non-overlapping box placement along `direction`
+//   5. Insert virtual dummy waypoints for edges spanning >1 layer so every edge
+//      connects strictly adjacent layers and routes through a dedicated clear lane
+//   6. Alternating barycenter sweeps to reduce edge crossings within layers
+//   7. Centered non-overlapping box + waypoint placement and multi-segment routing
 
 import type { OrgChartLayoutDirection, OrgChartLink, OrgChartNode } from "./layout";
 
 export type DagAxisSpacing = {
   mainGap: number;
   crossGap: number;
-  rootGap: number;
 };
 
 export type DagLayoutBox = {
@@ -32,6 +33,8 @@ export type DagLayoutComputation = {
   visibleNodes: OrgChartNode[];
   visibleLinks: OrgChartLink[];
   layoutBoxes: Map<string, DagLayoutBox>;
+  /** Multi-segment SVG paths for edges that span >1 layer (keyed by `${from}\0${to}`). */
+  edgePaths: Map<string, string>;
 };
 
 export type ComputeDagLayoutInput = {
@@ -50,6 +53,74 @@ export type ComputeDagLayoutInput = {
 };
 
 const BARYCENTER_PASSES = 4;
+const DUMMY_LANE_CROSS = 24;
+
+type DummyWaypoint = {
+  id: string;
+  linkKey: string;
+  layer: number;
+  crossCenter: number;
+  mainStart: number;
+  mainEnd: number;
+};
+
+function buildMultiSegmentPath(
+  source: DagLayoutBox,
+  target: DagLayoutBox,
+  waypoints: DummyWaypoint[],
+  direction: OrgChartLayoutDirection,
+): string {
+  if (direction === "top-to-bottom") {
+    const sx = source.x + source.width / 2;
+    const sy = source.y + source.height;
+    const tx = target.x + target.width / 2;
+    const ty = target.y;
+
+    const parts: string[] = [`M ${sx} ${sy}`];
+    let prevX = sx;
+    let prevY = sy;
+    for (const wp of waypoints) {
+      const spanY = Math.max(wp.mainStart - prevY, 0);
+      const ctrl = Math.max(Math.min(spanY / 2, 72), 24);
+      parts.push(
+        `C ${prevX} ${prevY + ctrl} ${wp.crossCenter} ${wp.mainStart - ctrl} ${wp.crossCenter} ${wp.mainStart}`,
+      );
+      parts.push(`L ${wp.crossCenter} ${wp.mainEnd}`);
+      prevX = wp.crossCenter;
+      prevY = wp.mainEnd;
+    }
+    const spanY = Math.max(ty - prevY, 0);
+    const ctrl = Math.max(Math.min(spanY / 2, 72), 24);
+    parts.push(`C ${prevX} ${prevY + ctrl} ${tx} ${ty - ctrl} ${tx} ${ty}`);
+    return parts.join(" ");
+  }
+
+  const sign = direction === "left-to-right" ? 1 : -1;
+  const sx = direction === "left-to-right" ? source.x + source.width : source.x;
+  const sy = source.y + source.height / 2;
+  const tx = direction === "left-to-right" ? target.x : target.x + target.width;
+  const ty = target.y + target.height / 2;
+
+  const parts: string[] = [`M ${sx} ${sy}`];
+  let prevX = sx;
+  let prevY = sy;
+  for (const wp of waypoints) {
+    const entryX = wp.mainStart;
+    const exitX = wp.mainEnd;
+    const spanX = Math.max((entryX - prevX) * sign, 0);
+    const ctrl = Math.max(Math.min(spanX / 2, 72), 24);
+    parts.push(
+      `C ${prevX + sign * ctrl} ${prevY} ${entryX - sign * ctrl} ${wp.crossCenter} ${entryX} ${wp.crossCenter}`,
+    );
+    parts.push(`L ${exitX} ${wp.crossCenter}`);
+    prevX = exitX;
+    prevY = wp.crossCenter;
+  }
+  const spanX = Math.max((tx - prevX) * sign, 0);
+  const ctrl = Math.max(Math.min(spanX / 2, 72), 24);
+  parts.push(`C ${prevX + sign * ctrl} ${prevY} ${tx - sign * ctrl} ${ty} ${tx} ${ty}`);
+  return parts.join(" ");
+}
 
 export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputation {
   const {
@@ -68,12 +139,15 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
   } = input;
 
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
-  const compareIds = (a: string, b: string) =>
-    getStableNodeLabel(nodeMap.get(a)).localeCompare(
-      getStableNodeLabel(nodeMap.get(b)),
-      undefined,
-      { numeric: true, sensitivity: "base" },
-    );
+  const uniqueNodes = Array.from(nodeMap.values());
+
+  const compareIds = (a: string, b: string) => {
+    const nodeA = nodeMap.get(a);
+    const nodeB = nodeMap.get(b);
+    const labelA = nodeA ? getStableNodeLabel(nodeA) : a;
+    const labelB = nodeB ? getStableNodeLabel(nodeB) : b;
+    return labelA.localeCompare(labelB, undefined, { numeric: true, sensitivity: "base" });
+  };
 
   const childrenMap = new Map<string, string[]>();
   const parentsMap = new Map<string, string[]>();
@@ -105,26 +179,25 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     } else {
       parentsMap.set(link.to, [link.from]);
     }
-
-    if (!parentMap.has(link.to)) {
-      parentMap.set(link.to, link.from);
-    }
   }
 
   for (const list of childrenMap.values()) {
     list.sort(compareIds);
   }
-  for (const list of parentsMap.values()) {
+  for (const [childId, list] of parentsMap.entries()) {
     list.sort(compareIds);
+    if (list.length > 0) {
+      parentMap.set(childId, list[0]!);
+    }
   }
 
   // Kahn's topological sort — detects cycles deterministically.
   const inDegree = new Map<string, number>();
-  for (const node of nodes) {
+  for (const node of uniqueNodes) {
     inDegree.set(node.id, parentsMap.get(node.id)?.length ?? 0);
   }
 
-  const queue: string[] = nodes
+  const queue: string[] = uniqueNodes
     .filter((node) => (inDegree.get(node.id) ?? 0) === 0)
     .map((node) => node.id)
     .sort(compareIds);
@@ -145,8 +218,8 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     }
   }
 
-  if (topoOrder.length < nodes.length) {
-    const remaining = nodes
+  if (topoOrder.length < uniqueNodes.length) {
+    const remaining = uniqueNodes
       .filter((node) => (inDegree.get(node.id) ?? 0) > 0)
       .map((node) => node.id)
       .sort();
@@ -173,27 +246,28 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     }
   }
 
-  // Reachable countable descendants (deduplicated across diamond paths).
+  // Reachable countable descendants (deduplicated across diamond paths, bottom-up in reverse topo order).
   const reachableMemo = new Map<string, Set<string>>();
-  const getReachableCountable = (id: string): Set<string> => {
-    const cached = reachableMemo.get(id);
-    if (cached) return cached;
+  for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
+    const id = topoOrder[i]!;
     const set = new Set<string>();
     for (const childId of childrenMap.get(id) ?? []) {
       const kind = nodeMap.get(childId)?.nodeKind;
       if (kind === "subject" || kind === "vacant") {
         set.add(childId);
       }
-      for (const desc of getReachableCountable(childId)) {
-        set.add(desc);
+      const childDesc = reachableMemo.get(childId);
+      if (childDesc) {
+        for (const desc of childDesc) {
+          set.add(desc);
+        }
       }
     }
     reachableMemo.set(id, set);
-    return set;
-  };
+  }
   const descendantCounts = new Map<string, number>();
   for (const id of topoOrder) {
-    descendantCounts.set(id, getReachableCountable(id).size);
+    descendantCounts.set(id, reachableMemo.get(id)?.size ?? 0);
   }
 
   // DAG visibility: roots are always visible; a non-root stays visible while
@@ -213,27 +287,14 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     }
   }
 
-  const visibleNodes = nodes.filter((node) => visibleNodeIds.has(node.id));
+  const visibleNodes = uniqueNodes.filter((node) => visibleNodeIds.has(node.id));
   const visibleNodeMap = new Map(visibleNodes.map((node) => [node.id, node]));
   const visibleLinks = dedupedLinks.filter(
     (link) =>
       visibleNodeIds.has(link.from) && visibleNodeIds.has(link.to) && isParentExpanded(link.from),
   );
 
-  // Build visible adjacency for crossing reduction.
-  const visibleParentsMap = new Map<string, string[]>();
-  const visibleChildrenMap = new Map<string, string[]>();
-  for (const link of visibleLinks) {
-    const vp = visibleParentsMap.get(link.to);
-    if (vp) vp.push(link.from);
-    else visibleParentsMap.set(link.to, [link.from]);
-
-    const vc = visibleChildrenMap.get(link.from);
-    if (vc) vc.push(link.to);
-    else visibleChildrenMap.set(link.from, [link.to]);
-  }
-
-  // Group visible nodes by layer.
+  // Group visible real nodes by layer.
   const layerMap = new Map<number, string[]>();
   for (const node of visibleNodes) {
     const layer = depths.get(node.id) ?? 0;
@@ -241,22 +302,70 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     if (bucket) bucket.push(node.id);
     else layerMap.set(layer, [node.id]);
   }
+
+  // Insert virtual dummy waypoints for visible links that span >1 layer so
+  // every edge connects strictly adjacent layers and routes cleanly around cards.
+  const dummyById = new Map<string, DummyWaypoint>();
+  const dummyChainByLink = new Map<string, DummyWaypoint[]>();
+  const adjParentsMap = new Map<string, string[]>();
+  const adjChildrenMap = new Map<string, string[]>();
+
+  const addAdj = (from: string, to: string) => {
+    const p = adjParentsMap.get(to);
+    if (p) p.push(from);
+    else adjParentsMap.set(to, [from]);
+
+    const c = adjChildrenMap.get(from);
+    if (c) c.push(to);
+    else adjChildrenMap.set(from, [to]);
+  };
+
+  for (const link of visibleLinks) {
+    const fromLayer = depths.get(link.from) ?? 0;
+    const toLayer = depths.get(link.to) ?? 0;
+    if (toLayer - fromLayer <= 1) {
+      addAdj(link.from, link.to);
+      continue;
+    }
+
+    const linkKey = `${link.from}\0${link.to}`;
+    const chain: DummyWaypoint[] = [];
+    let prevId = link.from;
+    for (let layer = fromLayer + 1; layer < toLayer; layer += 1) {
+      const dummyId = `__dag_dummy__:${link.from}->${link.to}@${layer}`;
+      const wp: DummyWaypoint = {
+        id: dummyId,
+        linkKey,
+        layer,
+        crossCenter: 0,
+        mainStart: 0,
+        mainEnd: 0,
+      };
+      dummyById.set(dummyId, wp);
+      chain.push(wp);
+      const bucket = layerMap.get(layer);
+      if (bucket) bucket.push(dummyId);
+      else layerMap.set(layer, [dummyId]);
+      addAdj(prevId, dummyId);
+      prevId = dummyId;
+    }
+    addAdj(prevId, link.to);
+    dummyChainByLink.set(linkKey, chain);
+  }
+
   const sortedLayers = Array.from(layerMap.keys()).sort((a, b) => a - b);
   for (const layer of sortedLayers) {
     layerMap.get(layer)!.sort(compareIds);
   }
 
-  // Alternating top-down / bottom-up barycenter sweeps to reduce crossings.
+  // Alternating top-down / bottom-up barycenter sweeps across strictly adjacent layers.
   const orderIndex = new Map<string, number>();
-  const refreshOrderIndex = () => {
-    for (const layer of sortedLayers) {
-      const ids = layerMap.get(layer)!;
-      for (let i = 0; i < ids.length; i += 1) {
-        orderIndex.set(ids[i]!, i);
-      }
+  for (const layer of sortedLayers) {
+    const ids = layerMap.get(layer)!;
+    for (let i = 0; i < ids.length; i += 1) {
+      orderIndex.set(ids[i]!, i);
     }
-  };
-  refreshOrderIndex();
+  }
 
   const sortLayerByNeighbors = (layer: number, neighborMap: Map<string, string[]>) => {
     const ids = layerMap.get(layer)!;
@@ -285,36 +394,44 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
 
   for (let pass = 0; pass < BARYCENTER_PASSES; pass += 1) {
     for (let i = 1; i < sortedLayers.length; i += 1) {
-      sortLayerByNeighbors(sortedLayers[i]!, visibleParentsMap);
+      sortLayerByNeighbors(sortedLayers[i]!, adjParentsMap);
     }
     for (let i = sortedLayers.length - 2; i >= 0; i -= 1) {
-      sortLayerByNeighbors(sortedLayers[i]!, visibleChildrenMap);
+      sortLayerByNeighbors(sortedLayers[i]!, adjChildrenMap);
     }
   }
 
   // Main-axis coordinates per layer.
   const depthMain = new Map<number, number>();
+  const depthMainSize = new Map<number, number>();
   let cursorMain = 0;
   for (const layer of sortedLayers) {
     depthMain.set(layer, cursorMain);
     let maxMain = 0;
     for (const id of layerMap.get(layer)!) {
-      const node = visibleNodeMap.get(id)!;
+      const node = visibleNodeMap.get(id);
+      if (!node) continue;
       const size = mainSizeOf(node);
       if (size > maxMain) maxMain = size;
     }
+    depthMainSize.set(layer, maxMain);
     cursorMain += maxMain + spacing.mainGap;
   }
 
-  // Cross-axis coordinates: pack each layer with `spacing.crossGap` and center
-  // every layer against the widest layer so fan-out and fan-in stay balanced.
+  // Cross-axis coordinates: pack real cards and dummy lanes with `spacing.crossGap`
+  // and center every layer against the widest layer so fan-out and fan-in stay balanced.
+  const itemCrossSize = (id: string): number => {
+    const node = visibleNodeMap.get(id);
+    return node ? crossSizeOf(node) : DUMMY_LANE_CROSS;
+  };
+
   const layerSpan = new Map<number, number>();
   let maxCrossSpan = 0;
   for (const layer of sortedLayers) {
     const ids = layerMap.get(layer)!;
     let span = 0;
     for (let i = 0; i < ids.length; i += 1) {
-      span += crossSizeOf(visibleNodeMap.get(ids[i]!)!);
+      span += itemCrossSize(ids[i]!);
       if (i < ids.length - 1) span += spacing.crossGap;
     }
     layerSpan.set(layer, span);
@@ -325,17 +442,27 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
   for (const layer of sortedLayers) {
     const ids = layerMap.get(layer)!;
     const main = depthMain.get(layer) ?? 0;
+    const layerMainLen = depthMainSize.get(layer) ?? 0;
     let crossCursor = (maxCrossSpan - (layerSpan.get(layer) ?? 0)) / 2;
     for (const id of ids) {
-      const node = visibleNodeMap.get(id)!;
-      const height = heightOf(node);
-      const crossSize = crossSizeOf(node);
-      layoutBoxes.set(
-        id,
-        isVertical
-          ? { x: crossCursor, y: main, width: nodeWidth, height }
-          : { x: main, y: crossCursor, width: nodeWidth, height },
-      );
+      const crossSize = itemCrossSize(id);
+      const node = visibleNodeMap.get(id);
+      if (node) {
+        const height = heightOf(node);
+        layoutBoxes.set(
+          id,
+          isVertical
+            ? { x: crossCursor, y: main, width: nodeWidth, height }
+            : { x: main, y: crossCursor, width: nodeWidth, height },
+        );
+      } else {
+        const wp = dummyById.get(id);
+        if (wp) {
+          wp.crossCenter = crossCursor + crossSize / 2;
+          wp.mainStart = main;
+          wp.mainEnd = main + layerMainLen;
+        }
+      }
       crossCursor += crossSize + spacing.crossGap;
     }
   }
@@ -346,6 +473,22 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     for (const box of layoutBoxes.values()) {
       box.x = mainExtent - box.x - box.width;
     }
+    for (const wp of dummyById.values()) {
+      const mirroredStart = mainExtent - wp.mainStart;
+      const mirroredEnd = mainExtent - wp.mainEnd;
+      wp.mainStart = mirroredStart;
+      wp.mainEnd = mirroredEnd;
+    }
+  }
+
+  // Build multi-segment paths for links that span >1 layer.
+  const edgePaths = new Map<string, string>();
+  for (const [linkKey, chain] of dummyChainByLink.entries()) {
+    const [fromId, toId] = linkKey.split("\0") as [string, string];
+    const sourceBox = layoutBoxes.get(fromId);
+    const targetBox = layoutBoxes.get(toId);
+    if (!sourceBox || !targetBox) continue;
+    edgePaths.set(linkKey, buildMultiSegmentPath(sourceBox, targetBox, chain, direction));
   }
 
   return {
@@ -357,5 +500,6 @@ export function computeDagLayout(input: ComputeDagLayoutInput): DagLayoutComputa
     visibleNodes,
     visibleLinks,
     layoutBoxes,
+    edgePaths,
   };
 }

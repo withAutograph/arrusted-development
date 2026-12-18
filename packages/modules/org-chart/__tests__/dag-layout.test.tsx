@@ -49,6 +49,62 @@ function boxesOverlap(
   return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
 }
 
+function sampleSvgPath(path: string, stepsPerSegment = 24): Array<{ x: number; y: number }> {
+  const tokens = path.trim().split(/\s+/);
+  const points: Array<{ x: number; y: number }> = [];
+  let i = 0;
+  let cx = 0;
+  let cy = 0;
+  while (i < tokens.length) {
+    const cmd = tokens[i]!;
+    i += 1;
+    if (cmd === "M") {
+      cx = Number(tokens[i++]);
+      cy = Number(tokens[i++]);
+      points.push({ x: cx, y: cy });
+    } else if (cmd === "L") {
+      const tx = Number(tokens[i++]);
+      const ty = Number(tokens[i++]);
+      for (let s = 1; s <= stepsPerSegment; s += 1) {
+        const t = s / stepsPerSegment;
+        points.push({ x: cx + (tx - cx) * t, y: cy + (ty - cy) * t });
+      }
+      cx = tx;
+      cy = ty;
+    } else if (cmd === "C") {
+      const c1x = Number(tokens[i++]);
+      const c1y = Number(tokens[i++]);
+      const c2x = Number(tokens[i++]);
+      const c2y = Number(tokens[i++]);
+      const tx = Number(tokens[i++]);
+      const ty = Number(tokens[i++]);
+      for (let s = 1; s <= stepsPerSegment; s += 1) {
+        const t = s / stepsPerSegment;
+        const u = 1 - t;
+        const x = u * u * u * cx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * tx;
+        const y = u * u * u * cy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ty;
+        points.push({ x, y });
+      }
+      cx = tx;
+      cy = ty;
+    }
+  }
+  return points;
+}
+
+function strictlyInside(
+  point: { x: number; y: number },
+  box: { x: number; y: number; width: number; height: number },
+): boolean {
+  const eps = 0.5;
+  return (
+    point.x > box.x + eps &&
+    point.x < box.x + box.width - eps &&
+    point.y > box.y + eps &&
+    point.y < box.y + box.height - eps
+  );
+}
+
 describe("computeOrgChartLayout (DAG mode)", () => {
   it("renders a multi-parent node once with every incoming connector drawn", () => {
     const result = computeOrgChartLayout(
@@ -273,4 +329,73 @@ describe("computeOrgChartLayout (DAG mode)", () => {
     expect(getByText("VP Approval")).toBeTruthy();
     expect(getByText("Launch")).toBeTruthy();
   });
+
+  it.each<OrgChartLayoutDirection>(["top-to-bottom", "left-to-right", "right-to-left"])(
+    "routes multi-layer edges around intermediate cards without clipping (%s)",
+    (direction) => {
+      // 1. PIPELINE_NODES with story card size (finance -> launch skips layer 3 where approval sits).
+      const pipeline = computeOrgChartLayout(
+        PIPELINE_NODES,
+        PIPELINE_LINKS,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        {
+          layoutMode: "dag",
+          direction,
+          collapsibleDepth: Infinity,
+          nodeSize: { width: 208, height: 56 },
+        },
+      );
+      for (const edge of pipeline.edges) {
+        const samples = sampleSvgPath(edge.path);
+        for (const node of pipeline.nodes) {
+          if (node.id === edge.source || node.id === edge.target) continue;
+          for (const pt of samples) {
+            expect(
+              strictlyInside(pt, node),
+              `edge ${edge.id} clipped node ${node.id} at (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`,
+            ).toBe(false);
+          }
+        }
+      }
+
+      // 2. Collinear transitive skip-edge: A -> B, B -> C, A -> C (A -> C must route clear of B).
+      const chainNodes = [makeNode("a", "A"), makeNode("b", "B"), makeNode("c", "C")];
+      const chainLinks: OrgChartLink[] = [
+        { from: "a", to: "b" },
+        { from: "b", to: "c" },
+        { from: "a", to: "c" },
+      ];
+      const chain = computeOrgChartLayout(
+        chainNodes,
+        chainLinks,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        { layoutMode: "dag", direction, collapsibleDepth: Infinity },
+      );
+      expect(chain.edges.length).toBe(3);
+      for (const edge of chain.edges) {
+        const samples = sampleSvgPath(edge.path);
+        for (const node of chain.nodes) {
+          if (node.id === edge.source || node.id === edge.target) continue;
+          for (const pt of samples) {
+            expect(
+              strictlyInside(pt, node),
+              `chain edge ${edge.id} clipped node ${node.id} at (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`,
+            ).toBe(false);
+          }
+        }
+      }
+    },
+  );
 });
