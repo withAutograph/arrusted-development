@@ -99,7 +99,7 @@ export function Toast(props: ToastProps) {
           onClick={action.onClick}
           className={cx(
             "shrink-0 self-start rounded-[var(--radius-control)] px-[var(--space-2)] py-[var(--space-1)]",
-            "text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-action-primary)]",
+            "text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-link)] hover:text-[var(--color-link-hover)]",
             "hover:bg-[var(--color-bg-hover)]",
             focusRing,
           )}

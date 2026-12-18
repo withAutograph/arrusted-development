@@ -59,7 +59,7 @@ export function useResolvedChartTheme(): ChartCanvasTheme | null {
         palette,
         axisText: resolved("color", "--color-text-secondary"),
         gridLine: resolved("color", "--color-border-subtle"),
-        surface: resolved("background-color", "--color-bg-surface") || "#fefefe",
+        surface: resolved("background-color", "--color-bg-surface") || "#fefefe", // token-guard-ignore: jsdom fallback when CSS tokens are not loaded
         lineAccent: resolved("color", "--color-chart-line") || palette["chart-2"],
         fontFamily: resolved("font-family", fontToken),
         fontSize: cssPixels(resolved("font-size", "--text-caption")),

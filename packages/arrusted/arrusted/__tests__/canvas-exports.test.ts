@@ -288,9 +288,32 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const overrideIdx = consumerCompiled.css.lastIndexOf("--color-action-primary: #1d4ed8");
       expect(defaultIdx).toBeGreaterThan(-1);
       expect(overrideIdx).toBeGreaterThan(defaultIdx);
+      expect(consumerCompiled.css).toContain("--color-link:");
+      expect(consumerCompiled.css).toContain('[data-theme="dark"]');
+      expect(consumerCompiled.css).toContain('[data-theme="system"]');
       expect(consumerCompiled.css.lastIndexOf(".pt-7")).toBeGreaterThan(
         consumerCompiled.css.indexOf(".p-4"),
       );
+
+      // Verify @layer theme preset ordering: base styles < instrument preset < consumer @theme override.
+      const presetCss = readFileSync(path.resolve(distDir, "ui/themes/instrument.css"), "utf8");
+      expect(presetCss).toContain("@layer theme");
+      const presetOverrideSource = [
+        `@import ${JSON.stringify(distUiStyles)};`,
+        `@import ${JSON.stringify(path.resolve(distDir, "ui/themes/instrument.css"))};`,
+        '@import "tailwindcss";',
+        "@theme { --color-action-primary: #0f766e; }",
+      ].join("\n");
+      const presetCompiled = await postcss([tailwindcss({ base: path.dirname(distDir) })]).process(
+        presetOverrideSource,
+        { from: path.resolve(path.dirname(distDir), "consumer-preset.css") },
+      );
+      const presetIdx = presetCompiled.css.indexOf("--color-action-primary: #1d4f53");
+      const afterPresetOverrideIdx = presetCompiled.css.lastIndexOf(
+        "--color-action-primary: #0f766e",
+      );
+      expect(presetIdx).toBeGreaterThan(-1);
+      expect(afterPresetOverrideIdx).toBeGreaterThan(presetIdx);
 
       // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.
       const canvasServerSource = readFileSync(distCanvasServerEntry, "utf8");

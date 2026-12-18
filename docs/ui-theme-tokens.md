@@ -44,14 +44,38 @@ This document defines the public CSS custom property contract shipped by `arrust
 
 ### Built-in Theme Presets
 
-Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after `@import "tailwindcss"` in Tailwind CSS v4 apps; non-Tailwind apps import it after `arrusted/ui/styles.css`):
+Theme presets live in `@layer theme`, so import a preset **after** `arrusted/ui/styles.css` and **before** any app `@theme` or `:root` overrides — your app's tokens always win cleanly:
 
 ```css
 /* Warm porcelain surfaces, mineral petrol primary, signal vermilion marks */
 @import "arrusted/ui/styles.css";
-@import "tailwindcss";
 @import "arrusted/ui/themes/instrument.css";
+@import "tailwindcss";
 ```
+
+In non-Tailwind apps, import `arrusted/ui/themes/instrument.css` after `arrusted/ui/styles.css`.
+
+### Dark Mode / Color Scheme Hook
+
+`arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme`:
+- Set `data-theme="dark"` on `<html>` (or any subtree container) to force dark mode.
+- Set `data-theme="system"` on `<html>` to follow `@media (prefers-color-scheme: dark)`.
+- Omit `data-theme` (or set `data-theme="light"`) to stay in the default light theme.
+
+### Minimal Theme (~30 Semantic Tokens)
+
+Most brand themes only need to override this compact semantic tier; component-level tokens derive from these by default:
+
+- **Surfaces (5):** `--color-bg-page`, `--color-bg-surface`, `--color-bg-subtle`, `--color-bg-muted`, `--color-bg-selected`
+- **Text (4):** `--color-text-primary`, `--color-text-secondary`, `--color-text-muted`, `--color-text-inverse`
+- **Borders (2):** `--color-border-subtle`, `--color-border-strong`
+- **Actions & links (5):** `--color-action-primary`, `--color-action-primary-hover`, `--color-action-primary-ink`, `--color-link`, `--color-link-hover`
+- **Status (12):** `--color-status-{success,warning,danger,info}` plus their `-bg` and `-ink` variants
+- **Typography & geometry (4):** `--font-ui`, `--font-ui-mono`, `--radius-control`, `--radius-panel`
+
+### CI Token Guard
+
+`.config/mise/scripts/repository/check-design-system-branding.ts` runs in pre-commit (`hk`) and CI, failing if any non-test component or composition file under `packages/design-systems/core/` introduces a raw hex/RGB/HSL/OKLCH color literal outside `tokens/` (unless explicitly annotated with `// token-guard-ignore:` for a runtime fallback).
 
 ### Custom & Self-Hosted Fonts
 
@@ -154,7 +178,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-text-inverse`           | `#ffffff`                        | Text on dark / accent fills                                      |
 | `--color-action-primary`         | `#2c4a6e`                        | Primary button / focus accent                                    |
 | `--color-action-primary-hover`   | `#223b59`                        | Primary button hover                                             |
-| `--color-action-primary-ink`     | `#1b2f47`                        | Primary link / accent text                                       |
+| `--color-action-primary-ink`     | `#1b2f47`                        | Primary accent text on soft tint                                 |
+| `--color-link`                   | `var(--color-action-primary)`    | Inline text link color                                           |
+| `--color-link-hover`             | `var(--color-action-primary-hover)` | Inline text link hover color                                  |
 | `--color-border-subtle`          | `var(--color-border)`            | Default divider / card border                                    |
 | `--color-border-strong`          | `var(--color-ink-border-strong)` | Emphasized / input border                                        |
 | `--color-status-success`         | `var(--color-success)`           | Success indicator                                                |
@@ -318,12 +344,3 @@ These component-level sizing and grid-track tokens are also stable across non-br
 - **Grid editors & row chrome:** `--size-editor-amount` (`110px`), `--size-editor-money-currency` (`120px`), `--size-editor-money-period` (`140px`), `--size-editor-bool-option-min` (`60px`), `--size-editor-value-select-min` (`192px`), `--size-editor-popover-sm` (`280px`), `--size-editor-popover-md` (`360px`), `--size-editor-popover-lg` (`520px`), `--size-editor-money-rate` (`420px`), `--size-editor-options-max-height` (`240px`), `--size-row-meta-height` (`28px`), `--size-row-meta-indent` (`48px`).
 - **Layout containers & panels:** `--size-agent-panel-width` (`380px`), `--size-step-index` (`36px`), `--size-form-column-min` (`260px`), `--size-detail-label-column` (`140px`), `--size-record-detail-label-column` (`160px`), `--size-detail-value-column` (`160px`), `--size-chart-bar-height` (`12px`), `--size-chart-control-min-width` (`128px`), `--size-skeleton-line` (`12px`), `--size-skeleton-short` (`160px`), `--size-skeleton-long` (`256px`), `--size-org-chart-node` (`240px`), `--size-nav-side-width` (`256px`), `--size-popover-min-width` (`224px`), `--size-modal-sm` (`512px`), `--size-modal-md` (`768px`), `--size-modal-lg` (`1024px`), `--size-modal-max-height` (`90vh`), `--size-sheet-width` (`480px`), `--size-sheet-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-toast-width` (`360px`), `--size-toast-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-progress-ring` (`88px`), `--size-step-marker` (`32px`), `--size-date-cell` (`36px`), `--size-date-nav-button` (`32px`), `--size-date-action-slot` (`64px`), `--size-date-picker-popover` (`min(20rem, calc(100vw - 2rem), calc(100vh - 2rem))`), `--size-as-of-date-calendar` (`min(20rem, calc(100vw - 2rem), calc(100vh - 6rem))`).
 - **Grid track templates:** `--layout-chart-row` (`140px 1fr 72px`), `--layout-filter-row` (`1fr 140px 1fr`), `--layout-date-picker-month` (`auto 1fr auto`).
-
----
-
-## Deferred Follow-Ups (Tracked in #52)
-
-- Compact ~30-token semantic tier with derived component defaults.
-- Additional built-in theme presets and formal CSS `@layer` ordering for preset overrides.
-- Dark mode / `data-theme` & `prefers-color-scheme` hooks.
-- CI lint guard preventing raw colors/sizes outside the token layer.

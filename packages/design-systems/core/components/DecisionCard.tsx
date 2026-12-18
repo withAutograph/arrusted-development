@@ -164,7 +164,7 @@ export function DecisionCard(props: DecisionCardProps) {
               <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
-                className="mt-[var(--space-1)] border-0 bg-transparent p-0 text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-action-primary)] hover:underline"
+                className="mt-[var(--space-1)] border-0 bg-transparent p-0 text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-link)] hover:text-[var(--color-link-hover)] hover:underline"
               >
                 {expanded ? "Less" : "More"}
               </button>
