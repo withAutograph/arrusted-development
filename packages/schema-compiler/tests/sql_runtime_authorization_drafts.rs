@@ -1067,4 +1067,63 @@ fn policy_approve_reauthorizes_relation_targets_and_backdated_updates() {
         saved_threads["data"]["threads"].get("t-unsaved").is_none(),
         "thread anchored to unsaved record must be excluded on Save: {saved_threads}"
     );
+
+    // 9. Consecutive reverts (Jan=1 -> Feb=2 -> Mar=3 -> revert Mar -> revert Feb):
+    //    the historical March revert diff must still reconstruct its restored Feb=2 predecessor
+    //    even after Feb is subsequently reverted.
+    const CONSEC_REC: &str = "00000000-0000-0000-0000-000000000096";
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP, "customer_id": CUSTOMER, "actor_id": "human", "source_kind": "human", "mode": "mainline",
+            "writes": [{
+                "model_id": "item", "new_record_id": CONSEC_REC, "effective_start": "2026-01-01",
+                "values": {"owner": {"type": "text", "value": "human"}, "score": {"type": "number", "value": "1"}}
+            }]
+        }),
+    ));
+    let consec_feb = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP, "customer_id": CUSTOMER, "actor_id": "human", "source_kind": "human", "mode": "mainline",
+            "writes": [{
+                "model_id": "item", "record_key": {"type": "record_id", "value": CONSEC_REC}, "effective_start": "2026-02-01",
+                "values": {"score": {"type": "number", "value": "2"}}
+            }]
+        }),
+    );
+    assert_ok(&consec_feb);
+    let consec_feb_id = consec_feb["data"]["id"].as_i64().unwrap();
+    let consec_mar = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP, "customer_id": CUSTOMER, "actor_id": "human", "source_kind": "human", "mode": "mainline",
+            "writes": [{
+                "model_id": "item", "record_key": {"type": "record_id", "value": CONSEC_REC}, "effective_start": "2026-03-01",
+                "values": {"score": {"type": "number", "value": "3"}}
+            }]
+        }),
+    );
+    assert_ok(&consec_mar);
+    let consec_mar_id = consec_mar["data"]["id"].as_i64().unwrap();
+    let consec_rev_mar = f.call(
+        "kernel_revert_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": consec_mar_id, "actor_id": "human"}),
+    );
+    assert_ok(&consec_rev_mar);
+    let consec_rev_mar_id = consec_rev_mar["data"]["id"].as_i64().unwrap();
+    assert_ok(&f.call(
+        "kernel_revert_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": consec_feb_id, "actor_id": "human"}),
+    ));
+    let consec_rev_mar_diff = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": consec_rev_mar_id}),
+    );
+    assert_ok(&consec_rev_mar_diff);
+    assert_eq!(
+        consec_rev_mar_diff["data"]["records"][0]["fields"][0]["after"]["value"],
+        json!("2"),
+        "historical March revert diff must retain Feb=2 predecessor after Feb is later reverted: {consec_rev_mar_diff}"
+    );
 }

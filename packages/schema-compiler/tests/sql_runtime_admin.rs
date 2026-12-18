@@ -232,6 +232,7 @@ fn admin_runtime_artifacts_are_family_prefixed_and_public_functions_return_envel
             "kernel_admin_error(text,text,jsonb)",
             "kernel_admin_materialization_error(jsonb,jsonb)",
             "kernel_admin_normalize_identifier(text)",
+            "kernel_admin_policy_agent_run_error(text,text,text,text,text,text,text)",
             "kernel_admin_sha256(text)",
             "kernel_admin_validate_enum_options(jsonb,boolean)",
             "kernel_admin_validation_error(jsonb)",

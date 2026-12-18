@@ -179,7 +179,9 @@ begin
     'select to_jsonb(p) from %I p ' ||
     'join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id ' ||
     'where p.record_id=$1 and p.app_id=$2 and p.customer_id=$3 and p.id<>$4%s and (' ||
-    '  (p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
+    '  ((p.stage=''mainline'' or (p.stage=''reverted'' and (($10::boolean and $12::bigint is not null) or (not $10::boolean and $11::bigint is not null)) and exists (' ||
+    '    select 1 from change_set rcs where rcs.app_id=p.app_id and rcs.customer_id=p.customer_id and rcs.source_kind=''revert'' and rcs.source_ref=p.change_set_id::text and rcs.status=''mainline'' and rcs.applied_order > case when $10::boolean then $12::bigint else $11::bigint end' ||
+    '  ))) and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
     '    ($10::boolean and ($12::bigint is null or pcs.applied_order < $12::bigint) and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5))))' ||
     '    or (not $10::boolean and ($11::bigint is null or pcs.applied_order < $11::bigint or (pcs.applied_order = $11::bigint and pcs.id < $5)) and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
     '  ))' ||
