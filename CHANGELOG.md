@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Retired the legacy Rust PostgreSQL storage engine (`packages/kernel/src/db.rs`, `facade.rs`, `postgres-engine` feature), making `packages/kernel` pure Rust and deduplicating CI PostgreSQL execution.
 - Pruned legacy v1 PaaS auth, provisioning, integration-runtime, microfrontends, and unused workspace packages and dependencies.
 
-## [0.2.1] - 2026-12-16
+## [0.2.1] - 2026-12-17
 
 ### Added
 - Published `arrusted` npm package with `@arrusted/cli-*` platform binaries (`schema-compiler` + `cue`).

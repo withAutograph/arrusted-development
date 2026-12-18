@@ -10,6 +10,7 @@ Thanks for your interest in contributing to **arrusted**!
 mise trust
 mise install
 mise exec -- bun install --frozen-lockfile
+mise exec -- hk install
 ```
 
 For local PostgreSQL development and testing, PostgreSQL 16+ (17 recommended) is required.

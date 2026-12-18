@@ -1723,6 +1723,83 @@ existence (missing or malformed policy data blocks compilation). Domain
 blueprints must not own I/O, derived app values, product workflow rules, or
 kernel invariants.
 
+## Protected app actor bindings
+
+The app database owns `kernel_actor_membership` for each runtime principal,
+app, organization, actor, and role. The read-only `kernel_read_actor_binding`
+entrypoint returns the exact `{ appId, actorId, organizationId, role, active,
+fenceGeneration }` row or `null` for a missing assignment. It checks the current
+session's runtime capability and exact app/organization scope; it grants no raw
+membership-table access. The generated server bridge exports
+`readPostgresAppActorBinding` for this read through the app's runtime pool.
+
+Historical protected-installer activations marked runtime scopes with
+`actor_binding_required = true` (the v1 `protected-installer` package has been
+removed; the enforcement rules below still apply to scopes where
+`actor_binding_required = true` is active). Activation is monotonic; ordinary runtime
+principals cannot assign, reopen, advance, or clear bindings. Existing legacy
+scopes retain their prior profile until this trusted activation. For protected
+scopes, runtime authorization requires the current active actor role and fence
+inside the actual operation transaction, holding a SHARE lock on that exact
+membership row until commit. A concurrent protected revoke waits for an already
+authorized mutation to finish before its closure can be accepted; later stale
+mutations are denied. This scope check applies independently of model policy.
+`createPostgresDataContext` accepts
+`actorBinding: { role, fenceGeneration }` from the verified server boundary and
+sets transaction-local bindings, clearing earlier connection settings first.
+Omitting or replaying an old binding is denied for protected scopes.
+
+## Protected HTTP mutation replay
+
+Protected runtime mutations require a verifier-produced HTTP request descriptor
+with issuer, audience, target, method, JTI, and a signed raw-body SHA-256 checked
+against the actual forwarded request bytes. The trusted mutation consumer also
+supplies a separate SHA-256 of its normalized action payload. A computed payload
+digest is not a verified signed-body claim. Reads do not consume a nonce.
+
+`createPostgresDataContext` snapshots `protectedHttpRequest` and exposes
+`requestTransaction(run)`. `withPostgresDataContext(input, run)` wraps one entire
+Server Action in that transaction. Nested generated operations reuse its actual
+connection; ordered mutations are serialized. The shared context also supplies
+stable generated create IDs for an exact nonce/request retry. Application
+idempotency keys still require equivalent canonical writes across different
+HTTP requests.
+
+App-owned request and ordered operation admission records survive business
+rollback. They bind the physical session principal, app, organization, actor,
+role, fence, verified request identity, signed body digest, and normalized
+payload digest. Admission uses separate runtime-only autocommit connections,
+including with a single-connection business pool. Changed body, identity, or
+previously admitted operation order is refused after rollback as well as commit.
+Nonce consumption and mutation receipts commit atomically with business effects;
+rollback permits an exact retry. Concurrent duplicate consumption serializes
+inside PostgreSQL. These are business request records, not an operator journal.
+
+Exact committed `kernel_apply_change_set` (including its caller-owned transaction
+variant) retries with an idempotency key re-enter the existing `change_set`
+receipt contract and its current policy checks. Other runtime mutations execute
+once and refuse a consumed nonce when no exact durable replay contract exists.
+The whole admitted operation sequence must finish before commit; no arbitrary
+Server Action callback result cache or exactly-once outward side effect is
+claimed. Ordinary runtime principals cannot write the admission/receipt tables,
+call the private mutation bodies, or alter actor assignments.
+
+Signed `expiresAt` is the verifier-produced JWT `exp` in Unix seconds. The
+native database clock rejects it before admission, at each managed mutation
+(including after a consumption-lock wait), and before commit. A client DTO or
+caller flag cannot supply verified expiry.
+
+Private `kernel_prune_expired_http_requests()` maintenance removes only rows
+whose signed expiry is recorded and has passed. It takes consumption then
+admission locks with `NOWAIT`, skipping an active transaction; runtime roles
+cannot execute it. Expired descriptors remain denied even after all request
+state is removed, so cleanup does not depend on permanent per-JTI tombstones or
+a request quota. Legacy records without proven expiry remain intact until an
+explicit trusted migration establishes that their tokens are invalid.
+Lookup hydration is read-only and does not consume an HTTP nonce. Lookup
+availability changes use their existing canonical change-set receipt for exact
+replay and preserve current policy checks.
+
 ## Generated application operation projection
 
 For generated Next applications, the default request path is Server Components
