@@ -56,3 +56,19 @@ test("requires referenced semantic tokens in the core theme", () => {
     "packages/design-systems/core: runtime semantic token --missing-color is missing from the core theme",
   ]);
 });
+
+test("rejects raw color literals in components while allowing tokens/, tests, and opt-out comments", () => {
+  const violations = checkFiles({
+    "components/Bad.tsx": 'export const Bad = () => <div style={{ color: "#123456" }} />;\n',
+    "components/AlsoBad.css": ".x { background: rgba(0, 0, 0, 0.5); }\n",
+    "components/Ignored.tsx":
+      'export const Ok = "#fefefe"; // token-guard-ignore: jsdom fallback\n',
+    "components/Entity.tsx": "export const Warn = () => <span>&#9888;</span>;\n",
+    "tokens/theme.css": ":root { --color-canvas: #ffffff; }\n",
+    "components/__tests__/Bad.test.tsx": 'export const fixture = "#ff0000";\n',
+  });
+  expect(violations).toEqual([
+    "packages/design-systems/core/components/AlsoBad.css:1: raw color literal outside token layer (use a --color-* token)",
+    "packages/design-systems/core/components/Bad.tsx:1: raw color literal outside token layer (use a --color-* token)",
+  ]);
+});

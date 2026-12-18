@@ -44,14 +44,39 @@ This document defines the public CSS custom property contract shipped by `arrust
 
 ### Built-in Theme Presets
 
-Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after `@import "tailwindcss"` in Tailwind CSS v4 apps; non-Tailwind apps import it after `arrusted/ui/styles.css`):
+Theme presets live in `@layer theme`, so import a preset **after** `arrusted/ui/styles.css` and **before** any app `@theme` or `:root` overrides — your app's tokens always win cleanly:
 
 ```css
 /* Warm porcelain surfaces, mineral petrol primary, signal vermilion marks */
 @import "arrusted/ui/styles.css";
-@import "tailwindcss";
 @import "arrusted/ui/themes/instrument.css";
+@import "tailwindcss";
 ```
+
+In non-Tailwind apps, import `arrusted/ui/themes/instrument.css` after `arrusted/ui/styles.css`.
+
+### Dark Mode / Color Scheme Hook
+
+`arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme` at uniform `(0, 1, 0)` specificity:
+- Set `data-theme="dark"` on `<html>` (or any CSS-styled subtree container; canvas charts resolve theme tokens from `<html>`) to force dark mode.
+- Set `data-theme="system"` on `<html>` to follow `@media (prefers-color-scheme: dark)`.
+- Omit `data-theme` (or set `data-theme="light"`) to stay in the default light theme.
+- Because consumer `@theme` overrides also live in `@layer theme` after `arrusted/ui/styles.css`, apps that override light surface/text tokens in `@theme` and also enable dark mode should pair them with `[data-theme="dark"]` overrides.
+
+### Minimal Theme (~30 Semantic Tokens)
+
+Most brand themes only need to override this compact semantic tier; component-level tokens derive from these by default:
+
+- **Surfaces (5):** `--color-bg-page`, `--color-bg-surface`, `--color-bg-subtle`, `--color-bg-muted`, `--color-bg-selected`
+- **Text (4):** `--color-text-primary`, `--color-text-secondary`, `--color-text-muted`, `--color-text-inverse`
+- **Borders (2):** `--color-border-subtle`, `--color-border-strong`
+- **Actions & links (5):** `--color-action-primary`, `--color-action-primary-hover`, `--color-action-primary-ink`, `--color-link`, `--color-link-hover`
+- **Status (12):** `--color-status-{success,warning,danger,info}` plus their `-bg` and `-ink` variants
+- **Typography & geometry (4):** `--font-ui`, `--font-ui-mono`, `--radius-control`, `--radius-panel`
+
+### CI Token Guard
+
+`.config/mise/scripts/repository/check-design-system-branding.ts` runs in `hk check` and CI, failing if any non-test component or composition file under `packages/design-systems/core/` introduces a raw hex/RGB/HSL/OKLCH color literal outside `tokens/` (unless explicitly annotated with `// token-guard-ignore:` for a runtime fallback).
 
 ### Custom & Self-Hosted Fonts
 
@@ -94,7 +119,7 @@ Or define `@font-face` rules for any self-hosted font and point `--font-ui` / `-
 
 ## 1. Value / Palette Tokens
 
-Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, `--color-bg-accent-soft`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
+Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
 | Token                       | Default   | Role                                      |
 | --------------------------- | --------- | ----------------------------------------- |
@@ -139,14 +164,14 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-bg-selected`            | `#eef3f8`                        | Selected row / option fill                                       |
 | `--color-bg-hover`               | `rgba(24, 24, 27, 0.04)`         | Interactive hover tint                                           |
 | `--color-bg-muted`               | `#eceef2`                        | Muted control fill                                               |
-| `--color-bg-accent-soft`         | `#eef3f8`                        | Soft accent highlight                                            |
+| `--color-bg-accent-soft`         | `var(--color-bg-selected)`       | Soft accent highlight                                            |
 | `--color-bg-pill-subtle`         | `rgba(24, 24, 27, 0.05)`         | Subtle pill / badge fill                                         |
 | `--color-bg-skeleton`            | `rgba(24, 24, 27, 0.08)`         | Skeleton placeholder fill                                        |
 | `--color-bg-toggle-off`          | `rgba(24, 24, 27, 0.16)`         | Off-state toggle track                                           |
 | `--color-bg-overlay`             | `rgba(24, 24, 27, 0.22)`         | Modal / sheet backdrop                                           |
-| `--color-bg-canvas-grid`         | `rgba(244, 245, 247, 0.96)`      | Canvas workspace background                                      |
+| `--color-bg-canvas-grid`         | `color-mix(in srgb, var(--color-bg-subtle) 96%, transparent)` | Canvas workspace background                                      |
 | `--color-canvas-grid-dot`        | `rgba(156, 163, 175, 0.28)`      | Canvas background dot grid                                       |
-| `--color-bg-translucent-surface` | `rgba(255, 255, 255, 0.94)`      | Translucent floating surface                                     |
+| `--color-bg-translucent-surface` | `color-mix(in srgb, var(--color-bg-surface) 94%, transparent)` | Translucent floating surface                                     |
 | `--color-text-primary`           | `var(--color-ink-900)`           | Primary body & heading text                                      |
 | `--color-text-secondary`         | `var(--color-ink-700)`           | Secondary labels & subtitles                                     |
 | `--color-text-muted`             | `var(--color-ink-500)`           | Muted metadata & captions                                        |
@@ -154,7 +179,9 @@ Components reference these tokens directly. Prefer overriding semantic tokens wh
 | `--color-text-inverse`           | `#ffffff`                        | Text on dark / accent fills                                      |
 | `--color-action-primary`         | `#2c4a6e`                        | Primary button / focus accent                                    |
 | `--color-action-primary-hover`   | `#223b59`                        | Primary button hover                                             |
-| `--color-action-primary-ink`     | `#1b2f47`                        | Primary link / accent text                                       |
+| `--color-action-primary-ink`     | `#1b2f47`                        | Primary accent text on soft tint                                 |
+| `--color-link`                   | `var(--color-action-primary)`    | Inline text link color                                           |
+| `--color-link-hover`             | `var(--color-action-primary-hover)` | Inline text link hover color                                  |
 | `--color-border-subtle`          | `var(--color-border)`            | Default divider / card border                                    |
 | `--color-border-strong`          | `var(--color-ink-border-strong)` | Emphasized / input border                                        |
 | `--color-status-success`         | `var(--color-success)`           | Success indicator                                                |
@@ -183,11 +210,11 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 | Token                                    | Default   | Role                                        |
 | ---------------------------------------- | --------- | ------------------------------------------- |
-| `--color-bg-edit-strip`                  | `#eef3f8` | Staged row-meta annotation strip background |
-| `--color-bg-filter-indicator`            | `#fef4e6` | Active bulk-filter banner background        |
-| `--color-border-filter-indicator`        | `#e6c48a` | Active bulk-filter banner border            |
-| `--color-border-filter-indicator-strong` | `#c99d4e` | Active bulk-filter banner strong border     |
-| `--color-text-filter-indicator`          | `#854d0e` | Active bulk-filter banner text              |
+| `--color-bg-edit-strip`                  | `var(--color-bg-selected)`       | Staged row-meta annotation strip background |
+| `--color-bg-filter-indicator`            | `var(--color-status-warning-bg)` | Active bulk-filter banner background        |
+| `--color-border-filter-indicator`        | `#e6c48a`                        | Active bulk-filter banner border            |
+| `--color-border-filter-indicator-strong` | `#c99d4e`                        | Active bulk-filter banner strong border     |
+| `--color-text-filter-indicator`          | `var(--color-status-warning-ink)` | Active bulk-filter banner text             |
 | `--color-text-filter-indicator-strong`   | `#5c3409` | Active bulk-filter banner emphasized text   |
 
 ---
@@ -198,8 +225,8 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | ------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `--font-ui`                     | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Primary UI font stack (non-colliding with Tailwind's default `--font-sans`)                       |
 | `--font-ui-mono`                | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Primary UI monospace / code / ID font stack (non-colliding with Tailwind's default `--font-mono`) |
-| `--font-sans`                   | `"Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif`           | Compatibility font token (Arrusted UI components read `--font-ui`)                                |
-| `--font-mono`                   | `"IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace` | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`)                      |
+| `--font-sans`                   | `var(--font-ui)`                                                      | Compatibility font token (Arrusted UI components read `--font-ui`)                                |
+| `--font-mono`                   | `var(--font-ui-mono)`                                                 | Compatibility monospace token (Arrusted UI components read `--font-ui-mono`)                      |
 | `--font-weight-normal`          | `400`                                                                 | Regular weight                                                                                    |
 | `--font-weight-medium`          | `500`                                                                 | Medium weight                                                                                     |
 | `--font-weight-semibold`        | `600`                                                                 | Semibold weight                                                                                   |
@@ -262,14 +289,14 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------- |
 | `--radius-ui-xs`               | `4px`    | Tight controls & inline chips (non-colliding with Tailwind's default `--radius-xs`)   |
 | `--radius-xs`                  | `4px`    | Compatibility extra-small radius token (Arrusted UI components read `--radius-ui-xs`) |
-| `--radius-badge`               | `6px`    | Badges, status pills, tags, and KPI pills                                             |
-| `--radius-control`             | `6px`    | Buttons, inputs, selects                                                              |
-| `--radius-panel`               | `10px`   | Popovers, menus                                                                       |
-| `--radius-shell`               | `12px`   | App shell containers                                                                  |
-| `--radius-card`                | `10px`   | Standard cards                                                                        |
-| `--radius-banner`              | `12px`   | Status & summary banners                                                              |
-| `--radius-card-lg`             | `14px`   | Large dashboard cards                                                                 |
-| `--radius-record-detail-panel` | `12px`   | Record detail drawer / panel                                                          |
+| `--radius-badge`               | `var(--radius-control)`         | Badges, status pills, tags, and KPI pills                                             |
+| `--radius-control`             | `6px`                           | Buttons, inputs, selects                                                              |
+| `--radius-panel`               | `10px`                          | Popovers, menus                                                                       |
+| `--radius-shell`               | `calc(var(--radius-panel) * 1.2)` | App shell containers                                                                |
+| `--radius-card`                | `var(--radius-panel)`           | Standard cards                                                                        |
+| `--radius-banner`              | `calc(var(--radius-panel) * 1.2)` | Status & summary banners                                                            |
+| `--radius-card-lg`             | `calc(var(--radius-panel) * 1.4)` | Large dashboard cards                                                               |
+| `--radius-record-detail-panel` | `calc(var(--radius-panel) * 1.2)` | Record detail drawer / panel                                                        |
 | `--radius-pill`                | `9999px` | Circular dots, avatars, switches, and rounded pill chips                              |
 
 ### Shadows
@@ -318,12 +345,3 @@ These component-level sizing and grid-track tokens are also stable across non-br
 - **Grid editors & row chrome:** `--size-editor-amount` (`110px`), `--size-editor-money-currency` (`120px`), `--size-editor-money-period` (`140px`), `--size-editor-bool-option-min` (`60px`), `--size-editor-value-select-min` (`192px`), `--size-editor-popover-sm` (`280px`), `--size-editor-popover-md` (`360px`), `--size-editor-popover-lg` (`520px`), `--size-editor-money-rate` (`420px`), `--size-editor-options-max-height` (`240px`), `--size-row-meta-height` (`28px`), `--size-row-meta-indent` (`48px`).
 - **Layout containers & panels:** `--size-agent-panel-width` (`380px`), `--size-step-index` (`36px`), `--size-form-column-min` (`260px`), `--size-detail-label-column` (`140px`), `--size-record-detail-label-column` (`160px`), `--size-detail-value-column` (`160px`), `--size-chart-bar-height` (`12px`), `--size-chart-control-min-width` (`128px`), `--size-skeleton-line` (`12px`), `--size-skeleton-short` (`160px`), `--size-skeleton-long` (`256px`), `--size-org-chart-node` (`240px`), `--size-nav-side-width` (`256px`), `--size-popover-min-width` (`224px`), `--size-modal-sm` (`512px`), `--size-modal-md` (`768px`), `--size-modal-lg` (`1024px`), `--size-modal-max-height` (`90vh`), `--size-sheet-width` (`480px`), `--size-sheet-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-toast-width` (`360px`), `--size-toast-max-width` (`calc(100vw - 2 * var(--space-4))`), `--size-progress-ring` (`88px`), `--size-step-marker` (`32px`), `--size-date-cell` (`36px`), `--size-date-nav-button` (`32px`), `--size-date-action-slot` (`64px`), `--size-date-picker-popover` (`min(20rem, calc(100vw - 2rem), calc(100vh - 2rem))`), `--size-as-of-date-calendar` (`min(20rem, calc(100vw - 2rem), calc(100vh - 6rem))`).
 - **Grid track templates:** `--layout-chart-row` (`140px 1fr 72px`), `--layout-filter-row` (`1fr 140px 1fr`), `--layout-date-picker-month` (`auto 1fr auto`).
-
----
-
-## Deferred Follow-Ups (Tracked in #52)
-
-- Compact ~30-token semantic tier with derived component defaults.
-- Additional built-in theme presets and formal CSS `@layer` ordering for preset overrides.
-- Dark mode / `data-theme` & `prefers-color-scheme` hooks.
-- CI lint guard preventing raw colors/sizes outside the token layer.
