@@ -337,7 +337,7 @@ begin
       execute format(
         'select to_jsonb(v) from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
         'where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.effective_start <= $4%s ' ||
-        'and ((v.stage=''mainline'' and vcs.status=''mainline'' and vcs.applied_order is not null and v.change_set_id<>$6 and ($5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and (v.effective_start < $4 or (v.effective_start = $4 and v.change_set_id < $6))))) ' ||
+        'and ((v.stage=''mainline'' and vcs.status=''mainline'' and vcs.applied_order is not null and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
         '  or (v.change_set_id=$6 and %s and (v.effective_start < $4 or (v.effective_start = $4 and $7::boolean and not v.tombstones_record)))) ' ||
         'order by v.effective_start desc, v.tombstones_record desc, v.untombstones_record desc, case when v.change_set_id=$6 then 1 else 0 end desc, coalesce(vcs.applied_order, vcs.created_order) desc, v.id desc limit 1',
         version_table,
@@ -348,7 +348,7 @@ begin
         requested_app_id,
         requested_customer_id,
         (row_data->>'effective_start')::date,
-        case when mode = 'revert' then null::bigint else inspected_cs.applied_order end,
+        inspected_cs.applied_order,
         inspected_id,
         coalesce((row_data->>'tombstones_record')::boolean, false)
       into old_row;
@@ -377,7 +377,7 @@ begin
         else
           operation := 'update';
         end if;
-        written_mask := case when jsonb_typeof(inspected_cs.written_fields) = 'object'
+        written_mask := case when mode <> 'revert' and cs.source_kind <> 'revert' and jsonb_typeof(inspected_cs.written_fields) = 'object'
           then inspected_cs.written_fields #> array[model_id, row_data->>'record_id', row_data->>'effective_start']
           else null end;
         if jsonb_typeof(written_mask) = 'array' then
