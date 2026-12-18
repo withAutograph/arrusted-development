@@ -1,8 +1,9 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::env;
+use support::connect_postgres;
+use support::trusted_human;
 
-use kernel::{connect_postgres, schema_hash, Schema};
+use kernel::{schema_hash, Schema};
 use postgres::Client;
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,

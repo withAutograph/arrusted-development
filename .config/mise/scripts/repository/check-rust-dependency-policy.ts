@@ -478,12 +478,9 @@ const scanKernelTestingExport = (context: BoundaryContext): void => {
   const path = join(context.root, "packages/kernel/src/lib.rs");
   if (!existsSync(path)) return;
   const clean = stripComments(readFileSync(path, "utf8"));
-  const valid = /#\s*\[\s*cfg\s*\(\s*feature\s*=\s*"testing"\s*\)\s*\]\s*pub\s+mod\s+testing\b/g;
-  const validCount = [...clean.matchAll(valid)].length;
-  const withoutValid = clean.replace(valid, "");
-  if (validCount === 0 || /\bpub\s+mod\s+testing\b/.test(withoutValid))
+  if (/\bpub\s+mod\s+testing\b/.test(clean))
     context.violations.push(
-      "kernel::testing must stay gated behind the explicit `testing` feature",
+      "packages/kernel/src/lib.rs must not reintroduce a public `testing` escape hatch",
     );
 };
 

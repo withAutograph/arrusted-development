@@ -1,6 +1,8 @@
+mod support;
 use std::env;
+use support::connect_postgres;
 
-use kernel::{connect_postgres, schema_hash, Schema};
+use kernel::{schema_hash, Schema};
 use postgres::{error::SqlState, Client};
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,

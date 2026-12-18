@@ -8,12 +8,10 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::contracts::{
-    AppId, ApplyChangeSet, CustomerId, FieldId, ModelId, RecentActivityEntry,
-    RecentActivityRequest, RecordId,
+use kernel::{
+    AppId, AppliedChangeSet, ApplyChangeSet, CustomerId, ErrorEnvelope, FieldId, KernelError,
+    KernelErrorDto, ModelId, RecentActivityEntry, RecentActivityRequest, RecordId, VisibleRecord,
 };
-use crate::db::{AppliedChangeSet, VisibleRecord};
-use crate::error::{ErrorEnvelope, KernelError, KernelErrorDto};
 
 const DATABASE_ERROR_MESSAGE: &str = "Database operation failed";
 const SERIALIZATION_ERROR_MESSAGE: &str = "Kernel serialization failed";

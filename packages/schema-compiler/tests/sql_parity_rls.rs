@@ -1,8 +1,9 @@
 use std::env;
+use support::connect_postgres;
 
 use kernel::{
-    connect_postgres, AppId, ChangeType, CustomerId, Field, FieldId, FieldType, Model, ModelId,
-    ModelKind, Schema, SchemaVersion,
+    AppId, ChangeType, CustomerId, Field, FieldId, FieldType, Model, ModelId, ModelKind, Schema,
+    SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::types::{ToSql, Type};

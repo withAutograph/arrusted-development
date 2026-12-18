@@ -1,9 +1,9 @@
-use kernel::connect_postgres;
 use postgres::Client;
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
 };
 use serde_json::{json, Value};
+use support::connect_postgres;
 use support::trusted_human;
 use uuid::Uuid;
 

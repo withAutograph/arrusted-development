@@ -364,19 +364,13 @@ dependencies = [
 name = "kernel"
 version = "0.1.0"
 dependencies = [
- "bytes",
  "chrono",
- "postgres",
- "postgres-types",
- "postgres_rustls",
  "rust_decimal",
  "serde",
  "serde_json",
  "sha2",
  "thiserror",
- "tokio-rustls",
  "uuid",
- "webpki-roots",
 ]
 
 [[package]]
@@ -712,11 +706,15 @@ dependencies = [
  "chrono",
  "kernel",
  "postgres",
+ "postgres_rustls",
  "rust_decimal",
  "serde",
  "serde_json",
  "sha2",
+ "thiserror",
+ "tokio-rustls",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

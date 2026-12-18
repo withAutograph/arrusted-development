@@ -1,10 +1,11 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::env;
+use support::connect_postgres;
+use support::trusted_human;
 
 use kernel::{
-    connect_postgres, AppId, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldType,
-    CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId, Field, FieldId, FieldType,
+    AppId, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldType, CustomerId,
+    EntityExtensionCapabilities, EnumOption, EnumOptionId, Field, FieldId, FieldType,
     ManyRelationDefinition, Model, ModelId, ModelKind, RecordMetadataLimits, Schema, SchemaVersion,
 };
 use schema_compiler::{

@@ -4,6 +4,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::expressions::DerivedExpr;
@@ -19,7 +20,6 @@ pub const LOOKUP_LIFECYCLE_FIELD_ID: &str = "__lookup_lifecycle";
 pub const RECORD_METADATA_FIELD_ID: &str = "__record_metadata";
 
 /// Matching policies accepted by the generated source identity resolver.
-#[cfg(feature = "postgres-engine")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceIdentityMatchPolicy {
@@ -1559,4 +1559,105 @@ pub enum MoneyRatePeriod {
     Weekly,
     Monthly,
     Annual,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChangeSet {
+    pub id: i64,
+    pub schema_revision_id: SchemaRevisionId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredAgentRun {
+    pub id: i64,
+    pub run_id: String,
+    pub schema_revision_id: SchemaRevisionId,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveSchemaRevision {
+    pub schema_revision_id: SchemaRevisionId,
+    pub schema: Schema,
+    /// The effective hash a tenant schema revision commit compares
+    /// `expected_effective_hash` against.
+    pub effective_hash: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VisibleRecord {
+    pub record_id: RecordId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_id: Option<RecordId>,
+    pub effective_start: NaiveDate,
+    pub effective_end: Option<NaiveDate>,
+    pub values: BTreeMap<FieldId, FieldValue>,
+    pub custom_fields: Vec<CustomFieldEntry>,
+    #[serde(default)]
+    pub metadata: Map<String, Value>,
+    #[serde(default)]
+    pub many_relations: BTreeMap<FieldId, Vec<RecordId>>,
+    #[serde(default)]
+    pub availability: Option<SchemaElementLifecycle>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftSummary {
+    pub id: i64,
+    pub schema_revision_id: SchemaRevisionId,
+    pub actor_id: Option<String>,
+    pub source_kind: String,
+    pub source_ref: Option<String>,
+    pub change_type_id: Option<ChangeTypeId>,
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discard_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_by_change_set_id: Option<i64>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DraftRecord {
+    pub change_set_id: i64,
+    pub model_id: ModelId,
+    pub record_id: RecordId,
+    pub effective_start: NaiveDate,
+    pub effective_end: Option<NaiveDate>,
+    pub tombstones_record: bool,
+    pub untombstones_record: bool,
+    pub values: BTreeMap<FieldId, FieldValue>,
+    pub custom_fields: Vec<CustomFieldEntry>,
+    #[serde(default)]
+    pub metadata: Map<String, Value>,
+    #[serde(default)]
+    pub many_relations: BTreeMap<FieldId, Vec<RecordId>>,
+    #[serde(default)]
+    pub availability: Option<SchemaElementLifecycle>,
+}
+
+pub fn schema_hash(schema: &Schema) -> String {
+    let schema_json = serde_json::to_value(schema).expect("schema contract serializes");
+    schema_json_hash(&schema_json)
+}
+
+fn schema_json_hash(schema_json: &Value) -> String {
+    let stable_schema_json = stable_json_value(schema_json);
+    let bytes = serde_json::to_vec(&stable_schema_json).expect("schema JSON serializes");
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn stable_json_value(value: &Value) -> Value {
+    match value {
+        Value::Array(values) => Value::Array(values.iter().map(stable_json_value).collect()),
+        Value::Object(entries) => Value::Object(
+            entries
+                .iter()
+                .map(|(key, value)| (key.clone(), stable_json_value(value)))
+                .collect::<BTreeMap<_, _>>()
+                .into_iter()
+                .collect(),
+        ),
+        value => value.clone(),
+    }
 }

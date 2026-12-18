@@ -2,7 +2,8 @@
 //! mainline apply, dry run, draft approval, revert reopen, concurrent writers,
 //! lookups, installer readiness, and the unchanged single-field contract.
 
-use kernel::connect_postgres;
+use support::connect_postgres;
+mod support;
 use postgres::Client;
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
@@ -11,8 +12,6 @@ use schema_compiler::{
 use serde_json::{json, Value};
 use support::trusted_human;
 use uuid::Uuid;
-
-mod support;
 
 const APP: &str = "unique_sets";
 const SET_INDEX: &str = "ioi_deal_version_ioi_deal_live_unique_set_idx";
@@ -1005,23 +1004,4 @@ fn tenants_cannot_retire_a_field_that_belongs_to_a_set() {
     let allowed_request = request("retire-alias", "alias");
     let allowed = h.call("kernel_dry_run_tenant_schema_revision", allowed_request);
     assert_eq!(allowed["ok"], true, "{allowed}");
-}
-
-#[test]
-fn rust_kernel_harness_fails_closed_on_composite_sets() {
-    let Some(mut h) = Harness::new() else {
-        return;
-    };
-    let compiled = compile_manifest_json(&fixture().to_string()).unwrap();
-    for result in [
-        kernel::testing::preflight_schema_materialization(&mut h.client, &compiled.schema),
-        kernel::testing::materialize_schema(&mut h.client, &compiled.schema).map(|_| ()),
-    ] {
-        match result {
-            Err(kernel::testing::DbError::SchemaDrift { details, .. }) => {
-                assert!(details.contains("unique_together"), "{details}")
-            }
-            other => panic!("expected unique_together refusal, got {other:?}"),
-        }
-    }
 }

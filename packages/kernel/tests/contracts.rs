@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use kernel::testing::DbError;
 use kernel::{
     validate_agent_run_ledger_entry, validate_app, validate_apply_against_schema, validate_schema,
     AgentRunLedgerEntry, App, AppId, ApplyChangeSet, ApplyMode, ChangeType, ChangeTypeId,
@@ -1980,84 +1979,6 @@ fn error_envelope_preserves_machine_readable_validation_details() {
     );
     assert_eq!(serialized["code"], "contract_validation_failed");
     assert_eq!(serialized["details"][0]["path"], "models[0].id");
-}
-
-#[test]
-fn db_error_envelope_uses_stable_machine_readable_codes() {
-    let envelope = KernelError::from(DbError::IdempotencyConflict {
-        key: "request-1".to_string(),
-    })
-    .into_envelope();
-
-    assert_eq!(envelope.code, "idempotency_conflict");
-    assert_eq!(
-        envelope.message,
-        "Idempotency key was reused for a different request"
-    );
-    assert_eq!(envelope.details[0].path, "idempotency_key");
-    assert_eq!(envelope.details[0].code, "idempotency_conflict");
-    assert!(envelope.details[0].message.contains("request-1"));
-}
-
-#[test]
-fn unique_field_conflict_envelope_carries_generic_structured_details() {
-    let envelope = KernelError::from(DbError::UniqueFieldConflict {
-        model: "employee".to_string(),
-        field: "ref".to_string(),
-        value: "EMP-1".to_string(),
-    })
-    .into_envelope();
-
-    assert_eq!(envelope.code, "unique_field_conflict");
-    assert_eq!(envelope.message, "Unique field value already exists");
-    assert_eq!(
-        envelope
-            .details
-            .iter()
-            .map(|detail| (detail.path.as_str(), detail.message.as_str()))
-            .collect::<Vec<_>>(),
-        vec![("model", "employee"), ("field", "ref"), ("value", "EMP-1"),]
-    );
-}
-
-#[test]
-fn db_error_envelope_strips_internal_error_details() {
-    let error = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
-    let envelope = KernelError::from(DbError::Serde(error)).into_envelope();
-
-    assert_eq!(envelope.code, "serialization_error");
-    assert_eq!(envelope.message, "Kernel serialization failed");
-    assert!(envelope.details.is_empty());
-}
-
-#[test]
-fn db_error_envelope_preserves_schema_drift_detail_shape() {
-    let envelope = KernelError::from(DbError::SchemaDrift {
-        object: "change_set.status".to_string(),
-        details: "expected mainline/draft/discarded".to_string(),
-    })
-    .into_envelope();
-
-    assert_eq!(envelope.code, "schema_drift");
-    assert_eq!(envelope.message, "Schema drift detected");
-    assert_eq!(envelope.details[0].path, "object");
-    assert_eq!(envelope.details[0].code, "schema_drift");
-    assert_eq!(
-        envelope.details[0].message,
-        "change_set.status: expected mainline/draft/discarded"
-    );
-}
-
-#[test]
-fn db_error_envelope_preserves_bare_details_shape() {
-    let envelope = KernelError::from(DbError::RevertConflict {
-        details: "target is not the current tip".to_string(),
-    })
-    .into_envelope();
-
-    assert_eq!(envelope.code, "revert_conflict");
-    assert_eq!(envelope.message, "target is not the current tip");
-    assert!(envelope.details.is_empty());
 }
 
 #[test]

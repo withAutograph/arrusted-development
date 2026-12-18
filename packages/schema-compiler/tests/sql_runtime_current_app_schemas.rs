@@ -1,13 +1,14 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fmt;
+use support::connect_postgres;
+use support::trusted_human;
 
 use kernel::{
-    connect_postgres, schema_hash, validate_schema, EntityExtensionCapabilities, FieldId,
-    FieldType, FieldValue, ModelKind, RecordKey, Schema, SchemaElementLifecycle,
-    SchemaElementOrigin, SchemaManagementPolicy,
+    schema_hash, validate_schema, EntityExtensionCapabilities, FieldId, FieldType, FieldValue,
+    ModelKind, RecordKey, Schema, SchemaElementLifecycle, SchemaElementOrigin,
+    SchemaManagementPolicy,
 };
 use postgres::Client;
 use schema_compiler::{

@@ -8,5 +8,5 @@ export PATH="${postgres_bin}:${PATH}"
 if [ -n "${CI_RUST_CHANGED_FILES:-}" ]; then
   python3 .config/mise/scripts/repository/run-affected-rust-workspace.py
 else
-  cargo test --workspace --features kernel/testing
+  cargo test --workspace
 fi

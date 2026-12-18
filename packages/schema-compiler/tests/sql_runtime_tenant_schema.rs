@@ -1,9 +1,10 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
 use std::env;
+use support::connect_postgres;
+use support::trusted_human;
 
 use kernel::{
-    connect_postgres, schema_hash, validate_schema, Schema, TenantSchemaRevisionDryRunResult,
+    schema_hash, validate_schema, Schema, TenantSchemaRevisionDryRunResult,
     TenantSchemaRevisionResult,
 };
 use schema_compiler::{

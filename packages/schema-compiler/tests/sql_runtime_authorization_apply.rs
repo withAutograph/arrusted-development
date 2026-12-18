@@ -1,12 +1,13 @@
+mod support;
 use std::env;
 
-use kernel::connect_postgres;
 use postgres::{Config, NoTls};
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
 };
 use serde_json::{json, Value};
 use std::str::FromStr;
+use support::connect_postgres;
 use uuid::Uuid;
 
 const APP_ID: &str = "policy_apply_fixture";

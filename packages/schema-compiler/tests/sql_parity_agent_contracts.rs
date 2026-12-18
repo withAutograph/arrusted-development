@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 use std::env;
+use support::connect_postgres;
 use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, AppId,
-    AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope, Field,
-    FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RowVersionWrite,
-    Schema, SchemaRevisionId, SchemaVersion, StoredAgentRun, AGENT_SOURCE_KIND,
+    AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, AppId, AppliedChangeSet,
+    ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType,
+    FieldValue, KernelError, Model, ModelId, ModelKind, RowVersionWrite, Schema, SchemaRevisionId,
+    SchemaVersion, StoredAgentRun, AGENT_SOURCE_KIND,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -16,6 +16,7 @@ use schema_compiler::{
     NormalizedManifestExtras,
 };
 use serde_json::{json, Value};
+use support::{call_generated_sql, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;

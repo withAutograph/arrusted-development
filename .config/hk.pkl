@@ -54,8 +54,8 @@ local lint = new Mapping<String, Step> {
 local kernelLint = new Mapping<String, Step> {
   ["lint:kernel"] = new Step {
     glob = rustFilesGlob
-    check = "cargo clippy --workspace --all-targets --features kernel/testing -- -D warnings"
-    fix = "cargo clippy --workspace --all-targets --features kernel/testing --fix --allow-dirty --allow-staged -- -D warnings"
+    check = "cargo clippy --workspace --all-targets -- -D warnings"
+    fix = "cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged -- -D warnings"
   }
 }
 

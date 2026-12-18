@@ -1,9 +1,10 @@
+mod support;
 use std::env;
 use std::sync::{Arc, Barrier};
 use std::thread;
 
-use kernel::connect_postgres;
 use serde_json::{json, Value};
+use support::connect_postgres;
 use uuid::Uuid;
 
 struct RuntimeSqlFunction {

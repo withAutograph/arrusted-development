@@ -3,10 +3,9 @@ use std::env;
 use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, DbError, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope,
+    Field, FieldId, FieldType, FieldValue, KernelError, KernelErrorDto, Model, ModelId, ModelKind,
     RecordId, RecordKey, RowVersionWrite, Schema, SchemaRevisionId, SchemaVersion,
 };
 use postgres::error::SqlState;
@@ -15,6 +14,7 @@ use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras,
 };
+use support::{call_generated_sql, connect_postgres, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;
@@ -145,9 +145,13 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             .apply(&conflicting)
             .expect_err("conflicting replay must fail")
             .into_envelope(),
-        KernelError::from(DbError::IdempotencyConflict {
-            key: "company-idempotent".to_string(),
-        })
+        KernelError::from_dto(KernelErrorDto::with_detail(
+            "idempotency_conflict",
+            "Idempotency key was reused for a different request",
+            "idempotency_key",
+            "idempotency_conflict",
+            "Key `company-idempotent` was reused; use a new idempotency key or replay the exact equivalent request",
+        ))
         .into_envelope()
     );
 
@@ -158,9 +162,13 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             .apply(&stale_replay)
             .expect_err("stale explicit replay must fail")
             .into_envelope(),
-        KernelError::from(DbError::IdempotencyConflict {
-            key: "company-idempotent".to_string(),
-        })
+        KernelError::from_dto(KernelErrorDto::with_detail(
+            "idempotency_conflict",
+            "Idempotency key was reused for a different request",
+            "idempotency_key",
+            "idempotency_conflict",
+            "Key `company-idempotent` was reused; use a new idempotency key or replay the exact equivalent request",
+        ))
         .into_envelope()
     );
 }
@@ -225,11 +233,12 @@ fn mainline_apply_rejects_same_change_set_uuid_external_aliases_atomically_match
         .into_envelope();
     assert_eq!(
         error,
-        KernelError::from(DbError::TimelineConflict {
-            details: format!(
+        KernelError::from_dto(KernelErrorDto::new(
+            "timeline_conflict",
+            format!(
                 "change set contains more than one ordinary value snapshot for record `{record_id}` at 2026-05-01"
             ),
-        })
+        ))
         .into_envelope()
     );
     let residue: i64 = database
@@ -273,11 +282,12 @@ fn mainline_apply_rejects_duplicate_lifecycle_rows_in_one_change_set_match_gener
         .into_envelope();
     assert_eq!(
         error,
-        KernelError::from(DbError::TimelineConflict {
-            details: format!(
+        KernelError::from_dto(KernelErrorDto::new(
+            "timeline_conflict",
+            format!(
                 "change set contains more than one tombstone snapshot for record `{record_id}` at 2026-05-01"
             ),
-        })
+        ))
         .into_envelope()
     );
     let residue: i64 = database
@@ -452,9 +462,13 @@ fn ordinary_apply_rejects_reserved_revert_source_kind_match_generated_sql() {
             .apply(&request)
             .expect_err("reserved source kind must fail")
             .into_envelope(),
-        KernelError::from(DbError::ReservedSourceKind {
-            source_kind: "revert".to_string(),
-        })
+        KernelError::from_dto(KernelErrorDto::with_detail(
+            "reserved_source_kind",
+            "Source kind is reserved for a kernel API",
+            "source_kind",
+            "reserved_source_kind",
+            "revert",
+        ))
         .into_envelope()
     );
 }
@@ -483,11 +497,12 @@ fn mainline_apply_rejects_backdated_tombstone_before_later_mainline_match_genera
             ))
             .expect_err("backdated tombstone must fail")
             .into_envelope(),
-        KernelError::from(DbError::TimelineConflict {
-            details: format!(
+        KernelError::from_dto(KernelErrorDto::new(
+            "timeline_conflict",
+            format!(
                 "tombstone for record `{record_id}` at 2026-04-01 would precede a later mainline version"
             ),
-        })
+        ))
         .into_envelope()
     );
 }

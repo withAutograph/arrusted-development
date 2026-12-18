@@ -1,7 +1,9 @@
 #![allow(dead_code)]
+#[path = "postgres_connection.rs"]
+mod postgres_connection;
 #[path = "trusted_human.rs"]
 mod trusted_human;
-use kernel::connect_postgres;
+pub use postgres_connection::connect_postgres;
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, render_sql_artifact_bundle,
 };

@@ -4,12 +4,12 @@ use std::thread;
 use support::trusted_human;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, DbError, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomFieldDefinition,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomFieldDefinition,
     CustomFieldDefinitionId, CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId,
-    Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, MoneyRatePeriod,
-    MoneyRateValue, RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
+    ErrorDetail, ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, KernelErrorDto,
+    Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue, RecordId, RecordKey,
+    RowVersionWrite, Schema, SchemaVersion,
 };
 use postgres::error::SqlState;
 use postgres::Client;
@@ -18,6 +18,7 @@ use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras,
 };
+use support::{call_generated_sql, connect_postgres, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;
@@ -168,12 +169,27 @@ fn unique_field_indexes_enforce_live_mainline_values_match_generated_sql() {
         .expect_err("reject duplicate unique value");
     assert_eq!(
         duplicate.into_envelope(),
-        KernelError::from(DbError::UniqueFieldConflict {
-            model: "employee".to_string(),
-            field: "ref".to_string(),
-            value: "EMP-1".to_string(),
-        })
-        .into_envelope()
+        ErrorEnvelope {
+            code: "unique_field_conflict".to_string(),
+            message: "Unique field value already exists".to_string(),
+            details: vec![
+                ErrorDetail {
+                    path: "model".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "employee".to_string(),
+                },
+                ErrorDetail {
+                    path: "field".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "ref".to_string(),
+                },
+                ErrorDetail {
+                    path: "value".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "EMP-1".to_string(),
+                },
+            ],
+        }
     );
 
     database
@@ -256,12 +272,27 @@ fn numeric_unique_field_precheck_uses_typed_comparison_match_generated_sql() {
         .expect_err("reject duplicate numeric unique value");
     assert_eq!(
         duplicate.into_envelope(),
-        KernelError::from(DbError::UniqueFieldConflict {
-            model: "employee".to_string(),
-            field: "score".to_string(),
-            value: "42".to_string(),
-        })
-        .into_envelope()
+        ErrorEnvelope {
+            code: "unique_field_conflict".to_string(),
+            message: "Unique field value already exists".to_string(),
+            details: vec![
+                ErrorDetail {
+                    path: "model".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "employee".to_string(),
+                },
+                ErrorDetail {
+                    path: "field".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "score".to_string(),
+                },
+                ErrorDetail {
+                    path: "value".to_string(),
+                    code: "unique_field_conflict".to_string(),
+                    message: "42".to_string(),
+                },
+            ],
+        }
     );
 }
 
@@ -712,12 +743,13 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets_match_genera
         .expect_err("cross-tenant relation must not resolve");
     assert_eq!(
         missing.into_envelope(),
-        KernelError::from(DbError::RecordTargetMissing {
-            details: format!(
+        KernelError::from_dto(KernelErrorDto::new(
+            "record_target_missing",
+            format!(
                 "record key `RecordId({})` did not resolve",
                 fixture_record_id("company", "acme")
             ),
-        })
+        ))
         .into_envelope()
     );
 
@@ -746,9 +778,10 @@ fn mainline_apply_rejects_missing_and_cross_tenant_relation_targets_match_genera
         .expect_err("future relation target must not resolve as of write date");
     assert_eq!(
         future.into_envelope(),
-        KernelError::from(DbError::RecordTargetMissing {
-            details: format!("record `{future_record_id}` is not visible as of 2026-05-01"),
-        })
+        KernelError::from_dto(KernelErrorDto::new(
+            "record_target_missing",
+            format!("record `{future_record_id}` is not visible as of 2026-05-01"),
+        ))
         .into_envelope()
     );
 }

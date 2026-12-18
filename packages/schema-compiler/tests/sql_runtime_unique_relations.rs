@@ -3,13 +3,13 @@ use std::env;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+use support::connect_postgres;
 
 use chrono::NaiveDate;
-use kernel::testing::{call_generated_sql, materialize_schema, DbError, GeneratedSqlFunction};
 use kernel::{
-    connect_postgres, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail,
-    ErrorEnvelope, Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind,
-    RecordId, RecordKey, RowVersionWrite, Schema, SchemaVersion,
+    AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId, ErrorDetail, ErrorEnvelope,
+    Field, FieldId, FieldType, FieldValue, KernelError, Model, ModelId, ModelKind, RecordId,
+    RecordKey, RowVersionWrite, Schema, SchemaVersion,
 };
 use postgres::Client;
 use schema_compiler::{
@@ -18,6 +18,7 @@ use schema_compiler::{
 };
 use serde_json::{json, Value};
 use support::trusted_human;
+use support::{call_generated_sql, GeneratedSqlFunction};
 use uuid::Uuid;
 
 mod support;
@@ -1584,28 +1585,6 @@ fn unique_relation_schema_install_detects_preexisting_live_duplicates() {
         .client
         .batch_execute("rollback")
         .expect("rollback failed v2 bundle transaction");
-
-    // Rust materialize_schema ALSO rejects preexisting live duplicates with SchemaDrift.
-    let mut rust_v2 = schema_v2.clone();
-    rust_v2.models.retain(|m| m.kind == ModelKind::Entity);
-    rust_v2
-        .models
-        .iter_mut()
-        .find(|m| m.id == ModelId::from("child"))
-        .unwrap()
-        .fields
-        .retain(|f| f.id != FieldId::from("primary_category"));
-    let drift_err = materialize_schema(&mut fixture.client, &rust_v2)
-        .expect_err("reject Rust materialize_schema over preexisting duplicate live relation");
-    assert!(
-        matches!(
-            &drift_err,
-            DbError::SchemaDrift { object, details }
-                if object == "child_version.child_version_primary_owner_live_unique_idx"
-                    && details.contains(&owner_1_id.to_string())
-        ),
-        "unexpected drift error: {drift_err:?}"
-    );
 
     // Tombstone child-b (historical closed duplicate row remains, but only one live head remains).
     fixture

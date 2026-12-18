@@ -1,8 +1,10 @@
+mod support;
 use std::{env, str::FromStr};
+use support::connect_postgres;
 
 use kernel::{
-    connect_postgres, validate_schema, AppId, CustomerId, Field, FieldId, FieldType, Model,
-    ModelId, ModelKind, Schema, SchemaVersion,
+    validate_schema, AppId, CustomerId, Field, FieldId, FieldType, Model, ModelId, ModelKind,
+    Schema, SchemaVersion,
 };
 use postgres::{Config, NoTls};
 use schema_compiler::{

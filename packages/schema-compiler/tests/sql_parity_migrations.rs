@@ -2,7 +2,6 @@ use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kernel::connect_postgres;
 use postgres::Client;
 use schema_compiler::{
     compile_manifest_json, compile_sql_artifact_manifest, compile_sql_materialization_plan,
@@ -10,6 +9,7 @@ use schema_compiler::{
     SqlArtifactManifest,
 };
 use serde_json::{json, Value};
+use support::connect_postgres;
 
 mod support;
 

@@ -34,7 +34,7 @@ chmod +x "$mock_bin/mise"
 )
 
 expected='run -p typegen -- --check
-clippy --workspace --all-targets --features kernel/testing -- -D warnings'
+clippy --workspace --all-targets -- -D warnings'
 [ "$(cat "$log")" = "$expected" ] || {
   echo "Rust validation commands or ordering changed" >&2
   exit 1

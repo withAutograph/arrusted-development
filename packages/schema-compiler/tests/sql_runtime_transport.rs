@@ -2,13 +2,6 @@ use std::collections::BTreeMap;
 use std::env;
 
 use chrono::NaiveDate;
-use kernel::testing::{
-    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
-    call_generated_sql, decode_generated_sql_result,
-    read_generated_sql_visible_record_for_update_in_transaction,
-    read_generated_sql_visible_records_by_text_fields_in_transaction,
-    read_generated_sql_visible_records_in_transaction, GeneratedSqlFunction,
-};
 use kernel::{
     ActiveSchemaRevision, AppId, AppliedChangeSet, ApplyChangeSet, ApplyMode, CustomerId,
     ErrorDetail, ErrorEnvelope, FieldId, FieldValue, ModelId, SchemaRevisionId,
@@ -17,7 +10,16 @@ use postgres::error::SqlState;
 use postgres::{Client, NoTls};
 use serde::Serialize;
 use serde_json::{json, Value};
+use support::{
+    apply_generated_sql_change_set_in_transaction, begin_generated_sql_tenant_transaction,
+    call_generated_sql, decode_generated_sql_result,
+    read_generated_sql_visible_record_for_update_in_transaction,
+    read_generated_sql_visible_records_by_text_fields_in_transaction,
+    read_generated_sql_visible_records_in_transaction, GeneratedSqlFunction,
+};
 use uuid::Uuid;
+
+mod support;
 
 #[test]
 fn generated_sql_function_mapping_is_static_and_complete() {

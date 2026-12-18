@@ -1,12 +1,12 @@
-#[path = "support/trusted_human.rs"]
-mod trusted_human;
+mod support;
+use support::trusted_human;
 
 #[test]
 fn fixture_cleanup_preserves_prior_roles_and_direct_memberships() {
     let Ok(url) = std::env::var("KERNEL_TEST_DATABASE_URL") else {
         return;
     };
-    let mut client = kernel::connect_postgres(&url).expect("connect fixture cleanup test");
+    let mut client = support::connect_postgres(&url).expect("connect fixture cleanup test");
     let schema = format!("fx_cleanup_{}", uuid::Uuid::new_v4().simple());
     let runtime = format!("{schema}_runtime");
     let query = format!("{schema}_query");

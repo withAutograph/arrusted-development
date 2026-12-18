@@ -1,7 +1,8 @@
+mod support;
 use std::env;
 
-use kernel::connect_postgres;
 use serde_json::json;
+use support::connect_postgres;
 use uuid::Uuid;
 
 use schema_compiler::{
