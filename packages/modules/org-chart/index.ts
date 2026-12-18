@@ -34,6 +34,7 @@ export {
   type OrgChartLayoutBounds,
   type OrgChartLayoutDirection,
   type OrgChartLayoutEdge,
+  type OrgChartLayoutMode,
   type OrgChartLayoutNode,
   type OrgChartLayoutNodeData,
   type OrgChartLayoutOptions,

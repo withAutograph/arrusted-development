@@ -30,6 +30,7 @@ export type OrgChartProps = {
   focusedNodeIds?: OrgChartCanvasProps["focusedNodeIds"];
   onFocusConsumed?: OrgChartCanvasProps["onFocusConsumed"];
   collapsibleDepth?: OrgChartCanvasProps["collapsibleDepth"];
+  layoutMode?: OrgChartCanvasProps["layoutMode"];
   className?: string;
   onNodeActivate?: OrgChartCanvasProps["onNodeActivate"];
   // Rendered on the leading edge of the chrome strip, before the search
@@ -77,6 +78,7 @@ export function OrgChart(props: OrgChartProps) {
     focusedNodeIds,
     onFocusConsumed,
     collapsibleDepth,
+    layoutMode,
     className,
     onNodeActivate = NOOP_NODE_ACTIVATE,
     leadingChromeContent,
@@ -181,6 +183,7 @@ export function OrgChart(props: OrgChartProps) {
           focusedNodeIds={focusedNodeIds}
           onFocusConsumed={onFocusConsumed}
           collapsibleDepth={collapsibleDepth}
+          layoutMode={layoutMode}
           onNodeActivate={onNodeActivate}
         />
       </div>

@@ -29,6 +29,7 @@ import { useOrgChartLayout } from "./layout";
 import type {
   OrgChartLayoutBounds,
   OrgChartLayoutDirection,
+  OrgChartLayoutMode,
   OrgChartLayoutNode,
   OrgChartPositionedLayout,
   OrgChartLink,
@@ -115,6 +116,11 @@ export type OrgChartCanvasProps = {
   onFocusConsumed?: () => void;
   /** Axis the tree grows along. Defaults to `top-to-bottom`. */
   direction?: OrgChartLayoutDirection;
+  /**
+   * Graph layout engine. `"tree"` (the default) lays out single-parent trees.
+   * `"dag"` lays out multi-parent flowcharts/dependency graphs and throws on cycles.
+   */
+  layoutMode?: OrgChartLayoutMode;
   /** Fixed box for every node; omit for the built-in card sizes. */
   nodeSize?: { width: number; height: number };
   /** Gap between siblings along the sibling axis; omit for the direction's default. */
@@ -259,6 +265,7 @@ export function OrgChartCanvas({
   focusedNodeIds,
   onFocusConsumed,
   direction,
+  layoutMode,
   nodeSize,
   siblingGap,
   collapsibleDepth,
@@ -284,6 +291,7 @@ export function OrgChartCanvas({
     focusedNodeIds,
     onFocusConsumed,
     direction,
+    layoutMode,
     nodeSize,
     siblingGap,
     collapsibleDepth,
@@ -311,6 +319,7 @@ function useOrgChartCanvasElement({
   focusedNodeIds,
   onFocusConsumed,
   direction,
+  layoutMode,
   nodeSize,
   siblingGap,
   collapsibleDepth,
@@ -352,20 +361,25 @@ function useOrgChartCanvasElement({
     const matchingIds = data.nodes.filter((node) => node.matchesFilter ?? true);
     if (matchingIds.length === 0) return EMPTY_EXPANDED_NODES;
 
-    const map = new Map<string, string>();
+    const parentsByChildId = new Map<string, string[]>();
     for (const link of data.links) {
-      map.set(link.to, link.from);
+      const existing = parentsByChildId.get(link.to);
+      if (existing) existing.push(link.from);
+      else parentsByChildId.set(link.to, [link.from]);
     }
 
     const next = new Set<string>();
     for (const match of matchingIds) {
-      let current: string | undefined = match.id;
+      const stack = [match.id];
       const seen = new Set<string>();
-      while (current) {
-        if (seen.has(current)) break;
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (seen.has(current)) continue;
         seen.add(current);
         next.add(current);
-        current = map.get(current);
+        for (const parentId of parentsByChildId.get(current) ?? []) {
+          stack.push(parentId);
+        }
       }
     }
     return next;
@@ -389,21 +403,25 @@ function useOrgChartCanvasElement({
   const layoutExpandedNodes = useMemo(() => {
     if (!focusNodeIdsKey) return expandedNodes;
 
-    const parentByChildId = new Map<string, string>();
+    const parentsByChildId = new Map<string, string[]>();
     for (const link of data.links) {
-      parentByChildId.set(link.to, link.from);
+      const existing = parentsByChildId.get(link.to);
+      if (existing) existing.push(link.from);
+      else parentsByChildId.set(link.to, [link.from]);
     }
 
     const next = new Set(expandedNodes);
     for (const focusNodeId of focusNodeIds) {
-      next.add(focusNodeId);
-      let current = parentByChildId.get(focusNodeId);
-      const seen = new Set<string>([focusNodeId]);
-      while (current) {
-        if (seen.has(current)) break;
+      const stack = [focusNodeId];
+      const seen = new Set<string>();
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        if (seen.has(current)) continue;
         seen.add(current);
         next.add(current);
-        current = parentByChildId.get(current);
+        for (const parentId of parentsByChildId.get(current) ?? []) {
+          stack.push(parentId);
+        }
       }
     }
     return next;
@@ -521,9 +539,9 @@ function useOrgChartCanvasElement({
     // Insights are out of scope for this read-only canvas.
     false,
     slotMap,
-    { direction, nodeSize, siblingGap, collapsibleDepth },
+    { direction, layoutMode, nodeSize, siblingGap, collapsibleDepth },
   );
-  const { parentMap, childrenMap } = computedLayout;
+  const { parentMap, parentsMap, childrenMap } = computedLayout;
   const layoutNodes = layout?.nodes ?? computedLayout.nodes;
   const edges = layout?.edges ?? computedLayout.edges;
   const bounds = layout?.bounds ?? computedLayout.bounds;
@@ -771,6 +789,7 @@ function useOrgChartCanvasElement({
     const focusNodeIdsLocal = buildExpandFocusNodeIds({
       nodeId: pendingExpandFocus.nodeId,
       parentMap,
+      parentsMap,
       childrenMap,
     });
 
@@ -784,6 +803,7 @@ function useOrgChartCanvasElement({
   }, [
     pendingExpandFocus,
     parentMap,
+    parentsMap,
     childrenMap,
     nodesWithState,
     fitToBounds,
