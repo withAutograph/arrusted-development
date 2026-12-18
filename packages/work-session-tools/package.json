@@ -19,7 +19,6 @@
     "test": "mise run --no-deps test:work-session-tools"
   },
   "dependencies": {
-    "@autograph/csv-workspace": "workspace:*",
     "@autograph/generated-app-runtime": "workspace:*",
     "@modelcontextprotocol/server": "catalog:",
     "zod": "catalog:"

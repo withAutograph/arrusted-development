@@ -232,40 +232,15 @@ are usually usable from both human-driven and agent-assisted interfaces: the
 module owns the workflow mechanics, while the host chooses whether a human,
 agent, connector, or deterministic routine proposes the next state. Real
 modules include `DraftReview`, `RecordEditor`, `EditableRowVersionGrid`,
-`OrgChart`, `Reconciliation`, `IntegrationSync`, and `SourceImport`.
+`OrgChart`, and `Reconciliation`.
 
-The portable CSV product is `packages/csv-workspace`. Its browser installation
-owns artifact intake, the agent conversation, one transient typed draft,
-capture of current grid edits before feedback or Save, exact pending-Save
-recovery, and canonical activity/diff history. Its server installation owns CSV
-parsing, bounded agent tools, domain-policy identity resolution, optional
-isolated pure-JavaScript preparation, canonical dry-run, and assembly of one
-human mainline `ApplyChangeSet`. The agent can propose and refine the same draft
-the human edits, but cannot Save.
-
-There is no CSV plan DSL, accepted-plan compiler, durable unfinished session,
-resume protocol, or alias-confirmation workflow. Refresh discards draft and
-conversation state. Only an exact pending Save survives, retaining its
-idempotency key, serialized payload, authenticated context, frozen date,
-reviewed schema revision, and filename; the UI blocks other work until that
-same request is resolved. Saved import history is a view over ordinary
-`source_kind = "human"`, `source_ref = "csv:<filename>"` activity and canonical
-change-set diffs, not a new store.
-
-Hosts supply authentication/origin enforcement, active schema, the frozen
-tenant/app/actor/date context, domain instructions, ordered identity policies
-from `packages/domain-libs/`, model selection, canonical dry-run validation, and canonical
-kernel transport. Models without identity policy remain searchable reference
-context rather than writable targets. HC and Vendor provide concrete adapters;
-their kernel authorization and app write guards remain authoritative.
-
-`packages/modules/source-import` retains only reusable source-intake and
-grid-preview presentation leaves and owns no workflow or Save authority. The
-deleted `packages/agents/csv`, `packages/csv-import-host`, and
-`packages/engines/csv-derivation` packages are not current boundaries. Identity
-matching is `resolveImportIdentity`; there is no upstream identity-graph
-classifier. See `import-principles.md` for the detailed contract and
-current resource limits.
+The portable CSV and integration import surface is exported through
+`arrusted/import`, `arrusted/import/server`, and `arrusted/import/ui` (backed
+by `packages/work-session-tools/import/` and `packages/canvas/data-importer.tsx`),
+and mounted in both web pages and the MCP App `open_importer` door. Legacy
+`packages/csv-workspace` and `packages/modules/source-import` were removed in
+`#115`. See `import-principles.md` for the detailed contract and current
+resource limits.
 
 A page can contain zero, one, or many modules. A page should not become a module
 by default, and a module that owns more than one job should be split.

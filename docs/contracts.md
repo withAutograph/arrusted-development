@@ -230,7 +230,7 @@ root files; TypeScript's default would select files throughout the workspace.
 the shared source aliases used by apps, packages, and repository tooling. The
 generated Next app template extends it, so new apps start with the same source
 aliases and an app-local `@/*` rule. Capability packages
-such as `@autograph/csv-workspace` resolve through declared dependencies and
+such as `@autograph/canvas` and `@autograph/canvas-host` resolve through declared dependencies and
 package exports. HC and Vendor use the shared alias map for legacy shared source
 imports, including generated data runtime code. The shared map contains no
 app-owned client aliases. The Next preset owns the standard app file patterns
@@ -2217,69 +2217,12 @@ draft. Import commit idempotency is deterministic from `(import_id, mode)`;
 replay of an already committed import returns the original change_set even if
 current validation state has since changed.
 
-HC and Vendor install the shared agent-led workspace through the public browser
-and server exports of `@autograph/csv-workspace`. The host supplies authenticated
-app/customer scope and actor, an active schema, domain-owned ordered identity
-policies, a run date chosen before upload, a configured model and a canonical
-kernel transport. The package owns parsing, agent tools, preparation, transient
-draft/conversation state, editable review and one human Save. Apps do not supply
-CSV compilers, candidate resolvers, session stores or import change-type
-metadata. Models without an import identity policy remain searchable reference
-context; access and write permissions remain canonical app/kernel policy.
-
-The agent inspects the source, schema and existing records, resolves exact
-identities with the domain hierarchy, and proposes typed rows across related
-models. Exploratory record search supplies evidence for the agent's judgments;
-it does not redefine identity. Aliases are ordinary domain matching fields and
-ordinary visible edits. Optional isolated synchronous JavaScript can compute
-batches of ordinary identity requests and a proposal over captured data. Batch
-requests use the same exact resolver; grants and matched values remain tool-side
-for subsequent computation. Both direct and computed proposals pass the same
-shape validation, shared coercion when requested, and canonical dry-run. The
-agent has no publishing tool. Model interpretation is probabilistic; the typed
-proposal, grid capture and canonical application are deterministic.
-
-The user can discuss and revise the transient draft with the agent or edit the
-grid. Feedback and Save capture current grid changes, including hidden models
-and explicit clears. One reviewed mixed `ApplyChangeSet` publishes all models
-atomically to mainline with `source_kind = 'human'`. There is no alternate CSV
-Save or draft-publication mode. Ordinary unfinished work is discarded on
-refresh; this interactive path does not use or claim the durable import
-lifecycle above.
-
-Only an uncertain Save survives refresh. Its exact draft payload, idempotency
-key, original schema revision, filename, authenticated scope/actor and effective
-date are retained before sending. Each request has an independent browser-storage
-entry scoped to app/customer/actor, preserving concurrent tabs' receipts. Pending
-receipts are found even after the page's default date changes. Retry sends the original date
-and revision, and ordinary kernel idempotency decides whether it already
-committed. Transport or post-apply receipt failures retain that receipt;
-definitive rejection releases it. Editing and new imports stay paused while its
-outcome is unknown.
-
-Saved-import visibility comes from canonical activity and change-set diffs.
-The ordinary human change set carries `source_ref = 'csv:' + filename` for
-attribution, never authorization. History shows filename, actor, time, affected
-records and before/after effects. No CSV artifact archive, conversation replay,
-abandoned-import history, session claim or resume table is introduced.
-The initial view filters CSV imports from the latest 30 human activity entries;
-it is not complete historical browsing.
-
-The shared HTTP handler and browser client cap requests at 3 MiB. The client
-checks returned drafts before promotion against the exact Save body and a next
-turn containing the same CSV, instruction and next bounded conversation, keeping
-the captured previous draft on rejection. Larger later instructions remain subject
-to request preflight. It measures the serialized UTF-8 request again after grid edits; an oversized Save
-is rejected before transport and is never partitioned into partially committed
-change sets. HC's canonical apply endpoint retains its 4 MiB server limit.
-Source/draft tools return bounded pages and computation has bounded resources.
-Identity computation accepts at most 1,000 requests per batch and reports
-unresolved counts without silently truncating source work. Autograph's host
-composes a 210-second response timeout and a 240-second signed principal lifetime
-for the existing 180-second agent budget. The underlying Gateway and signer
-defaults remain 60 seconds; exact request binding and expiry stay enforced.
-Current record populations are loaded in full into the workspace; large-data
-scalability requires measured evidence rather than inference from small fixtures.
+Apps install CSV and recurring integration imports through the public
+`arrusted/import`, `arrusted/import/server`, and `arrusted/import/ui` exports
+(backed by `packages/work-session-tools/import/` and `packages/canvas/data-importer.tsx`),
+plus the MCP App `open_importer` door over `/api/canvas`. Legacy
+`@autograph/csv-workspace` was removed in `#115`; see `docs/import-principles.md`
+for the current contract.
 
 In scopes that declare an authorization policy, every canonical runtime writer
 requires an active trusted actor membership, and mainline apply requires human

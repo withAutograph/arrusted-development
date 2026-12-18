@@ -68,7 +68,7 @@ describe("Konsistent repository conventions", () => {
     },
     {
       convention: "modules-direct-import-boundary",
-      path: "packages/modules/source-import/index.ts",
+      path: "packages/modules/org-chart/index.ts",
       source:
         'import type { InstallIntegrationProps } from "@autograph/integrations/ampersand/prebuilt";\nexport type Leaked = InstallIntegrationProps;\n',
     },
