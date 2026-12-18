@@ -11,9 +11,11 @@
 // math and the chart broke" regressions. The full visual contract lives
 // in the Storybook stories + screenshots, not here.
 
+import { OrgChartCanvas } from "../canvas";
 import { useOrgChartLayout, type OrgChartLink, type OrgChartNode } from "../layout";
+import { OrgChart } from "../org-chart";
 
-import { renderHook } from "@testing-library/react";
+import { render, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vite-plus/test";
 
 function makeNode(id: string, name: string): OrgChartNode {
@@ -172,5 +174,138 @@ describe("useOrgChartLayout", () => {
 
     expect(result.current.nodes.map((node) => node.id)).toEqual(["child"]);
     expect(result.current.edges).toEqual([]);
+  });
+
+  it("opens every level on first paint when collapsibleDepth is Infinity", () => {
+    const deepNodes = [...NODES, makeNode("a1i", "Node A1i")];
+    const deepLinks: OrgChartLink[] = [...LINKS, { from: "a1", to: "a1i" }];
+
+    const { result } = renderHook(() =>
+      useOrgChartLayout(
+        deepNodes,
+        deepLinks,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        { collapsibleDepth: Infinity },
+      ),
+    );
+
+    expect(result.current.nodes.map((n) => n.id).sort()).toEqual([
+      "a",
+      "a1",
+      "a1i",
+      "a2",
+      "b",
+      "root",
+    ]);
+    expect(result.current.edges.length).toBe(5);
+    for (const node of result.current.nodes) {
+      expect(node.data.canCollapse).toBe(false);
+    }
+  });
+
+  it("honors finite collapsibleDepth overrides (0 and 2) and falls back safely on NaN", () => {
+    const deepNodes = [...NODES, makeNode("a1i", "Node A1i")];
+    const deepLinks: OrgChartLink[] = [...LINKS, { from: "a1", to: "a1i" }];
+
+    // collapsibleDepth = 2: depths 0, 1, 2 are visible; depth 3 (a1i) starts hidden.
+    const { result: depth2 } = renderHook(() =>
+      useOrgChartLayout(
+        deepNodes,
+        deepLinks,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        { collapsibleDepth: 2 },
+      ),
+    );
+    expect(depth2.current.nodes.map((n) => n.id).sort()).toEqual(["a", "a1", "a2", "b", "root"]);
+    const depth2ById = new Map(depth2.current.nodes.map((n) => [n.id, n]));
+    expect(depth2ById.get("a")!.data.canCollapse).toBe(false);
+    expect(depth2ById.get("a1")!.data.canCollapse).toBe(true);
+
+    // collapsibleDepth = 0: only root (depth 0) is visible and collapsible.
+    const { result: depth0 } = renderHook(() =>
+      useOrgChartLayout(
+        deepNodes,
+        deepLinks,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        { collapsibleDepth: 0 },
+      ),
+    );
+    expect(depth0.current.nodes.map((n) => n.id)).toEqual(["root"]);
+    expect(depth0.current.nodes[0]!.data.canCollapse).toBe(true);
+
+    // NaN falls back to default (1).
+    const { result: nanDepth } = renderHook(() =>
+      useOrgChartLayout(
+        deepNodes,
+        deepLinks,
+        new Set<string>(),
+        undefined,
+        undefined,
+        false,
+        false,
+        false,
+        undefined,
+        { collapsibleDepth: Number.NaN },
+      ),
+    );
+    expect(nanDepth.current.nodes.map((n) => n.id).sort()).toEqual(["a", "b", "root"]);
+  });
+
+  it("renders all levels on first paint in OrgChartCanvas when collapsibleDepth is Infinity", () => {
+    const deepNodes = [...NODES, makeNode("a1i", "Node A1i")];
+    const deepLinks: OrgChartLink[] = [...LINKS, { from: "a1", to: "a1i" }];
+
+    const { getByText } = render(
+      <OrgChartCanvas
+        data={{ key: "deep", label: "Deep", nodes: deepNodes, links: deepLinks }}
+        onNodeActivate={() => {}}
+        renderNode={(node) => <div>{node.data.name}</div>}
+        visibleFields={[]}
+        asOfDate="2025-01-01"
+        filterActive={false}
+        showSlots={false}
+        collapsibleDepth={Infinity}
+      />,
+    );
+
+    expect(getByText("Root")).toBeTruthy();
+    expect(getByText("Node A1")).toBeTruthy();
+    expect(getByText("Node A1i")).toBeTruthy();
+  });
+
+  it("hides OrgChart expand/collapse toolbar buttons when collapsibleDepth is Infinity", () => {
+    const deepNodes = [...NODES, makeNode("a1i", "Node A1i")];
+    const deepLinks: OrgChartLink[] = [...LINKS, { from: "a1", to: "a1i" }];
+
+    const { queryByRole, getByText } = render(
+      <OrgChart
+        data={{ key: "deep-wrapper", label: "Deep", nodes: deepNodes, links: deepLinks }}
+        renderNode={(node) => <div>{node.data.name}</div>}
+        asOfDate="2025-01-01"
+        collapsibleDepth={Infinity}
+      />,
+    );
+
+    expect(getByText("Node A1i")).toBeTruthy();
+    expect(queryByRole("button", { name: "Expand all" })).toBeNull();
+    expect(queryByRole("button", { name: "Collapse all" })).toBeNull();
   });
 });
