@@ -733,9 +733,9 @@ declare replay_set record; replay_schema jsonb; model jsonb; model_id text; vers
   receipt_values jsonb;
   relation_as_of date;
 begin
-  select schema_revision_id, created_with_mode, status into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
+  select schema_revision_id, created_with_mode, status, applied_order, created_order into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
   if not found then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_change_set_missing', replay_change_set_id::text); end if;
-  if replay_set.created_with_mode <> 'mainline' or replay_set.status <> 'mainline' then perform kernel_apply_fail('unsupported_capability', 'Policy-enabled replay does not support draft lifecycle receipts', 'mode', 'unsupported_policy_lifecycle', replay_set.created_with_mode); end if;
+  if replay_set.created_with_mode not in ('mainline', 'draft') then perform kernel_apply_fail('unsupported_capability', 'Policy-enabled replay does not support this lifecycle mode', 'mode', 'unsupported_policy_lifecycle', replay_set.created_with_mode); end if;
   select schema into replay_schema from schema_revision where id = replay_set.schema_revision_id and app_id = app and customer_id = customer;
   if replay_schema is null then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'schema_revision_id', 'replay_schema_missing', replay_set.schema_revision_id::text); end if;
   for model in select value from jsonb_array_elements(coalesce(replay_schema->'models', '[]'::jsonb)) item(value) loop
@@ -767,7 +767,7 @@ begin
       -- image is selected from preceding audit events rather than visibility at
       -- the replay date. Include preceding rows in this same receipt; a
       -- same-date ordinary event is the predecessor of its tombstone.
-      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and (cs.applied_order < (select applied_order from change_set where id=$4) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false) into old_row;
+      execute format('select to_jsonb(v) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and ((v.stage=''mainline'' and cs.status=''mainline'' and cs.applied_order is not null and (((select applied_order from change_set where id=$4) is null and (cs.created_order < (select created_order from change_set where id=$4) or (cs.created_order = (select created_order from change_set where id=$4) and cs.id < $4))) or cs.applied_order < (select applied_order from change_set where id=$4) or (cs.applied_order = (select applied_order from change_set where id=$4) and cs.id < $4))) or (v.change_set_id=$4 and (v.effective_start < $5 or (v.effective_start = $5 and $6::boolean and not v.tombstones_record)))) and v.effective_start <= $5%s order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,coalesce(cs.applied_order,cs.created_order) desc,v.id desc limit 1', version_table, version_filter) using (row_json->>'record_id')::uuid, app, customer, replay_change_set_id, (row_json->>'effective_start')::date, coalesce((row_json->>'tombstones_record')::boolean, false) into old_row;
       old_values := case when old_row is null then null else kernel_apply_policy_record_values(kernel_apply_snapshot(old_row, model), old_row->'custom_fields', old_row->'metadata', old_row->'many_relations') end;
       new_values := kernel_apply_policy_record_values(kernel_apply_snapshot(row_json, model), row_json->'custom_fields', row_json->'metadata', row_json->'many_relations');
       if coalesce((row_json->>'tombstones_record')::boolean, false) then operation := 'delete'; fields := '[]'::jsonb;
@@ -2549,13 +2549,6 @@ begin
       );
     end if;
   end if;
-  if policy_declared and request_mode='draft' then
-    perform kernel_apply_fail(
-      'unsupported_capability', 'Policy-enabled writes support mainline changes only',
-      'mode', 'unsupported_policy_lifecycle', request_mode
-    );
-  end if;
-
   if policy_declared and not installer_seed and exists (
     select 1
     from jsonb_array_elements(writes) write_value(value)
@@ -3732,7 +3725,7 @@ begin
     end if;
     custom_output := coalesce((select jsonb_agg(value order by key) from jsonb_each(custom_by_id) where key not like '__incoming__%'),'[]'::jsonb);
 
-    if policy_declared and not installer_seed and request_mode='mainline' then
+    if policy_declared and not installer_seed then
       policy_fields := kernel_apply_policy_write_fields(write);
       policy_old_values := case when predecessor_json is null then null else
         kernel_apply_policy_record_values(
@@ -3983,6 +3976,7 @@ begin
               union select jsonb_array_elements_text(clear_fields_json)
               union select item->>'field_id' from jsonb_array_elements(case when jsonb_typeof(custom_fields_json)='array' then custom_fields_json else '[]'::jsonb end) item
               union select jsonb_array_elements_text(clear_custom_fields_json)
+              union select '$metadata' where write ? 'metadata_patch' and write->'metadata_patch' <> 'null'::jsonb
             ) written where written.field_id<>'__lookup_lifecycle') end)));
     end if;
   end loop;

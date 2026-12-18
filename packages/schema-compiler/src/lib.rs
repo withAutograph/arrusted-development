@@ -1112,13 +1112,6 @@ fn validate_authorization(
     let Some(policy) = manifest.authorization.as_ref() else {
         return Ok(());
     };
-    if manifest.agent_writes.is_some() {
-        return Err(CompileError::new(
-            "policy_draft_writes_unsupported",
-            "agent_writes",
-            "agent_writes cannot be combined with an authorization policy in 0.2 (policy-enabled drafts and agent runs are planned for 0.3). Remove agent_writes or remove the authorization block.",
-        ));
-    }
     let roles = policy
         .roles
         .iter()

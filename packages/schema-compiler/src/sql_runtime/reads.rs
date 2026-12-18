@@ -1182,9 +1182,14 @@ begin
   end if;
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
-  perform kernel_policy_reject_unsupported_capability(
-    app_id, customer_id, 'change-set diff'
-  );
+  if exists (
+    select 1 from schema_revision revision
+    where revision.app_id = read_diff.app_id
+      and revision.customer_id = read_diff.customer_id
+      and revision.activated_at is not null
+  ) and coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false) then
+    perform kernel_policy_request_actor(app_id, customer_id);
+  end if;
   select schema_revision_id, change_set.source_kind, change_set.source_ref
   into source_schema_revision_id, source_kind, source_ref
   from change_set
@@ -1193,6 +1198,16 @@ begin
     and change_set.customer_id = read_diff.customer_id;
   if source_schema_revision_id is null then
     raise exception 'record_target_missing: change_set `%` did not resolve', requested_change_set_id;
+  end if;
+  if exists (
+    select 1 from schema_revision revision
+    where revision.app_id = read_diff.app_id
+      and revision.customer_id = read_diff.customer_id
+      and revision.activated_at is not null
+  ) and coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false)
+    and not coalesce((kernel_policy_change_set_read_access(app_id, customer_id, requested_change_set_id, source_kind = 'revert')->>'allowed')::boolean, false)
+  then
+    raise exception 'authorization_denied: change set diff is not authorized by the current policy';
   end if;
   if source_kind = 'revert' then
     if source_ref is null or source_ref !~ '^-?[0-9]+$' then
@@ -1872,6 +1887,8 @@ declare
   model_count bigint;
   touched_count bigint;
   query_sql text;
+  policy_declared boolean := false;
+  read_access jsonb;
   entries_json jsonb := '[]'::jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
@@ -1888,9 +1905,10 @@ begin
   into source_kinds
   from jsonb_array_elements_text(coalesce(request->'source_kinds', '[]'::jsonb)) with ordinality source(value, ordinal);
   schema_json := kernel_read_scope_schema(app_id, customer_id);
-  perform kernel_policy_reject_unsupported_capability(
-    app_id, customer_id, 'recent activity'
-  );
+  policy_declared := coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false);
+  if policy_declared then
+    perform kernel_policy_request_actor(app_id, customer_id);
+  end if;
   for activity_row in
     select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
     from change_set
@@ -1899,8 +1917,8 @@ begin
       and status = any(statuses)
       and (cardinality(source_kinds) = 0 or source_kind = any(source_kinds))
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
-    limit requested_limit
   loop
+    exit when jsonb_array_length(entries_json) >= requested_limit;
     if activity_row.source_kind = 'revert' then
       if activity_row.source_ref is null or activity_row.source_ref !~ '^-?[0-9]+$' then
         raise exception 'schema_drift: change_set.source_ref|revert change_set `%` source_ref is not a change_set id', activity_row.id;
@@ -1908,6 +1926,16 @@ begin
       version_change_set_id := activity_row.source_ref::bigint;
     else
       version_change_set_id := activity_row.id;
+    end if;
+    if policy_declared then
+      read_access := kernel_policy_change_set_read_access(
+        app_id, customer_id, activity_row.id, activity_row.source_kind = 'revert'
+      );
+      if not coalesce((read_access->>'allowed')::boolean, false) then
+        continue;
+      end if;
+    else
+      read_access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
     end if;
     touched_count := 0;
     for model_json in select model.value from jsonb_array_elements(schema_json->'models') model(value) loop
@@ -1932,11 +1960,11 @@ begin
     entries_json := entries_json || jsonb_build_array(jsonb_build_object(
       'change_set_id', activity_row.id,
       'status', activity_row.status,
-      'actor_id', activity_row.actor_id,
+      'actor_id', case when coalesce((read_access->>'allow_actor_id')::boolean, false) then activity_row.actor_id else null end,
       'source_kind', activity_row.source_kind,
       'source_ref', activity_row.source_ref,
       'change_type_id', activity_row.change_type_id,
-      'notes', activity_row.notes,
+      'notes', case when coalesce((read_access->>'allow_notes')::boolean, false) then activity_row.notes else null end,
       'created_at', regexp_replace(to_char(activity_row.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '\.000000Z$', 'Z'),
       'applied_at', case when activity_row.applied_at is null then null else regexp_replace(to_char(activity_row.applied_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '\.000000Z$', 'Z') end,
       'touched_record_count', touched_count

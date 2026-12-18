@@ -115,7 +115,8 @@ fn policy_activation_serializes_legacy_mutations_before_rechecking_policy() {
             bind_runtime_principal(&mut installer, &principal, "no-active")?;
 
             assume_runtime_principal(&mut installer, &principal)?;
-            let legacy_run = agent_run("legacy-run", legacy_revision);
+            let mut legacy_run = agent_run("legacy-run", legacy_revision);
+            legacy_run["actor_id"] = json!("legacy-actor");
             let first_legacy_record = call(
                 &mut installer,
                 "kernel_record_agent_run",
@@ -235,7 +236,12 @@ fn policy_activation_serializes_legacy_mutations_before_rechecking_policy() {
                 let response = caller
                     .join()
                     .map_err(|_| format!("{name} caller panicked"))??;
-                assert_error(&response, "unsupported_capability");
+                let expected = if name == "agent record" {
+                    "stale_schema_revision"
+                } else {
+                    "authorization_denied"
+                };
+                assert_error(&response, expected);
             }
             let agent_count: i64 = installer
                 .query_one(

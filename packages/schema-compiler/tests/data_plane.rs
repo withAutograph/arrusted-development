@@ -630,6 +630,21 @@ fn unsupported_capabilities_reflect_authorization_presence() {
     let generated_with_policy = data_plane::compile(&with_policy).unwrap();
     assert_eq!(
         generated_with_policy["manifest"]["unsupportedCapabilities"],
-        json!(["restore", "draft", "revert", "schema_administration"])
+        json!(["restore", "schema_administration"])
     );
+    let supported = generated_with_policy["manifest"]["authorization"]["supported"]
+        .as_array()
+        .expect("authorization.supported array");
+    for cap in [
+        "draft_lifecycle",
+        "revert_lifecycle",
+        "change_set_diff",
+        "recent_activity",
+        "agent_run_endpoints",
+    ] {
+        assert!(
+            supported.contains(&json!(cap)),
+            "expected {cap} in authorization.supported: {supported:?}"
+        );
+    }
 }

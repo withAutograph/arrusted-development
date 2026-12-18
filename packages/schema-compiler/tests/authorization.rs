@@ -498,11 +498,18 @@ fn bounded_model_tables_keep_raw_authorization_guards() {
 }
 
 #[test]
-fn authorization_with_agent_writes_is_rejected_at_compile_time() {
+fn authorization_with_agent_writes_compiles_cleanly() {
     let mut manifest = policy_manifest();
     manifest["agent_writes"] = json!({"default": "draft"});
-    let err = compile(&manifest).unwrap_err();
-    assert_eq!(err.code, "policy_draft_writes_unsupported");
+    let compiled = compile(&manifest).expect("authorization + agent_writes should compile");
+    assert_eq!(
+        compiled
+            .schema
+            .agent_writes
+            .as_ref()
+            .map(|p| p.default.as_str()),
+        Some("draft")
+    );
 }
 
 #[test]

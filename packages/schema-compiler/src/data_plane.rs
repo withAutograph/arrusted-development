@@ -458,16 +458,19 @@ pub fn compile_with_predecessors(
     let mut capabilities = json!({"versionPreconditions": true, "workSessions": true});
     let authorization = if policy_enabled {
         capabilities["authorization"] = json!(true);
-        docs.push_str("## Authorization policy contract\n\nPolicy-enabled operations require the current trusted actor membership and role grants. Field grants are evaluated for each matching record predicate before filtering, ordering, grouping, pagination, or history output. History uses the current policy against each temporal image and returns all-or-error. Under a declared policy, history entries withhold `actor_id` and `notes` (`null`) unless matching history grants independently include `$historyActorId` (owning change-set original author) or `$historyNotes` (owning change-set whole free-text notes) in `read_fields`.\n\nGenerated CRUD, selected queries, aggregate queries, inverse relation lists, and history are supported. Legacy raw SQL or prepared-query access, native request endpoints, draft approval/read/discard or revert lifecycle operations, lookup lifecycle/hydration/reference-count endpoints, and agent-run endpoints are explicitly unsupported while a policy is active.\n\n");
+        docs.push_str("## Authorization policy contract\n\nPolicy-enabled operations require the current trusted actor membership and role grants. Field grants are evaluated for each matching record predicate before filtering, ordering, grouping, pagination, or history output. History uses the current policy against each temporal image and returns all-or-error. Under a declared policy, history entries, draft lists, and recent activity withhold `actor_id` and `notes` (`null`) unless matching history grants independently include `$historyActorId` (owning change-set original author) or `$historyNotes` (owning change-set whole free-text notes) in `read_fields`.\n\nGenerated CRUD, selected queries, aggregate queries, inverse relation lists, history, working sessions, draft/revert lifecycles, change-set diff, recent activity, and agent-run recording are supported under declared policies. Legacy raw SQL or prepared-query access, native request endpoints, and lookup lifecycle/hydration/reference-count endpoints remain explicitly unsupported while a policy is active.\n\n");
         json!({
             "version": 1,
             "membership": {"required": true, "identity": "exact_principal_app_customer_actor_role", "roles": "current_active_memberships"},
             "grants": {"fieldEvaluation": "per_matching_record_predicate", "recordPredicates": ["all", "actor_equals_field"], "history": "current_policy_all_or_error_temporal_images", "historyMetadata": ["$historyActorId", "$historyNotes"]},
-            "supported": ["create", "get", "list", "update", "delete", "count", "countBy", "aggregate", "history", "relation_list", "work_sessions"],
+            "supported": [
+                "create", "get", "list", "update", "delete", "count", "countBy", "aggregate",
+                "history", "relation_list", "work_sessions", "draft_lifecycle", "revert_lifecycle",
+                "change_set_diff", "recent_activity", "agent_run_endpoints"
+            ],
             "unsupported": [
                 "legacy_raw_sql", "legacy_prepared_query", "native_request_endpoints",
-                "draft_lifecycle", "revert_lifecycle", "lookup_lifecycle",
-                "lookup_hydration", "lookup_reference_count", "agent_run_endpoints"
+                "lookup_lifecycle", "lookup_hydration", "lookup_reference_count"
             ]
         })
     } else {
@@ -481,11 +484,7 @@ pub fn compile_with_predecessors(
         "changeTypes": schema["change_types"].as_array().ok_or("missing change types")?.iter().map(|change| change["id"].as_str().ok_or("missing change type id").map(str::to_string)).collect::<Result<Vec<_>, _>>()?,
         "constraints": compiled.extras.constraints.iter().map(|constraint| constraint.id.as_str()).collect::<Vec<_>>()
     });
-    let unsupported_capabilities = if authorization.is_null() {
-        json!(["restore", "schema_administration"])
-    } else {
-        json!(["restore", "draft", "revert", "schema_administration"])
-    };
+    let unsupported_capabilities = json!(["restore", "schema_administration"]);
     let mut manifest = json!({"formatVersion":1,"appId":schema["app_id"],"schemaVersion":schema["version"],"models":models,"staticIds":static_ids,
         "writeApiVersion":2,"capabilities":capabilities,"authorization":authorization,"relationInputs":["generated_record","pending_create_in_same_batch","canonical_record_key"],
         "customFields":active_custom_fields,"constraints":constraints,

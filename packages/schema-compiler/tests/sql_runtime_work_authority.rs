@@ -72,12 +72,24 @@ fn declared_policy_apply_uses_trusted_membership_independently_of_source() {
 fn declared_policy_apply_accepts_a_bound_human() {
     let Some(mut f) = Fixture::new() else { return };
     f.actor("human");
-    assert_ok(&apply(&mut f, "mainline", "fixture", "human"));
-    // Draft and revert lifecycle endpoints are unavailable under a declared policy.
+    let applied = apply(&mut f, "mainline", "fixture", "human");
+    assert_ok(&applied);
+    let applied_id = applied["data"]["id"]
+        .as_i64()
+        .expect("applied change_set id");
+    // Reverting the seed creation (change_set 1) requires a `delete` grant, which the fixture role lacks.
     assert_error(
-        &f.call("kernel_revert_change_set", json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":1,"actor_id":"human","idempotency_key":"revert"})),
-        "unsupported_capability",
+        &f.call(
+            "kernel_revert_change_set",
+            json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":1,"actor_id":"human","idempotency_key":"revert-create"}),
+        ),
+        "authorization_denied",
     );
+    // Reverting the human's own update requires `update` grants on the touched fields, which succeeds.
+    assert_ok(&f.call(
+        "kernel_revert_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":applied_id,"actor_id":"human","idempotency_key":"revert-update"}),
+    ));
 }
 
 #[test]
