@@ -659,4 +659,108 @@ fn policy_approve_reauthorizes_relation_targets_and_backdated_updates() {
         ),
         "authorization_denied",
     );
+
+    // 4. Reverting a mainline change set when a later-applied backdated mainline version owned by
+    //    `other` exists at an earlier effective_start must resolve that restored predecessor and
+    //    deny `human` instead of skipping it via `applied_order < target.applied_order`.
+    const REVERT_RECORD: &str = "00000000-0000-0000-0000-000000000081";
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "insert into item_record(id, app_id, customer_id) values($1::text::uuid, $2, $3)",
+            &[&REVERT_RECORD, &APP, &CUSTOMER],
+        )
+        .unwrap();
+    // Seed an earlier 2026-01-01 `human`-owned baseline version so that skipping the later-applied
+    // 2026-02-01 `other`-owned row would resolve back to `human` and mistakenly allow the revert.
+    let baseline_order: i64 = f
+        .client
+        .query_one("select nextval('change_set_lifecycle_order_seq')", &[])
+        .unwrap()
+        .get(0);
+    let baseline_cs_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, applied_order, applied_at, written_fields) \
+             values($1, $2, 1, 'human', 'human', 'mainline', 'mainline', $3, $3, now(), $4::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &baseline_order,
+                &json!({"item": {REVERT_RECORD: {"2026-01-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score) \
+             values('00000000-0000-0000-0000-000000000084'::uuid, $1::text::uuid, $2, $3, 'mainline', '2026-01-01', $4, now(), 'human', 1)",
+            &[&REVERT_RECORD, &APP, &CUSTOMER, &baseline_cs_id],
+        )
+        .unwrap();
+    let revert_target_order: i64 = f
+        .client
+        .query_one("select nextval('change_set_lifecycle_order_seq')", &[])
+        .unwrap()
+        .get(0);
+    let revert_target_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, applied_order, applied_at, written_fields) \
+             values($1, $2, 1, 'human', 'human', 'mainline', 'mainline', $3, $3, now(), $4::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &revert_target_order,
+                &json!({"item": {REVERT_RECORD: {"2026-03-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score) \
+             values('00000000-0000-0000-0000-000000000083'::uuid, $1::text::uuid, $2, $3, 'mainline', '2026-03-01', $4, now(), 'human', 10)",
+            &[&REVERT_RECORD, &APP, &CUSTOMER, &revert_target_id],
+        )
+        .unwrap();
+
+    let later_backdated_order: i64 = f
+        .client
+        .query_one("select nextval('change_set_lifecycle_order_seq')", &[])
+        .unwrap()
+        .get(0);
+    let later_backdated_cs_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, applied_order, applied_at, written_fields) \
+             values($1, $2, 1, 'other', 'human', 'mainline', 'mainline', $3, $3, now(), $4::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &later_backdated_order,
+                &json!({"item": {REVERT_RECORD: {"2026-02-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score) \
+             values('00000000-0000-0000-0000-000000000082'::uuid, $1::text::uuid, $2, $3, 'mainline', '2026-02-01', $4, now(), 'other', 99)",
+            &[&REVERT_RECORD, &APP, &CUSTOMER, &later_backdated_cs_id],
+        )
+        .unwrap();
+
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": revert_target_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
 }

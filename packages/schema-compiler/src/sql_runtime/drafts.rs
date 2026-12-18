@@ -401,7 +401,7 @@ begin
     ) using requested_app_id, requested_customer_id, target_change_set_id loop
       saw_any_row := true;
       execute format(
-        'select to_jsonb(p) from %I p join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id where p.app_id=$1 and p.customer_id=$2 and p.record_id=$3 and p.id<>$4 and ((p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and ($6::bigint is null or pcs.applied_order < $6 or (pcs.applied_order = $6 and pcs.id < $5))) or (p.change_set_id=$5 and p.stage=%L and (p.effective_start < $7 or (p.effective_start = $7 and $8::boolean and not p.tombstones_record)))) and p.effective_start <= $7%s order by p.effective_start desc, p.tombstones_record desc, p.untombstones_record desc, case when p.change_set_id=$5 then 1 else 0 end desc, coalesce(pcs.applied_order, pcs.created_order) desc, p.id desc limit 1',
+        'select to_jsonb(p) from %I p join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id where p.app_id=$1 and p.customer_id=$2 and p.record_id=$3 and p.id<>$4 and ((p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and ($6::bigint is null or ($9::boolean and p.effective_start < $7) or pcs.applied_order < $6 or (pcs.applied_order = $6 and pcs.id < $5))) or (p.change_set_id=$5 and p.stage=%L and (p.effective_start < $7 or (p.effective_start = $7 and $8::boolean and not p.tombstones_record)))) and p.effective_start <= $7%s order by p.effective_start desc, p.tombstones_record desc, p.untombstones_record desc, case when p.change_set_id=$5 then 1 else 0 end desc, coalesce(pcs.applied_order, pcs.created_order) desc, p.id desc limit 1',
         version_table,
         target_stage,
         replace(version_filter, 'v.', 'p.')
@@ -413,7 +413,8 @@ begin
         target_change_set_id,
         cs.applied_order,
         (row_data->>'effective_start')::date,
-        coalesce((row_data->>'tombstones_record')::boolean, false)
+        coalesce((row_data->>'tombstones_record')::boolean, false),
+        operation_mode = 'revert'
       into prev_row;
 
       row_values := kernel_apply_policy_record_values(
@@ -2155,6 +2156,11 @@ begin
     record_table:=kernel_draft_record_table(lock_model); record_filter:=kernel_draft_model_filter(lock_model,'');
     execute format('select 1 from %I where id=$1 and app_id=$2 and customer_id=$3%s for update',record_table,record_filter) using (item->>'record_id')::uuid,app_id,customer_id;
   end loop;
+  -- Re-check revert policy after acquiring canonical subject and relation-target FOR UPDATE locks
+  -- so concurrent READ COMMITTED backdated writes or ownership changes cannot bypass revert authorization.
+  if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert') then
+    perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
+  end if;
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table:=kernel_draft_version_table(model); version_filter:=kernel_draft_model_filter(model,'v');
     for row_data in execute format('select to_jsonb(v) from %I v where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage=''mainline''%s order by effective_start,tombstones_record,untombstones_record,id',version_table,version_filter) using app_id,customer_id,target_id loop
