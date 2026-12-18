@@ -90,6 +90,8 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       path.join(scratch, "data"),
       "-U",
       "postgres",
+      "--no-locale",
+      "--encoding=UTF8",
       "--auth=scram-sha-256",
       "--pwfile",
       path.join(scratch, "pwfile"),
@@ -317,8 +319,8 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect(remainingRefresh).toBe(0);
   });
 
-  test("verifier refuses wrong audience, issuer, signature, scope, expiry and org", async () => {
-    const { r, cookie, identity } = await createHarness();
+  test("verifier refuses wrong audience, issuer, signature, scope, expiry, org and grant", async () => {
+    const { r, cookie, pool, identity } = await createHarness();
     const reg = await register(r);
     const clientId = String(reg.json!.client_id);
     const flow = await authorize(r, {
@@ -330,57 +332,42 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     const validToken = String(flow.token!.json!.access_token);
     expect((await identity.grant(validToken, "work_session")).organizationId).toBe("team");
 
-    // Wrong scope
+    // Wrong scope on real token
     await expect(identity.grant(validToken, "canvas")).rejects.toMatchObject({ status: 401 });
 
-    // Tampered signature
+    // Tampered signature on real token
     const parts = validToken.split(".");
     const tampered = `${parts[0]}.${parts[1]}.${parts[2]!.slice(0, -4)}AAAA`;
     await expect(identity.grant(tampered, "work_session")).rejects.toMatchObject({ status: 401 });
 
-    // Forged JWT (wrong key, wrong issuer, wrong audience, expired, wrong org)
-    const { privateKey } = generateKeyPairSync("ed25519");
-    const b64url = (obj: Record<string, unknown>) =>
-      Buffer.from(JSON.stringify(obj)).toString("base64url");
-    const forged = (claims: Record<string, unknown>, expOffsetSec = 300) => {
-      const now = Math.floor(Date.now() / 1000);
-      const body = `${b64url({ alg: "EdDSA", kid: "forged" })}.${b64url({
-        iat: now,
-        exp: now + expOffsetSec,
-        ...claims,
-      })}`;
-      const sig = sign(null, Buffer.from(body), privateKey).toString("base64url");
-      return `${body}.${sig}`;
-    };
+    // Publish a real signing key in jwks so every mutated-claim token passes JWKS lookup
+    // and exercises the exact claim/expiry/org/grant verification branches independently.
+    const signPublished = await publishKey(pool);
+    const base = claims(validToken);
+    expect((await identity.grant(signPublished(base), "work_session")).organizationId).toBe("team");
 
-    for (const token of [
-      forged({
-        iss: "https://evil.example/api/auth",
-        aud: RESOURCE,
-        sub: "u",
-        scope: "work_session",
-        organization_id: "team",
-      }),
-      forged({
-        iss: `${ORIGIN}/api/auth`,
-        aud: `${ORIGIN}/other/api/mcp`,
-        sub: "u",
-        scope: "work_session",
-        organization_id: "team",
-      }),
-      forged(
-        {
-          iss: `${ORIGIN}/api/auth`,
-          aud: RESOURCE,
-          sub: "u",
-          scope: "work_session",
-          organization_id: "other-org",
-        },
-        -60,
-      ),
+    const now = Math.floor(Date.now() / 1000);
+    for (const mutated of [
+      { ...base, iss: "https://evil.example/api/auth" },
+      { ...base, aud: `${ORIGIN}/other/api/mcp` },
+      { ...base, scope: "canvas" },
+      { ...base, exp: now - 60, iat: now - 120 },
+      { ...base, org: "other-org" },
+      { ...base, grant: "nonexistent-grant-id" },
     ]) {
-      await expect(identity.grant(token, "work_session")).rejects.toMatchObject({ status: 401 });
+      await expect(identity.grant(signPublished(mutated), "work_session")).rejects.toMatchObject({
+        status: 401,
+      });
     }
+
+    // Untrusted key (kid not in jwks) is also refused.
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const encode = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+    const body = `${encode({ alg: "EdDSA", kid: "unknown-key", typ: "at+jwt" })}.${encode(base)}`;
+    const unknownKeyToken = `${body}.${sign(null, Buffer.from(body), privateKey).toString("base64url")}`;
+    await expect(identity.grant(unknownKeyToken, "work_session")).rejects.toMatchObject({
+      status: 401,
+    });
   });
 
   const claims = (token: string) =>

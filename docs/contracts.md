@@ -3156,23 +3156,6 @@ this trusted policy retains the explicit legacy contract and is not protected
 hosted evidence. Physical app/Gateway/operator environment separation remains
 a required independently observed boundary.
 
-Verified Auth history and its current runtime publication are checked inside their
-shared transaction before COMMIT. A failed publication readback rolls back both
-verified writes, retaining an unverified pending publication and recoverable
-attempt. A lost verification COMMIT acknowledgement has an unknown outcome; it
-must not rewrite history as failed. Retry reconciles the database's actual verified
-or applying state under the existing migration lock before returning a receipt.
-
-### Auth new-empty schema proposal
-
-The source-only `proposeEmptyAuthSchemaMigration` producer uses the shared pure
-Auth table/plugin definition and trusted SQL assets. It constructs no database
-client and needs no realm URL, secret or native settings. Its frame is explicitly
-marked `proposal: "new-empty"`; the prospective empty public catalog hash is an
-approval condition, not a claimed database observation. The producer accepts no
-arbitrary preview SQL. Current genesis SQL and source definition are checked
-against the official fresh PostgreSQL planner on an owned disposable database.
-
 The fixed Auth worker independently plans its actual owned database before any
 schema write and requires the entire plan, target and effect digests to match.
 Nonempty or changed targets cannot use the prospective plan. Verified/interrupted
