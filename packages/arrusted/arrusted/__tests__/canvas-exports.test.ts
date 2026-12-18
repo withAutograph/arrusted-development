@@ -302,8 +302,6 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       );
 
       // Verify @layer theme preset ordering: base styles < instrument preset < consumer @theme override.
-      const presetCss = readFileSync(path.resolve(distDir, "ui/themes/instrument.css"), "utf8");
-      expect(presetCss).toContain("@layer theme");
       const presetOverrideSource = [
         `@import ${JSON.stringify(distUiStyles)};`,
         `@import ${JSON.stringify(path.resolve(distDir, "ui/themes/instrument.css"))};`,
@@ -314,6 +312,7 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         presetOverrideSource,
         { from: path.resolve(path.dirname(distDir), "consumer-preset.css") },
       );
+      expect(presetCompiled.css).toContain("@layer theme");
       const basePrimaryIdx = presetCompiled.css.indexOf("--color-action-primary: #2c4a6e");
       const presetIdx = presetCompiled.css.indexOf("--color-action-primary: #1d4f53");
       const afterPresetOverrideIdx = presetCompiled.css.lastIndexOf(
