@@ -1,11 +1,16 @@
 export {
   applyImportMapping,
+  CONNECTIONS_CUE_MODEL,
+  IMPORT_MAPPING_CUE_MODEL,
+  INTEGRATION_MODELS_CUE_TEMPLATE,
   maxImportBytes,
   maxImportRows,
   readImportCsv,
   suggestImportMapping,
+  SYNC_LOG_CUE_MODEL,
   type ImportMapping,
   type ImportMappingIssue,
   type ImportTransformResult,
   type ResolvedRelationMap,
+  type SavedImportMapping,
 } from "../../../../work-session-tools/import/index";

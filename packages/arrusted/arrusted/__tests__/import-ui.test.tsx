@@ -338,4 +338,85 @@ describe("DataImporter UI", () => {
     await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
     expect(onPreview.mock.calls[0]?.[0].mapping.relationLookup).toEqual({ company: "name" });
   });
+
+  it("renders saved-mapping picker and Save mapping controls only when wired by host", async () => {
+    const onSaveMapping = vi.fn().mockResolvedValue({
+      ok: true,
+      saved: {
+        id: "map-2",
+        name: "Monthly Deals",
+        mapping: { model: "deal", columns: { Name: "title", Status: "stage" } },
+      },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialSource={{
+          fileName: "deals.csv",
+          headers: ["Name", "Status", "ExtraDriftCol"],
+          rows: [{ Name: "Renewal", Status: "won", ExtraDriftCol: "ignored-val" }],
+        }}
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={vi.fn()}
+        onSave={vi.fn()}
+        onSaveMapping={onSaveMapping}
+        savedMappings={[
+          {
+            id: "map-1",
+            name: "CRM Export",
+            mapping: {
+              model: "deal",
+              columns: { OldRenamedCol: "title", Name: "title", Status: "stage" },
+            },
+          },
+        ]}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Saved mapping"), { target: { value: "map-1" } });
+    expect((screen.getByLabelText("Mapping name") as HTMLInputElement).value).toBe("CRM Export");
+
+    fireEvent.change(screen.getByLabelText("Mapping name"), { target: { value: "Monthly Deals" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save mapping" }));
+    await waitFor(() => expect(onSaveMapping).toHaveBeenCalledOnce());
+    expect(onSaveMapping.mock.calls[0]?.[0].mapping.columns).toEqual({
+      Name: "title",
+      Status: "stage",
+      ExtraDriftCol: "",
+    });
+    expect(screen.getByRole("status").textContent).toContain('Saved mapping "Monthly Deals"');
+    // Newly saved mapping is immediately selectable in the picker even before host updates savedMappings prop.
+    expect((screen.getByLabelText("Saved mapping") as HTMLSelectElement).value).toBe("map-2");
+    expect(screen.getByRole("option", { name: "Monthly Deals" })).toBeTruthy();
+  });
+
+  it("warns explicitly when a saved mapping's matchBy field is no longer unique", () => {
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialMapping={{
+          model: "deal",
+          columns: { Name: "title" },
+          matchBy: "retired_unique_field",
+        }}
+        initialSource={{
+          fileName: "deals.csv",
+          headers: ["Name"],
+          rows: [{ Name: "Renewal" }],
+        }}
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={vi.fn()}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      'Saved match field "retired_unique_field" is no longer a unique field',
+    );
+  });
 });

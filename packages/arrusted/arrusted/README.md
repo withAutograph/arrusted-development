@@ -143,7 +143,21 @@ Standard Next.js App Router route map:
 | `arrusted/canvas/server` | Canvas server host & MCP session helpers (`createCanvasHost`, `runtimeFromDatabaseUrl`) |
 | `arrusted/canvas/protocol` | Canvas wire protocol types and path helpers |
 | `arrusted/canvas/charts-advanced` | Optional AG Charts Enterprise bootstrap (`bootstrapAdvancedCharts`) for `heatmap`, `range_marker`, and `waterfall` charts |
-| `arrusted/canvas/mcp-app` | Packaged MIT community Canvas MCP App HTML bundle (`readCanvasMcpAppHtml`) and resource constants |
+| `arrusted/canvas/mcp-app` | Packaged MIT community Canvas MCP App HTML bundle (`readCanvasMcpAppHtml`) and resource constants (supports both Canvas sessions and `open_importer`) |
+| `arrusted/import` | Universal CSV parsing, `ImportMapping`, `suggestImportMapping`, `applyImportMapping`, and opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, `INTEGRATION_MODELS_CUE_TEMPLATE`) |
+| `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
+| `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
+
+## Opt-In Capabilities
+
+Starter `app/` ships lean and domain-only. Opt into additional capabilities only when an app needs them:
+
+| Capability | How to enable |
+| --- | --- |
+| **Ad-hoc CSV Import (Web + MCP App)** | Built in via `arrusted/import*` (`<DataImporter />` in `/tables/[model]` and `open_importer` in `arrusted/canvas/mcp-app`). |
+| **Saved Recurring CSV Mappings** | Add `IMPORT_MAPPING_CUE_MODEL` to `schema/app.cue`, run `arrusted compile && arrusted migrate`, and pass `savedMappings` + `onSaveMapping` to `<DataImporter />`. |
+| **External Syncs & Webhooks (`importRecords`)** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, call `importRecords()` from `arrusted/import/server`, and mount `<DataImporter />` on `status: "needs_mapping"` drift items (see the `add-integration` skill). |
+| **Enterprise Grid & Advanced Charts** | Install `ag-grid-enterprise` / `ag-charts-enterprise` and call `bootstrapAdvancedGrid()` (`arrusted/ui/grid-advanced`) or `bootstrapAdvancedCharts()` (`arrusted/canvas/charts-advanced`). |
 
 ## CLI
 
