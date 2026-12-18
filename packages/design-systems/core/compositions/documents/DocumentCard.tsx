@@ -203,7 +203,7 @@ export function PdfDocumentPreview(props: PdfDocumentPreviewProps) {
           href={props.src}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-[var(--color-action-primary-ink)] underline"
+          className="text-[var(--color-link)] underline hover:text-[var(--color-link-hover)]"
         >
           Open the PDF
         </a>

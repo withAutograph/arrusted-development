@@ -3,73 +3,129 @@
  *
  * Warm porcelain surfaces, mineral petrol primary actions, and signal vermilion
  * marks. Overrides only design-system semantic tokens (leaving Tailwind's
- * default `--color-blue-*` palette untouched).
+ * default `--color-blue-*` palette untouched) inside `@layer theme` at uniform
+ * specificity (0, 1, 0) so subsequent consumer `@theme` or `:root` overrides
+ * always win cleanly, while scoping itself to light mode so `data-theme="dark"`
+ * and `data-theme="system"` (when OS prefers dark) are never clobbered.
  *
- * Import AFTER `styles.css` (and after `@import "tailwindcss"` in Tailwind CSS
- * v4 apps):
+ * Import AFTER `styles.css`:
  *
  *   @import "arrusted/ui/styles.css";
- *   @import "tailwindcss";
  *   @import "arrusted/ui/themes/instrument.css";
+ *   @import "tailwindcss";
  */
-:root {
-  --color-ink-900: #16201e;
-  --color-ink-700: #4b5653;
-  --color-ink-500: #5c6460;
-  --color-ink-300: #8e9590;
-  --color-canvas: #f7f5f0;
-  --color-surface: #fdfcf9;
-  --color-border: #ddd7cc;
-  --color-ink-border-strong: #cfc8bb;
-  --color-success: #2d6a4b;
-  --color-success-bg: #e2eee6;
-  --color-success-ink: #1e4d35;
-  --color-warning: #8f6311;
-  --color-warning-bg: #f5ecd6;
-  --color-warning-ink: #6e4b0a;
-  --color-danger: #a23f28;
-  --color-danger-bg: #f5e4dd;
-  --color-danger-ink: #7d2c19;
-  --color-signal: #d2561f;
-  --color-chart-yellow: #c88a22;
-  --color-chart-green: #2d6a4b;
-  --color-chart-blue: #1d4f53;
-  --color-chart-coral: #d2561f;
+@layer theme {
+  :root:where(:not([data-theme="dark"]):not([data-theme="system"])) {
+    --color-ink-900: #16201e;
+    --color-ink-700: #4b5653;
+    --color-ink-500: #5c6460;
+    --color-ink-300: #8e9590;
+    --color-canvas: #f7f5f0;
+    --color-surface: #fdfcf9;
+    --color-border: #ddd7cc;
+    --color-ink-border-strong: #cfc8bb;
+    --color-success: #2d6a4b;
+    --color-success-bg: #e2eee6;
+    --color-success-ink: #1e4d35;
+    --color-warning: #8f6311;
+    --color-warning-bg: #f5ecd6;
+    --color-warning-ink: #6e4b0a;
+    --color-danger: #a23f28;
+    --color-danger-bg: #f5e4dd;
+    --color-danger-ink: #7d2c19;
+    --color-signal: #d2561f;
+    --color-chart-yellow: #c88a22;
+    --color-chart-green: #2d6a4b;
+    --color-chart-blue: #1d4f53;
+    --color-chart-coral: #d2561f;
 
-  --color-bg-page: var(--color-canvas);
-  --color-bg-surface: var(--color-surface);
-  --color-bg-subtle: #f4f2ec;
-  --color-bg-selected: #e7efee;
-  --color-bg-hover: rgba(22, 32, 30, 0.04);
-  --color-bg-muted: #ebe7de;
-  --color-bg-accent-soft: #e7efee;
-  --color-bg-pill-subtle: rgba(22, 32, 30, 0.05);
-  --color-bg-skeleton: rgba(22, 32, 30, 0.08);
-  --color-bg-toggle-off: rgba(22, 32, 30, 0.16);
-  --color-bg-overlay: rgba(22, 32, 30, 0.22);
-  --color-bg-canvas-grid: rgba(244, 242, 236, 0.96);
-  --color-canvas-grid-dot: rgba(132, 139, 134, 0.28);
-  --color-bg-translucent-surface: rgba(253, 252, 249, 0.94);
-  --color-text-inverse: #f3f0e9;
-  --color-action-primary: #1d4f53;
-  --color-action-primary-hover: #174044;
-  --color-action-primary-ink: #133a3d;
-  --color-status-info: #1d4f53;
-  --color-status-info-bg: #e7efee;
-  --color-status-info-ink: #133a3d;
-  --color-chart-line: #16201e;
+    --color-bg-page: var(--color-canvas);
+    --color-bg-surface: var(--color-surface);
+    --color-bg-subtle: #f4f2ec;
+    --color-bg-selected: #e7efee;
+    --color-bg-hover: rgba(22, 32, 30, 0.04);
+    --color-bg-muted: #ebe7de;
+    --color-bg-pill-subtle: rgba(22, 32, 30, 0.05);
+    --color-bg-skeleton: rgba(22, 32, 30, 0.08);
+    --color-bg-toggle-off: rgba(22, 32, 30, 0.16);
+    --color-bg-overlay: rgba(22, 32, 30, 0.22);
+    --color-canvas-grid-dot: rgba(132, 139, 134, 0.28);
+    --color-text-inverse: #f3f0e9;
+    --color-action-primary: #1d4f53;
+    --color-action-primary-hover: #174044;
+    --color-action-primary-ink: #133a3d;
+    --color-status-info: #1d4f53;
+    --color-status-info-bg: #e7efee;
+    --color-status-info-ink: #133a3d;
+    --color-chart-line: #16201e;
 
-  --color-bg-edit-strip: #e7efee;
-  --color-bg-filter-indicator: #f5ecd6;
-  --color-border-filter-indicator: #d8be7d;
-  --color-border-filter-indicator-strong: #b8984c;
-  --color-text-filter-indicator: #6e4b0a;
-  --color-text-filter-indicator-strong: #4e3404;
+    --color-border-filter-indicator: #d8be7d;
+    --color-border-filter-indicator-strong: #b8984c;
+    --color-text-filter-indicator-strong: #4e3404;
 
-  --shadow-raised: 0 1px 2px rgba(22, 32, 30, 0.05), 0 8px 24px -12px rgba(19, 58, 61, 0.14);
-  --shadow-control: 0 1px 2px rgba(19, 58, 61, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --shadow-control-raised: 0 1px 2px rgba(22, 32, 30, 0.08);
-  --shadow-subtle: 0 1px 2px rgba(22, 32, 30, 0.05);
-  --shadow-card-soft: 0 1px 3px rgba(22, 32, 30, 0.04), 0 8px 24px rgba(19, 58, 61, 0.08);
-  --shadow-banner: 0 2px 12px rgba(22, 32, 30, 0.08);
+    --shadow-raised: 0 1px 2px rgba(22, 32, 30, 0.05), 0 8px 24px -12px rgba(19, 58, 61, 0.14);
+    --shadow-control: 0 1px 2px rgba(19, 58, 61, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --shadow-control-raised: 0 1px 2px rgba(22, 32, 30, 0.08);
+    --shadow-subtle: 0 1px 2px rgba(22, 32, 30, 0.05);
+    --shadow-card-soft: 0 1px 3px rgba(22, 32, 30, 0.04), 0 8px 24px rgba(19, 58, 61, 0.08);
+    --shadow-banner: 0 2px 12px rgba(22, 32, 30, 0.08);
+  }
+
+  @media not (prefers-color-scheme: dark) {
+    :root:where([data-theme="system"]) {
+      --color-ink-900: #16201e;
+      --color-ink-700: #4b5653;
+      --color-ink-500: #5c6460;
+      --color-ink-300: #8e9590;
+      --color-canvas: #f7f5f0;
+      --color-surface: #fdfcf9;
+      --color-border: #ddd7cc;
+      --color-ink-border-strong: #cfc8bb;
+      --color-success: #2d6a4b;
+      --color-success-bg: #e2eee6;
+      --color-success-ink: #1e4d35;
+      --color-warning: #8f6311;
+      --color-warning-bg: #f5ecd6;
+      --color-warning-ink: #6e4b0a;
+      --color-danger: #a23f28;
+      --color-danger-bg: #f5e4dd;
+      --color-danger-ink: #7d2c19;
+      --color-signal: #d2561f;
+      --color-chart-yellow: #c88a22;
+      --color-chart-green: #2d6a4b;
+      --color-chart-blue: #1d4f53;
+      --color-chart-coral: #d2561f;
+
+      --color-bg-page: var(--color-canvas);
+      --color-bg-surface: var(--color-surface);
+      --color-bg-subtle: #f4f2ec;
+      --color-bg-selected: #e7efee;
+      --color-bg-hover: rgba(22, 32, 30, 0.04);
+      --color-bg-muted: #ebe7de;
+      --color-bg-pill-subtle: rgba(22, 32, 30, 0.05);
+      --color-bg-skeleton: rgba(22, 32, 30, 0.08);
+      --color-bg-toggle-off: rgba(22, 32, 30, 0.16);
+      --color-bg-overlay: rgba(22, 32, 30, 0.22);
+      --color-canvas-grid-dot: rgba(132, 139, 134, 0.28);
+      --color-text-inverse: #f3f0e9;
+      --color-action-primary: #1d4f53;
+      --color-action-primary-hover: #174044;
+      --color-action-primary-ink: #133a3d;
+      --color-status-info: #1d4f53;
+      --color-status-info-bg: #e7efee;
+      --color-status-info-ink: #133a3d;
+      --color-chart-line: #16201e;
+
+      --color-border-filter-indicator: #d8be7d;
+      --color-border-filter-indicator-strong: #b8984c;
+      --color-text-filter-indicator-strong: #4e3404;
+
+      --shadow-raised: 0 1px 2px rgba(22, 32, 30, 0.05), 0 8px 24px -12px rgba(19, 58, 61, 0.14);
+      --shadow-control: 0 1px 2px rgba(19, 58, 61, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --shadow-control-raised: 0 1px 2px rgba(22, 32, 30, 0.08);
+      --shadow-subtle: 0 1px 2px rgba(22, 32, 30, 0.05);
+      --shadow-card-soft: 0 1px 3px rgba(22, 32, 30, 0.04), 0 8px 24px rgba(19, 58, 61, 0.08);
+      --shadow-banner: 0 2px 12px rgba(22, 32, 30, 0.08);
+    }
+  }
 }

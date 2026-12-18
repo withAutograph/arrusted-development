@@ -288,9 +288,39 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const overrideIdx = consumerCompiled.css.lastIndexOf("--color-action-primary: #1d4ed8");
       expect(defaultIdx).toBeGreaterThan(-1);
       expect(overrideIdx).toBeGreaterThan(defaultIdx);
+      expect(consumerCompiled.css).toContain("--color-link:");
+      expect(consumerCompiled.css).toContain('[data-theme="dark"] {');
+      expect(consumerCompiled.css).toContain(':where(:root)[data-theme="system"]');
+      const darkBlockStart = consumerCompiled.css.lastIndexOf('[data-theme="dark"] {');
+      expect(darkBlockStart).toBeGreaterThan(-1);
+      const darkBlockSlice = consumerCompiled.css.slice(darkBlockStart, darkBlockStart + 2800);
+      expect(darkBlockSlice).toContain("--color-text-primary:");
+      expect(darkBlockSlice).toContain("--color-bg-translucent-surface:");
+      expect(darkBlockSlice).toContain("--color-bg-canvas-grid:");
       expect(consumerCompiled.css.lastIndexOf(".pt-7")).toBeGreaterThan(
         consumerCompiled.css.indexOf(".p-4"),
       );
+
+      // Verify @layer theme preset ordering: base styles < instrument preset < consumer @theme override.
+      const presetOverrideSource = [
+        `@import ${JSON.stringify(distUiStyles)};`,
+        `@import ${JSON.stringify(path.resolve(distDir, "ui/themes/instrument.css"))};`,
+        '@import "tailwindcss";',
+        "@theme { --color-action-primary: #0f766e; }",
+      ].join("\n");
+      const presetCompiled = await postcss([tailwindcss({ base: path.dirname(distDir) })]).process(
+        presetOverrideSource,
+        { from: path.resolve(path.dirname(distDir), "consumer-preset.css") },
+      );
+      expect(presetCompiled.css).toContain("@layer theme");
+      const basePrimaryIdx = presetCompiled.css.indexOf("--color-action-primary: #2c4a6e");
+      const presetIdx = presetCompiled.css.indexOf("--color-action-primary: #1d4f53");
+      const afterPresetOverrideIdx = presetCompiled.css.lastIndexOf(
+        "--color-action-primary: #0f766e",
+      );
+      expect(basePrimaryIdx).toBeGreaterThan(-1);
+      expect(presetIdx).toBeGreaterThan(basePrimaryIdx);
+      expect(afterPresetOverrideIdx).toBeGreaterThan(presetIdx);
 
       // dist/canvas/server.js must not pull in bare `next/server` under native Node ESM.
       const canvasServerSource = readFileSync(distCanvasServerEntry, "utf8");
@@ -327,5 +357,6 @@ for (const entry of entries) {
       expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');
       expect(gridAdvanced).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
     },
+    15_000,
   );
 });

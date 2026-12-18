@@ -112,7 +112,7 @@ function RelatedGroup(props: {
             aria-label={`${expanded ? "Show fewer" : `Show all ${total}`} ${group.name}`}
             onClick={() => setExpanded((value) => !value)}
             className={cx(
-              "rounded-[var(--radius-control)] px-[var(--space-1-5)] py-[var(--space-0-5)] text-[length:var(--text-caption)] font-[var(--font-weight-medium)] leading-[var(--leading-caption)] text-[var(--color-action-primary-ink)] hover:bg-[var(--color-bg-hover)]",
+              "rounded-[var(--radius-control)] px-[var(--space-1-5)] py-[var(--space-0-5)] text-[length:var(--text-caption)] font-[var(--font-weight-medium)] leading-[var(--leading-caption)] text-[var(--color-link)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-link-hover)]",
               focusRing,
             )}
           >
