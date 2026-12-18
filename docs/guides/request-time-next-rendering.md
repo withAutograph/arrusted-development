@@ -1,7 +1,6 @@
 # Request-time rendering in generated Next apps
 
-Native Next apps use Cache Components and partial prefetching through
-`@autograph/next-config`. When adding authenticated forms or data views, keep
+Native Next apps use `nextAppConfig` from `arrusted/next`. When adding authenticated forms or data views, keep
 the static page shell synchronous and render request-dependent components
 inside a narrow `Suspense` boundary with a meaningful loading state.
 
@@ -19,7 +18,7 @@ The generated scaffold does not add a schema GET route or a readiness receipt.
 
 ## Next.js 16.4 navigation and mutations
 
-The shared config enables `cacheComponents` and `partialPrefetching`. Follow
+Apps that opt into `cacheComponents` and `partialPrefetching` in `next.config.ts` should follow
 [Building app-like experiences with Next.js 16.3](https://nextjs.org/blog/building-app-like-experiences-with-nextjs-16-3),
 [Next.js 16.4](https://nextjs.org/blog/next-16-4), and the
 [16.4 navigation optimization walkthrough](https://nextjs.org/blog/improving-navigation-experience-in-v0-with-nextjs-16-4).

@@ -1,6 +1,21 @@
-import type { AgentRuntimeTool } from "@agent-foundation";
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
 import { createWorkSessionToolCore, type WorkSessionToolId } from "./core";
+
+export type AgentRuntimeTool = {
+  definition: {
+    id: string;
+    label: string;
+    description: string;
+    groupId: string;
+    capability: "read_only" | "proposal" | "write";
+    inputSchema: boolean | { readonly [key: string]: unknown };
+    outputSchema: boolean | { readonly [key: string]: unknown };
+  };
+  execute: (
+    input: unknown,
+    options?: { toolCallId?: string; [key: string]: unknown },
+  ) => Promise<unknown> | unknown;
+};
 
 export const WORK_SESSION_TOOL_GROUP = "work_session";
 

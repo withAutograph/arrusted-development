@@ -38,7 +38,6 @@
     "clsx": "catalog:",
     "lodash": "catalog:",
     "pg": "catalog:",
-    "quickjs-emscripten": "0.32.0",
     "react": "catalog:",
     "react-day-picker": "catalog:",
     "react-dom": "catalog:",

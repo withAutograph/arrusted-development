@@ -33,9 +33,6 @@
       "@kernel-client": [
         "../packages/kernel-client/index.ts"
       ],
-      "@agent-foundation": [
-        "../packages/agent-foundation/index.ts"
-      ],
       "@autograph/components": [
         "../packages/design-systems/core/components/index.ts"
       ],

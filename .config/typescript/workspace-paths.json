@@ -5,7 +5,6 @@
       "@/*": ["${configDir}/*"],
       "@contracts": ["../../packages/contracts/index.ts"],
       "@kernel-client": ["../../packages/kernel-client/index.ts"],
-      "@agent-foundation": ["../../packages/agent-foundation/index.ts"],
       "arrusted": ["../../packages/arrusted/arrusted/src/index.ts"],
       "arrusted/auth": ["../../packages/arrusted/arrusted/src/auth/index.ts"],
       "arrusted/canvas": ["../../packages/arrusted/arrusted/src/canvas/index.ts"],
