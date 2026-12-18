@@ -445,27 +445,17 @@ async function exercise(app: InstalledApp) {
     await handle.close();
   }
 
-  // The human reviews and Saves: Save always writes a draft, which a declared
-  // policy refuses (policy-aware drafts are a follow-up); published data
-  // stays as it was until an approver approves the draft.
-  const save = () =>
-    data.workSessions.request({
-      operation: "save",
-      session_id: sessionId,
-      expected_revision: 25,
-      request_id: "save",
-    });
-  if (app.policy)
-    await assert.rejects(
-      save(),
-      (error: unknown) =>
-        (error as { envelope?: { code?: string } }).envelope?.code === "unsupported_capability",
-    );
-  else {
-    const saved = await save();
-    assert.notEqual(saved.change_set, null);
-    assert.equal("mode" in saved, false);
-  }
+  // The human reviews and Saves: Save always writes a draft (including under a
+  // declared policy); published data stays as it was until an approver
+  // approves the draft.
+  const saved = await data.workSessions.request({
+    operation: "save",
+    session_id: sessionId,
+    expected_revision: 25,
+    request_id: "save",
+  });
+  assert.notEqual(saved.change_set, null);
+  assert.equal("mode" in saved, false);
   const after = await data.item!.list({
     asOf: "2026-01-02",
     orderBy: [{ field: "score", direction: "asc" }],
