@@ -523,12 +523,15 @@ async function locked<T>(
       throw new Error("Another migration or undo is running. Wait for it to finish, then retry.");
     return await run(client, url);
   } finally {
+    let unlockError: Error | undefined;
     if (!clientError) {
       await client
         .query("select pg_advisory_unlock(hashtextextended($1, 0))", [migrationLock])
-        .catch(() => {});
+        .catch((err: unknown) => {
+          unlockError = err instanceof Error ? err : new Error(String(err));
+        });
     }
-    client.release(clientError);
+    client.release(clientError ?? unlockError);
     await pool.end().catch(() => {});
   }
 }
@@ -1380,7 +1383,7 @@ export async function undo(
     ).rows.map((row) => row.schema_name);
     if (markedAuthSchemas.length > 1 && input.force !== true) {
       throw new Error(
-        `Refusing migrate:undo on a shared database with multiple app auth schemas (${markedAuthSchemas.join(", ")}). migrate:undo drops and restores shared public tables across all sibling apps. Re-run with --force to proceed.`,
+        `Refusing migrate:undo on a shared database with multiple app auth schemas (${markedAuthSchemas.join(", ")}). migrate:undo drops and restores shared public tables across all sibling apps (and in NEON_UNDO_MODE=branch_restore, rolls back every database, role, and auth schema on the Neon branch). Re-run with --force to proceed.`,
       );
     }
     const previous = applied.at(-2);
@@ -1391,6 +1394,7 @@ export async function undo(
       point: current.restore_point,
       expectedAppliedId: current.id,
       expectedRestoredHash: previous?.release_hash ?? null,
+      force: input.force,
       // The restoring SQL session must own the lock, including after SIGKILL of
       // this coordinator. Its predecessor check closes the handoff race.
       beforeRestore: async () => {

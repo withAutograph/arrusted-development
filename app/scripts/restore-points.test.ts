@@ -164,7 +164,7 @@ test("Neon failed snapshot operation prevents successful restore-point creation"
   ).rejects.toThrow("operation failed");
 });
 
-test("Neon branch_restore (and auto without libpq) restores via Neon API without pg_dump/psql", async () => {
+test("Neon branch_restore restores via Neon API without pg_dump/psql, and default pg_dump fails loudly without libpq", async () => {
   const databaseUrl = "postgres://owner:secret@ep-target.example/app";
   const events: string[] = [];
   let restoreBody: { source_branch_id?: string; preserve_under_name?: string } | undefined;
@@ -186,6 +186,9 @@ test("Neon branch_restore (and auto without libpq) restores via Neon API without
           { id: "ep-backup", host: "ep-backup.example", branch_id: "br-backup", type: "read_only" },
         ],
       });
+    }
+    if (url.pathname.endsWith("/branches/br-target/databases")) {
+      return Response.json({ databases: [{ name: "app" }] });
     }
     if (url.pathname.endsWith("/branches/br-backup")) {
       // Simulate a snapshot reparented onto a `pre-undo-*` branch from an earlier restore.
@@ -214,6 +217,28 @@ test("Neon branch_restore (and auto without libpq) restores via Neon API without
     throw new Error(`Unexpected Neon API call: ${method} ${url.pathname}`);
   }) as typeof fetch;
 
+  const point = {
+    kind: "neon" as const,
+    id: "m1",
+    target: restoreTarget(databaseUrl),
+    projectId: "project",
+    branchId: "br-target",
+    backupBranchId: "br-backup",
+    endpointId: "ep-backup",
+  };
+
+  // Default mode (pg_dump) refuses loudly when libpq is missing instead of silently rolling back Auth tables.
+  const defaultNoLibpq = new NeonRestorePoints({
+    apiKey: "test-key",
+    projectId: "project",
+    branchId: "br-target",
+    hasLibpq: () => false,
+    fetch: mockedFetch,
+  });
+  await expect(defaultNoLibpq.restore({ databaseUrl, point })).rejects.toThrow(
+    /NEON_UNDO_MODE=branch_restore/,
+  );
+
   const dumps: RestorePoints = {
     async create() {
       throw new Error("pg_dump must not be called in branch_restore mode");
@@ -229,7 +254,7 @@ test("Neon branch_restore (and auto without libpq) restores via Neon API without
       apiKey: "test-key",
       projectId: "project",
       branchId: "br-target",
-      mode: "auto",
+      mode: "branch_restore",
       hasLibpq: () => false,
       fetch: mockedFetch,
       dumps,
@@ -242,15 +267,7 @@ test("Neon branch_restore (and auto without libpq) restores via Neon API without
     const expectedHash = "a".repeat(64);
     await adapter.restore({
       databaseUrl,
-      point: {
-        kind: "neon",
-        id: "m1",
-        target: restoreTarget(databaseUrl),
-        projectId: "project",
-        branchId: "br-target",
-        backupBranchId: "br-backup",
-        endpointId: "ep-backup",
-      },
+      point,
       expectedAppliedId: "11111111-1111-4111-8111-111111111111",
       expectedRestoredHash: expectedHash,
       beforeRestore: async () => {
@@ -399,6 +416,9 @@ test("Neon branch_restore rejects mismatched lineage, failed operations, and has
             branch: { id: "br-backup", parent_id: "br-target", name: "restore-m1" },
           });
         }
+        if (pathname.endsWith("/branches/br-target/databases")) {
+          return Response.json({ databases: [{ name: "app" }] });
+        }
         if (init?.method === "POST" && pathname.endsWith("/branches/br-target/restore")) {
           return Response.json({ operations: [{ id: "op-fail", status: "failed" }] });
         }
@@ -502,6 +522,9 @@ test("Neon branch_restore rejects mismatched lineage, failed operations, and has
             branch: { id: "br-backup", parent_id: "br-target", name: "restore-m1" },
           });
         }
+        if (pathname.endsWith("/branches/br-target/databases")) {
+          return Response.json({ databases: [{ name: "app" }] });
+        }
         if (init?.method === "POST" && pathname.endsWith("/branches/br-target/restore")) {
           return Response.json({ operations: [{ id: "op-ok", status: "finished" }] });
         }
@@ -515,6 +538,56 @@ test("Neon branch_restore rejects mismatched lineage, failed operations, and has
         expectedRestoredHash: "b".repeat(64),
       }),
     ).rejects.toThrow("Restored migration history does not match expected predecessor");
+
+    // 5. Shared Neon branch with multiple databases is refused unless force: true is passed.
+    let sharedRestoreCalled = false;
+    const sharedBranchAdapter = new NeonRestorePoints({
+      apiKey: "k",
+      projectId: "project",
+      branchId: "br-target",
+      mode: "branch_restore",
+      pollIntervalMs: 0,
+      fetch: (async (input, init) => {
+        const pathname = new URL(String(input)).pathname;
+        if (pathname.endsWith("/endpoints")) {
+          return Response.json({
+            endpoints: [
+              {
+                id: "ep-target",
+                host: "ep-target.example",
+                branch_id: "br-target",
+                type: "read_write",
+              },
+              {
+                id: "ep-backup",
+                host: "ep-backup.example",
+                branch_id: "br-backup",
+                type: "read_only",
+              },
+            ],
+          });
+        }
+        if (pathname.endsWith("/branches/br-backup")) {
+          return Response.json({
+            branch: { id: "br-backup", parent_id: "br-target", name: "restore-m1" },
+          });
+        }
+        if (pathname.endsWith("/branches/br-target/databases")) {
+          return Response.json({ databases: [{ name: "app" }, { name: "sibling_app" }] });
+        }
+        if (init?.method === "POST" && pathname.endsWith("/branches/br-target/restore")) {
+          sharedRestoreCalled = true;
+          return Response.json({ operations: [{ id: "op-ok", status: "finished" }] });
+        }
+        throw new Error(`Unexpected: ${pathname}`);
+      }) as typeof fetch,
+    });
+    await expect(sharedBranchAdapter.restore({ databaseUrl, point: basePoint })).rejects.toThrow(
+      /multiple databases \(app, sibling_app\)/,
+    );
+    expect(sharedRestoreCalled).toBe(false);
+    await sharedBranchAdapter.restore({ databaseUrl, point: basePoint, force: true });
+    expect(sharedRestoreCalled).toBe(true);
   } finally {
     warnSpy2.mockRestore();
   }
