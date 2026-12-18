@@ -289,9 +289,9 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(defaultIdx).toBeGreaterThan(-1);
       expect(overrideIdx).toBeGreaterThan(defaultIdx);
       expect(consumerCompiled.css).toContain("--color-link:");
-      expect(consumerCompiled.css).toContain(':root[data-theme="dark"]');
-      expect(consumerCompiled.css).toContain(':root[data-theme="system"]');
-      const darkBlockStart = consumerCompiled.css.lastIndexOf(':root[data-theme="dark"]');
+      expect(consumerCompiled.css).toContain(':where(:root)[data-theme="dark"]');
+      expect(consumerCompiled.css).toContain(':where(:root)[data-theme="system"]');
+      const darkBlockStart = consumerCompiled.css.lastIndexOf(':where(:root)[data-theme="dark"]');
       expect(darkBlockStart).toBeGreaterThan(-1);
       expect(consumerCompiled.css.slice(darkBlockStart, darkBlockStart + 2400)).toContain(
         "--color-text-primary:",

@@ -980,15 +980,14 @@
 
 /* Opt-in dark color scheme. Apply `data-theme="dark"` to <html> (or any
  * subtree), or `data-theme="system"` on <html> to follow
- * `prefers-color-scheme: dark`. Placed in `@layer theme` at specificity
- * (0, 2, 0) for `:root[...]` so dark mode beats light preset `@layer theme { :root }`
- * defaults in both `dark` and `system` modes without disabling presets in light
- * mode, while unlayered consumer overrides always win cleanly. All semantic
- * alias tokens are redeclared so subtree `[data-theme="dark"]` containers
- * resolve dark ink, borders, and statuses rather than inheriting light `:root`
- * values. */
+ * `prefers-color-scheme: dark`. Placed in `@layer theme` at uniform
+ * specificity (0, 1, 0) via `:where(:root)` so consumer `@theme` overrides
+ * always win in light, dark, and system modes while light-only presets scope
+ * themselves away from dark mode. All semantic alias tokens are redeclared so
+ * subtree `[data-theme="dark"]` containers resolve dark ink, borders, and
+ * statuses rather than inheriting light `:root` values. */
 @layer theme {
-  :root[data-theme="dark"],
+  :where(:root)[data-theme="dark"],
   [data-theme="dark"] {
     color-scheme: dark;
     --color-ink-900: #f4f4f5;
@@ -1021,9 +1020,7 @@
     --color-bg-skeleton: rgba(244, 244, 245, 0.1);
     --color-bg-toggle-off: rgba(244, 244, 245, 0.22);
     --color-bg-overlay: rgba(0, 0, 0, 0.56);
-    --color-bg-canvas-grid: rgba(15, 17, 21, 0.96);
     --color-canvas-grid-dot: rgba(148, 163, 184, 0.22);
-    --color-bg-translucent-surface: rgba(22, 25, 32, 0.92);
     --color-text-primary: var(--color-ink-900);
     --color-text-secondary: var(--color-ink-700);
     --color-text-muted: var(--color-ink-500);
@@ -1075,7 +1072,7 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root[data-theme="system"] {
+    :where(:root)[data-theme="system"] {
       color-scheme: dark;
       --color-ink-900: #f4f4f5;
       --color-ink-700: #d4d4d8;
@@ -1107,9 +1104,7 @@
       --color-bg-skeleton: rgba(244, 244, 245, 0.1);
       --color-bg-toggle-off: rgba(244, 244, 245, 0.22);
       --color-bg-overlay: rgba(0, 0, 0, 0.56);
-      --color-bg-canvas-grid: rgba(15, 17, 21, 0.96);
       --color-canvas-grid-dot: rgba(148, 163, 184, 0.22);
-      --color-bg-translucent-surface: rgba(22, 25, 32, 0.92);
       --color-text-primary: var(--color-ink-900);
       --color-text-secondary: var(--color-ink-700);
       --color-text-muted: var(--color-ink-500);

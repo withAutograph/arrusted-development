@@ -3,7 +3,16 @@
 
 @source "./**/*.{ts,tsx}";
 
-@custom-variant dark (&:is(.dark *, [data-theme="dark"] *));
+@custom-variant dark {
+  &:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root[data-theme="system"], :root[data-theme="system"] *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -76,7 +85,7 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :root[data-theme="system"] {
+    :where(:root)[data-theme="system"] {
       --background: oklch(0.145 0 0);
       --foreground: oklch(0.985 0 0);
       --card: oklch(0.205 0 0);

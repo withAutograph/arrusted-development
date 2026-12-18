@@ -68,7 +68,7 @@ const buttonStyle: CSSProperties = {
   border: "none",
   borderRadius: 8,
   background: "var(--color-action-primary, var(--color-blue-500, #8192ff))",
-  color: "#ffffff",
+  color: "var(--color-text-inverse, #ffffff)",
   fontWeight: 600,
   cursor: "pointer",
 };
@@ -88,7 +88,7 @@ const errorStyle: CSSProperties = {
 };
 
 const linkStyle: CSSProperties = {
-  color: "var(--color-action-primary-ink, var(--color-blue-700, #4d5fc2))",
+  color: "var(--color-link, var(--color-action-primary-ink, var(--color-blue-700, #4d5fc2)))",
   textDecoration: "underline",
 };
 

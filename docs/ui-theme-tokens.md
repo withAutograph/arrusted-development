@@ -58,7 +58,7 @@ In non-Tailwind apps, import `arrusted/ui/themes/instrument.css` after `arrusted
 ### Dark Mode / Color Scheme Hook
 
 `arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme`:
-- Set `data-theme="dark"` on `<html>` (or any subtree container) to force dark mode.
+- Set `data-theme="dark"` on `<html>` (or any CSS-styled subtree container; canvas charts resolve theme tokens from `<html>`) to force dark mode.
 - Set `data-theme="system"` on `<html>` to follow `@media (prefers-color-scheme: dark)`.
 - Omit `data-theme` (or set `data-theme="light"`) to stay in the default light theme.
 
@@ -118,7 +118,7 @@ Or define `@font-face` rules for any self-hosted font and point `--font-ui` / `-
 
 ## 1. Value / Palette Tokens
 
-Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, `--color-bg-accent-soft`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
+Base color values that semantic tokens reference by default (note: `--color-action-primary*`, `--color-bg-selected`, and `--color-status-info*` default to literal hex values rather than `var(--color-blue-*)` so Tailwind CSS v4's default `--color-blue-*` palette does not overwrite Arrusted's accent color). Overriding the remaining palette tokens at root scope (`:root` or `@theme`) updates every semantic token that points to them; if you override a palette token inside a nested subtree, redeclare any semantic aliases in that subtree as well.
 
 | Token                       | Default   | Role                                      |
 | --------------------------- | --------- | ----------------------------------------- |

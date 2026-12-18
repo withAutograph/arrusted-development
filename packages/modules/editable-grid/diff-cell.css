@@ -171,9 +171,13 @@
   background: transparent;
   cursor: pointer;
   font: inherit;
-  color: var(--color-action-primary-ink);
+  color: var(--color-link);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.ag-cell-note-action:hover {
+  color: var(--color-link-hover);
 }
 
 /* A host mark (`cellMark`): a small quiet chip beside the value, before any
