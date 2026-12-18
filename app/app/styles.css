@@ -1,11 +1,17 @@
 @import "arrusted/ui/styles.css";
 @import "tailwindcss";
 @source "./**/*.{ts,tsx}";
+:root {
+  --font-ui: var(--font-schibsted-grotesk, "Schibsted Grotesk"), ui-sans-serif, system-ui, sans-serif;
+  --font-ui-mono: var(--font-ibm-plex-mono, "IBM Plex Mono"), ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-ui-mono);
+}
 body {
   margin: 0;
-  font-family: Arial, sans-serif;
-  background: #f5f6f8;
-  color: #20252c;
+  font-family: var(--font-ui);
+  background: var(--color-bg-page);
+  color: var(--color-text-primary);
 }
 a {
   color: inherit;

@@ -642,3 +642,11 @@ if (/^\s*@(?:theme|source)\b/mu.test(compiledBase.css)) {
   );
 }
 writeFileSync(baseOutPath, compiledBase.css, "utf8");
+
+// Copy opt-in theme presets into dist/ui/themes/.
+const themesOutDir = path.join(distDir, "ui/themes");
+mkdirSync(themesOutDir, { recursive: true });
+cpSync(
+  path.join(repoRoot, "packages/design-systems/core/tokens/presets/instrument.css"),
+  path.join(themesOutDir, "instrument.css"),
+);

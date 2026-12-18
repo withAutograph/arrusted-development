@@ -146,6 +146,10 @@
       "source": "./src/ui/base.css",
       "default": "./dist/ui/base.css"
     },
+    "./ui/themes/instrument.css": {
+      "source": "./src/ui/themes/instrument.css",
+      "default": "./dist/ui/themes/instrument.css"
+    },
     "./canvas": {
       "source": "./src/canvas/index.ts",
       "types": "./dist/canvas/index.d.ts",
