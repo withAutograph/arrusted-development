@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { buildLiveAgentCommand, parseAcceptanceCliArgs } from "./e2e-acceptance";
+import {
+  buildLiveAgentCommand,
+  buildLiveAgentEnv,
+  parseAcceptanceCliArgs,
+} from "./e2e-acceptance";
 import { ACCEPTANCE_SCENARIOS, getAcceptanceScenario } from "./fixtures/e2e-acceptance";
 
 describe("e2e-acceptance CLI & fixtures", () => {
@@ -32,6 +36,15 @@ describe("e2e-acceptance CLI & fixtures", () => {
     expect(() => parseAcceptanceCliArgs(["--scenario", "unknown"])).toThrow(/Unknown scenario/);
     expect(() => parseAcceptanceCliArgs(["--agent", "other"])).toThrow(/Unsupported --agent/);
     expect(() => parseAcceptanceCliArgs(["--timeout-sec", "0"])).toThrow(/Invalid --timeout-sec/);
+    expect(() => parseAcceptanceCliArgs(["--timeout-sec", "900ms"])).toThrow(
+      /Invalid --timeout-sec/,
+    );
+    expect(() => parseAcceptanceCliArgs(["--timeout-sec", "1.5"])).toThrow(
+      /Invalid --timeout-sec/,
+    );
+    expect(() => parseAcceptanceCliArgs(["--timeout-sec", "90000"])).toThrow(
+      /Invalid --timeout-sec/,
+    );
     expect(() => parseAcceptanceCliArgs(["--scenario"])).toThrow(/Missing value for --scenario/);
     expect(() => parseAcceptanceCliArgs(["--agent", "--keep-tmp"])).toThrow(
       /Missing value for --agent/,
@@ -50,8 +63,31 @@ describe("e2e-acceptance CLI & fixtures", () => {
     });
     expect(buildLiveAgentCommand("cursor", "build it")).toEqual({
       command: "cursor-agent",
-      args: ["-p", "build it"],
+      args: ["-p", "--force", "build it"],
     });
+  });
+
+  it("isolates live agent environment from admin DB and provider credentials", () => {
+    const env = buildLiveAgentEnv("claude", {
+      PATH: "/usr/bin",
+      HOME: "/tmp/home",
+      ANTHROPIC_API_KEY: "test-anthropic-key",
+      OPENAI_API_KEY: "test-openai-key",
+      KERNEL_TEST_DATABASE_URL: "postgres://admin@127.0.0.1/postgres",
+      MIGRATION_DATABASE_URL: "postgres://owner@127.0.0.1/db",
+      NEON_API_KEY: "neon-secret",
+      VERCEL_TOKEN: "vercel-secret",
+      GH_TOKEN: "gh-secret",
+    });
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.HOME).toBe("/tmp/home");
+    expect(env.ANTHROPIC_API_KEY).toBe("test-anthropic-key");
+    expect(env.OPENAI_API_KEY).toBeUndefined();
+    expect(env.KERNEL_TEST_DATABASE_URL).toBeUndefined();
+    expect(env.MIGRATION_DATABASE_URL).toBeUndefined();
+    expect(env.NEON_API_KEY).toBeUndefined();
+    expect(env.VERCEL_TOKEN).toBeUndefined();
+    expect(env.GH_TOKEN).toBeUndefined();
   });
 
   it("defines complete Sales CRM and Two-Shop Bakery fixture specs", () => {

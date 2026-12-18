@@ -89,9 +89,14 @@ export function parseAcceptanceCliArgs(argv: string[]): AcceptanceCliOptions {
       i += 1;
     } else if (arg === "--timeout-sec") {
       const raw = requireValue(arg, i);
-      const parsed = Number.parseInt(raw, 10);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
+      if (!/^[1-9]\d*$/u.test(raw)) {
         throw new Error(`Invalid --timeout-sec value "${raw}". Expected a positive integer.`);
+      }
+      const parsed = Number.parseInt(raw, 10);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 86_400) {
+        throw new Error(
+          `Invalid --timeout-sec value "${raw}". Expected a positive integer up to 86400.`,
+        );
       }
       timeoutSec = parsed;
       i += 1;
@@ -133,8 +138,44 @@ export function buildLiveAgentCommand(
   }
   return {
     command: "cursor-agent",
-    args: ["-p", prompt],
+    args: ["-p", "--force", prompt],
   };
+}
+
+const liveAgentAllowedEnvKeys = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TERM",
+  "LANG",
+  "LC_ALL",
+  "TMPDIR",
+  "XDG_CONFIG_HOME",
+  "XDG_CACHE_HOME",
+  "XDG_DATA_HOME",
+  "NO_COLOR",
+] as const;
+
+const liveAgentProviderEnvKeys: Record<CreateAgent, readonly string[]> = {
+  claude: ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"],
+  codex: ["OPENAI_API_KEY", "CODEX_HOME"],
+  cursor: ["CURSOR_API_KEY"],
+};
+
+export function buildLiveAgentEnv(
+  agent: CreateAgent,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: "development" };
+  for (const key of [...liveAgentAllowedEnvKeys, ...liveAgentProviderEnvKeys[agent]]) {
+    const value = baseEnv[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
+  return env;
 }
 
 function runCommand(
@@ -170,16 +211,16 @@ function packLocalTarballs(tarballDir: string): PackedTarballs {
   const schemaCompilerBinary = resolveRepoSchemaCompiler(repoRoot);
   const cueBinary = runCommand("which", ["cue"], { cwd: repoRoot }).trim();
 
-  const stagedPkgDir = stageCliPackage({
-    repoRoot,
-    target: hostCliTarget,
-    compilerBinary: schemaCompilerBinary,
-    cueBinary,
-  });
-
+  const cliBinDir = path.join(repoRoot, `packages/arrusted/cli-${hostCliTarget}/bin`);
   let hostCliTarball: string;
   let arrustedTarball: string;
   try {
+    stageCliPackage({
+      repoRoot,
+      target: hostCliTarget,
+      compilerBinary: schemaCompilerBinary,
+      cueBinary,
+    });
     hostCliTarball = packArrustedPackage({
       repoRoot,
       packageName: `cli-${hostCliTarget}`,
@@ -191,7 +232,7 @@ function packLocalTarballs(tarballDir: string): PackedTarballs {
       outDir: tarballDir,
     }).tarballPath;
   } finally {
-    rmSync(path.join(stagedPkgDir, "bin"), { recursive: true, force: true });
+    rmSync(cliBinDir, { recursive: true, force: true });
   }
 
   return {
@@ -329,6 +370,24 @@ try {
     throw new Error("Initial CSV import failed: " + JSON.stringify(initialResult));
   }
 
+  const unwrapField = (entry) =>
+    entry && typeof entry === "object" && "value" in entry ? entry.value : entry;
+
+  const beforeUpsertRecords = await runtime.operations.readVisibleRecords({
+    app_id: schema.app_id,
+    customer_id: schema.customer_id,
+    model_id: spec.table,
+    as_of: asOf,
+  });
+  const beforeMatched = beforeUpsertRecords.find(
+    (row) => String(unwrapField(row.values?.[spec.matchBy])) === spec.updatedMatchValue,
+  );
+  if (!beforeMatched) {
+    throw new Error(
+      "Expected initial matched row for " + spec.matchBy + "=" + spec.updatedMatchValue,
+    );
+  }
+
   const upsertParsed = readImportCsv(spec.upsertCsv);
   const upsertResult = await importRecords(definition, dataContext, {
     table: spec.table,
@@ -340,6 +399,29 @@ try {
   });
   if (upsertResult.status !== "imported" || upsertResult.count !== spec.expectedUpsertBatchCount) {
     throw new Error("Upsert CSV import failed: " + JSON.stringify(upsertResult));
+  }
+
+  const afterUpsertRecords = await runtime.operations.readVisibleRecords({
+    app_id: schema.app_id,
+    customer_id: schema.customer_id,
+    model_id: spec.table,
+    as_of: asOf,
+  });
+  const afterMatched = afterUpsertRecords.find(
+    (row) => String(unwrapField(row.values?.[spec.matchBy])) === spec.updatedMatchValue,
+  );
+  if (!afterMatched || afterMatched.record_id !== beforeMatched.record_id) {
+    throw new Error(
+      "Expected in-place upsert to preserve record_id " + beforeMatched.record_id + ", got " + JSON.stringify(afterMatched),
+    );
+  }
+  for (const [field, expectedValue] of Object.entries(spec.expectedUpdatedFields)) {
+    const actualValue = unwrapField(afterMatched.values?.[field]);
+    if (String(actualValue) !== String(expectedValue)) {
+      throw new Error(
+        "Expected updated field " + field + "=" + JSON.stringify(expectedValue) + ", got " + JSON.stringify(actualValue),
+      );
+    }
   }
 
   const driftParsed = readImportCsv(spec.driftCsv);
@@ -369,7 +451,8 @@ try {
 function buildStateCheckScript(): string {
   return `import { readFileSync } from "node:fs";
 import path from "node:path";
-import { createGeneratedAppRuntime } from "arrusted/server";
+import { Pool } from "pg";
+import { createGeneratedAppRuntime, KernelFailure } from "arrusted/server";
 
 const modelId = process.argv[2];
 const releaseDir = path.resolve(".generated/release");
@@ -380,8 +463,17 @@ const runtime = createGeneratedAppRuntime({
   appId: schema.app_id,
   customerId: schema.customer_id,
 });
+const pool = new Pool({ connectionString: process.env.APP_DATABASE_URL, max: 1 });
 
 try {
+  const activeRes = await pool.query(
+    "select kernel_read_active_schema_revision($1::jsonb) as payload",
+    [JSON.stringify({ app_id: schema.app_id, customer_id: schema.customer_id })],
+  );
+  const activeModels = activeRes.rows[0]?.payload?.data?.schema?.models ?? [];
+  const activeModel = activeModels.find((m) => m.id === modelId);
+  const activeFieldIds = (activeModel?.fields ?? []).map((f) => f.id);
+
   const asOf = new Date().toISOString().slice(0, 10);
   try {
     const records = await runtime.operations.readVisibleRecords({
@@ -390,25 +482,49 @@ try {
       model_id: modelId,
       as_of: asOf,
     });
-    console.log(JSON.stringify({ exists: true, count: records.length }));
+    const normalized = records
+      .map((r) => ({ id: r.record_id, values: r.values }))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    console.log(
+      JSON.stringify({
+        exists: true,
+        count: normalized.length,
+        records: normalized,
+        activeFieldIds,
+      }),
+    );
   } catch (error) {
-    console.log(JSON.stringify({ exists: false, count: 0, error: String(error) }));
+    const isUnknownModel =
+      error instanceof KernelFailure &&
+      error.envelope.code === "record_target_missing";
+    if (!isUnknownModel) {
+      throw error;
+    }
+    console.log(JSON.stringify({ exists: false, count: 0, records: [], activeFieldIds: [] }));
   }
 } finally {
   await runtime.close();
+  await pool.end();
 }
 `;
 }
+
+type RuntimeModelState = {
+  exists: boolean;
+  count: number;
+  records: Array<{ id: string; values: Record<string, unknown> }>;
+  activeFieldIds: string[];
+};
 
 function queryRuntimeModelState(
   appDir: string,
   stateScriptPath: string,
   modelId: string,
   env: NodeJS.ProcessEnv,
-): { exists: boolean; count: number } {
+): RuntimeModelState {
   const output = runCommand("bun", [stateScriptPath, modelId], { cwd: appDir, env }).trim();
   const lastLine = output.split("\n").pop() ?? "";
-  return JSON.parse(lastLine) as { exists: boolean; count: number };
+  return JSON.parse(lastLine) as RuntimeModelState;
 }
 
 export async function runAcceptanceScenario(
@@ -424,8 +540,6 @@ export async function runAcceptanceScenario(
   const startedAt = Date.now();
   const checks: string[] = [];
   const appDir = path.join(options.scratchRoot, scenario.id);
-  const restoreDir = path.join(options.scratchRoot, `${scenario.id}-restore-points`);
-  mkdirSync(restoreDir, { recursive: true });
 
   const dbSuffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const dbName = `e2e_${scenario.appId.slice(0, 12)}_${dbSuffix}`;
@@ -474,11 +588,15 @@ export async function runAcceptanceScenario(
       ...process.env,
       MIGRATION_DATABASE_URL: ownerDatabaseUrl,
       APP_DATABASE_URL: appDatabaseUrl,
+      AUTH_DATABASE_URL: appDatabaseUrl,
       BETTER_AUTH_URL: "http://127.0.0.1:3000",
       BETTER_AUTH_SECRET: authSecret,
       APP_ALLOW_SIGN_UP: "false",
-      RESTORE_POINTS_DIR: restoreDir,
     };
+    delete appEnv.NEON_API_KEY;
+    delete appEnv.NEON_PROJECT_ID;
+    delete appEnv.NEON_BRANCH_ID;
+    delete appEnv.NEON_UNDO_MODE;
 
     if (options.agent) {
       const prompt = [
@@ -488,9 +606,10 @@ export async function runAcceptanceScenario(
         "Do NOT push to GitHub, do NOT run vercel or neon deploy commands, and do NOT print secrets.",
       ].join(" ");
       const cmd = buildLiveAgentCommand(options.agent, prompt);
+      const agentEnv = buildLiveAgentEnv(options.agent);
       const proc = spawnSync(cmd.command, cmd.args, {
         cwd: appDir,
-        env: appEnv,
+        env: agentEnv,
         encoding: "utf8",
         timeout: options.timeoutSec * 1000,
         stdio: "inherit",
@@ -508,12 +627,23 @@ export async function runAcceptanceScenario(
         readFileSync(path.join(appDir, ".generated/release/app-artifact.json"), "utf8"),
       ) as { schema?: { models?: Array<{ id: string }> } };
       const modelIds = (artifact.schema?.models ?? []).map((m) => m.id);
-      if (modelIds.length < 2 || (modelIds.length === 1 && modelIds[0] === "note")) {
+      const domainModelIds = modelIds.filter((id) => id !== "note");
+      if (domainModelIds.length < 2) {
         throw new Error(
-          `Expected agent to author at least 2 domain models, found: ${modelIds.join(", ") || "(none)"}`,
+          `Expected agent to author at least 2 domain models (excluding starter "note"), found: ${modelIds.join(", ") || "(none)"}`,
         );
       }
-      checks.push(`compiled agent schema (${modelIds.length} models: ${modelIds.join(", ")})`);
+      const matchesDomain = domainModelIds.some((id) =>
+        scenario.liveDomainKeywords.some((kw) => id.toLowerCase().includes(kw)),
+      );
+      if (!matchesDomain) {
+        throw new Error(
+          `Expected agent schema for ${scenario.name} to include domain models matching [${scenario.liveDomainKeywords.join(", ")}], found: ${domainModelIds.join(", ")}`,
+        );
+      }
+      checks.push(
+        `compiled agent schema (${domainModelIds.length} domain models: ${domainModelIds.join(", ")})`,
+      );
 
       runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "migrate"], { cwd: appDir, env: appEnv });
@@ -588,9 +718,22 @@ export async function runAcceptanceScenario(
           `Expected v2 model "${scenario.v2AddedModel}" to be readable after v2 migration.`,
         );
       }
-      checks.push(`v2 schema evolution (${scenario.v2AddedModel} active)`);
+      const v2FieldHostState = queryRuntimeModelState(
+        appDir,
+        stateScriptPath,
+        scenario.v2AddedField.model,
+        appEnv,
+      );
+      if (!v2FieldHostState.activeFieldIds.includes(scenario.v2AddedField.field)) {
+        throw new Error(
+          `Expected v2 field "${scenario.v2AddedField.model}.${scenario.v2AddedField.field}" in active DB schema, found: [${v2FieldHostState.activeFieldIds.join(", ")}]`,
+        );
+      }
+      checks.push(
+        `v2 schema evolution (${scenario.v2AddedModel} + ${scenario.v2AddedField.model}.${scenario.v2AddedField.field} active)`,
+      );
 
-      // Undo v2 -> v1 and verify v1 imported records survived intact
+      // Undo v2 -> v1 and verify v1 imported records survived intact (ids + field values)
       runCommand("bun", ["run", "migrate:undo"], { cwd: appDir, env: appEnv });
       const v2AfterUndo = queryRuntimeModelState(
         appDir,
@@ -609,18 +752,41 @@ export async function runAcceptanceScenario(
         scenario.csvImport.table,
         appEnv,
       );
-      if (!afterUndo.exists || afterUndo.count !== scenario.csvImport.expectedTotalAfterUpsert) {
+      if (
+        !afterUndo.exists ||
+        JSON.stringify(afterUndo.records) !== JSON.stringify(afterUpsert.records)
+      ) {
         throw new Error(
-          `Expected ${scenario.csvImport.expectedTotalAfterUpsert} rows preserved after undo, got ${JSON.stringify(afterUndo)}`,
+          `Expected exact pre-v2 records preserved after undo.\nBefore: ${JSON.stringify(afterUpsert.records)}\nAfter: ${JSON.stringify(afterUndo.records)}`,
         );
       }
-      checks.push("migrate:undo (v2 removed, v1 data preserved)");
+      checks.push("migrate:undo (v2 removed, exact v1 records preserved)");
 
-      // Re-apply v2 and prove full production build
+      // Re-apply v2, verify v2 model + field are active again, and prove full production build
       runCommand("bun", ["run", "migrate"], { cwd: appDir, env: appEnv });
+      const v2Reapplied = queryRuntimeModelState(
+        appDir,
+        stateScriptPath,
+        scenario.v2AddedModel,
+        appEnv,
+      );
+      const v2FieldReapplied = queryRuntimeModelState(
+        appDir,
+        stateScriptPath,
+        scenario.v2AddedField.model,
+        appEnv,
+      );
+      if (
+        !v2Reapplied.exists ||
+        !v2FieldReapplied.activeFieldIds.includes(scenario.v2AddedField.field)
+      ) {
+        throw new Error(
+          `Expected v2 model "${scenario.v2AddedModel}" and field "${scenario.v2AddedField.model}.${scenario.v2AddedField.field}" active after re-apply.`,
+        );
+      }
       runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "build"], { cwd: appDir, env: appEnv });
-      checks.push("re-apply v2 + typecheck + next build");
+      checks.push("re-apply v2 verified + typecheck + next build");
     }
 
     return {
@@ -633,13 +799,15 @@ export async function runAcceptanceScenario(
   } finally {
     try {
       if (createdDb) {
-        await adminPool.query(
-          `select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()`,
-          [dbName],
-        );
-        await adminPool.query(`drop database if exists "${dbName}"`);
+        await adminPool
+          .query(`drop database if exists "${dbName}" with (force)`)
+          .catch((error: unknown) => {
+            console.error(`Warning: failed to drop acceptance database ${dbName}:`, error);
+          });
       }
-      await adminPool.query(`drop role if exists "${runtimeRole}"`).catch(() => {});
+      await adminPool.query(`drop role if exists "${runtimeRole}"`).catch((error: unknown) => {
+        console.error(`Warning: failed to drop acceptance role ${runtimeRole}:`, error);
+      });
     } finally {
       await adminPool.end().catch(() => {});
     }

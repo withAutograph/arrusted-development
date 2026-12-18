@@ -17,6 +17,10 @@ export type AcceptanceCsvImportSpec = {
   expectedUpsertBatchCount: number;
   /** Expected total active rows in the table after both imports. */
   expectedTotalAfterUpsert: number;
+  /** Unique key value of the row updated in place by `upsertCsv`. */
+  updatedMatchValue: string;
+  /** Field values expected on the matched row after `upsertCsv` completes. */
+  expectedUpdatedFields: Record<string, unknown>;
   /** CSV with an unexpected column to verify `needs_mapping` drift detection. */
   driftCsv: string;
   /** Expected unmapped column reported by drift detection. */
@@ -32,6 +36,8 @@ export type AcceptanceScenario = {
   v2Schema: string;
   v1Models: string[];
   v2AddedModel: string;
+  v2AddedField: { model: string; field: string };
+  liveDomainKeywords: string[];
   overviewPageTsx: string;
   customSectionPath: string;
   customSectionPageTsx: string;
@@ -47,6 +53,8 @@ export const ACCEPTANCE_SCENARIOS: readonly AcceptanceScenario[] = [
       "Build a lightweight Sales CRM for a small B2B team to track companies, contacts, and deals across pipeline stages, import companies from CSV with domain deduplication, and review pipeline value on a custom overview page.",
     v1Models: ["company", "contact", "deal"],
     v2AddedModel: "activity",
+    v2AddedField: { model: "deal", field: "lead_source" },
+    liveDomainKeywords: ["company", "account", "contact", "deal", "opportunity", "lead", "pipeline"],
     v1Schema: `package schema
 
 manifest: #AppManifest & {
@@ -222,6 +230,8 @@ export default function Page() {
       ].join("\n"),
       expectedUpsertBatchCount: 2,
       expectedTotalAfterUpsert: 4,
+      updatedMatchValue: "acme.example",
+      expectedUpdatedFields: { name: "Acme Global Logistics", industry: "Supply Chain" },
       driftCsv: [
         "Company Name,Domain,Industry,Account Tier",
         "Vanguard Cloud,vanguard.example,Infrastructure,Enterprise",
@@ -237,6 +247,8 @@ export default function Page() {
       "Build an operations app for a Two-Shop Bakery to manage its two retail shops, pastry product catalog, and daily shop orders, import products from CSV keyed by SKU, and track daily production across both locations.",
     v1Models: ["shop", "product", "daily_order"],
     v2AddedModel: "ingredient_batch",
+    v2AddedField: { model: "product", field: "allergens" },
+    liveDomainKeywords: ["shop", "store", "location", "product", "pastry", "item", "order", "bake"],
     v1Schema: `package schema
 
 manifest: #AppManifest & {
@@ -418,6 +430,8 @@ export default function Page() {
       ].join("\n"),
       expectedUpsertBatchCount: 2,
       expectedTotalAfterUpsert: 4,
+      updatedMatchValue: "CROI-01",
+      expectedUpdatedFields: { name: "Cultured Butter Croissant", unit_price_cents: 475 },
       driftCsv: [
         "SKU,Product Name,Price Cents,Category,Bake Temp F",
         "BAGU-01,Baguette Tradition,425,Bread,475",
