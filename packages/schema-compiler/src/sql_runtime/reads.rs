@@ -1175,6 +1175,7 @@ declare
   read_grants jsonb;
   policy_before_values jsonb;
   policy_after_values jsonb;
+  requested_applied_order bigint;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
     raise exception 'contract_validation_failed: request must be a JSON object';
@@ -1199,8 +1200,8 @@ begin
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
-  select schema_revision_id, change_set.source_kind, change_set.source_ref
-  into source_schema_revision_id, source_kind, source_ref
+  select schema_revision_id, change_set.source_kind, change_set.source_ref, change_set.applied_order
+  into source_schema_revision_id, source_kind, source_ref, requested_applied_order
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1295,7 +1296,13 @@ begin
           and candidate.id <> v.id
           %s
           and (
-            (candidate.stage = 'mainline' and pcs.status = 'mainline' and pcs.applied_order is not null)
+            (
+              candidate.stage = 'mainline' and pcs.status = 'mainline' and pcs.applied_order is not null
+              and (
+                ($7::boolean and ($8::bigint is null or pcs.applied_order < $8::bigint))
+                or (not $7::boolean and (v.stage not in ('mainline', 'reverted') or pcs.applied_order < vcs.applied_order or (pcs.applied_order = vcs.applied_order and pcs.id <= vcs.id)))
+              )
+            )
             or (v.stage = 'draft' and candidate.change_set_id = v.change_set_id and candidate.stage = 'draft' and pcs.status = 'draft' and pcs.applied_order is null)
           )
           and (
@@ -1337,7 +1344,7 @@ begin
       version_availability_expression,previous_availability_expression,
       version_table,record_table,record_join_filter,version_table,candidate_filter,version_filter,record_filter
     );
-    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id,model_json loop
+    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id, model_json, source_is_revert, requested_applied_order loop
       if source_is_revert then
         before_values := coalesce(version_row.version_values, '{}'::jsonb);
         after_values := coalesce(version_row.previous_values, '{}'::jsonb);

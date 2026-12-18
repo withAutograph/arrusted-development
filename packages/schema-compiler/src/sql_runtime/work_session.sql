@@ -502,15 +502,28 @@ begin
       end if;
       if change_set is not null and change_set <> 'null'::jsonb then
         change_set := jsonb_set(change_set, '{schema_revision_id}', to_jsonb(change_set->>'schema_revision_id'));
-        -- A Save sends the session's open threads with its changes, in the
-        -- session's thread shape, so the workspace reads its discussion while
-        -- it waits for review and once it is approved. Proposals stay
-        -- session working state. The session keeps its threads.
+        -- A Save sends the session's open threads that are unanchored or anchored
+        -- to saved entries, in the session's thread shape, so the workspace reads
+        -- its discussion without exposing threads anchored to unsaved records.
+        -- Proposals stay session working state. The session keeps its threads.
         -- Rule notes on saved entries go with them, keyed model:record:field.
         update change_set c set threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
           where not coalesce((t.value->>'resolved')::boolean, false)
-            and t.value->>'kind' is distinct from 'save_request'), '{}'::jsonb),
+            and t.value->>'kind' is distinct from 'save_request'
+            and (
+              not (coalesce(t.value->'anchor', '{}'::jsonb) ?& array['model_id', 'record_id'])
+              or exists (
+                select 1 from jsonb_array_elements(live) e
+                where e->>'model_id' = t.value->'anchor'->>'model_id'
+                  and e->>'record_id' = t.value->'anchor'->>'record_id'
+                  and (
+                    not (t.value->'anchor' ? 'field_id')
+                    or coalesce(t.value->'anchor'->>'field_id', '') = ''
+                    or e->>'field_id' = t.value->'anchor'->>'field_id'
+                  )
+              )
+            )), '{}'::jsonb),
           entry_notes = (
           select jsonb_object_agg((e->>'model_id') || ':' || (e->>'record_id') || ':' || (e->>'field_id'), e->'note')
           from jsonb_array_elements(live) e where jsonb_typeof(e->'note') = 'string')

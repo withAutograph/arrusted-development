@@ -901,4 +901,170 @@ fn policy_approve_reauthorizes_relation_targets_and_backdated_updates() {
         ),
         "authorization_denied",
     );
+
+    // 7. A later-applied backdated mainline write (Feb score=2) must NOT replace the original
+    //    Jan (score=1) predecessor in a March (score=3) committed diff or a historical revert diff.
+    const HIST_REC: &str = "00000000-0000-0000-0000-000000000091";
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "new_record_id": HIST_REC,
+                "effective_start": "2026-01-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "1"}
+                }
+            }]
+        }),
+    ));
+    let march_apply = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": HIST_REC},
+                "effective_start": "2026-03-01",
+                "values": {"score": {"type": "number", "value": "3"}}
+            }]
+        }),
+    );
+    assert_ok(&march_apply);
+    let march_cs_id = march_apply["data"]["id"].as_i64().unwrap();
+    let march_revert_req = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": march_cs_id, "actor_id": "human", "idempotency_key": "hist-revert-1"});
+    let march_revert = f.call("kernel_revert_change_set", march_revert_req.clone());
+    assert_ok(&march_revert);
+    let march_revert_id = march_revert["data"]["id"].as_i64().unwrap();
+
+    // Now backdate a Feb score=2 mainline write owned by `other` AFTER both March apply and March revert.
+    // Without `revert_receipt_applied_order` / `requested_applied_order`, both the revert diff and
+    // idempotent revert replay would resolve `other`'s Feb row and fail with `authorization_denied`.
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let feb_order: i64 = f
+        .client
+        .query_one("select nextval('change_set_lifecycle_order_seq')", &[])
+        .unwrap()
+        .get(0);
+    let feb_cs_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, applied_order, applied_at, written_fields) \
+             values($1, $2, 1, 'other', 'human', 'mainline', 'mainline', $3, $3, now(), $4::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &feb_order,
+                &json!({"item": {HIST_REC: {"2026-02-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score) \
+             values('00000000-0000-0000-0000-000000000092'::uuid, $1::text::uuid, $2, $3, 'mainline', '2026-02-01', $4, now(), 'other', 2)",
+            &[&HIST_REC, &APP, &CUSTOMER, &feb_cs_id],
+        )
+        .unwrap();
+    f.actor("human");
+
+    let march_diff = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": march_cs_id}),
+    );
+    assert_ok(&march_diff);
+    assert_eq!(
+        march_diff["data"]["records"][0]["fields"][0]["before"]["value"],
+        json!("1"),
+        "committed diff must retain original Jan predecessor (1), not later-applied Feb (2): {march_diff}"
+    );
+    let revert_diff = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": march_revert_id}),
+    );
+    assert_ok(&revert_diff);
+    assert_eq!(
+        revert_diff["data"]["records"][0]["fields"][0]["after"]["value"],
+        json!("1"),
+        "historical revert diff must retain restored Jan predecessor (1), not later-applied Feb (2): {revert_diff}"
+    );
+    // Idempotent revert replay must also succeed despite the later-applied `other`-owned Feb row.
+    assert_ok(&f.call("kernel_revert_change_set", march_revert_req));
+
+    // 8. Work-session Save copies open threads anchored to saved entries (and unanchored threads)
+    //    while excluding threads anchored to unsaved records.
+    let session_id = "00000000-0000-0000-0000-000000000095";
+    assert_ok(&f.work(json!({
+        "operation": "create",
+        "session_id": session_id,
+        "expected_revision": 0,
+        "title": "Thread scope test",
+        "as_of": "2026-01-01",
+        "request_id": "ws-create-1"
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "thread_open",
+        "session_id": session_id,
+        "expected_revision": 1,
+        "thread_id": "t-saved",
+        "anchor": {"model_id": "item", "record_id": HIST_REC, "field_id": "score"},
+        "request_id": "ws-t-saved"
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "thread_open",
+        "session_id": session_id,
+        "expected_revision": 2,
+        "thread_id": "t-unsaved",
+        "anchor": {"model_id": "item", "record_id": REL_OWNER_REC, "field_id": "score"},
+        "request_id": "ws-t-unsaved"
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "stage",
+        "session_id": session_id,
+        "changes": [{
+            "model_id": "item",
+            "record_id": HIST_REC,
+            "field_id": "score",
+            "value": {"type": "number", "value": "7"}
+        }]
+    })));
+    let ws_save = f.work(json!({
+        "operation": "save",
+        "session_id": session_id,
+        "expected_revision": 4,
+        "request_id": "ws-save-1"
+    }));
+    assert_ok(&ws_save);
+    let saved_cs_id = ws_save["data"]["change_set"]["id"].as_i64().unwrap();
+    let saved_threads = f.call(
+        "kernel_draft_threads",
+        json!({
+            "operation": "get",
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "change_set_id": saved_cs_id
+        }),
+    );
+    assert_ok(&saved_threads);
+    assert!(
+        saved_threads["data"]["threads"].get("t-saved").is_some(),
+        "thread anchored to saved entry must be copied: {saved_threads}"
+    );
+    assert!(
+        saved_threads["data"]["threads"].get("t-unsaved").is_none(),
+        "thread anchored to unsaved record must be excluded on Save: {saved_threads}"
+    );
 }

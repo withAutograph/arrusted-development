@@ -157,7 +157,8 @@ create or replace function kernel_policy_predecessor_row(
   target_stage text,
   cs_applied_order bigint,
   cs_created_order bigint,
-  is_revert boolean default false
+  is_revert boolean default false,
+  revert_receipt_applied_order bigint default null
 )
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
@@ -179,7 +180,7 @@ begin
     'join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id ' ||
     'where p.record_id=$1 and p.app_id=$2 and p.customer_id=$3 and p.id<>$4%s and (' ||
     '  (p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
-    '    $10::boolean and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5)))' ||
+    '    ($10::boolean and ($12::bigint is null or pcs.applied_order < $12::bigint) and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5))))' ||
     '    or (not $10::boolean and ($11::bigint is null or pcs.applied_order < $11::bigint or (pcs.applied_order = $11::bigint and pcs.id < $5)) and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
     '  ))' ||
     '  or (not $10::boolean and p.change_set_id=$5 and p.stage=$9 and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end) < $7::integer)))' ||
@@ -198,7 +199,8 @@ begin
     row_order,
     row_stage,
     is_revert,
-    cs_applied_order
+    cs_applied_order,
+    revert_receipt_applied_order
   into prev_row;
   return prev_row;
 end
@@ -421,7 +423,8 @@ begin
         row_data->>'stage',
         version_cs_applied_order,
         version_cs_created_order,
-        effective_only_reverted
+        effective_only_reverted,
+        case when cs.source_kind = 'revert' then cs.applied_order else null end
       );
       prev_values := case when prev_row is null then null else
         kernel_apply_policy_record_values(
@@ -510,7 +513,8 @@ create or replace function kernel_policy_change_set_write_allowed(
   requested_customer_id text,
   target_change_set_id bigint,
   operation_mode text,
-  preloaded_rows jsonb default null
+  preloaded_rows jsonb default null,
+  revert_receipt_applied_order bigint default null
 )
 returns boolean language plpgsql volatile security invoker set search_path from current
 as $kernel$
@@ -624,7 +628,8 @@ begin
       target_stage,
       cs.applied_order,
       cs.created_order,
-      operation_mode = 'revert'
+      operation_mode = 'revert',
+      revert_receipt_applied_order
     );
     row_values := kernel_apply_policy_record_values(
       kernel_draft_record_values(model, row_data),
@@ -2350,13 +2355,13 @@ begin
 
   if idempotency_key_value is not null then
     perform pg_advisory_xact_lock(hashtextextended(app_id || E'\x1f' || customer_id || E'\x1f' || idempotency_key_value, 0));
-    select id, schema_revision_id, request_fingerprint into existing from change_set where change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and idempotency_key=idempotency_key_value;
+    select id, schema_revision_id, request_fingerprint, applied_order into existing from change_set where change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and idempotency_key=idempotency_key_value;
     if found then
       fingerprint:=kernel_draft_revert_fingerprint(request, existing.schema_revision_id);
       if existing.request_fingerprint is distinct from fingerprint then
         perform kernel_draft_fail('idempotency_conflict','Idempotency key was reused for a different request',jsonb_build_array(jsonb_build_object('path','idempotency_key','code','idempotency_conflict','message',format('Key `%s` was reused; use a new idempotency key or replay the exact equivalent request',idempotency_key_value))));
       end if;
-      if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert') then
+      if not kernel_policy_change_set_write_allowed(app_id, customer_id, target_id, 'revert', null, existing.applied_order) then
         perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
       end if;
       return kernel_draft_ok(jsonb_build_object('id',existing.id,'schema_revision_id',existing.schema_revision_id));
