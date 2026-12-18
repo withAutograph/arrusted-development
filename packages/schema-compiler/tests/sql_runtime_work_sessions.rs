@@ -556,7 +556,7 @@ fn sessions_policy_save_creates_authorized_draft_and_clears_overlay() {
     let saved = f.work(json!({"operation":"save","expected_revision":2,"request_id":"draft"}));
     assert_ok(&saved);
     assert_eq!(saved["data"]["cleared"], true);
-    assert!(saved["data"]["change_set"]["id"].as_i64().is_some());
+    let saved_id = saved["data"]["change_set"]["id"].as_i64().unwrap();
     let current = f.work(json!({"operation":"get"}));
     assert_ok(&current);
     assert_eq!(current["data"]["revision"], 3);
@@ -564,15 +564,15 @@ fn sessions_policy_save_creates_authorized_draft_and_clears_overlay() {
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
-    let count: i64 = f
+    let status: String = f
         .client
         .query_one(
-            "select count(*) from change_set where source_kind='work_session'",
-            &[],
+            "select status from change_set where id = $1 and source_kind='work_session'",
+            &[&saved_id],
         )
         .unwrap()
         .get(0);
-    assert_eq!(count, 1);
+    assert_eq!(status, "draft");
 }
 
 #[test]

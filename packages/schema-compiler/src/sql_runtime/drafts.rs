@@ -338,7 +338,7 @@ begin
         'select to_jsonb(v) from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
         'where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.effective_start <= $4%s ' ||
         'and ((v.stage=''mainline'' and vcs.status=''mainline'' and vcs.applied_order is not null and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
-        '  or (v.change_set_id=$6 and %s and (v.effective_start < $4 or (v.effective_start = $4 and $7::boolean and not v.tombstones_record)))) ' ||
+        '  or ($8::boolean and v.change_set_id=$6 and %s and (v.effective_start < $4 or (v.effective_start = $4 and $7::boolean and not v.tombstones_record)))) ' ||
         'order by v.effective_start desc, v.tombstones_record desc, v.untombstones_record desc, case when v.change_set_id=$6 then 1 else 0 end desc, coalesce(vcs.applied_order, vcs.created_order) desc, v.id desc limit 1',
         version_table,
         version_filter,
@@ -350,7 +350,8 @@ begin
         (row_data->>'effective_start')::date,
         inspected_cs.applied_order,
         inspected_id,
-        coalesce((row_data->>'tombstones_record')::boolean, false)
+        coalesce((row_data->>'tombstones_record')::boolean, false),
+        mode <> 'revert' and cs.source_kind <> 'revert'
       into old_row;
 
       old_values := case when old_row is null then null else kernel_apply_policy_record_values(
@@ -1202,7 +1203,6 @@ begin
   select schema_revision_id, status into revision_id, current_status from change_set
   where id = change_set_id and change_set.app_id = kernel_draft_api.app_id and change_set.customer_id = kernel_draft_api.customer_id;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
-  if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('change_set `%s` has status `%s`, not `draft`', change_set_id, current_status)); end if;
   policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
   policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
   if policy_declared then
@@ -1212,6 +1212,7 @@ begin
     end if;
     policy := policy_snapshot->'policy';
   end if;
+  if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('change_set `%s` has status `%s`, not `draft`', change_set_id, current_status)); end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
   perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
