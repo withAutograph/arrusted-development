@@ -18,7 +18,7 @@ log/
 .claude/*
 !.claude/settings.json
 !.claude/agents/
-!.claude/skills/
+!.claude/skills
 .claude/scheduled_tasks.lock
 .claude/worktrees/
 

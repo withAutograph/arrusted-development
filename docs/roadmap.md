@@ -83,7 +83,7 @@
   - Provider-neutral `importRecords({ table, source, records })` helper sharing the `#31` Mapping artifact + opt-in `import_mapping` / `connection` / `sync_log` CUE templates + `add-integration` skill for MCP-pull crons and webhook-push routes.
 - [x] **Managed-Postgres Undo Without Local `libpq` & Restore Conversational Pre-Build Design Flow** (closes [#33](https://github.com/withAutograph/arrusted-development/issues/33)):
   - Explicit opt-in Neon API branch-snapshot undo (`NEON_UNDO_MODE=branch_restore`, default `pg_dump`) via `POST /branches/{branch_id}/restore` with `preserve_under_name`, multi-database branch guard (`--force` to override), and Node `pg` post-restore verification — zero local `pg_dump`/`pg_restore`/`psql` required.
-  - Conversational pre-build design workflow restored in `.claude/skills/design-app/SKILL.md`.
+  - Conversational pre-build design workflow restored in `.agents/skills/design-app/SKILL.md`.
 
 ---
 

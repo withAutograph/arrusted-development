@@ -12,6 +12,15 @@ export {
   type SchemaAuthorizationGrant,
 } from "./routes";
 export {
+  createApp,
+  isValidGithubRepo,
+  slugifyAppId,
+  slugifyPackageName,
+  type CreateAgent,
+  type CreateAppOptions,
+  type CreateAppResult,
+} from "./create";
+export {
   compileSchema,
   resolveBuildMetadataPath,
   resolvePlatformCliBinary,

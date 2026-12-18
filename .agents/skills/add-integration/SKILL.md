@@ -5,7 +5,7 @@ description: Add recurring saved CSV mappings or external tool syncs (webhooks, 
 
 # Add Integration & Saved Mappings
 
-Arrusted keeps the starter `app/schema/app.cue` purely domain-only on day 1.
+Arrusted keeps the starter `schema/app.cue` purely domain-only on day 1.
 Use this skill whenever a builder wants either:
 
 1. **Saved recurring CSV mappings** (e.g., uploading the same vendor or payroll CSV every month without remapping columns/enums each time), or
@@ -13,11 +13,11 @@ Use this skill whenever a builder wants either:
 
 Both workflows share the exact same **`ImportMapping`** artifact (`arrusted/import`) and **`<DataImporter />`** component (`arrusted/import/ui`).
 
-## 1. Add the opt-in CUE models to `app/schema/app.cue`
+## 1. Add the opt-in CUE models to `schema/app.cue`
 
-- For **saved CSV mappings only**: add `IMPORT_MAPPING_CUE_MODEL` (exported from `arrusted/import`) into `models: [...]` in `app/schema/app.cue`.
-- For **external syncs & webhooks**: add all three models (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, or `INTEGRATION_MODELS_CUE_TEMPLATE` from `arrusted/import`) into `models: [...]` in `app/schema/app.cue`.
-- Run `bun run compile && bun run migrate` from `app/`.
+- For **saved CSV mappings only**: add `IMPORT_MAPPING_CUE_MODEL` (exported from `arrusted/import`) into `models: [...]` in `schema/app.cue`.
+- For **external syncs & webhooks**: add all three models (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, or `INTEGRATION_MODELS_CUE_TEMPLATE` from `arrusted/import`) into `models: [...]` in `schema/app.cue`.
+- Run `bun run compile && bun run migrate` from the app root (`app/` inside the monorepo).
 
 ### Secret hygiene (non-negotiable)
 - **Never** store API keys, webhook signing secrets, or OAuth tokens in `connection.config_json` or any database column.
@@ -48,7 +48,7 @@ When `import_mapping` exists in the schema, load saved mappings for the active t
 
 ## 3. Sync external records with `importRecords()`
 
-Use `importRecords()` from `arrusted/import/server` in webhook routes (`app/api/integrations/<provider>/route.ts`) and scheduled pull scripts (`app/scripts/sync-<provider>.ts`):
+Use `importRecords()` from `arrusted/import/server` in webhook routes (`app/api/integrations/<provider>/route.ts`) and scheduled pull scripts (`scripts/sync-<provider>.ts`):
 
 ```ts
 import { importRecords } from "arrusted/import/server";
@@ -70,7 +70,7 @@ const result = await importRecords(definition, context, {
 
 ## 4. Build the "Needs mapping" drift queue
 
-When `sync_log` is present, add a small section page (e.g. `app/app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
+When `sync_log` is present, add a small section page (e.g. `app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
 
 - Clicking a drifted sync mounts the **exact same `<DataImporter />`** preloaded from `drift_json`:
   - `initialSource={{ fileName: drift.source, headers: drift.headers, rows: drift.sampleRows }}`
@@ -82,4 +82,4 @@ When `sync_log` is present, add a small section page (e.g. `app/app/(sections)/i
 
 - Verify webhook signature checks reject unsigned/forged requests before calling `importRecords()`.
 - Test both the happy path (`status: "imported"`) and a simulated drift payload (unknown enum value or new column → `status: "needs_mapping"` logged to `sync_log` and resolvable in `<DataImporter />`).
-- Run `bun run check` from `app/` and confirm `compile` + `migrate` succeed cleanly.
+- Run `bun run check` from the app root (`app/` inside the monorepo) and confirm `compile` + `migrate` succeed cleanly.

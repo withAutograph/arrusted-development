@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileSchema } from "../../../generated-app-runtime/compile-schema";
+import { runCreateCli } from "./create";
 import { migrate, rehearse, runtimeRoles, undo, type MigrationInput } from "./migrate";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +52,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
     console.log(
       [
         "Usage:",
+        "  arrusted create [dir] [--name <name>] [--brief <text>] [--agent <claude|codex|cursor>] [--github <owner/repo>] [--deploy <yes|no>] [--no-git]",
         "  arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]",
         "  arrusted migrate [apply] [--release <dir>] [--allow-retire]",
         "  arrusted migrate:undo [--force]",
@@ -58,6 +60,11 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "  arrusted auth people <add|reset-password|reset-link|remove> <email> [options]",
       ].join("\n"),
     );
+    return;
+  }
+
+  if (subcommand === "create") {
+    await runCreateCli(rest);
     return;
   }
 
