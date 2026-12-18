@@ -120,9 +120,10 @@ export type OrgChartCanvasProps = {
   /** Gap between siblings along the sibling axis; omit for the direction's default. */
   siblingGap?: number;
   /**
-   * Depth from which nodes start collapsed. Defaults to `1` (root and depth-1
-   * children are visible; depth-1 nodes start collapsed). Pass `Infinity` to
-   * render the full tree expanded on first paint.
+   * Depth from which nodes start collapsed and show collapse toggles.
+   * Defaults to `1` (root and depth-1 children are visible; depth-1 nodes
+   * start collapsed). Depths `< collapsibleDepth` stay permanently open;
+   * pass `Infinity` to keep the entire tree open with no collapse toggles.
    */
   collapsibleDepth?: number;
   /**

@@ -146,19 +146,26 @@ export function OrgChart(props: OrgChartProps) {
             </span>
           ) : null}
         </div>
-        <div className="org-chart-chrome-right">
-          <Button size="sm" intent="secondary" onClick={handleExpandAll} data-org-chart-expand-all>
-            Expand all
-          </Button>
-          <Button
-            size="sm"
-            intent="secondary"
-            onClick={handleCollapseAll}
-            data-org-chart-collapse-all
-          >
-            Collapse all
-          </Button>
-        </div>
+        {collapsibleDepth !== Infinity ? (
+          <div className="org-chart-chrome-right">
+            <Button
+              size="sm"
+              intent="secondary"
+              onClick={handleExpandAll}
+              data-org-chart-expand-all
+            >
+              Expand all
+            </Button>
+            <Button
+              size="sm"
+              intent="secondary"
+              onClick={handleCollapseAll}
+              data-org-chart-collapse-all
+            >
+              Collapse all
+            </Button>
+          </div>
+        ) : null}
       </div>
       <div className="org-chart-canvas-slot">
         <OrgChartCanvas

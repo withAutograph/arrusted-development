@@ -13,6 +13,7 @@
 
 import { OrgChartCanvas } from "../canvas";
 import { useOrgChartLayout, type OrgChartLink, type OrgChartNode } from "../layout";
+import { OrgChart } from "../org-chart";
 
 import { render, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vite-plus/test";
@@ -288,5 +289,23 @@ describe("useOrgChartLayout", () => {
     expect(getByText("Root")).toBeTruthy();
     expect(getByText("Node A1")).toBeTruthy();
     expect(getByText("Node A1i")).toBeTruthy();
+  });
+
+  it("hides OrgChart expand/collapse toolbar buttons when collapsibleDepth is Infinity", () => {
+    const deepNodes = [...NODES, makeNode("a1i", "Node A1i")];
+    const deepLinks: OrgChartLink[] = [...LINKS, { from: "a1", to: "a1i" }];
+
+    const { queryByRole, getByText } = render(
+      <OrgChart
+        data={{ key: "deep-wrapper", label: "Deep", nodes: deepNodes, links: deepLinks }}
+        renderNode={(node) => <div>{node.data.name}</div>}
+        asOfDate="2025-01-01"
+        collapsibleDepth={Infinity}
+      />,
+    );
+
+    expect(getByText("Node A1i")).toBeTruthy();
+    expect(queryByRole("button", { name: "Expand all" })).toBeNull();
+    expect(queryByRole("button", { name: "Collapse all" })).toBeNull();
   });
 });
