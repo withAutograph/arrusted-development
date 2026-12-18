@@ -1215,3 +1215,121 @@ fn aggregate_cases(client: &mut postgres::Client) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn policy_catalog_row_deletion_and_policy_absence_fail_closed() {
+    let Ok(database_url) = env::var("KERNEL_TEST_DATABASE_URL") else {
+        eprintln!("skipping PostgreSQL test: KERNEL_TEST_DATABASE_URL is absent");
+        return;
+    };
+    let authored = json!({
+        "app_id": "museum",
+        "customer_id": "gallery",
+        "version": "policy-v1",
+        "models": [{"id": "exhibit", "kind": "entity", "label": "Exhibit", "fields": [
+            {"id": "title", "type": "text", "label": "Title"}
+        ]}],
+        "authorization": {"roles": [], "grants": []}
+    });
+    let compiled = compile_manifest_json(&authored.to_string()).expect("compile deny-all schema");
+    let mut legacy_authored = authored.clone();
+    legacy_authored
+        .as_object_mut()
+        .unwrap()
+        .remove("authorization");
+    legacy_authored["version"] = json!("legacy-v1");
+    let legacy = compile_manifest_json(&legacy_authored.to_string()).unwrap();
+    let legacy_bundle =
+        render_sql_artifact_bundle(&compile_sql_artifact_manifest(&legacy).unwrap());
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
+
+    let mut client = connect_postgres(&database_url).unwrap();
+    let namespace = format!("policy_catalog_drift_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema {namespace}; set search_path to {namespace}"
+        ))
+        .unwrap();
+    let result = (|| -> Result<(), String> {
+        client
+            .batch_execute(&legacy_bundle)
+            .map_err(|error| format!("legacy bundle: {error:?}"))?;
+        let legacy_schema = serde_json::to_value(&legacy.schema).unwrap();
+        let legacy_revision_id: i64 = client
+            .query_one(
+                "insert into schema_revision (app_id, customer_id, version, base_schema, customer_overlay, schema, activated_at, materialized_at) values ('museum', 'gallery', 'legacy-v1', $1, '{}', $1, now(), now()) returning id",
+                &[&legacy_schema],
+            )
+            .map_err(|error| format!("legacy revision: {error:?}"))?
+            .get(0);
+        client
+            .execute(
+                "select kernel_sync_schema_authorization_policy($1)",
+                &[&legacy_revision_id],
+            )
+            .map_err(|error| format!("sync legacy marker: {error:?}"))?;
+        let legacy_marker: bool = client
+            .query_one(
+                "select authorization_policy_declared from schema_revision where id = $1",
+                &[&legacy_revision_id],
+            )
+            .map_err(|error| format!("read legacy marker: {error:?}"))?
+            .get(0);
+        assert!(!legacy_marker, "explicit policy absence must persist false");
+
+        client
+            .batch_execute(&bundle)
+            .map_err(|error| format!("compiled bundle: {error:?}"))?;
+        client
+            .execute("update schema_revision set activated_at = null", &[])
+            .map_err(|error| error.to_string())?;
+        let schema = serde_json::to_value(&compiled.schema).unwrap();
+        let policy_revision_id: i64 = client
+            .query_one(
+                "insert into schema_revision (app_id, customer_id, version, base_schema, customer_overlay, schema, activated_at, materialized_at) values ('museum', 'gallery', 'policy-v1', $1, '{}', $1, now(), now()) returning id",
+                &[&schema],
+            )
+            .map_err(|error| format!("active policy revision: {error:?}"))?
+            .get(0);
+        client
+            .execute(
+                "select kernel_sync_schema_authorization_policy($1)",
+                &[&policy_revision_id],
+            )
+            .map_err(|error| format!("sync policy marker: {error:?}"))?;
+
+        client
+            .batch_execute(
+                "delete from schema_authorization_policy_snapshot; delete from schema_authorization_policy_source; delete from schema_authorization_policy_expectation",
+            )
+            .map_err(|error| format!("delete policy catalog rows: {error:?}"))?;
+        for (sql, params, msg) in [
+            (
+                "select kernel_policy_active_snapshot('museum', 'gallery')",
+                &[][..],
+                "active policy snapshot accepted deleted policy catalog rows",
+            ),
+            (
+                "select kernel_sync_schema_authorization_policy($1)",
+                &[&policy_revision_id as &(dyn postgres::types::ToSql + Sync)][..],
+                "policy sync accepted an active declared marker without catalog rows",
+            ),
+        ] {
+            let error = client.query_one(sql, params).expect_err(msg);
+            let db_error = error
+                .as_db_error()
+                .unwrap_or_else(|| panic!("expected PostgreSQL schema drift, got {error:?}"));
+            assert!(
+                db_error.message().contains("schema_drift"),
+                "expected schema drift, got {error:?}"
+            );
+        }
+        Ok(())
+    })();
+    client
+        .batch_execute(&format!(
+            "rollback; set search_path to public; drop schema {namespace} cascade"
+        ))
+        .unwrap();
+    result.unwrap();
+}

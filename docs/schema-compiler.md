@@ -188,7 +188,6 @@ Rust compiler, validator, planner, and artifact verifier
         +--> SQL artifact manifest and checksum
         +--> non-destructive transition plan
         +--> generated PostgreSQL installation/runtime bundle
-        +--> parity and coverage ledgers
         |
         v
 PostgreSQL runtime API

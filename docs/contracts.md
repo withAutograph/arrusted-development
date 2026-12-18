@@ -837,26 +837,10 @@ content are mutually exclusive.
 
 **Implementation state:** the checked-in compiler normalizes the manifest AST
 and emits deterministic schema, installation, migration, and generated
-PostgreSQL runtime artifacts. PostgreSQL is the sole generic kernel runtime:
-every HC and Vendor request path invokes the generated SQL API. Rust remains
-only compiler, installer client, artifact-verification, migration, and parity
-code. Application facade imports, compatibility translation, fallback
-execution, direct substrate DML, and dual runtime authority are prohibited.
-
-HC and Vendor's canonical `/api/records`, `/api/apply` (including dry-run),
-`/api/activity` and `/api/diff` now use the explicit public `kernel::generated`
-transport, as does HC's `/api/history`. HC's atomic dry-run uses the same generated authority. This transport
-promotes the existing static SQL entrypoints, envelope decoding and transaction
-helpers; it never probes storage to select a runtime or falls back to the Rust
-reference implementation. The applications retain their authenticated scope,
-actor, domain and provenance checks, and Vendor retains its application write
-lock. Other public operations remain on their existing authority until their
-callers explicitly migrate.
-
-This operation cutover is required by the installed lookup layout: generated
-installation stores lookup models in shared lookup tables, which the reference
-Rust per-model table reader/writer cannot operate on. Tests of the reference
-materializer alone do not prove compatibility with a generated installation.
+PostgreSQL runtime artifacts. PostgreSQL is the sole generic kernel runtime;
+the legacy Rust PostgreSQL storage engine (`db.rs` / `facade.rs`) has been
+retired and `packages/kernel` is a pure-Rust contract and validation crate.
+Direct substrate DML and dual runtime authority are prohibited.
 
 **Decision:** an app-owned manifest is the source for logical schema,
 constraints, seeds, and generated read metadata. CUE is the first external

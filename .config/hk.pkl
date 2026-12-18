@@ -125,7 +125,7 @@ local rustCheck = new Mapping<String, Step> {
     // Keep compilation-based Rust checks in one process lane. Running Cargo
     // check, clippy, and typegen concurrently makes them contend for the same
     // target directory; clippy already checks the workspace while covering
-    // every target and the testing-only kernel surface.
+    // every target.
     check = "mise //:kernel:check"
   }
 }
