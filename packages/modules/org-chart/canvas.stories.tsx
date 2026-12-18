@@ -285,6 +285,7 @@ type HarnessProps = {
   filterActive?: boolean;
   focusedNodeIds?: Set<string>;
   focusNodeIds?: string[];
+  collapsibleDepth?: number;
   onActivate?: (nodeId: string) => void;
   bulkAction?: "expand-all" | null;
 };
@@ -327,6 +328,7 @@ function CanvasHarness(props: HarnessProps) {
         showSlots={false}
         focusedNodeIds={props.focusedNodeIds}
         focusNodeIds={props.focusNodeIds}
+        collapsibleDepth={props.collapsibleDepth}
         onNodeActivate={(payload) => props.onActivate?.(payload.nodeId)}
       />
     </div>
@@ -414,6 +416,10 @@ export const Default: Story = {
 
 export const ExpandAll: Story = {
   render: () => <CanvasHarness data={buildChartData()} bulkAction="expand-all" />,
+};
+
+export const FullyExpanded: Story = {
+  render: () => <CanvasHarness data={buildChartData()} collapsibleDepth={Infinity} />,
 };
 
 export const Focused: Story = {

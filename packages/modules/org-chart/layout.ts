@@ -125,6 +125,12 @@ export type OrgChartLayoutOptions = {
    * direction (56px top-to-bottom, 16px horizontal).
    */
   siblingGap?: number;
+  /**
+   * Depth from which nodes start collapsed and show collapse toggles.
+   * Defaults to `1` (root and depth-1 children are visible; depth-1 nodes
+   * start collapsed). Pass `Infinity` to open the entire tree on first paint.
+   */
+  collapsibleDepth?: number;
 };
 
 const DEFAULT_LAYOUT_OPTIONS: OrgChartLayoutOptions = {};
@@ -157,8 +163,14 @@ const HORIZONTAL_SPACING: AxisSpacing = {
   rootGap: 48,
 };
 
-const COLLAPSIBLE_DEPTH = 1;
-const ALWAYS_VISIBLE_DEPTH = 2;
+const DEFAULT_COLLAPSIBLE_DEPTH = 1;
+
+function resolveCollapsibleDepth(value: number | undefined): number {
+  if (value == null || Number.isNaN(value)) {
+    return DEFAULT_COLLAPSIBLE_DEPTH;
+  }
+  return Math.max(0, value);
+}
 
 function getStableNodeLabel(node: OrgChartNode | undefined): string {
   if (!node) return "";
@@ -288,6 +300,7 @@ export function useOrgChartLayout(
   const fixedWidth = options.nodeSize?.width;
   const fixedHeight = options.nodeSize?.height;
   const siblingGap = options.siblingGap;
+  const collapsibleDepth = options.collapsibleDepth;
   return useMemo(
     () =>
       computeOrgChartLayout(
@@ -307,6 +320,7 @@ export function useOrgChartLayout(
               ? { width: fixedWidth, height: fixedHeight }
               : undefined,
           siblingGap,
+          collapsibleDepth,
         },
       ),
     [
@@ -323,6 +337,7 @@ export function useOrgChartLayout(
       fixedWidth,
       fixedHeight,
       siblingGap,
+      collapsibleDepth,
     ],
   );
 }
@@ -421,10 +436,12 @@ export function computeOrgChartLayout(
     computeMetrics(root.id, 0);
   }
 
+  const collapsibleDepth = resolveCollapsibleDepth(options.collapsibleDepth);
+  const alwaysVisibleDepth = collapsibleDepth + 1;
   const visibleNodeIds = new Set<string>();
   const isVisible = (nodeId: string): boolean => {
     const depth = depths.get(nodeId) ?? 0;
-    if (depth < ALWAYS_VISIBLE_DEPTH) {
+    if (depth < alwaysVisibleDepth) {
       return true;
     }
 
@@ -437,7 +454,7 @@ export function computeOrgChartLayout(
       seen.add(currentId);
       const parentId = parentMap.get(currentId)!;
       const parentDepth = depths.get(parentId) ?? 0;
-      if (parentDepth >= COLLAPSIBLE_DEPTH && !expandedNodes.has(parentId)) {
+      if (parentDepth >= collapsibleDepth && !expandedNodes.has(parentId)) {
         return false;
       }
       currentId = parentId;
@@ -605,7 +622,7 @@ export function computeOrgChartLayout(
     const nodeDepth = depths.get(node.id) ?? 0;
     const allChildren = childrenMap.get(node.id) ?? [];
     const hasChildren = allChildren.length > 0;
-    const canCollapse = hasChildren && nodeDepth >= COLLAPSIBLE_DEPTH;
+    const canCollapse = hasChildren && nodeDepth >= collapsibleDepth;
     const slot =
       node.nodeKind === "vacant"
         ? (node.slotData ?? null)

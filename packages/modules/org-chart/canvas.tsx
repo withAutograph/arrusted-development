@@ -120,6 +120,12 @@ export type OrgChartCanvasProps = {
   /** Gap between siblings along the sibling axis; omit for the direction's default. */
   siblingGap?: number;
   /**
+   * Depth from which nodes start collapsed. Defaults to `1` (root and depth-1
+   * children are visible; depth-1 nodes start collapsed). Pass `Infinity` to
+   * render the full tree expanded on first paint.
+   */
+  collapsibleDepth?: number;
+  /**
    * Pre-positioned layout. When set, the canvas renders it as-is and does
    * not lay out `data.nodes` / `data.links`; `data.key` still identifies the
    * chart, so a new key re-fits the camera.
@@ -254,6 +260,7 @@ export function OrgChartCanvas({
   direction,
   nodeSize,
   siblingGap,
+  collapsibleDepth,
   layout,
   fitMaxScale,
   fitPaddingPx,
@@ -278,6 +285,7 @@ export function OrgChartCanvas({
     direction,
     nodeSize,
     siblingGap,
+    collapsibleDepth,
     layout,
     fitMaxScale,
     fitPaddingPx,
@@ -304,6 +312,7 @@ function useOrgChartCanvasElement({
   direction,
   nodeSize,
   siblingGap,
+  collapsibleDepth,
   layout,
   fitMaxScale,
   fitPaddingPx,
@@ -511,7 +520,7 @@ function useOrgChartCanvasElement({
     // Insights are out of scope for this read-only canvas.
     false,
     slotMap,
-    { direction, nodeSize, siblingGap },
+    { direction, nodeSize, siblingGap, collapsibleDepth },
   );
   const { parentMap, childrenMap } = computedLayout;
   const layoutNodes = layout?.nodes ?? computedLayout.nodes;
