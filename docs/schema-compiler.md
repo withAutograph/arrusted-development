@@ -67,20 +67,18 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   refusals. Work sessions remain pinned to exact `schemaVersion` matching.
 - In `@arrusted/*` `0.1.0-alpha.2`, schemas declaring `authorization`
   (`policy_declared = true`) support role-scoped mainline reads (`list`, `get`,
-  `aggregate`, `history` field values) and mainline `apply` writes; `draft`
-  staging, `revert`, recent-activity feeds, change-set diff/comparison, and
-  actor/notes disclosure in `history` are deferred to `0.2`. For
-  `arrusted/ui`, `EditableRowVersionGrid` with `analytics="advanced"` requires
-  an AG Grid Enterprise license key via `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or
-  `bootstrapAdvancedGrid({ licenseKey })` in production builds
-  (`NODE_ENV=production`).
+  `aggregate`, `history` field values), `apply` writes (mainline and `draft`),
+  draft/revert lifecycles, `change_set_diff`, `recent_activity`, Canvas Save,
+  and actor-bound `agent_run` recording (with `$historyActorId` / `$historyNotes`
+  independent disclosure). For `arrusted/ui`, `EditableRowVersionGrid` with
+  `analytics="advanced"` requires an AG Grid Enterprise license key via
+  `NEXT_PUBLIC_AG_GRID_LICENSE_KEY` or `bootstrapAdvancedGrid({ licenseKey })`
+  in production builds (`NODE_ENV=production`).
 - Actors bound with `actor_kind = "agent"` default to drafts-only (requiring
   `source_kind = "agent"` and `source_ref`, and cannot self-approve drafts or
-  revert mainline change sets) on policy-absent schemas; on policy-declared
-  schemas, agent mainline writes are also refused unless allowed by
-  `agent_writes` (while policy-aware drafts remain deferred). To permit
-  selective direct mainline writes for an agent, declare `agent_writes` in
-  `#AppManifest` (`default: "draft"` and
+  revert mainline change sets) on both policy-absent and policy-declared schemas.
+  To permit selective direct mainline writes for an agent, declare `agent_writes`
+  in `#AppManifest` (`default: "draft"` and
   `allow_mainline: [{change_type, operations}]`). The kernel enforces the
   allowance per write in a change set all-or-nothing — classifying `create` vs
   `update` by whether a mainline version already exists, and enforcing
@@ -88,9 +86,12 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   `authorization_denied` / `agent_mainline_forbidden`. When both
   `#AuthorizationManifest` and `agent_writes` are declared, they are
   conjunctive: an agent write must satisfy both the role's authorization grants
-  and `agent_writes.allow_mainline`. Turn-marked agent
-  contexts (`kernel.actor_kind = 'agent'` / `agent: { turnId }`) remain
-  restricted to work-session staging (`agent_canonical_write_forbidden`).
+  and `agent_writes.allow_mainline`. Under a declared policy, active bound
+  runtime actors (`human`, `agent`, or `service`) may record and update their
+  own `agent_run` rows (`actor_id` matching the bound actor), while turn-marked
+  agent contexts (`kernel.actor_kind = 'agent'` / `agent: { turnId }`) remain
+  restricted to work-session staging (`agent_canonical_write_forbidden`) and
+  blocked from `agent_run` recording.
 - Schema transitions are additive by default: `migrate` refuses any candidate
   that removes or explicitly retires (`lifecycle: "retired"`) existing models,
   fields, many-relations, enum options, custom fields, or change types from the

@@ -351,6 +351,11 @@ declare
   op text;
   target_stage text;
   saw_any_row boolean := false;
+  relation_target jsonb;
+  target_model_json jsonb;
+  target_version_table text;
+  target_version_filter text;
+  created_in_draft boolean;
 begin
   policy_snapshot := kernel_policy_active_snapshot(requested_app_id, requested_customer_id);
   if not coalesce((policy_snapshot->>'declared')::boolean, false) then
@@ -482,11 +487,41 @@ begin
             return false;
           end if;
         elsif prev_row is null then
-          op := 'create';
-          required_fields := draft_written_fields;
-          if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
-            or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
-            return false;
+          -- A backdated write targeting an existing record whose earliest
+          -- mainline version is after `effective_start` is an `update`, not a
+          -- `create`. Check whether any prior mainline version exists at any date.
+          execute format(
+            'select to_jsonb(p) from %I p join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id where p.app_id=$1 and p.customer_id=$2 and p.record_id=$3 and p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$4 and ($5::bigint is null or pcs.applied_order < $5 or (pcs.applied_order = $5 and pcs.id < $4))%s order by p.effective_start asc, p.tombstones_record desc, p.untombstones_record desc, pcs.applied_order desc, p.id desc limit 1',
+            version_table,
+            replace(version_filter, 'v.', 'p.')
+          ) using
+            requested_app_id,
+            requested_customer_id,
+            (row_data->>'record_id')::uuid,
+            target_change_set_id,
+            cs.applied_order
+          into prev_row;
+          if prev_row is not null then
+            prev_values := kernel_apply_policy_record_values(
+              kernel_draft_record_values(model, prev_row),
+              prev_row->'custom_fields',
+              prev_row->'metadata',
+              prev_row->'many_relations'
+            );
+            op := 'update';
+            required_fields := draft_written_fields;
+            if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, prev_values)
+              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
+              return false;
+            end if;
+          else
+            op := 'create';
+            required_fields := draft_written_fields;
+            if not kernel_policy_required_fields_allowed(policy, model_id, op, required_fields)
+              or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
+              return false;
+            end if;
           end if;
         else
           op := 'update';
@@ -496,6 +531,50 @@ begin
             or not kernel_policy_record_allowed(policy, model_id, op, required_fields, row_values) then
             return false;
           end if;
+        end if;
+        if operation_mode = 'approve' and not coalesce((row_data->>'tombstones_record')::boolean, false) then
+          for relation_target in
+            select value from jsonb_array_elements(kernel_draft_relation_targets(schema_json, model, row_data))
+          loop
+            select value into target_model_json
+            from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) item(value)
+            where item.value->>'id' = relation_target->>'model_id';
+            if target_model_json is null then
+              return false;
+            end if;
+            target_version_table := kernel_draft_version_table(target_model_json);
+            target_version_filter := kernel_draft_model_filter(target_model_json, 'tv');
+            execute format(
+              'select exists (select 1 from %1$I tv where tv.app_id=$1 and tv.customer_id=$2 and tv.record_id=$3 and tv.change_set_id=$4 and tv.stage=%2$L and not tv.tombstones_record%3$s) and not exists (select 1 from %1$I tm join change_set tmcs on tmcs.id=tm.change_set_id and tmcs.app_id=tm.app_id and tmcs.customer_id=tm.customer_id where tm.app_id=$1 and tm.customer_id=$2 and tm.record_id=$3 and tm.stage=''mainline'' and tmcs.status=''mainline'' and tmcs.applied_order is not null and tm.change_set_id<>$4%4$s)',
+              target_version_table,
+              target_stage,
+              target_version_filter,
+              replace(target_version_filter, 'tv.', 'tm.')
+            ) using
+              requested_app_id,
+              requested_customer_id,
+              (relation_target->>'record_id')::uuid,
+              target_change_set_id
+            into created_in_draft;
+            if not created_in_draft then
+              begin
+                perform kernel_apply_authorize_existing_target(
+                  policy,
+                  requested_app_id,
+                  requested_customer_id,
+                  schema_json,
+                  relation_target->>'model_id',
+                  (relation_target->>'record_id')::uuid,
+                  (row_data->>'effective_start')::date
+                );
+              exception when others then
+                if sqlstate = 'AR001' or (sqlstate = 'P0001' and sqlerrm like 'kernel_apply:%') then
+                  return false;
+                end if;
+                raise;
+              end;
+            end if;
+          end loop;
         end if;
       end if;
     end loop;

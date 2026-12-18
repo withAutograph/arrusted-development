@@ -500,3 +500,163 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
         "authorization_denied",
     );
 }
+
+#[test]
+fn policy_approve_reauthorizes_relation_targets_and_backdated_updates() {
+    let Some(mut f) = run_policy_draft_fixture() else {
+        return;
+    };
+
+    // 1. Create a target record owned by `human` on mainline, then stage a draft referencing it.
+    f.actor("human");
+    let target_id = "00000000-0000-0000-0000-000000000071";
+    let child_id = "00000000-0000-0000-0000-000000000072";
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "new_record_id": target_id,
+                "effective_start": "2026-01-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "10"}
+                }
+            }]
+        }),
+    ));
+    let linked_draft = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "item",
+                "new_record_id": child_id,
+                "effective_start": "2026-01-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "20"},
+                    "parent": {"type": "relation", "value": {"type": "record_id", "value": target_id}}
+                }
+            }]
+        }),
+    );
+    assert_ok(&linked_draft);
+    let linked_draft_id = linked_draft["data"]["id"]
+        .as_i64()
+        .expect("linked draft id");
+
+    // Reassign `target_id` to `other` directly on mainline (simulating ownership/policy change after staging).
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update item_version set owner = 'other' where record_id = $1::text::uuid and stage = 'mainline'",
+            &[&target_id],
+        )
+        .unwrap();
+
+    // Now `human` no longer has `read` permission on `target_id`, so approval MUST fail closed!
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": linked_draft_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 2. Stage a forward-dated draft update (2026-02-01) as `human`, then reassign RECORD's
+    //    mainline owner to `other` before approval. Approval must re-check `update` grants
+    //    against the current mainline owner and deny `human`!
+    let backdated_draft = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "mode": "draft",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": RECORD},
+                "effective_start": "2026-02-01",
+                "values": {
+                    "owner": {"type": "text", "value": "human"},
+                    "score": {"type": "number", "value": "5"}
+                }
+            }]
+        }),
+    );
+    assert_ok(&backdated_draft);
+    let backdated_draft_id = backdated_draft["data"]["id"]
+        .as_i64()
+        .expect("backdated draft id");
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update item_version set owner = 'other' where record_id = $1::text::uuid and stage = 'mainline'",
+            &[&RECORD],
+        )
+        .unwrap();
+
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": backdated_draft_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
+
+    // 3. Exercise the true backdated-update fallback branch (`effective_start = 2025-12-01`
+    //    earlier than `RECORD`'s earliest mainline `2026-01-01` row, after a same-date mainline
+    //    reassignment to `other` at `2026-01-01`). Approval must resolve the winning mainline row
+    //    at `2026-01-01` (`owner = 'other'`), classify the draft as `update` (NOT `create`), and
+    //    deny `human`!
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let backdated_cs_id: i64 = f
+        .client
+        .query_one(
+            "insert into change_set(app_id, customer_id, schema_revision_id, actor_id, source_kind, created_with_mode, status, created_order, written_fields) \
+             values($1, $2, 1, 'human', 'human', 'draft', 'draft', nextval('change_set_lifecycle_order_seq'), $3::text::jsonb) returning id",
+            &[
+                &APP,
+                &CUSTOMER,
+                &json!({"item": {RECORD: {"2025-12-01": ["owner", "score"]}}}).to_string(),
+            ],
+        )
+        .unwrap()
+        .get(0);
+    f.client
+        .execute(
+            "insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, owner, score) \
+             values('00000000-0000-0000-0000-000000000079'::uuid, $1::text::uuid, $2, $3, 'draft', '2025-12-01', $4, 'human', 5)",
+            &[&RECORD, &APP, &CUSTOMER, &backdated_cs_id],
+        )
+        .unwrap();
+
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": backdated_cs_id, "actor_id": "human"}),
+        ),
+        "authorization_denied",
+    );
+}
