@@ -1489,6 +1489,9 @@ begin
          and r.customer_id = kernel_draft_api.customer_id
          and r.idempotency_key = replacement_key
      ) then
+    if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'manage', 'discarded') then
+      perform kernel_draft_fail('authorization_denied', 'Draft replacement is not authorized by the current policy');
+    end if;
     apply_result := kernel_apply_change_set(apply_request);
     if coalesce((apply_result->>'ok')::boolean, false)
        and (apply_result->'data'->>'id')::bigint = existing_replaced_by then
@@ -1823,6 +1826,12 @@ begin
     execute format('select 1 from %I where id=$1 and app_id=$2 and customer_id=$3%s for update', record_table,record_filter)
       using (item->>'record_id')::uuid, app_id, customer_id;
   end loop;
+
+  -- Re-check approval policy after acquiring canonical subject and relation-target FOR UPDATE locks
+  -- so concurrent READ COMMITTED ownership/grant mutations cannot bypass approval authorization.
+  if not kernel_policy_change_set_write_allowed(app_id, customer_id, change_set_id, 'approve') then
+    perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
+  end if;
 
   for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id' loop
     model := item->'model'; row_data := item->'row'; version_table := item->>'version_table';
