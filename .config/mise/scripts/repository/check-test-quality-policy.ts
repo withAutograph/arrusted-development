@@ -7,6 +7,7 @@ export const POLICY_VALIDATOR_PATHS = new Set([
   ".config/mise/scripts/repository/supply-chain-security.test.ts",
   ".config/turbo/generators/__tests__/domain-lib-turbo.test.ts",
   ".config/mise/scripts/repository/__tests__/test-quality-policy.test.ts",
+  "packages/arrusted/arrusted/__tests__/create.test.ts",
 ]);
 
 const root = path.resolve(import.meta.dirname, "../../../..");

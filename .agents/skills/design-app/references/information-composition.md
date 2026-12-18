@@ -71,10 +71,10 @@ task rather than filling cards or copying another page's layout.
 ## The app's existing look is the visual foundation
 
 Use what the app already has: Canvas for seeing and editing a table's rows,
-and for custom pages semantic HTML with the classes in `app/app/styles.css`,
+and for custom pages semantic HTML with the classes in `app/styles.css`,
 following the Overview page. Ordinary layout, data mapping and state wiring
 are composition, not new design. (The shared component library in
-`packages/design-systems/core` is not wired into `app/` yet; do not add it
+`packages/design-systems/core` is not wired into the starter yet; do not add it
 without the builder's go-ahead.)
 
 If a capability is genuinely missing: adapt with what exists, tell the builder

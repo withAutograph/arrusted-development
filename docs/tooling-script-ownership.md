@@ -175,7 +175,7 @@ developer/workflow command to `.config/mise/scripts/repository/`. The
 `check:root-layout` rejects tracked directories outside the final repository
 layout. The only source/documentation roots are `apps/`, `packages/`, `docs/`,
 and app-local `.config/`; repository configuration is limited to the explicitly
-classified `.claude/`, `.config/`, `.github/`, and `.storybook/`
+classified `.agents/`, `.claude/`, `.config/`, `.github/`, and `.storybook/`
 roots. Root `scripts/`, `tools/`, `schemas/`, `examples/`, `kernel/`, and
 `domain-libs/` are retired and must not be reintroduced. Rust kernel support
 belongs under `packages/kernel/`; domain libraries belong under

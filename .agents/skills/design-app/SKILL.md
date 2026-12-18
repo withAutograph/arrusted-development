@@ -1,13 +1,13 @@
 ---
 name: design-app
-description: Interview a builder about a workflow they want, then build a clickable prototype as pages on sample data inside app/, run it locally and iterate until they say "build this". Use when someone describes a new workflow, a new section, or an idea that is not yet clear enough to become schema. Writing real tables is the add-section skill; going live is the deploy skill.
+description: Interview a builder about a workflow they want, then build a clickable prototype as pages on sample data inside the app, run it locally and iterate until they say "build this". Use when someone describes a new workflow, a new section, or an idea that is not yet clear enough to become schema. Writing real tables is the add-section skill; going live is the deploy skill.
 ---
 
 # Design App
 
 > Not yet confirmed: the shared component library (`packages/design-systems/core`)
-> is not a dependency of `app/` yet. Until it is, pages use semantic HTML and
-> the classes in `app/app/styles.css`, as the Overview page does.
+> is not a dependency of the starter yet. Until it is, pages use semantic HTML and
+> the classes in `app/styles.css`, as the Overview page does.
 
 The builder is semi-technical: good product instincts, no assumed knowledge of
 databases, migrations or React. People often discover what they actually need
@@ -22,20 +22,20 @@ only by trying a version of it. So the order is always:
 
 ## How the app is laid out
 
-There is one Next.js app in `app/`. Run commands from `app/`.
+There is one Next.js app at the app root (`app/` inside the monorepo). Run commands from the app root (`app/` inside the monorepo).
 
-- `app/schema/app.cue`: the tables (models). Each table automatically gets a
+- `schema/app.cue`: the tables (models). Each table automatically gets a
   navigation link and a Canvas page at `/tables/<model>`; nothing to add.
-- `app/app/(sections)/`: signed-in pages. `layout.tsx` holds the navigation;
+- `app/(sections)/`: signed-in pages. `layout.tsx` holds the navigation;
   a custom section is a folder here (the example is `overview/page.tsx`) plus a
   `<Link>` added by hand in `layout.tsx`.
-- `app/features/<section>/`: the section's code that is not a page, such as
+- `features/<section>/`: the section's code that is not a page, such as
   server actions (the example is `features/notes/actions.ts`).
-- `app/app/styles.css`: the app's styles (`.page`, `.primary`, `.note-form`,
+- `app/styles.css`: the app's styles (`.page`, `.primary`, `.note-form`,
   ...).
 
 Every workflow is a **section** of this one app. Never create a second app.
-Reuse tables that already exist in `app/schema/app.cue` (shared People,
+Reuse tables that already exist in `schema/app.cue` (shared People,
 Vendors, ...) rather than inventing parallel ones in the prototype.
 
 ## 1. Interview
@@ -53,7 +53,7 @@ Read `references/questions.md` before asking anything.
   visible decision. Say what you will assume if they have no preference.
 - Never ask about tables, columns, types, migrations, components, routes or
   deployment. Translate those yourself.
-- Read `app/schema/app.cue` and the navigation first, so you can say "this will
+- Read `schema/app.cue` and the navigation first, so you can say "this will
   use your existing People table" instead of asking.
 - If the builder mentions recurring CSV uploads or syncing data from an external
   tool (Stripe, HubSpot, Rippling, webhooks, etc.), note it in the summary as a
@@ -72,10 +72,10 @@ full data model, integrations, permissions or delivery choices.
 
 Where it lives (a convention of this skill, mirroring the Note example):
 
-- Pages in `app/app/(sections)/<section>/`, with a link added to the
-  navigation in `app/app/(sections)/layout.tsx`, so the builder sees it in
+- Pages in `app/(sections)/<section>/`, with a link added to the
+  navigation in `app/(sections)/layout.tsx`, so the builder sees it in
   context. Do not use the `/tables` path; that belongs to Canvas.
-- Sample data in `app/features/<section>/sample-data.ts`: realistic,
+- Sample data in `features/<section>/sample-data.ts`: realistic,
   internally consistent, typed with plain TypeScript types written next to it.
   These types are a sketch, not the schema.
 - State in memory: a small client component or context in the section's
@@ -84,14 +84,14 @@ Where it lives (a convention of this skill, mirroring the Note example):
 
 Hard limits while prototyping:
 
-- No CUE, no change to `app/schema/`, no migrations, no database reads or
+- No CUE, no change to `schema/`, no migrations, no database reads or
   writes, no server actions, API routes, auth changes, integrations, network
   calls or environment variables. Data comes from the sample-data file.
 - No new styling system and no new visual design. Use semantic HTML (`<form>`,
   `<label>`, `<button>`, `<table>`, headings, lists) with the classes already
-  in `app/app/styles.css`. Add a class there only when nothing fits, reusing
+  in `app/styles.css`. Add a class there only when nothing fits, reusing
   its existing colors, spacing and radii. Do not import a component library
-  that `app/package.json` does not already list.
+  that `package.json` does not already list.
 - Desktop first: plan for resizable windows and panels, not phone layouts.
 
 Read `references/information-composition.md` while composing any page and
@@ -115,9 +115,9 @@ Read `references/information-composition.md` while composing any page and
 
 ## 3. Run it and iterate
 
-- Run `bun run dev` from `app/` and open the section in the browser pane if
+- Run `bun run dev` from the app root (`app/` inside the monorepo) and open the section in the browser pane if
   one is available. The app needs a local database and sign-in to start (see
-  `app/README.md`); if that is not set up yet, set it up first or say so.
+  `README.md`); if that is not set up yet, set it up first or say so.
 - Click through every enabled control yourself before showing it: navigation,
   Back/Forward, forms (validate, submit, cancel), dialogs, filters. A
   successful compile is not proof that it works. Run `bun run check` for type
@@ -127,7 +127,7 @@ Read `references/information-composition.md` while composing any page and
 - Anchor follow-up questions to what they can see: "Deals are grouped by
   stage here. Should each rep only see their own?" At most three per round.
 - Keep a short running brief (see `references/build-brief.md`) in
-  `app/features/<section>/BRIEF.md`: decisions they made, defaults you chose,
+  `features/<section>/BRIEF.md`: decisions they made, defaults you chose,
   open questions, and what each visible element will mean for real. Update it
   silently with each revision; do not ask them to approve it.
 - Do not run design scoring or automatic polish loops unless asked.

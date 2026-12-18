@@ -1,6 +1,6 @@
 ---
 name: add-section
-description: Turn an approved prototype or a plain request ("track deals", "add a source field", "rename amount to value", "I want a pipeline board") into real tables and pages in the one app. Writes CUE in app/schema/app.cue, refuses unsafe changes with a safe alternative, compiles, rehearses the migration locally, shows which sections and pages a change touches, and checks the table in Canvas or builds a custom page. Use after the builder says "build this", or for any later schema or page change.
+description: Turn an approved prototype or a plain request ("track deals", "add a source field", "rename amount to value", "I want a pipeline board") into real tables and pages in the one app. Writes CUE in schema/app.cue, refuses unsafe changes with a safe alternative, compiles, rehearses the migration locally, shows which sections and pages a change touches, and checks the table in Canvas or builds a custom page. Use after the builder says "build this", or for any later schema or page change.
 ---
 
 # Add Section
@@ -11,20 +11,20 @@ description: Turn an approved prototype or a plain request ("track deals", "add 
 
 A **section** is one workflow in the team's one app. Tables are shared across
 sections: there is one People table and one Vendors table, and any section may
-reference them. Run every command below from `app/`.
+reference them. Run every command below from the app root (`app/` inside the monorepo).
 
-The schema is CUE in `app/schema/app.cue` (`manifest: #AppManifest & {...}`,
+The schema is CUE in `schema/app.cue` (`manifest: #AppManifest & {...}`,
 checked against `packages/schema-compiler/cue/app-manifest.cue`). `bun run
 compile` turns it into SQL and TypeScript operations under the git-ignored
-`app/.generated/`; the separate `migrate` step applies it. **Never hand-write
-SQL or migrations, never edit `app/.generated/`, and never commit it.** Safety
+`.generated/`; the separate `migrate` step applies it. **Never hand-write
+SQL or migrations, never edit `.generated/`, and never commit it.** Safety
 comes from the compiler and the migrator, not from the builder reading a plan.
 
 ## 0. Know what exists
 
-- Read `app/schema/app.cue`, `app/app/(sections)/` and `app/features/`, so you
+- Read `schema/app.cue`, `app/(sections)/` and `features/`, so you
   reuse tables and pages instead of duplicating them.
-- If this comes from `design-app`, read `app/features/<section>/BRIEF.md`.
+- If this comes from `design-app`, read `features/<section>/BRIEF.md`.
 - For a people-, company- or vendor-like table, check the 11 starter blueprints
   in [`withAutograph/model-home`](https://github.com/withAutograph/model-home)
   (`schemas/{accounting,compensation,contractor,employee,org-assignment,position,recruiting,requisition,revenue,shared-lookups,vendor}.cue`
@@ -92,18 +92,18 @@ write path. Never write SQL to copy or fill records.
 
 ## 3. Write the CUE, then compile and check
 
-- Edit `app/schema/app.cue` following `references/cue-patterns.md`.
+- Edit `schema/app.cue` following `references/cue-patterns.md`.
 - Run `bun run compile`. It rejects invalid schemas. Fix errors yourself; do
   not change the compiler or its CUE definitions to make an error go away.
 - Run `bun run check` for type errors in pages that use the generated
   operations (a rename or removal shows up here).
 - The generated operations for each table are described in
-  `app/.generated/release/data-operations.md`.
+  `.generated/release/data-operations.md`.
 
 ## 4. Show what the change touches
 
 Because tables are shared, a change can affect other sections. There is no
-usage report from the compiler yet, so search `app/app/` and `app/features/`
+usage report from the compiler yet, so search `app/` and `features/`
 for the table and field names (and `createOperations(...).<table>`), and tell
 the builder which **sections and pages** use them, not file paths. Every table
 also appears in Canvas and to Claude over MCP; mention that for renames and

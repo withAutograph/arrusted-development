@@ -1,0 +1,279 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createApp, isValidGithubRepo, slugifyAppId, slugifyPackageName } from "../src/create";
+import { runCoreCli } from "../src/cli";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("arrusted create", () => {
+  it("slugifies app IDs and package names and validates GitHub repo identifiers", () => {
+    expect(slugifyAppId("Two-Shop Bakery Tracker")).toBe("two_shop_bakery_tracker");
+    expect(slugifyAppId("123 Ops")).toBe("app_123_ops");
+    expect(slugifyAppId("Settings")).toBe("app_settings");
+    expect(slugifyAppId("API")).toBe("app_api");
+    expect(slugifyAppId("!!!")).toBe("starter");
+
+    expect(slugifyPackageName("Two-Shop Bakery Tracker")).toBe("two-shop-bakery-tracker");
+    expect(slugifyPackageName("!!!")).toBe("arrusted-app");
+
+    expect(isValidGithubRepo("acme/bakery-tracker")).toBe(true);
+    expect(isValidGithubRepo("acme-org/crm_v2.0")).toBe(true);
+    expect(isValidGithubRepo("no-slash")).toBe(false);
+    expect(isValidGithubRepo("../evil/repo")).toBe(false);
+    expect(isValidGithubRepo("-flag/repo")).toBe(false);
+    expect(isValidGithubRepo("acme/repo;rm -rf /")).toBe(false);
+  });
+
+  it("scaffolds a standalone app with agent-neutral skills, BRIEF.md, and mocked gh repo creation", () => {
+    const parent = makeTempDir("arrusted-create-");
+    const targetDir = path.join(parent, "bakery-app");
+    const calls: Array<{ command: string; args: string[]; cwd: string }> = [];
+
+    const result = createApp({
+      directory: targetDir,
+      name: 'Two-Shop "Bakery" Tracker',
+      brief: "Track daily flour, butter, and pastry stock across two bakery locations.",
+      agent: "codex",
+      github: "acme/bakery-tracker",
+      deploy: true,
+      execFile: (command, args, options) => {
+        calls.push({ command, args, cwd: options.cwd });
+      },
+    });
+
+    expect(result.appId).toBe("two_shop_bakery_tracker");
+    expect(result.packageName).toBe("two-shop-bakery-tracker");
+    expect(result.agent).toBe("codex");
+    expect(result.gitInitialized).toBe(true);
+    expect(result.githubCreated).toBe(true);
+    expect(result.nextSteps.some((step) => step.startsWith("codex"))).toBe(true);
+
+    // Standalone package.json with zero monorepo dependencies.
+    const pkgRaw = readFileSync(path.join(targetDir, "package.json"), "utf8");
+    expect(pkgRaw).not.toContain("@autograph/");
+    expect(pkgRaw).not.toContain("workspace:");
+    expect(pkgRaw).not.toContain("catalog:");
+    const pkg = JSON.parse(pkgRaw) as { name: string; dependencies: Record<string, string> };
+    expect(pkg.name).toBe("two-shop-bakery-tracker");
+    expect(pkg.dependencies.arrusted).toMatch(/^\^\d+\.\d+\.\d+/);
+
+    // Standalone tsconfig.json without monorepo extends.
+    const tsconfig = JSON.parse(readFileSync(path.join(targetDir, "tsconfig.json"), "utf8")) as {
+      extends?: string;
+    };
+    expect(tsconfig.extends).toBeUndefined();
+
+    // Personalized schema/app.cue with safely escaped label.
+    const appCue = readFileSync(path.join(targetDir, "schema/app.cue"), "utf8");
+    expect(appCue).toContain('app_id: "two_shop_bakery_tracker"');
+    expect(appCue).toContain('label: "Two-Shop \\"Bakery\\" Tracker"');
+
+    // Personalized runtime auth/canvas identity and renamed route directories (no leftover /starter).
+    expect(existsSync(path.join(targetDir, "app/starter"))).toBe(false);
+    expect(existsSync(path.join(targetDir, "app/(sections)/starter"))).toBe(false);
+    expect(
+      existsSync(path.join(targetDir, "app/.well-known/oauth-protected-resource/starter")),
+    ).toBe(false);
+    expect(
+      existsSync(path.join(targetDir, "app/two_shop_bakery_tracker/api/canvas/route.ts")),
+    ).toBe(true);
+    expect(
+      existsSync(
+        path.join(targetDir, "app/(sections)/two_shop_bakery_tracker/[sessionId]/page.tsx"),
+      ),
+    ).toBe(true);
+    expect(
+      existsSync(
+        path.join(
+          targetDir,
+          "app/.well-known/oauth-protected-resource/two_shop_bakery_tracker/api/mcp/route.ts",
+        ),
+      ),
+    ).toBe(true);
+
+    const authTs = readFileSync(path.join(targetDir, "app/data/auth.ts"), "utf8");
+    expect(authTs).toContain('export const appId = "two_shop_bakery_tracker";');
+    expect(authTs).toContain('export const organizationId = "two_shop_bakery_tracker";');
+    expect(authTs).toContain('name: "Two-Shop \\"Bakery\\" Tracker",');
+    const canvasRouteTs = readFileSync(
+      path.join(targetDir, "app/two_shop_bakery_tracker/api/canvas/route.ts"),
+      "utf8",
+    );
+    expect(canvasRouteTs).toContain('"/two_shop_bakery_tracker/api/canvas"');
+    expect(canvasRouteTs).not.toContain("/starter/");
+
+    // Canonical agent-neutral skills use app-root-relative paths (not monorepo `app/schema/`).
+    for (const skill of ["design-app", "add-section", "add-integration", "deploy"]) {
+      const skillPath = path.join(targetDir, `.agents/skills/${skill}/SKILL.md`);
+      expect(existsSync(skillPath)).toBe(true);
+      expect(readFileSync(skillPath, "utf8")).not.toContain("app/schema/app.cue");
+    }
+    const claudeLink = path.join(targetDir, ".claude/skills");
+    expect(lstatSync(claudeLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(claudeLink)).toBe("../.agents/skills");
+    expect(existsSync(path.join(targetDir, "README.md"))).toBe(true);
+    expect(readFileSync(path.join(targetDir, "README.md"), "utf8")).toContain(
+      "bun run people add <email> --org two_shop_bakery_tracker",
+    );
+    expect(existsSync(path.join(targetDir, "AGENTS.md"))).toBe(true);
+    expect(existsSync(path.join(targetDir, "CLAUDE.md"))).toBe(true);
+    expect(existsSync(path.join(targetDir, ".cursor/rules/arrusted.mdc"))).toBe(true);
+    const vercelIgnore = readFileSync(path.join(targetDir, ".vercelignore"), "utf8");
+    expect(vercelIgnore).toContain(".env.*");
+    expect(vercelIgnore).toContain(".local/");
+
+    // No monorepo test files copied into starter features/.
+    expect(existsSync(path.join(targetDir, "features/records/record-entry.test.tsx"))).toBe(false);
+
+    // Structured config + BRIEF.md.
+    const appConfig = JSON.parse(
+      readFileSync(path.join(targetDir, "arrusted.app.json"), "utf8"),
+    ) as { name: string; appId: string; agent: string; github: string; deploy: boolean };
+    expect(appConfig).toMatchObject({
+      name: 'Two-Shop "Bakery" Tracker',
+      appId: "two_shop_bakery_tracker",
+      agent: "codex",
+      github: "acme/bakery-tracker",
+      deploy: true,
+    });
+    const briefMd = readFileSync(path.join(targetDir, "BRIEF.md"), "utf8");
+    expect(briefMd).toContain("Track daily flour, butter, and pastry stock");
+
+    // Verify git + gh CLI invocations (no shell interpolation, private repo).
+    expect(calls).toEqual([
+      { command: "git", args: ["init"], cwd: targetDir },
+      { command: "git", args: ["add", "-A"], cwd: targetDir },
+      {
+        command: "git",
+        args: ["commit", "-m", 'chore: scaffold Two-Shop "Bakery" Tracker with arrusted create'],
+        cwd: targetDir,
+      },
+      {
+        command: "gh",
+        args: [
+          "repo",
+          "create",
+          "acme/bakery-tracker",
+          "--private",
+          "--source=.",
+          "--remote=origin",
+          "--push",
+        ],
+        cwd: targetDir,
+      },
+    ]);
+  });
+
+  it("refuses non-empty directories, invalid flags, and --github with --no-git", () => {
+    const existing = makeTempDir("arrusted-create-nonempty-");
+    writeFileSync(path.join(existing, "README.md"), "existing");
+
+    expect(() =>
+      createApp({
+        directory: existing,
+        name: "CRM",
+        brief: "Sales CRM",
+        git: false,
+      }),
+    ).toThrow(/not empty/);
+
+    const empty = makeTempDir("arrusted-create-bad-");
+    expect(() =>
+      createApp({
+        directory: path.join(empty, "a"),
+        name: "CRM",
+        brief: "Sales CRM",
+        github: "acme/crm",
+        git: false,
+      }),
+    ).toThrow(/--no-git/);
+
+    expect(() =>
+      createApp({
+        directory: path.join(empty, "b"),
+        name: "CRM",
+        brief: "Sales CRM",
+        github: "-bad/repo",
+      }),
+    ).toThrow(/Invalid GitHub repository/);
+  });
+
+  it("supports non-interactive CLI create via runCoreCli", async () => {
+    const parent = makeTempDir("arrusted-cli-create-");
+    const targetDir = path.join(parent, "sales-crm");
+
+    await runCoreCli([
+      "create",
+      targetDir,
+      "--name",
+      "Sales CRM",
+      "--brief",
+      "Track leads, deals, and accounts.",
+      "--agent",
+      "cursor",
+      "--deploy",
+      "no",
+      "--no-git",
+    ]);
+
+    const appConfig = JSON.parse(
+      readFileSync(path.join(targetDir, "arrusted.app.json"), "utf8"),
+    ) as { name: string; agent: string; deploy: boolean };
+    expect(appConfig).toMatchObject({
+      name: "Sales CRM",
+      agent: "cursor",
+      deploy: false,
+    });
+  });
+
+  it("handles $ replacement sequences in app names, spaces in directory paths, and actionable gh failure recovery", () => {
+    const parent = makeTempDir("arrusted-create-edge-");
+    const spacedDir = path.join(parent, "my apps", "cash $$ app");
+
+    const res = createApp({
+      directory: spacedDir,
+      name: "Cash $$ & $& Tracker",
+      brief: "Track cash flow.",
+      git: false,
+    });
+    expect(res.nextSteps[0]).toMatch(/^cd '.*my apps\/cash \$\$ app'$/);
+    const authContent = readFileSync(path.join(spacedDir, "app/data/auth.ts"), "utf8");
+    expect(authContent).toContain('name: "Cash $$ & $& Tracker",');
+
+    const failDir = path.join(parent, "gh-fail");
+    expect(() =>
+      createApp({
+        directory: failDir,
+        name: "Ops",
+        brief: "Ops tracker.",
+        github: "acme/ops",
+        execFile: (cmd) => {
+          if (cmd === "gh") throw new Error("auth required");
+        },
+      }),
+    ).toThrow(/App files and initial git commit were created/);
+  });
+});

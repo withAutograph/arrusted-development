@@ -163,6 +163,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 ## CLI
 
 ```bash
+arrusted create [dir] [--name <name>] [--brief <text>] [--agent <claude|codex|cursor>] [--github <owner/repo>] [--deploy <yes|no>] [--no-git]
 arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]
 arrusted migrate [apply] [--release <dir>] [--allow-retire]
 arrusted migrate:undo [--force]

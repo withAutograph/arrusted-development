@@ -41,6 +41,36 @@ cpSync(
   path.join(assetsDir, "single-organization-membership.sql"),
 );
 
+// Bundle the standalone starter app template + agent-neutral skills for `arrusted create`.
+const starterAssetsDir = path.join(assetsDir, "starter");
+mkdirSync(starterAssetsDir, { recursive: true });
+const starterFilter = (src: string) =>
+  !/\.test\.tsx?$/u.test(src) &&
+  path.basename(src) !== "__tests__" &&
+  !src.includes(`${path.sep}__tests__${path.sep}`);
+cpSync(path.join(repoRoot, "app/app"), path.join(starterAssetsDir, "app"), {
+  recursive: true,
+  filter: starterFilter,
+});
+cpSync(path.join(repoRoot, "app/features"), path.join(starterAssetsDir, "features"), {
+  recursive: true,
+  filter: starterFilter,
+});
+cpSync(path.join(repoRoot, "app/schema"), path.join(starterAssetsDir, "schema"), {
+  recursive: true,
+});
+for (const file of [
+  "next.config.ts",
+  "postcss.config.mjs",
+  ".env.example",
+  ".env.migrate.example",
+]) {
+  cpSync(path.join(repoRoot, "app", file), path.join(starterAssetsDir, file));
+}
+cpSync(path.join(repoRoot, ".agents/skills"), path.join(starterAssetsDir, ".agents/skills"), {
+  recursive: true,
+});
+
 // Build the MIT community-only Canvas MCP App HTML bundle and copy into assets/.
 const canvasHostDir = path.join(repoRoot, "packages/canvas-host");
 const mcpAppBuild = spawnSync("bun", ["run", "build"], {

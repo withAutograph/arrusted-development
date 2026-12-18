@@ -41,7 +41,7 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
     `<DataImporter />`.
   - Opt-in CUE schema templates and optional `savedMappings` / `onSaveMapping`
     props on `<DataImporter />` keep starter `app/schema/app.cue` domain-only
-    until an app opts in (guided by `.claude/skills/add-integration/SKILL.md`).
+    until an app opts in (guided by `.agents/skills/add-integration/SKILL.md`).
 
 Legacy `packages/csv-workspace` and `packages/modules/source-import` were removed
 in `#115` after `arrusted/import*` (`#31`) and `importRecords()` (`#32`) shipped.

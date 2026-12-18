@@ -36,7 +36,7 @@ mise exec -- bun install --frozen-lockfile
 Then open the repo in your coding agent and describe your app.
 - The starter app lives in [`app/`](app/README.md).
 - The agent skills that guide the build (`design-app`, `add-section`, `deploy`)
-  live in [`.claude/skills`](.claude/skills).
+  live in [`.agents/skills`](.agents/skills) (symlinked at `.claude/skills` for Claude Code).
 
 Run checks and tests with `mise run check` and `mise run test`.
 

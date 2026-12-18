@@ -1,4 +1,4 @@
-# Section brief (`app/features/<section>/BRIEF.md`)
+# Section brief (`features/<section>/BRIEF.md`)
 
 A short, plain-language record kept in step with the prototype. It is for the
 builder and for the `add-section` skill. Update it silently on each revision;
