@@ -96,7 +96,7 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
   useEffect(() => {
     if (!enablePrimaryShortcut) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.repeat) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key !== "Enter") return;
       if (isEditableTarget(event.target)) return;
       if (!isElementVisible(barRef.current)) return;
@@ -117,8 +117,9 @@ export function FloatingDecisionBar(props: FloatingDecisionBarProps) {
       const primary =
         actionsRef.current.find((a) => a.isPrimaryShortcut) ??
         actionsRef.current.find((a) => a.intent === "primary");
-      if (!primary || primary.disabled || primary.loading) return;
+      if (!primary) return;
       event.preventDefault();
+      if (primary.disabled || primary.loading) return;
       primary.onClick();
     };
     window.addEventListener("keydown", handleKeyDown);

@@ -281,6 +281,7 @@ export function DecisionCard(props: DecisionCardProps) {
                           <Check className="size-2.5" />
                         )}
                       </span>
+                      <span className="sr-only">{isWarn ? "Warning: " : "Passed: "}</span>
                       <span>{label}</span>
                     </div>
                   );
