@@ -841,8 +841,6 @@ packages/
     csv-parser/
     edit-buffer/                ← pure immutable buffer for cell edits
     field-value-adapter/        ← FieldValue ↔ host primitive bridges
-    import-classification/
-    stable-hash/
   schemas/
     headcount/
   modules/

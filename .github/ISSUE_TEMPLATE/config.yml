@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Policy
+    url: https://github.com/withAutograph/arrusted-development/blob/main/SECURITY.md
+    about: Please report security vulnerabilities privately rather than opening a public issue.
+  - name: Documentation
+    url: https://github.com/withAutograph/arrusted-development/blob/main/docs/README.md
+    about: Browse architecture docs, contracts, and release plans.

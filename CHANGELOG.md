@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to `arrusted` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Standalone `arrusted create` scaffolding flow and agent-neutral `.agents/skills` (for Claude Code, Codex, and Cursor).
+- Neon API branch-snapshot undo support without requiring local `libpq`.
+- Org-chart DAG flowchart layout mode with multi-parent support.
+- `nextAppConfig` `trustedPublicOrigin` validation unit tests and OSS repository files (`CONTRIBUTING.md`, `CHANGELOG.md`, GitHub issue templates).
+
+### Changed
+- Unified `createSingleOrganizationAuth` (`arrusted/auth/agent`) with `createAppAuth` (`arrusted/auth`): closed sign-ups by default (`allowSignUp = false`), `sendResetPassword` / `onPasswordReset` hooks, bounded token TTL validation, and `on conflict do nothing` member insertion.
+- Scoped `canvasFrameOrigins` in Better Auth `trustedOrigins` strictly to `CANVAS_AUTH_ENDPOINTS` so third-party MCP frame origins cannot be used as password-reset redirect targets.
+- Retired the legacy Rust PostgreSQL storage engine (`packages/kernel/src/db.rs`, `facade.rs`, `postgres-engine` feature), making `packages/kernel` pure Rust and deduplicating CI PostgreSQL execution.
+- Pruned legacy v1 PaaS auth, provisioning, integration-runtime, microfrontends, and unused workspace packages and dependencies.
+
+## [0.2.1] - 2026-12-16
+
+### Added
+- Published `arrusted` npm package with `@arrusted/cli-*` platform binaries (`schema-compiler` + `cue`).
+- Self-service password reset, CLI people management (`arrusted auth people`), and `AUTH_SCHEMA` multi-app schema isolation.
+- CUE schema support for `mutable: false` (write-once fields), entity `many_relations`, and `relation_paths_equal` constraints.
+- Canvas draft review, editable grid, history, and MCP work-session tooling.

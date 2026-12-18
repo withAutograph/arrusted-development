@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a bug in arrusted, the schema compiler, CLI, auth, or UI packages
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI / Scaffolding (`arrusted`)
+        - Schema compiler / SQL runtime (`schema-compiler` / `kernel`)
+        - Auth (`arrusted/auth` / `arrusted/auth/agent`)
+        - Canvas / UI / Grid (`arrusted/canvas` / `arrusted/ui`)
+        - Migrations / Undo / Neon
+        - Docs / Skills
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: e.g. arrusted@0.2.1 or commit SHA
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal CUE schema, CLI command, or code snippet that reproduces the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      description: What you expected to happen and what actually happened (include error output).
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: OS, Node/Bun version, PostgreSQL version (local / Neon)

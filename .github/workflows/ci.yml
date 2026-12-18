@@ -184,7 +184,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
         with:
-          install_args: bun node rust cue hk actionlint fnox conda:postgresql
+          install_args: bun node rust cue hk actionlint fnox
       - run: mise run kernel:check
       - run: mise run lint:kernel
       - run: mise run kernel:test-workspace
