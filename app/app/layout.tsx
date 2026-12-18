@@ -4,7 +4,6 @@ import "./styles.css";
 
 const schibstedGrotesk = Schibsted_Grotesk({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   variable: "--font-schibsted-grotesk",
   display: "swap",
 });

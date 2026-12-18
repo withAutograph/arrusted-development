@@ -138,6 +138,7 @@ Standard Next.js App Router route map:
 | `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`, optional commercial peer) |
 | `arrusted/ui/styles.css` | Layered precompiled theme tokens + auth UI + editable-grid + org-chart styles |
 | `arrusted/ui/base.css` | Opt-in Preflight base reset for non-Tailwind consumers |
+| `arrusted/ui/themes/instrument.css` | Opt-in "Instrument" warm porcelain + mineral petrol theme preset |
 | `arrusted/canvas` | Interactive Canvas workspace (`Canvas`, `CopySessionButton`, `formatAgentSessionPrompt`, `createMemoryCanvasClient`, `parseLayout`, `"use client"`) |
 | `arrusted/canvas/client` | Canvas HTTP/SSE client (`createCanvasClient`, `createCanvasHttpClient`, `"use client"`) |
 | `arrusted/canvas/server` | Canvas server host & MCP session helpers (`createCanvasHost`, `runtimeFromDatabaseUrl`) |

@@ -44,7 +44,7 @@ This document defines the public CSS custom property contract shipped by `arrust
 
 ### Built-in Theme Presets
 
-Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after `@import "tailwindcss"` in Tailwind CSS v4 apps):
+Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after `@import "tailwindcss"` in Tailwind CSS v4 apps; non-Tailwind apps import it after `arrusted/ui/styles.css`):
 
 ```css
 /* Warm porcelain surfaces, mineral petrol primary, signal vermilion marks */
@@ -55,27 +55,36 @@ Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after
 
 ### Custom & Self-Hosted Fonts
 
-The default stacks expect **`Schibsted Grotesk`** (`--font-ui`) and **`IBM Plex Mono`** (`--font-ui-mono`). In Next.js apps (such as `app/app/layout.tsx`), load them with `next/font/google` and bind their CSS variables in `styles.css`:
+The default stacks expect **`Schibsted Grotesk`** (`--font-ui`) and **`IBM Plex Mono`** (`--font-ui-mono`). In Next.js apps (such as `app/app/layout.tsx`), load them with `next/font/google`, attach their `.variable` classes to `<html>`, and bind their CSS variables in `styles.css` with an inline fallback inside `var(...)`:
 
 ```tsx
 // app/layout.tsx
 import { IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
 const schibstedGrotesk = Schibsted_Grotesk({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   variable: "--font-schibsted-grotesk",
+  display: "swap",
 });
 const ibmPlexMono = IBM_Plex_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
   variable: "--font-ibm-plex-mono",
+  display: "swap",
 });
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en" className={`${schibstedGrotesk.variable} ${ibmPlexMono.variable}`}>
+      <body>{children}</body>
+    </html>
+  );
+}
 ```
 
 ```css
 :root {
-  --font-ui: var(--font-schibsted-grotesk), "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-ui-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
+  --font-ui: var(--font-schibsted-grotesk, "Schibsted Grotesk"), ui-sans-serif, system-ui, sans-serif;
+  --font-ui-mono: var(--font-ibm-plex-mono, "IBM Plex Mono"), ui-monospace, "SFMono-Regular", "Menlo", monospace;
 }
 ```
 
@@ -315,6 +324,6 @@ These component-level sizing and grid-track tokens are also stable across non-br
 ## Deferred Follow-Ups (Tracked in #52)
 
 - Compact ~30-token semantic tier with derived component defaults.
-- Built-in theme presets (`arrusted/ui/themes/<name>.css`) and formal CSS `@layer` ordering.
+- Additional built-in theme presets and formal CSS `@layer` ordering for preset overrides.
 - Dark mode / `data-theme` & `prefers-color-scheme` hooks.
 - CI lint guard preventing raw colors/sizes outside the token layer.

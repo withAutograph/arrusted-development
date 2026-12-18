@@ -1,52 +1,56 @@
 ---
 name: storybook-visual-qa
-description: Run a Tastelint-style visual QA sweep over Arrusted's Storybook stories (build static Storybook, capture desktop and narrow screenshots with Playwright, inspect for spacing/contrast/overflow/hierarchy defects, and emit actionable Fix items before opening a PR). Use after editing design-system tokens, primitives, or compositions.
+description: Run a visual QA sweep over Arrusted's Storybook stories using the existing `mise --cd .storybook screenshots` runner, inspect captured desktop and narrow screenshots for spacing, contrast, overflow, and hierarchy defects, and emit actionable fixes before opening a PR. Use after editing design-system tokens, primitives, or compositions.
 ---
 
-# Storybook Visual QA (Tastelint Sweep)
+# Storybook Visual QA Sweep
 
 Use this workflow after changing `packages/design-systems/core`, `packages/modules/*`, or `theme.css` so spacing, contrast, overflow, and hierarchy regressions are caught on rendered pixels before review.
 
-## 1. Build and serve static Storybook
+## 1. Run Storybook and capture screenshots
+
+Start Storybook on `:6006` and capture stories using the repository's Playwright runner (`.config/mise/scripts/repository/storybook-screenshots.ts`):
 
 ```bash
-mise --cd .storybook build
-python3 -m http.server 6014 --bind 127.0.0.1 --directory .storybook/storybook-static
+# Terminal 1
+mise --cd .storybook dev
+
+# Terminal 2 — capture focused stories into a gitignored folder
+CAPTURE_PATTERN="decision-inbox|primitives|segmentedcontrol|commandsurface|record-detail-panel|data-table" \
+  OUT=.scratch/screenshots-qa \
+  mise --cd .storybook screenshots
 ```
 
-## 2. Capture representative stories with Playwright
+When adding or modifying a story that is not yet in `.config/mise/scripts/repository/storybook-screenshots.ts`, add an entry to `CAPTURES` (or confirm its exact ID in `.storybook/storybook-static/index.json` after `mise --cd .storybook build`).
 
-Use installed Chrome (`channel: "chrome"`) against `http://127.0.0.1:6014/iframe.html?id=<story-id>&viewMode=story` at desktop (`1280×860`) and constrained (`768×860`) viewports, waiting for `document.fonts.ready` before each screenshot.
-
-Core sweep list (add any newly modified story):
+Verified core story IDs for quick focused sweeps:
 - `design-system-compositions-decision-inbox--ranked-decision-inbox`
-- `design-system-controls-button--all-intents`
-- `design-system-controls-segmented-control--default`
-- `design-system-controls-form-controls--default`
-- `design-system-overlays-command-surface--default`
-- `design-system-compositions-record-detail-panel--default`
-- `design-system-compositions-data-table--default`
-- `design-system-compositions-charts--breakdown`
-- `design-system-compositions-workspace-templates--dashboard`
+- `design-system-primitives--buttons`
+- `design-system-primitives--form-controls`
+- `design-system-primitives--display`
+- `design-system-controls-segmentedcontrol--default`
+- `design-system-overlays-commandsurface--spotlight-with-previews`
+- `design-system-compositions-record-detail-panel--read-only`
+- `design-system-compositions-data-table--selection-and-detail`
+- `design-system-motion-and-craft--interactive-playground`
 
-Also assert programmatically on every captured page:
-- `console.error` count === 0 and `pageerror` count === 0
-- `document.documentElement.scrollWidth <= window.innerWidth` (zero horizontal overflow)
+## 2. Inspect captured screenshots
 
-## 3. Audit every screenshot against the 7 craft invariants
+Open each PNG in `.scratch/screenshots-qa/` and audit against six checks:
 
-1. **Gestalt proximity:** Tight coupling inside a control group (e.g. slider label ↔ track = 6–8px, track ↔ scale ends = 2–4px) and generous separation between groups (20–28px). Never let a caption float equidistant between two controls.
-2. **Surface & elevation discipline:** Border-first resting cards (`1px` subtle border + `--shadow-subtle`), equal-height aligned split panes (`topDiff = 0`, `bottomDiff = 0`), zero boxes-inside-boxes or frosted-glass readability loss.
-3. **Typography & numeric rhythm:** `Schibsted Grotesk` + `IBM Plex Mono` loaded; no wrapped hero units (`$98,800 / yr` breaking onto two lines); no wide comma air-gaps; clear label vs. value hierarchy (muted regular labels, primary medium/semibold values).
-4. **WCAG-AA contrast:** All text ≥ 4.5:1 (including 11px mono metadata and active tab counts on `--color-bg-subtle`), chart lines visually distinct from series 1 bars.
-5. **Restraint on pills, icons & redundancy:** No duplicate headings, duplicate stats, widget-jargon badges (`SLIDER`/`A/B`), or redundant leading icons.
-6. **Interactive alignment:** Active tab underlines sit flush on header dividers; focus rings visible; sticky/pinned footers never clip above-the-fold controls at `1280×860`.
-7. **Zero console/layout errors:** No failed network requests, clipped placeholders, or mid-word button wraps.
+1. **Zero console/page errors & no missing stories** — confirm every capture rendered the intended story (not Storybook's missing-story screen) with no runtime errors.
+2. **Overflow & clipping** — check desktop and narrow viewports for unintended horizontal scrollbars (`scrollWidth > clientWidth`), clipped text, or overlapping controls.
+3. **Typography & spacing rhythm** — confirm `Schibsted Grotesk` and `IBM Plex Mono` loaded, tabular numerals align in numeric columns, and spacing stays consistent with the design-system scale (`--space-*`).
+4. **Contrast & surface separation** — confirm muted text, labels, icons, and disabled/focus states stay legible against their surface (`--color-bg-page`, `--color-bg-surface`, `--color-bg-subtle`, `--color-bg-muted`).
+5. **Hierarchy & visual noise** — flag redundant labels/pills, duplicate borders or hairlines, misaligned baselines, or competing primary accents.
+6. **Interactive states** — when stories include setup steps (hover, open popover/drawer, edit mode), verify borders, shadows, and focus rings render cleanly.
 
-## 4. Report defects in Tastelint format
+## 3. Report and fix
 
-For each defect found, report:
-- **Title:** Short defect name (e.g. `Slider scale ends float equidistant between tracks`)
-- **Story / Viewport:** Exact story ID and viewport size
-- **Evidence:** Screenshot path or DOM bounding-box delta
-- **Fix:** Concrete CSS/token/component change
+Emit a concise list of actionable fixes with file paths and story IDs:
+
+```text
+Fix: <file> — <defect observed in screenshot> -> <concrete token/class change>
+```
+
+Apply fixes, re-capture affected stories with `CAPTURE_PATTERN`, and verify the updated PNGs before committing.
