@@ -57,10 +57,11 @@ In non-Tailwind apps, import `arrusted/ui/themes/instrument.css` after `arrusted
 
 ### Dark Mode / Color Scheme Hook
 
-`arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme`:
+`arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme` at uniform `(0, 1, 0)` specificity:
 - Set `data-theme="dark"` on `<html>` (or any CSS-styled subtree container; canvas charts resolve theme tokens from `<html>`) to force dark mode.
 - Set `data-theme="system"` on `<html>` to follow `@media (prefers-color-scheme: dark)`.
 - Omit `data-theme` (or set `data-theme="light"`) to stay in the default light theme.
+- Because consumer `@theme` overrides also live in `@layer theme` after `arrusted/ui/styles.css`, apps that override light surface/text tokens in `@theme` and also enable dark mode should pair them with `[data-theme="dark"]` overrides.
 
 ### Minimal Theme (~30 Semantic Tokens)
 
@@ -75,7 +76,7 @@ Most brand themes only need to override this compact semantic tier; component-le
 
 ### CI Token Guard
 
-`.config/mise/scripts/repository/check-design-system-branding.ts` runs in pre-commit (`hk`) and CI, failing if any non-test component or composition file under `packages/design-systems/core/` introduces a raw hex/RGB/HSL/OKLCH color literal outside `tokens/` (unless explicitly annotated with `// token-guard-ignore:` for a runtime fallback).
+`.config/mise/scripts/repository/check-design-system-branding.ts` runs in `hk check` and CI, failing if any non-test component or composition file under `packages/design-systems/core/` introduces a raw hex/RGB/HSL/OKLCH color literal outside `tokens/` (unless explicitly annotated with `// token-guard-ignore:` for a runtime fallback).
 
 ### Custom & Self-Hosted Fonts
 

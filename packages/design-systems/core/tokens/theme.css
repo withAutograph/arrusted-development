@@ -987,7 +987,6 @@
  * subtree `[data-theme="dark"]` containers resolve dark ink, borders, and
  * statuses rather than inheriting light `:root` values. */
 @layer theme {
-  :where(:root)[data-theme="dark"],
   [data-theme="dark"] {
     color-scheme: dark;
     --color-ink-900: #f4f4f5;
@@ -1020,7 +1019,9 @@
     --color-bg-skeleton: rgba(244, 244, 245, 0.1);
     --color-bg-toggle-off: rgba(244, 244, 245, 0.22);
     --color-bg-overlay: rgba(0, 0, 0, 0.56);
+    --color-bg-canvas-grid: color-mix(in srgb, var(--color-bg-subtle) 96%, transparent);
     --color-canvas-grid-dot: rgba(148, 163, 184, 0.22);
+    --color-bg-translucent-surface: color-mix(in srgb, var(--color-bg-surface) 94%, transparent);
     --color-text-primary: var(--color-ink-900);
     --color-text-secondary: var(--color-ink-700);
     --color-text-muted: var(--color-ink-500);
