@@ -348,7 +348,7 @@ begin
         requested_app_id,
         requested_customer_id,
         (row_data->>'effective_start')::date,
-        inspected_cs.applied_order,
+        case when mode = 'revert' then null::bigint else inspected_cs.applied_order end,
         inspected_id,
         coalesce((row_data->>'tombstones_record')::boolean, false)
       into old_row;
@@ -364,7 +364,19 @@ begin
         operation := 'delete';
         touched_fields := '[]'::jsonb;
       else
-        operation := case when old_row is null then 'create' else 'update' end;
+        if old_row is null then
+          operation := 'create';
+        elsif (old_row->>'change_set_id')::bigint = inspected_id then
+          execute format(
+            'select not exists (select 1 from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
+            'where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and vcs.status=''mainline'' and vcs.applied_order is not null and v.change_set_id<>$4%s)',
+            version_table, version_filter
+          ) using (row_data->>'record_id')::uuid, requested_app_id, requested_customer_id, inspected_id
+          into created_in_draft;
+          operation := case when created_in_draft then 'create' else 'update' end;
+        else
+          operation := 'update';
+        end if;
         written_mask := case when jsonb_typeof(inspected_cs.written_fields) = 'object'
           then inspected_cs.written_fields #> array[model_id, row_data->>'record_id', row_data->>'effective_start']
           else null end;

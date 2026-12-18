@@ -406,3 +406,176 @@ fn policy_agent_run_recording_and_status_enforces_actor_ownership_and_blocks_tur
         }),
     ));
 }
+
+#[test]
+fn policy_revert_authorizes_backdated_surviving_predecessor_and_save_scopes_thread_anchors() {
+    let Some(mut f) = Fixture::new() else { return };
+
+    // F1: Apply a Feb update as `human`, then backdate a Jan row owned by `other`.
+    // Reverting Feb would restore the Jan row owned by `other` and must be denied.
+    f.actor("human");
+    let feb = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "f1-feb-update",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": RECORD},
+                "effective_start": "2026-02-01",
+                "values": {"score": {"type": "number", "value": "20"}}
+            }]
+        }),
+    );
+    assert_ok(&feb);
+    let feb_id = feb["data"]["id"].as_i64().unwrap();
+
+    f.client
+        .batch_execute(&format!(
+            "reset session authorization;
+             with cs as (
+               insert into change_set(app_id, customer_id, schema_revision_id, created_with_mode, status, actor_id, source_kind, created_order, applied_order, applied_at)
+               values('{APP}', '{CUSTOMER}', 1, 'mainline', 'mainline', 'other', 'fixture', nextval('change_set_lifecycle_order_seq'), currval('change_set_lifecycle_order_seq'), now())
+               returning id
+             )
+             insert into item_version(id, record_id, app_id, customer_id, stage, effective_start, change_set_id, applied_at, owner, score)
+             select '00000000-0000-0000-0000-0000000000f1'::uuid, '{RECORD}'::uuid, '{APP}', '{CUSTOMER}', 'mainline', '2026-01-15', cs.id, now(), 'other', 15
+             from cs;"
+        ))
+        .unwrap();
+
+    f.actor("human");
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "change_set_id": feb_id,
+                "actor_id": "human",
+                "idempotency_key": "f1-revert-feb"
+            }),
+        ),
+        "authorization_denied",
+    );
+
+    // F3: Multi-date `new_record_id` draft create stays classified as `create` on manage & approve
+    // even for a create+read-only role (`creator`, which has no `update` grant).
+    f.client
+        .batch_execute(
+            "reset session authorization;
+             update kernel_actor_membership set role = 'creator' where actor_id = 'human';",
+        )
+        .unwrap();
+    f.actor("human");
+    let new_rec = "00000000-0000-0000-0000-0000000000f3";
+    let multi_date_create = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "f3-multi-date-create",
+            "mode": "draft",
+            "writes": [
+                {
+                    "model_id": "item",
+                    "new_record_id": new_rec,
+                    "effective_start": "2026-01-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "human"},
+                        "score": {"type": "number", "value": "1"}
+                    }
+                },
+                {
+                    "model_id": "item",
+                    "new_record_id": new_rec,
+                    "effective_start": "2026-02-01",
+                    "values": {
+                        "owner": {"type": "text", "value": "human"},
+                        "score": {"type": "number", "value": "2"}
+                    }
+                }
+            ]
+        }),
+    );
+    assert_ok(&multi_date_create);
+    let multi_id = multi_date_create["data"]["id"].as_i64().unwrap();
+    assert_ok(&f.call(
+        "kernel_update_draft_notes",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": multi_id, "notes": "multi-date create ok"}),
+    ));
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": multi_id, "actor_id": "human"}),
+    ));
+    f.client
+        .batch_execute(
+            "reset session authorization;
+             update kernel_actor_membership set role = 'editor' where actor_id = 'human';",
+        )
+        .unwrap();
+
+    // F4: Under a declared policy, work-session Save copies only unanchored threads or
+    // threads anchored to saved entries (dropping threads anchored to unrelated records).
+    f.actor("human");
+    assert_ok(&f.create());
+    assert_ok(&f.work(json!({
+        "operation": "stage",
+        "changes": [{"model_id": "item", "record_id": new_rec, "field_id": "score", "value": {"type": "number", "value": "88"}}]
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "thread_open",
+        "expected_revision": 2,
+        "request_id": "t-saved",
+        "thread_id": "t-saved",
+        "anchor": {"model_id": "item", "record_id": new_rec, "field_id": "score"},
+        "message": "saved record note"
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "thread_open",
+        "expected_revision": 3,
+        "request_id": "t-other",
+        "thread_id": "t-other",
+        "anchor": {"model_id": "item", "record_id": RECORD, "field_id": "score"},
+        "message": "unrelated record note"
+    })));
+    assert_ok(&f.work(json!({
+        "operation": "thread_open",
+        "expected_revision": 4,
+        "request_id": "t-unanchored",
+        "thread_id": "t-unanchored",
+        "anchor": {},
+        "message": "general workspace note"
+    })));
+    let saved = f.work(json!({
+        "operation": "save",
+        "expected_revision": 5,
+        "request_id": "f4-save"
+    }));
+    assert_ok(&saved);
+    let saved_cs_id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    let threads_res = f.call(
+        "kernel_draft_threads",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "operation": "get", "change_set_id": saved_cs_id}),
+    );
+    assert_ok(&threads_res);
+    let threads = threads_res["data"]["threads"].as_object().unwrap();
+    assert!(
+        threads.contains_key("t-saved"),
+        "saved-entry thread should be copied: {threads:?}"
+    );
+    assert!(
+        threads.contains_key("t-unanchored"),
+        "unanchored thread should be copied: {threads:?}"
+    );
+    assert!(
+        !threads.contains_key("t-other"),
+        "unrelated-record thread must be excluded under policy: {threads:?}"
+    );
+}

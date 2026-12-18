@@ -2092,8 +2092,9 @@ approval of the draft it wrote, through the host's approve route (approvers
 only); a refused approval leaves the draft pending in Review. Under a declared
 authorization policy, Save routes through canonical draft apply, which enforces
 current CRUD and read grants (`write ⊆ read`) on every staged write before
-clearing the overlay; any unauthorized write rolls back without changing
-overlay or revision. Save copies the rule notes of the
+clearing the overlay (any unauthorized write rolls back without changing
+overlay or revision), and copies only open threads that are unanchored or
+anchored to saved entries. Save copies the rule notes of the
 entries it writes onto the change set's `entry_notes` (a map from
 `model:record:field` to note). Save requires an active trusted human-kind membership. Actor kind belongs to
 the principal/actor membership, not a claimed request source. Distinct human and
