@@ -33,10 +33,10 @@ Also set `BETTER_AUTH_URL` to the app's public origin and generate a
 `BETTER_AUTH_SECRET` of at least 32 characters directly into `.env.local` and
 Vercel. Use `.env.example` for remaining runtime settings.
 
-Follow the deploy skill: compile/check, owner `migrate`, then
-`vercel deploy --prod`. Sign up as the builder first, then add teammates via
-`bun run people add <email> --org <appId>` (where `<appId>` matches
+Follow the deploy skill: compile/check, owner `migrate`, set
+`APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
+never open on a reachable URL, create the first builder account (and teammates)
+offline with `bun run people add <email> --org <appId>` (where `<appId>` matches
 `organizationId` in `app/data/auth.ts`; this writes generated credentials to an
-ignored `.local/` file rather than printing passwords). Immediately after
-registering the first builder account, set `APP_ALLOW_SIGN_UP=false` in Vercel
-and redeploy so public sign-up is closed by default.
+ignored `.local/` file rather than printing passwords), and then run
+`vercel deploy --prod`.

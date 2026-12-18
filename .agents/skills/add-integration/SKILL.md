@@ -17,7 +17,7 @@ Both workflows share the exact same **`ImportMapping`** artifact (`arrusted/impo
 
 - For **saved CSV mappings only**: add `IMPORT_MAPPING_CUE_MODEL` (exported from `arrusted/import`) into `models: [...]` in `schema/app.cue`.
 - For **external syncs & webhooks**: add all three models (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, or `INTEGRATION_MODELS_CUE_TEMPLATE` from `arrusted/import`) into `models: [...]` in `schema/app.cue`.
-- Run `bun run compile && bun run migrate` from the app root (`app/` inside the monorepo).
+- Run `bun run compile && bun --env-file=.env.local --env-file=.env.migrate run migrate` from the app root (`app/` inside the monorepo).
 
 ### Secret hygiene (non-negotiable)
 - **Never** store API keys, webhook signing secrets, or OAuth tokens in `connection.config_json` or any database column.

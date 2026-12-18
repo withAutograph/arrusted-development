@@ -260,7 +260,7 @@ function buildAgentsMd(name: string): string {
     "",
     "- **Never print passwords, `BETTER_AUTH_SECRET`, `MIGRATION_DATABASE_URL`, or `NEON_API_KEY` in chat.** Write generated secrets directly into ignored `.env.local` or `.env.migrate`.",
     "- **Keep `MIGRATION_DATABASE_URL` and `NEON_API_KEY` out of `.env.local` and Vercel.** Only `APP_DATABASE_URL` goes into runtime environments.",
-    "- **Close public sign-up (`APP_ALLOW_SIGN_UP=false`)** immediately after creating the first owner account.",
+    "- **Keep public sign-up closed (`APP_ALLOW_SIGN_UP=false`) before deploying** and provision the owner + teammates offline via `bun run people add <email> --org <appId>`.",
     "- **Always compile and typecheck** (`bun run compile && bun run check`) before migrating or deploying.",
     "",
   ].join("\n");
@@ -338,7 +338,7 @@ function buildStarterReadme(name: string, appId: string): string {
     "   bun --env-file=.env.local --env-file=.env.migrate run migrate",
     "   bun run dev",
     "   ```",
-    "4. Sign up as the first owner account, then close public sign-up (`APP_ALLOW_SIGN_UP=false`). Add teammates with:",
+    "4. Keep `APP_ALLOW_SIGN_UP=false` in production and create accounts with:",
     "   ```sh",
     `   bun run people add <email> --org ${appId}`,
     "   ```",
@@ -622,14 +622,15 @@ export async function runCreateCli(argv: string[]): Promise<void> {
     if (arg === "--no-git") {
       git = false;
     } else if (
-      (arg === "--name" ||
-        arg === "--brief" ||
-        arg === "--agent" ||
-        arg === "--github" ||
-        arg === "--deploy") &&
-      next &&
-      !next.startsWith("--")
+      arg === "--name" ||
+      arg === "--brief" ||
+      arg === "--agent" ||
+      arg === "--github" ||
+      arg === "--deploy"
     ) {
+      if (!next || next.startsWith("--")) {
+        throw new Error(`Missing value for ${arg}.`);
+      }
       i += 1;
       if (arg === "--name") name = next;
       else if (arg === "--brief") brief = next;
