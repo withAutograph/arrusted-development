@@ -42,22 +42,44 @@ This document defines the public CSS custom property contract shipped by `arrust
 }
 ```
 
-### Custom & Self-Hosted Fonts
+### Built-in Theme Presets
 
-Define `@font-face` rules (or load via `next/font`) in your application stylesheet, then point `--font-ui` and/or `--font-ui-mono` to your family:
+Import an opt-in preset stylesheet **after** `arrusted/ui/styles.css` (and after `@import "tailwindcss"` in Tailwind CSS v4 apps):
 
 ```css
-@font-face {
-  font-family: "Brand Sans";
-  src: url("/fonts/brand-sans.woff2") format("woff2");
-  font-weight: 400 600;
-  font-display: swap;
-}
+/* Warm porcelain surfaces, mineral petrol primary, signal vermilion marks */
+@import "arrusted/ui/styles.css";
+@import "tailwindcss";
+@import "arrusted/ui/themes/instrument.css";
+```
 
+### Custom & Self-Hosted Fonts
+
+The default stacks expect **`Schibsted Grotesk`** (`--font-ui`) and **`IBM Plex Mono`** (`--font-ui-mono`). In Next.js apps (such as `app/app/layout.tsx`), load them with `next/font/google` and bind their CSS variables in `styles.css`:
+
+```tsx
+// app/layout.tsx
+import { IBM_Plex_Mono, Schibsted_Grotesk } from "next/font/google";
+const schibstedGrotesk = Schibsted_Grotesk({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-schibsted-grotesk",
+});
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-ibm-plex-mono",
+});
+```
+
+```css
 :root {
-  --font-ui: "Brand Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-ui: var(--font-schibsted-grotesk), "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-ui-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
 }
 ```
+
+Or define `@font-face` rules for any self-hosted font and point `--font-ui` / `--font-ui-mono` to your family.
 
 ---
 

@@ -256,6 +256,12 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const baseStyles = readFileSync(distUiBase, "utf8");
       expect(baseStyles).toContain("@layer base");
 
+      const distInstrumentTheme = path.join(distDir, "ui/themes/instrument.css");
+      expect(existsSync(distInstrumentTheme)).toBe(true);
+      expect(readFileSync(distInstrumentTheme, "utf8")).toContain(
+        "--color-action-primary: #1d4f53",
+      );
+
       // Compile the documented Tailwind v4 consumer import pair (styles.css BEFORE tailwindcss)
       // and verify: (1) Arrusted's --color-action-primary and --font-ui ("Schibsted Grotesk") survive Tailwind
       // defaults, (2) consumer @theme overrides win over Arrusted defaults, and (3) consumer
