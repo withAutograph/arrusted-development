@@ -293,11 +293,11 @@
    * outline below; AG Grid's own focus model (`.ag-cell-focus`,
    * `.ag-header-cell-focus`, etc.) is excluded so the grid keeps its
    * keyboard-navigation chrome unchanged. */
-  --ring-focus-width: 2px;
-  --ring-focus-offset: 2px;
   --focus-ring-color: color-mix(in srgb, var(--color-action-primary) 30%, transparent);
   --focus-ring-width: 2px;
   --focus-ring-offset: 0px;
+  --ring-focus-width: var(--focus-ring-width);
+  --ring-focus-offset: 2px;
 
   --layout-chart-row: 140px 1fr 72px;
   --layout-filter-row: 1fr 140px 1fr;
@@ -647,9 +647,11 @@
  * contract is a token consumer like any other — a focus-visible-only file
  * would just be a one-rule passthrough.
  */
-:focus-visible:not(.ag-cell):not(.ag-header-cell):not(.ag-row):not(.ag-row-focus) {
-  outline: var(--ring-focus-width) solid var(--color-action-primary);
-  outline-offset: var(--ring-focus-offset);
+@layer base {
+  :focus-visible:not(.ag-cell):not(.ag-header-cell):not(.ag-row):not(.ag-row-focus) {
+    outline: var(--ring-focus-width) solid var(--color-action-primary);
+    outline-offset: var(--ring-focus-offset);
+  }
 }
 
 /* Round checkbox — single shared shape across the app.

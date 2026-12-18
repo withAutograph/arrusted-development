@@ -296,15 +296,15 @@ Tokens specific to `EditableRowVersionGrid` staging annotations and bulk-filter 
 
 ### Focus Ring & Z-Index
 
-| Token                 | Default                                                          | Role                                                    |
-| --------------------- | ---------------------------------------------------------------- | ------------------------------------------------------- |
-| `--ring-focus-width`  | `2px`                                                            | Global `:focus-visible` outline width                   |
-| `--ring-focus-offset` | `2px`                                                            | Global `:focus-visible` outline offset                  |
-| `--focus-ring-color`  | `color-mix(in srgb, var(--color-action-primary) 30%, transparent)` | Component focus ring color (`focusRing` utility)        |
-| `--focus-ring-width`  | `2px`                                                            | Component focus ring width (`focusRing` utility)        |
-| `--focus-ring-offset` | `0px`                                                            | Component focus ring offset (`focusRing` utility)       |
-| `--z-popover`         | `40`                                                             | Popovers, menus, pickers                                |
-| `--z-overlay`         | `50`                                                             | Modals, drawers, sheets                                 |
+| Token                 | Default                                                          | Role                                                                          |
+| --------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `--focus-ring-color`  | `color-mix(in srgb, var(--color-action-primary) 30%, transparent)` | Component focus ring color (`focusRing` utility)                              |
+| `--focus-ring-width`  | `2px`                                                            | Focus ring width (`focusRing` utility and global `:focus-visible` fallback)   |
+| `--focus-ring-offset` | `0px`                                                            | Component focus ring offset (`focusRing` utility)                             |
+| `--ring-focus-width`  | `var(--focus-ring-width)`                                        | Compatibility alias for global `:focus-visible` outline width                 |
+| `--ring-focus-offset` | `2px`                                                            | Global `:focus-visible` outline offset                                        |
+| `--z-popover`         | `40`                                                             | Popovers, menus, pickers                                                      |
+| `--z-overlay`         | `50`                                                             | Modals, drawers, sheets                                                       |
 
 ### Pill Style & Icon Overrides
 
