@@ -16,14 +16,14 @@ Start Storybook on `:6006` and capture stories using the repository's Playwright
 mise --cd .storybook dev
 
 # Terminal 2 — capture focused stories into a gitignored folder
-CAPTURE_PATTERN="decision-inbox|primitives|segmentedcontrol|commandsurface|record-detail-panel|data-table" \
+CAPTURE_PATTERN="decision-inbox|primitives|segmentedcontrol|commandsurface|record-detail-panel|data-table|motion-craft" \
   OUT=.scratch/screenshots-qa \
   mise --cd .storybook screenshots
 ```
 
 When adding or modifying a story that is not yet in `.config/mise/scripts/repository/storybook-screenshots.ts`, add an entry to `CAPTURES` (or confirm its exact ID in `.storybook/storybook-static/index.json` after `mise --cd .storybook build`).
 
-Verified core story IDs for quick focused sweeps:
+Verified core story IDs (all registered in `CAPTURES` for focused sweeps):
 - `design-system-compositions-decision-inbox--ranked-decision-inbox`
 - `design-system-primitives--buttons`
 - `design-system-primitives--form-controls`
@@ -32,7 +32,7 @@ Verified core story IDs for quick focused sweeps:
 - `design-system-overlays-commandsurface--spotlight-with-previews`
 - `design-system-compositions-record-detail-panel--read-only`
 - `design-system-compositions-data-table--selection-and-detail`
-- `design-system-motion-and-craft--interactive-playground`
+- `design-system-motion-craft--interactive-playground`
 
 ## 2. Inspect captured screenshots
 

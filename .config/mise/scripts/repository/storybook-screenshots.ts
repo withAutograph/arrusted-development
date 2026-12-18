@@ -979,6 +979,61 @@ const CAPTURES: Capture[] = [
       steps: [...steps, { type: "wait" as const, ms: 200 }] as Capture["steps"],
     })),
   ),
+  // Core visual-QA sweep entries referenced by .claude/skills/storybook-visual-qa/SKILL.md.
+  {
+    file: "qa-decision-inbox-desktop.png",
+    storyId: "design-system-compositions-decision-inbox--ranked-decision-inbox",
+    width: 1280,
+    height: 860,
+  },
+  {
+    file: "qa-decision-inbox-narrow.png",
+    storyId: "design-system-compositions-decision-inbox--ranked-decision-inbox",
+    width: 768,
+    height: 860,
+  },
+  {
+    file: "qa-primitives-buttons-desktop.png",
+    storyId: "design-system-primitives--buttons",
+    width: 1280,
+    height: 860,
+  },
+  {
+    file: "qa-primitives-buttons-narrow.png",
+    storyId: "design-system-primitives--buttons",
+    width: 480,
+    height: 860,
+  },
+  {
+    file: "qa-primitives-form-controls-narrow.png",
+    storyId: "design-system-primitives--form-controls",
+    width: 480,
+    height: 860,
+  },
+  {
+    file: "qa-segmented-control-desktop.png",
+    storyId: "design-system-controls-segmentedcontrol--default",
+    width: 900,
+    height: 520,
+  },
+  {
+    file: "qa-command-surface-desktop.png",
+    storyId: "design-system-overlays-commandsurface--spotlight-with-previews",
+    width: 1280,
+    height: 860,
+  },
+  {
+    file: "qa-data-table-desktop.png",
+    storyId: "design-system-compositions-data-table--selection-and-detail",
+    width: 1280,
+    height: 860,
+  },
+  {
+    file: "qa-motion-craft-desktop.png",
+    storyId: "design-system-motion-craft--interactive-playground",
+    width: 1280,
+    height: 860,
+  },
 ];
 
 async function main() {
