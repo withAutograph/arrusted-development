@@ -249,7 +249,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect(familyRevoked.response.status).toBe(400);
 
     // Mint a fresh live grant, then remove membership so we test membership loss
-    // against a live refresh token rather than the already-revoked family.
+    // against both a live access token and a live refresh token.
     const fresh = await authorize(r, {
       clientId,
       cookie,
@@ -257,9 +257,12 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       redirectUri: "http://localhost:33418/callback",
     });
     expect(fresh.token?.response.status, fresh.token?.text).toBe(200);
+    const liveAccess = String(fresh.token!.json!.access_token);
     const liveRefresh = String(fresh.token!.json!.refresh_token);
+    expect((await identity.grant(liveAccess, "work_session")).actor.actorId).toBe(actorId);
 
     await pool.query('delete from "member" where "userId" = $1', [actorId]);
+    await expect(identity.grant(liveAccess, "work_session")).rejects.toMatchObject({ status: 403 });
     const afterLoss = await call(r, "POST", "/api/auth/oauth2/token", {
       origin: false,
       form: {

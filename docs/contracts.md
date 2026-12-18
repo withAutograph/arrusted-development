@@ -2606,62 +2606,6 @@ identity must agree with the checksummed artifact. Kernel version preconditions
 and PostgreSQL serialization-failure retries preserve their existing concurrency
 contract; runtime transactions use PostgreSQL READ COMMITTED isolation.
 
-Auth resource enrollment is explicit and compatibility preserving. When supplied,
-`AUTH_DATABASE_RESOURCE` is one non-secret version-1 JSON record consumed by both
-runtime and protected migration: `environment`, `hostname`, `port`, `database`,
-`schema: "public"`, distinct `runtimeRole` and `migratorRole`, and (for hosted
-resources) `neon: { projectId, branchId }`. Runtime credentials stay in
-`PLATFORM_AUTH_DATABASE_URL`; the record contains no credentials. Unknown fields,
-wrong environments, connection overrides, and URL host/database/role drift fail
-closed. Direct and pooled Neon hostnames identify the same endpoint; hosted TLS
-must verify its hostname. The migrator checks the selected provider project and
-branch against the record and requests the explicit migrator role. PostgreSQL
-cannot independently attest Neon project/branch IDs: runtime verifies the TLS
-endpoint and SQL database/schema/current role/session login; provider identity
-readback remains the protected operator's responsibility.
-
-Before an enrolled pool hands a new connection to Better Auth or permission
-queries, read-only catalog preflight rejects elevated/inherited administrative
-roles, migrator membership, database/schema creation, owned public objects,
-missing required Auth tables, and direct or role-reachable table or column
-writes to app assignments. Security-definer function capability auditing remains
-a separate operator responsibility.
-This is connection readiness, not an exhaustive privilege audit or continuous
-revocation check for already-open connections. A protected migrator verifies
-identity before mutation and may reach an empty store to install its schema;
-its final schema check remains required. `packages/auth/migration.ts` is the
-explicit migration CLI entrypoint; ordinary Auth configuration defaults to the
-runtime role and cannot switch purpose through an environment variable.
-
-Enrolled Auth resources use `mise run auth:db:schema:plan` to inspect the exact
-additive SQL and catalog state without applying effects. The protected migrator
-passes that plan's `AUTH_SCHEMA_MIGRATION_PLAN_DIGEST` to the existing Auth
-provisioner. A private schema-history ledger records the reviewed plan, attempt,
-catalog hashes and verification; it rejects changed plans, drift, unsupported
-SQL and ambiguous interrupted effects. Schema effects commit before the separate
-organization and access reconciliation. Unenrolled resources retain the legacy
-provisioning path until explicitly enrolled. This schema receipt does not attest
-provider project/branch identity or grant app access.
-
-Repository Auth provisioning commands take `AUTH_CATALOG_APP_IDS` as a nonempty
-JSON array of unique app IDs for both planning and applying. They do not infer
-app access from the checkout's deployment layout. The same catalog must be used
-for the reviewed plan and access reconciliation. Standalone proposals receive `catalogAppIds` in their input. Platform tests supply their own catalog independently of deployed apps.
-
-Without enrollment, Production migrations retain the reviewed
-`AUTH_PRODUCTION_DATABASE_IDENTITY` dedicated database and same-named role;
-Preview retains `platform_auth`. Local fixtures and placeholder source builds
-retain their existing path. Enrollment must preserve the reviewed Production
-host/database when that legacy identity is also supplied. No new provider IDs,
-roles, or credentials are inferred. Before enabling the record on existing
-hosted Auth, inventory the actual provider resource, establish restricted
-runtime grants and distinct migrator authority, bind the same record in both
-consumers, then prove current users/sessions and provider binding. Source and
-owned disposable PostgreSQL tests do not establish that hosted enrollment.
-Branding changes never authorize an empty-store cutover or user/session loss.
-`mise run auth:test:resource-identity` exercises the enrolled preflight and
-failure-before-write behavior against an owned disposable PostgreSQL cluster.
-
 ### Protected app grants in Gateway principals
 
 The EdDSA Gateway principal can carry `appActorGrants`, a nonempty array of

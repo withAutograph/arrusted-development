@@ -341,28 +341,6 @@ once after setup:
 pitchfork supervisor start --force
 ```
 
-To test Google sign-in locally, first verify the stable callback and dedicated
-proxy configuration:
-
-```sh
-mise run auth:oauth:doctor
-```
-
-The doctor prints the current worktree return origin and the one registered
-Google callback, `https://apps.autograph.so/api/auth/callback/google`. It reports
-only presence for the Google credentials and proxy secret. An incomplete result
-names missing variables and directs you to rerun `mise run setup:vercel-env`;
-secret values are never printed.
-
-Then rerun setup with the existing social-provider toggle enabled:
-
-```sh
-VITE_PLATFORM_AUTH_SOCIAL_PROVIDERS=google mise run setup
-```
-
-The Google button is hidden by default, including in isolated worktrees, so
-ordinary local development does not depend on Google Cloud Console edits.
-
 If the proxy URL fails while `mise daemons ls` shows the daemon
 running, verify the daemon directly on its resolved local port:
 

@@ -363,12 +363,16 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
       });
       expect(approved.response.status, approved.text).toBe(200);
 
+      // Delete only the consent row while leaving the approved deviceCode row
+      // intact so polling exercises the token endpoint's live-consent check.
       const consents = await pool.query('select "id" from "oauthConsent"');
       expect(consents.rows.length).toBe(1);
-      await call(r, "POST", "/api/auth/oauth2/delete-consent", {
-        cookie: member.cookie,
-        body: { id: consents.rows[0]!.id },
-      });
+      await pool.query('delete from "oauthConsent" where "id" = $1', [consents.rows[0]!.id]);
+      const remainingCodes = await pool.query(
+        'select "status" from "deviceCode" where "deviceCode" = $1',
+        [deviceCode],
+      );
+      expect(remainingCodes.rows).toEqual([{ status: "approved" }]);
 
       await allowPoll(pool);
       const polled = await frame("POST", "/api/auth/oauth2/token", {
@@ -376,7 +380,7 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
         device_code: deviceCode,
         client_id: CANVAS_CLIENT_ID,
       });
-      expect(polled.response.status).toBe(400);
+      expect(polled.response.status).toBe(403);
       expect(polled.json?.access_token).toBeUndefined();
     });
 
