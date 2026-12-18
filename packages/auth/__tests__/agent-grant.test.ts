@@ -8,9 +8,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { createAgentGrantPlugins } from "../agent-grant";
+import { emptySetAdapter } from "../empty-set-adapter";
 import { createSingleOrganizationAuth } from "../single-organization";
 import {
   APP,
@@ -378,4 +382,377 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       await expect(identity.grant(token, "work_session")).rejects.toMatchObject({ status: 401 });
     }
   });
+
+  const claims = (token: string) =>
+    JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as Record<
+      string,
+      unknown
+    >;
+
+  async function publishKey(pool: Pool) {
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const kid = `test-${Math.random().toString(36).slice(2)}`;
+    await pool.query(
+      `insert into "jwks" ("id","publicKey","privateKey","createdAt","alg","crv") values ($1,$2,'unused',now(),'EdDSA','Ed25519')`,
+      [kid, JSON.stringify(publicKey.export({ format: "jwk" }))],
+    );
+    return (payload: Record<string, unknown>) => {
+      const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+      const input = `${encode({ alg: "EdDSA", kid, typ: "at+jwt" })}.${encode(payload)}`;
+      return `${input}.${sign(null, Buffer.from(input), privateKey).toString("base64url")}`;
+    };
+  }
+
+  test("a rotated key verifies at once and an expired key stops verifying", async () => {
+    const { r, cookie, pool, identity } = await createHarness();
+    const reg = await register(r);
+    const clientId = String(reg.json!.client_id);
+    const flow = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    const access = String(flow.token!.json!.access_token);
+    await identity.grant(access, "work_session");
+
+    const signWithNewKey = await publishKey(pool);
+    await pool.query(
+      `update "jwks" set "expiresAt" = now() + interval '1500 milliseconds' where "privateKey" = 'unused'`,
+    );
+    const rotated = signWithNewKey(claims(access));
+    expect((await identity.grant(rotated, "work_session")).grantId).toBe(claims(access).grant);
+
+    await new Promise((resolve) => setTimeout(resolve, 1700));
+    await expect(identity.grant(rotated, "work_session")).rejects.toMatchObject({ status: 401 });
+    expect((await identity.grant(access, "work_session")).grantId).toBe(claims(access).grant);
+  }, 60_000);
+
+  test("concurrent Allows for one request leave one grant", async () => {
+    const { r, cookie, pool } = await createHarness();
+    const reg = await register(r);
+    const clientId = String(reg.json!.client_id);
+    const flow = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+      stopAtConsent: true,
+    });
+    expect(flow.next.startsWith("/auth/oauth/consent?")).toBe(true);
+    const oauthQuery = new URL(flow.next, ORIGIN).search.slice(1);
+    const accept = () =>
+      call(r, "POST", "/api/auth/oauth2/consent", {
+        cookie,
+        body: { accept: true, oauth_query: oauthQuery },
+      });
+    const answers = await Promise.all([accept(), accept(), accept()]);
+    expect(answers.some((answer) => String(answer.json?.url ?? "").includes("code="))).toBe(true);
+    const rows = await pool.query('select "id" from "oauthConsent"');
+    expect(rows.rows.length).toBe(1);
+  }, 60_000);
+
+  test("a refresh racing revocation never mints for the grant given again", async () => {
+    const { r, cookie, pool } = await createHarness();
+    const reg = await register(r);
+    const clientId = String(reg.json!.client_id);
+    const flow = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    const grantId = String(claims(String(flow.token!.json!.access_token)).grant);
+
+    await pool.query(`
+      create table test_refresh_gate (armed boolean not null);
+      insert into test_refresh_gate values (false);
+      create function test_hold_refresh() returns trigger language plpgsql as $$
+      begin
+        if (select armed from test_refresh_gate) then
+          perform pg_advisory_xact_lock_shared(4242);
+        end if;
+        return new;
+      end $$;
+      create trigger test_hold_refresh after insert on "oauthRefreshToken"
+        for each row execute function test_hold_refresh();`);
+    const holder = await pool.connect();
+    try {
+      await holder.query("select pg_advisory_lock(4242)");
+      await pool.query("update test_refresh_gate set armed = true");
+      const racing = call(r, "POST", "/api/auth/oauth2/token", {
+        origin: false,
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: String(flow.token!.json!.refresh_token),
+          client_id: clientId,
+          resource: RESOURCE,
+        },
+      });
+      for (let attempt = 0; ; attempt++) {
+        const waiting = await pool.query(
+          "select 1 from pg_locks where locktype = 'advisory' and not granted",
+        );
+        if (waiting.rows.length > 0) break;
+        expect(attempt).toBeLessThan(200);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await pool.query("update test_refresh_gate set armed = false");
+
+      const deleted = await call(r, "POST", "/api/auth/oauth2/delete-consent", {
+        cookie,
+        body: { id: grantId },
+      });
+      expect(deleted.response.status, deleted.text).toBe(200);
+
+      const again = await authorize(r, {
+        clientId,
+        cookie,
+        organizationId: "team",
+        redirectUri: "http://localhost:33418/callback",
+      });
+      expect(again.token?.response.status, again.token?.text).toBe(200);
+      const newGrant = String(claims(String(again.token!.json!.access_token)).grant);
+      expect(newGrant).not.toBe(grantId);
+
+      await holder.query("select pg_advisory_unlock(4242)");
+      const raced = await racing;
+      expect(raced.response.status, raced.text).toBe(400);
+      expect(raced.json?.error).toBe("invalid_grant");
+      expect(raced.json?.access_token).toBeUndefined();
+      expect(raced.json?.refresh_token).toBeUndefined();
+
+      const rows = await pool.query('select "token" from "oauthRefreshToken"');
+      expect(rows.rows.length).toBe(1);
+    } finally {
+      holder.release();
+    }
+  }, 60_000);
+
+  test("a code exchange racing revocation never mints for the grant given again", async () => {
+    const { r, cookie, pool } = await createHarness();
+    const reg = await register(r);
+    const clientId = String(reg.json!.client_id);
+    const first = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    const grantId = String(claims(String(first.token!.json!.access_token)).grant);
+    const pending = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+      stopBeforeExchange: true,
+    });
+    expect(pending.code).toBeTruthy();
+
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let armed = true;
+    let reached!: () => void;
+    const atCheck = new Promise<void>((resolve) => (reached = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    (pool as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+      if (armed && String(args[0]).includes('"referenceId" = $3 limit 2')) {
+        armed = false;
+        reached();
+        await resumed;
+      }
+      return await query(...args);
+    };
+    try {
+      const racing = call(r, "POST", "/api/auth/oauth2/token", {
+        origin: false,
+        form: {
+          grant_type: "authorization_code",
+          code: pending.code!,
+          redirect_uri: "http://localhost:33418/callback",
+          client_id: clientId,
+          code_verifier: pending.verifier,
+          resource: RESOURCE,
+        },
+      });
+      await atCheck;
+      const deleted = await call(r, "POST", "/api/auth/oauth2/delete-consent", {
+        cookie,
+        body: { id: grantId },
+      });
+      expect(deleted.response.status, deleted.text).toBe(200);
+      const again = await authorize(r, {
+        clientId,
+        cookie,
+        organizationId: "team",
+        redirectUri: "http://localhost:33418/callback",
+      });
+      expect(again.token?.response.status, again.token?.text).toBe(200);
+      expect(String(claims(String(again.token!.json!.access_token)).grant)).not.toBe(grantId);
+      resume();
+      const raced = await racing;
+      expect(raced.response.status, raced.text).toBe(400);
+      expect(raced.json?.error).toBe("invalid_grant");
+      expect(raced.json?.access_token).toBeUndefined();
+      expect(raced.json?.refresh_token).toBeUndefined();
+      const rows = await pool.query('select "token" from "oauthRefreshToken"');
+      expect(rows.rows.length).toBe(1);
+    } finally {
+      resume();
+      (pool as unknown as { query: unknown }).query = query;
+    }
+  }, 60_000);
+
+  test("a refresh loaded before revocation never mints for the grant given again", async () => {
+    const { r, cookie, pool } = await createHarness();
+    const reg = await register(r);
+    const clientId = String(reg.json!.client_id);
+    const first = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    const grantId = String(claims(String(first.token!.json!.access_token)).grant);
+
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let armed = true;
+    let reached!: () => void;
+    const atCheck = new Promise<void>((resolve) => (reached = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>((resolve) => (resume = resolve));
+    (pool as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+      if (armed && String(args[0]).includes('"referenceId" = $3 limit 2')) {
+        armed = false;
+        reached();
+        await resumed;
+      }
+      return await query(...args);
+    };
+    try {
+      const racing = call(r, "POST", "/api/auth/oauth2/token", {
+        origin: false,
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: String(first.token!.json!.refresh_token),
+          client_id: clientId,
+          resource: RESOURCE,
+        },
+      });
+      await atCheck;
+      await pool.query('create table test_loaded_refresh as select * from "oauthRefreshToken"');
+      const deleted = await call(r, "POST", "/api/auth/oauth2/delete-consent", {
+        cookie,
+        body: { id: grantId },
+      });
+      expect(deleted.response.status, deleted.text).toBe(200);
+      const again = await authorize(r, {
+        clientId,
+        cookie,
+        organizationId: "team",
+        redirectUri: "http://localhost:33418/callback",
+      });
+      expect(again.token?.response.status, again.token?.text).toBe(200);
+      expect(String(claims(String(again.token!.json!.access_token)).grant)).not.toBe(grantId);
+      await pool.query('insert into "oauthRefreshToken" select * from test_loaded_refresh');
+      resume();
+      const raced = await racing;
+      expect(raced.response.status, raced.text).toBe(400);
+      expect(raced.json?.error).toBe("invalid_grant");
+      expect(raced.json?.access_token).toBeUndefined();
+      expect(raced.json?.refresh_token).toBeUndefined();
+      const rows = await pool.query('select "id" from "oauthRefreshToken" where "revoked" is null');
+      expect(rows.rows.length).toBe(1);
+    } finally {
+      resume();
+      (pool as unknown as { query: unknown }).query = query;
+    }
+  }, 60_000);
+
+  function createCimdRealm(pool: Pool, fetchClientMetadata: typeof fetch): Realm {
+    const auth = betterAuth({
+      appName: "Test team",
+      baseURL: ORIGIN,
+      database: pool,
+      secret: "agent-grant-single-org-test-secret-000000",
+      trustedOrigins: [ORIGIN],
+      emailAndPassword: { enabled: true },
+      plugins: [
+        emptySetAdapter(),
+        organization({
+          allowUserToCreateOrganization: false,
+          disableOrganizationDeletion: true,
+        }),
+        ...createAgentGrantPlugins({
+          database: pool,
+          publicOrigin: ORIGIN,
+          appIds: [APP],
+          singleOrganizationId: "team",
+          fetchClientMetadata,
+        }),
+      ],
+    });
+    return { auth };
+  }
+
+  test("a Client ID Metadata Document client is identified by its verified domain", async () => {
+    const clientId = "https://agent.example.com/oauth/client.json";
+    const { pool, cookie } = await createHarness();
+    const withCimd = createCimdRealm(pool, async (input) => {
+      expect(String(input instanceof Request ? input.url : input)).toBe(clientId);
+      return Response.json(
+        {
+          client_id: clientId,
+          client_name: "Metadata agent",
+          client_uri: "https://agent.example.com",
+          redirect_uris: ["http://localhost:51234/callback"],
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "none",
+        },
+        { headers: { "cache-control": "max-age=60" } },
+      );
+    });
+    const flow = await authorize(withCimd, { clientId, cookie, organizationId: "team" });
+    expect((flow.context.json?.client as { verifiedDomain: unknown }).verifiedDomain).toBe(
+      "agent.example.com",
+    );
+    expect(flow.token?.response.status, flow.token?.text).toBe(200);
+    expect(claims(String(flow.token!.json!.access_token)).azp).toBe(clientId);
+  }, 60_000);
+
+  test("a Client ID Metadata Document client with a private key never gets a grant", async () => {
+    const clientId = "https://agent.example.com/oauth/confidential.json";
+    const { pool, cookie } = await createHarness();
+    const { publicKey } = generateKeyPairSync("ed25519");
+    const withCimd = createCimdRealm(pool, async () =>
+      Response.json(
+        {
+          client_id: clientId,
+          client_name: "Confidential agent",
+          redirect_uris: ["http://localhost:51234/callback"],
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: "private_key_jwt",
+          jwks: { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k", alg: "EdDSA" }] },
+        },
+        { headers: { "cache-control": "max-age=60" } },
+      ),
+    );
+    const flow = await authorize(withCimd, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      stopAtConsent: true,
+    });
+    expect(flow.next.startsWith("/auth/oauth/consent?")).toBe(true);
+    const consent = await call(withCimd, "POST", "/api/auth/oauth2/consent", {
+      cookie,
+      body: { accept: true, oauth_query: new URL(flow.next, ORIGIN).search.slice(1) },
+    });
+    expect(consent.response.status, consent.text).toBe(400);
+    expect(consent.json?.error).toBe("unauthorized_client");
+    const rows = await pool.query('select "id" from "oauthConsent"');
+    expect(rows.rows.length).toBe(0);
+  }, 60_000);
 });
