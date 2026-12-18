@@ -647,11 +647,9 @@
  * contract is a token consumer like any other — a focus-visible-only file
  * would just be a one-rule passthrough.
  */
-@layer base {
-  :focus-visible:not(.ag-cell):not(.ag-header-cell):not(.ag-row):not(.ag-row-focus) {
-    outline: var(--ring-focus-width) solid var(--color-action-primary);
-    outline-offset: var(--ring-focus-offset);
-  }
+:focus-visible:not(.ag-cell):not(.ag-header-cell):not(.ag-row):not(.ag-row-focus) {
+  outline: var(--ring-focus-width) solid var(--color-action-primary);
+  outline-offset: var(--ring-focus-offset);
 }
 
 /* Round checkbox — single shared shape across the app.
