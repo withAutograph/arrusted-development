@@ -174,15 +174,20 @@ declare
     when row_stage in ('mainline', 'reverted') then cs_applied_order
     else cs_created_order
   end;
+  hist_cutoff bigint := case
+    when is_revert then revert_receipt_applied_order
+    when row_stage = 'discarded' then cs_created_order
+    else cs_applied_order
+  end;
 begin
   execute format(
     'select to_jsonb(p) from %I p ' ||
     'join change_set pcs on pcs.id=p.change_set_id and pcs.app_id=p.app_id and pcs.customer_id=p.customer_id ' ||
     'where p.record_id=$1 and p.app_id=$2 and p.customer_id=$3 and p.id<>$4%s and (' ||
-    '  ((p.stage=''mainline'' or (p.stage=''reverted'' and (($10::boolean and $12::bigint is not null) or (not $10::boolean and $11::bigint is not null)) and exists (' ||
-    '    select 1 from change_set rcs where rcs.app_id=p.app_id and rcs.customer_id=p.customer_id and rcs.source_kind=''revert'' and rcs.source_ref=p.change_set_id::text and rcs.status=''mainline'' and rcs.applied_order > case when $10::boolean then $12::bigint else $11::bigint end' ||
+    '  ((p.stage=''mainline'' or (p.stage=''reverted'' and $11::bigint is not null and exists (' ||
+    '    select 1 from change_set rcs where rcs.app_id=p.app_id and rcs.customer_id=p.customer_id and rcs.source_kind=''revert'' and rcs.source_ref=p.change_set_id::text and rcs.status=''mainline'' and rcs.applied_order > $11::bigint' ||
     '  ))) and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
-    '    ($10::boolean and ($12::bigint is null or pcs.applied_order < $12::bigint) and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5))))' ||
+    '    ($10::boolean and ($11::bigint is null or pcs.applied_order < $11::bigint) and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5))))' ||
     '    or (not $10::boolean and ($11::bigint is null or pcs.applied_order < $11::bigint or (pcs.applied_order = $11::bigint and pcs.id < $5)) and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
     '  ))' ||
     '  or (not $10::boolean and p.change_set_id=$5 and p.stage=$9 and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end) < $7::integer)))' ||
@@ -201,8 +206,7 @@ begin
     row_order,
     row_stage,
     is_revert,
-    cs_applied_order,
-    revert_receipt_applied_order
+    hist_cutoff
   into prev_row;
   return prev_row;
 end
@@ -1515,26 +1519,33 @@ begin
       raw_custom := kernel_read_custom_fields(schema_json, model->>'id', coalesce(row_data->'custom_fields', '[]'::jsonb));
       raw_metadata := coalesce(row_data->'metadata', '{}'::jsonb);
       raw_many := coalesce(row_data->'many_relations', '{}'::jsonb);
-      if policy_declared and not coalesce((row_data->>'tombstones_record')::boolean, false) then
-        row_values := kernel_apply_policy_record_values(
-          raw_values, row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
-        );
-        select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
-        into projected_values
-        from jsonb_each(coalesce(raw_values, '{}'::jsonb)) entry(key, value)
-        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
-        select coalesce(jsonb_agg(entry.value order by entry.ordinal), '[]'::jsonb)
-        into projected_custom
-        from jsonb_array_elements(coalesce(raw_custom, '[]'::jsonb)) with ordinality entry(value, ordinal)
-        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.value->>'field_id'), row_values);
-        projected_metadata := case
-          when kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', '$metadata'), row_values) then raw_metadata
-          else '{}'::jsonb
-        end;
-        select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
-        into projected_many
-        from jsonb_each(coalesce(raw_many, '{}'::jsonb)) entry(key, value)
-        where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
+      if policy_declared then
+        if coalesce((row_data->>'tombstones_record')::boolean, false) then
+          projected_values := '{}'::jsonb;
+          projected_custom := '[]'::jsonb;
+          projected_metadata := '{}'::jsonb;
+          projected_many := '{}'::jsonb;
+        else
+          row_values := kernel_apply_policy_record_values(
+            raw_values, row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
+          );
+          select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
+          into projected_values
+          from jsonb_each(coalesce(raw_values, '{}'::jsonb)) entry(key, value)
+          where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
+          select coalesce(jsonb_agg(entry.value order by entry.ordinal), '[]'::jsonb)
+          into projected_custom
+          from jsonb_array_elements(coalesce(raw_custom, '[]'::jsonb)) with ordinality entry(value, ordinal)
+          where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.value->>'field_id'), row_values);
+          projected_metadata := case
+            when kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', '$metadata'), row_values) then raw_metadata
+            else '{}'::jsonb
+          end;
+          select coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
+          into projected_many
+          from jsonb_each(coalesce(raw_many, '{}'::jsonb)) entry(key, value)
+          where kernel_policy_grants_record_allowed(read_grants, jsonb_build_array('$id', entry.key), row_values);
+        end if;
       else
         projected_values := raw_values;
         projected_custom := raw_custom;

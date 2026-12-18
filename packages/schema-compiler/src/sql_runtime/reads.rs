@@ -1301,7 +1301,7 @@ begin
                 candidate.stage = 'mainline'
                 or (
                   candidate.stage = 'reverted'
-                  and (($7::boolean and $8::bigint is not null) or (not $7::boolean and v.stage in ('mainline', 'reverted') and vcs.applied_order is not null))
+                  and (($7::boolean and $8::bigint is not null) or (not $7::boolean and v.stage in ('mainline', 'reverted', 'discarded')))
                   and exists (
                     select 1 from change_set rcs
                     where rcs.app_id = candidate.app_id
@@ -1309,14 +1309,18 @@ begin
                       and rcs.source_kind = 'revert'
                       and rcs.source_ref = candidate.change_set_id::text
                       and rcs.status = 'mainline'
-                      and rcs.applied_order > case when $7::boolean then $8::bigint else vcs.applied_order end
+                      and rcs.applied_order > case when $7::boolean then $8::bigint when v.stage = 'discarded' then vcs.created_order else vcs.applied_order end
                   )
                 )
               )
               and pcs.status = 'mainline' and pcs.applied_order is not null
               and (
                 ($7::boolean and ($8::bigint is null or pcs.applied_order < $8::bigint))
-                or (not $7::boolean and (v.stage not in ('mainline', 'reverted') or pcs.applied_order < vcs.applied_order or (pcs.applied_order = vcs.applied_order and pcs.id <= vcs.id)))
+                or (not $7::boolean and (
+                  v.stage = 'draft'
+                  or (v.stage = 'discarded' and (pcs.applied_order < vcs.created_order or (pcs.applied_order = vcs.created_order and pcs.id <= vcs.id)))
+                  or (v.stage in ('mainline', 'reverted') and (pcs.applied_order < vcs.applied_order or (pcs.applied_order = vcs.applied_order and pcs.id <= vcs.id)))
+                ))
               )
             )
             or (not $7::boolean and v.stage in ('reverted', 'discarded') and candidate.change_set_id = v.change_set_id and candidate.stage = v.stage)
