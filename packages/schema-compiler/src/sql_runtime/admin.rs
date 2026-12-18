@@ -2009,8 +2009,7 @@ declare
   actual_value jsonb;
   array_field text;
   object_field text;
-  policy_snapshot jsonb;
-  policy_actor text;
+  policy_error jsonb;
   validation_issues jsonb := '[]'::jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
@@ -2098,7 +2097,7 @@ begin
       )));
     end if;
   else
-    policy_snapshot := kernel_admin_policy_agent_run_error(
+    policy_error := kernel_admin_policy_agent_run_error(
       app_id_value,
       customer_id_value,
       nullif(request->>'actor_id', ''),
@@ -2107,15 +2106,15 @@ begin
       'Agent-run actor_id must match the bound runtime actor',
       'agent runs may only be recorded for the bound runtime actor'
     );
-    if policy_snapshot is not null then
-      return policy_snapshot;
+    if policy_error is not null then
+      return policy_error;
     end if;
   end if;
   select * into existing from agent_run
   where app_id = app_id_value and customer_id = customer_id_value and run_id = run_id_value;
   if found then
     if active_revision_id is not null then
-      policy_snapshot := kernel_admin_policy_agent_run_error(
+      policy_error := kernel_admin_policy_agent_run_error(
         app_id_value,
         customer_id_value,
         existing.actor_id,
@@ -2124,8 +2123,8 @@ begin
         'Agent-run actor_id must match the bound runtime actor',
         'agent runs may only be accessed by the recording actor'
       );
-      if policy_snapshot is not null then
-        return policy_snapshot;
+      if policy_error is not null then
+        return policy_error;
       end if;
     end if;
     if supplied_revision_id is not null and supplied_revision_id <> existing.schema_revision_id then
@@ -2228,8 +2227,7 @@ declare
   merged_token_usage jsonb;
   merged_validation_failures jsonb;
   merged_final_outputs jsonb;
-  policy_snapshot jsonb;
-  policy_actor text;
+  policy_error jsonb;
   validation_issues jsonb := '[]'::jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
@@ -2309,7 +2307,7 @@ begin
       'message', app_id_value || '/' || customer_id_value || ': materialize a schema before applying or reading records'
     )));
   end if;
-  policy_snapshot := kernel_admin_policy_agent_run_error(
+  policy_error := kernel_admin_policy_agent_run_error(
     app_id_value,
     customer_id_value,
     case when existing.id is null then null else existing.actor_id end,
@@ -2318,8 +2316,8 @@ begin
     'Agent-run status update requires the recording actor',
     'only the actor that recorded an agent run may update its status'
   );
-  if policy_snapshot is not null then
-    return policy_snapshot;
+  if policy_error is not null then
+    return policy_error;
   end if;
   if existing.id is null then
     return kernel_admin_error('agent_run_missing', format('agent run `%s` has not been recorded', run_id_value), '[]'::jsonb);

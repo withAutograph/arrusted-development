@@ -180,7 +180,7 @@ begin
     'where p.record_id=$1 and p.app_id=$2 and p.customer_id=$3 and p.id<>$4%s and (' ||
     '  (p.stage=''mainline'' and pcs.status=''mainline'' and pcs.applied_order is not null and p.change_set_id<>$5 and (' ||
     '    $10::boolean and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, pcs.applied_order, pcs.id) < ($7::integer, $8::bigint, $5)))' ||
-    '    or (not $10::boolean and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
+    '    or (not $10::boolean and ($11::bigint is null or pcs.applied_order < $11::bigint or (pcs.applied_order = $11::bigint and pcs.id < $5)) and (p.effective_start, case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end, 0, pcs.applied_order, pcs.id) < ($6::date, $7::integer, case when $9=''draft'' then 1 else 0 end, coalesce($8::bigint, pcs.applied_order + 1), $5))' ||
     '  ))' ||
     '  or (not $10::boolean and p.change_set_id=$5 and p.stage=$9 and (p.effective_start < $6::date or (p.effective_start = $6::date and (case when p.tombstones_record then 2 when p.untombstones_record then 1 else 0 end) < $7::integer)))' ||
     ') and p.effective_start <= $6::date ' ||
@@ -197,7 +197,8 @@ begin
     row_lifecycle,
     row_order,
     row_stage,
-    is_revert
+    is_revert,
+    cs_applied_order
   into prev_row;
   return prev_row;
 end
@@ -559,6 +560,8 @@ begin
   -- agents cannot clobber human/other-agent drafts and revoked authors lose
   -- draft management immediately.
   if operation_mode = 'manage' and cs.actor_id is distinct from request_actor then
+    -- `kernel_request_is_agent` returns true for any non-human actor (both `agent`
+    -- and `service`, enforcing fence_generation and bool_and(actor_kind = 'human')).
     is_human := not kernel_request_is_agent(requested_app_id, requested_customer_id, request_actor);
     if not is_human then
       return false;
@@ -1858,10 +1861,14 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   if change_set_id is null then return kernel_draft_contract_error('change_set_id', 'required', 'change_set_id is required'); end if;
   if op = 'get' then
-    if not exists (
-      select 1 from change_set c
-      where c.id = change_set_id and c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
-    ) then
+    -- Lock the change_set row FOR SHARE so status-dependent collaboration vs
+    -- historical disclosure cannot race with a concurrent discard/approve.
+    select c.id, c.status, c.notes, c.discard_reason, c.entry_notes, c.created_at, c.source_kind, c.source_ref, c.threads
+    into stored
+    from change_set c
+    where c.id = change_set_id and c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
+    for share;
+    if not found then
       perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id));
     end if;
     if policy_declared then
@@ -1872,18 +1879,15 @@ begin
     else
       access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
     end if;
-    select jsonb_build_object(
-      'id', c.id, 'status', c.status,
-      'notes', case when coalesce((access->>'allow_notes')::boolean, false) then c.notes else null end,
-      'discard_reason', case when coalesce((access->>'allow_notes')::boolean, false) then c.discard_reason else null end,
-      'entry_notes', case when coalesce((access->>'allow_notes')::boolean, false) then c.entry_notes else '{}'::jsonb end,
-      'created_at', c.created_at,
-      'source_kind', c.source_kind, 'source_ref', c.source_ref,
-      'threads', kernel_policy_redact_threads(c.threads, coalesce((access->>'allow_actor_id')::boolean, false), coalesce((access->>'allow_notes')::boolean, false))
-    )
-    into result
-    from change_set c
-    where c.id = change_set_id and c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id;
+    result := jsonb_build_object(
+      'id', stored.id, 'status', stored.status,
+      'notes', case when coalesce((access->>'allow_notes')::boolean, false) then stored.notes else null end,
+      'discard_reason', case when coalesce((access->>'allow_notes')::boolean, false) then stored.discard_reason else null end,
+      'entry_notes', case when coalesce((access->>'allow_notes')::boolean, false) then stored.entry_notes else '{}'::jsonb end,
+      'created_at', stored.created_at,
+      'source_kind', stored.source_kind, 'source_ref', stored.source_ref,
+      'threads', kernel_policy_redact_threads(stored.threads, coalesce((access->>'allow_actor_id')::boolean, false), coalesce((access->>'allow_notes')::boolean, false))
+    );
     return kernel_draft_ok(result);
   end if;
   if coalesce(btrim(request->>'request_id'), '') = '' then return kernel_draft_contract_error('request_id', 'required', 'request_id is required'); end if;

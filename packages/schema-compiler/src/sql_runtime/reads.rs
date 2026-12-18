@@ -1951,10 +1951,7 @@ begin
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
-  scan_limit := case
-    when policy_declared then least(greatest(requested_limit * 50, 500), 5000)
-    else requested_limit
-  end;
+  scan_limit := case when policy_declared then null else requested_limit end;
   for activity_row in
     select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
     from change_set

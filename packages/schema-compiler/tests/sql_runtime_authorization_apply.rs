@@ -1050,8 +1050,9 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
           {
             "role": "owner_reader",
             "model": "deal_link",
-            "operations": ["read"],
+            "operations": ["read", "create"],
             "read_fields": ["owner", "code", "ioi", "deal", "$id"],
+            "write_fields": ["owner", "code", "ioi", "deal"],
             "record": {"kind": "actor_equals_field", "field": "owner"}
           },
           {
@@ -1313,6 +1314,45 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
         assert_eq!(
             update_owner_only["error"]["code"], "authorization_denied",
             "{update_owner_only}"
+        );
+
+        // 2c) owner_reader creating their own record (passing write ⊆ read) that collides with
+        // another actor's unreadable record hits `unique_field_conflict` and omits the value details.
+        let create_owner_collide = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": APP_ID,
+                "customer_id": CUSTOMER_ID,
+                "schema_revision_id": "1",
+                "mode": "mainline",
+                "source_kind": "user",
+                "actor_id": "owner_only",
+                "idempotency_key": "owner-only-create-collide",
+                "writes": [{
+                    "model_id": "deal_link",
+                    "new_record_id": Uuid::new_v4().to_string(),
+                    "effective_start": "2026-02-02",
+                    "values": {
+                        "owner": {"type": "text", "value": "owner_only"},
+                        "code": {"type": "text", "value": "SECRET-CODE"},
+                        "ioi": {"type": "text", "value": "IOI-99"},
+                        "deal": {"type": "text", "value": "DEAL-99"}
+                    }
+                }]
+            }),
+        )?;
+        assert_eq!(create_owner_collide["ok"], false, "{create_owner_collide}");
+        assert_eq!(
+            create_owner_collide["error"]["code"], "unique_field_conflict",
+            "{create_owner_collide}"
+        );
+        assert_eq!(
+            create_owner_collide["error"]["details"],
+            json!([
+                {"path": "model", "code": "unique_field_conflict", "message": "deal_link"},
+                {"path": "field", "code": "unique_field_conflict", "message": "code"}
+            ])
         );
 
         // 3) full_reader still receives the full value details.
