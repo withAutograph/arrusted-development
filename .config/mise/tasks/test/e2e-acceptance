@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run scripted E2E acceptance scenarios (Sales CRM + Two-Shop Bakery) in deterministic or live agent mode"
+set -euo pipefail
+cd "$MISE_MONOREPO_ROOT"
+exec bun .config/mise/scripts/repository/e2e-acceptance.ts "$@"

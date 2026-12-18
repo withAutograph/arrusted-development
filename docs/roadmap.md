@@ -89,6 +89,6 @@
 
 ## `1.0` Release Bar
 
-- [ ] **Local `create` opening flow & scripted E2E agent acceptance gate** ([#34](https://github.com/withAutograph/arrusted-development/issues/34)):
-  - Agent-neutral skills (Claude Code / Codex / Cursor); `gh` + `vercel` + Neon provisioning with zero hosted control plane.
-  - Scripted E2E agent acceptance gate (sample CRM + bakery builds validating expected behavior).
+- [x] **Local `create` opening flow & scripted E2E agent acceptance gate** (PR #131 + E2E acceptance harness; closes [#34](https://github.com/withAutograph/arrusted-development/issues/34)):
+  - Agent-neutral `.agents/skills/` (with `.claude/skills` symlink) and `arrusted create` opening flow using existing `gh`, `vercel`, and Neon logins with zero hosted control plane.
+  - Scripted E2E acceptance harness (`mise run test:e2e-acceptance`) covering Sales CRM and Two-Shop Bakery in both deterministic CI mode (zero LLM spend) and on-demand live agent mode (`--agent claude|codex|cursor`).
