@@ -213,69 +213,21 @@ do not create canonical business state.
 - Controlled composition state remains caller-owned. A composition emits an
   opaque state change and renders the state that its caller supplies.
 
-## App Builder Ownership
+## Application ownership and deployment
 
-**Decision:** the app is the durable product object; a conversation or build
-attempt works on it, and execution capacity can be replaced. Source, app
-identity, access policy, data, environments and release history retain their
-owners across attempts. Continuing an app does not recreate it or implicitly
-approve new resource effects.
+The consuming project owns its schema source, routes, access policy, secrets,
+deployment and recovery plan. Keep the source and release history available
+across development sessions. An agent continuing work on an existing app
+should use those records to identify the app and its target environment.
 
-Acknowledged private source recovery requires durable bytes and demonstrated
-restoration; conversation checkpoints alone do not prove it. These are product
-requirements, not claims that every recovery capability has shipped.
-[Contracts](contracts.md#generated-application-implementation-contract) and
-[schema-compiler.md](schema-compiler.md) retain
-current implementation and evidence authority.
+Publishing a package makes it available to consumers. Each app controls when
+to adopt it, regenerate artifacts, migrate its database and deploy its code.
+Verify each step independently. Rolling back a deployment can leave newer
+schema revisions and data in place. Check compatibility before running older
+code against that database.
 
-## Deployment Authority
-
-**Decision:** Vercel environment, deployment, domain, and provider-issued
-identity state owns hosted activation. The custom authenticated Gateway owns
-deployed composition. Repository Git topology does not.
-
-In the current physical topology, applications build independently inside one
-Vercel Services project. A successful
-deployment atomically activates its physical Service graph; Vercel owns rollback
-of that deployment. The Gateway maps the logical `microfrontends.json` catalog
-to in-deployment bindings and never selects a binding through Git, aliases,
-deployment listing, time/readiness election, or Production fallback.
-
-The concrete delivery sequence is `Git push → one native Vercel Services
-deployment → provider-owned atomic activation/rollback → Gateway routing →
-read-only CD proof`. Vercel's native Git integration is the sole deployer.
-Repository CD never deploys, promotes, aliases, rolls
-back, or selects a Vercel deployment. Its `REPOSITORY_RELEASE_ENABLED` value is
-template-instance safety only: active Arrusted enables its repository CD lanes,
-while generated repositories remain disabled by default. This flag never gates
-native Vercel delivery.
-
-The pinned MIT `@vercel/microfrontends` library remains mandatory for standard
-configuration, validation, route matching, framework adapters, and local
-development. Vercel's paid Microfrontends product, project groups, native
-shared-domain router, and product fallback are prohibited by the selected cost
-decision. Using the library never implies using the product.
-
-CI may prove source and trigger repository CD, and deployed proof may retain Git metadata
-for diagnosis. Deployment selection must not map a merge commit back to a pull
-request, promote a pre-merge PR artifact after merge, require a branch to be up
-to date, compare a proof SHA with current `main`, cancel when `main` advances,
-use ancestry or commit containment as activation state, or reconstruct a
-repository release graph. No merge queue is required for deployment correctness.
-
-The target ownership model keeps app ownership on one Arrusted Git main,
-independent app databases and reviewed runtime boundaries, without treating
-them as current provider state or changing Gateway authority, and separates
-the synthetic schema baseline from retained live environments.
-`mise run check:deployment-policy` makes this durable: direct official-library
-imports, the Gateway-only composition plane, and the neutral-to-private
-dependency direction are checked structurally.
-
-Provider-generic Gateway and Vercel adapter mechanics belong in the
-open-sourceable neutral package. The private platform may retain only
-Autograph-specific identity, entitlements, fleet mapping, secrets,
-provisioning policy, receipts, and operations. Vercel is the only supported
-hosting adapter today; other environments remain documented future adapters.
+See the [compatibility contract](public-compatibility.md) for upgrade checks
+and the [compiler guide](schema-compiler.md) for generated artifacts.
 
 ## Storage Authority
 

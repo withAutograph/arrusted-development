@@ -4,6 +4,8 @@ Maintaining an app? Start with the [package guide](../packages/arrusted/arrusted
 and [0.3 public compatibility contract](public-compatibility.md). For changes
 to Arrusted itself, see the [contributor guide](../AGENTS.md).
 
+See [developer onboarding](guides/developer-onboarding.md) for the two setup paths.
+
 ## Reading Order
 
 1. [Arrusted Roadmap](roadmap.md): single source of truth for the `0.2` / `0.3` / `1.0` roadmap, package keep/hold/cut posture, and GitHub Milestones.
@@ -14,12 +16,10 @@ to Arrusted itself, see the [contributor guide](../AGENTS.md).
 6. [Field Atlas](field-atlas.md): canonical map of records, identity (`uuid`/`ref`/`known_aliases`), the field-type vocabulary, and model-vs-enum-vs-reference-data. Tags concepts `[current]`, `[current gap]`, `[planned]`, or `[future]`.
 7. [Frontend Architecture](frontend-architecture.md): UI layering, module/composition contracts, and AG2 port-over decisions.
 8. [`arrusted/ui` Public Theme Token Contract](ui-theme-tokens.md): versioned CSS custom property contract, stability guarantee, and override / font guidance for `arrusted/ui/styles.css`.
-9. [AG2 Reference](ag2-reference.md): product lessons and explicit non-port list.
-10. [AG2 Baseline Vocabulary](ag2-baseline-vocabulary.md): headcount schema template, HC subset, and intentional departures.
-11. [Import Principles](import-principles.md): public `arrusted/import*` contract for web-first CSV and integration imports, MCP App door, and drift handling.
-12. [Known Footguns](known-footguns.md): bounded V0 risks with explicit hardening triggers — substrate / contract layer.
-13. [Interaction Footguns](interaction-footguns.md): UX / interaction questions with multiple defensible answers; current behavior + deferred-debate triggers.
-14. [Release Plan](release-plan.md): `1.0` product release bar and workstream overview (see [roadmap.md](roadmap.md) for current execution state).
+9. [Import Principles](import-principles.md): public `arrusted/import*` contract for web-first CSV and integration imports, MCP App door, and drift handling.
+10. [Known Footguns](known-footguns.md): bounded V0 risks with explicit hardening triggers — substrate / contract layer.
+11. [Interaction Footguns](interaction-footguns.md): UX / interaction questions with multiple defensible answers; current behavior + deferred-debate triggers.
+12. [Release Plan](release-plan.md): `1.0` product release bar and workstream overview (see [roadmap.md](roadmap.md) for current execution state).
 
 ## Operations and Tooling
 
@@ -33,6 +33,12 @@ to Arrusted itself, see the [contributor guide](../AGENTS.md).
 
 - [Drafts and Agent Runs](guides/drafts-and-agent-runs.md): immutable draft replacement model (`drafts.replace` / `kernel_replace_draft_change_set`) and end-to-end typed agent-proposes, person-approves guide.
 
+## Historical references
+
+[AG2 product lessons](ag2-reference.md) and the
+[baseline vocabulary](ag2-baseline-vocabulary.md) explain earlier design
+choices and rejected terms. Use the contracts above for current behavior.
+
 ## Doc Roles
 
 - `roadmap.md` is the live roadmap and package disposition reference.
@@ -41,8 +47,6 @@ to Arrusted itself, see the [contributor guide](../AGENTS.md).
   artifacts and runtime APIs, integrated features, verification, and rollout sequencing.
 - `frontend-architecture.md` is the lasting reference doc for UI layering and the design-system port.
 - `ui-theme-tokens.md` is the public CSS custom property contract and stability guarantee for `arrusted/ui/styles.css`.
-- `ag2-reference.md` is the only place for AG2-specific rejected terms.
-- `ag2-baseline-vocabulary.md` records AG2 baseline vocabulary and explicit Autograph departures.
 - `import-principles.md` is the current contract for the agent-led CSV
   workspace: one transient human-editable draft, agent preparation, exact
   pending-Save recovery, one canonical atomic Save, and the public

@@ -16,6 +16,10 @@ across the human and agent paths that share a record.
   to the owning source. An export can have external consumers even when the
   starter never imports it. Use the [package README](packages/arrusted/arrusted/README.md)
   for installation, supported entry points and upgrade notes.
+- Check retained workspace packages such as `packages/currency-rates` and
+  `packages/engines/*` separately. External apps or templates can use them
+  directly even when no workspace imports them and `arrusted` does not
+  re-export them. Check their disposition before removing code.
 - Put repository operations in `.config/mise/tasks/` with substantial
   implementation in `.config/mise/scripts/repository/`. Keep starter tasks
   in `app/.config/mise/config.toml` and invoke them as `mise //app:<task>`.
