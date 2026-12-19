@@ -17,6 +17,20 @@ Pending drafts are **immutable** in their writes so every proposal remains audit
   4. Exact retries with the same `idempotencyKey` return the original replacement receipt.
 - Discarding a draft with `ops.drafts.discard(changeSetId, { reason })` stores `discard_reason` on `change_set` without overwriting the draft's original `notes`.
 
+## When the schema changes before approval
+
+Approval uses the current permissions and schema. A draft that explicitly
+sets a retired option needs correction, even if it sets the same value the
+record already held. An unrelated edit can carry that historical value
+forward. New required fields and uniqueness rules apply to the proposed
+records as a whole.
+
+If any write fails validation, the entire draft stays pending with its
+original diff. Use the reported field and effective date to prepare a
+replacement or discard the draft. An older draft without a record of which
+fields were written cannot be checked after a revision change. Replace it
+before approval.
+
 ## End-to-End Example: Agent Proposes, Person Reviews & Approves
 
 ```ts

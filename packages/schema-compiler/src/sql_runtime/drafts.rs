@@ -919,6 +919,81 @@ as $kernel$
   )
 $kernel$;
 
+-- Recheck only fields named by the proposal. In particular, setting an enum
+-- to its prior value is still a write; inheriting it in a snapshot is not.
+create or replace function kernel_draft_validate_fields(
+  active_schema jsonb, model jsonb, row_data jsonb, written jsonb
+)
+returns void language plpgsql stable
+as $kernel$
+declare
+  snapshot jsonb := kernel_apply_policy_record_values(
+    kernel_apply_snapshot(row_data, model), row_data->'custom_fields', row_data->'metadata', row_data->'many_relations'
+  );
+  field_id text;
+  definition jsonb;
+  target_model_id text;
+  is_custom boolean;
+  issue text;
+  problem text;
+begin
+  if jsonb_typeof(written) is distinct from 'array' then
+    perform kernel_draft_fail('contract_validation_failed',
+      'This older draft has no field history to check against the new schema. Replace or discard the draft.');
+  end if;
+  for field_id in select jsonb_array_elements_text(written) loop
+    select value into definition
+    from jsonb_array_elements((model->'fields') || coalesce(model->'many_relations','[]'::jsonb))
+    where value->>'id' = field_id;
+    is_custom := not found;
+    if is_custom then
+      select value into definition from jsonb_array_elements(active_schema->'custom_fields')
+      where value->>'model_id' = model->>'id' and value->>'field_id' = field_id;
+    end if;
+    if definition is null or coalesce(definition->>'lifecycle','active') <> 'active' then
+      issue := case when is_custom then 'archived_custom_field' else 'retired_write_field' end;
+      problem := 'is no longer writable';
+      exit;
+    end if;
+    if not (snapshot ? field_id) then continue; end if;
+    target_model_id := coalesce(definition->>'target_model', definition->>'target_model_id');
+    if target_model_id is not null and not exists (
+      select 1 from jsonb_array_elements(active_schema->'models')
+      where value->>'id'=target_model_id and coalesce(value->>'lifecycle','active')='active'
+    ) then
+      issue := 'retired_relation_target_model';
+      problem := 'references a model that is no longer available';
+      exit;
+    end if;
+    if definition->>'type' = 'enum' then
+      issue := kernel_apply_field_value_issue('enum',definition->'option_set',snapshot->field_id);
+      if issue is not null then
+        if is_custom then issue := replace(issue, 'enum_option', 'custom_enum_option'); end if;
+        problem := 'uses an option that is no longer available';
+        exit;
+      end if;
+    end if;
+  end loop;
+  -- Requiredness applies to the complete proposed version, including fields
+  -- that became required while the draft was pending.
+  if issue is null then
+    select value->>'id' into field_id from jsonb_array_elements(model->'fields')
+    where coalesce((value->>'required')::boolean,false)
+      and coalesce(value->>'lifecycle','active') = 'active'
+      and coalesce(snapshot->(value->>'id'),'null'::jsonb) = 'null'::jsonb
+    limit 1;
+    if found then issue := 'required_field_missing'; problem := 'is now required'; end if;
+  end if;
+  if issue is not null then
+    perform kernel_draft_fail('contract_validation_failed',
+      format('Field %s.%s %s. Replace or discard this draft.',model->>'id',field_id,problem),
+      jsonb_build_array(jsonb_build_object(
+        'path',format('%s.%s.%s.%s',model->>'id',row_data->>'record_id',row_data->>'effective_start',field_id),
+        'code',issue,'message',format('Field %s %s',field_id,problem))));
+  end if;
+end
+$kernel$;
+
 create or replace function kernel_draft_validate_unique(
   model jsonb,
   row_data jsonb,
@@ -1653,6 +1728,7 @@ declare
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
   unique_set jsonb; set_values jsonb;
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
+  active_revision_id bigint; written_fields_by_record jsonb;
   current_active_schema jsonb; active_model jsonb; immutable_baseline_row jsonb; immutable_violation_field text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
@@ -1706,7 +1782,7 @@ begin
       perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
     end if;
   end if;
-  select schema_revision_id, status, created_with_mode, created_order into revision_id, current_status, created_mode, draft_created_order
+  select schema_revision_id, status, created_with_mode, created_order, written_fields into revision_id, current_status, created_mode, draft_created_order, written_fields_by_record
   from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
   if current_status='mainline' and created_mode='draft' then
@@ -1758,6 +1834,12 @@ begin
     perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
   end if;
 
+  select id, schema into strict active_revision_id, current_active_schema
+  from schema_revision
+  where schema_revision.app_id = kernel_draft_api.app_id
+    and schema_revision.customer_id = kernel_draft_api.customer_id
+    and activated_at is not null;
+
   for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id' loop
     model := item->'model'; row_data := item->'row'; version_table := item->>'version_table';
     version_filter:=kernel_draft_model_filter(model,'v');
@@ -1781,15 +1863,30 @@ begin
     execute format('select effective_start from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s and stage=''mainline'' and effective_start>$4 order by effective_start limit 1', version_table,version_filter)
       into next_start using (row_data->>'record_id')::uuid, app_id, customer_id, (row_data->>'effective_start')::date;
     if (row_data->>'tombstones_record')::boolean and next_start is not null then perform kernel_draft_fail('timeline_conflict', format('tombstone for record `%s` at %s would precede a later mainline version', row_data->>'record_id', row_data->>'effective_start')); end if;
-    perform kernel_draft_validate_relations(schema_json, model, row_data, app_id, customer_id, (row_data->>'effective_start')::date, change_set_id);
+    if active_revision_id <> revision_id then
+      select value into active_model from jsonb_array_elements(current_active_schema->'models')
+      where value->>'id' = model->>'id';
+      if active_model is null or coalesce(active_model->>'lifecycle','active') <> 'active' then
+        perform kernel_draft_fail('contract_validation_failed',
+          format('Model %s is no longer writable. Replace or discard this draft.',model->>'id'));
+      end if;
+      model := active_model;
+      if not (row_data->>'tombstones_record')::boolean then
+        perform kernel_draft_validate_fields(current_active_schema, model, row_data,
+          written_fields_by_record #> array[model->>'id',row_data->>'record_id',row_data->>'effective_start']);
+      end if;
+    end if;
+    -- Use the pinned definitions for the resolved targets locked above.
+    -- A carried-forward archived relation is not a newly authored link.
+    perform kernel_draft_validate_relations(schema_json, item->'model', row_data, app_id, customer_id, (row_data->>'effective_start')::date, change_set_id);
     if next_start is null and not (row_data->>'tombstones_record')::boolean then
-      perform kernel_draft_validate_unique(model, row_data, version_table, app_id, customer_id, (row_data->>'record_id')::uuid);
       if not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and ((later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(row_data->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean))) then
-        for other in select value from jsonb_array_elements(draft_rows)
-          where value->'model'->>'id'=model->>'id'
-            and value->'row'->>'record_id'<>row_data->>'record_id'
-            and not (value->'row'->>'tombstones_record')::boolean
-            and not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=value->'row'->>'record_id' and ((later->'row'->>'effective_start')::date>(value->'row'->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(value->'row'->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean)))
+        perform kernel_draft_validate_unique(model, row_data, version_table, app_id, customer_id, (row_data->>'record_id')::uuid);
+        for other in select candidate from jsonb_array_elements(draft_rows) as candidates(candidate)
+          where candidate->'model'->>'id'=model->>'id'
+            and candidate->'row'->>'record_id'<>row_data->>'record_id'
+            and not (candidate->'row'->>'tombstones_record')::boolean
+            and not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=candidate->'row'->>'record_id' and ((later->'row'->>'effective_start')::date>(candidate->'row'->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(candidate->'row'->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean)))
         loop
           execute format('select effective_start from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s and stage=''mainline'' and effective_start>$4 order by effective_start limit 1',version_table,version_filter)
             into other_next_start using (other->'row'->>'record_id')::uuid,app_id,customer_id,(other->'row'->>'effective_start')::date;
@@ -1838,11 +1935,6 @@ begin
 
   -- Enforce the currently active schema's write-once (`mutable: false`) fields
   -- before promoting a draft staged under an earlier revision.
-  select schema into current_active_schema
-  from schema_revision
-  where schema_revision.app_id = kernel_draft_api.app_id
-    and schema_revision.customer_id = kernel_draft_api.customer_id
-    and activated_at is not null;
   if current_active_schema is not null then
     for item in
       select value from jsonb_array_elements(draft_rows)
@@ -1906,9 +1998,16 @@ begin
     model:=item->'model'; row_data:=item->'row'; version_table:=item->>'version_table'; version_filter:=kernel_draft_model_filter(model,'v');
     execute format('select v.id, v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and v.stage=''mainline'' and v.id<>$4 and v.effective_start<=$5 order by v.effective_start desc, case when v.tombstones_record then 2 when v.untombstones_record then 1 else 0 end desc, cs.applied_order desc, v.id desc limit 1', version_table,version_filter)
       into predecessor using (row_data->>'record_id')::uuid, app_id, customer_id, (row_data->>'id')::uuid, (row_data->>'effective_start')::date;
-    execute format('select effective_start from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s and stage=''mainline'' and id<>$4 and effective_start>$5 order by effective_start limit 1', version_table,version_filter)
-      into next_start using (row_data->>'record_id')::uuid, app_id, customer_id, (row_data->>'id')::uuid, (row_data->>'effective_start')::date;
-    if predecessor.id is not null and predecessor.effective_start=(row_data->>'effective_start')::date and not predecessor.tombstones_record and not predecessor.untombstones_record then new_end:=predecessor.effective_end; else new_end:=case when next_start is null then null else next_start-1 end; end if;
+    -- A later row in this proposal already bounds this interval. Promote it
+    -- with that end date so it never enters a live unique index temporarily.
+    execute format('select min(effective_start) from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s
+      and (stage=''mainline'' or (stage=''draft'' and change_set_id=$4)) and effective_start>$5', version_table,version_filter)
+      into next_start using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, (row_data->>'effective_start')::date;
+    new_end := next_start - 1;
+    if predecessor.id is not null and predecessor.effective_start=(row_data->>'effective_start')::date
+      and not predecessor.tombstones_record and not predecessor.untombstones_record then
+      new_end := least(new_end, predecessor.effective_end);
+    end if;
     if predecessor.id is not null then
       execute format('update %I set effective_end=case when effective_start=$2 then $2 else $2-1 end where id=$1 and app_id=$3 and customer_id=$4 and stage=''mainline''%s', version_table, kernel_draft_model_filter(model,''))
         using predecessor.id, (row_data->>'effective_start')::date, app_id, customer_id;

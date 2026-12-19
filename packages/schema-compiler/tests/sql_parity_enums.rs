@@ -25,6 +25,201 @@ const MATERIALIZATION_PLAN_HASH: &str =
     "9999999999999999999999999999999999999999999999999999999999999999";
 
 #[test]
+fn approval_checks_authored_values_without_revalidating_inherited_history() {
+    let Some(mut db) = EnumSqlDb::new("pending_retirement") else {
+        return;
+    };
+    let created = db.commit_operations(json!([
+        {"type":"create_enum_option","model_id":"employee","field_id":"status","option":option_json("seasonal","Seasonal",&[])},
+        {"type":"create_enum_option","model_id":"employee","field_id":"shirt_size","option":option_json("oversized","Oversized",&[])}
+    ]));
+    assert_eq!(created["ok"], true, "{created}");
+    let record_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+    let seed = json!({
+        "name": {"type":"text","value":"Sample"},
+        "status": {"type":"enum","value":"seasonal"}
+    });
+    let custom = json!([{"field_id":"shirt_size","type":"enum","value":"oversized"}]);
+    db.submit(
+        "mainline",
+        json!([{
+            "model_id":"employee","new_record_id":record_id,"effective_start":"2026-01-01",
+            "values":seed,"custom_fields":custom
+        }]),
+    );
+    let update = json!({
+        "model_id":"employee","record_key":{"type":"record_id","value":record_id},
+        "effective_start":"2026-02-01"
+    });
+    // Explicitly reselecting the same value is a write. A value comparison
+    // alone cannot distinguish it from the untouched fields in a rename.
+    let mut explicit = update.clone();
+    explicit["values"] = json!({"status":seed["status"]});
+    let mixed = db.submit(
+        "draft",
+        json!([{
+        "model_id":"employee","new_record_id":other_id,"effective_start":"2026-02-01",
+        "values":{"name":{"type":"text","value":"Other"}}
+    },explicit]),
+    );
+    let mut custom_update = update.clone();
+    custom_update["custom_fields"] = custom;
+    let custom_draft = db.submit("draft", json!([custom_update]));
+    let mut rename = update;
+    rename["values"] = json!({"name":{"type":"text","value":"Renamed"}});
+    let inherited = db.submit("draft", json!([rename]));
+    let before = db.draft_call("kernel_read_draft_change_set", mixed);
+    assert_eq!(before["ok"], true, "{before}");
+    let retired = db.commit_operations(json!([
+        {"type":"retire_enum_option","model_id":"employee","field_id":"status","option_id":"seasonal"},
+        {"type":"retire_enum_option","model_id":"employee","field_id":"shirt_size","option_id":"oversized"}
+    ]));
+    assert_eq!(retired["ok"], true, "{retired}");
+    for (id, code) in [
+        (mixed, "retired_enum_option"),
+        (custom_draft, "retired_custom_enum_option"),
+    ] {
+        let result = db.draft_call("kernel_approve_draft_change_set", id);
+        assert_eq!(
+            result["error"]["code"], "contract_validation_failed",
+            "{result}"
+        );
+        assert_eq!(result["error"]["details"][0]["code"], code, "{result}");
+        assert!(result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Replace or discard"));
+    }
+    assert_eq!(db.draft_call("kernel_read_draft_change_set", mixed), before);
+    assert_eq!(db.visible("employee").len(), 1, "no partial promotion");
+    let approved = db.draft_call("kernel_approve_draft_change_set", inherited);
+    assert_eq!(approved["ok"], true, "{approved}");
+    let visible = db.visible("employee");
+    assert_eq!(
+        visible[0].values[&FieldId::from("name")],
+        FieldValue::Text("Renamed".into())
+    );
+    assert_eq!(
+        visible[0].values[&FieldId::from("status")],
+        FieldValue::Enum(EnumOptionId::from("seasonal"))
+    );
+}
+
+#[test]
+fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
+    let Some(mut db) = EnumSqlDb::new("pending_fields") else {
+        return;
+    };
+    let write = |name: &str| {
+        json!({
+            "model_id":"employee","new_record_id":Uuid::new_v4(),"effective_start":"2026-01-01",
+            "values":{"name":{"type":"text","value":name},"status":{"type":"enum","value":"active"}}
+        })
+    };
+    let mut retired = write("Retired");
+    retired["values"]["fixed_status"] = json!({"type":"enum","value":"open"});
+    let retired = db.submit("draft", json!([retired]));
+    let mut missing = write("Missing");
+    missing["values"].as_object_mut().unwrap().remove("status");
+    let missing = db.submit("draft", json!([missing]));
+    let duplicate = db.submit("draft", json!([write("Duplicate"), write("Duplicate")]));
+    // Only the final open interval for each record must be unique.
+    let mut first = write("Reused");
+    let mut earlier = write("Reused");
+    // The other record promotes first, exercising the physical unique index.
+    first["new_record_id"] = json!("10000000-0000-4000-8000-000000000001");
+    earlier["new_record_id"] = json!("20000000-0000-4000-8000-000000000002");
+    let mut later = write("Current");
+    later["new_record_id"] = earlier["new_record_id"].clone();
+    later["effective_start"] = json!("2026-02-01");
+    let compatible = db.submit("draft", json!([first, earlier, later]));
+
+    let mut next = db.base_schema.clone();
+    next.version = SchemaVersion::from("2026-08-05");
+    let employee = next
+        .models
+        .iter_mut()
+        .find(|model| model.id.as_str() == "employee")
+        .unwrap();
+    for field in &mut employee.fields {
+        match field.id.as_str() {
+            "name" => field.is_unique = true,
+            "status" => field.required = true,
+            "fixed_status" => field.lifecycle = kernel::SchemaElementLifecycle::Retired,
+            _ => unreachable!(),
+        }
+    }
+    employee
+        .fields
+        .push(text_field("optional_note", false, false));
+    db.activate_compiled_base(next);
+    for (id, code) in [
+        (retired, "retired_write_field"),
+        (missing, "required_field_missing"),
+    ] {
+        let result = db.draft_call("kernel_approve_draft_change_set", id);
+        assert_eq!(result["error"]["details"][0]["code"], code, "{result}");
+    }
+    let conflict = db.draft_call("kernel_approve_draft_change_set", duplicate);
+    assert_eq!(
+        conflict["error"]["code"], "unique_field_conflict",
+        "{conflict}"
+    );
+    let approval = db.draft_call("kernel_approve_draft_change_set", compatible);
+    assert_eq!(approval["ok"], true, "{approval}");
+    assert_eq!(db.visible("employee").len(), 2);
+}
+
+#[test]
+fn approval_refuses_links_to_a_newly_retired_model() {
+    let Some(mut db) = EnumSqlDb::new("pending_relation") else {
+        return;
+    };
+    let mut base = db.base_schema.clone();
+    base.version = SchemaVersion::from("2026-08-06");
+    let employee = base
+        .models
+        .iter_mut()
+        .find(|model| model.id.as_str() == "employee")
+        .unwrap();
+    employee.fields.push(Field {
+        field_type: FieldType::Relation,
+        target_model: Some(ModelId::from("company")),
+        ..text_field("employer", false, false)
+    });
+    db.activate_compiled_base(base.clone());
+    let target = Uuid::new_v4();
+    db.submit(
+        "mainline",
+        json!([{
+            "model_id":"company","new_record_id":target,"effective_start":"2026-01-01",
+            "values":{"name":{"type":"text","value":"Example"}}
+        }]),
+    );
+    let proposal = db.submit(
+        "draft",
+        json!([{
+            "model_id":"employee","new_record_id":Uuid::new_v4(),"effective_start":"2026-01-01",
+            "values":{"name":{"type":"text","value":"Example"},
+            "employer":{"type":"relation","value":{"type":"record_id","value":target}}}
+        }]),
+    );
+    base.version = SchemaVersion::from("2026-08-07");
+    base.models
+        .iter_mut()
+        .find(|model| model.id.as_str() == "company")
+        .unwrap()
+        .lifecycle = kernel::SchemaElementLifecycle::Retired;
+    db.activate_compiled_base(base);
+    let reply = db.draft_call("kernel_approve_draft_change_set", proposal);
+    assert_eq!(
+        reply["error"]["details"][0]["code"], "retired_relation_target_model",
+        "{reply}"
+    );
+}
+
+#[test]
 fn declared_enum_value_round_trips_orphans_by_omission_and_lookup_kind_is_preserved() {
     let Some(mut db) = EnumSqlDb::new("enum_round_trip") else {
         return;
@@ -760,6 +955,34 @@ impl EnumSqlDb {
         };
         db.activate_revision(&base_schema, &json!({}), &base_schema, None);
         Some(db)
+    }
+
+    fn submit(&mut self, mode: &str, writes: Value) -> i64 {
+        trusted_human::bind(
+            &mut self.client,
+            "enum_app",
+            &self.customer_id,
+            "enum-parity",
+        );
+        let request = json!({"app_id":"enum_app","customer_id":self.customer_id,
+            "actor_id":"enum-parity","source_kind":"test","mode":mode,"writes":writes});
+        let reply = self.call("kernel_apply_change_set", request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["data"]["id"].as_i64().unwrap()
+    }
+
+    fn draft_call(&mut self, function: &str, id: i64) -> Value {
+        trusted_human::bind(
+            &mut self.client,
+            "enum_app",
+            &self.customer_id,
+            "enum-parity",
+        );
+        self.call(
+            function,
+            json!({"app_id":"enum_app","customer_id":self.customer_id,
+            "actor_id":"enum-parity","change_set_id":id}),
+        )
     }
 
     fn call(&mut self, function: &str, request: Value) -> Value {
