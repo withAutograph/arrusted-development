@@ -15,6 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -146,6 +147,17 @@ export function classifySubprocessDiagnostic(raw: string): string {
   return "";
 }
 
+async function readStderrPrefix(path: string, maxBytes: number): Promise<string> {
+  const handle = await open(path, "r");
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
 async function run(
   program: string,
   args: string[],
@@ -159,29 +171,28 @@ async function run(
         PATH: process.env.PATH,
         TMPDIR: process.env.TMPDIR,
       };
-  await new Promise<void>((done, reject) => {
-    const child = spawn(program, args, { env, stdio: ["ignore", "ignore", "pipe"] });
-    const chunks: Buffer[] = [];
-    let capturedBytes = 0;
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (capturedBytes < 1024) {
-        chunks.push(chunk.subarray(0, 1024 - capturedBytes));
-        capturedBytes += chunk.length;
-      }
+  // Redirect stderr to a private temp file rather than a pipe so an abrupt parent
+  // kill (e.g. SIGKILL) or large stderr output cannot trigger SIGPIPE in psql/pg_restore.
+  const stderrDir = await mkdtemp(join(tmpdir(), "arrusted-pg-stderr-"));
+  const stderrPath = join(stderrDir, "stderr.log");
+  const stderrHandle = await open(stderrPath, "w", 0o600);
+  try {
+    const code = await new Promise<number | null>((done, reject) => {
+      const child = spawn(program, args, { env, stdio: ["ignore", "ignore", stderrHandle.fd] });
+      child.once("error", () =>
+        reject(new Error(`Could not start ${program}. Check PostgreSQL client installation.`)),
+      );
+      child.once("close", (exitCode) => done(exitCode));
     });
-    child.once("error", () =>
-      reject(new Error(`Could not start ${program}. Check PostgreSQL client installation.`)),
-    );
-    child.once("close", (code) => {
-      if (code === 0) {
-        done();
-        return;
-      }
-      const diagnostic = classifySubprocessDiagnostic(Buffer.concat(chunks).toString("utf8"));
-      const detail = diagnostic ? ` (${diagnostic})` : "";
-      reject(new Error(`${program} failed (exit ${code}) during ${operation}.${detail}`));
-    });
-  });
+    if (code === 0) return;
+    await stderrHandle.close();
+    const diagnostic = classifySubprocessDiagnostic(await readStderrPrefix(stderrPath, 1024));
+    const detail = diagnostic ? ` (${diagnostic})` : "";
+    throw new Error(`${program} failed (exit ${code}) during ${operation}.${detail}`);
+  } finally {
+    await stderrHandle.close().catch(() => {});
+    await rm(stderrDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function digest(path: string) {
