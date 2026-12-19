@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   cpSync,
@@ -19,6 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
+import { chromium } from "playwright";
 import {
   detectHostCliTarget,
   packArrustedPackage,
@@ -28,6 +30,7 @@ import {
 } from "../../.config/mise/scripts/repository/pack-arrusted-packages";
 
 const databaseURL = process.env.KERNEL_TEST_DATABASE_URL;
+const firstRunBrowser = process.env.ARRUSTED_FIRST_RUN_BROWSER;
 const detectedHostCliTarget = detectHostCliTarget();
 if (process.env.CI && !databaseURL) {
   throw new Error("KERNEL_TEST_DATABASE_URL is required in CI to exercise clean-machine.test.ts.");
@@ -38,6 +41,7 @@ if (process.env.CI && !detectedHostCliTarget) {
   );
 }
 const suite = databaseURL && detectedHostCliTarget ? test : test.skip;
+const browserSuite = firstRunBrowser ? suite : test.skip;
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const expectedPackageVersion = (
@@ -155,6 +159,94 @@ async function waitForServer(origin: string, proc: ChildProcess): Promise<void> 
     await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error(`Timed out waiting for Next server at ${origin}. Stderr: ${stderr}`);
+}
+
+function installFirstRunTarballs(
+  directory: string,
+  manifest: {
+    [key: string]: unknown;
+    dependencies?: Record<string, string>;
+    overrides?: Record<string, string>;
+  },
+): void {
+  const arrustedTarball = path.join(tarballDir, `arrusted-${expectedPackageVersion}.tgz`);
+  const cliTarball = path.join(
+    tarballDir,
+    `arrusted-cli-${hostCliTarget}-${expectedPackageVersion}.tgz`,
+  );
+  writeFileSync(
+    path.join(directory, "package.json"),
+    JSON.stringify({
+      ...manifest,
+      dependencies: { ...manifest.dependencies, arrusted: `file:${arrustedTarball}` },
+      overrides: {
+        ...manifest.overrides,
+        [`@arrusted/cli-${hostCliTarget}`]: `file:${cliTarball}`,
+      },
+    }),
+  );
+  runClean("bun", ["install"], { cwd: directory });
+}
+
+async function verifyFirstRun(origin: string, email: string, password: string): Promise<void> {
+  const browser = await chromium.launch({ channel: firstRunBrowser });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1450, height: 940 } });
+    page.setDefaultTimeout(15_000);
+    const failures: string[] = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    page.on("response", (response) => {
+      const url = new URL(response.url());
+      if (url.origin === origin && response.status() >= 400) {
+        failures.push(`${response.status()} ${url.pathname}`);
+      }
+    });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const link = (name: string) => page.getByRole("link", { name, exact: true });
+    const visibleText = (text: string) =>
+      page.getByText(text, { exact: true }).filter({ visible: true });
+
+    await page.goto(origin);
+    await page.waitForURL(`${origin}/auth/sign-in`);
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await button("Sign in").click();
+    await page.getByRole("heading", { name: "Your tables" }).waitFor();
+
+    const original = "First-run note";
+    const updated = "First-run note approved";
+    await link("Overview").click();
+    await page.getByLabel("Title", { exact: true }).fill(original);
+    await page.getByLabel("Body", { exact: true }).fill("Synthetic first-run content");
+    await button("Save note").click();
+    await page.getByRole("status").filter({ hasText: "Note saved" }).waitFor();
+    await link("Open Notes").click();
+    await button("Open canvas").click();
+
+    const titleCell = (name: string) => page.getByRole("gridcell", { name, exact: true });
+    await titleCell(original).dblclick();
+    const editor = page.getByLabel("Title", { exact: true }).filter({ visible: true }).first();
+    await editor.fill(updated);
+    await editor.press("Enter");
+    await button("Save 1 change").click();
+
+    await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+    await page
+      .getByRole("cell")
+      .filter({ has: page.getByText(original, { exact: true }) })
+      .filter({ has: page.getByText(updated, { exact: true }) })
+      .waitFor();
+    await button("Approve draft").click();
+    await button("Confirm approve").click();
+    await visibleText("Drafts (0)").waitFor();
+    await page.getByRole("radio", { name: "Work", exact: true }).click();
+    await page.reload();
+    await titleCell(updated).waitFor();
+    expect(await titleCell(original).count()).toBe(0);
+    expect(failures).toEqual([]);
+  } finally {
+    await browser.close();
+  }
 }
 
 function consumerCueSchema(extraCompanyFields = ""): string {
@@ -1040,6 +1132,106 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         NEXT_PUBLIC_AG_GRID_LICENSE_KEY: "test-production-license-key",
       },
     });
+  },
+  240_000,
+);
+
+browserSuite(
+  "first-run browser: installed CLI creates a Notebook and its owner approves a grid edit",
+  async () => {
+    const launcher = path.join(scratchRoot, "launcher");
+    const notebook = path.join(scratchRoot, "notebook");
+    mkdirSync(launcher);
+    installFirstRunTarballs(launcher, { name: "first-run-launcher", private: true });
+    runClean(
+      path.join(launcher, "node_modules/.bin/arrusted"),
+      [
+        "create",
+        notebook,
+        "--name",
+        "Notebook",
+        "--brief",
+        "Track notes",
+        "--agent",
+        "codex",
+        "--deploy",
+        "no",
+        "--no-git",
+      ],
+      { cwd: launcher },
+    );
+    installFirstRunTarballs(
+      notebook,
+      JSON.parse(readFileSync(path.join(notebook, "package.json"), "utf8")),
+    );
+
+    const notebookDb = `${database}_notebook`;
+    const notebookRole = `${notebookDb}_app`;
+    const migrationUrl = new URL(ownerDatabaseUrl);
+    migrationUrl.pathname = `/${notebookDb}`;
+    const runtimeUrl = new URL(migrationUrl);
+    runtimeUrl.username = notebookRole;
+    runtimeUrl.password = rolePassword;
+    const port = await allocateFreePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const runtimeEnv = {
+      NODE_ENV: "production",
+      APP_DATABASE_URL: runtimeUrl.toString(),
+      BETTER_AUTH_URL: origin,
+      BETTER_AUTH_SECRET: authSecret,
+    };
+
+    await adminPool.query(`create database "${notebookDb}"`);
+    try {
+      runClean("bun", ["run", "compile"], { cwd: notebook });
+      runClean("bun", ["run", "migrate"], {
+        cwd: notebook,
+        env: { ...runtimeEnv, MIGRATION_DATABASE_URL: migrationUrl.toString() },
+      });
+      const email = "owner@notebook.test";
+      runClean("bun", ["run", "people", "add", email, "--org", "notebook"], {
+        cwd: notebook,
+        env: runtimeEnv,
+      });
+      const password = readFileSync(
+        path.join(notebook, `.local/credentials/public--${email}.txt`),
+        "utf8",
+      ).trim();
+      runClean("bun", ["run", "build"], { cwd: notebook, env: runtimeEnv });
+
+      const server = spawn(
+        path.join(notebook, "node_modules/.bin/next"),
+        ["start", "-p", String(port), "-H", "127.0.0.1"],
+        {
+          cwd: notebook,
+          env: makeCleanEnvironment(runtimeEnv),
+          stdio: ["ignore", "ignore", "pipe"],
+        },
+      );
+      try {
+        await waitForServer(origin, server);
+        const signUp = await fetch(`${origin}/api/auth/sign-up/email`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({
+            email: "visitor@notebook.test",
+            password: randomUUID(),
+            name: "Uninvited visitor",
+          }),
+        });
+        expect(await signUp.json()).toMatchObject({ code: "EMAIL_PASSWORD_SIGN_UP_DISABLED" });
+        await verifyFirstRun(origin, email, password);
+      } finally {
+        if (server.exitCode === null && server.signalCode === null) {
+          const stopped = once(server, "exit");
+          server.kill("SIGTERM");
+          await stopped;
+        }
+      }
+    } finally {
+      await adminPool.query(`drop database "${notebookDb}" with (force)`);
+      await adminPool.query(`drop role if exists "${notebookRole}"`);
+    }
   },
   240_000,
 );

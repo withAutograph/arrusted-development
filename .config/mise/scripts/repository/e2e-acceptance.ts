@@ -825,7 +825,8 @@ export async function runAllAcceptanceScenarios(
   }
 
   const scratchRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "arrusted-e2e-acceptance-")));
-  const tarballDir = path.join(scratchRoot, "tarballs");
+  const tarballDir =
+    process.env.ARRUSTED_ACCEPTANCE_TARBALL_DIR?.trim() || path.join(scratchRoot, "tarballs");
 
   try {
     console.log("Packing local arrusted and host CLI tarballs...");
