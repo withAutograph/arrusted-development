@@ -2006,17 +2006,19 @@ begin
   if not found then perform kernel_draft_fail('draft_status_conflict', format('draft change_set `%s` changed during approval', change_set_id)); end if;
   perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
 
-  for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id' loop
+  for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, (value->'row'->>'tombstones_record')::boolean, value->'row'->>'id' loop
     model:=item->'model'; row_data:=item->'row'; version_table:=item->>'version_table'; version_filter:=kernel_draft_model_filter(model,'v');
     execute format('select v.id, v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and v.stage=''mainline'' and v.id<>$4 and v.effective_start<=$5 order by v.effective_start desc, case when v.tombstones_record then 2 when v.untombstones_record then 1 else 0 end desc, cs.applied_order desc, v.id desc limit 1', version_table,version_filter)
       into predecessor using (row_data->>'record_id')::uuid, app_id, customer_id, (row_data->>'id')::uuid, (row_data->>'effective_start')::date;
-    -- A later row in this proposal already bounds this interval. Promote it
-    -- with that end date so it never enters a live unique index temporarily.
+    -- Bound the row before it enters a live unique index. A same-day
+    -- deletion sorts last and closes the preceding value on that day.
     execute format('select min(effective_start) from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s
-      and (stage=''mainline'' or (stage=''draft'' and change_set_id=$4)) and effective_start>$5', version_table,version_filter)
-      into next_start using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, (row_data->>'effective_start')::date;
-    new_end := next_start - 1;
-    if predecessor.id is not null and predecessor.effective_start=(row_data->>'effective_start')::date
+      and (stage=''mainline'' or (stage=''draft'' and change_set_id=$4))
+      and (effective_start>$5 or (stage=''draft'' and effective_start=$5 and tombstones_record and not $6))', version_table,version_filter)
+      into next_start using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, (row_data->>'effective_start')::date, (row_data->>'tombstones_record')::boolean;
+    new_end := case when next_start=(row_data->>'effective_start')::date then next_start else next_start-1 end;
+    if not (row_data->>'tombstones_record')::boolean
+      and predecessor.id is not null and predecessor.effective_start=(row_data->>'effective_start')::date
       and not predecessor.tombstones_record and not predecessor.untombstones_record then
       new_end := least(new_end, predecessor.effective_end);
     end if;

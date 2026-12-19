@@ -120,6 +120,17 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
     let mut retired = write("Retired");
     retired["values"]["fixed_status"] = json!({"type":"enum","value":"open"});
     let retired = db.submit("draft", json!([retired]));
+    let mut custom = write("Archived");
+    custom["custom_fields"] = json!([{"field_id":"shirt_size","type":"enum","value":"small"}]);
+    let archived = db.submit("draft", json!([custom]));
+    let no_history = db.submit("draft", json!([write("No history")]));
+    // Simulate a stored proposal without the per-record written-field mask.
+    db.client
+        .execute(
+            "update change_set set written_fields='{}'::jsonb where id=$1",
+            &[&no_history],
+        )
+        .unwrap();
     let mut missing = write("Missing");
     missing["values"].as_object_mut().unwrap().remove("status");
     let missing = db.submit("draft", json!([missing]));
@@ -138,6 +149,8 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
 
     let mut next = db.base_schema.clone();
     next.version = SchemaVersion::from("2026-08-05");
+    next.custom_fields[0].lifecycle = kernel::SchemaElementLifecycle::Retired;
+    next.custom_fields[0].archived_at = Some("2026-08-05T00:00:00Z".parse().unwrap());
     let employee = next
         .models
         .iter_mut()
@@ -157,6 +170,7 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
     db.activate_compiled_base(next);
     for (id, code) in [
         (retired, "retired_write_field"),
+        (archived, "archived_custom_field"),
         (blank, "blank_unique_text_value"),
         (missing, "required_field_missing"),
     ] {
@@ -168,9 +182,70 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
         conflict["error"]["code"], "unique_field_conflict",
         "{conflict}"
     );
+    let blocked = db.draft_call("kernel_approve_draft_change_set", no_history);
+    assert_eq!(
+        blocked["error"]["code"], "contract_validation_failed",
+        "{blocked}"
+    );
+    assert!(
+        blocked["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("field history"),
+        "{blocked}"
+    );
+    assert_eq!(
+        db.draft_call("kernel_read_draft_change_set", no_history)["ok"],
+        true
+    );
     let approval = db.draft_call("kernel_approve_draft_change_set", compatible);
     assert_eq!(approval["ok"], true, "{approval}");
     assert_eq!(db.visible("employee").len(), 2);
+}
+
+#[test]
+fn same_day_deletion_bounds_the_preceding_draft_value_before_unique_promotion() {
+    let Some(mut db) = EnumSqlDb::new("pending_delete") else {
+        return;
+    };
+    let id = Uuid::new_v4();
+    db.submit(
+        "mainline",
+        json!([
+            {"model_id":"employee","new_record_id":id,"effective_start":"2026-01-01",
+             "values":{"name":{"type":"text","value":"Original"}}},
+            {"model_id":"employee","new_record_id":Uuid::new_v4(),"effective_start":"2026-01-01",
+             "values":{"name":{"type":"text","value":"Taken"}}}
+        ]),
+    );
+    let key = json!({"type":"record_id","value":id});
+    let proposal = db.submit("draft",json!([
+        {"model_id":"employee","record_key":key,"effective_start":"2026-02-01",
+         "values":{"name":{"type":"text","value":"Taken"}}},
+        {"model_id":"employee","record_key":key,"effective_start":"2026-02-01","tombstones_record":true}
+    ]));
+    let mut next = db.base_schema.clone();
+    next.version = SchemaVersion::from("2026-08-08");
+    let employee = next
+        .models
+        .iter_mut()
+        .find(|model| model.id.as_str() == "employee")
+        .unwrap();
+    employee
+        .fields
+        .iter_mut()
+        .find(|field| field.id.as_str() == "name")
+        .unwrap()
+        .is_unique = true;
+    db.activate_compiled_base(next);
+    let result = db.draft_call("kernel_approve_draft_change_set", proposal);
+    assert_eq!(result["ok"], true, "{result}");
+    let ends: Vec<(bool,Option<NaiveDate>)> = db.client.query(
+        "select tombstones_record,effective_end from employee_version where change_set_id=$1 and stage='mainline' order by tombstones_record",
+        &[&proposal]
+    ).unwrap().iter().map(|row|(row.get(0),row.get(1))).collect();
+    assert_eq!(ends, [(false, Some(date("2026-02-01"))), (true, None)]);
+    assert_eq!(db.visible("employee").len(), 1);
 }
 
 #[test]
@@ -231,6 +306,13 @@ fn approval_refuses_links_to_a_newly_retired_model() {
             "effective_start":"2026-02-01","clear_fields":["past_employers"]
         }]),
     );
+    let deletion = db.submit(
+        "draft",
+        json!([{
+            "model_id":"company","record_key":{"type":"record_id","value":target},
+            "effective_start":"2026-02-01","tombstones_record":true
+        }]),
+    );
     base.version = SchemaVersion::from("2026-08-07");
     base.models
         .iter_mut()
@@ -242,6 +324,18 @@ fn approval_refuses_links_to_a_newly_retired_model() {
     assert_eq!(
         reply["error"]["details"][0]["code"], "retired_relation_target_model",
         "{reply}"
+    );
+    let blocked = db.draft_call("kernel_approve_draft_change_set", deletion);
+    assert_eq!(
+        blocked["error"]["code"], "contract_validation_failed",
+        "{blocked}"
+    );
+    assert!(
+        blocked["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Model company is no longer writable"),
+        "{blocked}"
     );
     let cleared = db.draft_call("kernel_approve_draft_change_set", clear);
     assert_eq!(cleared["ok"], true, "{cleared}");
