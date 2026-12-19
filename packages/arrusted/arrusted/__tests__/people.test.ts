@@ -584,16 +584,12 @@ describe("arrusted/auth server & people helpers", () => {
     ).toThrow(/Credential file kind/);
   });
 
-  test("createPasswordResetLink completes end-to-end Better Auth reset, revokes sessions, and rejects replay", async () => {
-    const databaseUrl = process.env.KERNEL_TEST_DATABASE_URL?.trim();
-    if (!databaseUrl) return;
-
+  const databaseUrl = process.env.KERNEL_TEST_DATABASE_URL?.trim();
+  const databaseTest = databaseUrl ? test : test.skip;
+  databaseTest("password reset revokes sessions and rejects replay", async () => {
     const authSchema = `auth_reset_${randomUUID().replace(/-/gu, "").slice(0, 12)}`;
     const pool = new Pool({ connectionString: databaseUrl, max: 2 });
-    const schemaSql = readFileSync(
-      path.resolve(import.meta.dirname, "../../core/assets/schema.sql"),
-      "utf8",
-    );
+    const schemaSql = readFileSync(new URL("../../../auth/schema.sql", import.meta.url), "utf8");
 
     try {
       await pool.query(`create schema "${authSchema}"`);
