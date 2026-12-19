@@ -129,7 +129,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint conda:postgresql
-      - run: CANVAS_HOST_POSTGRES=1 mise exec -- vp test --config packages/canvas-host/vite.config.ts --run
+      - run: mise run test:canvas-host
 
   developer-setup:
     name: Tooling (Developer setup)

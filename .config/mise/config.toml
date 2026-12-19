@@ -139,8 +139,12 @@ description = "Prove positive and representative vulnerable supply-chain fixture
 run = "mise exec -- bunx vitest run .config/mise/scripts/repository/supply-chain-security.test.ts --silent"
 
 [tasks.test]
-description = "Run package and kernel tests"
-depends = ["test:app", "test:kernel"]
+description = "Run package, PostgreSQL, and kernel tests"
+depends = ["test:app", "test:postgres", "test:kernel"]
+
+[tasks."test:postgres"]
+description = "Run PostgreSQL-backed package suites"
+depends = ["test:auth", "test:canvas-host", "test:currency-rates", "test:data-plane", "test:work-session-tools"]
 
 [tasks."test:app"]
 description = "Run package tests"
