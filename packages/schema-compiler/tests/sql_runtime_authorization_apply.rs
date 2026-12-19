@@ -361,12 +361,114 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
             client
                 .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
                 .map_err(|error| format!("repeat 0.3 install after retirement failed: {error}"))?;
+
+            // Verify restrictive function drops abort rather than CASCADE-deleting a
+            // consumer-owned view that depends on a retired function.
+            client
+                .batch_execute("reset session authorization;")
+                .map_err(|error| {
+                    format!("reset session auth for dependent view fixture: {error}")
+                })?;
+            client
+                .batch_execute(&format!(
+                    "create function kernel_query_visible_sql(jsonb) returns jsonb language sql immutable as $fn$ select $1 $fn$; \
+                     alter function kernel_query_visible_sql(jsonb) owner to \"{upgrade_owner}\"; \
+                     create view consumer_dependent_view as select kernel_query_visible_sql('{{}}'::jsonb) as payload; \
+                     alter view consumer_dependent_view owner to \"{upgrade_owner}\";"
+                ))
+                .map_err(|error| format!("seed consumer dependent view fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| {
+                    format!("assume upgrade owner for dependent view check: {error}")
+                })?;
+            let dep_err = client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .expect_err("restrictive drop must abort when a consumer view depends on a retired function");
+            let dep_msg = dep_err
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| dep_err.to_string());
+            assert!(
+                dep_msg.contains("cannot drop function") || dep_msg.contains("depends on"),
+                "unexpected dependent-view drop error: {dep_msg}"
+            );
+            let _ = client.batch_execute("rollback");
+            let view_preserved: bool = client
+                .query_one(
+                    "select to_regclass(format('%I.consumer_dependent_view', current_schema())) is not null",
+                    &[],
+                )
+                .map_err(|error| format!("verify consumer view preserved: {error}"))?
+                .get(0);
+            assert!(
+                view_preserved,
+                "consumer-owned dependent view must be preserved when upgrade aborts"
+            );
+
+            // Also verify a consumer-created trigger with a colliding trigger/table name
+            // (`lookup_migration_write_block` on `consumer_audit_record`) referencing a retired
+            // trigger function is NOT dropped and aborts the upgrade instead.
+            client
+                .batch_execute("reset session authorization;")
+                .map_err(|error| {
+                    format!("reset session auth for consumer trigger fixture: {error}")
+                })?;
+            client
+                .batch_execute(&format!(
+                    "drop view consumer_dependent_view; \
+                     drop function kernel_query_visible_sql(jsonb); \
+                     create table consumer_audit_record (id int); \
+                     alter table consumer_audit_record owner to \"{upgrade_owner}\"; \
+                     create function kernel_lookup_migration_block_legacy_write() returns trigger language plpgsql as $fn$ begin return new; end; $fn$; \
+                     alter function kernel_lookup_migration_block_legacy_write() owner to \"{upgrade_owner}\"; \
+                     create trigger lookup_migration_write_block before insert on consumer_audit_record for each row execute function kernel_lookup_migration_block_legacy_write();"
+                ))
+                .map_err(|error| format!("seed consumer dependent trigger fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| {
+                    format!("assume upgrade owner for consumer trigger check: {error}")
+                })?;
+            let trig_err = client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .expect_err("restrictive drop must abort when a consumer trigger depends on a retired trigger function");
+            let trig_msg = trig_err
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| trig_err.to_string());
+            assert!(
+                trig_msg.contains("cannot drop function") || trig_msg.contains("depends on"),
+                "unexpected consumer-trigger drop error: {trig_msg}"
+            );
+            let _ = client.batch_execute("rollback");
+            let trigger_preserved: bool = client
+                .query_one(
+                    "select exists(\
+                       select 1 from pg_trigger t \
+                       join pg_class c on c.oid = t.tgrelid \
+                       where c.relnamespace = current_schema()::regnamespace \
+                         and c.relname = 'consumer_audit_record' \
+                         and t.tgname = 'lookup_migration_write_block'\
+                     )",
+                    &[],
+                )
+                .map_err(|error| format!("verify consumer trigger preserved: {error}"))?
+                .get(0);
+            assert!(
+                trigger_preserved,
+                "consumer-owned trigger must be preserved when upgrade aborts"
+            );
             Ok(())
         })();
         let _ = client.batch_execute("rollback");
         let _ = client.batch_execute("reset session authorization");
         let _ = client.batch_execute(&format!(
-            "drop table if exists lookup_storage_authority; \
+            "drop table if exists consumer_audit_record; \
+             drop function if exists kernel_lookup_migration_block_legacy_write(); \
+             drop view if exists consumer_dependent_view; \
+             drop function if exists kernel_query_visible_sql(jsonb); \
+             drop table if exists lookup_storage_authority; \
              drop table if exists legacy_dept_record; \
              delete from lookup_record where id = '00000000-0000-0000-0000-000000000088'; \
              delete from schema_revision where version in ('legacy-lookup-check', 'legacy-entity-other-tenant', 'lookup-named-model', 'unactivated-entity-collision'); \

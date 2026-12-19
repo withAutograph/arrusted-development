@@ -4789,61 +4789,14 @@ begin
     );
   end if;
 
-  -- Clean up retired 0.2.x SQL entrypoints and tables on upgrade so upgraded
-  -- databases do not retain dead RPCs in pg_proc or obsolete gateway/migration tables.
-  foreach entrypoint in array array[
-    'kernel_query_visible_sql(jsonb)',
-    'kernel_prepare_visible_query(jsonb)',
-    'kernel_prepare_visible_query_unchecked(jsonb)',
-    'kernel_read_guarded_prepare_visible_query(jsonb)',
-    'kernel_validate_visible_query(jsonb)',
-    'kernel_validate_visible_query(text)',
-    'kernel_cleanup_visible_query()',
-    'kernel_cleanup_generated_visible_query()',
-    'kernel_lookup_has_typed_history(text,text,text)',
-    'kernel_read_assert_lookup_storage_authority(text,text,text)',
-    'kernel_apply_assert_lookup_storage_authority(text,text,text)',
-    'kernel_draft_assert_lookup_storage_authority(text,text,text)',
-    'kernel_draft_assert_schema_lookup_authority(jsonb,text,text)',
-    'kernel_lookup_migration_error(text,text,text)',
-    'kernel_lookup_migration_block_legacy_write()',
-    'kernel_lookup_migration_mark_generic_write()',
-    'kernel_lookup_migration_model_evidence(text,text,text,jsonb)',
-    'kernel_lookup_migration_snapshot(jsonb,jsonb)',
-    'kernel_lookup_storage_authority_error(text,text,text)',
-    'kernel_prepare_lookup_migration(jsonb)',
-    'kernel_validate_lookup_migration(jsonb)',
-    'kernel_activate_lookup_migration(jsonb)',
-    'kernel_lookup_migration_status(jsonb)',
-    'kernel_admit_http_request(jsonb)',
-    'kernel_admit_http_operation(jsonb)',
-    'kernel_http_mutation_guard(jsonb,text)',
-    'kernel_http_mutation_record(jsonb,jsonb,jsonb)',
-    'kernel_finish_http_request(jsonb)',
-    'kernel_prune_expired_http_requests()',
-    'kernel_prune_expired_http_requests(text,text)',
-    'kernel_http_body_apply_change_set(jsonb)',
-    'kernel_http_body_apply_change_set_in_transaction(jsonb)',
-    'kernel_http_body_update_draft_notes(jsonb)',
-    'kernel_http_body_discard_draft_change_set(jsonb)',
-    'kernel_http_body_replace_draft_change_set(jsonb)',
-    'kernel_http_body_approve_draft_change_set(jsonb)',
-    'kernel_http_body_revert_change_set(jsonb)',
-    'kernel_http_body_lookup_set_availability(jsonb)',
-    'kernel_http_body_lookup_transfer_alias(jsonb)',
-    'kernel_http_body_record_agent_run(jsonb)',
-    'kernel_http_body_update_agent_run_status(jsonb)'
-  ] loop
-    execute format('drop function if exists %I.%s cascade', schema_name, entrypoint);
-  end loop;
-
   -- Fail closed on 0.2.x -> 0.3 upgrades if lookup_storage_authority still contains
   -- non-generic rows or if any populated legacy typed lookup table has rows without
   -- generic authority in lookup_storage_authority. Temporarily disable forced RLS
   -- inside this transaction so non-BYPASSRLS installers inspect every tenant's rows
   -- (if this raises, the transaction rolls back all ALTER TABLE statements). Once
-  -- verified, lookup_storage_authority is dropped below so subsequent 0.3 installs
-  -- are idempotent without mutating table comments or retaining dead metadata.
+  -- verified, drop known kernel-owned legacy triggers from the authority inventory
+  -- and from lookup_version, drop retired functions restrictively (no CASCADE), and
+  -- drop lookup_storage_authority so subsequent 0.3 installs are idempotent.
   if to_regclass(format('%I.lookup_storage_authority', schema_name)) is not null then
     declare
       has_non_generic_lookup_authority boolean := false;
@@ -4854,6 +4807,7 @@ begin
       lookup_rec record;
       legacy_table text;
       has_unmigrated_legacy_rows boolean := false;
+      has_legacy_table_columns boolean := false;
     begin
       execute format('alter table %I.lookup_storage_authority no force row level security', schema_name);
       execute format('alter table %I.lookup_storage_authority disable row level security', schema_name);
@@ -4955,8 +4909,97 @@ begin
           execute format('alter table %I.schema_revision force row level security', schema_name);
         end if;
       end if;
+
+      -- Drop legacy write-block triggers only on relations positively recorded in
+      -- lookup_storage_authority so consumer tables with similar names are never touched.
+      select count(*) = 2 into has_legacy_table_columns
+      from information_schema.columns
+      where table_schema = schema_name
+        and table_name = 'lookup_storage_authority'
+        and column_name in ('legacy_record_table', 'legacy_version_table');
+      if has_legacy_table_columns then
+        for lookup_rec in execute format(
+          'select distinct t.tgname, c.relname
+           from %I.lookup_storage_authority a
+           cross join lateral (values (a.legacy_record_table), (a.legacy_version_table)) as lt(relname)
+           join pg_class c on c.relname = lt.relname
+           join pg_namespace cn on cn.oid = c.relnamespace and cn.nspname = %L
+           join pg_trigger t on t.tgrelid = c.oid and not t.tgisinternal and t.tgname = ''lookup_migration_write_block''
+           join pg_proc p on p.oid = t.tgfoid and p.proname = ''kernel_lookup_migration_block_legacy_write''
+           join pg_namespace pn on pn.oid = p.pronamespace and pn.nspname = %L',
+          schema_name, schema_name, schema_name
+        ) loop
+          execute format(
+            'drop trigger if exists %I on %I.%I',
+            lookup_rec.tgname, schema_name, lookup_rec.relname
+          );
+        end loop;
+      end if;
     end;
   end if;
+
+  if exists (
+    select 1
+    from pg_trigger t
+    join pg_class c on c.oid = t.tgrelid
+    join pg_namespace cn on cn.oid = c.relnamespace
+    join pg_proc p on p.oid = t.tgfoid
+    join pg_namespace pn on pn.oid = p.pronamespace
+    where not t.tgisinternal
+      and cn.nspname = schema_name
+      and c.relname = 'lookup_version'
+      and t.tgname = 'lookup_version_mark_generic_write'
+      and pn.nspname = schema_name
+      and p.proname = 'kernel_lookup_migration_mark_generic_write'
+  ) then
+    execute format('drop trigger if exists lookup_version_mark_generic_write on %I.lookup_version', schema_name);
+  end if;
+
+  foreach entrypoint in array array[
+    'kernel_query_visible_sql(jsonb)',
+    'kernel_prepare_visible_query(jsonb)',
+    'kernel_prepare_visible_query_unchecked(jsonb)',
+    'kernel_read_guarded_prepare_visible_query(jsonb)',
+    'kernel_validate_visible_query(jsonb)',
+    'kernel_validate_visible_query(text)',
+    'kernel_cleanup_visible_query()',
+    'kernel_cleanup_generated_visible_query()',
+    'kernel_lookup_has_typed_history(text,text,text)',
+    'kernel_read_assert_lookup_storage_authority(text,text,text)',
+    'kernel_apply_assert_lookup_storage_authority(text,text,text)',
+    'kernel_draft_assert_lookup_storage_authority(text,text,text)',
+    'kernel_draft_assert_schema_lookup_authority(jsonb,text,text)',
+    'kernel_lookup_migration_error(text,text,text)',
+    'kernel_lookup_migration_block_legacy_write()',
+    'kernel_lookup_migration_mark_generic_write()',
+    'kernel_lookup_migration_model_evidence(text,text,text,jsonb)',
+    'kernel_lookup_migration_snapshot(jsonb,jsonb)',
+    'kernel_lookup_storage_authority_error(text,text,text)',
+    'kernel_prepare_lookup_migration(jsonb)',
+    'kernel_validate_lookup_migration(jsonb)',
+    'kernel_activate_lookup_migration(jsonb)',
+    'kernel_lookup_migration_status(jsonb)',
+    'kernel_admit_http_request(jsonb)',
+    'kernel_admit_http_operation(jsonb)',
+    'kernel_http_mutation_guard(jsonb,text)',
+    'kernel_http_mutation_record(jsonb,jsonb,jsonb)',
+    'kernel_finish_http_request(jsonb)',
+    'kernel_prune_expired_http_requests()',
+    'kernel_prune_expired_http_requests(text,text)',
+    'kernel_http_body_apply_change_set(jsonb)',
+    'kernel_http_body_apply_change_set_in_transaction(jsonb)',
+    'kernel_http_body_update_draft_notes(jsonb)',
+    'kernel_http_body_discard_draft_change_set(jsonb)',
+    'kernel_http_body_replace_draft_change_set(jsonb)',
+    'kernel_http_body_approve_draft_change_set(jsonb)',
+    'kernel_http_body_revert_change_set(jsonb)',
+    'kernel_http_body_lookup_set_availability(jsonb)',
+    'kernel_http_body_lookup_transfer_alias(jsonb)',
+    'kernel_http_body_record_agent_run(jsonb)',
+    'kernel_http_body_update_agent_run_status(jsonb)'
+  ] loop
+    execute format('drop function if exists %I.%s', schema_name, entrypoint);
+  end loop;
 
   foreach entrypoint in array array[
     'kernel_http_operation_receipt',
