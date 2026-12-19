@@ -1230,7 +1230,13 @@ browserSuite(
       }
     } finally {
       await adminPool.query(`drop database "${notebookDb}" with (force)`);
-      await adminPool.query(`drop role if exists "${notebookRole}"`);
+      const { rows: roles } = await adminPool.query<{ rolname: string }>(
+        "select rolname from pg_roles where starts_with(rolname, $1)",
+        [`${notebookDb}_`],
+      );
+      for (const { rolname } of roles) {
+        await adminPool.query(`drop role if exists "${rolname.replaceAll('"', '""')}"`);
+      }
     }
   },
   240_000,
