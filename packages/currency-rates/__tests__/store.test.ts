@@ -11,17 +11,31 @@ const custom = {
 };
 function setup(rows: VisibleRecord[] = []) {
   const kernel = {
-    readVisibleRecords: vi.fn().mockResolvedValue(rows),
+    query: vi.fn().mockResolvedValue(rows),
     applyChangeSet: vi.fn().mockResolvedValue({ id: 1 } as AppliedChangeSet),
   };
-  return {
-    kernel,
-    store: createCurrencyRateStore({
-      kernel,
-      scope: { appId: "fx-test", customerId: "tenant-a" },
-      actorId: "editor",
-    }),
-  };
+  const authorize = vi.fn(async (_capability: string) => {});
+  const store = createCurrencyRateStore({
+    scope: { appId: "fx-test", customerId: "tenant-a" },
+    authorize,
+    transaction: async (run) =>
+      run({
+        actorId: "editor",
+        sourceKind: "human",
+        sourceRef: "rate-entry",
+        call: async (operation, input) => {
+          if (operation === "kernel_read_active_schema_revision")
+            return { schema: { version: "fixture-v1" } };
+          if (operation === "kernel_apply_change_set") return kernel.applyChangeSet(input);
+          if (operation !== "kernel_data_query") throw new Error(operation);
+          const [{ value }] = input.where as [{ value: string }];
+          return ((await kernel.query(input)) as VisibleRecord[]).filter(
+            (row) => row.record_id === value,
+          );
+        },
+      }),
+  });
+  return { kernel, store, authorize };
 }
 function row(origin: "custom" | "frankfurter", rate?: string): VisibleRecord {
   const id = exchangeRateRecordId(
@@ -41,6 +55,36 @@ function row(origin: "custom" | "frankfurter", rate?: string): VisibleRecord {
     },
   };
 }
+test("denied access stops before querying, writing or contacting a provider", async () => {
+  const { store, kernel, authorize } = setup();
+  authorize.mockRejectedValue(new Error("denied"));
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  await expect(store.read(request)).rejects.toThrow("denied");
+  await expect(store.history(request)).rejects.toThrow("denied");
+  await expect(store.saveCustom(custom, { idempotencyKey: "edit" })).rejects.toThrow("denied");
+  await expect(
+    store.importMonthly({ ...request, month: "2026-03" }, { fetch, idempotencyKey: "import" }),
+  ).rejects.toThrow("denied");
+  expect(authorize.mock.calls.flat()).toEqual([
+    "exchange_rate.list",
+    "exchange_rate.history",
+    "exchange_rate.update",
+    "exchange_rate.update",
+  ]);
+  expect(kernel.query).not.toHaveBeenCalled();
+  expect(kernel.applyChangeSet).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+test("a missing rate cannot turn update permission into create permission", async () => {
+  const { store, kernel, authorize } = setup();
+  authorize.mockResolvedValueOnce(undefined).mockRejectedValue(new Error("create denied"));
+  kernel.applyChangeSet.mockRejectedValueOnce({ code: "record_target_missing" });
+  await expect(store.saveCustom(custom, { idempotencyKey: "first" })).rejects.toThrow(
+    "create denied",
+  );
+  expect(authorize.mock.calls.flat()).toEqual(["exchange_rate.update", "exchange_rate.create"]);
+  expect(kernel.applyChangeSet).toHaveBeenCalledTimes(1);
+});
 test("custom writes use stable identity, tenant/actor scope and kernel versioning", async () => {
   const { store, kernel } = setup();
   await store.saveCustom(custom, { idempotencyKey: "save-1", expectedVersionId: "previous" });
@@ -49,6 +93,8 @@ test("custom writes use stable identity, tenant/actor scope and kernel versionin
     app_id: "fx-test",
     customer_id: "tenant-a",
     actor_id: "editor",
+    source_kind: "human",
+    source_ref: "rate-entry",
     mode: "mainline",
     idempotency_key: "save-1",
   });
@@ -92,17 +138,18 @@ test("live reads respect custom expiry, automatic fallback, and open-ended futur
     rate: "1.10",
     origin: "frankfurter",
   });
-  kernel.readVisibleRecords.mockResolvedValue([row("custom"), row("frankfurter", "1.15")]);
+  kernel.query.mockResolvedValue([row("custom"), row("frankfurter", "1.15")]);
   expect(resolveCurrencyRate(await store.read(request), request)).toMatchObject({
     rate: "1.15",
     origin: "frankfurter",
   });
-  expect(kernel.readVisibleRecords).toHaveBeenLastCalledWith({
-    app_id: "fx-test",
-    customer_id: "tenant-a",
-    model_id: "exchange_rate",
-    as_of: "2026-03-15",
-  });
+  expect(kernel.query).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      schema_version: "fixture-v1",
+      model_id: "exchange_rate",
+      as_of: "2026-03-15",
+    }),
+  );
 });
 test("failed provider preparation never writes; successful preparation uses a separate stable provider record", async () => {
   const { store, kernel } = setup();
@@ -118,7 +165,8 @@ test("failed provider preparation never writes; successful preparation uses a se
   await store.importMonthly({ ...request, month: "2026-03" }, options);
   expect(kernel.applyChangeSet.mock.calls[0]![0]).toMatchObject({
     actor_id: "editor",
-    source_kind: "data_import",
+    source_kind: "human",
+    source_ref: "rate-entry",
   });
   const frankfurterId = exchangeRateRecordId(
     { app_id: "fx-test", customer_id: "tenant-a" },
@@ -184,7 +232,7 @@ test("history jumps visible version boundaries, including empty custom transitio
     effective_start: "2026-03-10",
   };
   const { store, kernel } = setup();
-  kernel.readVisibleRecords.mockImplementation(async ({ as_of }: { as_of: string }) =>
+  kernel.query.mockImplementation(async ({ as_of }: { as_of: string }) =>
     [oldAutomatic, latestAutomatic, oldCustom, automaticTransition].filter(
       (version) =>
         version.effective_start <= as_of &&
@@ -199,23 +247,16 @@ test("history jumps visible version boundaries, including empty custom transitio
     ["1.3", "2026-02-01", "2026-03-09"],
     ["1.1", "2000-01-01", "2026-02-28"],
   ]);
-  expect(kernel.readVisibleRecords.mock.calls.map(([query]) => query.as_of)).toEqual([
+  expect([...new Set(kernel.query.mock.calls.map(([query]) => query.as_of))]).toEqual([
     "9999-12-31",
     "2026-03-09",
     "2026-02-28",
     "2026-01-31",
     "1999-12-31",
   ]);
-  expect(kernel.readVisibleRecords.mock.calls[0]![0]).not.toHaveProperty("record_ids");
-  expect(kernel.readVisibleRecords.mock.calls[1]![0].record_ids).toEqual([
-    exchangeRateRecordId(
-      { app_id: "fx-test", customer_id: "tenant-a" },
-      { sourceCurrency: "EUR", targetCurrency: "USD", origin: "frankfurter" },
-    ),
-    exchangeRateRecordId(
-      { app_id: "fx-test", customer_id: "tenant-a" },
-      { sourceCurrency: "EUR", targetCurrency: "USD", origin: "custom" },
-    ),
+  expect(kernel.query.mock.calls.slice(0, 2).map(([query]) => query.where[0].value)).toEqual([
+    row("custom").record_id,
+    row("frankfurter").record_id,
   ]);
   expect(kernel.applyChangeSet).not.toHaveBeenCalled();
 });
@@ -223,17 +264,13 @@ test("history jumps visible version boundaries, including empty custom transitio
 test("history handles missing pairs, identity, minimum dates, and malformed kernel periods", async () => {
   const { store, kernel } = setup();
   expect(await store.history(request)).toEqual([]);
-  kernel.readVisibleRecords.mockClear();
+  kernel.query.mockClear();
   expect(await store.history({ sourceCurrency: "USD", targetCurrency: "USD" })).toEqual([]);
-  expect(kernel.readVisibleRecords).not.toHaveBeenCalled();
-  kernel.readVisibleRecords.mockResolvedValue([
-    { ...row("frankfurter", "1.1"), effective_start: "0001-01-01" },
-  ]);
+  expect(kernel.query).not.toHaveBeenCalled();
+  kernel.query.mockResolvedValue([{ ...row("frankfurter", "1.1"), effective_start: "0001-01-01" }]);
   expect(await store.history(request)).toHaveLength(1);
-  expect(kernel.readVisibleRecords).toHaveBeenCalledTimes(1);
-  kernel.readVisibleRecords.mockResolvedValue([
-    { ...row("custom"), effective_start: "2026-02-30" },
-  ]);
+  expect(kernel.query).toHaveBeenCalledTimes(2);
+  kernel.query.mockResolvedValue([{ ...row("custom"), effective_start: "2026-02-30" }]);
   await expect(store.history(request)).rejects.toThrow(/date/);
 });
 
@@ -242,7 +279,7 @@ test("reads ignore malformed unrelated pairs but reject malformed matching rows"
   malformed.values.source_currency = { type: "text", value: "GBP" };
   const { store, kernel } = setup([malformed, row("frankfurter", "1.1")]);
   expect(resolveCurrencyRate(await store.read(request), request)).toMatchObject({ rate: "1.1" });
-  kernel.readVisibleRecords.mockResolvedValue([row("frankfurter")]);
+  kernel.query.mockResolvedValue([row("frankfurter")]);
   await expect(store.read(request)).rejects.toThrow("Invalid persisted exchange rate rate");
 });
 
@@ -281,7 +318,7 @@ test("opposite quotes share one record identity and are readable in both directi
   const inverse = row("custom", "0.8");
   inverse.values.source_currency = { type: "text", value: "USD" };
   inverse.values.target_currency = { type: "text", value: "EUR" };
-  kernel.readVisibleRecords.mockResolvedValue([inverse, row("frankfurter", "1.1")]);
+  kernel.query.mockResolvedValue([inverse, row("frankfurter", "1.1")]);
   expect(resolveCurrencyRate(await store.read(request), request)).toMatchObject({
     rate: "0.8",
     operation: "divide",
@@ -342,7 +379,10 @@ test("reads and history ignore stray rows written under a non-canonical UUID", a
     rate: "1.10",
     origin: "frankfurter",
   });
-  kernel.readVisibleRecords.mockResolvedValueOnce([stray, canonical]).mockResolvedValueOnce([]);
+  kernel.query
+    .mockResolvedValueOnce([stray, canonical])
+    .mockResolvedValueOnce([stray, canonical])
+    .mockResolvedValue([]);
   const historyRates = await store.history(request);
   expect(historyRates).toHaveLength(1);
   expect(historyRates[0]).toMatchObject({ rate: "1.10", origin: "frankfurter" });

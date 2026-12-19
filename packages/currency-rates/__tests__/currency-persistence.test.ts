@@ -88,22 +88,26 @@ beforeAll(async () => {
     databaseUrl: runtimeUrl.toString(),
     releaseDirectory: release.directory,
   });
-  store = createCurrencyRateStore({
-    kernel: runtime.operations,
-    scope: { appId, customerId },
-    actorId: "currency-proof",
-  });
+  store = createCurrencyRateStore(
+    runtime.dataContext({
+      actorId: "currency-proof",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
   otherRuntime = createGeneratedAppRuntime({
     appId,
     customerId: otherCustomerId,
     databaseUrl: otherRuntimeUrl.toString(),
     releaseDirectory: release.directory,
   });
-  otherStore = createCurrencyRateStore({
-    kernel: otherRuntime.operations,
-    scope: { appId, customerId: otherCustomerId },
-    actorId: "currency-proof-other",
-  });
+  otherStore = createCurrencyRateStore(
+    otherRuntime.dataContext({
+      actorId: "currency-proof-other",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
 }, 180000);
 
 afterAll(async () => {

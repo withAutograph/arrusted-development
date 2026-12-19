@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { FieldValue, RowVersionWrite, TenantScope, VisibleRecord } from "../contracts";
-import type { CanonicalKernelOperations } from "../kernel-client/postgres";
+import type { AppliedChangeSet, FieldValue, RowVersionWrite, VisibleRecord } from "../contracts";
+import type { DataContext } from "../generated-app-runtime/data";
 import {
   currencyPairKey,
   validateCurrencyDate,
@@ -51,16 +51,48 @@ export function exchangeRateRecordId(
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Bind only to a trusted, tenant-scoped server kernel client. This does not grant access. */
-export function createCurrencyRateStore(input: {
-  kernel: Pick<CanonicalKernelOperations, "readVisibleRecords" | "applyChangeSet">;
-  scope: TenantScope;
-  actorId: string;
-}) {
-  const { kernel, actorId } = input;
-  const scope = { app_id: input.scope.appId, customer_id: input.scope.customerId };
-  if (!scope.app_id || !scope.customer_id || !actorId)
-    throw new Error("Currency rates require a trusted tenant and actor");
+/** Use the host's authenticated context for scope, capabilities and attribution. */
+export function createCurrencyRateStore(context: DataContext) {
+  const scope = { app_id: context.scope.appId, customer_id: context.scope.customerId };
+  async function visibleRates(
+    pair: Pick<CurrencyRateRequest, "sourceCurrency" | "targetCurrency">,
+    asOf: string,
+  ): Promise<VisibleRecord[]> {
+    await context.authorize("exchange_rate.list");
+    return context.transaction(async (db) => {
+      await db.lockSchemaActivation?.();
+      const active = (await db.call("kernel_read_active_schema_revision", {})) as {
+        schema: { version: string };
+      };
+      const rows: VisibleRecord[] = [];
+      // Each pair has at most two canonical records. Point lookups cannot lose
+      // the requested rate behind a page of unrelated currency pairs.
+      for (const origin of ["custom", "frankfurter"] as const) {
+        const recordId = exchangeRateRecordId(scope, { ...pair, origin });
+        const result = (await db.call("kernel_data_query", {
+          model_id: "exchange_rate",
+          kind: "list",
+          schema_version: active.schema.version,
+          as_of: asOf,
+          where: [{ field: "$id", op: "eq", value: recordId }],
+          select: [
+            "$id",
+            "$version",
+            "$effectiveStart",
+            "$effectiveEnd",
+            "source_currency",
+            "target_currency",
+            "origin",
+            "rate",
+            "observation_date",
+          ],
+          limit: 1,
+        })) as VisibleRecord[];
+        rows.push(...result);
+      }
+      return rows;
+    });
+  }
   function validateWriteOptions(options: WriteOptions) {
     if (!options.idempotencyKey.trim()) throw new Error("An idempotency key is required");
   }
@@ -78,28 +110,33 @@ export function createCurrencyRateStore(input: {
   async function apply(
     planned: { recordId: string; write: Omit<RowVersionWrite, "record_key" | "new_record_id"> }[],
     options: WriteOptions,
-    sourceKind: string,
   ) {
     validateWriteOptions(options);
-    const submit = (asNew: boolean) =>
-      kernel.applyChangeSet({
-        ...scope,
-        actor_id: actorId,
-        source_kind: sourceKind,
-        idempotency_key: options.idempotencyKey,
-        mode: "mainline",
-        writes: planned.map(({ recordId, write }, index) => ({
-          ...write,
-          ...(asNew
-            ? { new_record_id: recordId }
-            : { record_key: { type: "record_id" as const, value: recordId } }),
-          // A correction guard belongs to the period being corrected. Boundary
-          // writes in the same atomic change set are derived from that correction.
-          ...(index === 0 && options.expectedVersionId
-            ? { expected_version_id: options.expectedVersionId }
-            : {}),
-        })),
-      });
+    const submit = async (asNew: boolean) => {
+      await context.authorize(asNew ? "exchange_rate.create" : "exchange_rate.update");
+      return context.transaction(
+        async (db) =>
+          (await db.call("kernel_apply_change_set", {
+            ...scope,
+            actor_id: db.actorId,
+            source_kind: db.sourceKind,
+            ...(db.sourceRef ? { source_ref: db.sourceRef } : {}),
+            idempotency_key: options.idempotencyKey,
+            mode: "mainline",
+            writes: planned.map(({ recordId, write }, index) => ({
+              ...write,
+              ...(asNew
+                ? { new_record_id: recordId }
+                : { record_key: { type: "record_id" as const, value: recordId } }),
+              // A correction guard belongs to the period being corrected. Boundary
+              // writes in the same atomic change set are derived from that correction.
+              ...(index === 0 && options.expectedVersionId
+                ? { expected_version_id: options.expectedVersionId }
+                : {}),
+            })),
+          })) as AppliedChangeSet,
+      );
+    };
     try {
       return await submit(false);
     } catch (error) {
@@ -126,11 +163,7 @@ export function createCurrencyRateStore(input: {
       validateCurrencyPair(request.sourceCurrency, request.targetCurrency);
       validateCurrencyDate(request.asOf);
       if (request.sourceCurrency === request.targetCurrency) return [];
-      const rows = await kernel.readVisibleRecords({
-        ...scope,
-        model_id: "exchange_rate",
-        as_of: request.asOf,
-      });
+      const rows = await visibleRates(request, request.asOf);
       return rows.flatMap((row) => {
         if (!matchesPair(row, request)) return [];
         if (!hasCanonicalRateIdentity(scope, row)) return [];
@@ -149,17 +182,12 @@ export function createCurrencyRateStore(input: {
     ): Promise<CurrencyRate[]> {
       validateCurrencyPair(pair.sourceCurrency, pair.targetCurrency);
       if (pair.sourceCurrency === pair.targetCurrency) return [];
+      await context.authorize("exchange_rate.history");
       let cursor = "9999-12-31";
-      let recordIds: string[] | undefined;
       const periods: CurrencyRate[] = [];
       const seen = new Set<string>();
       while (true) {
-        const rows = await kernel.readVisibleRecords({
-          ...scope,
-          model_id: "exchange_rate",
-          as_of: cursor,
-          ...(recordIds ? { record_ids: recordIds } : {}),
-        });
+        const rows = await visibleRates(pair, cursor);
         let latestStart: string | undefined;
         for (const row of rows) {
           if (!matchesPair(row, pair)) continue;
@@ -180,15 +208,6 @@ export function createCurrencyRateStore(input: {
             seen.add(identity);
             periods.push(rate);
           }
-        }
-        if (!recordIds) {
-          recordIds = [
-            ...new Set(
-              rows
-                .filter((row) => matchesPair(row, pair) && hasCanonicalRateIdentity(scope, row))
-                .map((row) => row.record_id),
-            ),
-          ];
         }
         if (!latestStart || latestStart === "0001-01-01") break;
         const previous = new Date(`${latestStart}T00:00:00.000Z`);
@@ -223,14 +242,14 @@ export function createCurrencyRateStore(input: {
       if (rate.effectiveEnd !== null) {
         writes.push(automaticBoundary(scope, rate, dayAfter(rate.effectiveEnd)));
       }
-      return apply(writes, options, "human");
+      return apply(writes, options);
     },
     useAutomatic(rate: Omit<CustomRateInput, "rate" | "effectiveEnd">, options: WriteOptions) {
       validateCurrencyPair(rate.sourceCurrency, rate.targetCurrency);
       validateCurrencyDate(rate.effectiveStart);
       if (rate.sourceCurrency === rate.targetCurrency)
         throw new Error("Same-currency conversion always uses 1");
-      return apply([automaticBoundary(scope, rate, rate.effectiveStart)], options, "human");
+      return apply([automaticBoundary(scope, rate, rate.effectiveStart)], options);
     },
     /** Explicit host-invoked preparation, once per needed pair/month; never invoked by read. */
     async importMonthly(
@@ -239,15 +258,15 @@ export function createCurrencyRateStore(input: {
     ) {
       validateCurrencyPair(request.sourceCurrency, request.targetCurrency);
       validateWriteOptions(options);
+      // Refuse unauthorized imports before contacting the provider.
+      await context.authorize("exchange_rate.update");
       const [sourceCurrency, targetCurrency] = currencyPairKey(request).split("/");
       const rate = await fetchFrankfurterMonthlyRate(
         { ...request, sourceCurrency: sourceCurrency!, targetCurrency: targetCurrency! },
         options,
       );
       if (!rate) return { status: "unavailable" as const };
-      // Host-requested public rate preparation uses the ordinary import path.
-      // Connected-account ingestion reserves "integration" for a provisioned service actor.
-      const receipt = await apply([rateWrite(scope, rate)], options, "data_import");
+      const receipt = await apply([rateWrite(scope, rate)], options);
       return { status: "imported" as const, rate, receipt };
     },
   };
