@@ -13,6 +13,7 @@ import {
   resolveBuildMetadataPath,
   resolvePlatformCliBinary,
 } from "../../../generated-app-runtime/compile-schema";
+import { buildWorkspaceSchemaCompiler } from "../../../generated-app-runtime/compiler-executable";
 import { createDataClient, type DataDefinition } from "../../../generated-app-runtime/data";
 import { verifyCheckedRelease } from "../../../generated-app-runtime/release-verification";
 import {
@@ -238,6 +239,15 @@ function resolveMigrationCompiler(
     const debugBin = path.join(root, "target/debug/schema-compiler");
     if (platformCompiler) {
       resolved = { executable: platformCompiler, prefixArgs: [], cwd: process.cwd() };
+    } else if (
+      isMonorepoCheckout &&
+      (process.env.CARGO_TARGET_DIR || process.env.CARGO_BUILD_TARGET)
+    ) {
+      resolved = {
+        executable: buildWorkspaceSchemaCompiler(root, process.env),
+        prefixArgs: [],
+        cwd: root,
+      };
     } else if (isMonorepoCheckout && existsSync(debugBin)) {
       resolved = { executable: debugBin, prefixArgs: [], cwd: root };
     } else if (isMonorepoCheckout) {

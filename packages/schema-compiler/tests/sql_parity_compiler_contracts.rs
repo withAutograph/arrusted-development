@@ -417,8 +417,12 @@ fn compiler_rejects_normalized_identifier_collisions() {
     schema.models[0]
         .fields
         .push(field("display-name", FieldType::Text));
+    let error = compile_schema(schema).unwrap_err();
+    assert!(error.to_string().contains(
+        "physical_name_collision at models[0].fields[2].id: field id `display-name` collides at physical column `display_name`"
+    ));
     assert_sql_error(
-        compile_schema(schema).unwrap_err(),
+        error,
         "normalized_field_id_collision",
         "models[0].fields[2].id",
         "field id `display-name` collides after identifier normalization",

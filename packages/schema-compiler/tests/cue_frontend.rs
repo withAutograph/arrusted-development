@@ -36,6 +36,196 @@ fn cue_example_compiles_to_normalized_schema_and_extras() {
 }
 
 #[test]
+fn cue_infers_expression_tags_from_unambiguous_operands() {
+    let source = include_str!("../../../docs/examples/schema-compiler/company.cue");
+    let inferred = source.replace(r#"type: "literal", value:"#, "value:");
+    let original = run_cue_fixture("explicit-expression", source);
+    let compiled = run_cue_fixture("inferred-expression", &inferred);
+
+    assert!(
+        original.status.success(),
+        "original expression must compile"
+    );
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert_eq!(compiled.stdout, original.stdout);
+}
+
+#[test]
+fn cue_reports_invalid_expressions_without_listing_rejected_variants() {
+    let source = include_str!("../../../docs/examples/schema-compiler/company.cue");
+    let malformed = source.replace(r#"field: "annual_revenue"}"#, "field: 12}");
+    let compiled = run_cue_fixture("invalid-expression", &malformed);
+    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+
+    assert!(!compiled.status.success());
+    assert!(
+        diagnostic.contains("manifest.models.0.derived_fields.0.expression"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("schema-cue-invalid-expression-"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+}
+
+#[test]
+fn cue_reports_each_invalid_field_type_once_with_its_source_location() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "invalid_field_types"
+  version: "v1"
+  models: [{
+    id: "item"
+    kind: "entity"
+    label: "Item"
+    fields: [
+      {id: "name", label: "Name", type: "strng"},
+      {id: "price", label: "Price", type: "numbber"},
+    ]
+  }]
+}"#;
+    let output = run_cue_fixture("invalid-field-types", source);
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    for (index, value) in ["strng", "numbber"].into_iter().enumerate() {
+        let path = format!("manifest.models.0.fields.{index}.type:");
+        let location = source
+            .lines()
+            .position(|line| line.contains(value))
+            .unwrap()
+            + 1;
+        let filename = format!(
+            "schema-cue-invalid-field-types-{}.cue:{location}:",
+            std::process::id()
+        );
+        assert!(
+            diagnostic.contains(&format!("{path} invalid field type \"{value}\"")),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic.matches(&path).count(), 1, "{diagnostic}");
+        assert!(diagnostic.contains(&filename), "{diagnostic}");
+    }
+    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+}
+
+#[test]
+fn cue_preserves_expression_tags_and_operand_errors() {
+    // Use a test-owned union that rejects the tag at CUE export.
+    let source = r#"package schema
+#SupportedExpression: close({type: "field", field: string}) | close({type: "literal", value: int})
+manifest: models: [{
+    derived_fields: [{expression: EXPRESSION}]
+}]
+"#;
+    for (expression, expected) in [
+        (
+            r#"#SupportedExpression & {type: "inverse_aggregate"}"#,
+            r#": invalid expression with type "inverse_aggregate""#,
+        ),
+        (
+            r#"{type: "inverse_aggregate"} & #SupportedExpression"#,
+            r#": invalid expression with type "inverse_aggregate""#,
+        ),
+        (
+            r#"#SupportedExpression & {type: "field", field: 12}"#,
+            ".field: conflicting values 12 and string",
+        ),
+    ] {
+        let output = run_cue_fixture(
+            "rejected-expression-type",
+            &source.replace("EXPRESSION", expression),
+        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+
+        assert!(!output.status.success());
+        let path = "manifest.models.0.derived_fields.0.expression";
+        assert!(
+            diagnostic.contains(&format!("{path}{expected}")),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn cue_preserves_nested_operand_errors_and_their_source_locations() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "invalid_expression"
+  customer_id: "base"
+  version: "v1"
+  models: [{id: "item", kind: "entity", label: "Item", fields: [{id: "name", label: "Name", type: "text"}]}]
+  constraints: [{
+    id: "item_name"
+    label: "Item name"
+    model: "item"
+    expression: {
+      type: "and"
+      expressions: [{type: "field_present", field: 12}]
+    }
+  }]
+}"#;
+    let operand_line = source
+        .lines()
+        .position(|line| line.contains("field: 12"))
+        .unwrap()
+        + 1;
+    for (label, tag, expected_diagnostic) in [
+        (
+            "invalid-nested-expression-operand",
+            "field_present",
+            "manifest.constraints.0.expression.expressions.0.field: conflicting values 12 and string",
+        ),
+        (
+            "invalid-nested-expression-tag",
+            "unknown_tag",
+            "manifest.constraints.0.expression.expressions.0: invalid expression",
+        ),
+    ] {
+        let compiled = run_cue_fixture(label, &source.replace("field_present", tag));
+        let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+        let location = format!(
+            "schema-cue-{label}-{}.cue:{operand_line}:",
+            std::process::id()
+        );
+
+        assert!(!compiled.status.success());
+        assert!(diagnostic.contains(expected_diagnostic), "{diagnostic}");
+        assert!(diagnostic.contains(&location), "{diagnostic}");
+        assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+    }
+}
+
+#[test]
+fn cue_reports_multiple_schema_validation_issues_with_their_paths() {
+    let compiled = run_cue_fixture(
+        "schema-validation-issues",
+        r#"package schema
+manifest: #AppManifest & {
+  app_id: " "
+  customer_id: " "
+  version: "v1"
+  models: []
+}"#,
+    );
+    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+
+    assert!(!compiled.status.success());
+    assert!(diagnostic.contains(" at app_id:"), "{diagnostic}");
+    assert!(diagnostic.contains(" at customer_id:"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("empty_models at models:"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
 fn cue_authorization_metadata_compiles_to_normalized_policy() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = r#"package schema
