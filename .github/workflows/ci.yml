@@ -53,7 +53,6 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint
-          cache_cargo: 'true'
       - run: mise run //app:compile
       - run: .config/mise/scripts/repository/run-workspace-check-lane.sh false lint:app check:types check:package-manifests check:tooling-layout check:github-actions check:konsistent check:konsistent-source check:vite-config-runtime-source check:mise-rust-cache-paths check:mise-rust-toolchain check:rust-validation-orchestration check:git-hook-gates check:test-quality-policy check:boundary-rule-proof check:design-system-branding
       - run: mise run check:workspace-imports
@@ -70,7 +69,6 @@ jobs:
         with:
           install_args: bun node rust cue hk actionlint
       - run: mise exec -- turbo run check --filter='./packages/*' --filter='./packages/*/*'
-      - run: mise exec -- playwright install --with-deps chromium
       - run: mise run test:app
       - run: mise run build:catalog
 
@@ -91,7 +89,6 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint
-          cache_cargo: ${{ matrix.group == 'runtime' && 'true' || 'false' }}
       - run: mise run test:app:platform
 
   postgres:
@@ -103,6 +100,7 @@ jobs:
         task:
           [
             test:auth,
+            test:canvas-host,
             test:work-session-tools,
             test:data-plane,
             test:currency-rates,
@@ -115,21 +113,8 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint conda:postgresql
-          cache_cargo: ${{ (matrix.task == 'test:work-session-tools' || matrix.task == 'test:data-plane') && 'true' || 'false' }}
+          cache_cargo: ${{ matrix.task == 'test:data-plane' && 'restore' || 'false' }}
       - run: mise run "${{ matrix.task }}"
-
-  canvas-postgres:
-    name: Database (Canvas Host)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/setup-workspace
-        with:
-          install_args: bun node rust cue hk actionlint conda:postgresql
-      - run: mise run test:canvas-host
 
   developer-setup:
     name: Tooling (Developer setup)
@@ -147,7 +132,6 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint conda:postgresql
-          cache_cargo: 'true'
       - uses: ./.github/actions/start-postgres
       - run: mise run check:package-manifests
       - run: mise exec -- vp test --run .config/mise/scripts/repository/pack-arrusted-packages.test.ts
@@ -184,7 +168,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint
-          cache_cargo: 'true'
+          cache_cargo: 'save'
       - run: mise run kernel:check
       - run: mise run lint:kernel
       - run: mise run kernel:test-workspace
@@ -204,7 +188,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint conda:postgresql
-          cache_cargo: 'true'
+          cache_cargo: 'restore'
       - uses: ./.github/actions/start-postgres
       - run: mise run schema:test-parity-runner
       - run: mise run --no-deps schema:test-parity
@@ -224,7 +208,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
         with:
           install_args: bun node rust cue hk actionlint conda:postgresql
-          cache_cargo: 'true'
+          cache_cargo: 'restore'
       - uses: ./.github/actions/start-postgres
       - run: mise run --no-deps schema:test-parity
 
@@ -238,7 +222,6 @@ jobs:
         packages,
         platform-fixtures,
         postgres,
-        canvas-postgres,
         developer-setup,
         security,
         kernel,
