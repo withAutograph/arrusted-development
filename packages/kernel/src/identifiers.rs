@@ -48,84 +48,7 @@ pub fn normalize_identifier(input: &str) -> Result<String, ValidationIssue> {
         ));
     }
 
-    if is_reserved_identifier(&output) {
-        return Err(ValidationIssue::new(
-            "",
-            "reserved_identifier",
-            format!("identifier `{output}` is reserved"),
-        ));
-    }
-
     Ok(output)
-}
-
-fn is_reserved_identifier(identifier: &str) -> bool {
-    // This catches common footguns before materialization. DDL still quotes all
-    // physical identifiers, so this list is a structured validation aid rather
-    // than the only SQL-safety barrier.
-    matches!(
-        identifier,
-        "all"
-            | "alter"
-            | "and"
-            | "any"
-            | "as"
-            | "asc"
-            | "between"
-            | "by"
-            | "case"
-            | "cast"
-            | "check"
-            | "constraint"
-            | "create"
-            | "current_user"
-            | "default"
-            | "delete"
-            | "desc"
-            | "distinct"
-            | "drop"
-            | "else"
-            | "end"
-            | "except"
-            | "exists"
-            | "false"
-            | "for"
-            | "foreign"
-            | "from"
-            | "group"
-            | "having"
-            | "in"
-            | "insert"
-            | "intersect"
-            | "into"
-            | "is"
-            | "join"
-            | "key"
-            | "limit"
-            | "not"
-            | "null"
-            | "on"
-            | "or"
-            | "order"
-            | "primary"
-            | "references"
-            | "returning"
-            | "select"
-            | "set"
-            | "session_user"
-            | "table"
-            | "then"
-            | "true"
-            | "union"
-            | "unique"
-            | "update"
-            | "user"
-            | "using"
-            | "values"
-            | "when"
-            | "where"
-            | "with"
-    )
 }
 
 pub fn bounded_physical_identifier(identifier: &str) -> String {
@@ -177,18 +100,16 @@ mod tests {
             normalize_identifier("model.id").unwrap_err().code,
             "invalid_identifier_character"
         );
+    }
+
+    #[test]
+    fn sql_keywords_use_the_same_normalization_as_other_identifiers() {
+        assert_eq!(normalize_identifier("select").unwrap(), "select");
         assert_eq!(
-            normalize_identifier("select").unwrap_err().code,
-            "reserved_identifier"
+            normalize_identifier("current-user").unwrap(),
+            "current_user"
         );
-        assert_eq!(
-            normalize_identifier("current-user").unwrap_err().code,
-            "reserved_identifier"
-        );
-        assert_eq!(
-            normalize_identifier("default").unwrap_err().code,
-            "reserved_identifier"
-        );
+        assert_eq!(normalize_identifier("Default").unwrap(), "default");
     }
 
     #[test]

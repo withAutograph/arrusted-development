@@ -868,7 +868,7 @@ Within a schema, a custom `field_id` is permanently reserved for its `(model_id,
 
 `app_id` and `customer_id` are opaque non-empty scope ids. They are persisted as text and are not normalized as SQL identifiers.
 
-Relation fields must declare `target_model`. Logical model, field, and change-type ids are the API contract. The kernel normalizes those ids to lowercase ASCII physical identifiers by trimming, converting whitespace/hyphen/underscore runs to `_`, rejecting unsupported characters and reserved SQL words, bounding to Postgres identifier limits, and collision-checking the normalized and bounded names.
+Relation fields must declare `target_model`. Logical model, field, and change-type ids are the API contract. The kernel normalizes those ids to lowercase ASCII physical identifiers by trimming, converting whitespace/hyphen/underscore runs to `_`, rejecting unsupported characters, bounding to Postgres identifier limits, and collision-checking the normalized and bounded names. SQL keywords such as `order`, `user`, and `group` are allowed because generated SQL quotes physical identifiers. Reserved row-version columns still cannot be used as field names.
 
 `number` and `money_rate.amount` use decimal values, not binary floating point. Decimal values serialize as JSON strings to preserve precision across Rust and TypeScript. `money_rate.currency` validates against the same pinned ISO 4217 tender-currency list as `iso_currency`; `money_rate.period` is one of `hourly`, `daily`, `weekly`, `monthly`, or `annual`.
 
