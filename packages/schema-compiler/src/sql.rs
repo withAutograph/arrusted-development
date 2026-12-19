@@ -832,6 +832,7 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
   source_ref text,
   idempotency_key text,
   request_fingerprint text,
+  replay_subjects jsonb,
   change_type_id text,
   notes text,
   discard_reason text,
@@ -928,6 +929,12 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
         SqlArtifactKind::Column,
         "change_set.written_fields",
         "alter table change_set add column if not exists written_fields jsonb",
+    );
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::Column,
+        "change_set.replay_subjects",
+        "alter table change_set add column if not exists replay_subjects jsonb",
     );
 
     for (table, name, expression) in [

@@ -326,6 +326,7 @@ reject `ifVersion` and `$version` selections, and creates never accept a guard.
 Update options also accept `clear` and `metadataPatch`.
 Deferred `model.writes` builders use the same argument order, with optional
 builder options; `operations.apply` supplies the batch date and idempotency key.
+The `ifVersion` option also works when `operations.apply` saves a draft.
 Create builder options can specify `id` and `metadataPatch`. There are no
 compatibility overloads for the previous nested `values` input.
 
