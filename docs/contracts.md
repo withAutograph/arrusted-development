@@ -984,6 +984,7 @@ change_set (
   source_ref text,
   idempotency_key text,
   request_fingerprint text,
+  replay_subjects jsonb,                       -- kernel-only identity bindings
   change_type_id text,
   notes text,
   discard_reason text,
@@ -1002,6 +1003,7 @@ Rules:
 - The persisted `schema_revision_id` is always non-null. The apply DTO may omit it; in that case the kernel resolves the active schema revision for `(app_id, customer_id)` before inserting `change_set`. When supplied, `schema_revision_id` must match the active revision for `(app_id, customer_id)` or fail as a stale-schema write.
 - `(app_id, customer_id, idempotency_key)` is unique when `idempotency_key` is not null.
 - Replays with the same idempotency key return the existing equivalent change_set. The kernel persists a request fingerprint to compare replay equivalence.
+- Authorized replays use the receipt's canonical relation targets and current grants. For writes that allocate an anonymous record or synthesize a lookup create, the kernel keeps the UUID binding and the field names supplied by synthesized writes. Legacy receipts whose original subjects cannot be identified still fail closed under a declared policy.
 - Reuse of the same idempotency key for a different request is an error.
 - `status` is the final lifecycle state of the envelope's model writes.
 - `created_with_mode` is immutable. It records whether the envelope was originally created through a direct-mainline lifecycle path or draft save; approval/discard APIs use it to reject ordinary mainline change_sets. Revert audit change_sets are direct-mainline envelopes distinguished by `source_kind = 'revert'`, not ordinary apply writes.
@@ -1074,6 +1076,7 @@ RowVersionWrite {
   model_id
   record_key?             -- optional for value creates; required for tombstone writes
   new_record_id?          -- permanent UUID for an explicit create; mutually exclusive with record_key
+  expected_version_id?   -- visible mainline version UUID for an existing-record write
   effective_start
   values?                 -- supplied declared values overwrite prior values
   clear_fields?           -- declared field ids to remove; disjoint from values
@@ -1099,6 +1102,8 @@ Tombstone and untombstone writes carry none of these value operations.
 The app/import/agent compiler may start from any product input. Kernel apply sees only row-version writes. Direct-mainline preparation resolves or reserves every subject, builds one request-local address-to-UUID map, and validates the complete planned effective-date/lifecycle state before physical version insertion. A direct-mainline relation may therefore target a planned explicit-UUID or external-key record regardless of request position, but only when that target is visible and non-tombstoned as of the referring write. Within a direct-mainline envelope, planned timelines are materialized deterministically by subject, effective date, and lifecycle; this is not a general dependency topological sort and request order is not a causal tiebreak.
 
 Draft writes retain envelope-order relation visibility. A target version must be written earlier in the draft before a later source may reference it; reserving the target record row alone does not make it visible. Dry runs follow the relation rule for the requested mode. Anonymous creates have no caller-addressable subject. If `provenance` is supplied, it is stored on the emitted version row.
+
+An existing-record update or deletion may supply `expected_version_id` in either mode. The kernel compares it with the mainline version visible at `effective_start` under the record locks and returns `version_conflict` when that version changed, is missing, or is a tombstone. A declared policy must authorize the write before the kernel discloses a conflict. If the record ID does not resolve in the tenant, a declared policy returns `authorization_denied` because there is no subject to authorize. A draft guard compares with mainline even when an earlier write in the same envelope supplies the draft's predecessor.
 
 All client data writes, including agent-produced writes, must enter through `ApplyChangeSet`. The agent runtime has its own `agent_run` ledger write path for audit/provenance, but that path cannot create, edit, tombstone, or approve client records.
 

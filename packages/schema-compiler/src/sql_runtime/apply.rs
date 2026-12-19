@@ -725,6 +725,7 @@ returns void language plpgsql volatile security invoker set search_path from cur
 as $kernel_apply$
 declare replay_set record; replay_schema jsonb; model jsonb; model_id text; version_table text; version_filter text := ''; row_json jsonb; old_row jsonb; old_values jsonb; new_values jsonb; fields jsonb; read_fields jsonb; operation text;
   replay_write jsonb;
+  replay_writes jsonb;
   replay_matches bigint;
   relation_field jsonb;
   target_record_id uuid;
@@ -732,22 +733,30 @@ declare replay_set record; replay_schema jsonb; model jsonb; model_id text; vers
   custom_entry jsonb;
   many_relation jsonb;
   many_target jsonb;
-  original_target jsonb;
   relation_key jsonb;
   receipt_values jsonb;
   relation_as_of date;
 begin
-  select schema_revision_id, created_with_mode, status, applied_order into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
+  select schema_revision_id, created_with_mode, status, applied_order, replay_subjects into replay_set from change_set where id = replay_change_set_id and app_id = app and customer_id = customer;
   if not found then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_change_set_missing', replay_change_set_id::text); end if;
   select schema into replay_schema from schema_revision where id = replay_set.schema_revision_id and app_id = app and customer_id = customer;
   if replay_schema is null then perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'schema_revision_id', 'replay_schema_missing', replay_set.schema_revision_id::text); end if;
+  -- Reattach anonymous UUIDs by original request ordinal. Synthesized lookup
+  -- creates also carry the value fields they supplied, without their data.
+  select coalesce(replay_set.replay_subjects->'lookups', '[]'::jsonb)
+      || jsonb_agg(case when replay_set.replay_subjects->'anonymous' ? (ordinal - 1)::text
+        then value || jsonb_build_object('new_record_id', replay_set.replay_subjects->'anonymous'->(ordinal - 1)::text)
+        else value end order by ordinal)
+  into replay_writes
+  from jsonb_array_elements(replay_request->'writes') with ordinality item(value, ordinal);
+  replay_request := jsonb_set(replay_request, '{writes}', replay_writes);
   for model in select value from jsonb_array_elements(coalesce(replay_schema->'models', '[]'::jsonb)) item(value) loop
     model_id := model->>'id';
     if model->>'kind' = 'lookup' then version_table := 'lookup_version'; version_filter := format(' and v.model_id=%L', model_id); else version_table := quote_ident(kernel_apply_identifier(kernel_apply_identifier(model_id) || '_version')); version_filter := ''; end if;
     for row_json in execute format('select to_jsonb(v) from %s v where v.change_set_id=$1 and v.app_id=$2 and v.customer_id=$3%s order by v.effective_start,v.id', version_table, version_filter) using replay_change_set_id, app, customer loop
       select count(*), (jsonb_agg(request_write.value))->0
       into replay_matches, replay_write
-      from jsonb_array_elements(coalesce(replay_request->'writes', '[]'::jsonb)) request_write(value)
+      from jsonb_array_elements(replay_writes) request_write(value)
       where request_write.value->>'model_id' = model_id
         and (
           request_write.value->>'new_record_id' = row_json->>'record_id'
@@ -803,7 +812,7 @@ begin
     for row_json in execute format('select to_jsonb(v) from %s v where v.change_set_id=$1 and v.app_id=$2 and v.customer_id=$3%s order by v.effective_start,v.id', version_table, version_filter) using replay_change_set_id, app, customer loop
       select count(*), (jsonb_agg(request_write.value))->0
       into replay_matches, replay_write
-      from jsonb_array_elements(coalesce(replay_request->'writes', '[]'::jsonb)) request_write(value)
+      from jsonb_array_elements(replay_writes) request_write(value)
       where request_write.value->>'model_id' = model_id
         and (
           request_write.value->>'new_record_id' = row_json->>'record_id'
@@ -869,18 +878,19 @@ begin
         select value from jsonb_array_elements(coalesce(model->'many_relations', '[]'::jsonb)) item(value)
         where coalesce(replay_write->'values', '{}'::jsonb) ? (value->>'id')
       loop
-        if replay_write->'values'->(many_relation->>'id')->>'type' <> 'relation_list'
-          or jsonb_typeof(row_json->'many_relations'->(many_relation->>'id')) <> 'array'
-          or jsonb_array_length(replay_write->'values'->(many_relation->>'id')->'value') <> jsonb_array_length(row_json->'many_relations'->(many_relation->>'id'))
+        if jsonb_typeof(row_json->'many_relations'->(many_relation->>'id')) is distinct from 'array'
+          or (case when replay_write ? '__kernel_lookup_or_create' then
+            (replay_write->'values'->>(many_relation->>'id'))::integer
+              is distinct from jsonb_array_length(row_json->'many_relations'->(many_relation->>'id'))
+          else replay_write->'values'->(many_relation->>'id')->>'type' is distinct from 'relation_list'
+            or jsonb_array_length(replay_write->'values'->(many_relation->>'id')->'value')
+              is distinct from jsonb_array_length(row_json->'many_relations'->(many_relation->>'id'))
+          end)
         then
           perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_relation_target_missing', many_relation->>'id');
         end if;
-        for original_target, many_target in
-          select original_item.value, persisted_item.value
-          from jsonb_array_elements(replay_write->'values'->(many_relation->>'id')->'value') with ordinality original_item(value, ordinal)
-          join jsonb_array_elements(row_json->'many_relations'->(many_relation->>'id')) with ordinality persisted_item(value, ordinal)
-            using (ordinal)
-          order by ordinal
+        for many_target in
+          select value from jsonb_array_elements(row_json->'many_relations'->(many_relation->>'id'))
         loop
           begin
             target_record_id := (case when jsonb_typeof(many_target)='string' then many_target#>>'{}' else many_target->>'value' end)::uuid;
@@ -2270,6 +2280,7 @@ declare
   request_mode text;
   writes jsonb;
   original_writes jsonb;
+  replay_subjects jsonb;
   fingerprint text;
   existing record;
   change_type jsonb;
@@ -2735,9 +2746,6 @@ begin
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].new_record_id', 'conflicting_write_subject', 'writes must identify either an existing subject or a new record, not both');
     end if;
     if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
-      if request_mode <> 'mainline' then
-        perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].expected_version_id', 'version_precondition_requires_mainline', 'version preconditions are supported only for mainline writes');
-      end if;
       if jsonb_typeof(write->'expected_version_id') <> 'string' then
         perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].expected_version_id', 'invalid_expected_version_id', 'expected_version_id must be a UUID');
       end if;
@@ -2904,7 +2912,16 @@ begin
         perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
       end if;
       if record_id is null then
-        perform kernel_apply_fail('record_target_missing', 'record key `' || kernel_apply_record_key_debug(record_key) || '` did not resolve');
+        if write->>'expected_version_id' is null then
+          perform kernel_apply_fail('record_target_missing', 'record key `' || kernel_apply_record_key_debug(record_key) || '` did not resolve');
+        end if;
+        -- A declared policy requires an actual subject before disclosing a guard conflict.
+        if policy_declared and not installer_seed then
+          perform kernel_apply_fail(
+            'authorization_denied', 'Write is not authorized',
+            'writes[' || write_index || ']', 'write_not_authorized', model_id
+          );
+        end if;
       end if;
     else
       record_id := gen_random_uuid();
@@ -2989,6 +3006,9 @@ begin
         end loop;
       end if;
     end if;
+    if record_id is null then
+      perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
+    end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);
     subject_map := subject_map || jsonb_build_object(model_id || ':record_id:' || record_id, record_id::text);
     lock_map := lock_map || jsonb_build_object(model_id || ':' || record_id, jsonb_build_object('model_id', model_id, 'record_id', record_id));
@@ -3013,6 +3033,25 @@ begin
       execute query_sql using record_id, app_id, customer_id, effective_start into row_json;
     end if;
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
+
+    -- Check source identity visibility before resolving relations. The write
+    -- itself is authorized below against the locked, composed images.
+    if policy_declared and not installer_seed and write->>'expected_version_id' is not null then
+      policy_read_fields := jsonb_build_array('$id');
+      policy_old_values := case when row_json is null then null else
+        kernel_apply_policy_record_values(
+          kernel_apply_snapshot(row_json, model), row_json->'custom_fields',
+          row_json->'metadata', row_json->'many_relations'
+        ) end;
+      if not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
+        or not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values)
+      then
+        perform kernel_apply_fail(
+          'authorization_denied', 'Write is not authorized',
+          'writes[' || write_index || ']', 'write_not_authorized', model_id
+        );
+      end if;
+    end if;
 
     -- Incoming and inherited relation targets join the canonical lock set.
     for relation_field in select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) item(value) where value->>'type' = 'relation' loop
@@ -3248,10 +3287,10 @@ begin
       execute format('select to_jsonb(v) || jsonb_build_object(''__applied_order'',cs.applied_order) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id and cs.status=''mainline'' and cs.applied_order is not null where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table)
         using record_id, app_id, customer_id, effective_start into rechecked_json;
     end if;
-    if not policy_declared and write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
+    if (not policy_declared or installer_seed) and write->>'expected_version_id' is not null then
       expected_version_id := (write->>'expected_version_id')::uuid;
-      if rechecked_json is null
-        or (rechecked_json->>'id')::uuid is distinct from expected_version_id
+      if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+        or (rechecked_json->>'tombstones_record')::boolean
       then
         perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
       end if;
@@ -3290,8 +3329,26 @@ begin
     insert into change_set(id,app_id,customer_id,schema_revision_id,created_with_mode,status,actor_id,source_kind,source_ref,idempotency_key,request_fingerprint,change_type_id,notes,created_order,applied_order,applied_at)
     values(change_set_id,app_id,customer_id,active_revision,request_mode,request_mode,request->>'actor_id',source_kind,source_ref,idempotency_key,fingerprint,change_type_id,request->>'notes',lifecycle_order,case when request_mode='mainline' then lifecycle_order end,applied_at);
   else
-    insert into change_set(app_id,customer_id,schema_revision_id,created_with_mode,status,actor_id,source_kind,source_ref,idempotency_key,request_fingerprint,change_type_id,notes,created_order,applied_order,applied_at)
-    values(app_id,customer_id,active_revision,request_mode,request_mode,request->>'actor_id',source_kind,source_ref,idempotency_key,fingerprint,change_type_id,request->>'notes',lifecycle_order,case when request_mode='mainline' then lifecycle_order end,applied_at)
+    if idempotency_key is not null then
+      -- Lookup preparation prepends synthesized writes and preserves authored
+      -- order. Store only subjects missing from the original fingerprint.
+      select nullif(jsonb_strip_nulls(jsonb_build_object(
+        'anonymous', jsonb_object_agg(
+          (ordinal - 1 - (jsonb_array_length(writes) - jsonb_array_length(original_writes)))::text,
+          subject_map->(ordinal - 1)::text
+        ) filter (where value->>'record_key' is null and value->>'new_record_id' is null),
+        'lookups', jsonb_agg(jsonb_build_object(
+          'model_id', value->'model_id', 'new_record_id', value->'new_record_id',
+          'effective_start', value->'effective_start', '__kernel_lookup_or_create', true,
+          'values', (select jsonb_object_agg(entry.field_id, case when entry.typed_value->>'type' = 'relation_list'
+            then jsonb_array_length(entry.typed_value->'value') else 0 end)
+            from jsonb_each(value->'values') entry(field_id, typed_value))
+        ) order by ordinal) filter (where value ? '__kernel_lookup_or_create')
+      )), '{}'::jsonb) into replay_subjects
+      from jsonb_array_elements(writes) with ordinality item(value, ordinal);
+    end if;
+    insert into change_set(app_id,customer_id,schema_revision_id,created_with_mode,status,actor_id,source_kind,source_ref,idempotency_key,request_fingerprint,replay_subjects,change_type_id,notes,created_order,applied_order,applied_at)
+    values(app_id,customer_id,active_revision,request_mode,request_mode,request->>'actor_id',source_kind,source_ref,idempotency_key,fingerprint,replay_subjects,change_type_id,request->>'notes',lifecycle_order,case when request_mode='mainline' then lifecycle_order end,applied_at)
     returning id into change_set_id;
     -- Open canvases re-read when published data or the scope's drafts change;
     -- delivered on commit, no data.
@@ -3328,6 +3385,7 @@ begin
     end if;
     record_id := (subject_map->>write_index::text)::uuid;
     effective_start := (write->>'effective_start')::date;
+    expected_version_id := (write->>'expected_version_id')::uuid;
     tombstone := coalesce((write->>'tombstones_record')::boolean,false);
     values_json := write->'values';
     custom_fields_json := write->'custom_fields';
@@ -3356,7 +3414,7 @@ begin
       execute format('select effective_start from %s where record_id=$1 and app_id=$2 and customer_id=$3 and change_set_id=$4 and stage=''draft'' and effective_start>$5%s order by effective_start limit 1',version_table,version_model_filter)
         using record_id,app_id,customer_id,change_set_id,effective_start into next_start;
       if next_start is not null then perform kernel_apply_fail('timeline_conflict','draft change_set `' || change_set_id || '` already has a later version for record `' || record_id || '` at ' || next_start || '; submit same-record draft writes in effective_start order'); end if;
-    elsif tombstone then
+    elsif tombstone and expected_version_id is null then
       execute format('select exists(select 1 from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'' and effective_start=$4 and tombstones_record=true and untombstones_record=false%s)',version_table,version_model_filter)
         using record_id,app_id,customer_id,effective_start into planned_visible;
       if planned_visible then perform kernel_apply_fail('timeline_conflict','record `' || record_id || '` already has a mainline version at ' || effective_start); end if;
@@ -3371,7 +3429,10 @@ begin
       if predecessor_json->'effective_end' <> 'null'::jsonb then predecessor_end := (predecessor_json->>'effective_end')::date; end if;
     predecessor_tombstone := coalesce((predecessor_json->>'tombstones_record')::boolean,false);
     end if;
-    if predecessor_tombstone and not tombstone then perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start); end if;
+    -- A guarded write must authorize and check its baseline before reporting a tombstone.
+    if predecessor_tombstone and not tombstone and expected_version_id is null then
+      perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start);
+    end if;
     predecessor_snapshot := kernel_apply_snapshot(predecessor_json,model);
     snapshot := predecessor_snapshot;
     for field_id in select jsonb_array_elements_text(clear_fields_json) loop
@@ -3733,15 +3794,19 @@ begin
           'writes[' || write_index || ']', 'write_not_authorized', model_id
         );
       end if;
-      if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
-        expected_version_id := (write->>'expected_version_id')::uuid;
+      if expected_version_id is not null then
         rechecked_json := rechecked_map->write_index::text;
-        if rechecked_json is null
-          or (rechecked_json->>'id')::uuid is distinct from expected_version_id
+        -- A preceding write can supply the predecessor for authorization; the
+        -- guard still compares against the locked, pre-apply mainline baseline.
+        if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+          or (rechecked_json->>'tombstones_record')::boolean
         then
           perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
         end if;
       end if;
+    end if;
+    if predecessor_tombstone and not tombstone then
+      perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start);
     end if;
 
     if not tombstone then

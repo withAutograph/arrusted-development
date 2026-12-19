@@ -317,6 +317,46 @@ fn schema_revision_validation_rejects_missing_metadata_columns_via_generated_ins
 }
 
 #[test]
+fn schema_revision_validation_requires_nullable_replay_subjects_via_generated_installer() {
+    let Some(mut harness) = Harness::new("replay_subjects_column") else {
+        return;
+    };
+    let schema = harness.schema_for("tenant_a", "2026-08-04.base");
+    harness.activate(&schema, hash('a'));
+    assert_ok_true(&validate(&mut harness.client, &schema));
+
+    for (introduce_drift, restore_column) in [
+        (
+            "drop column replay_subjects",
+            "add column replay_subjects jsonb",
+        ),
+        (
+            "alter column replay_subjects type text",
+            "alter column replay_subjects type jsonb using replay_subjects::jsonb",
+        ),
+        (
+            "alter column replay_subjects set not null",
+            "alter column replay_subjects drop not null",
+        ),
+    ] {
+        harness
+            .client
+            .batch_execute(&format!("alter table change_set {introduce_drift}"))
+            .expect("introduce drift to the replay-subject column");
+        assert_schema_drift(
+            &validate(&mut harness.client, &schema),
+            "change_set.replay_subjects",
+            "expected a nullable jsonb column",
+        );
+        harness
+            .client
+            .batch_execute(&format!("alter table change_set {restore_column}"))
+            .expect("restore the expected replay-subject column");
+        assert_ok_true(&validate(&mut harness.client, &schema));
+    }
+}
+
+#[test]
 fn schema_revision_validation_rejects_drifted_effective_schema_json_via_generated_installer() {
     let Some(mut harness) = Harness::new("schema_json_drift") else {
         return;
