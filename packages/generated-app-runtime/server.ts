@@ -137,29 +137,10 @@ export async function setupGeneratedAppLocal(
   await installGeneratedAppRelease(input, true, "local");
 }
 
-/** Operator-owned hosted installation never copies a source release's demo seeds. */
-export async function installGeneratedAppProduction(
-  input: GeneratedAppScope & { databaseUrl: string; releaseDirectory: string; sourceCue?: string },
-): Promise<{ releaseId: string; artifactHash: string }> {
-  return installGeneratedAppRelease(input, false, "operator");
-}
-
-/** Only the protected operator supplies these identities, independently of release files. */
-export type ProtectedInstallationAuthority = {
-  releaseId: string;
-  artifactHash: string;
-  manifestHash: string;
-  sqlBundleHash: string;
-  checkConnection(client: PoolClient): Promise<void>;
-  beforeEffect(): Promise<void>;
-  afterInstall?(client: PoolClient): Promise<void>;
-};
-
 /** Prepare an explicit tenant set before one atomic app-base activation. */
 export async function installGeneratedAppRuntime(input: {
   appId: string;
   customerIds: readonly string[];
-  authority?: ProtectedInstallationAuthority;
   databaseUrl: string;
   releaseDirectory: string;
   sourceCue?: string;
@@ -168,6 +149,9 @@ export async function installGeneratedAppRuntime(input: {
   /** Compiled against the predecessor read under the deploy advisory lock. */
   transitionContract?: unknown;
 }): Promise<{ releaseId: string; artifactHash: string }> {
+  if ("authority" in input && input.authority !== undefined) {
+    throw new Error("Protected installation authority has been removed. Use arrusted migrate.");
+  }
   const customerIds = [...input.customerIds];
   if (
     customerIds.length === 0 ||
@@ -181,13 +165,12 @@ export async function installGeneratedAppRuntime(input: {
     false,
     "operator",
     customerIds,
-    input.authority,
     input.client,
     input.transitionContract,
   );
 }
 
-/** Compatibility name for existing operator and app-owned validation callers. */
+/** Compatibility name for explicit app-base installation. */
 export const installGeneratedAppProductionTargets = installGeneratedAppRuntime;
 
 async function installGeneratedAppRelease(
@@ -195,7 +178,6 @@ async function installGeneratedAppRelease(
   includeDemoSeeds: boolean,
   materializationSource: "local" | "operator",
   customerIds?: readonly string[],
-  authority?: ProtectedInstallationAuthority,
   suppliedClient?: PoolClient,
   suppliedTransitionContract?: unknown,
 ): Promise<{ releaseId: string; artifactHash: string }> {
@@ -212,27 +194,11 @@ async function installGeneratedAppRelease(
   const sqlManifestBytes = members.get("sql-manifest.json")!;
   const bundleBytes = members.get("sql-bundle.sql")!;
   const bundle = bundleBytes.toString("utf8");
-  if (authority) {
-    const manifestBytes = members.get("release-manifest.json")!;
-    if (
-      manifest.schema_version !== authority.releaseId ||
-      hashValue(sha256(artifactBytes)) !== authority.artifactHash ||
-      hashValue(sha256(manifestBytes)) !== authority.manifestHash ||
-      JSON.stringify(JSON.parse(manifestBytes.toString("utf8"))) !== JSON.stringify(manifest) ||
-      hashValue(sha256(bundleBytes)) !== authority.sqlBundleHash ||
-      sha256(transitionBytes) !== manifest.hashes.transition_contract ||
-      sha256(sqlManifestBytes) !== manifest.hashes.sql_manifest
-    ) {
-      throw new Error("Protected release differs from operator-pinned artifact or installer");
-    }
-  }
   // These exact verified buffers are consumed below; no file is reopened after verification.
   const artifact = JSON.parse(artifactBytes.toString("utf8")) as {
     schema: Record<string, unknown>;
     extras?: { seed_change_sets?: unknown[] };
   };
-  if (authority && suppliedTransitionContract !== undefined)
-    throw new Error("A protected installation cannot override its pinned transition contract");
   const transitionContract =
     suppliedTransitionContract ?? JSON.parse(transitionBytes.toString("utf8"));
   const sqlManifest = JSON.parse(sqlManifestBytes.toString("utf8")) as { checksum: string };
@@ -244,10 +210,8 @@ async function installGeneratedAppRelease(
   let client: PoolClient | undefined;
   try {
     client = suppliedClient ?? (await pool!.connect());
-    await authority?.checkConnection(client);
-    await authority?.beforeEffect();
     if (customerIds && !suppliedClient) await client.query("BEGIN");
-    // Keep the checked bundle, preparation, activation, and protected readback atomic.
+    // Keep the checked bundle, preparation, and activation atomic for explicit targets.
     await client.query(transactionalBundle);
     const targets: Array<{
       customer_id: string;
@@ -299,29 +263,19 @@ async function installGeneratedAppRelease(
         phase_plan: [],
         transition_contract: scopedTransitionContract,
       };
-      const prepared = (await callKernel(
-        client,
-        "kernel_prepare_schema_revision",
-        request,
-        authority ? () => authority.beforeEffect() : undefined,
-      )) as {
+      const prepared = (await callKernel(client, "kernel_prepare_schema_revision", request)) as {
         schema_revision_id: number;
         effective_artifact_hash: string;
       };
       try {
-        await callKernel(
-          client,
-          "kernel_validate_schema_revision_readiness",
-          {
-            app_id: input.appId,
-            customer_id: customerId,
-            schema_revision_id: prepared.schema_revision_id,
-            effective_artifact_hash: prepared.effective_artifact_hash,
-            materialization_plan_hash: hashValue(sha256(Buffer.from("[]"))),
-            phase_results: [],
-          },
-          authority ? () => authority.beforeEffect() : undefined,
-        );
+        await callKernel(client, "kernel_validate_schema_revision_readiness", {
+          app_id: input.appId,
+          customer_id: customerId,
+          schema_revision_id: prepared.schema_revision_id,
+          effective_artifact_hash: prepared.effective_artifact_hash,
+          materialization_plan_hash: hashValue(sha256(Buffer.from("[]"))),
+          phase_results: [],
+        });
       } catch (error) {
         // A checked release already activated for this local database is setup's
         // idempotent success case; it must not be prepared or seeded again.
@@ -352,22 +306,13 @@ async function installGeneratedAppRelease(
         expected_active_effective_hash: activationExpectation.expected_active_effective_hash,
       });
     }
-    await callKernel(
-      client,
-      "kernel_activate_app_base_schema_revision",
-      {
-        app_id: input.appId,
-        release_id: manifest.schema_version,
-        base_artifact_hash: hashValue(schemaArtifactHash),
-        targets,
-      },
-      authority ? () => authority.beforeEffect() : undefined,
-    );
-    if (customerIds) {
-      await authority?.afterInstall?.(client);
-      await authority?.beforeEffect();
-      if (!suppliedClient) await client.query("COMMIT");
-    }
+    await callKernel(client, "kernel_activate_app_base_schema_revision", {
+      app_id: input.appId,
+      release_id: manifest.schema_version,
+      base_artifact_hash: hashValue(schemaArtifactHash),
+      targets,
+    });
+    if (customerIds && !suppliedClient) await client.query("COMMIT");
     return { releaseId: manifest.schema_version, artifactHash: hashValue(schemaArtifactHash) };
   } catch (error) {
     if (customerIds && client && !suppliedClient) await client.query("ROLLBACK").catch(() => {});
@@ -397,9 +342,7 @@ async function callKernel(
   pool: Pool | PoolClient,
   operation: string,
   request: unknown,
-  beforeEffect?: () => Promise<void>,
 ): Promise<unknown> {
-  await beforeEffect?.();
   const result = await pool.query(`select ${operation}($1::jsonb) as result`, [
     JSON.stringify(request),
   ]);
