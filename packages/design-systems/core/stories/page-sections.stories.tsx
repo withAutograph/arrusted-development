@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { compositionRegistry } from "../compositions";
+import { compositionRegistry } from "../compositions/registry";
 
 const meta = {
   title: "Design System/Compositions/Page sections",

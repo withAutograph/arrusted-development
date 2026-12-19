@@ -14,7 +14,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vite-plus/test";
 
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { Canvas } from "../canvas";
 import { rangeMaxOffset, ChartUnit } from "../chart-unit";
@@ -54,7 +54,7 @@ import {
 
 import { bootstrapAdvancedCharts } from "@autograph/compositions/charting/charts-advanced";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 bootstrapAdvancedCharts({ allowMissingLicense: true });
 
 /** Records every session request the canvas sends. */

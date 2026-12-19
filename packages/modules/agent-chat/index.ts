@@ -1,13 +1,11 @@
 // agent-chat — a generic, app-agnostic conversation-surface module.
 //
-// Owns the chat leaves (message thread, composer, tool-call row, stage-changes
-// affordance), built on assistant-ui headless primitives styled with core
-// design tokens. Thin UI only: it renders conversation + accepts callbacks;
-// it does NOT know app domain semantics.
+// Owns the chat leaves (message thread, composer, stage-changes affordance),
+// built with plain React and core design tokens. Thin UI only: it renders
+// conversation + accepts callbacks; it does NOT know app domain semantics.
 //
 // Boundary: this package lives in `packages/modules/agent-chat/` and may
-// import from `@autograph/components`, `@autograph/icons`, and external UI deps
-// (`@assistant-ui/react`) only.
+// import from `@autograph/components` and `@autograph/icons` only.
 
 export type {
   AgentTurnResult,
@@ -25,12 +23,6 @@ export type {
   ToolCallView,
 } from "./types";
 
-export { ToolCallRow } from "./ToolCallRow";
-export type { ToolCallRowProps } from "./ToolCallRow";
-
-export { StatusTicker } from "./StatusTicker";
-export type { StatusTickerProps } from "./StatusTicker";
-
 export { StageConfirmation } from "./StageConfirmation";
 export type { StageConfirmationLabels, StageConfirmationProps } from "./StageConfirmation";
 
@@ -39,6 +31,3 @@ export type { MessageThreadProps } from "./Message";
 
 export { PromptInput } from "./PromptInput";
 export type { PromptInputProps } from "./PromptInput";
-
-export { ChatRuntimeProvider } from "./runtime";
-export type { ChatRuntimeProviderProps } from "./runtime";

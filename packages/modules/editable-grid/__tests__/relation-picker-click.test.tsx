@@ -12,9 +12,10 @@ import type { GridApi } from "ag-grid-community";
 
 import type { KernelClient, Schema, VisibleRecord } from "@contracts";
 
-import { bootstrapAgGrid, EditableRowVersionGrid, useEditableRowVersionGrid } from "../index";
+import { bootstrapAdvancedGrid } from "../grid-advanced";
+import { EditableRowVersionGrid, useEditableRowVersionGrid } from "../index";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 const SCHEMA: Schema = {
   app_id: "demo",

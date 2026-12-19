@@ -22,7 +22,6 @@ export { useEditBuffer } from "./hooks/useEditBuffer";
 export { useRecordReads } from "./hooks/useRecordReads";
 export { useSelectedRowIds } from "./hooks/useSelectedRowIds";
 export type { UseSelectedRowIdsResult } from "./hooks/useSelectedRowIds";
-export { bootstrapAgGrid } from "./bootstrap";
 export { agGridLeafEditor } from "./cell-editors";
 export type { LeafEditorKind, LeafEditorBundle } from "./cell-editors";
 export type { BulkGroupLabelLookup, ChangeTypeLabelLookup, ChangeTypeOption } from "./row-meta-row";

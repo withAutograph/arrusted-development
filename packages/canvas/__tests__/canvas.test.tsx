@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { WorkSessionRequest } from "@autograph/generated-app-runtime/data";
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { Canvas } from "../canvas";
 import type { CanvasClient } from "../client";
@@ -33,7 +33,7 @@ import {
 } from "../stories/fixtures/canvas";
 import { change, money, personId, projectId, stageAs } from "../stories/fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 /** Counts the session operations the canvas sends, by operation. */
 function counting(client: CanvasClient, before?: (input: WorkSessionRequest) => Promise<void>) {

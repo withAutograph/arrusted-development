@@ -250,7 +250,7 @@ describe("thread popover", () => {
     const hook = await mount(canvas.client);
     const view = render(<Popover session={hook.result.current} />);
     const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "Message the agent" }), "Hold Dara{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Reply" }), "Hold Dara{Enter}");
     await waitFor(() =>
       expect(
         hook.result.current.threads.find((t) => t.id === THREAD)?.messages.map((m) => m.message),

@@ -370,9 +370,18 @@ export function ThreadMessages({ thread }: { thread: CanvasThread }) {
 }
 
 /** A thread's reply box; sends the trimmed text, never an empty reply. */
-export function ThreadReply({ busy, onSend }: { busy: boolean; onSend: (text: string) => void }) {
+export function ThreadReply({
+  busy,
+  onSend,
+  ariaLabel = "Reply",
+}: {
+  busy: boolean;
+  onSend: (text: string) => void;
+  ariaLabel?: string;
+}) {
   return (
     <PromptInput
+      ariaLabel={ariaLabel}
       isRunning={busy}
       placeholder="Reply…"
       onSend={(text) => {

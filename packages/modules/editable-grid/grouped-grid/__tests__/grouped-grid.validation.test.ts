@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { compositionRegistry, CompositionRegistry } from "@autograph/compositions";
+import { CompositionRegistry } from "@autograph/compositions";
+import { compositionRegistry } from "@autograph/compositions/registry";
 
 import { validateGroupedGridSpec } from "../grouped-grid.validation";
 import {
