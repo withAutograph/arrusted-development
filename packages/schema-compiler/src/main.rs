@@ -145,10 +145,13 @@ fn summarize_cue_errors(stderr: &str) -> String {
             summary.push(line.to_string());
             continue;
         };
-        if !(path.ends_with(".expression")
-            && (path.contains(".derived_fields.") || path.contains(".constraints."))
-            && message.ends_with(" errors in empty disjunction:"))
-        {
+        let field_type = path.ends_with(".type")
+            && path.contains(".models.")
+            && (path.contains(".fields.") || path.contains(".derived_fields."))
+            && !path.contains(".expression.");
+        let expression = path.ends_with(".expression")
+            && (path.contains(".derived_fields.") || path.contains(".constraints."));
+        if !(field_type || expression) || !message.ends_with(" errors in empty disjunction:") {
             summary.push(line.to_string());
             continue;
         }
@@ -159,6 +162,7 @@ fn summarize_cue_errors(stderr: &str) -> String {
         let previous_length = summary.len();
         let mut fallback_path = path;
         let mut fallback_locations = Vec::new();
+        let mut fallback_values = Vec::new();
         while let Some((child, detail)) = lines.peek().and_then(|next| next.split_once(": ")) {
             if child != path && !child.starts_with(&child_prefix) {
                 break;
@@ -167,16 +171,26 @@ fn summarize_cue_errors(stderr: &str) -> String {
             let locations: Vec<_> =
                 std::iter::from_fn(|| lines.next_if(|line| line.starts_with(char::is_whitespace)))
                     .collect();
-            let rejected_variant = child
-                .strip_suffix(".type")
-                .filter(|_| detail.starts_with("conflicting values "));
+            let conflicting_values = detail.strip_prefix("conflicting values ");
+            let rejected_variant = conflicting_values.and_then(|_| {
+                if field_type && child == path {
+                    Some(path)
+                } else {
+                    child.strip_suffix(".type")
+                }
+            });
             if let Some(operand) = rejected_variant {
+                let tags = conflicting_values.and_then(cue_conflicting_tags);
                 if !locations.is_empty()
                     && (fallback_locations.is_empty()
                         || operand.matches('.').count() > fallback_path.matches('.').count())
                 {
                     fallback_path = operand;
                     fallback_locations = locations;
+                    fallback_values = tags.into_iter().flatten().collect();
+                } else if operand == fallback_path {
+                    // The same rejected tag appears in each variant conflict.
+                    fallback_values.retain(|value| tags.is_some_and(|tags| tags.contains(value)));
                 }
             } else if !detail.ends_with(" errors in empty disjunction:") {
                 summary.push(next.to_string());
@@ -189,13 +203,34 @@ fn summarize_cue_errors(stderr: &str) -> String {
             } else {
                 ":"
             };
-            summary.push(format!(
-                "{fallback_path}: invalid expression (check its type and operands){suffix}"
-            ));
+            let problem = match (field_type, fallback_values.as_slice()) {
+                (true, [value]) => {
+                    format!("invalid field type {value} (use a supported field type)")
+                }
+                (true, _) => "invalid field type (use a supported field type)".to_string(),
+                (false, [value]) => {
+                    format!("invalid expression with type {value} (check its type and operands)")
+                }
+                (false, _) => "invalid expression (check its type and operands)".to_string(),
+            };
+            summary.push(format!("{fallback_path}: {problem}{suffix}"));
             summary.extend(fallback_locations.into_iter().map(String::from));
         }
     }
     summary.join("\n")
+}
+
+fn cue_conflicting_tags(values: &str) -> Option<[&str; 2]> {
+    let values = values.strip_suffix(':').unwrap_or(values);
+    values
+        .match_indices(" and ")
+        .find_map(|(offset, separator)| {
+            let left = &values[..offset];
+            let right = &values[offset + separator.len()..];
+            serde_json::from_str::<String>(left).ok()?;
+            serde_json::from_str::<String>(right).ok()?;
+            Some([left, right])
+        })
 }
 
 fn run_compiled_artifact(

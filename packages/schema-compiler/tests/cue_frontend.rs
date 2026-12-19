@@ -74,6 +74,86 @@ fn cue_reports_invalid_expressions_without_listing_rejected_variants() {
 }
 
 #[test]
+fn cue_reports_each_invalid_field_type_once_with_its_source_location() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "invalid_field_types"
+  version: "v1"
+  models: [{
+    id: "item"
+    kind: "entity"
+    label: "Item"
+    fields: [
+      {id: "name", label: "Name", type: "strng"},
+      {id: "price", label: "Price", type: "numbber"},
+    ]
+  }]
+}"#;
+    let output = run_cue_fixture("invalid-field-types", source);
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    for (index, value) in ["strng", "numbber"].into_iter().enumerate() {
+        let path = format!("manifest.models.0.fields.{index}.type:");
+        let location = source
+            .lines()
+            .position(|line| line.contains(value))
+            .unwrap()
+            + 1;
+        let filename = format!(
+            "schema-cue-invalid-field-types-{}.cue:{location}:",
+            std::process::id()
+        );
+        assert!(
+            diagnostic.contains(&format!("{path} invalid field type \"{value}\"")),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic.matches(&path).count(), 1, "{diagnostic}");
+        assert!(diagnostic.contains(&filename), "{diagnostic}");
+    }
+    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+}
+
+#[test]
+fn cue_preserves_expression_tags_and_operand_errors() {
+    // Use a test-owned union that rejects the tag at CUE export.
+    let source = r#"package schema
+#SupportedExpression: close({type: "field", field: string}) | close({type: "literal", value: int})
+manifest: models: [{
+    derived_fields: [{expression: EXPRESSION}]
+}]
+"#;
+    for (expression, expected) in [
+        (
+            r#"#SupportedExpression & {type: "inverse_aggregate"}"#,
+            r#": invalid expression with type "inverse_aggregate""#,
+        ),
+        (
+            r#"{type: "inverse_aggregate"} & #SupportedExpression"#,
+            r#": invalid expression with type "inverse_aggregate""#,
+        ),
+        (
+            r#"#SupportedExpression & {type: "field", field: 12}"#,
+            ".field: conflicting values 12 and string",
+        ),
+    ] {
+        let output = run_cue_fixture(
+            "rejected-expression-type",
+            &source.replace("EXPRESSION", expression),
+        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+
+        assert!(!output.status.success());
+        let path = "manifest.models.0.derived_fields.0.expression";
+        assert!(
+            diagnostic.contains(&format!("{path}{expected}")),
+            "{diagnostic}"
+        );
+        assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+    }
+}
+
+#[test]
 fn cue_preserves_nested_operand_errors_and_their_source_locations() {
     let source = r#"package schema
 manifest: #AppManifest & {
@@ -110,7 +190,10 @@ manifest: #AppManifest & {
     ] {
         let compiled = run_cue_fixture(label, &source.replace("field_present", tag));
         let diagnostic = String::from_utf8_lossy(&compiled.stderr);
-        let location = format!("schema-cue-{label}-{}.cue:{operand_line}:", std::process::id());
+        let location = format!(
+            "schema-cue-{label}-{}.cue:{operand_line}:",
+            std::process::id()
+        );
 
         assert!(!compiled.status.success());
         assert!(diagnostic.contains(expected_diagnostic), "{diagnostic}");

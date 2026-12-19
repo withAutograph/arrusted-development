@@ -1,8 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { compileSchema } from "../compile-schema";
+import { resolveCompilerExecutable } from "../compiler-executable";
+
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const appManifest = path.join(repoRoot, "packages/schema-compiler/cue/app-manifest.cue");
+const companyExample = path.join(repoRoot, "docs/examples/schema-compiler/company.cue");
 
 test.each([undefined, "fixture-v1"])(
   "compileSchema evaluates CUE once with schemaVersion %s",
@@ -12,6 +19,7 @@ test.each([undefined, "fixture-v1"])(
       const cueBinary = path.join(directory, "cue");
       const schemaPath = path.join(directory, "app.cue");
       const exportsLog = path.join(directory, "exports.log");
+      const compilerBinary = resolveCompilerExecutable(repoRoot, process.env);
       writeFileSync(
         cueBinary,
         '#!/bin/sh\nprintf "%s\\n" "$1" >> "${0%/*}/exports.log"\nPATH=${PATH#*:} exec cue "$@"\n',
@@ -19,12 +27,16 @@ test.each([undefined, "fixture-v1"])(
       );
       writeFileSync(
         schemaPath,
-        `package schema
-manifest: #AppManifest & {
-  app_id: "schema_execution_fixture"
-  customer_id: "base"
-  version: "v1"
-  models: [{id: "note", kind: "entity", label: "Note", fields: [{id: "title", label: "Title", type: "text"}]}]
+        `${readFileSync(companyExample, "utf8")}
+manifest: authorization: {
+  roles: [{id: "reviewer"}]
+  grants: [{
+    role: "reviewer"
+    model: "company"
+    operations: ["read"]
+    read_fields: ["$id", "name"]
+    record: {kind: "all"}
+  }]
 }
 `,
       );
@@ -33,6 +45,7 @@ manifest: #AppManifest & {
         schemaPath,
         outDir: path.join(directory, "release"),
         cueBinary,
+        compilerBinary,
         ...(schemaVersion ? { schemaVersion } : {}),
       });
 
@@ -46,6 +59,16 @@ manifest: #AppManifest & {
       );
       expect(artifact.schema.version).toBe(release.version);
       expect(operations.schemaVersion).toBe(release.version);
+      expect(artifact.extras.seed_change_sets).toHaveLength(1);
+      expect(artifact.extras.authorization_policy.grants).toHaveLength(1);
+      const compilerArtifact = JSON.parse(
+        execFileSync(
+          compilerBinary,
+          ["--app-artifact", "--schema-version", release.version, appManifest, schemaPath],
+          { encoding: "utf8" },
+        ),
+      );
+      expect(artifact).toEqual(compilerArtifact);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -56,10 +79,7 @@ test("compileSchema reports the authored CUE path for an invalid expression", ()
   const directory = mkdtempSync(path.join(tmpdir(), "compile-schema-expression-"));
   try {
     const schemaPath = path.join(directory, "app.cue");
-    const example = readFileSync(
-      new URL("../../../docs/examples/schema-compiler/company.cue", import.meta.url),
-      "utf8",
-    );
+    const example = readFileSync(companyExample, "utf8");
     writeFileSync(schemaPath, example.replace('type: "divide"', 'type: "invalid"'));
 
     expect(() =>
