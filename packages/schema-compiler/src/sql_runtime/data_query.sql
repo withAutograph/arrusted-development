@@ -410,6 +410,15 @@ begin
     else raise exception 'contract_validation_failed: unsupported query field'; end if;
     if op='isNull' and field_type<>'relation_list' then
       predicate := predicate || format(' and (%s) is null',expression);
+    elsif field_id='$id' and op='in' and jsonb_typeof(filter->'value')='array' then
+      if jsonb_array_length(filter->'value') not between 1 and 100 or exists (
+        select 1 from jsonb_array_elements(filter->'value') item(id)
+        where jsonb_typeof(id)<>'string'
+          or id #>> '{}' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      ) then raise exception 'contract_validation_failed: expected 1 to 100 canonical record IDs'; end if;
+      -- Restrict the base scan and also filter records introduced by overlays.
+      record_filter := record_filter || format(' and r.id in (select value::uuid from jsonb_array_elements_text($11->''where''->%s->''value''))',filter_index);
+      predicate := predicate || format(' and ($11->''where''->%s->''value'') ? (%s)',filter_index,expression);
     elsif op='contains' and field_type='text' and jsonb_typeof(filter->'value')='string' then
       predicate := predicate || format(' and strpos((%s),($11->''where''->%s->>''value''))>0',expression,filter_index);
     elsif op='contains' and field_type='relation_list' and jsonb_typeof(filter->'value')='string' then

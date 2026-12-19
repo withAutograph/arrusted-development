@@ -278,6 +278,27 @@ fn policy_enabled_data_query_requires_exact_actor_membership_and_filters_rows_be
             ])
         );
 
+        // Restricting a read to known IDs still requires permission to use $id.
+        let mut by_id = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_version":VERSION,
+            "model_id":"work_item","as_of":"2026-01-01","select":["summary"],
+            "where":[{"field":"$id","op":"in","value":["00000000-0000-0000-0000-000000000001"]}]
+        });
+        assert_denied(&call(&mut client, "kernel_data_query", by_id.clone())?);
+        for invalid in [
+            json!([]),
+            json!(["bad-id"]),
+            json!([null]),
+            json!(vec![Uuid::nil(); 101]),
+        ] {
+            by_id["where"][0]["value"] = invalid;
+            let result = call(&mut client, "kernel_data_query", by_id.clone())?;
+            assert_eq!(
+                result["error"]["code"], "contract_validation_failed",
+                "{result}"
+            );
+        }
+
         let current_date = scalar(&mut client, "select current_date::text")?;
         let unsupported_alias_transfer = call(
             &mut client,

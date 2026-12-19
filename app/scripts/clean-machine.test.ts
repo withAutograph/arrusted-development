@@ -467,6 +467,24 @@ suite(
     );
     expect(existsSync(path.join(consumerDir, "node_modules", otherCliPkgName))).toBe(false);
 
+    // Exercise the two public subpaths through the installed package, with no
+    // workspace resolution and no optional UI or provider setup.
+    runClean(
+      path.join(isolatedBinDir, "node"),
+      [
+        "--input-type=module",
+        "-e",
+        `import assert from "node:assert/strict";
+         import * as currency from "arrusted/currency";
+         import { createCurrencyRateStore } from "arrusted/currency/server";
+         assert.equal(typeof createCurrencyRateStore, "function");
+         assert.equal(currency.createCurrencyRateStore, undefined);
+         const request = { sourceCurrency: "USD", targetCurrency: "USD", asOf: "2026-01-01" };
+         assert.equal(currency.convertCurrency("5", [], request).amount, "5");`,
+      ],
+      { cwd: consumerDir },
+    );
+
     // Initialize git commit in consumerDir so provenance + undo commit checks work realistically
     // (note: .local/ is intentionally omitted here to prove migrate & people add auto-create .local/.gitignore!)
     writeFileSync(path.join(consumerDir, ".gitignore"), "node_modules/\n.generated/\n.next/\n");

@@ -18,8 +18,7 @@ Keep `rate` and `observation_date` optional. The test-owned
 example. Normal schema installation and tenant grants still apply.
 
 Each tenant has at most one canonical record per unordered pair and origin. The adapter
-sorts the two codes for the kernel-owned unique external key `EUR/USD/custom` or
-`EUR/USD/frankfurter`. The existing source/target fields preserve the entered quote
+derives the record UUID from the app, tenant, sorted pair and origin. The existing source/target fields preserve the entered quote
 direction and the rate string is stored unchanged. Entering USD/EUR updates the same
 custom identity as EUR/USD; no reciprocal rate is persisted. Successive rates are versions of that record, not new records.
 Kernel effective dates, same-date correction ordering, audit and idempotency remain
@@ -44,12 +43,12 @@ Ambiguous active rows fail instead of choosing an arbitrary winner.
 
 ## Server preparation and use
 
-`@autograph/currency-rates` exports `createCurrencyRateStore`, `resolveCurrencyRate`
-and `convertCurrency`. Bind the store to an authenticated, authorized server's
-canonical kernel client, immutable tenant scope, and actor. The adapter does not
-establish authorization, install schemas, or grant access. Its raw canonical-operation
-path requires external-key writes; policy-enabled generated data paths that prohibit
-those writes need an authorized host integration before adoption.
+Import `convertCurrency` and `resolveCurrencyRate` from `arrusted/currency`.
+On the server, import `createCurrencyRateStore` from `arrusted/currency/server`
+and pass it an authenticated `DataContext`. The context supplies the tenant,
+actor and provenance. Grant `exchange_rate.list` for reads, additionally
+`exchange_rate.history` for the timeline, and `exchange_rate.update` for corrections. First writes try an update before
+a create and need both capabilities. Ordinary kernel policy still applies.
 
 - `saveCustom(rate, { idempotencyKey, expectedVersionId? })` writes a custom version
   and, for a finite period, its automatic successor in one change set. A correction
@@ -61,15 +60,19 @@ those writes need an authorized host integration before adoption.
   selected first-of-month observation and writes the provider version. The host invokes
   it once for each needed pair/month, using a stable key for retries of that import.
   A deliberate provider refresh/correction uses a new idempotency key.
-  This host-requested public-data preparation uses ordinary `source_kind = 'data_import'`
-  with the bound actor and provider provenance. Connected-account integration ingestion
-  uses its separately provisioned service identity.
+  Before contacting the provider, an unguarded import uses `exchange_rate.list`
+  to check the provider record ID. A missing provider record also requires
+  `exchange_rate.create`. Backfilling an existing pair needs no create grant.
+  A version-guarded correction can only update the existing record.
+  For provider imports, use a context with the intended source kind (for
+  example `data_import`) and source reference. The store preserves both.
 - `read({ sourceCurrency, targetCurrency, asOf })` reads live kernel-selected versions
   for the bound tenant and returns applicable rates. It performs no provider requests.
 - `history({ sourceCurrency, targetCurrency })` supplies the editor's live effective
   periods, newest first, by walking kernel version boundaries rather than daily dates.
-  After discovering the pair's stable record IDs, later history reads are constrained
-  to those records.
+  Each step queries both canonical record IDs in one statement so a concurrent
+  refresh cannot mix two snapshots. This requires the 0.3 kernel's bounded
+  `$id` membership filter.
   It covers the store's stable open-ended identities, not deleted-record audit history.
 - `resolveCurrencyRate` returns the stored quote as evidence and an explicit
   `operation` (`multiply` or `divide`) for the requested direction.

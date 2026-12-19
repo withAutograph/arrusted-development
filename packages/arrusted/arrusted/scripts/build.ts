@@ -136,6 +136,8 @@ const canvasClientEntries = [
 
 const canvasServerEntries = ["src/canvas/server.ts", "src/canvas/mcp-app.ts"];
 
+const currencySharedEntries = ["src/currency/index.ts"];
+const currencyServerEntries = ["src/currency/server.ts"];
 const importSharedEntries = ["src/import/index.ts"];
 const importUiEntries = ["src/import/ui.tsx"];
 const importServerEntries = ["src/import/server.ts"];
@@ -303,41 +305,34 @@ runChecked("bunx", [
   ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
 ]);
 
-// 2c. Pack Import universal entry (neutral) and server entry (node) into dist/import/.
-runChecked("bunx", [
-  "vp",
-  "pack",
-  ...importSharedEntries,
-  "--format",
-  "esm",
-  "--platform",
-  "neutral",
-  "--no-fixed-extension",
-  "--no-dts",
-  "--no-clean",
-  "--out-dir",
-  "dist/import",
-  "--no-config",
-  "--no-fail-on-warn",
-]);
-
-runChecked("bunx", [
-  "vp",
-  "pack",
-  ...importServerEntries,
-  "--format",
-  "esm",
-  "--platform",
-  "node",
-  "--no-fixed-extension",
-  "--no-dts",
-  "--no-clean",
-  "--out-dir",
-  "dist/import",
-  "--no-config",
-  "--no-fail-on-warn",
-  ...nodeExternals.flatMap((ext) => ["--deps.never-bundle", ext]),
-]);
+// Each optional library has a universal entry and a separate Node-only entry.
+for (const [directory, shared, server] of [
+  ["dist/import", importSharedEntries, importServerEntries],
+  ["dist/currency", currencySharedEntries, currencyServerEntries],
+] as const) {
+  for (const [entries, platform, externals] of [
+    [shared, "neutral", []],
+    [server, "node", nodeExternals],
+  ] as const) {
+    runChecked("bunx", [
+      "vp",
+      "pack",
+      ...entries,
+      "--format",
+      "esm",
+      "--platform",
+      platform,
+      "--no-fixed-extension",
+      "--no-dts",
+      "--no-clean",
+      "--out-dir",
+      directory,
+      "--no-config",
+      "--no-fail-on-warn",
+      ...externals.flatMap((ext) => ["--deps.never-bundle", ext]),
+    ]);
+  }
+}
 
 // 3. Emit and bundle declaration files.
 // Include bundled workspace source directories directly as program roots so
@@ -369,6 +364,7 @@ try {
         path.join(repoRoot, "packages/canvas-host/**/*.ts"),
         path.join(repoRoot, "packages/canvas-host/**/*.tsx"),
         path.join(repoRoot, "packages/contracts/**/*.ts"),
+        path.join(repoRoot, "packages/currency-rates/**/*.ts"),
         path.join(repoRoot, "packages/design-systems/core/**/*.ts"),
         path.join(repoRoot, "packages/design-systems/core/**/*.tsx"),
         path.join(repoRoot, "packages/engines/**/*.ts"),
@@ -460,6 +456,8 @@ try {
   packDts(uiEntries, "dist/ui", "neutral", uiExternals);
   packDts(canvasClientEntries, "dist/canvas", "neutral", canvasClientExternals);
   packDts(canvasServerEntries, "dist/canvas", "node", nodeExternals);
+  packDts(currencySharedEntries, "dist/currency", "neutral", []);
+  packDts(currencyServerEntries, "dist/currency", "node", nodeExternals);
   packDts(importSharedEntries, "dist/import", "neutral", []);
   packDts(importUiEntries, "dist/import", "neutral", canvasClientExternals);
   packDts(importServerEntries, "dist/import", "node", nodeExternals);
@@ -531,6 +529,8 @@ assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/documents.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
 assertNoEnterpriseLeak(path.join(distDir, "auth/ui.js"));
+assertNoEnterpriseLeak(path.join(distDir, "currency/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "currency/server.js"));
 assertNoEnterpriseLeak(path.join(distDir, "import/index.js"));
 assertNoEnterpriseLeak(path.join(distDir, "import/ui.js"));
 assertNoEnterpriseLeak(path.join(distDir, "import/server.js"));
