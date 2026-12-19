@@ -125,9 +125,7 @@
           "@vendor-client",
           "@vendor-client/*",
           "@autograph/vendor/*",
-          "apps/*",
-          "ai",
-          "ai/*"
+          "apps/*"
         ],
         "importTypesFrom": [
           "@kernel-client",
@@ -147,9 +145,7 @@
           "@vendor-client",
           "@vendor-client/*",
           "@autograph/vendor/*",
-          "apps/*",
-          "ai",
-          "ai/*"
+          "apps/*"
         ]
       }
     },

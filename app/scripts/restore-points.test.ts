@@ -1315,7 +1315,7 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
         async () =>
           (
             await admin.query(
-              "SELECT 1 FROM pg_stat_activity WHERE datname=$1 AND state='active'",
+              "SELECT 1 FROM pg_stat_activity WHERE datname=$1 AND state <> 'idle'",
               [database],
             )
           ).rowCount === 0,
