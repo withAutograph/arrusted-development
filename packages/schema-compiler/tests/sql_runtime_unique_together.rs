@@ -567,45 +567,205 @@ fn concurrent_writers_hit_the_partial_index_and_report_the_set() {
 }
 
 #[test]
-fn sql_keywords_are_quoted_in_writes_reads_and_unique_indexes() {
+fn sql_keywords_are_quoted_through_the_generated_runtime() {
+    let fields = ["user", "group", "select", "current_user", "session_user"];
     let Some(mut h) = Harness::with_manifest(json!({
         "app_id":APP, "customer_id":"tenant_a", "version":"unique-sets-v1",
         "models":[{"id":"order","kind":"entity","label":"Order","fields":[
             {"id":"user","label":"User","type":"text","required":true},
             {"id":"group","label":"Group","type":"text","required":true},
-            {"id":"select","label":"Selection","type":"text","is_unique":true}
-        ],"unique_together":[["user","group"]]}]
+            {"id":"select","label":"Selection","type":"text","is_unique":true},
+            {"id":"current_user","label":"Current user","type":"text"},
+            {"id":"session_user","label":"Session user","type":"text"}
+        ],"unique_together":[["user","group"]]},
+        {"id":"where","kind":"lookup","label":"Location","display_field_id":"user",
+         "management":"tenant_managed","fields":[
+            {"id":"user","label":"User","type":"text","required":true}
+        ]}],
+        "authorization":{"roles":[{"id":"fixture"}],"grants":[
+            {"role":"fixture","model":"order","operations":["read","create","update","history"],
+             "read_fields":["$id","$version","user","group","select","current_user","session_user"],
+             "write_fields":fields,"record":{"kind":"actor_equals_field","field":"user"}},
+            {"role":"fixture","model":"where","operations":["read","create"],
+             "read_fields":["$id","user"],"write_fields":["user"],"record":{"kind":"all"}}
+        ]}
     })) else {
         return;
     };
-    let order = |group: &str, selection: &str| {
+    let id = new_id();
+    let order = |id: &str, group: &str, selection: &str| {
         json!([{
-            "model_id":"order","new_record_id":new_id(),"effective_start":"2026-02-01",
-            "values":{"user":text("Lee"),"group":text(group),"select":text(selection)}
+            "model_id":"order","new_record_id":id,"effective_start":"2026-02-01",
+            "values":{"user":text("reviewer"),"group":text(group),"select":text(selection),
+                      "current_user":text("Entered current"),"session_user":text("Entered session")}
         }])
     };
-    let first = order("North", "A");
+    let first = order(&id, "North", "A");
     let created = h.apply("create", first.clone());
     assert_eq!(created["ok"], true, "{created}");
-    let rows = h.call(
-        "kernel_data_query",
-        json!({
+    let query = |h: &mut Harness, patch: Value| {
+        let mut request = json!({
             "app_id":APP,"customer_id":"tenant_a","schema_version":"unique-sets-v1",
-            "model_id":"order","as_of":"2026-02-01","select":["user","group","select"]
-        }),
-    );
+            "model_id":"order","as_of":"2026-04-01"
+        });
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let rows = h.call("kernel_data_query", request);
+        assert_eq!(rows["ok"], true, "{rows}");
+        rows["data"].clone()
+    };
+    let selected = json!({"select":fields});
     assert_eq!(
-        rows["data"],
-        json!([{"values":first[0]["values"]}]),
-        "{rows}"
+        query(&mut h, selected.clone()),
+        json!([{"values":first[0]["values"]}])
     );
-    let duplicate = h.apply("duplicate", order("North", "B"));
+    trusted_human::bind(&mut h.client, APP, "tenant_a", "other");
+    assert_eq!(query(&mut h, selected), json!([]));
+    trusted_human::select(&mut h.client, "reviewer");
+
+    // The owner-scoped policy redacts conflicting values from the error.
+    let duplicate = h.apply("duplicate", order(&new_id(), "North", "B"));
     assert_eq!(
         duplicate["error"],
-        conflict("order", &["user", "group"], &["Lee", "North"])
+        conflict("order", &["user", "group"], &[])
     );
-    let same_selection = h.apply("same-selection", order("South", "A"));
+    let same_selection = h.apply("same-selection", order(&new_id(), "South", "A"));
     assert_eq!(same_selection["error"]["code"], "unique_field_conflict");
+    let second = h.apply("create-south", order(&new_id(), "South", "B"));
+    assert_eq!(second["ok"], true, "{second}");
+    assert_eq!(
+        query(
+            &mut h,
+            json!({"select":["group"],"order_by":[{"field":"group","direction":"desc"}]})
+        ),
+        json!([{"values":{"group":text("South")}},{"values":{"group":text("North")}}])
+    );
+    for predicate in [
+        json!({"where":[{"field":"group","op":"eq","value":"North"}],"select":["group"]}),
+        json!({"search":{"query":"nor","fields":["group"]},"select":["group"]}),
+    ] {
+        assert_eq!(
+            query(&mut h, predicate),
+            json!([{"values":{"group":text("North")}}])
+        );
+    }
+    assert_eq!(
+        query(
+            &mut h,
+            json!({"kind":"aggregate","group_by":["group"],"metrics":[{"fn":"count"}]})
+        )["groups"],
+        json!([{"key":["North"],"metrics":["1"]},{"key":["South"],"metrics":["1"]}])
+    );
+
+    let updated = h.apply(
+        "update",
+        json!([update(
+            "order",
+            &id,
+            "2026-03-01",
+            json!({"current_user":text("Updated current")})
+        )]),
+    );
+    assert_eq!(updated["ok"], true, "{updated}");
+    let read_users = |h: &mut Harness, pending: bool| {
+        query(
+            h,
+            json!({"select":fields,"where":[{"field":"group","op":"eq","value":"North"}],
+                        "include_pending_drafts":pending}),
+        )[0]["values"]
+            .clone()
+    };
+    let mut current = first[0]["values"].clone();
+    current["current_user"] = text("Updated current");
+    assert_eq!(read_users(&mut h, false), current);
+
+    let session_id = new_id();
+    let work = |h: &mut Harness, patch: Value| {
+        let mut request = json!({"app_id":APP,"customer_id":"tenant_a",
+            "schema_version":"unique-sets-v1","session_id":session_id});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        let result = h.call("kernel_work_session", request);
+        assert_eq!(result["ok"], true, "{result}");
+        result["data"].clone()
+    };
+    work(
+        &mut h,
+        json!({"operation":"create","expected_revision":0,"request_id":"create",
+        "title":"Check staged order","as_of":"2026-04-01"}),
+    );
+    let staged = work(
+        &mut h,
+        json!({"operation":"stage","changes":[
+            {"model_id":"order","record_id":id,"field_id":"session_user","value":text("Staged session")}
+        ]}),
+    );
+    assert_eq!(
+        staged["entries"][0]["baseline"],
+        text("Entered session"),
+        "{staged}"
+    );
+    let saved = work(
+        &mut h,
+        json!({"operation":"save","expected_revision":staged["revision"],
+        "request_id":"save"}),
+    );
+    let draft_id = &saved["change_set"]["id"];
+    let mut pending = current.clone();
+    pending["session_user"] = text("Staged session");
+    assert_eq!(read_users(&mut h, false), current);
+    assert_eq!(read_users(&mut h, true), pending);
+    let approved = h.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":"tenant_a","change_set_id":draft_id,"actor_id":"reviewer"}),
+    );
+    assert_eq!(approved["ok"], true, "{approved}");
+    assert_eq!(read_users(&mut h, false), pending);
+
+    let reverted = h.call(
+        "kernel_revert_change_set",
+        json!({
+            "app_id":APP,"customer_id":"tenant_a","change_set_id":saved["change_set"]["id"],
+            "actor_id":"reviewer","idempotency_key":"revert-approval"
+        }),
+    );
+    assert_eq!(reverted["ok"], true, "{reverted}");
+    assert_eq!(read_users(&mut h, false), current);
+    let history = h.call("kernel_field_history", json!({
+        "app_id":APP,"customer_id":"tenant_a","model_id":"order","record_id":id,"field_id":"session_user"
+    }));
+    assert_eq!(history["ok"], true, "{history}");
+    assert_eq!(
+        history["data"][0]["value"],
+        text("Entered session"),
+        "{history}"
+    );
+    assert_eq!(
+        history["data"][2]["value"],
+        text("Staged session"),
+        "{history}"
+    );
+    assert_eq!(
+        history["data"][2]["reverted_by"], reverted["data"]["id"],
+        "{history}"
+    );
+
+    let lookup = h.apply(
+        "create-lookup",
+        json!([{
+            "model_id":"where","new_record_id":new_id(),"effective_start":"2026-02-01",
+            "values":{"user":text("Lookup value")}
+        }]),
+    );
+    assert_eq!(lookup["ok"], true, "{lookup}");
+    assert_eq!(
+        query(&mut h, json!({"model_id":"where","select":["user"]})),
+        json!([{"values":{"user":text("Lookup value")}}])
+    );
 }
 
 #[test]
