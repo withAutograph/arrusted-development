@@ -299,6 +299,11 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       stopBeforeExchange: true,
     });
     expect(pending.code).toBeTruthy();
+    await pool.query(
+      `insert into "verification" ("id", "identifier", "value", "expiresAt", "createdAt", "updatedAt")
+        values ('unparseable-code', 'unparseable-code', $1, now() + interval '1 hour', now(), now())`,
+      ['{"type":"authorization_code"'],
+    );
 
     const verified = await identity.grant(accessToken, "work_session");
     const listed = await call(r, "GET", "/api/auth/oauth2/get-consents", { cookie });
@@ -613,6 +618,78 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       (pool as unknown as { query: unknown }).query = query;
     }
   }, 60_000);
+
+  test("token release waits for an in-progress consent deletion", async () => {
+    const { r, cookie, pool } = await createHarness();
+    const registered = await register(r);
+    const clientId = String(registered.json!.client_id);
+    const flow = await authorize(r, {
+      clientId,
+      cookie,
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    });
+    expect(flow.token?.response.status).toBe(200);
+    const grantId = String(claims(String(flow.token!.json!.access_token)).grant);
+    const revocation = await pool.connect();
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let reached!: () => void;
+    const atRelease = new Promise<void>((resolve) => (reached = resolve));
+    let resume!: () => void;
+    const afterDelete = new Promise<void>((resolve) => (resume = resolve));
+    (pool as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+      if (
+        typeof args[0] === "string" &&
+        args[0].startsWith('select 1 from "oauthConsent" where "id" = $1')
+      ) {
+        reached();
+        await afterDelete;
+      }
+      return await query(...args);
+    };
+    try {
+      const refreshing = call(r, "POST", "/api/auth/oauth2/token", {
+        origin: false,
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: String(flow.token!.json!.refresh_token),
+          client_id: clientId,
+          resource: RESOURCE,
+        },
+      });
+      await Promise.race([
+        atRelease,
+        refreshing.then(({ text }) => {
+          throw new Error(`Token exchange ended before release: ${text}`);
+        }),
+      ]);
+      await revocation.query("begin");
+      await revocation.query('delete from "oauthConsent" where "id" = $1', [grantId]);
+      resume();
+      await expect
+        .poll(async () => {
+          const result = await pool.query(
+            `select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock' and query like $1`,
+            ['select 1 from "oauthConsent" where "id" = $1%'],
+          );
+          return result.rows.length;
+        })
+        .toBeGreaterThan(0);
+      await revocation.query("commit");
+      const refused = await refreshing;
+      expect(refused.response.status, refused.text).toBe(400);
+      expect(refused.json?.refresh_token).toBeUndefined();
+      expect(
+        (await pool.query('select 1 from "oauthRefreshToken" where "revoked" is null')).rowCount,
+      ).toBe(0);
+    } finally {
+      resume();
+      await revocation.query("rollback").catch(() => {});
+      revocation.release();
+      (pool as unknown as { query: unknown }).query = query;
+    }
+  });
 
   test("a refresh loaded before revocation never mints for the grant given again", async () => {
     const { r, cookie, pool } = await createHarness();

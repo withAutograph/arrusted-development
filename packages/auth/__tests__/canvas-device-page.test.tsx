@@ -62,8 +62,31 @@ describe("canvas device sign-in page", () => {
       "/api/auth/canvas-grant/organization",
       "/api/auth/device/approve",
     ]);
+    expect(calls[0]!.body).toEqual({ user_code: "ABCD2345", claim: false });
     expect(calls[1]!.body).toEqual({ user_code: "ABCD2345", organizationId: "org-b" });
     expect(calls[2]!.body).toEqual({ userCode: "ABCD2345" });
+  });
+
+  it("claims the current code only after the user chooses Deny", async () => {
+    const calls: { path: string; body: unknown }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      calls.push({ path: String(input), body: JSON.parse(String(init?.body)) });
+      return Response.json({
+        app: { id: "comp-canvas", resource: "https://apps.test/comp-canvas/api/canvas" },
+        organizations: [{ id: "org-a", name: "Org A" }],
+        picked: null,
+      });
+    });
+    render(<CanvasDevicePage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
+    expect(
+      await screen.findByText("You declined. The canvas in your chat stays signed out."),
+    ).toBeTruthy();
+    expect(calls).toEqual([
+      { path: "/api/auth/canvas-grant/context", body: { user_code: "ABCD2345", claim: false } },
+      { path: "/api/auth/canvas-grant/context", body: { user_code: "ABCD2345", claim: true } },
+      { path: "/api/auth/device/deny", body: { userCode: "ABCD2345" } },
+    ]);
   });
 
   it("names the app and the next step when no organization gives access", async () => {

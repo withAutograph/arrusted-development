@@ -590,10 +590,7 @@ describe("arrusted/auth server & people helpers", () => {
 
     const authSchema = `auth_reset_${randomUUID().replace(/-/gu, "").slice(0, 12)}`;
     const pool = new Pool({ connectionString: databaseUrl, max: 2 });
-    const schemaSql = readFileSync(
-      path.resolve(import.meta.dirname, "../../core/assets/schema.sql"),
-      "utf8",
-    );
+    const schemaSql = readFileSync(new URL("../../../auth/schema.sql", import.meta.url), "utf8");
 
     try {
       await pool.query(`create schema "${authSchema}"`);

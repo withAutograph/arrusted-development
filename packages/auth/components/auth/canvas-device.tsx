@@ -76,7 +76,7 @@ export function CanvasDevicePage() {
       setError("This page needs the code shown in your chat.");
       return;
     }
-    post("/canvas-grant/context", { user_code: userCode })
+    post("/canvas-grant/context", { user_code: userCode, claim: false })
       .then((value) => {
         if (cancelled) return;
         const loaded = value as unknown as DeviceContext;
@@ -120,6 +120,7 @@ export function CanvasDevicePage() {
   async function deny() {
     setBusy(true);
     try {
+      await post("/canvas-grant/context", { user_code: userCode, claim: true });
       await post("/device/deny", { userCode });
       setError("You declined. The canvas in your chat stays signed out.");
     } catch (reason) {

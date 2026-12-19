@@ -1,14 +1,16 @@
 import { Suspense } from "react";
-import { isSignUpAllowed } from "../../data/auth";
+import { getIdentity } from "../../data/auth";
 import { SignIn } from "./sign-in";
 type Query = Promise<Record<string, string | string[] | undefined>>;
 async function SignInForm({ searchParams }: { searchParams: Query }) {
   const query = await searchParams;
+  const { allowSignUp, passwordResetEnabled } = getIdentity();
   return (
     <SignIn
       redirectTo={typeof query.redirectTo === "string" ? query.redirectTo : "/"}
       oauth={typeof query.sig === "string"}
-      allowSignUp={isSignUpAllowed()}
+      allowSignUp={allowSignUp}
+      passwordResetEnabled={passwordResetEnabled}
     />
   );
 }
