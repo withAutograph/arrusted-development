@@ -145,6 +145,106 @@ fn tenant_schema_sql_is_storage_neutral_and_uses_the_apply_activation_lock() {
 }
 
 #[test]
+fn tenant_revision_preserves_the_compiled_authorization_policy() {
+    let Some(database_url) = test_database_url() else {
+        return;
+    };
+    let mut compiled = compiled_schema("tenant_a");
+    compiled.extras.authorization_policy = Some(
+        serde_json::from_value(json!({
+            "roles": [{"id": "reviewer"}],
+            "grants": [{"role":"reviewer","model":"company","operations":["read"],
+                        "read_fields":["name"],"record":{"kind":"all"}}],
+            "relations": []
+        }))
+        .unwrap(),
+    );
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
+    let mut client = connect_postgres(&database_url).unwrap();
+    let namespace = format!("tenant_policy_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema {namespace}; set search_path to {namespace}"
+        ))
+        .unwrap();
+    trusted_human::before_install(&mut client);
+    client.batch_execute(&bundle).unwrap();
+    let (id, hash) = seed_active_schema(&mut client, &compiled.schema, "base").unwrap();
+    client
+        .execute("select kernel_sync_schema_authorization_policy($1)", &[&id])
+        .unwrap();
+    set_trusted_scope(&mut client, "tenant_a", "admin_a").unwrap();
+    let policy = |client: &mut postgres::Client| -> Value {
+        client
+            .query_one(
+                "select kernel_policy_active_snapshot('tenant_schema_app','tenant_a')",
+                &[],
+            )
+            .unwrap()
+            .get(0)
+    };
+    let before = policy(&mut client);
+    assert_eq!(before["declared"], true);
+    let request = request_for(
+        id,
+        &hash,
+        "add-tier",
+        json!([{
+            "type":"create_custom_field",
+            "definition":{"id":"company_tier","model_id":"company","field_id":"tier","label":"Tier","type":"text","option_set":[]}
+        }]),
+    );
+    // A tenant edit must not silently repair a missing active snapshot.
+    client.batch_execute("begin").unwrap();
+    assert_eq!(
+        client
+            .execute(
+                "delete from schema_authorization_policy_snapshot where schema_revision_id = $1",
+                &[&id]
+            )
+            .unwrap(),
+        1
+    );
+    let blocked = call(
+        &mut client,
+        "kernel_commit_tenant_schema_revision",
+        &request,
+    )
+    .unwrap();
+    assert_eq!(blocked["ok"], false, "{blocked}");
+    assert_eq!(
+        client
+            .query_one(
+                "select id from schema_revision where activated_at is not null",
+                &[]
+            )
+            .unwrap()
+            .get::<_, i64>(0),
+        id
+    );
+    client.batch_execute("rollback").unwrap();
+
+    let committed = call(
+        &mut client,
+        "kernel_commit_tenant_schema_revision",
+        &request,
+    )
+    .unwrap();
+    assert_eq!(committed["ok"], true, "{committed}");
+    assert_eq!(policy(&mut client), before);
+    assert_eq!(
+        call(
+            &mut client,
+            "kernel_commit_tenant_schema_revision",
+            &request
+        )
+        .unwrap(),
+        committed
+    );
+    trusted_human::drop_fixture(&mut client, &namespace).unwrap();
+}
+
+#[test]
 fn tenant_schema_runtime_enforces_admin_cas_replay_lifecycle_and_isolation_on_pg17() {
     let Some(database_url) = test_database_url() else {
         return;
@@ -836,6 +936,19 @@ fn tenant_schema_runtime_enforces_admin_cas_replay_lifecycle_and_isolation_on_pg
             "duplicate",
             "backfill-future-code",
         )?;
+        // A resumed edit must never select a different release's policy.
+        client.batch_execute("begin").unwrap();
+        client.execute(
+            "update schema_revision set base_schema=jsonb_set(base_schema, '{version}', '\"wrong-base\"') where id=$1",
+            &[&pending_required_after_backfill],
+        ).unwrap();
+        let drift = call(
+            &mut client,
+            "kernel_commit_tenant_schema_revision",
+            &required_field,
+        )?;
+        assert_eq!(error_code(&drift), "schema_drift");
+        client.batch_execute("rollback").unwrap();
         let required_committed = call(
             &mut client,
             "kernel_commit_tenant_schema_revision",
