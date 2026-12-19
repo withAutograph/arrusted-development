@@ -1,174 +1,25 @@
 # Frontend Architecture
 
-Autograph's frontend is a layered, code-defined system. Apps are built in code (not assembled from runtime manifests), the design system is portable across apps, and reusable workflow surfaces are job-shaped rather than page-shaped.
+Arrusted's frontend is a layered, code-defined system. Apps are built in code (not assembled from runtime manifests), the design system is portable across apps, and reusable workflow surfaces are job-shaped rather than page-shaped.
 
 This doc is the architectural authority for frontend layering, naming, wiring, and the AG2 port-over decisions. It complements `principles.md` (substrate authority) and `ag2-reference.md` (product evidence).
 
-## Route-Owned Applications
+## Standalone applications
 
-> **Historical:** The hosted multi-app Gateway / route-owned topology below was
-> retired in the Arrusted standalone-app pivot (see [roadmap.md](roadmap.md));
-> this section is retained as architectural context until the post-0.1-alpha
-> cleanup.
+A consumer app owns its Next.js routes, login, server handlers and UI. The
+[starter](../app/README.md) shows one composition. Follow the
+[package guide](../packages/arrusted/arrusted/README.md) when wiring a new
+app. No shared Gateway, route registry, parent shell or cross-app identity
+service is required.
 
-**Decision (Historical):** the application boundary is the HTTP route. The private Shell adapter is the
-default Next.js application; every other supported direct child of `apps/` is
-an independently built and served zone. The Gateway forwards the
-complete request to the most-specific route owner without stripping the mount,
-wrapping React, or transforming HTML. The shell React tree is absent from child
-documents.
+Bind server operations to the authenticated actor and app scope. Treat a
+Canvas embedded in chat as another view of the person's authorized work.
+A frame origin or route parameter cannot establish data permissions.
+See the [generated operations](generated-data-operations.md) and
+[public compatibility contract](public-compatibility.md).
 
-Registration is explicit in checked root `microfrontends.json`; an app
-directory cannot register itself. A native `next.config.*` or `vite.config.*`
-under the registered `apps/<name>` supplies the framework implementation while
-the checked topology supplies identity, routing, asset prefixes, and local
-ports. There is no
-`app.manifest.ts`, app entry module, package registry field, shell renderer
-route, runtime provider, Autograph framework wrapper, or handwritten shell
-import. Apps may retain their own runtime providers; there is no shell-owned
-cross-app runtime provider. Generated route data lives only under
-`.scratch/microfrontends` as a byte-for-byte local rendering of the checked
-topology. Vercel project topology lives in the three tracked Services configs.
-
-Next zones retain their own App Router filesystem, layouts, RSC streams, Server
-Actions, Cache Components/PPR, prefetching, and client navigation. Vite zones
-retain their SPA root and history routing. Same-zone navigation is native;
-cross-zone links are ordinary document navigation. Each zone owns its complete
-document, internal routes, API split, errors, redirects, caching, CSS, data
-validation, and client islands.
-
-Direct official Vercel package imports were the only app-facing microfrontend
-configuration API in the historical route-owned topology; the private Autograph
-package remains platform infrastructure.
-
-Inside that private package, neutral route/proxy modules sit below Autograph
-policy and hosting adapters. The Gateway composes those layers explicitly:
-policy supplies identity, entitlement, browser security, cookies, CSP, and the
-existing delegated-auth contracts; local/Compose and Vercel modules supply
-their own topology and provider operations. Neutral modules contain neither
-product/security vocabulary nor Vercel project, OIDC, or protection behavior.
-Application companion metadata, feature-directory placement, and private
-adapter import placement are architecture guidance rather than Konsistent
-admission rules. Konsistent leaves framework config naming to application
-dispatch and native commands. Native application check, type, test, and build
-commands report actual failures. Generated schema barrels may contain app-owned exports
-or formatting; the compiler still generates its default barrel, while checked
-release selection independently verifies the CUE source, artifact identity, and
-member checksums. Generic application discovery does not require exact barrel
-text or reject files by Rust, API, route, or build-script names.
-
-Konsistent retains repository deployment metadata and shared-package conventions,
-including type-only contract imports, pure API discovery barrels, and stable
-entrypoint exports. Its existing executable server-auth import restriction is
-retained; a directory named `frontend` does not itself prove browser execution,
-and erased authentication type imports are allowed. Actual browser/server
-credential, tenant-isolation, and approval boundaries remain required.
-`mise run check:workspace-imports` owns resolved internal imports and
-domain-library cycles. Deployment validators retain their credential and
-provider contracts while preserving direct official Next and Vite configuration
-imports.
-
-The shell owns `/`, `/auth/**`, `/api/auth/**`, and every otherwise unmatched
-route as the default application. Shell auth uses a single Better Auth page
-component for browser-only behavior. Its route resolves the requested auth
-view and feature configuration before passing them to that component. Better
-Auth UI owns form state, query mutations, OAuth handoff, and the configured
-return target. The shell supplies the required Next.js navigation adapter and
-uses document navigation when that target belongs to another route-owned
-application. The `packages/auth/components` tree is upstream-managed source
-synced from the Better Auth UI shadcn registry. React Doctor excludes that tree
-from app-owned heuristics; the public provider and shell adapter remain in its
-analysis. After Better Auth resolves the user and
-organizations, it obtains the generic application list from
-`/_platform/catalog`, intersects it with app assignment, and renders no access,
-organization selection, a sole-app redirect, or ordinary app links. It never
-imports or renders an application. The gateway, not the shell, checks session,
-active organization membership, and app assignment before forwarding a
-protected child request.
-
-The historical OpenMicrofrontends SSR protocol pilot
-remains a production no-go: injecting remote HTML or JavaScript into a shell
-document grants shell-origin authority without containment. Route-owned zones
-instead return their own complete reviewed document. This is still one browser
-trust perimeter, not a sandbox; untrusted UI requires another origin or a
-sandboxed iframe.
-
-Vercel represents the route-owned topology as one root Services project:
-`apps`. Its tracked root Services config
-keeps its frontend and private API/agent/callback processes colocated. Preview
-child deployments are protected by exact environment-matched OIDC Trusted
-Sources while Autograph identity remains independently verified.
-Services within one project share project environment variables, so the
-credential boundary is the project rather than an individual Service. Each
-product project owns only its app-scoped server secrets, `apps` alone owns
-Better Auth/Auth database secrets, and browser/client source is mechanically
-forbidden from referencing server-secret names. Provider-managed server values
-must remain sensitive and must not use `VITE_`, `PUBLIC_`, or `NEXT_PUBLIC_`
-prefixes.
-`.config/mise/scripts/vercel/shell-build` remains a shell-only build on Vercel;
-each product API owns and blocks on its migration.
-
-`mise run build:vercel-shell` remains a local assembly proof. Native Git
-Previews provide full branch proof; Compose remains the local/provider-neutral
-regression proof. The single `apps` Services project deploys and rolls back
-atomically.
-The ordinary Turbo `build` graph remains compile-only. Workspace-graph
-validation requires upstream `^build` dependencies while prohibiting `check`
-or `test` dependencies from workspace build overrides.
-
-In the historical route-owned topology (which moved from Vite RSC to Next App Router),
-each product zone owns its `/api` split and app-owned permission checks. The
-Rust handler rejects routes that lack the required permission.
-Each product runs its app's Rust binary in a private Service of the `apps`
-project. The owning zone
-handles its own `/api` split and asks the gateway to exchange
-the verified, request-bound principal for a target-bound private API context;
-the shell and generic gateway know no internal app endpoints, and the zone
-never possesses the API signing secret.
-The private HC agent calls its bound HC API Service with its app-scoped
-platform context. Source contains no automation-bypass-secret fallback or
-same-project public-route heuristic.
-
-Public HC API URLs stay app-scoped (`/hc/api/*`). The HC Vite development
-config and app-owned static-zone runner route ordinary APIs to the HC Rust
-service and agent paths to the HC agent service. Discovery finds
-the app-owned `agent/server.ts` convention and runs that backend separately, so
-the UI zone neither imports the agent nor receives its private signing secret.
-Vendor owns its native Next API routes. No exceptional path is declared to the
-shell or gateway. Every handler independently verifies the private platform
-identity. Repository-root `api/` discovery is forbidden: Vercel API entrypoints
-belong to their owning app Service, while the root project exposes only Gateway
-and privately binds Shell. Better Auth is owned only by the Next App Router
-handler. These invariants are enforced by the application and deployment
-validators.
-The root Cargo manifest is virtual. Each retained product Cargo package declares
-its own app-local private Service bin for native Vercel Services deployment.
-Each bin owns its complete route policy under `apps/<app>/api/service.rs` and
-depends on the private `platform-service-runtime` package for shared trusted
-ingress, replay protection, and Vercel request mechanics. No source file is
-included across application boundaries.
-
-The gateway applies a non-widenable CSP floor to every zone, while the shell
-emits its own shell-only production CSP:
-`default-src 'self'`; scripts and styles are local with the inline allowance
-required by the current Next Cache Components/PPR output; objects are disabled;
-base URIs and form actions are same-origin; and framing Autograph is disabled.
-Each zone may add stricter policies or exact data/media origins, but cannot
-widen the gateway's executable-code floor. Runtime remote imports,
-`eval`/`Function`, script-element construction, raw HTML sinks, and external
-stylesheets also fail source checks across apps and shared browser packages.
-The ordinary local HMR stack explicitly adds `unsafe-eval` to Next-zone
-policies to preserve React's full development debugging experience, including
-enhanced cross-environment stack reconstruction. The gateway accepts that
-allowance only with `NODE_ENV=development`; Vite zones, Browser QA, and
-deployed environments retain the production floor.
-The `script-src 'unsafe-inline'` allowance is temporary: replace it with
-nonce- or hash-based authorization once Next Cache Components/PPR streaming
-supports that without disabling the selected optimizations. This follow-up and
-its revisit trigger are tracked in
-[Known Footguns](known-footguns.md#shared-origin-route-zone-browser-trust).
-This CSP reduces exploit paths but is not an app sandbox: every reviewed app
-and bundled dependency still executes in one browser trust zone.
+Examples from earlier apps illustrate the layer boundaries. Check the
+[export map](../packages/arrusted/arrusted/package.json) for supported imports.
 
 ## Layer Hierarchy
 
@@ -270,7 +121,7 @@ fork domain libs; the app remains the schema and workflow-policy owner after
 adoption. Within
 `packages/domain-libs/`, entity domains may import `_shared` only. App-owned schema
 catalogs may assemble domain-lib blocks in deterministic order; that fan-in
-composition must live in `apps/`, not in a domain-lib package. Shared packages
+composition belongs in the consumer app. Shared packages
 never import `packages/domain-libs/`.
 
 **App-owned shell** owns error state and orchestration, not the error wire
@@ -811,94 +662,26 @@ on its needs.
 - **App sections/pages** — compose modules + compositions; page-local state stays in the page. Pages coordinate route context, refresh, tenant scope, and presentation. They do not reimplement generic module lifecycles such as preview/commit/apply/discard/idempotency.
 - **Apps** — own auth wiring, tenant context, route trees, global shell. Wire modules into pages by passing config and renderers.
 
-Implementation note: the private Shell adapter is one independent Next App Router zone. It
-owns only its root and auth UI. Applications keep their entire framework root,
-document, route tree, data wiring, and style ownership inside their own
-directories; the gateway selects the route owner before React is involved.
-
 The modules-own-lifecycle rule is the single most important wiring decision. It prevents the "auth-wiring-rebuilt-everywhere" disease — substrate calls that are repetitive and bug-prone live in one place per workflow.
 
 If a page starts owning preview/commit/apply/discard/idempotency for a reusable
 workflow, stop and either reuse the existing module lifecycle or move that
 lifecycle into a module before continuing.
 
-## Folder Structure
+## Source locations
 
-The tree below shows what currently exists. Shipped modules today:
-`editable-grid` (AG Grid surface + edit buffer + apply orchestration),
-`draft-review` (two-tab Drafts/Published review surface over change_sets),
-`org-chart` (read-only hierarchy canvas and relation graph),
-`record-detail` (`useRecordDetailEditor` domain-neutral inspect/edit session
-controller), and `kernel-client` (cross-app substrate hooks like
-`useActiveSchema`, sibling of `modules/` because it serves both modules and
-pages). The four earlier spike modules (`schema-browser`, `record-editor`,
-`draft-inbox`, `activity-feed`) were deleted in the AG Grid pivot because they
-were coupled to `apps/dev/frontend`; as an OSS package repository, new
-domain-neutral modules ship with documented contracts and test proof for
-external app builders without requiring an internal in-repo consumer first.
+- [App routes](../app/app/) and [features](../app/features/) compose the starter.
+- [Public entry points](../packages/arrusted/arrusted/src/) select the supported
+  client, server and UI exports.
+- [Design systems](../packages/design-systems/), [modules](../packages/modules/)
+  and [Canvas](../packages/canvas/) own reusable frontend implementation.
+- [Generated runtime](../packages/generated-app-runtime/) and
+  [kernel client](../packages/kernel-client/) connect server-side data operations.
 
-```
-packages/
-  contracts/                  ← shared TS data/client contracts; no runtime state
-  design-systems/
-    core/
-      tokens/
-      components/
-      compositions/
-      stories/                ← Storybook stories for everything in design-system
-  compositions/               ← Optional cross-design-system compositions, when needed
-  engines/
-    csv-parser/
-    edit-buffer/                ← pure immutable buffer for cell edits
-    field-value-adapter/        ← FieldValue ↔ host primitive bridges
-  schemas/
-    headcount/
-  modules/
-    editable-grid/              ← AG Grid host + edit-buffer + apply orchestration
-      grid-basic.ts             ← bootstrapBasicGrid() (MIT Community)
-      grid-advanced.ts          ← bootstrapAdvancedGrid({licenseKey}) (Enterprise)
-      theme.ts                  ← AG Grid theme variants
-      hooks/                    ← useEditBuffer, useApplyChangeSet, useRecordReads
-      dirty-glyph.css
-      invalid-cell.css
-      cell-editor-mount.css
-    draft-review/               ← two-tab Drafts/Published review surface over change_sets
-      index.tsx                 ← useDraftReview hook + DraftReviewSurface component
-      components/               ← CardView, DiffCell, FilterBar, EmptyState
-      helpers/                  ← card grouping, column normalization, format helpers
-    org-chart/                  ← read-only hierarchy canvas, RelationGraph neighbourhood + generic chrome; apps supply data adapters
-    record-detail/              ← useRecordDetailEditor lifecycle hook (drafts, dirty tracking, save outcomes, session isolation)
-    # Future modules (introduce when external app builders or in-repo apps need
-    # generic substrate/lifecycle plumbing — the earlier spike modules were
-    # removed because they coupled directly to apps/dev/frontend):
-    # reconciliation-workbench/
-    # integration-sync/
-  kernel-client/                ← cross-app substrate hooks
-    index.ts                    ← useActiveSchema<TSchema>(client) — tenant active schema
-apps/
-  gateway/                      ← provider-neutral route and identity gateway
-  shell/                        ← independent Next zone for root and auth routes only
-  vendor/                       ← standalone Next zone at /vendor, including RSC routes
-  hc/                           ← standalone Vite headcount zone at /hc
-    shell/                      ← AppShell, TenantContext, error-state helpers, route guards, nav host
-    pages/
-      PositionsPage.tsx
-    sections/                   ← landed when product needs multi-section nav
-    zone.ts                     ← app-owned exceptional agent/API routing; no shell entry
-```
-
-Multiple design systems are supported by adding sibling folders under `design-systems/` (e.g., `design-systems/v2/`). Apps choose which design system to import.
-
-Package tests are co-located under each owner (`packages/**/__tests__` and
-`packages/domain-libs/*/__tests__`) so test imports obey the same layer direction as the
-runtime code they protect. Runtime code must not import test files; the boundary
-scanner enforces both relative test-file imports and workspace package subpaths.
-Direct import-source rules represented in `.config/konsistent.json` are not
-duplicated in the scanner; dynamic and resolved-relative forms remain scanner
-owned.
-If a future test genuinely needs to exercise multiple unrelated layers, place it
-in a dedicated top-tier `tests/` sink and add scanner fixtures for that sink in
-the same PR.
+Keep tests beside the owning package. Runtime code must not import tests.
+The boundary scanner checks relative imports and package subpaths. If a test
+must span unrelated layers, place it in a dedicated top-level test directory
+and add scanner fixtures in the same PR.
 
 ## Principles
 
@@ -912,7 +695,7 @@ These are the operational rules. Most are CI-enforceable; treat them as constrai
 6. **Spec at cross-boundaries for compositions** — typed serializable spec for every composition that a consumer saves, shares, generates, or renders outside app-owned code. Runtime-only app/module usage can stay props-first until a cross-boundary consumer exists.
 7. **Job-shaped modules, not page-shaped** — a module owns workflow/state/invariants; a page composes them.
 8. **Reference, don't abstract for sections/pages** — when two sections need similar UX, fork; promote to a module only when the workflow shape is identical. Premature abstraction at the page level is worse than duplication.
-9. **Module-shape discipline for app-owned UI** — when something starts in `apps/<app>/sections/<section>/`, write it in module shape (props in, callbacks out, no global state, no app-specific imports) so promotion to `modules/` is "move file + update imports" rather than "rewrite."
+9. **Module-shape discipline for app-owned UI** — when something starts in an app feature, write it in module shape (props in, callbacks out, no global state, no app-specific imports) so promotion to `modules/` is "move file + update imports" rather than "rewrite."
 10. **Ask on ambiguous extraction** — if it is unclear whether code belongs in a module, engine, app-domain helper, or flow-local component, ask whether another near-term consumer will reuse it and whether the behavior is generic lifecycle mechanics or app-domain policy.
 
 ## Stop And Redesign If
@@ -925,7 +708,7 @@ These signals mean the layer boundary is failing. Do not patch around them.
 - Shared packages branch on a concrete `app_id`, `customer_id`, model id, field
   id, or domain noun. Move the behavior into the app or make the shared API
   genuinely generic.
-- A module imports from `apps/` or depends on an app route tree. Modules can be
+- A module imports from an app or depends on an app route tree. Modules can be
   configured by apps, but they cannot depend on apps.
 - A composition saves, shares, or agent-renders state outside its typed spec.
   Saved views, agent-rendered blocks, and app-authored configs that cross the
