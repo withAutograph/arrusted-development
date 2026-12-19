@@ -54,9 +54,10 @@ export function exchangeRateRecordId(
 /** Use the host's authenticated context for scope, capabilities and attribution. */
 export function createCurrencyRateStore(context: DataContext) {
   const scope = { app_id: context.scope.appId, customer_id: context.scope.customerId };
-  async function visibleRates(
-    pair: Pick<CurrencyRateRequest, "sourceCurrency" | "targetCurrency">,
+  async function queryRates(
+    ids: string[],
     asOf: string,
+    select: string[],
   ): Promise<VisibleRecord[]> {
     await context.authorize("exchange_rate.list");
     return context.transaction(async (db) => {
@@ -64,30 +65,36 @@ export function createCurrencyRateStore(context: DataContext) {
       const active = (await db.call("kernel_read_active_schema_revision", {})) as {
         schema: { version: string };
       };
-      // Both origins must come from one statement snapshot, even at READ COMMITTED.
-      const ids = (["custom", "frankfurter"] as const).map((origin) =>
-        exchangeRateRecordId(scope, { ...pair, origin }),
-      );
       return (await db.call("kernel_data_query", {
         model_id: "exchange_rate",
         kind: "list",
         schema_version: active.schema.version,
         as_of: asOf,
         where: [{ field: "$id", op: "in", value: ids }],
-        select: [
-          "$id",
-          "$version",
-          "$effectiveStart",
-          "$effectiveEnd",
-          "source_currency",
-          "target_currency",
-          "origin",
-          "rate",
-          "observation_date",
-        ],
-        limit: 2,
+        select,
+        limit: ids.length,
       })) as VisibleRecord[];
     });
+  }
+  function visibleRates(
+    pair: Pick<CurrencyRateRequest, "sourceCurrency" | "targetCurrency">,
+    asOf: string,
+  ) {
+    // Both origins must come from one statement snapshot, even at READ COMMITTED.
+    const ids = (["custom", "frankfurter"] as const).map((origin) =>
+      exchangeRateRecordId(scope, { ...pair, origin }),
+    );
+    return queryRates(ids, asOf, [
+      "$id",
+      "$version",
+      "$effectiveStart",
+      "$effectiveEnd",
+      "source_currency",
+      "target_currency",
+      "origin",
+      "rate",
+      "observation_date",
+    ]);
   }
   function validateWriteOptions(options: WriteOptions) {
     if (!options.idempotencyKey.trim()) throw new Error("An idempotency key is required");
@@ -257,6 +264,14 @@ export function createCurrencyRateStore(context: DataContext) {
       // Refuse unauthorized imports before contacting the provider.
       await context.authorize("exchange_rate.update");
       const [sourceCurrency, targetCurrency] = currencyPairKey(request).split("/");
+      // A guarded correction cannot fall back to creation. For unguarded
+      // imports check the open provider identity even when backfilling a month
+      // before its first quote. The write still rechecks the actual operation.
+      if (!options.expectedVersionId && sourceCurrency !== targetCurrency) {
+        const id = exchangeRateRecordId(scope, { ...request, origin: "frankfurter" });
+        const existing = await queryRates([id], "9999-12-31", ["$id"]);
+        if (existing.length === 0) await context.authorize("exchange_rate.create");
+      }
       const rate = await fetchFrankfurterMonthlyRate(
         { ...request, sourceCurrency: sourceCurrency!, targetCurrency: targetCurrency! },
         options,

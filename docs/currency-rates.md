@@ -60,6 +60,10 @@ a create and need both capabilities. Ordinary kernel policy still applies.
   selected first-of-month observation and writes the provider version. The host invokes
   it once for each needed pair/month, using a stable key for retries of that import.
   A deliberate provider refresh/correction uses a new idempotency key.
+  Before contacting the provider, an unguarded import uses `exchange_rate.list`
+  to check the provider record ID. A missing provider record also requires
+  `exchange_rate.create`. Backfilling an existing pair needs no create grant.
+  A version-guarded correction can only update the existing record.
   For provider imports, use a context with the intended source kind (for
   example `data_import`) and source reference. The store preserves both.
 - `read({ sourceCurrency, targetCurrency, asOf })` reads live kernel-selected versions

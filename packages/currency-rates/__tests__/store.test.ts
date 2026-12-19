@@ -177,6 +177,39 @@ test("failed provider preparation never writes; successful preparation uses a se
     value: frankfurterId,
   });
 });
+test("an update-only importer cannot fetch a new provider pair even when a custom rate exists", async () => {
+  const { store, kernel, authorize } = setup([row("custom", "1.20")]);
+  authorize.mockImplementation(async (capability) => {
+    if (capability === "exchange_rate.create") throw new Error("create denied");
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  await expect(
+    store.importMonthly({ ...request, month: "2026-03" }, { fetch, idempotencyKey: "new" }),
+  ).rejects.toThrow("create denied");
+  expect(fetch).not.toHaveBeenCalled();
+  expect(kernel.applyChangeSet).not.toHaveBeenCalled();
+});
+
+test("an update-only importer may backfill before an existing provider rate", async () => {
+  const { store, kernel, authorize } = setup([row("frankfurter", "1.10")]);
+  authorize.mockImplementation(async (capability) => {
+    if (capability === "exchange_rate.create") throw new Error("create denied");
+  });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(new Response('{"base":"EUR","quote":"USD","date":"2026-02-01","rate":1.2}'));
+  await store.importMonthly(
+    { ...request, month: "2026-02" },
+    { fetch, today: "2026-03-15", idempotencyKey: "backfill" },
+  );
+  expect(kernel.query.mock.calls[0]![0]).toMatchObject({
+    as_of: "9999-12-31",
+    select: ["$id"],
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(kernel.applyChangeSet).toHaveBeenCalledTimes(1);
+});
+
 test("monthly imports reject an empty idempotency key before contacting the provider", async () => {
   const { store, kernel } = setup();
   const fetch = vi.fn<typeof globalThis.fetch>();
