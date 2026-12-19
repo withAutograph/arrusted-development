@@ -61,7 +61,7 @@ manifest: #AppManifest & {
 }
 ```
 
-> **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on every written or changed field in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* if any existing role grants `write_fields` without matching `read_fields`, add the written fields to `read_fields` before running `arrusted compile && arrusted migrate`.
+> **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on `$id` plus every written or changed field — and on all non-null predecessor fields for `delete` — in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* ensure every write-capable role includes `$id` and all written fields in `read_fields` (plus all readable fields needed for `delete`) before running `arrusted compile && arrusted migrate`.
 
 ### 2. Compile & Migrate
 

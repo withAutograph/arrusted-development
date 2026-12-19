@@ -27,9 +27,10 @@ manifest: #AppManifest & {
 
 Never change `app_id` or `customer_id`: the migrator refuses a change of
 application or organization identity. When adding an `authorization:` block,
-every role that writes a field must also include that field in `read_fields`
-(`write ⊆ read`), and `$historyActorId` / `$historyNotes` on `'history'` grants
-control visibility of change-set and thread metadata.
+every role that writes a field must include `$id` and every written field in
+`read_fields` (`write ⊆ read`, and `delete` requires `read` on all non-null
+predecessor fields), and `$historyActorId` / `$historyNotes` on `'history'`
+grants control visibility of change-set and thread metadata.
 
 Field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`,
 `text_list`, `enum`, `json`, `iso_country`, `iso_currency`, `money_rate`,
