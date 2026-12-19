@@ -176,11 +176,6 @@ fn generated_lookup_scale_benchmark_uses_runtime_roles_and_bounded_apis() {
                 )
                 .map_err(|error| format!("insert scale records: {error:?}"))?;
             client
-                .batch_execute(
-                    "alter table lookup_version disable trigger lookup_version_mark_generic_write",
-                )
-                .map_err(|error| format!("pause generic-write fixture bookkeeping: {error:?}"))?;
-            client
                 .execute(
                     r#"
                 insert into lookup_version(
@@ -200,11 +195,6 @@ fn generated_lookup_scale_benchmark_uses_runtime_roles_and_bounded_apis() {
                     &[&ROW_COUNT, &change_set_id],
                 )
                 .map_err(|error| format!("insert scale versions: {error:?}"))?;
-            client
-                .batch_execute(
-                    "alter table lookup_version enable trigger lookup_version_mark_generic_write",
-                )
-                .map_err(|error| format!("restore generic-write bookkeeping: {error:?}"))?;
             client
                 .batch_execute(
                     "alter table lookup_alias_projection drop constraint lookup_alias_projection_version_fk; drop index lookup_alias_projection_match_idx; drop index lookup_alias_projection_display_page_idx",

@@ -74,6 +74,16 @@ impl TestDatabase {
         client
             .batch_execute(&render_sql_artifact_bundle(&manifest))
             .unwrap_or_else(|error| panic!("install generated SQL RLS bundle: {error:?}"));
+        let query_role: String = client
+            .query_one("select kernel_installer_capability_role('query')", &[])
+            .expect("read generated query capability role")
+            .get(0);
+        client
+            .batch_execute(&format!(
+                "grant \"{}\" to \"{role_name}\"",
+                query_role.replace('"', "\"\""),
+            ))
+            .expect("grant generated query role to test caller");
         seed_schema_revisions(&mut client, &schema);
 
         if !session_role_is_tenant_owner {
