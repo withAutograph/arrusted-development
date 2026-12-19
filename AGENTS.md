@@ -1,24 +1,36 @@
-# Autograph Agent Guide
+# Arrusted contributor guide
 
-- [`docs/`](docs/README.md) is the implementation contract. Follow the
-  ownership rules in [`docs/principles.md`](docs/principles.md) and
-  [`docs/contracts.md`](docs/contracts.md); update code and contracts together.
-- Read [`docs/roadmap.md`](docs/roadmap.md) for the current Arrusted roadmap and
-  package keep-vs-cut posture.
-- Keep changes task-scoped. Use Git and commit completed task changes with
-  `HK=true` so repository hooks validate the staged tree.
-- New repository operations are mise tasks, not root scripts. Global repository
-  tasks belong under `.config/mise/tasks/` and may expose only repository-owned
-  validation, orchestration, or provider-neutral operations. App-specific
-  operations belong under `apps/<app>/.config/mise/tasks/` and are invoked with
-  `mise //apps/<app>:<task>`; never add a root alias such as
-  `.config/mise/tasks/<app>/` or `mise run <app>:...` for them. Put non-trivial
-  repository implementation under `.config/mise/scripts/repository/`, keep
-  app-specific implementation with its app, and expose developer- or CI-facing
-  app operations through the app's mise task. Follow
-  [`docs/tooling-script-ownership.md`](docs/tooling-script-ownership.md). The
-  `check:tooling-layout` gate enforces this split for root task files and
-  aliases.
+This repository builds the public `arrusted` package and a standalone
+[starter app](app/README.md). Consumer apps own their CUE, routes, UI and
+agent instructions. Keep business-specific rules in the app. Preserve
+effective dates, scoped access, draft review, audit history and safe retries
+across the human and agent paths that share a record.
+
+## Where to work
+
+- Read the [documentation map](docs/README.md), [principles](docs/principles.md)
+  and [contracts](docs/contracts.md). Update code and contracts together.
+  Check the [roadmap](docs/roadmap.md) for package disposition and the
+  [compatibility contract](docs/public-compatibility.md) for upgrade obligations.
+- Follow the public package from [its export map](packages/arrusted/arrusted/package.json)
+  to the owning source. An export can have external consumers even when the
+  starter never imports it. Use the [package README](packages/arrusted/arrusted/README.md)
+  for installation, supported entry points and upgrade notes.
+- Check retained workspace packages such as `packages/currency-rates` and
+  `packages/engines/*` separately. External apps or templates can use them
+  directly even when no workspace imports them and `arrusted` does not
+  re-export them. Check their disposition before removing code.
+- Put repository operations in `.config/mise/tasks/` with substantial
+  implementation in `.config/mise/scripts/repository/`. Keep starter tasks
+  in `app/.config/mise/config.toml` and invoke them as `mise //app:<task>`.
+  Do not add root scripts or app aliases. Follow
+  [tooling ownership](docs/tooling-script-ownership.md) and run
+  `mise run check:tooling-layout` when changing the task layout.
+- Keep changes task-scoped. Commit completed changes with `HK=true` so
+  repository hooks validate the staged tree.
+
+## Product and package boundaries
+
 - Prefer the cheapest product cut that still makes the fact visible. Show
   run facts (date, scope) where they are used. A fact the user works in,
   such as a canvas session's as-of date, may stay editable when changing it
@@ -26,11 +38,6 @@
   never rewriting it silently. Otherwise set the fact at the start of the
   run and show it read-only.
 - **Public `arrusted` package & OSS library invariants:**
-  - This repository ships an open-source library (`arrusted`) and retained
-    reusable packages (`packages/currency-rates`, `packages/engines/*`, etc.).
-    Never assume a package, module, or export is dead just because nothing in
-    the starter `app/` or monorepo imports it — end consumer apps and templates
-    consume them.
   - `packages/arrusted/arrusted` must work in external Next.js apps both *with*
     and *without* Tailwind (`arrusted/ui/styles.css` layered cleanly; opt-in
     `arrusted/ui/base.css` for non-Tailwind apps) and must never leak
