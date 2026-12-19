@@ -382,10 +382,30 @@ fn retire_hashed_entity_and_lookup_unique_indexes_without_touching_app_indexes()
     for index in &indexes {
         assert!(index_exists(&mut h.client, index), "{index}");
     }
+    let original_indexes: String = h
+        .client
+        .query_one(
+            "select string_agg(indexdef, ';') from pg_indexes
+         where schemaname = current_schema() and indexname::text = any($1)",
+            &[&indexes],
+        )
+        .unwrap()
+        .get(0);
     let successor = schema("v2", false);
     h.install(&successor);
     for index in &indexes {
         assert!(!index_exists(&mut h.client, index), "{index}");
+    }
+    // Reproduce an upgrade from a compiler that activated v2 but left both
+    // hashed indexes behind. Only the inactive, materialized v1 is evidence.
+    h.client
+        .batch_execute("update schema_revision set activated_at = null")
+        .unwrap();
+    activate_schema(&mut h.client, &successor);
+    h.client.batch_execute(&original_indexes).unwrap();
+    h.install(&successor);
+    for index in &indexes {
+        assert!(!index_exists(&mut h.client, index), "stale {index}");
     }
     assert!(index_exists(&mut h.client, &app_index));
     assert!(index_exists(&mut h.client, "app_live_unique_idx"));

@@ -2446,14 +2446,17 @@ begin
   end loop;
 
   -- A bounded name can lose the entire suffix. Derive candidate identities
-  -- from the predecessor, proposed schema and active siblings instead. The
-  -- predecessor identifies retired fields but cannot keep its own rules alive.
+  -- from the proposed schema and active scopes. Older materialized revisions
+  -- can identify stale indexes left by prior compilers, but only the proposed
+  -- schema and active siblings can keep a rule alive.
   for candidate in
     with scopes(schema_json, retained) as (
       select proposed_schema, true
       union all
-      select schema, (app_id, customer_id) <> (proposed_schema->>'app_id', proposed_schema->>'customer_id')
-      from schema_revision where activated_at is not null
+      select schema, activated_at is not null
+        and (app_id, customer_id) <> (proposed_schema->>'app_id', proposed_schema->>'customer_id')
+      from schema_revision
+      where activated_at is not null or materialized_at is not null
     ), field_indexes as (
       select
         case when model.value->>'kind' = 'lookup' then model.value->>'id' end as lookup_id,
