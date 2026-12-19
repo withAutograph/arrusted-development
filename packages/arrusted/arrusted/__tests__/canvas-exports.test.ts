@@ -233,12 +233,17 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         "DocumentGenerator",
         "MarkdownDocument",
         "RichTextEditor",
-        "compositionRegistry",
       ]) {
         expect(uiExports[movedName], `expected ${movedName} to move to arrusted/ui/documents`).toBe(
           undefined,
         );
       }
+      expect(typeof uiExports.compositionRegistry).toBe("object");
+      const defaultTypes = (uiExports.compositionRegistry as { list(): Array<{ type: string }> })
+        .list()
+        .map((entry) => entry.type);
+      expect(defaultTypes).not.toContain("document");
+      expect(defaultTypes).not.toContain("document_generator");
 
       const distDocs = (await import(distUiDocuments)) as Record<string, unknown>;
       for (const docExport of [
@@ -246,13 +251,24 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         "DocumentGenerator",
         "MarkdownDocument",
         "RichTextEditor",
+        "registerDocumentCompositions",
       ]) {
         expect(
           typeof distDocs[docExport],
           `expected arrusted/ui/documents to export ${docExport}`,
         ).toBe("function");
       }
-      expect(typeof distDocs.compositionRegistry).toBe("object");
+      const RegistryCtor = uiExports.CompositionRegistry as new () => {
+        list(): Array<{ type: string }>;
+      };
+      const testRegistry = new RegistryCtor();
+      const registerDocs = distDocs.registerDocumentCompositions as (reg: unknown) => void;
+      registerDocs(testRegistry);
+      registerDocs(testRegistry);
+      expect(testRegistry.list().map((entry) => entry.type)).toEqual([
+        "document",
+        "document_generator",
+      ]);
 
       const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
       expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');

@@ -483,9 +483,11 @@ The library owns:
   Community mode via `bootstrapBasicGrid()` inside `GridUnit` when neither tier
   has been bootstrapped.
 - TipTap / ProseMirror document compositions (`RichTextEditor`,
-  `MarkdownDocument`, `DocumentView`, `DocumentGenerator`) and
-  `compositionRegistry` live in the dedicated `arrusted/ui/documents` subpath so
-  top-level `arrusted/ui` imports do not pull in `@tiptap/*` or ProseMirror.
+  `MarkdownDocument`, `DocumentView`, `DocumentGenerator`) live in the dedicated
+  `arrusted/ui/documents` subpath alongside an idempotent
+  `registerDocumentCompositions(compositionRegistry)` helper (mirroring
+  `registerGroupedGridComposition`), so `compositionRegistry` stays in
+  `arrusted/ui` without pulling in `@tiptap/*` or ProseMirror.
 - Edit-buffer state and dirty mechanics: `useEditBuffer` over the
   `packages/engines/edit-buffer/` engine; `useApplyChangeSet` for
   idempotency-key reuse + single-flight + error normalization;

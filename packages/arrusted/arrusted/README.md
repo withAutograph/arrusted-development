@@ -134,7 +134,7 @@ Standard Next.js App Router route map:
 | `arrusted/auth/agent` | Single-org OAuth, agent grants, and Canvas frame CORS helpers (`createSingleOrganizationAuth`, `withCanvasFrameCors`, `agentResourceMetadata`) |
 | `arrusted/auth/ui` | OAuth consent, device authorization pages, and OAuth-aware React auth client (`AgentGrantPage`, `CanvasDevicePage`, `agentAuthClient`, `createAgentAuthClient`, `"use client"`) |
 | `arrusted/ui` | Design-system components (`JumpPalette`, forms, dialogs, tabs), compositions (`DataTable`, `OperationalDataTable`, `KanbanBoard`, `RecordDetailPanel`, `RecordListDetailLayout`, `SchemaForm`, `ActivityFeed`, `StepRail`, `Charts`, `RelationNavigator`, `TableControls`, `TableViewManager`, `PageSections`, `ContentBlocks`, workspaces), `EditableRowVersionGrid`, `useRecordDetailEditor`, `DraftReviewSurface` / `useDraftReview`, `OrgChart` / `RelationGraph`, `ResetPasswordForm`, `Icons` (`"use client"`) |
-| `arrusted/ui/documents` | TipTap/ProseMirror document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`) and `compositionRegistry` (`"use client"`) |
+| `arrusted/ui/documents` | TipTap/ProseMirror document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`) and `registerDocumentCompositions(compositionRegistry)` (`"use client"`) |
 | `arrusted/ui/grid-basic` | AG Grid Community bootstrap (`bootstrapBasicGrid`, MIT) |
 | `arrusted/ui/grid-advanced` | AG Grid Enterprise bootstrap + `GroupedGrid` (`bootstrapAdvancedGrid`, optional commercial peer) |
 | `arrusted/ui/styles.css` | Layered precompiled theme tokens + auth UI + editable-grid + org-chart styles |
@@ -183,7 +183,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 - `@arrusted/core/*` → `arrusted/*`
 - `@arrusted/auth/*` → `arrusted/auth/*` (`createAppAuth` lives on `arrusted/auth`; OAuth / auto-join `createSingleOrganizationAuth` lives on `arrusted/auth/agent`)
 - `@arrusted/ui/*` → `arrusted/ui/*`
-- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) and `compositionRegistry` moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror.
+- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror. `compositionRegistry` remains in `arrusted/ui`; call `registerDocumentCompositions(compositionRegistry)` from `arrusted/ui/documents` if you render `document` or `document_generator` specs via the registry.
 - `arrusted-auth ...` → `arrusted auth ...`
 - `external_key` and `records:import --key` have been removed — match existing records on any editable `is_unique: true` field (`--match <field>`) or pass `new_record_id`.
 - Theme overrides that previously targeted `--font-sans`, `--font-mono`, `--tracking-tight`, or `--radius-xs` should target `--font-ui`, `--font-ui-mono`, `--tracking-ui-tight`, and `--radius-ui-xs` so they do not collide with Tailwind v4 defaults.

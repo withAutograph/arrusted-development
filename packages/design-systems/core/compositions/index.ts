@@ -14,6 +14,7 @@ export * from "./PageSections";
 export * from "./RecordDetailPanel";
 export * from "./RecordDetailPanel.validation";
 export * from "./RecordListDetailLayout";
+export * from "./registry";
 export * from "./relations";
 export * from "./SchemaForm";
 export * from "./SchemaForm.validation";

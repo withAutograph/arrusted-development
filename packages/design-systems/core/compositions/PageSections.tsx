@@ -1,95 +1,12 @@
 import type { ReactNode } from "react";
 
 import { cx } from "../components/utils";
-import { ActivityFeedComposition } from "./ActivityFeed";
-import { validateActivityFeedSpec } from "./ActivityFeed.validation";
-import { ChartComposition, KpiStripComposition } from "./Charts";
-import { validateChartSpec, validateKpiStripSpec } from "./Charts.validation";
-import {
-  BannerComposition,
-  DescriptionListComposition,
-  EmptyStateComposition,
-} from "./ContentBlocks";
-import {
-  validateBannerSpec,
-  validateDescriptionListSpec,
-  validateEmptyStateSpec,
-} from "./ContentBlocks.validation";
-import { DataTableComposition } from "./DataTable";
-import { validateDataTableSpec } from "./DataTable.validation";
-import { RecordDetailComposition } from "./RecordDetailPanel";
-import { validateRecordDetailSpec } from "./RecordDetailPanel.validation";
+import { ChartComposition } from "./Charts";
 import type { ChartConfig, ChartSegmentClick } from "./charting/types";
-import {
-  CompositionRegistry,
-  optionalString,
-  requireArray,
-  requireEnum,
-  requireObject,
-  type CompositionRenderer,
-  type CompositionSpec,
-  type CompositionTrust,
-} from "./spec";
+import { compositionRegistry } from "./registry";
+import type { CompositionRegistry, CompositionSpec, CompositionTrust } from "./spec";
+import { optionalString, requireArray, requireEnum, requireObject } from "./spec";
 import { requireUniqueId } from "./validation-helpers";
-
-function renderBlockValidated<TType extends string, TConfig>(
-  Component: (props: { spec: CompositionSpec<TType, TConfig> }) => ReactNode,
-): CompositionRenderer<TConfig> {
-  return ({ spec }) => <Component spec={spec as CompositionSpec<TType, TConfig>} />;
-}
-
-// Default registry for the 8 block types allowed inside PageSections. Kept
-// separate from `compositionRegistry` so PageSections does not pull in
-// document/TipTap dependencies.
-const defaultPageSectionRegistry = new CompositionRegistry();
-defaultPageSectionRegistry.register({
-  type: "banner",
-  description: "Status or announcement banner.",
-  validate: validateBannerSpec,
-  render: renderBlockValidated(BannerComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "kpi_strip",
-  description: "KPI strip.",
-  validate: validateKpiStripSpec,
-  render: renderBlockValidated(KpiStripComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "chart",
-  description: "Chart block.",
-  validate: validateChartSpec,
-  render: renderBlockValidated(ChartComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "data_table",
-  description: "Data table block.",
-  validate: validateDataTableSpec,
-  render: renderBlockValidated(DataTableComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "record_detail",
-  description: "Record detail block.",
-  validate: validateRecordDetailSpec,
-  render: renderBlockValidated(RecordDetailComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "activity_feed",
-  description: "Activity feed block.",
-  validate: validateActivityFeedSpec,
-  render: renderBlockValidated(ActivityFeedComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "description_list",
-  description: "Description list block.",
-  validate: validateDescriptionListSpec,
-  render: renderBlockValidated(DescriptionListComposition),
-});
-defaultPageSectionRegistry.register({
-  type: "empty_state",
-  description: "Empty state block.",
-  validate: validateEmptyStateSpec,
-  render: renderBlockValidated(EmptyStateComposition),
-});
 
 export type PageSectionSpan = "full" | "half" | "third";
 
@@ -125,8 +42,7 @@ export type PageSectionsSpec = { sections: PageSection[] };
 export function validatePageSectionList(
   value: unknown,
   pathPrefix = "page_sections.sections",
-  validateBlock: CompositionRegistry["validate"] = (spec) =>
-    defaultPageSectionRegistry.validate(spec),
+  validateBlock: CompositionRegistry["validate"] = (spec) => compositionRegistry.validate(spec),
   options?: { requireNonEmpty?: boolean },
 ): PageSection[] {
   const ids = new Set<string>();
@@ -215,7 +131,7 @@ export function PageSections(props: PageSectionsProps) {
     renderBlock,
     className,
   } = props;
-  const activeRegistry = registry ?? defaultPageSectionRegistry;
+  const activeRegistry = registry ?? compositionRegistry;
   const hasChartCallbacks = Boolean(
     onChartControlChange || onChartSegmentClick || onChartSegmentAction,
   );
