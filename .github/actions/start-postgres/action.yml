@@ -1,0 +1,32 @@
+name: Start local PostgreSQL
+description: Initialize and start the pinned conda:postgresql 17 server on 127.0.0.1:5432 without pulling a Docker image
+runs:
+  using: composite
+  steps:
+    - name: Initialize and start PostgreSQL
+      shell: bash
+      run: |
+        set -euo pipefail
+        pg_data="${RUNNER_TEMP}/pgdata"
+        pg_log="${RUNNER_TEMP}/postgres.log"
+        pg_passfile="${RUNNER_TEMP}/pgpassword"
+        rm -rf "${pg_data}" "${pg_passfile}"
+        umask 077
+        printf 'postgres\n' > "${pg_passfile}"
+        mise exec -- initdb \
+          -D "${pg_data}" \
+          --username=postgres \
+          --auth-local=trust \
+          --auth-host=scram-sha-256 \
+          --pwfile="${pg_passfile}" \
+          --no-locale \
+          --encoding=UTF8
+        rm -f "${pg_passfile}"
+        mise exec -- pg_ctl \
+          -D "${pg_data}" \
+          -l "${pg_log}" \
+          -o "-h 127.0.0.1 -p 5432 -c unix_socket_directories=" \
+          -t 30 \
+          -w \
+          start
+        mise exec -- pg_isready -h 127.0.0.1 -p 5432 -U postgres -d postgres

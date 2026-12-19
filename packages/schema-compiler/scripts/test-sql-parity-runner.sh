@@ -184,7 +184,7 @@ for skip_mode in skip runtime_skip; do
 done
 
 readonly workflow="${repo_root}/.github/workflows/ci.yml"
-readonly postgres_image="image: \${{ vars.CI_POSTGRES_IMAGE || 'public.ecr.aws/docker/library/postgres:17' }}"
+readonly postgres_action="uses: ./.github/actions/start-postgres"
 readonly hooks="${repo_root}/.config/hk.pkl"
 require_literal "${runner}" '#!/bin/bash'
 require_literal "${workflow}" 'name: Database (Parity)'
@@ -192,13 +192,13 @@ require_literal "${workflow}" 'name: Database (Scale parity)'
 require_literal "${workflow}" 'mise run schema:test-parity-runner'
 require_literal "${workflow}" 'mise run --no-deps schema:test-parity'
 awk '/^  parity:/{selected=1; next} selected && /^  [a-zA-Z0-9_-]+:/{exit} selected {print}' "${workflow}" >"${fixture}/parity-job.yml"
-require_literal "${fixture}/parity-job.yml" "${postgres_image}"
+require_literal "${fixture}/parity-job.yml" "${postgres_action}"
 require_literal \
   "${fixture}/parity-job.yml" \
   'KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres'
 require_literal "${fixture}/parity-job.yml" 'SQL_PARITY_EXCLUDE_TARGETS: sql_runtime_lookup_scale'
 awk '/^  scale-parity:/{selected=1; next} selected && /^  [a-zA-Z0-9_-]+:/{exit} selected {print}' "${workflow}" >"${fixture}/scale-parity-job.yml"
-require_literal "${fixture}/scale-parity-job.yml" "${postgres_image}"
+require_literal "${fixture}/scale-parity-job.yml" "${postgres_action}"
 require_literal \
   "${fixture}/scale-parity-job.yml" \
   'KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres'
