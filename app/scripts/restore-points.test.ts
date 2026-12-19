@@ -627,6 +627,60 @@ test("restorePointsFromEnvironment validates NEON_UNDO_MODE", () => {
 
 // Explicit disposable-server input only. Each test creates and drops its own database.
 describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL restore", () => {
+  test("undo requires effective database ownership before inspecting migration history", async () => {
+    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
+    const database = `undo_preflight_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+    const owner = `${database}_owner`;
+    const inheriting = `${database}_inheriting`;
+    const noInherit = `${database}_noinherit`;
+    const unrelated = `${database}_unrelated`;
+    const roles = [owner, inheriting, noInherit, unrelated];
+    const adminUrl = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    adminUrl.pathname = `/${database}`;
+    const url = new URL(adminUrl);
+    url.password = "local-test-only";
+    const undoAs = (role: string) => {
+      url.username = role;
+      return undo({ databaseUrl: url.href });
+    };
+    await admin.connect();
+    try {
+      await admin.query(`
+        CREATE ROLE "${owner}" LOGIN PASSWORD 'local-test-only';
+        CREATE ROLE "${inheriting}" LOGIN INHERIT PASSWORD 'local-test-only';
+        CREATE ROLE "${noInherit}" LOGIN NOINHERIT PASSWORD 'local-test-only';
+        CREATE ROLE "${unrelated}" LOGIN PASSWORD 'local-test-only';
+        GRANT "${owner}" TO "${inheriting}", "${noInherit}";
+      `);
+      await admin.query(`CREATE DATABASE "${database}" OWNER "${owner}"`);
+
+      await expect(undoAs(owner)).rejects.toThrow("There is no migration to undo.");
+      await expect(undoAs(inheriting)).rejects.toThrow("There is no migration to undo.");
+      await expect(undoAs(noInherit)).rejects.toThrow("protected_installer_identity_mismatch");
+      await expect(undoAs(unrelated)).rejects.toThrow("protected_installer_identity_mismatch");
+      await expect(undo({ databaseUrl: adminUrl.href })).rejects.toThrow(
+        "protected_installer_identity_mismatch",
+      );
+
+      await admin.query(
+        `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET search_path TO pg_catalog`,
+      );
+      await expect(undoAs(inheriting)).rejects.toThrow("protected_installer_identity_mismatch");
+      await admin.query(`ALTER ROLE "${inheriting}" IN DATABASE "${database}" RESET search_path`);
+      await admin.query(
+        `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET role TO "${owner}"`,
+      );
+      await expect(undoAs(inheriting)).rejects.toThrow("protected_installer_identity_mismatch");
+    } finally {
+      try {
+        await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+        await admin.query(`DROP ROLE IF EXISTS ${roles.map((role) => `"${role}"`).join(", ")}`);
+      } finally {
+        await admin.end();
+      }
+    }
+  });
+
   test("non-superuser database owner can undo an imported app migration with owners and ACLs intact", async () => {
     const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
     await admin.connect();
