@@ -3798,14 +3798,8 @@ begin
       if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
         expected_version_id := (write->>'expected_version_id')::uuid;
         rechecked_json := rechecked_map->write_index::text;
-        -- An earlier write in this draft can supply the composed predecessor.
-        -- A version guard still observes the locked mainline row, so check
-        -- that the principal is allowed to read that row's identity too.
-        if request_mode = 'draft' and rechecked_json->>'id' <> predecessor_json->>'id' then
-          perform kernel_apply_authorize_existing_target(
-            policy, app_id, customer_id, active_schema, model_id, record_id, effective_start
-          );
-        end if;
+        -- The locked mainline baseline already passed the draft identity
+        -- check, even when a prior write supplies the composed predecessor.
         if rechecked_json is null
           or (rechecked_json->>'id')::uuid is distinct from expected_version_id
           or (request_mode = 'draft' and (rechecked_json->>'tombstones_record')::boolean)

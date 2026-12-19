@@ -909,6 +909,22 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
             .map_err(|error| error.to_string())?;
         let deleted_with_grants = call(&mut runtime, "kernel_apply_change_set", guarded_edit)?;
+        // A prior draft deletion changes the composed predecessor. The guard
+        // still refers to the same deleted mainline version as a single edit.
+        let mut repeated_delete = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":"repeat-delete","mode":"draft",
+            "writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":created},
+                "effective_start":"2026-01-05","tombstones_record":true}]
+        });
+        let mut guarded_delete = repeated_delete["writes"][0].clone();
+        guarded_delete["effective_start"] = json!("2026-01-06");
+        guarded_delete["expected_version_id"] = json!(visible_version);
+        repeated_delete["writes"]
+            .as_array_mut()
+            .unwrap()
+            .push(guarded_delete);
+        let repeated = call(&mut runtime, "kernel_apply_change_set", repeated_delete)?;
         runtime
             .batch_execute("commit")
             .map_err(|error| error.to_string())?;
@@ -917,6 +933,10 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             json!({
                 "code":"version_conflict","message":"This record has changed. Reload and try again.","details":[]
             })
+        );
+        assert_eq!(
+            repeated["error"], deleted_with_grants["error"],
+            "{repeated}"
         );
         assert_ok(&call(
             &mut client,
@@ -1734,7 +1754,7 @@ fn policy_manifest() -> Value {
         "write_fields":["owner","summary","tag"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
-        "role":"update_all","model":"work_item","operations":["read","update"],
+        "role":"update_all","model":"work_item","operations":["read","update","delete"],
         "read_fields":["$id","owner","summary"],
         "write_fields":["owner","summary"],
         "record":{"kind":"all"}
