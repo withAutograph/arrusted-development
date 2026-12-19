@@ -656,21 +656,21 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
 
       await expect(undoAs(owner)).rejects.toThrow("There is no migration to undo.");
       await expect(undoAs(inheriting)).rejects.toThrow("There is no migration to undo.");
-      await expect(undoAs(noInherit)).rejects.toThrow("protected_installer_identity_mismatch");
-      await expect(undoAs(unrelated)).rejects.toThrow("protected_installer_identity_mismatch");
-      await expect(undo({ databaseUrl: adminUrl.href })).rejects.toThrow(
-        "protected_installer_identity_mismatch",
-      );
+      const ownershipError =
+        "protected_installer_identity_mismatch: The connected migration login must own the database or inherit the database owner's privileges. Superusers must own the database directly.";
+      await expect(undoAs(noInherit)).rejects.toThrow(ownershipError);
+      await expect(undoAs(unrelated)).rejects.toThrow(ownershipError);
+      await expect(undo({ databaseUrl: adminUrl.href })).rejects.toThrow(ownershipError);
 
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET search_path TO pg_catalog`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow("protected_installer_identity_mismatch");
+      await expect(undoAs(inheriting)).rejects.toThrow(/^protected_installer_identity_mismatch$/);
       await admin.query(`ALTER ROLE "${inheriting}" IN DATABASE "${database}" RESET search_path`);
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET role TO "${owner}"`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow("protected_installer_identity_mismatch");
+      await expect(undoAs(inheriting)).rejects.toThrow(/^protected_installer_identity_mismatch$/);
     } finally {
       try {
         await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
