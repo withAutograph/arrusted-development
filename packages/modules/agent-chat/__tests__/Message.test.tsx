@@ -1,5 +1,4 @@
-// Mount-motion gating: the chat-in entrance animation must play only for
-// genuinely new turns, never replay across a whole-history remount.
+// Mount-motion gating and auto-scroll tests for MessageThread.
 
 import { describe, expect, it } from "vite-plus/test";
 import { render } from "@testing-library/react";
@@ -26,21 +25,11 @@ describe("AgentMessage rendering", () => {
       { id: "u1", role: "human", parts: [{ kind: "text", text: "Bump Engineering." }] },
       { id: "a1", role: "agent", parts: [{ kind: "text", text: "" }] },
     ];
-    const { container } = render(<MessageThread messages={emptyShell} isRunning />);
+    const { container } = render(<MessageThread messages={emptyShell} />);
     expect(avatarCount(container)).toBe(0);
   });
 
   it("renders an avatar for a non-empty agent turn", () => {
-    const withProse: readonly ChatMessageView[] = [
-      { id: "u1", role: "human", parts: [{ kind: "text", text: "Bump Engineering." }] },
-      { id: "a1", role: "agent", parts: [{ kind: "text", text: "Done." }] },
-    ];
-    const { container, getByText } = render(<MessageThread messages={withProse} isRunning />);
-    expect(getByText("Done.")).toBeTruthy();
-    expect(avatarCount(container)).toBe(1);
-  });
-
-  it("renders an avatar for a settled agent turn", () => {
     const settled: readonly ChatMessageView[] = [
       { id: "u1", role: "human", parts: [{ kind: "text", text: "Bump Engineering." }] },
       { id: "a1", role: "agent", parts: [{ kind: "text", text: "Drafted a bump." }] },
@@ -51,15 +40,23 @@ describe("AgentMessage rendering", () => {
   });
 });
 
-describe("MessageThread mount motion", () => {
+describe("MessageThread mount motion and auto-scroll", () => {
   it("does not animate any pre-existing turn on mount (remount replay guard)", () => {
     const { container } = render(<MessageThread messages={history} />);
     expect(animatedCount(container)).toBe(0);
   });
 
-  it("animates only turns appended after the initial mount", () => {
+  it("animates only turns appended after the initial mount and scrolls to the newest message", () => {
     const { container, getByText, rerender } = render(<MessageThread messages={history} />);
     expect(animatedCount(container)).toBe(0);
+
+    const viewport = container.querySelector("[data-thread-viewport]") as HTMLDivElement;
+    expect(viewport).toBeTruthy();
+    let simulatedHeight = 420;
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get: () => simulatedHeight,
+    });
 
     const withNewTurn: readonly ChatMessageView[] = [
       ...history,
@@ -68,5 +65,17 @@ describe("MessageThread mount motion", () => {
     rerender(<MessageThread messages={withNewTurn} />);
     expect(getByText("A brand new turn")).toBeTruthy();
     expect(animatedCount(container)).toBe(1);
+    expect(viewport.scrollTop).toBe(420);
+
+    simulatedHeight = 680;
+    rerender(
+      <MessageThread
+        messages={[
+          ...withNewTurn,
+          { id: "a2", role: "agent", parts: [{ kind: "text", text: "Second reply" }] },
+        ]}
+      />,
+    );
+    expect(viewport.scrollTop).toBe(680);
   });
 });

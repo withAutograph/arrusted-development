@@ -3,7 +3,7 @@
 // The human turn is a right-aligned neutral bubble. The agent turn is a
 // left-aligned, borderless prose block with a small sparkle avatar.
 
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { cx } from "@autograph/components";
 
@@ -14,7 +14,7 @@ import type { ChatMessageView } from "./types";
 const CHAT_IN = "motion-safe:animate-[chat-in_150ms_ease-out]";
 
 function textParts(message: ChatMessageView): string[] {
-  return message.parts.flatMap((part) => (part.kind === "text" && part.text ? [part.text] : []));
+  return message.parts.flatMap((part) => (part.text ? [part.text] : []));
 }
 
 function UserMessage({ message, animate }: { message: ChatMessageView; animate: boolean }) {
@@ -80,7 +80,6 @@ function AgentMessage({ message, animate }: { message: ChatMessageView; animate:
 
 export type MessageThreadProps = {
   messages: readonly ChatMessageView[];
-  isRunning?: boolean;
   className?: string;
   /** Extra classes for the scrolling viewport (e.g. panel padding). */
   viewportClassName?: string;
@@ -96,7 +95,8 @@ export type MessageThreadProps = {
 };
 
 /**
- * Renders a conversation thread from `ChatMessageView[]`.
+ * Renders a conversation thread from `ChatMessageView[]` and keeps the
+ * viewport scrolled to the newest message on mount and append.
  */
 export function MessageThread(props: MessageThreadProps) {
   const {
@@ -111,10 +111,20 @@ export function MessageThread(props: MessageThreadProps) {
   // Captured once at first mount: pre-existing history turns render instantly
   // and only turns appended after mount play the entrance animation.
   const newMessageBoundary = useRef(messages.length).current;
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
+  }, [messages.length]);
 
   return (
     <div className={cx("flex flex-col", className)}>
       <div
+        ref={viewportRef}
+        data-thread-viewport
         className={cx("flex flex-1 flex-col overflow-y-auto", viewportClassName)}
         style={{ gap }}
       >

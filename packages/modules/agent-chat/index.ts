@@ -7,21 +7,7 @@
 // Boundary: this package lives in `packages/modules/agent-chat/` and may
 // import from `@autograph/components` and `@autograph/icons` only.
 
-export type {
-  AgentTurnResult,
-  ChatAnchorView,
-  ChatMessageView,
-  ChatRole,
-  ClarificationChoiceView,
-  ClarificationView,
-  MessagePartView,
-  RunContinuationView,
-  StageProposalView,
-  TickerState,
-  TickerStep,
-  ToolCallStatus,
-  ToolCallView,
-} from "./types";
+export type { ChatMessageView, ChatRole, MessagePartView, StageProposalView } from "./types";
 
 export { StageConfirmation } from "./StageConfirmation";
 export type { StageConfirmationLabels, StageConfirmationProps } from "./StageConfirmation";

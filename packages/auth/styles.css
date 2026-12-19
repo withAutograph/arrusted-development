@@ -66,30 +66,6 @@
     --input: var(--color-border-strong);
     --ring: var(--color-action-primary);
   }
-
-  @media (prefers-color-scheme: dark) {
-    :where(:root)[data-theme="system"] {
-      --radius: var(--radius-panel);
-      --background: var(--color-bg-page);
-      --foreground: var(--color-text-primary);
-      --card: var(--color-bg-surface);
-      --card-foreground: var(--color-text-primary);
-      --popover: var(--color-bg-surface);
-      --popover-foreground: var(--color-text-primary);
-      --primary: var(--color-action-primary);
-      --primary-foreground: var(--color-text-inverse);
-      --secondary: var(--color-bg-subtle);
-      --secondary-foreground: var(--color-text-primary);
-      --muted: var(--color-bg-subtle);
-      --muted-foreground: var(--color-text-muted);
-      --accent: var(--color-bg-hover);
-      --accent-foreground: var(--color-text-primary);
-      --destructive: var(--color-status-danger);
-      --border: var(--color-border-subtle);
-      --input: var(--color-border-strong);
-      --ring: var(--color-action-primary);
-    }
-  }
 }
 
 @layer base {

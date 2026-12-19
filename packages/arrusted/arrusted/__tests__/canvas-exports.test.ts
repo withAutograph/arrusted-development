@@ -168,7 +168,32 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const uiIndexSource = readFileSync(distUiEntry, "utf8");
       expect(uiIndexSource).not.toContain("ag-grid-enterprise");
       expect(uiIndexSource).not.toContain("ag-charts-enterprise");
-      expect(uiIndexSource).not.toContain("ProseMirror");
+      // Walk dist/ui/index.js and all transitive relative chunks to ensure
+      // TipTap / ProseMirror stay isolated inside arrusted/ui/documents.
+      const visitedUiFiles = new Set<string>();
+      const uiQueue = [distUiEntry];
+      const relImportRe = /(?:from|import)\s*["'](\.[^"']+\.js)["']/gu;
+      while (uiQueue.length > 0) {
+        const file = uiQueue.pop()!;
+        if (visitedUiFiles.has(file)) continue;
+        visitedUiFiles.add(file);
+        const src = readFileSync(file, "utf8");
+        expect(
+          src,
+          `${path.relative(distDir, file)} must not bundle prosemirror-view`,
+        ).not.toContain("prosemirror-view");
+        expect(
+          src,
+          `${path.relative(distDir, file)} must not bundle prosemirror-state`,
+        ).not.toContain("prosemirror-state");
+        expect(src, `${path.relative(distDir, file)} must not bundle @tiptap`).not.toContain(
+          "@tiptap",
+        );
+        for (const match of src.matchAll(relImportRe)) {
+          const target = path.resolve(path.dirname(file), match[1]!);
+          if (existsSync(target)) uiQueue.push(target);
+        }
+      }
 
       // Verify compositions, standalone modules, and JumpPalette are publicly exported from dist/ui,
       // while TipTap/ProseMirror document compositions live in the arrusted/ui/documents subpath.
