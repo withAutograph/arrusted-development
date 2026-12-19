@@ -144,7 +144,7 @@ depends = ["test:app", "test:kernel"]
 
 [tasks."test:app"]
 description = "Run package tests"
-run = "turbo run test --filter='arrusted' --filter='@arrusted/*' --filter='@autograph/*' --filter='!@autograph/starter' --filter='!@autograph/work-session-tools' --filter='!@autograph/generated-app-runtime' --filter='!@autograph/currency-rates' --filter='!@autograph/canvas-host' --filter='!@autograph/auth' && vp test --config packages/vite.config.ts --run"
+run = "turbo run test --only --filter='arrusted' --filter='@arrusted/*' --filter='@autograph/*' --filter='!@autograph/starter' --filter='!@autograph/work-session-tools' --filter='!@autograph/generated-app-runtime' --filter='!@autograph/currency-rates' --filter='!@autograph/canvas-host' --filter='!@autograph/auth' && vp test --config packages/vite.config.ts --run"
 
 [tasks."test:app:platform"]
 description = "Run retained platform safety fixtures"
