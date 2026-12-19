@@ -247,6 +247,12 @@ describe("arrusted create", () => {
       agent: "cursor",
       deploy: false,
     });
+
+    const { version } = await import("../package.json");
+    const manifest = JSON.parse(readFileSync(path.join(targetDir, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    expect(manifest.dependencies.arrusted).toBe(`^${version}`);
   });
 
   it("handles $ replacement sequences in app names, spaces in directory paths, and actionable gh failure recovery", () => {
