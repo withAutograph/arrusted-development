@@ -66,7 +66,9 @@ a create and need both capabilities. Ordinary kernel policy still applies.
   for the bound tenant and returns applicable rates. It performs no provider requests.
 - `history({ sourceCurrency, targetCurrency })` supplies the editor's live effective
   periods, newest first, by walking kernel version boundaries rather than daily dates.
-  Each step queries just the pair's two canonical record IDs.
+  Each step queries both canonical record IDs in one statement so a concurrent
+  refresh cannot mix two snapshots. This requires the 0.3 kernel's bounded
+  `$id` membership filter.
   It covers the store's stable open-ended identities, not deleted-record audit history.
 - `resolveCurrencyRate` returns the stored quote as evidence and an explicit
   `operation` (`multiply` or `divide`) for the requested direction.

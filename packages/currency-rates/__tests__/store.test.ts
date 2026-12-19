@@ -28,9 +28,9 @@ function setup(rows: VisibleRecord[] = []) {
             return { schema: { version: "fixture-v1" } };
           if (operation === "kernel_apply_change_set") return kernel.applyChangeSet(input);
           if (operation !== "kernel_data_query") throw new Error(operation);
-          const [{ value }] = input.where as [{ value: string }];
-          return ((await kernel.query(input)) as VisibleRecord[]).filter(
-            (row) => row.record_id === value,
+          const [{ value }] = input.where as [{ value: string[] }];
+          return ((await kernel.query(input)) as VisibleRecord[]).filter((row) =>
+            value.includes(row.record_id),
           );
         },
       }),
@@ -247,14 +247,14 @@ test("history jumps visible version boundaries, including empty custom transitio
     ["1.3", "2026-02-01", "2026-03-09"],
     ["1.1", "2000-01-01", "2026-02-28"],
   ]);
-  expect([...new Set(kernel.query.mock.calls.map(([query]) => query.as_of))]).toEqual([
+  expect(kernel.query.mock.calls.map(([query]) => query.as_of)).toEqual([
     "9999-12-31",
     "2026-03-09",
     "2026-02-28",
     "2026-01-31",
     "1999-12-31",
   ]);
-  expect(kernel.query.mock.calls.slice(0, 2).map(([query]) => query.where[0].value)).toEqual([
+  expect(kernel.query.mock.calls[0]![0].where[0].value).toEqual([
     row("custom").record_id,
     row("frankfurter").record_id,
   ]);
@@ -269,7 +269,7 @@ test("history handles missing pairs, identity, minimum dates, and malformed kern
   expect(kernel.query).not.toHaveBeenCalled();
   kernel.query.mockResolvedValue([{ ...row("frankfurter", "1.1"), effective_start: "0001-01-01" }]);
   expect(await store.history(request)).toHaveLength(1);
-  expect(kernel.query).toHaveBeenCalledTimes(2);
+  expect(kernel.query).toHaveBeenCalledTimes(1);
   kernel.query.mockResolvedValue([{ ...row("custom"), effective_start: "2026-02-30" }]);
   await expect(store.history(request)).rejects.toThrow(/date/);
 });
@@ -379,10 +379,7 @@ test("reads and history ignore stray rows written under a non-canonical UUID", a
     rate: "1.10",
     origin: "frankfurter",
   });
-  kernel.query
-    .mockResolvedValueOnce([stray, canonical])
-    .mockResolvedValueOnce([stray, canonical])
-    .mockResolvedValue([]);
+  kernel.query.mockResolvedValueOnce([stray, canonical]).mockResolvedValue([]);
   const historyRates = await store.history(request);
   expect(historyRates).toHaveLength(1);
   expect(historyRates[0]).toMatchObject({ rate: "1.10", origin: "frankfurter" });

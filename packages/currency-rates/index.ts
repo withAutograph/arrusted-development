@@ -64,33 +64,29 @@ export function createCurrencyRateStore(context: DataContext) {
       const active = (await db.call("kernel_read_active_schema_revision", {})) as {
         schema: { version: string };
       };
-      const rows: VisibleRecord[] = [];
-      // Each pair has at most two canonical records. Point lookups cannot lose
-      // the requested rate behind a page of unrelated currency pairs.
-      for (const origin of ["custom", "frankfurter"] as const) {
-        const recordId = exchangeRateRecordId(scope, { ...pair, origin });
-        const result = (await db.call("kernel_data_query", {
-          model_id: "exchange_rate",
-          kind: "list",
-          schema_version: active.schema.version,
-          as_of: asOf,
-          where: [{ field: "$id", op: "eq", value: recordId }],
-          select: [
-            "$id",
-            "$version",
-            "$effectiveStart",
-            "$effectiveEnd",
-            "source_currency",
-            "target_currency",
-            "origin",
-            "rate",
-            "observation_date",
-          ],
-          limit: 1,
-        })) as VisibleRecord[];
-        rows.push(...result);
-      }
-      return rows;
+      // Both origins must come from one statement snapshot, even at READ COMMITTED.
+      const ids = (["custom", "frankfurter"] as const).map((origin) =>
+        exchangeRateRecordId(scope, { ...pair, origin }),
+      );
+      return (await db.call("kernel_data_query", {
+        model_id: "exchange_rate",
+        kind: "list",
+        schema_version: active.schema.version,
+        as_of: asOf,
+        where: [{ field: "$id", op: "in", value: ids }],
+        select: [
+          "$id",
+          "$version",
+          "$effectiveStart",
+          "$effectiveEnd",
+          "source_currency",
+          "target_currency",
+          "origin",
+          "rate",
+          "observation_date",
+        ],
+        limit: 2,
+      })) as VisibleRecord[];
     });
   }
   function validateWriteOptions(options: WriteOptions) {
