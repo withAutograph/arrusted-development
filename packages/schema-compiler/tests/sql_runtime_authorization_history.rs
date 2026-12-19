@@ -208,14 +208,6 @@ fn policy_enabled_history_requires_history_grant_and_current_membership_for_ever
                 "kernel_lookup_list",
                 json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"model_id":"work_item"}),
             ),
-            (
-                "kernel_list_draft_change_sets",
-                json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID}),
-            ),
-            (
-                "kernel_record_agent_run",
-                json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"run_id":"policy-history-run","agent_identity_id":"fixture","execution_profile_id":"fixture"}),
-            ),
         ] {
             let rejected = call(&mut client, function, request)?;
             assert_eq!(rejected["ok"], false, "{function}: {rejected}");
@@ -1115,8 +1107,8 @@ fn host_bound_actor_authorizes_generated_top_level_reads_under_declared_policy()
                 "actor_a",
                 &json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":change_set_id}),
             )
-            .expect_err("raw diff cannot enforce a declared policy");
-        assert_eq!(error_code(raw_diff), "unsupported_capability");
+            .expect_err("diff containing unreadable fields or other actors' records is denied");
+        assert_eq!(error_code(raw_diff), "authorization_denied");
 
         Ok(())
     })();

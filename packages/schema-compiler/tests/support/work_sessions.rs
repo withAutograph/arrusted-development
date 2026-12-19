@@ -92,11 +92,13 @@ impl Fixture {
           {"id":"owner","label":"Owner","type":"text","required":true},{"id":"score","label":"Score","type":"number"},
           {"id":"parent","label":"Parent","type":"relation","target_model":"item"},{"id":"secret","label":"Secret","type":"number"},{"id":"rate","label":"Rate","type":"money_rate"}]}],
          "custom_fields":[{"id":"item_custom_score","model":"item","field":"custom_score","label":"Custom score","type":"number","archived_at":null}],
-         "authorization":{"roles":[{"id":"editor"},{"id":"reader"}],"grants":[{"role":"editor","model":"item",
+         "authorization":{"roles":[{"id":"editor"},{"id":"reader"},{"id":"creator"}],"grants":[{"role":"editor","model":"item",
           "operations":["read","create","update"],"read_fields":["$id","$version","owner","score","rate","custom_score","parent"],"write_fields":["owner","score","rate","custom_score","parent"],
           "record":{"kind":"actor_equals_field","field":"owner"}},
           // A membership moved to `reader` loses read access to score and custom_score.
           {"role":"reader","model":"item","operations":["read"],"read_fields":["$id","$version","owner","rate","parent"],
+          "record":{"kind":"actor_equals_field","field":"owner"}},
+          {"role":"creator","model":"item","operations":["read","create"],"read_fields":["$id","$version","owner","score"],"write_fields":["owner","score"],
           "record":{"kind":"actor_equals_field","field":"owner"}}]}
         });
         if owner_scoped_updates {

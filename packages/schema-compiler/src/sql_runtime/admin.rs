@@ -1945,6 +1945,7 @@ declare
   array_field text;
   object_field text;
   policy_snapshot jsonb;
+  policy_actor text;
   validation_issues jsonb := '[]'::jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
@@ -2034,20 +2035,21 @@ begin
   else
     policy_snapshot := kernel_policy_active_snapshot(app_id_value, customer_id_value);
     if coalesce((policy_snapshot->>'declared')::boolean, false) then
-      perform kernel_policy_request_actor(app_id_value, customer_id_value);
-      return kernel_admin_error(
-        'unsupported_capability',
-        'Agent-run record envelopes are unavailable for policy-enabled revisions',
-        jsonb_build_array(jsonb_build_object(
-          'path', 'capability', 'code', 'unsupported_capability',
-          'message', 'use an application-owned policy-aware workflow record'
-        ))
-      );
+      policy_actor := kernel_policy_request_actor(app_id_value, customer_id_value);
+      if kernel_request_marked_agent() then
+        return kernel_admin_error('authorization_denied', 'Turn-marked agents cannot record agent runs', '[]'::jsonb);
+      end if;
+      if nullif(request->>'actor_id', '') is distinct from policy_actor then
+        return kernel_admin_error('authorization_denied', 'Agent-run actor_id must match the authenticated actor', '[]'::jsonb);
+      end if;
     end if;
   end if;
   select * into existing from agent_run
   where app_id = app_id_value and customer_id = customer_id_value and run_id = run_id_value;
   if found then
+    if policy_actor is not null and existing.actor_id is distinct from policy_actor then
+      return kernel_admin_error('authorization_denied', 'Agent-run actor_id must match the authenticated actor', '[]'::jsonb);
+    end if;
     if supplied_revision_id is not null and supplied_revision_id <> existing.schema_revision_id then
       return kernel_admin_error('agent_run_schema_mismatch', format(
         'agent run `%s` was recorded against schema_revision_id `%s` not supplied schema_revision_id `%s`',
@@ -2121,6 +2123,13 @@ begin
   ));
 exception
   when others then
+    if sqlerrm like 'authorization_denied:%' then
+      return kernel_admin_error(
+        'authorization_denied',
+        btrim(substring(sqlerrm from position(':' in sqlerrm) + 1)),
+        '[]'::jsonb
+      );
+    end if;
     return kernel_admin_error('database_error', 'Database operation failed', '[]'::jsonb);
 end;
 $kernel$
@@ -2149,6 +2158,7 @@ declare
   merged_validation_failures jsonb;
   merged_final_outputs jsonb;
   policy_snapshot jsonb;
+  policy_actor text;
   validation_issues jsonb := '[]'::jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then
@@ -2230,15 +2240,13 @@ begin
   end if;
   policy_snapshot := kernel_policy_active_snapshot(app_id_value, customer_id_value);
   if coalesce((policy_snapshot->>'declared')::boolean, false) then
-    perform kernel_policy_request_actor(app_id_value, customer_id_value);
-    return kernel_admin_error(
-      'unsupported_capability',
-      'Agent-run status envelopes are unavailable for policy-enabled revisions',
-      jsonb_build_array(jsonb_build_object(
-        'path', 'capability', 'code', 'unsupported_capability',
-        'message', 'use an application-owned policy-aware workflow record'
-      ))
-    );
+    policy_actor := kernel_policy_request_actor(app_id_value, customer_id_value);
+    if kernel_request_marked_agent() then
+      return kernel_admin_error('authorization_denied', 'Turn-marked agents cannot update agent runs', '[]'::jsonb);
+    end if;
+    if existing.id is not null and existing.actor_id is distinct from policy_actor then
+      return kernel_admin_error('authorization_denied', 'Agent-run status update requires the owning actor', '[]'::jsonb);
+    end if;
   end if;
   if existing.id is null then
     return kernel_admin_error('agent_run_missing', format('agent run `%s` has not been recorded', run_id_value), '[]'::jsonb);
@@ -2271,6 +2279,13 @@ begin
   ));
 exception
   when others then
+    if sqlerrm like 'authorization_denied:%' then
+      return kernel_admin_error(
+        'authorization_denied',
+        btrim(substring(sqlerrm from position(':' in sqlerrm) + 1)),
+        '[]'::jsonb
+      );
+    end if;
     return kernel_admin_error('database_error', 'Database operation failed', '[]'::jsonb);
 end;
 $kernel$

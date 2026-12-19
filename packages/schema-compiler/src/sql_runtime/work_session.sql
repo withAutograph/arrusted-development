@@ -418,15 +418,7 @@ begin
       session := jsonb_set(session, array['threads', thread_key], thread);
     when 'save' then
       -- Save always writes one draft; an approver publishes it through draft
-      -- approval, which stays a separate human act. Declared policies reject
-      -- drafts (policy-aware drafts are a follow-up), so Save refuses under one
-      -- before any work, including an all-gone Save that would never reach
-      -- canonical apply.
-      if coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false) then
-        raise exception using errcode = 'AR001', message = jsonb_build_object('ok', false, 'error', jsonb_build_object(
-          'code', 'unsupported_capability', 'message', 'Policy-enabled writes support mainline changes only',
-          'details', jsonb_build_array(jsonb_build_object('path', 'mode', 'code', 'unsupported_policy_lifecycle', 'message', 'draft'))))::text;
-      end if;
+      -- approval, which stays a separate human act.
       -- The expected revision identifies the overlay the caller saw; stale and
       -- gone entries still need explicit confirmation of the current version.
       state := kernel_work_state(request);
@@ -517,7 +509,17 @@ begin
         update change_set c set threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
           where not coalesce((t.value->>'resolved')::boolean, false)
-            and t.value->>'kind' is distinct from 'save_request'), '{}'::jsonb),
+            and t.value->>'kind' is distinct from 'save_request'
+            and (
+              not coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false)
+              or not (coalesce(t.value->'anchor', '{}'::jsonb) ? 'model_id')
+              or exists (
+                select 1 from jsonb_array_elements(live) e
+                where e->>'model_id' = t.value->'anchor'->>'model_id'
+                  and (not (t.value->'anchor' ? 'record_id') or e->>'record_id' = t.value->'anchor'->>'record_id')
+                  and (not (t.value->'anchor' ? 'field_id') or e->>'field_id' = t.value->'anchor'->>'field_id')
+              )
+            )), '{}'::jsonb),
           entry_notes = (
           select jsonb_object_agg((e->>'model_id') || ':' || (e->>'record_id') || ':' || (e->>'field_id'), e->'note')
           from jsonb_array_elements(live) e where jsonb_typeof(e->'note') = 'string')
