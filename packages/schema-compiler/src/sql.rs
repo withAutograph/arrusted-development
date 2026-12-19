@@ -13,7 +13,9 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Comparison, CompiledManifest, ConstraintAuthority, ConstraintExpr, TypedLiteral};
+use crate::{
+    Comparison, CompileError, CompiledManifest, ConstraintAuthority, ConstraintExpr, TypedLiteral,
+};
 
 const SQL_ARTIFACT_FORMAT_VERSION: u32 = 1;
 const TENANT_POLICY: &str = "kernel_tenant_isolation";
@@ -122,6 +124,7 @@ pub struct SqlCompileError {
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    additional_diagnostics: String,
 }
 
 impl SqlCompileError {
@@ -130,6 +133,7 @@ impl SqlCompileError {
             code,
             path: path.into(),
             message: message.into(),
+            additional_diagnostics: String::new(),
         }
     }
 }
@@ -140,7 +144,8 @@ impl fmt::Display for SqlCompileError {
             formatter,
             "{} at {}: {}",
             self.code, self.path, self.message
-        )
+        )?;
+        formatter.write_str(&self.additional_diagnostics)
     }
 }
 
@@ -407,8 +412,13 @@ fn compile_sql_materialization_with_catalog(
     compiled: &CompiledManifest,
 ) -> Result<(SqlArtifactManifest, Vec<ConstraintCatalogEntry>), SqlCompileError> {
     validate_schema(&compiled.schema).map_err(|error| {
-        let issue = error.issues.into_iter().next().expect("validation issue");
-        SqlCompileError::new(issue.code, issue.path, issue.message)
+        let error = CompileError::from_validation(error, "");
+        SqlCompileError {
+            code: error.code,
+            path: error.path,
+            message: error.message,
+            additional_diagnostics: error.additional_diagnostics,
+        }
     })?;
     if let Some(previous) = previous {
         validate_archived_names(std::slice::from_ref(previous), compiled)?;

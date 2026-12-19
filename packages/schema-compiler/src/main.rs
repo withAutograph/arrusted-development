@@ -55,7 +55,7 @@ fn run(arguments: Vec<OsString>) -> Result<(), CliError> {
 
     if !cue_output.status.success() {
         let stderr = String::from_utf8_lossy(&cue_output.stderr);
-        let detail = stderr.trim();
+        let detail = summarize_cue_errors(stderr.trim());
         let message = if detail.is_empty() {
             format!("`cue export` failed with {}", cue_output.status)
         } else {
@@ -135,6 +135,67 @@ fn run(arguments: Vec<OsString>) -> Result<(), CliError> {
         CliError::runtime(format!("failed to serialize the compiler output: {error}"))
     })?;
     print_json(&output)
+}
+
+fn summarize_cue_errors(stderr: &str) -> String {
+    let mut summary = Vec::new();
+    let mut lines = stderr.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((path, message)) = line.split_once(": ") else {
+            summary.push(line.to_string());
+            continue;
+        };
+        if !(path.ends_with(".expression")
+            && (path.contains(".derived_fields.") || path.contains(".constraints."))
+            && message.ends_with(" errors in empty disjunction:"))
+        {
+            summary.push(line.to_string());
+            continue;
+        }
+
+        // CUE can report an operand error alongside every rejected type tag.
+        // Preserve the operand diagnostics when present, including nested ones.
+        let child_prefix = format!("{path}.");
+        let previous_length = summary.len();
+        let mut fallback_path = path;
+        let mut fallback_locations = Vec::new();
+        while let Some((child, detail)) = lines.peek().and_then(|next| next.split_once(": ")) {
+            if child != path && !child.starts_with(&child_prefix) {
+                break;
+            }
+            let next = lines.next().expect("child diagnostic");
+            let locations: Vec<_> =
+                std::iter::from_fn(|| lines.next_if(|line| line.starts_with(char::is_whitespace)))
+                    .collect();
+            let rejected_variant = child
+                .strip_suffix(".type")
+                .filter(|_| detail.starts_with("conflicting values "));
+            if let Some(operand) = rejected_variant {
+                if !locations.is_empty()
+                    && (fallback_locations.is_empty()
+                        || operand.matches('.').count() > fallback_path.matches('.').count())
+                {
+                    fallback_path = operand;
+                    fallback_locations = locations;
+                }
+            } else if !detail.ends_with(" errors in empty disjunction:") {
+                summary.push(next.to_string());
+                summary.extend(locations.into_iter().map(String::from));
+            }
+        }
+        if summary.len() == previous_length {
+            let suffix = if fallback_locations.is_empty() {
+                ""
+            } else {
+                ":"
+            };
+            summary.push(format!(
+                "{fallback_path}: invalid expression (check its type and operands){suffix}"
+            ));
+            summary.extend(fallback_locations.into_iter().map(String::from));
+        }
+    }
+    summary.join("\n")
 }
 
 fn run_compiled_artifact(
