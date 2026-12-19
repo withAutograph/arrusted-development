@@ -1288,7 +1288,6 @@ declare
     {"table":"change_set","name":"source_ref","type":"text","not_null":false},
     {"table":"change_set","name":"idempotency_key","type":"text","not_null":false},
     {"table":"change_set","name":"request_fingerprint","type":"text","not_null":false},
-    {"table":"change_set","name":"replay_subjects","type":"jsonb","not_null":false},
     {"table":"change_set","name":"change_type_id","type":"text","not_null":false},
     {"table":"change_set","name":"notes","type":"text","not_null":false},
     {"table":"change_set","name":"created_order","type":"bigint","not_null":true},

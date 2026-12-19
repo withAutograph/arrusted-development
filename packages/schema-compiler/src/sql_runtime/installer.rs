@@ -2404,6 +2404,18 @@ begin
       );
     end if;
   end loop;
+  if not exists (
+    select 1
+    from pg_attribute as attribute
+    where attribute.attrelid = to_regclass(format('%I.%I', current_schema(), 'change_set'))
+      and attribute.attname = 'replay_subjects'
+      and attribute.attnum > 0
+      and not attribute.attisdropped
+      and attribute.atttypid = 'pg_catalog.jsonb'::regtype
+      and not attribute.attnotnull
+  ) then
+    return kernel_installer_schema_drift('change_set.replay_subjects', 'expected a nullable jsonb column');
+  end if;
   foreach metadata_column in array array[
     'schema_hash', 'materialization_source', 'materialization_git_sha',
     'materialization_vercel_deployment_id', 'materialization_vercel_environment',
