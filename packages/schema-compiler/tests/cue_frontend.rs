@@ -438,11 +438,16 @@ fn vendor_inputs_with_catalog(
 }
 
 fn run_cue_fixture(label: &str, source: &str) -> std::process::Output {
+    run_cue_fixture_with_args(label, source, &[])
+}
+
+fn run_cue_fixture_with_args(label: &str, source: &str, args: &[&str]) -> std::process::Output {
     let root = repository_root();
     let temporary_path =
         std::env::temp_dir().join(format!("schema-cue-{label}-{}.cue", std::process::id()));
     fs::write(&temporary_path, source).expect("write CUE fixture");
     let output = Command::new(env!("CARGO_BIN_EXE_schema-compiler"))
+        .args(args)
         .arg(root.join("packages/schema-compiler/cue/app-manifest.cue"))
         .arg(&temporary_path)
         .output()
@@ -726,5 +731,83 @@ manifest: #AppManifest & {
         String::from_utf8_lossy(&empty_out.stderr).contains("invalid_agent_writes"),
         "{}",
         String::from_utf8_lossy(&empty_out.stderr)
+    );
+}
+
+#[test]
+fn cue_manifest_defaults_customer_scope_and_accepts_build_version() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "app_scope_fixture"
+  models: [{id: "item", kind: "entity", label: "Item", fields: [{id: "name", label: "Name", type: "text"}]}]
+}"#;
+    let version = ["--app-artifact", "--schema-version", "build-version"];
+    let defaulted = run_cue_fixture_with_args("defaulted-manifest", source, &version);
+    assert!(
+        defaulted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&defaulted.stderr)
+    );
+    let artifact: CompiledAppArtifact = serde_json::from_slice(&defaulted.stdout).unwrap();
+    assert_eq!(artifact.schema.app_id.as_str(), "app_scope_fixture");
+    assert_eq!(artifact.schema.customer_id.as_str(), "app_scope_fixture");
+    assert_eq!(artifact.schema.version.as_str(), "build-version");
+
+    let missing = run_cue_fixture("manifest-without-version", source);
+    assert!(!missing.status.success());
+    let diagnostic = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        diagnostic.contains("missing field `version`"),
+        "{diagnostic}"
+    );
+
+    let explicit = format!(
+        "{source}\nmanifest: {{ customer_id: \"customer_scope\", version: \"authored-version\" }}"
+    );
+    for (args, expected_version) in [
+        (&["--app-artifact"][..], "authored-version"),
+        (&version[..], "build-version"),
+    ] {
+        let output = run_cue_fixture_with_args("explicit-manifest", &explicit, args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let artifact: CompiledAppArtifact = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(artifact.schema.customer_id.as_str(), "customer_scope");
+        assert_eq!(artifact.schema.version.as_str(), expected_version);
+    }
+}
+
+#[test]
+fn cue_rejects_inverse_aggregate_before_manifest_compilation() {
+    let output = run_cue_fixture_with_args(
+        "inverse-aggregate",
+        r#"package schema
+manifest: #AppManifest & {
+  app_id: "aggregate_fixture"
+  version: "v1"
+  models: [{
+    id: "item"
+    kind: "entity"
+    label: "Item"
+    fields: [{id: "name", label: "Name", type: "text"}]
+    derived_fields: [{
+      id: "child_count"
+      label: "Child count"
+      type: "number"
+      expression: {type: "inverse_aggregate", inverse_relation: "children", aggregate: "count"}
+    }]
+  }]
+}"#,
+        &["--raw"],
+    );
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("`cue export` failed"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("manifest.models.0.derived_fields.0.expression"),
+        "{diagnostic}"
     );
 }
