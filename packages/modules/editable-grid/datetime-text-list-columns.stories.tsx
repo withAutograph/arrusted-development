@@ -12,11 +12,11 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 
 import type { CustomFieldEntry, FieldValue, Schema, VisibleRecord } from "../../contracts";
 
-import { bootstrapAgGrid } from "./bootstrap";
+import { bootstrapAdvancedGrid } from "./grid-advanced";
 import { EditableRowVersionGrid } from "./EditableRowVersionGrid";
 import { useEditableRowVersionGridPreview } from "./useEditableRowVersionGrid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 const SCHEMA: Schema = {
   app_id: "demo",

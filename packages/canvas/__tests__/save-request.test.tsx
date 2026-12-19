@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import type { WorkSessionRequest } from "@autograph/generated-app-runtime/data";
 
@@ -14,7 +14,7 @@ import { parseSaveRequest, parseThreads } from "../threads";
 import { canvasMemory, send, sessionId, turns, typicalLayout } from "../stories/fixtures/canvas";
 import { change, stageAs } from "../stories/fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 function mount(memory: ReturnType<typeof canvasMemory>) {
   return render(

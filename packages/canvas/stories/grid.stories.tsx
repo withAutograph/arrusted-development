@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { bootstrapAgGrid } from "../../modules/editable-grid";
+import { bootstrapAdvancedGrid } from "../../modules/editable-grid/grid-advanced";
 
 import { withPendingDrafts } from "../client";
 import { GridUnit } from "../grid-unit";
@@ -11,7 +11,7 @@ import { createSelectionStore, type CanvasSelection } from "../selection";
 import { useCanvasSession } from "../use-canvas-session";
 import { gridMemory, money, projectId, sessionId, withStagedValues } from "./fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 type Memory = ReturnType<typeof gridMemory>;
 

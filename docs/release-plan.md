@@ -57,14 +57,14 @@ None of these steps may depend on a service we host.
     `agent-foundation`, `rust-auth`,
     `provisioning`, `protected-installer`, `integration-runtime`,
     `modules/integrations`, `agents/reference-resolution`, `csv-workspace`,
-    `modules/source-import`, v1 PaaS multi-org/operator `packages/auth` files &
+    `modules/source-import`, `playwright-config`, v1 PaaS multi-org/operator `packages/auth` files &
     harnesses, `domain-libs/*` + `engines/schema-catalog`
     (extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home)),
     and obsolete hosted-Gateway / Microfrontends / Ampersand / App-Builder docs.
   - **Kept for `0.2` / `0.3` / `1.0`:** `canvas`, `canvas-host`,
     `work-session-tools`, `auth` (single-organization + agent-grant +
     canvas-frame), `currency-rates` (+ `engines/currency`),
-    `modules/org-chart`, `playwright-config`, and `.storybook`.
+    `modules/org-chart`, and `.storybook`.
 - Published npm distribution uses the unscoped `arrusted` package plus
   `@arrusted/cli-*` platform binaries (see [docs/roadmap.md](roadmap.md)).
 

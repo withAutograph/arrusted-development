@@ -21,10 +21,6 @@ import {
   PageSectionsComposition,
   type PageSectionsSpec,
 } from "./PageSections";
-import { DocumentGeneratorComposition } from "./documents/DocumentGenerator";
-import { validateDocumentGeneratorSpec } from "./documents/DocumentGenerator.validation";
-import { DocumentViewComposition } from "./documents/DocumentView";
-import { validateDocumentViewSpec } from "./documents/DocumentView.validation";
 import { KanbanBoardComposition } from "./KanbanBoard";
 import { validateKanbanBoardSpec } from "./KanbanBoard.validation";
 import { RecordDetailComposition } from "./RecordDetailPanel";
@@ -364,64 +360,6 @@ compositionRegistry.register({
           { id: "status", label: "Status", value: "enabled" },
         ],
       },
-    },
-  },
-});
-
-compositionRegistry.register({
-  type: "document",
-  description:
-    "A read-only document page with a title block, metadata, a Markdown body and signatures.",
-  validate: validateDocumentViewSpec,
-  render: renderValidated(DocumentViewComposition),
-  capabilities: {
-    importName: "DocumentViewComposition",
-    description:
-      "Write the body in the supported Markdown subset: headings, paragraphs, lists, bold, italic and links. Raw HTML shows as text. Links accept relative paths and https URLs only.",
-    interactions: ["link", "print"],
-    example: {
-      type: "document",
-      config: validateDocumentViewSpec({
-        title: "Services agreement",
-        eyebrow: "Acme",
-        status: { label: "Draft", tone: "warning" },
-        metadata: [
-          { id: "party", label: "Counterparty", value: "Beta Corp" },
-          { id: "start", label: "Start date", value: "2026-10-01" },
-        ],
-        body: "## Scope\n\nAcme provides the services listed in the order form.\n\n## Term\n\nThe agreement runs for **12 months**.",
-        signatures: [
-          { id: "acme", role: "For Acme" },
-          { id: "beta", role: "For Beta Corp" },
-        ],
-      }),
-    },
-  },
-});
-
-compositionRegistry.register({
-  type: "document_generator",
-  description: "A field form beside a live document preview that fills {{field_id}} tokens.",
-  validate: validateDocumentGeneratorSpec,
-  render: renderValidated(DocumentGeneratorComposition),
-  capabilities: {
-    importName: "DocumentGeneratorComposition",
-    description:
-      "Write the template in the supported Markdown subset with {{field_id}} tokens. Every token names a field. Merged values are escaped, so a value cannot add a link or a heading. Actions render only when the host handles them.",
-    interactions: ["edit", "preview"],
-    example: {
-      type: "document_generator",
-      config: validateDocumentGeneratorSpec({
-        template:
-          "Dear {{contact_name}},\n\nAcme will provide the services from **{{start_date}}** for a monthly fee of {{monthly_fee}}.",
-        fields: [
-          { id: "contact_name", label: "Contact name", type: "text", required: true },
-          { id: "start_date", label: "Start date", type: "date", required: true },
-          { id: "monthly_fee", label: "Monthly fee", type: "currency", currency: "USD" },
-        ],
-        document: { title: "Services letter", metadata: [], signatures: [] },
-        actions: [],
-      }),
     },
   },
 });

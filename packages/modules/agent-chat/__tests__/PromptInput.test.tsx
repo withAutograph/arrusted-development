@@ -1,12 +1,5 @@
-// PromptInput running-affordance tests (L1 shared-leaf no-op case).
-//
-// With `onStop` the running send button becomes an ACTIVE Stop control (§4).
-// WITHOUT `onStop` the leaf must fall back to the prior behavior: the arrow
-// morphs into a spinner and the button stays disabled — the shared leaf's
-// no-cancel callers (there are some) keep their unchanged working state.
-
 import { describe, expect, it, vi } from "vite-plus/test";
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 
 import { PromptInput } from "../PromptInput";
 
@@ -18,15 +11,12 @@ describe("PromptInput running affordance", () => {
     const stop = getByLabelText("Stop");
     expect(stop).toBeTruthy();
     expect(stop.hasAttribute("disabled")).toBe(false);
-    // The Stop control replaces the Send affordance while running.
     expect(queryByLabelText("Stop")).toBe(stop);
   });
 
   it("falls back to a spinner (no Stop) while running when onStop is absent", () => {
     const { container, queryByLabelText } = render(<PromptInput isRunning onSend={vi.fn()} />);
-    // No stop button — the prior behavior is preserved.
     expect(queryByLabelText("Stop")).toBeNull();
-    // The send button shows the spinning working glyph.
     expect(container.querySelector('[class*="animate-spin"]')).toBeTruthy();
   });
 
@@ -34,5 +24,15 @@ describe("PromptInput running affordance", () => {
     const { container, queryByLabelText } = render(<PromptInput onSend={vi.fn()} />);
     expect(queryByLabelText("Stop")).toBeNull();
     expect(container.querySelector('[class*="animate-spin"]')).toBeNull();
+  });
+
+  it("supports custom ariaLabel and submits on Enter while clearing input", () => {
+    const onSend = vi.fn();
+    const { getByRole } = render(<PromptInput ariaLabel="Reply to draft" onSend={onSend} />);
+    const input = getByRole("textbox", { name: "Reply to draft" }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "Looks good" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Looks good");
+    expect(input.value).toBe("");
   });
 });

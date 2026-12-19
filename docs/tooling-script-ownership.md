@@ -65,12 +65,7 @@ the package's build or packed-consumer test verifies the produced artifact.
 `mise run audit:package-dependencies` prints advisory candidates with no
 package-local source or script reference. Review config loading, generated
 source, CSS, and external consumers before removing any candidate; the audit
-does not fail checks or edit manifests. The standard app profile retains
-`babel-plugin-react-compiler` for Next's React Compiler and `oxlint-tsgolint`
-for type-aware Oxlint; both are loaded by tools rather than imported by app
-source. The Ultracite Oxlint preset also loads `eslint-plugin-github`,
-`eslint-plugin-sonarjs`, and `oxlint-plugin-react-doctor` by name, so the app
-profile declares all three for clean installs. Let the repository formatter
+does not fail checks or edit manifests. Let the repository formatter
 order manifest fields and list dependency
 sections in the order
 `dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`,
@@ -91,10 +86,6 @@ or build config. `mise run generate:package --built <package-path>` creates a pa
 built shape is suitable for a packed install after its own dependencies are
 declared; the generator keeps both shapes private until publication is a
 separate, explicit choice.
-Pack built packages with `mise run package:pack -- <package-path> --destination
-<directory>`. The repository packer stages the package's declared files and
-expands `catalog:` references from the root catalog into concrete versions in
-the tarball manifest. The source manifest keeps the catalog reference.
 Package tests run with their owning package's test configuration; app test
 configuration covers app tests.
 

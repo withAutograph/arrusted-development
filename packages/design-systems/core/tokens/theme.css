@@ -84,6 +84,12 @@
   --color-text-filter-indicator: var(--color-status-warning-ink);
   --color-text-filter-indicator-strong: #5c3409;
 
+  /* Slider surface tokens (light defaults; dark overrides below). */
+  --color-slider-track: #d8dce3;
+  --color-slider-thumb-border: #b4bac4;
+  --color-slider-thumb-top: #ffffff;
+  --color-slider-thumb-bottom: #f1f3f5;
+
   --font-ui: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-ui-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", "Menlo", monospace;
   --font-sans: var(--font-ui);
@@ -738,7 +744,7 @@
   background: linear-gradient(
     to right,
     var(--color-action-primary) var(--ds-slider-pct),
-    #d8dce3 var(--ds-slider-pct)
+    var(--color-slider-track) var(--ds-slider-pct)
   );
   box-shadow: inset 0 1px 0 rgba(24, 24, 27, 0.06);
 }
@@ -746,7 +752,7 @@
 .ds-slider::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: #d8dce3;
+  background: var(--color-slider-track);
   box-shadow: inset 0 1px 0 rgba(24, 24, 27, 0.06);
 }
 
@@ -762,7 +768,7 @@
   width: 14px;
   height: 18px;
   margin-top: -7px;
-  border: 1px solid #b4bac4;
+  border: 1px solid var(--color-slider-thumb-border);
   border-radius: 4px;
   background:
     linear-gradient(
@@ -773,7 +779,7 @@
         transparent calc(50% + 0.75px)
       )
       center / 100% 9px no-repeat,
-    linear-gradient(#ffffff, #f1f3f5);
+    linear-gradient(var(--color-slider-thumb-top), var(--color-slider-thumb-bottom));
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.16);
   transition:
     border-color var(--duration-press) var(--ease-out),
@@ -801,7 +807,7 @@
 .ds-slider::-moz-range-thumb {
   width: 14px;
   height: 18px;
-  border: 1px solid #b4bac4;
+  border: 1px solid var(--color-slider-thumb-border);
   border-radius: 4px;
   background:
     linear-gradient(
@@ -812,7 +818,7 @@
         transparent calc(50% + 0.75px)
       )
       center / 100% 9px no-repeat,
-    linear-gradient(#ffffff, #f1f3f5);
+    linear-gradient(var(--color-slider-thumb-top), var(--color-slider-thumb-bottom));
   box-shadow: 0 1px 2px rgba(24, 24, 27, 0.16);
   transition:
     border-color var(--duration-press) var(--ease-out),
@@ -1020,6 +1026,7 @@
  * subtree `[data-theme="dark"]` containers resolve dark ink, borders, and
  * statuses rather than inheriting light `:root` values. */
 @layer theme {
+  .dark,
   [data-theme="dark"] {
     color-scheme: dark;
     --color-ink-900: #f4f4f5;
@@ -1095,6 +1102,10 @@
     --color-border-filter-indicator-strong: #a17222;
     --color-text-filter-indicator: var(--color-status-warning-ink);
     --color-text-filter-indicator-strong: #fde68a;
+    --color-slider-track: var(--color-border-strong);
+    --color-slider-thumb-border: #525d73;
+    --color-slider-thumb-top: #2c3342;
+    --color-slider-thumb-bottom: #1f2430;
 
     --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
     --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
@@ -1179,6 +1190,10 @@
       --color-border-filter-indicator-strong: #a17222;
       --color-text-filter-indicator: var(--color-status-warning-ink);
       --color-text-filter-indicator-strong: #fde68a;
+      --color-slider-track: var(--color-border-strong);
+      --color-slider-thumb-border: #525d73;
+      --color-slider-thumb-top: #2c3342;
+      --color-slider-thumb-bottom: #1f2430;
 
       --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
       --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);

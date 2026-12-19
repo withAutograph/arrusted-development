@@ -34,61 +34,60 @@ export type ResetPasswordFormProps = {
 const cardStyle: CSSProperties = {
   maxWidth: 420,
   margin: "48px auto",
-  padding: 24,
-  background: "var(--color-bg-surface, var(--color-surface, #fefefe))",
-  color: "var(--color-text-primary, var(--color-ink-900, #292929))",
-  border: "1px solid var(--color-border-subtle, var(--color-border, rgba(41, 41, 41, 0.08)))",
-  borderRadius: 12,
+  padding: "var(--space-6)",
+  background: "var(--color-bg-surface)",
+  color: "var(--color-text-primary)",
+  border: "1px solid var(--color-border-subtle)",
+  borderRadius: "var(--radius-panel)",
 };
 
 const labelStyle: CSSProperties = {
   display: "block",
   marginTop: 14,
-  fontSize: 14,
-  color: "var(--color-text-secondary, var(--color-ink-700, #4e5253))",
+  fontSize: "var(--text-body)",
+  color: "var(--color-text-secondary)",
 };
 
 const inputStyle: CSSProperties = {
   display: "block",
   width: "100%",
-  marginTop: 6,
-  padding: "8px 10px",
-  border:
-    "1px solid var(--color-border-strong, var(--color-ink-border-strong, rgba(41, 41, 41, 0.16)))",
-  borderRadius: 8,
-  background: "var(--color-bg-surface, var(--color-surface, #fefefe))",
-  color: "var(--color-text-primary, var(--color-ink-900, #292929))",
+  marginTop: "var(--space-1-5)",
+  padding: "var(--space-2) var(--space-2-5)",
+  border: "1px solid var(--color-border-strong)",
+  borderRadius: "var(--radius-control)",
+  background: "var(--color-bg-surface)",
+  color: "var(--color-text-primary)",
   boxSizing: "border-box",
 };
 
 const buttonStyle: CSSProperties = {
   marginTop: 18,
   width: "100%",
-  padding: "10px 14px",
+  padding: "var(--space-2-5) 14px",
   border: "none",
-  borderRadius: 8,
-  background: "var(--color-action-primary, var(--color-blue-500, #8192ff))",
-  color: "var(--color-text-inverse, #ffffff)",
-  fontWeight: 600,
+  borderRadius: "var(--radius-control)",
+  background: "var(--color-action-primary)",
+  color: "var(--color-text-inverse)",
+  fontWeight: "var(--font-weight-semibold)",
   cursor: "pointer",
 };
 
 const mutedStyle: CSSProperties = {
-  color: "var(--color-text-muted, var(--color-ink-500, #747778))",
-  marginTop: 8,
+  color: "var(--color-text-muted)",
+  marginTop: "var(--space-2)",
 };
 
 const errorStyle: CSSProperties = {
-  marginTop: 12,
-  padding: "8px 10px",
-  borderRadius: 8,
-  background: "var(--color-status-danger-bg, var(--color-danger-bg, #ffebe9))",
-  color: "var(--color-status-danger-ink, var(--color-danger-ink, #a72f20))",
-  fontSize: 14,
+  marginTop: "var(--space-3)",
+  padding: "var(--space-2) var(--space-2-5)",
+  borderRadius: "var(--radius-control)",
+  background: "var(--color-status-danger-bg)",
+  color: "var(--color-status-danger-ink)",
+  fontSize: "var(--text-body)",
 };
 
 const linkStyle: CSSProperties = {
-  color: "var(--color-link, var(--color-action-primary-ink, var(--color-blue-700, #4d5fc2)))",
+  color: "var(--color-link)",
   textDecoration: "underline",
 };
 

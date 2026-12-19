@@ -15,7 +15,7 @@
  *   @import "tailwindcss";
  */
 @layer theme {
-  :root:where(:not([data-theme="dark"]):not([data-theme="system"])) {
+  :root:where(:not(.dark):not([data-theme="dark"]):not([data-theme="system"])) {
     --color-ink-900: #16201e;
     --color-ink-700: #4b5653;
     --color-ink-500: #5c6460;

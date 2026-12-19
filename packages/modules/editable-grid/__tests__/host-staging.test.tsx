@@ -15,8 +15,8 @@ import type { GridApi } from "ag-grid-community";
 
 import type { Schema, VisibleRecord } from "@contracts";
 
+import { bootstrapAdvancedGrid } from "../grid-advanced";
 import {
-  bootstrapAgGrid,
   EditableRowVersionGrid,
   useEditableRowVersionGridPreview,
   type CellNote,
@@ -24,7 +24,7 @@ import {
   type HostStaging,
 } from "../index";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 const SCHEMA: Schema = {
   app_id: "demo",

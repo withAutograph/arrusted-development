@@ -22,6 +22,7 @@ import * as canvasServer from "../src/canvas/server";
 
 const distDir = path.resolve(import.meta.dirname, "../dist");
 const distUiEntry = path.resolve(distDir, "ui/index.js");
+const distUiDocuments = path.resolve(distDir, "ui/documents.js");
 const distUiGridAdvanced = path.resolve(distDir, "ui/grid-advanced.js");
 const distUiStyles = path.resolve(distDir, "ui/styles.css");
 const distUiBase = path.resolve(distDir, "ui/base.css");
@@ -167,8 +168,35 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       const uiIndexSource = readFileSync(distUiEntry, "utf8");
       expect(uiIndexSource).not.toContain("ag-grid-enterprise");
       expect(uiIndexSource).not.toContain("ag-charts-enterprise");
+      // Walk dist/ui/index.js and all transitive relative chunks to ensure
+      // TipTap / ProseMirror stay isolated inside arrusted/ui/documents.
+      const visitedUiFiles = new Set<string>();
+      const uiQueue = [distUiEntry];
+      const relImportRe = /(?:from|import)\s*["'](\.[^"']+\.js)["']/gu;
+      while (uiQueue.length > 0) {
+        const file = uiQueue.pop()!;
+        if (visitedUiFiles.has(file)) continue;
+        visitedUiFiles.add(file);
+        const src = readFileSync(file, "utf8");
+        expect(
+          src,
+          `${path.relative(distDir, file)} must not bundle prosemirror-view`,
+        ).not.toContain("prosemirror-view");
+        expect(
+          src,
+          `${path.relative(distDir, file)} must not bundle prosemirror-state`,
+        ).not.toContain("prosemirror-state");
+        expect(src, `${path.relative(distDir, file)} must not bundle @tiptap`).not.toContain(
+          "@tiptap",
+        );
+        for (const match of src.matchAll(relImportRe)) {
+          const target = path.resolve(path.dirname(file), match[1]!);
+          if (existsSync(target)) uiQueue.push(target);
+        }
+      }
 
-      // Verify compositions, standalone modules, and JumpPalette are publicly exported from dist/ui.
+      // Verify compositions, standalone modules, and JumpPalette are publicly exported from dist/ui,
+      // while TipTap/ProseMirror document compositions live in the arrusted/ui/documents subpath.
       const uiExports = distUi as Record<string, unknown>;
       for (const name of [
         "JumpPalette",
@@ -192,7 +220,6 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         "BreakdownChart",
         "DonutChart",
         "AppWorkspace",
-        "DocumentView",
         "useRecordDetailEditor",
         "DraftReviewSurface",
         "useDraftReview",
@@ -201,6 +228,47 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       ]) {
         expect(typeof uiExports[name], `expected arrusted/ui to export ${name}`).toBe("function");
       }
+      for (const movedName of [
+        "DocumentView",
+        "DocumentGenerator",
+        "MarkdownDocument",
+        "RichTextEditor",
+      ]) {
+        expect(uiExports[movedName], `expected ${movedName} to move to arrusted/ui/documents`).toBe(
+          undefined,
+        );
+      }
+      expect(typeof uiExports.compositionRegistry).toBe("object");
+      const defaultTypes = (uiExports.compositionRegistry as { list(): Array<{ type: string }> })
+        .list()
+        .map((entry) => entry.type);
+      expect(defaultTypes).not.toContain("document");
+      expect(defaultTypes).not.toContain("document_generator");
+
+      const distDocs = (await import(distUiDocuments)) as Record<string, unknown>;
+      for (const docExport of [
+        "DocumentView",
+        "DocumentGenerator",
+        "MarkdownDocument",
+        "RichTextEditor",
+        "registerDocumentCompositions",
+      ]) {
+        expect(
+          typeof distDocs[docExport],
+          `expected arrusted/ui/documents to export ${docExport}`,
+        ).toBe("function");
+      }
+      const RegistryCtor = uiExports.CompositionRegistry as new () => {
+        list(): Array<{ type: string }>;
+      };
+      const testRegistry = new RegistryCtor();
+      const registerDocs = distDocs.registerDocumentCompositions as (reg: unknown) => void;
+      registerDocs(testRegistry);
+      registerDocs(testRegistry);
+      expect(testRegistry.list().map((entry) => entry.type)).toEqual([
+        "document",
+        "document_generator",
+      ]);
 
       const chartsAdvancedSource = readFileSync(distCanvasChartsAdvanced, "utf8");
       expect(chartsAdvancedSource).toContain('process.env.NODE_ENV === "production"');

@@ -7,7 +7,6 @@ import {
   AppWorkspace,
   DashboardWorkspace,
   DataTable,
-  DocumentGenerator,
   FilterSpecComposition,
   KanbanBoard,
   ListWorkspace,
@@ -21,9 +20,9 @@ import {
   type DataTableSort,
   type FilterField,
   type KanbanColumn,
-  type MergeFieldSpec,
   type RelationRecord,
 } from "../compositions";
+import { DocumentGenerator, type MergeFieldSpec } from "../compositions/documents";
 
 const meta = {
   title: "Design System/Compositions/App builder kit",

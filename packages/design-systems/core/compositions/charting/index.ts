@@ -1,5 +1,6 @@
 export * from "./BreakdownChart";
 export * from "./ChartComposition";
+export { isAdvancedChartsBootstrapped } from "./chart-state";
 export * from "./CombinedBarLineChart";
 export * from "./DonutChart";
 export * from "./format";

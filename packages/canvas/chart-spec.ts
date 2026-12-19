@@ -58,6 +58,13 @@ export type ResolvedChartSpec = AggregateChart | RangeChart;
 export const isRange = (chart: ResolvedChartSpec): chart is RangeChart =>
   chart.spec.kind === "range";
 
+/** Chart kinds that require AG Charts Enterprise (`bootstrapAdvancedCharts`). */
+export const enterpriseChartKinds: ReadonlySet<ChartSpec["kind"]> = new Set(["heatmap", "range"]);
+
+/** True when a chart kind requires AG Charts Enterprise modules. */
+export const isEnterpriseChartKind = (kind: ChartSpec["kind"]): boolean =>
+  enterpriseChartKinds.has(kind);
+
 /** The spec in a unit's config, resolved, or why it cannot be drawn. */
 export function resolveChartSpec(
   definition: DataDefinition,

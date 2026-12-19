@@ -126,6 +126,12 @@
       "import": "./dist/ui/index.js",
       "default": "./dist/ui/index.js"
     },
+    "./ui/documents": {
+      "source": "./src/ui/documents.tsx",
+      "types": "./dist/ui/documents.d.ts",
+      "import": "./dist/ui/documents.js",
+      "default": "./dist/ui/documents.js"
+    },
     "./ui/grid-basic": {
       "source": "./src/ui/grid-basic.ts",
       "types": "./dist/ui/grid-basic.d.ts",

@@ -6,7 +6,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { bootstrapAgGrid } from "../../modules/editable-grid";
+import { bootstrapAdvancedGrid } from "../../modules/editable-grid/grid-advanced";
 import { Canvas } from "../canvas";
 import type { CanvasLayout } from "@autograph/work-session-tools/layout";
 import type { MemoryCanvas } from "../memory-client";
@@ -19,7 +19,7 @@ import {
   paritySession,
 } from "./fixtures/parity";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 /** The canvas; the sessions menu's Open switches it to that session. */
 function ParityStory({ memory }: { memory: MemoryCanvas }) {

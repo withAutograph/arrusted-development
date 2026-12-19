@@ -6,4 +6,5 @@ export * from "./DocumentView.validation";
 export * from "./document-safety";
 export * from "./MarkdownDocument";
 export * from "./merge-template";
+export * from "./registry";
 export * from "./RichTextEditor";

@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import type { WorkChange } from "@autograph/generated-app-runtime/data";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { CanvasKernelError, withPendingDrafts } from "../client";
 import { CommentModeProvider } from "../comment-mode";
@@ -38,7 +38,7 @@ import {
   withStagedValues,
 } from "../stories/fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 type Memory = ReturnType<typeof gridMemory>;
 

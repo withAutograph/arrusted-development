@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AggregateUnit, DataField } from "@autograph/generated-app-runtime/data";
-import { Button } from "@autograph/components";
+import { Badge, Button } from "@autograph/components";
 import {
   BreakdownChart,
   DonutChart,
   HeatmapChart,
+  isAdvancedChartsBootstrapped,
   RangeMarkerChart,
   StackedTimelineChart,
   type ChartConfig,
@@ -22,6 +23,7 @@ import {
   chartTitle,
   datumId,
   headerWhere,
+  isEnterpriseChartKind,
   isRange,
   panelConfig,
   relatedRecordId,
@@ -127,8 +129,13 @@ export function ChartUnit({
   const revision = session.revision;
   const generation = session.generation;
 
+  const requiresEnterprise =
+    resolved.ok &&
+    isEnterpriseChartKind(resolved.chart.spec.kind) &&
+    !isAdvancedChartsBootstrapped();
+
   useEffect(() => {
-    if (!resolved.ok || sessionId === null || asOf === null) return;
+    if (!resolved.ok || requiresEnterprise || sessionId === null || asOf === null) return;
     const { chart } = resolved;
     let live = true;
     // A new revision, reload or filter keeps the last panels while it reads; another chart does not.
@@ -285,6 +292,7 @@ export function ChartUnit({
     client,
     definition,
     resolved,
+    requiresEnterprise,
     chartKey,
     sessionId,
     asOf,
@@ -297,6 +305,19 @@ export function ChartUnit({
   if (!resolved.ok)
     return <UnitMessage tone="error">This chart cannot be drawn. {resolved.error}</UnitMessage>;
   const chartSpec = resolved.chart;
+  if (requiresEnterprise)
+    return (
+      <UnitMessage>
+        <Badge size="xs" tone="info">
+          Enterprise
+        </Badge>
+        <span>
+          This {chartSpec.spec.kind === "range" ? "range" : "heatmap"} chart requires AG Charts
+          Enterprise. Call <code>bootstrapAdvancedCharts()</code> from{" "}
+          <code>arrusted/canvas/charts-advanced</code> to enable it.
+        </span>
+      </UnitMessage>
+    );
   if (read.status === "error")
     return (
       <UnitMessage tone="error">
