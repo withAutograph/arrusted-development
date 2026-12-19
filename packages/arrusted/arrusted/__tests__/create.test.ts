@@ -10,8 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
 import { createApp, isValidGithubRepo, slugifyAppId, slugifyPackageName } from "../src/create";
 import { runCoreCli } from "../src/cli";
+import { runtimeRoles } from "../src/migrate";
 
 const tempDirs: string[] = [];
 
@@ -70,6 +72,18 @@ describe("arrusted create", () => {
     expect(result.gitInitialized).toBe(true);
     expect(result.githubCreated).toBe(true);
     expect(result.nextSteps.some((step) => step.startsWith("codex"))).toBe(true);
+
+    // Follow the generated setup instructions with a non-default database.
+    // An optional Auth connection must not pin the app to the sample endpoint.
+    const env = parseEnv(readFileSync(path.join(targetDir, ".env.example"), "utf8"));
+    const migrate = parseEnv(readFileSync(path.join(targetDir, ".env.migrate.example"), "utf8"));
+    const appUrl = new URL(env.APP_DATABASE_URL!);
+    const ownerUrl = new URL(migrate.MIGRATION_DATABASE_URL!);
+    appUrl.pathname = ownerUrl.pathname = "/bakery";
+    expect(runtimeRoles(ownerUrl.href, appUrl.href, env.AUTH_DATABASE_URL)).toMatchObject({
+      runtimeRole: appUrl.username,
+      authRole: appUrl.username,
+    });
 
     // Standalone package.json with zero monorepo dependencies.
     const pkgRaw = readFileSync(path.join(targetDir, "package.json"), "utf8");
