@@ -3,7 +3,7 @@
 // place, the record drawer, outside-change toasts and Save.
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { bootstrapAgGrid } from "../../modules/editable-grid";
+import { bootstrapAdvancedGrid } from "../../modules/editable-grid/grid-advanced";
 import { Canvas } from "../canvas";
 import type { CanvasLayout } from "@autograph/work-session-tools/layout";
 import type { MemoryCanvas } from "../memory-client";
@@ -19,7 +19,7 @@ import {
 } from "./fixtures/canvas";
 import { money, projectId } from "./fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 function CanvasStory({
   memory,

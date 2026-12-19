@@ -4,14 +4,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ToastProvider } from "@autograph/components";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { Canvas } from "../canvas";
 import { createMemoryCanvasClient } from "../memory-client";
 import { RecordPanel } from "../record-panel";
 import { useCanvasSession } from "../use-canvas-session";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 const manyRelDefinition: DataDefinition = {
   formatVersion: 1,

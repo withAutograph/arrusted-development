@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, cx } from "@autograph/components";
 import type { DataModel } from "@autograph/generated-app-runtime/data";
 import {
   maxImportBytes,
@@ -682,15 +683,18 @@ export function DataImporter({
 
   return (
     <div
-      className={`rounded-lg border border-border-subtle bg-bg-surface p-4 text-sm text-text-primary ${className ?? ""}`}
+      className={cx(
+        "rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-4)] text-[length:var(--text-body)] text-[var(--color-text-primary)]",
+        className,
+      )}
       data-testid="data-importer"
     >
       {/* Step 1: CSV File Upload */}
       <div>
-        <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-text-muted">
+        <div className="mb-1.5 text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] uppercase tracking-[var(--tracking-label)] text-[var(--color-text-muted)]">
           1. Source CSV
         </div>
-        <label className="flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-border-strong bg-bg-subtle px-4 py-4 text-center hover:bg-bg-hover">
+        <label className="flex cursor-pointer flex-col items-center justify-center rounded-[var(--radius-control)] border border-dashed border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-[var(--space-4)] py-[var(--space-4)] text-center hover:bg-[var(--color-bg-hover)]">
           <input
             accept=".csv,text/csv"
             aria-label="CSV file"
@@ -702,12 +706,12 @@ export function DataImporter({
             }}
             type="file"
           />
-          <span className="font-medium text-text-primary">
+          <span className="font-[var(--font-weight-medium)] text-[var(--color-text-primary)]">
             {loadedSource
               ? `${loadedSource.fileName} (${loadedSource.rows.length} row${loadedSource.rows.length === 1 ? "" : "s"})`
               : "Choose a CSV file"}
           </span>
-          <span className="mt-1 text-xs text-text-muted">
+          <span className="mt-1 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
             Up to 100 rows / 512 KiB · Blank cells are omitted (existing values stay unchanged on
             updates)
           </span>
@@ -716,19 +720,21 @@ export function DataImporter({
 
       {/* Step 2: Column, Enum, Relation & Match Mapping */}
       {loadedSource && mapping && (
-        <div className="mt-4 border-t border-border-subtle pt-4">
+        <div className="mt-[var(--space-4)] border-t border-[var(--color-border-subtle)] pt-[var(--space-4)]">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+            <div className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] uppercase tracking-[var(--tracking-label)] text-[var(--color-text-muted)]">
               2. Map columns
             </div>
             {(modelSavedMappings.length > 0 || onSaveMapping) && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-[length:var(--text-caption)]">
                 {modelSavedMappings.length > 0 && (
                   <label className="flex items-center gap-1.5">
-                    <span className="font-medium text-text-muted">Saved mapping</span>
+                    <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
+                      Saved mapping
+                    </span>
                     <select
                       aria-label="Saved mapping"
-                      className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                      className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                       disabled={locked}
                       onChange={(event) => applySavedMapping(event.target.value)}
                       value={selectedSavedId}
@@ -746,51 +752,58 @@ export function DataImporter({
                   <div className="flex items-center gap-1.5">
                     <input
                       aria-label="Mapping name"
-                      className="w-40 rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                      className="w-40 rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                       disabled={locked || savingMapping}
                       onChange={(event) => setSaveMappingName(event.target.value)}
                       placeholder="Mapping name..."
                       type="text"
                       value={saveMappingName}
                     />
-                    <button
-                      className="rounded border border-border-strong bg-bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+                    <Button
                       disabled={locked || savingMapping}
+                      intent="secondary"
+                      size="xs"
                       onClick={() => void handleSaveMapping()}
-                      type="button"
                     >
                       {savingMapping ? "Saving..." : "Save mapping"}
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          <div className="overflow-x-auto rounded border border-border-subtle">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="bg-bg-subtle text-text-muted">
+          <div className="overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)]">
+            <table className="w-full border-collapse text-left text-[length:var(--text-caption)]">
+              <thead className="bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
                 <tr>
-                  <th className="border-b border-border-subtle px-3 py-2 font-medium">
+                  <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                     CSV Column
                   </th>
-                  <th className="border-b border-border-subtle px-3 py-2 font-medium">Samples</th>
-                  <th className="border-b border-border-subtle px-3 py-2 font-medium">
+                  <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
+                    Samples
+                  </th>
+                  <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                     Target Field
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {loadedSource.headers.map((header) => (
-                  <tr className="border-b border-border-subtle last:border-b-0" key={header}>
-                    <td className="px-3 py-2 font-medium text-text-primary">{header}</td>
-                    <td className="px-3 py-2 text-text-muted">
+                  <tr
+                    className="border-b border-[var(--color-border-subtle)] last:border-b-0"
+                    key={header}
+                  >
+                    <td className="px-3 py-2 font-[var(--font-weight-medium)] text-[var(--color-text-primary)]">
+                      {header}
+                    </td>
+                    <td className="px-3 py-2 text-[var(--color-text-muted)]">
                       {sampleValuesForColumn(loadedSource.rows, header)}
                     </td>
                     <td className="px-3 py-2">
                       <select
                         aria-label={`Map column ${header}`}
-                        className="w-full rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                        className="w-full rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                         disabled={locked}
                         onChange={(event) => updateColumnMapping(header, event.target.value)}
                         value={
@@ -817,8 +830,8 @@ export function DataImporter({
 
           {/* Conditional Enum Override Mapper */}
           {unresolvedEnumEntries.length > 0 && (
-            <div className="mt-3 rounded border border-status-warning bg-status-warning-bg p-3">
-              <div className="text-xs font-semibold text-status-warning-ink">
+            <div className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-status-warning)] bg-[var(--color-status-warning-bg)] p-3">
+              <div className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-status-warning-ink)]">
                 Map unrecognized enum values
               </div>
               <div className="mt-2 flex flex-col gap-2">
@@ -827,21 +840,21 @@ export function DataImporter({
                   if (!field) return null;
                   return (
                     <div className="flex flex-col gap-1" key={fieldId}>
-                      <span className="text-xs font-medium text-text-primary">
+                      <span className="text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-text-primary)]">
                         {fieldDisplayLabel(field)}
                       </span>
                       <div className="flex flex-wrap gap-2">
                         {rawValues.map((rawValue) => (
                           <label
-                            className="flex items-center gap-1.5 rounded border border-border-subtle bg-bg-surface px-2 py-1 text-xs"
+                            className="flex items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)]"
                             key={rawValue}
                           >
-                            <span className="font-mono text-text-secondary">
+                            <span className="font-mono text-[var(--color-text-secondary)]">
                               &ldquo;{rawValue}&rdquo; →
                             </span>
                             <select
                               aria-label={`Map ${fieldDisplayLabel(field)} value ${rawValue}`}
-                              className="rounded border border-border-strong bg-bg-surface px-1.5 py-0.5 text-xs"
+                              className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                               disabled={locked}
                               onChange={(event) =>
                                 updateEnumOverride(fieldId, rawValue, event.target.value)
@@ -878,8 +891,8 @@ export function DataImporter({
 
           {/* Conditional Scalar Relation Text Lookup Selector */}
           {diagnostics.relationFieldsNeedingLookup.length > 0 && (
-            <div className="mt-3 rounded border border-border-subtle bg-bg-subtle p-3">
-              <div className="text-xs font-semibold text-text-primary">
+            <div className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-3">
+              <div className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-primary)]">
                 Match linked records by exact text field
               </div>
               <div className="mt-2 flex flex-wrap gap-3">
@@ -888,13 +901,16 @@ export function DataImporter({
                   if (!field) return null;
                   const candidates = eligibleRelationLookupFields(field, models);
                   return (
-                    <label className="flex items-center gap-2 text-xs" key={fieldId}>
-                      <span className="font-medium text-text-secondary">
+                    <label
+                      className="flex items-center gap-2 text-[length:var(--text-caption)]"
+                      key={fieldId}
+                    >
+                      <span className="font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
                         {fieldDisplayLabel(field)} ({field.target_model}):
                       </span>
                       <select
                         aria-label={`Lookup ${fieldDisplayLabel(field)} by`}
-                        className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                        className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                         disabled={locked}
                         onChange={(event) => updateRelationLookup(fieldId, event.target.value)}
                         value={mapping.relationLookup?.[fieldId] ?? ""}
@@ -915,11 +931,13 @@ export function DataImporter({
           {/* Match existing by + Preview button */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             {uniqueFields.length > 0 ? (
-              <label className="flex items-center gap-2 text-xs">
-                <span className="font-medium text-text-muted">Match existing by (optional)</span>
+              <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
+                  Match existing by (optional)
+                </span>
                 <select
                   aria-label="Match existing by"
-                  className="rounded border border-border-strong bg-bg-surface px-2 py-1 text-xs"
+                  className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                   disabled={locked}
                   onChange={(event) => updateMatchBy(event.target.value)}
                   value={mapping.matchBy ?? ""}
@@ -937,14 +955,14 @@ export function DataImporter({
             )}
 
             {!previewState && (
-              <button
-                className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
+              <Button
                 disabled={locked}
+                intent="primary"
+                size="sm"
                 onClick={() => void handlePreview()}
-                type="button"
               >
                 {previewing ? "Checking records..." : "Preview changes"}
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -953,10 +971,10 @@ export function DataImporter({
       {/* Errors / Validation Issues */}
       {error && (
         <div
-          className="mt-3 rounded border border-status-danger bg-status-danger-bg px-3 py-2 text-xs text-status-danger-ink"
+          className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-status-danger)] bg-[var(--color-status-danger-bg)] px-3 py-2 text-[length:var(--text-caption)] text-[var(--color-status-danger-ink)]"
           role="alert"
         >
-          <div className="font-medium">{error}</div>
+          <div className="font-[var(--font-weight-medium)]">{error}</div>
           {issues.length > 1 && (
             <ul className="mt-1 list-disc pl-4">
               {issues.slice(1, 6).map((issue, idx) => (
@@ -971,7 +989,7 @@ export function DataImporter({
       {/* Success Banner */}
       {statusMessage && (
         <div
-          className="mt-3 rounded border border-status-success bg-status-success-bg px-3 py-2 text-xs font-medium text-status-success-ink"
+          className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-status-success)] bg-[var(--color-status-success-bg)] px-3 py-2 text-[length:var(--text-caption)] font-[var(--font-weight-medium)] text-[var(--color-status-success-ink)]"
           role="status"
         >
           {statusMessage}
@@ -980,37 +998,40 @@ export function DataImporter({
 
       {/* Step 3: Canonical Preview & Save */}
       {previewState && (
-        <div className="mt-4 border-t border-border-subtle pt-4" data-testid="import-preview">
+        <div
+          className="mt-[var(--space-4)] border-t border-[var(--color-border-subtle)] pt-[var(--space-4)]"
+          data-testid="import-preview"
+        >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+              <span className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] uppercase tracking-[var(--tracking-label)] text-[var(--color-text-muted)]">
                 3. Review {previewState.rows.length} row{previewState.rows.length === 1 ? "" : "s"}
               </span>
               {createCount > 0 && (
-                <span className="rounded bg-status-success-bg px-2 py-0.5 text-xs font-medium text-status-success-ink">
+                <Badge size="xs" tone="success">
                   {createCount} new
-                </span>
+                </Badge>
               )}
               {updateCount > 0 && (
-                <span className="rounded bg-status-info-bg px-2 py-0.5 text-xs font-medium text-status-info-ink">
+                <Badge size="xs" tone="info">
                   {updateCount} update{updateCount === 1 ? "" : "s"}
-                </span>
+                </Badge>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <button
-                className="rounded border border-border-strong bg-bg-surface px-3 py-1.5 text-xs font-medium text-text-secondary hover:bg-bg-hover disabled:opacity-50"
+              <Button
                 disabled={saving || saveUncertain}
+                intent="secondary"
+                size="sm"
                 onClick={() => invalidatePreview()}
-                type="button"
               >
                 Edit mapping
-              </button>
-              <button
-                className="rounded bg-action-primary px-3.5 py-1.5 text-xs font-medium text-text-inverse hover:bg-action-primary-hover disabled:opacity-50"
+              </Button>
+              <Button
                 disabled={saving}
+                intent="primary"
+                size="sm"
                 onClick={() => void handleSave()}
-                type="button"
               >
                 {saving
                   ? "Saving..."
@@ -1019,18 +1040,20 @@ export function DataImporter({
                     : previewState.mode === "draft"
                       ? "Save drafts"
                       : "Apply records"}
-              </button>
+              </Button>
             </div>
           </div>
 
-          <div className="max-h-72 overflow-auto rounded border border-border-subtle">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 bg-bg-subtle text-text-muted">
+          <div className="max-h-72 overflow-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)]">
+            <table className="w-full border-collapse text-left text-[length:var(--text-caption)]">
+              <thead className="sticky top-0 bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
                 <tr>
-                  <th className="border-b border-border-subtle px-3 py-2 font-medium">Action</th>
+                  <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
+                    Action
+                  </th>
                   {previewFields.map((field) => (
                     <th
-                      className="border-b border-border-subtle px-3 py-2 font-medium"
+                      className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]"
                       key={field.id}
                     >
                       {fieldDisplayLabel(field)}
@@ -1040,16 +1063,19 @@ export function DataImporter({
               </thead>
               <tbody>
                 {previewState.rows.map((row, index) => (
-                  <tr className="border-b border-border-subtle last:border-b-0" key={index}>
-                    <td className="px-3 py-1.5 font-medium">
+                  <tr
+                    className="border-b border-[var(--color-border-subtle)] last:border-b-0"
+                    key={index}
+                  >
+                    <td className="px-3 py-1.5 font-[var(--font-weight-medium)]">
                       {row.recordId ? (
-                        <span className="text-status-info-ink">Update</span>
+                        <span className="text-[var(--color-status-info-ink)]">Update</span>
                       ) : (
-                        <span className="text-status-success-ink">New record</span>
+                        <span className="text-[var(--color-status-success-ink)]">New record</span>
                       )}
                     </td>
                     {previewFields.map((field) => (
-                      <td className="px-3 py-1.5 text-text-primary" key={field.id}>
+                      <td className="px-3 py-1.5 text-[var(--color-text-primary)]" key={field.id}>
                         {formatPreviewCell(
                           row.values[field.id],
                           previewState.resolvedLabels?.[field.id],

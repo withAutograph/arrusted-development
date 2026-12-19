@@ -469,16 +469,25 @@ import `ag-grid-*` directly.
 The library owns:
 
 - AG Grid mount (`AgGridReact`, Quartz theme, sidebar / cell-selection /
-  getRowId-by-record_id), Enterprise license + module bootstrap via
-  `bootstrapAgGrid({licenseKey})` (called once at React root mount time). External
-  `arrusted/ui` consumers pass an explicit `analytics="basic" | "advanced"` prop
-  to `<EditableRowVersionGrid>` (neither tier is defaulted or silently downgraded):
+  getRowId-by-record_id), plus Community (`bootstrapBasicGrid()`) and Enterprise
+  (`bootstrapAdvancedGrid({licenseKey})`) module bootstrap (called once at React
+  root mount time). External `arrusted/ui` consumers pass an explicit
+  `analytics="basic" | "advanced"` prop to `<EditableRowVersionGrid>` (neither
+  tier is defaulted or silently downgraded):
   `analytics="basic"` uses `bootstrapBasicGrid()` from `arrusted/ui` (or
   `arrusted/ui/grid-basic`) over MIT `ag-grid-community` only, while
   `analytics="advanced"` uses `bootstrapAdvancedGrid()` from
   `arrusted/ui/grid-advanced` with optional peer `ag-grid-enterprise` (allowing
   unkeyed local trial development and failing closed in production without
-  `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`).
+  `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`). Starter `<Canvas />` auto-bootstraps
+  Community mode via `bootstrapBasicGrid()` inside `GridUnit` when neither tier
+  has been bootstrapped.
+- TipTap / ProseMirror document compositions (`RichTextEditor`,
+  `MarkdownDocument`, `DocumentView`, `DocumentGenerator`) live in the dedicated
+  `arrusted/ui/documents` subpath alongside an idempotent
+  `registerDocumentCompositions(compositionRegistry)` helper (mirroring
+  `registerGroupedGridComposition`), so `compositionRegistry` stays in
+  `arrusted/ui` without pulling in `@tiptap/*` or ProseMirror.
 - Edit-buffer state and dirty mechanics: `useEditBuffer` over the
   `packages/engines/edit-buffer/` engine; `useApplyChangeSet` for
   idempotency-key reuse + single-flight + error normalization;
@@ -584,7 +593,8 @@ The app owns:
 
 - `ag-grid-*` imports allowed ONLY inside
   `packages/modules/editable-grid/`. Apps mount via
-  `<EditableRowVersionGrid>` and call `bootstrapAgGrid()` at the root.
+  `<EditableRowVersionGrid>` and call `bootstrapBasicGrid()` or
+  `bootstrapAdvancedGrid()` at the root.
   The same module owns `CurrencyRateEditor`, a controlled community grid for
   currency periods that uses the shared theme and caller-owned persistence.
 - The module imports types from `@contracts` only — never `@autograph/hc/generated-client`
@@ -845,7 +855,8 @@ packages/
     headcount/
   modules/
     editable-grid/              ← AG Grid host + edit-buffer + apply orchestration
-      bootstrap.ts              ← bootstrapAgGrid({licenseKey})
+      grid-basic.ts             ← bootstrapBasicGrid() (MIT Community)
+      grid-advanced.ts          ← bootstrapAdvancedGrid({licenseKey}) (Enterprise)
       theme.ts                  ← AG Grid theme variants
       hooks/                    ← useEditBuffer, useApplyChangeSet, useRecordReads
       dirty-glyph.css

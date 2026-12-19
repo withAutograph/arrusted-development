@@ -25,4 +25,3 @@ export * from "./TableControls";
 export * from "./TableView";
 export * from "./TableViewManager";
 export * from "./workspaces";
-export * from "./documents";

@@ -58,10 +58,11 @@ In non-Tailwind apps, import `arrusted/ui/themes/instrument.css` after `arrusted
 ### Dark Mode / Color Scheme Hook
 
 `arrusted/ui/styles.css` ships an opt-in dark palette in `@layer theme` at uniform `(0, 1, 0)` specificity:
-- Set `data-theme="dark"` on `<html>` (or any CSS-styled subtree container; canvas charts resolve theme tokens from `<html>`) to force dark mode.
+- Set `data-theme="dark"` or add the `.dark` class on `<html>` (or any CSS-styled subtree container; canvas charts resolve theme tokens from `<html>`) to force dark mode.
 - Set `data-theme="system"` on `<html>` to follow `@media (prefers-color-scheme: dark)`.
 - Omit `data-theme` (or set `data-theme="light"`) to stay in the default light theme.
-- Because consumer `@theme` overrides also live in `@layer theme` after `arrusted/ui/styles.css`, apps that override light surface/text tokens in `@theme` and also enable dark mode should pair them with `[data-theme="dark"]` overrides.
+- Auth UI variables (`packages/auth/styles.css`) alias directly onto canonical `--color-*` and `--radius-*` tokens from `theme.css`, so light, dark, and custom brand themes apply uniformly across app, canvas, and auth surfaces.
+- Because consumer `@theme` overrides also live in `@layer theme` after `arrusted/ui/styles.css`, apps that override light surface/text tokens in `@theme` and also enable dark mode should pair them with `.dark, [data-theme="dark"]` overrides.
 
 ### Minimal Theme (~30 Semantic Tokens)
 

@@ -18,7 +18,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { bootstrapAgGrid } from "@modules/editable-grid";
+import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { Canvas } from "../canvas";
 import { useSessionDrafts } from "../draft-threads";
@@ -35,7 +35,7 @@ import {
 import { canvasMemory, send, sessionId, typicalLayout, unitIds } from "../stories/fixtures/canvas";
 import { change, personId, projectId, stageAs } from "../stories/fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 function mount(memory: MemoryCanvas) {
   return render(

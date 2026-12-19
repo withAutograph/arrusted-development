@@ -5,7 +5,7 @@
 // with threads on drafts this session saved.
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
-import { bootstrapAgGrid } from "../../modules/editable-grid";
+import { bootstrapAdvancedGrid } from "../../modules/editable-grid/grid-advanced";
 import { Canvas } from "../canvas";
 import type { MemoryCanvas } from "../memory-client";
 import {
@@ -18,7 +18,7 @@ import {
 import { seedTypical, send, sessionId, unitIds } from "./fixtures/canvas";
 import { projectId } from "./fixtures/grid";
 
-bootstrapAgGrid({ allowMissingLicense: true });
+bootstrapAdvancedGrid({ allowMissingLicense: true });
 
 function ApproveStory({ memory }: { memory: MemoryCanvas }) {
   return (

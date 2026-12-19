@@ -12,6 +12,7 @@ import type {
 } from "@modules/editable-grid";
 import { EditableRowVersionGrid } from "@modules/editable-grid/EditableRowVersionGrid";
 import { TieredEditableRowVersionGrid } from "@modules/editable-grid/TieredEditableRowVersionGrid";
+import { bootstrapBasicGrid } from "@modules/editable-grid/grid-basic";
 import {
   isAdvancedGridBootstrapped,
   isBasicGridBootstrapped,
@@ -1084,17 +1085,26 @@ export function GridUnit({
       },
     };
   }, [canOpen, model]);
-  // `initialHide`: hidden when the column is made, so a column shown from the panel stays shown.
+  // Ensure starter `<Canvas />` mounts without throwing AG Grid #272 when the
+  // host did not explicitly bootstrap Enterprise or Community grid modules.
+  if (!isAdvancedGridBootstrapped() && !isBasicGridBootstrapped()) {
+    bootstrapBasicGrid();
+  }
+  const useBasicGrid = !isAdvancedGridBootstrapped() && isBasicGridBootstrapped();
+
+  // `initialHide`: hidden when the column is made, so a column shown from the
+  // Enterprise Columns panel stays shown. In MIT basic mode the Columns tool
+  // panel does not exist, so keep key columns visible rather than unreachable.
   const columnDefs = useMemo(
     () => [
       ...(openColumn === null ? [] : [openColumn as (typeof surfaceProps.columnDefs)[number]]),
       ...surfaceProps.columnDefs.map((column) =>
-        column.colId !== undefined && keyColumns.has(column.colId)
+        !useBasicGrid && column.colId !== undefined && keyColumns.has(column.colId)
           ? { ...column, initialHide: true }
           : column,
       ),
     ],
-    [surfaceProps.columnDefs, keyColumns, openColumn],
+    [surfaceProps.columnDefs, keyColumns, openColumn, useBasicGrid],
   );
   const getRowHeight: EditableRowVersionGridSurfaceProps["getRowHeight"] = (params) =>
     surfaceProps.getRowHeight(params) ??
@@ -1229,7 +1239,6 @@ export function GridUnit({
     !beyondOffset;
   const canLoadMoreRef = useRef(canLoadMore);
   canLoadMoreRef.current = canLoadMore;
-  const useBasicGrid = !isAdvancedGridBootstrapped() && isBasicGridBootstrapped();
   const onGridReady: EditableRowVersionGridSurfaceProps["onGridReady"] = (event) => {
     api.current = event.api as unknown as GridApi;
     // Row checkboxes stay centred in taller (staged-with-note) rows.

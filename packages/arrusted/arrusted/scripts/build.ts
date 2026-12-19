@@ -120,7 +120,12 @@ const authEntries = [
 
 const authUiEntries = ["src/auth/ui.tsx"];
 
-const uiEntries = ["src/ui/index.tsx", "src/ui/grid-basic.ts", "src/ui/grid-advanced.ts"];
+const uiEntries = [
+  "src/ui/index.tsx",
+  "src/ui/documents.tsx",
+  "src/ui/grid-basic.ts",
+  "src/ui/grid-advanced.ts",
+];
 
 const canvasClientEntries = [
   "src/canvas/index.ts",
@@ -523,6 +528,7 @@ function walkDtsFiles(dir: string): string[] {
 }
 
 assertNoEnterpriseLeak(path.join(distDir, "ui/index.js"));
+assertNoEnterpriseLeak(path.join(distDir, "ui/documents.js"));
 assertNoEnterpriseLeak(path.join(distDir, "ui/grid-basic.js"));
 assertNoEnterpriseLeak(path.join(distDir, "auth/ui.js"));
 assertNoEnterpriseLeak(path.join(distDir, "import/index.js"));
@@ -561,6 +567,7 @@ for (const relPath of [
   "auth/client.js",
   "auth/ui.js",
   "ui/index.js",
+  "ui/documents.js",
   "canvas/index.js",
   "canvas/client.js",
   "import/ui.js",
