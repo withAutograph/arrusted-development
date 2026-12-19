@@ -955,6 +955,11 @@ begin
       problem := 'is no longer writable';
       exit;
     end if;
+    if is_custom and coalesce(definition->'expression','null'::jsonb) <> 'null'::jsonb then
+      issue := 'derived_field_read_only';
+      problem := 'is now derived and read-only';
+      exit;
+    end if;
     -- A cleared collection is stored as an empty list, with no target to check.
     if not (snapshot ? field_id) or row_data->'many_relations'->field_id = '[]'::jsonb then
       continue;
@@ -2031,7 +2036,9 @@ begin
     get diagnostics affected = row_count;
     if affected<>1 then perform kernel_draft_fail('schema_drift', 'Schema drift detected', jsonb_build_array(jsonb_build_object('path','object','code','schema_drift','message',version_table || ': draft version changed during approval'))); end if;
     if model->>'kind'='lookup' then
-      if new_end is null and not (row_data->>'tombstones_record')::boolean and coalesce(row_data->>'availability','active')='active' then
+      -- An open tombstone closes the old display entry without publishing
+      -- a new one. Historical alias ownership stays with its version.
+      if new_end is null and ((row_data->>'tombstones_record')::boolean or coalesce(row_data->>'availability','active')='active') then
         update lookup_alias_projection projection set is_current=false
         where projection.app_id=kernel_draft_api.app_id and projection.customer_id=kernel_draft_api.customer_id
           and projection.model_id=model->>'id' and projection.record_id=(row_data->>'record_id')::uuid and projection.is_current;

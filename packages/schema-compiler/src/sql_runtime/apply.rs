@@ -3894,7 +3894,7 @@ begin
     version_id := gen_random_uuid();
     if is_lookup then
       projection_is_current := request_mode='mainline' and effective_end is null and not tombstone and availability='active';
-      if projection_is_current then
+      if projection_is_current or (request_mode='mainline' and effective_end is null and tombstone) then
         update lookup_alias_projection p set is_current=false
         where p.app_id=apply_runtime.app_id and p.customer_id=apply_runtime.customer_id
           and p.model_id=apply_runtime.model_id and p.record_id=apply_runtime.record_id and p.is_current;

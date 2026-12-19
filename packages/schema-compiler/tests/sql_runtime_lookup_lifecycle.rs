@@ -241,6 +241,41 @@ fn text(value: &str) -> Value {
 }
 
 #[test]
+fn deleting_a_lookup_closes_current_display_projections() {
+    let Some(mut fixture) = LookupFixture::connect() else {
+        return;
+    };
+    for mode in ["draft", "mainline"] {
+        let id = Uuid::new_v4();
+        let label = format!("North {mode}");
+        fixture.apply("tenant_a","mainline",&format!("seed-{mode}"),json!([{
+            "model_id":"region","new_record_id":id,"effective_start":"2026-08-05","values":{"name":text(&label)}
+        }]));
+        let changes = json!([
+            {"model_id":"region","record_key":record_key(id),"effective_start":"2026-08-06","values":{"name":text("Temporary")}},
+            {"model_id":"region","record_key":record_key(id),"effective_start":"2026-08-06","tombstones_record":true}
+        ]);
+        if mode == "draft" {
+            fixture.draft_and_approve("close-draft", changes);
+        } else {
+            fixture.apply("tenant_a", mode, "close-mainline", changes);
+        }
+        let active: i64 = fixture
+            .client
+            .query_one(
+                "select count(*) from lookup_alias_projection where record_id=$1 and is_current",
+                &[&id],
+            )
+            .unwrap()
+            .get(0);
+        assert_eq!(active, 0, "{mode}");
+        fixture.apply("tenant_a","mainline",&format!("reuse-{mode}"),json!([{
+            "model_id":"region","new_record_id":Uuid::new_v4(),"effective_start":"2026-08-07","values":{"name":text(&label)}
+        }]));
+    }
+}
+
+#[test]
 fn generic_lookup_drafts_reads_audit_labels_and_retirement_are_model_and_tenant_safe() {
     let Some(mut fixture) = LookupFixture::connect() else {
         return;

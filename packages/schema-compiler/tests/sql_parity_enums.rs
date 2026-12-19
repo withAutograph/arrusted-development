@@ -249,6 +249,57 @@ fn same_day_deletion_bounds_the_preceding_draft_value_before_unique_promotion() 
 }
 
 #[test]
+fn approval_rechecks_custom_sets_and_clears_that_became_derived() {
+    let Some(mut db) = EnumSqlDb::new("pending_derived") else {
+        return;
+    };
+    let mut base = db.base_schema.clone();
+    base.version = SchemaVersion::from("2026-09-01");
+    base.custom_fields.push(CustomFieldDefinition {
+        id: CustomFieldDefinitionId::from("employee_badge"),
+        model_id: ModelId::from("employee"),
+        field_id: FieldId::from("badge"),
+        label: "Badge".into(),
+        field_type: CustomFieldType::Text,
+        ..Default::default()
+    });
+    db.activate_compiled_base(base.clone());
+    let id = Uuid::new_v4();
+    db.submit(
+        "mainline",
+        json!([{
+            "model_id":"employee","new_record_id":id,"effective_start":"2026-01-01",
+            "values":{"name":{"type":"text","value":"Employee"}},
+            "custom_fields":[{"field_id":"badge","type":"text","value":"Original"}]
+        }]),
+    );
+    let update = json!({"model_id":"employee","record_key":{"type":"record_id","value":id},"effective_start":"2026-02-01"});
+    let mut write = update.clone();
+    write["custom_fields"] = json!([{"field_id":"badge","type":"text","value":"Edited"}]);
+    let mut clear = update;
+    clear["clear_custom_fields"] = json!(["badge"]);
+    let pending = [
+        db.submit("draft", json!([write])),
+        db.submit("draft", json!([clear])),
+    ];
+    base.version = SchemaVersion::from("2026-09-02");
+    base.custom_fields.last_mut().unwrap().expression =
+        Some(serde_json::from_value(json!({"type":"field","field":"name"})).unwrap());
+    db.activate_compiled_base(base);
+    for draft in pending {
+        let result = db.draft_call("kernel_approve_draft_change_set", draft);
+        assert_eq!(
+            result["error"]["details"][0]["code"], "derived_field_read_only",
+            "{result}"
+        );
+        assert_eq!(
+            db.draft_call("kernel_read_draft_change_set", draft)["ok"],
+            true
+        );
+    }
+}
+
+#[test]
 fn approval_refuses_links_to_a_newly_retired_model() {
     let Some(mut db) = EnumSqlDb::new("pending_relation") else {
         return;
