@@ -1663,7 +1663,18 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
     }),
   );
   const agentDraftId = Number(agentDraft.id);
-  const agentApproveContext = agentContext(`/${app.app}/api/draft/approve`, agentRun.run_id);
+  const agentApproveContext = createPostgresDataContext({
+    pool: app.runtime,
+    appId: app.app,
+    customerId: "tenant",
+    actorId: people.approver.actorId,
+    actorBinding: { role: "approver", fenceGeneration: 1 },
+    agent: { turnId: "00000000-0000-0000-0000-000000000001" },
+    sourceKind: "agent",
+    sourceRef: agentRun.run_id,
+    authorize: async () => {},
+    verifyRelease: () => {},
+  });
   const agentApproveClient = createDataClient(app.definition, agentApproveContext) as unknown as {
     drafts: { approve(id: number): Promise<unknown> };
   };
@@ -1672,7 +1683,7 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       agentApproveContext.requestTransaction(() => agentApproveClient.drafts.approve(agentDraftId)),
     (error: { envelope?: { code?: string; details?: { code?: string }[] } }) =>
       error.envelope?.code === "authorization_denied" &&
-      error.envelope?.details?.[0]?.code !== "http_request_required",
+      error.envelope?.details?.[0]?.code === "agent_canonical_write_forbidden",
   );
   await value("approver", {
     call: "drafts",

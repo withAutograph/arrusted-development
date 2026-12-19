@@ -2841,8 +2841,6 @@ begin
 
     is_lookup := model->>'kind' = 'lookup';
     if is_lookup then
-    end if;
-    if is_lookup then
       record_table := 'lookup_record';
       version_table := 'lookup_version';
     else
@@ -3038,8 +3036,6 @@ begin
         where value->>'id'=target_model_id;
         target_is_lookup := target_model->>'kind'='lookup';
         if target_is_lookup then
-        end if;
-        if target_is_lookup then
           select id into target_record_id from lookup_record
           where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
             and lookup_record.model_id=target_model_id and id=(relation_value->'value'->>'value')::uuid;
@@ -3067,8 +3063,6 @@ begin
       select value into target_model from jsonb_array_elements(active_schema->'models') item(value)
       where value->>'id'=target_model_id;
       target_is_lookup := target_model->>'kind'='lookup';
-      if target_is_lookup then
-      end if;
       for many_target in select value from jsonb_array_elements(many_relation_value) item(value) loop
         if jsonb_typeof(many_target)='string' then
           relation_value := jsonb_build_object('type','record_id','value',many_target#>>'{}');
@@ -3131,8 +3125,6 @@ begin
         from jsonb_array_elements(active_schema->'models') item(value)
         where value->>'id'=target_model_id;
         target_is_lookup := target_model->>'kind'='lookup';
-        if target_is_lookup then
-        end if;
         if target_is_lookup then
           select id into target_record_id from lookup_record
           where lookup_record.app_id=apply_runtime.app_id and lookup_record.customer_id=apply_runtime.customer_id
@@ -3234,8 +3226,6 @@ begin
     where value->>'id'=model_id;
     is_lookup := model->>'kind'='lookup';
     if is_lookup then
-    end if;
-    if is_lookup then
       version_table := 'lookup_version';
     else
       model_identifier := kernel_apply_identifier(model_id);
@@ -3328,8 +3318,6 @@ begin
     model_id := write->>'model_id';
     select value into model from jsonb_array_elements(active_schema->'models') item(value) where value->>'id'=model_id;
     is_lookup := model->>'kind'='lookup';
-    if is_lookup then
-    end if;
     if is_lookup then
       version_table := 'lookup_version';
       version_model_filter := format(' and model_id=%L',model_id);
@@ -3441,8 +3429,6 @@ begin
           select value into target_model from jsonb_array_elements(active_schema->'models') item(value) where value->>'id'=target_model_id;
           if coalesce(target_model->>'lifecycle','active')<>'active' then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || field_id,'retired_relation_target_model','relation field `' || field_id || '` targets a retired model and cannot accept new values'); end if;
           target_is_lookup := target_model->>'kind'='lookup';
-          if target_is_lookup then
-          end if;
           if target_record_id is null then
             if target_is_lookup then
               select id into target_record_id from lookup_record
@@ -3530,8 +3516,6 @@ begin
           perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].values.' || many_relation_id,'retired_relation_target_model','many relation `' || many_relation_id || '` targets a retired model and cannot accept new values');
         end if;
         target_is_lookup := target_model->>'kind'='lookup';
-        if target_is_lookup then
-        end if;
         many_relation_value := '[]'::jsonb;
         for many_target,many_target_index in
           select value,ordinal-1 from jsonb_array_elements(field_entry.value) with ordinality item(value,ordinal)
@@ -3640,8 +3624,6 @@ begin
           select value into target_model from jsonb_array_elements(active_schema->'models') item(value) where value->>'id'=target_model_id;
           if coalesce(target_model->>'lifecycle','active')<>'active' then perform kernel_apply_fail('contract_validation_failed','Contract validation failed','writes[' || write_index || '].custom_fields[' || custom_index || '].value','retired_relation_target_model','custom relation field `' || field_id || '` targets a retired model and cannot accept new values'); end if;
           target_is_lookup := target_model->>'kind'='lookup';
-          if target_is_lookup then
-          end if;
           if target_record_id is null then
             if target_is_lookup then
               select id into target_record_id from lookup_record

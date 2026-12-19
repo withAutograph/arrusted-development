@@ -76,6 +76,17 @@ export function clearReleaseVerificationCache(): void {
   verifiedReleaseCache.clear();
 }
 
+function expectedReleaseMembers(
+  presentNames: ReadonlySet<string>,
+  requireSqlAssets: boolean,
+): string[] {
+  return releaseMembers
+    .filter(
+      (name) => requireSqlAssets || !sqlOnlyReleaseMembers.has(name) || presentNames.has(name),
+    )
+    .toSorted();
+}
+
 /**
  * Capture every release member from disk once, verify the snapshot without
  * memoization, and return both the verified manifest and the exact buffers so
@@ -88,10 +99,7 @@ export function readAndVerifyCheckedRelease(
 ): { manifest: ReleaseManifest; members: ReadonlyMap<string, Buffer> } {
   const requireSqlAssets = options.requireSqlAssets === true;
   const names = readdirSync(releaseDirectory).sort();
-  const presentSet = new Set(names);
-  const expected = releaseMembers
-    .filter((name) => requireSqlAssets || !sqlOnlyReleaseMembers.has(name) || presentSet.has(name))
-    .toSorted();
+  const expected = expectedReleaseMembers(new Set(names), requireSqlAssets);
   if (names.join("\n") !== expected.join("\n"))
     throw new Error(
       `Generated release ${releaseDirectory} has unexpected or missing members${formatMemberMismatch(names, expected)}`,
@@ -139,9 +147,7 @@ export function verifyCheckedReleaseMembers(
 ): ReleaseManifest {
   const requireSqlAssets = options.requireSqlAssets === true;
   const names = [...members.keys()].sort();
-  const expected = releaseMembers
-    .filter((name) => requireSqlAssets || !sqlOnlyReleaseMembers.has(name) || members.has(name))
-    .toSorted();
+  const expected = expectedReleaseMembers(new Set(names), requireSqlAssets);
   if (names.join("\n") !== expected.join("\n"))
     throw new Error(
       `Generated release snapshot has unexpected or missing members${formatMemberMismatch(names, expected)}`,

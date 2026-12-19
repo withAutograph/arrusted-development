@@ -1150,21 +1150,19 @@ See [Generated Data Operations](generated-data-operations.md#atomic-source-ident
 
 ## Reads And History
 
-**Decision:** internal kernel database entrypoints drop all current-session
-temporary views before they resolve catalog or model relations. The SQL
-workbench intentionally creates tenant-filtered `pg_temp` views with the same
-names as physical `change_set`, record, and version tables, so internal
-correctness must not depend on search-path resolution or on workbench cleanup
-having completed. Client-owned entrypoints perform the drop immediately before
-opening their kernel transaction, which releases cleanup's catalog locks before
-materialization acquires advisory and DDL locks. Public caller-owned transaction
-variants perform it at their own boundary. Because a caller-owned transaction
-can roll its drop back, every later entrypoint repeats the isolation step.
-Physical relation references remain schema-local and unqualified;
-schema-qualifying every generated catalog and model reference is not the V0
-isolation contract. Arbitrary SQL workbench execution (`query_visible_sql` and
-its session-scoped temp-view cleanup helpers) has been retired; all reads go
-through the structured `kernel_data_query` and generated read RPCs.
+**Decision:** arbitrary SQL workbench execution (`query_visible_sql` and its
+session-scoped `pg_temp` temp-view helpers) has been retired; all reads execute
+through structured `kernel_data_query` and generated read RPCs. Isolation from
+caller-session `pg_temp` views uses two controls:
+
+- **Install-time preflight:** the install bundle drops caller-session temporary
+  views once before installing or reconciling kernel relations.
+- **Function `search_path`:** installed `kernel_*` functions run with
+  `search_path` set to `<kernel_schema>, pg_catalog, pg_temp`, so physical
+  relations in the kernel schema always resolve ahead of any same-named
+  temporary view without per-call temp-view drops. Physical relation references
+  remain schema-local and unqualified; schema-qualifying every generated catalog
+  and model reference is not the V0 isolation contract.
 
 Mainline reads select `stage = 'mainline'` rows covering an as-of date and join their owning mainline change sets. The shared semantic precedence is:
 
@@ -1747,8 +1745,10 @@ Application idempotency keys require equivalent canonical writes across retries.
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
 All canonical write RPCs retain their direct `kernel_request_marked_agent()`
-guards so agent-marked transactions remain restricted to working sessions and
-draft thread replies.
+guards so agent-marked transactions remain restricted at the kernel boundary to
+working sessions and draft thread replies/resolutions (`thread_resolve`), while
+app and grant layers further restrict agent capabilities (e.g., no `thread_resolve`
+from MCP agent grants).
 
 ### Runtime release verification & Next.js tracing
 

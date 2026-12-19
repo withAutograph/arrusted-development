@@ -767,7 +767,7 @@ export async function migrate(
   const release = path.join(snapshot, "release");
   try {
     cpSync(builtRelease, release, { recursive: true });
-    const manifest = verifyCheckedRelease(release);
+    const manifest = verifyCheckedRelease(release, undefined, { requireSqlAssets: true });
     const dedicatedBuildMetadata = resolveBuildMetadataPath(builtRelease);
     const legacySharedBuildMetadata = path.join(builtRelease, "../build.json");
     const buildMetadataPath = existsSync(dedicatedBuildMetadata)

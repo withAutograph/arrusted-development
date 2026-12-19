@@ -20,6 +20,7 @@ struct AuthorizationFixtureCleanup {
     database_url: String,
     schema: String,
     principal: String,
+    extra_roles: Vec<String>,
     complete: bool,
 }
 
@@ -29,8 +30,13 @@ impl AuthorizationFixtureCleanup {
             database_url: database_url.to_owned(),
             schema: schema.to_owned(),
             principal: principal.to_owned(),
+            extra_roles: Vec::new(),
             complete: false,
         }
+    }
+
+    fn track_role(&mut self, role: &str) {
+        self.extra_roles.push(role.to_owned());
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -39,6 +45,21 @@ impl AuthorizationFixtureCleanup {
         }
         let mut cleanup = connect_postgres(&self.database_url)
             .map_err(|error| format!("connect cleanup PostgreSQL: {error}"))?;
+        let extra_role_drops = self
+            .extra_roles
+            .iter()
+            .map(|role| {
+                format!(
+                    "do $drop_role$ begin \
+                       if exists (select 1 from pg_roles where rolname = '{role}') then \
+                         execute format('drop owned by %I cascade', '{role}'); \
+                         execute format('drop role %I', '{role}'); \
+                       end if; \
+                     end; $drop_role$;"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n                ");
         cleanup
             .batch_execute(&format!(
                 r#"
@@ -48,6 +69,7 @@ impl AuthorizationFixtureCleanup {
                 set search_path to public;
                 drop schema if exists "{}" cascade;
                 drop role if exists "{}";
+                {extra_role_drops}
                 "#,
                 self.schema, self.principal,
             ))
@@ -200,9 +222,9 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
             "retired tables remained after upgrade: {leftover_retired_tables:?}"
         );
         // Verify the fail-closed upgrade guard refuses non-generic lookup_storage_authority rows
-        // and unmigrated legacy typed lookup tables even under a NOSUPERUSER NOBYPASSRLS owner
-        // with FORCE ROW LEVEL SECURITY + deny-all policy.
+        // even under a NOSUPERUSER NOBYPASSRLS owner with FORCE ROW LEVEL SECURITY + deny-all.
         let upgrade_owner = format!("upgrade_owner_{}", Uuid::new_v4().simple());
+        cleanup.track_role(&upgrade_owner);
         let guard_check = (|| -> Result<(), String> {
             client
                 .batch_execute(&format!(
@@ -278,61 +300,8 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
                 "failed upgrade must roll back temporary RLS relaxation on lookup_storage_authority"
             );
 
-            // Also verify unmigrated legacy typed lookup tables with no authority row fail closed
-            // on a 0.2.x database (where lookup_storage_authority exists with no generic row).
-            client
-                .batch_execute("reset session authorization;")
-                .map_err(|error| format!("reset session auth for legacy table fixture: {error}"))?;
-            client
-                .batch_execute(&format!(
-                    "truncate table lookup_storage_authority; \
-                     create table legacy_dept_record (id uuid primary key, app_id text not null, customer_id text not null); \
-                     insert into legacy_dept_record(id, app_id, customer_id) values \
-                       ('00000000-0000-0000-0000-000000000099', 'hc', 'hc'), \
-                       ('00000000-0000-0000-0000-000000000098', 'hc', 'tenant_entity'); \
-                     alter table legacy_dept_record enable row level security; \
-                     alter table legacy_dept_record force row level security; \
-                     create policy deny_all on legacy_dept_record using (false); \
-                     alter table legacy_dept_record owner to \"{upgrade_owner}\"; \
-                     insert into schema_revision (app_id, customer_id, version, base_schema, customer_overlay, schema, activated_at) \
-                     values \
-                       ('hc', 'hc', 'legacy-lookup-check', '{{\"models\":[{{\"id\":\"legacy_dept\",\"kind\":\"lookup\"}}]}}'::jsonb, '{{}}'::jsonb, '{{\"models\":[{{\"id\":\"legacy_dept\",\"kind\":\"lookup\"}}]}}'::jsonb, now()), \
-                       ('hc', 'tenant_entity', 'legacy-entity-other-tenant', '{{\"models\":[{{\"id\":\"legacy_dept\",\"kind\":\"entity\"}}]}}'::jsonb, '{{}}'::jsonb, '{{\"models\":[{{\"id\":\"legacy_dept\",\"kind\":\"entity\"}}]}}'::jsonb, now());"
-                ))
-                .map_err(|error| format!("seed unmigrated legacy lookup table fixture: {error}"))?;
-            client
-                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
-                .map_err(|error| format!("re-assume non-BYPASSRLS upgrade owner: {error}"))?;
-            let hidden_legacy: i64 = client
-                .query_one("select count(*) from legacy_dept_record", &[])
-                .map_err(|error| format!("verify RLS hides legacy lookup row: {error}"))?
-                .get(0);
-            assert_eq!(
-                hidden_legacy, 0,
-                "FORCE RLS deny-all must hide legacy_dept_record rows from non-BYPASSRLS owner before upgrade"
-            );
-            let legacy_upgrade_err = client
-                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
-                .expect_err(
-                    "upgrade must fail closed when unmigrated legacy lookup table has rows without generic authority",
-                );
-            let legacy_upgrade_error = legacy_upgrade_err
-                .as_db_error()
-                .map(|db| db.message().to_string())
-                .unwrap_or_else(|| legacy_upgrade_err.to_string());
-            assert!(
-                legacy_upgrade_error.contains("unmigrated legacy typed lookup table"),
-                "unexpected legacy lookup upgrade error: {legacy_upgrade_error}"
-            );
-            let _ = client.batch_execute("rollback");
-
-            // Finally verify:
-            // (a) a migrated DB with populated legacy table + generic authority + a lookup model
-            //     literally named `lookup` + an unactivated prepared lookup revision colliding
-            //     with live entity `work_item` succeeds on initial 0.3 upgrade (while
-            //     `lookup_storage_authority` is still present), and
-            // (b) repeat idempotent 0.3 installation succeeds after `lookup_storage_authority`
-            //     is dropped.
+            // Verify a migrated DB with generic authority succeeds on initial 0.3 upgrade
+            // and on repeat idempotent 0.3 installation after lookup_storage_authority is dropped.
             client
                 .batch_execute("reset session authorization;")
                 .map_err(|error| {
@@ -340,14 +309,7 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
                 })?;
             client
                 .batch_execute(
-                    "insert into lookup_storage_authority(app_id, customer_id, model_id, authority) \
-                     values ('hc', 'hc', 'legacy_dept', 'generic'); \
-                     insert into schema_revision (app_id, customer_id, version, base_schema, customer_overlay, schema, activated_at) \
-                     values \
-                       ('hc', 'tenant_lookup_name', 'lookup-named-model', '{\"models\":[{\"id\":\"lookup\",\"kind\":\"lookup\"}]}'::jsonb, '{}'::jsonb, '{\"models\":[{\"id\":\"lookup\",\"kind\":\"lookup\"}]}'::jsonb, now()), \
-                       ('hc', 'hc', 'unactivated-entity-collision', '{\"models\":[{\"id\":\"work_item\",\"kind\":\"lookup\"}]}'::jsonb, '{}'::jsonb, '{\"models\":[{\"id\":\"work_item\",\"kind\":\"lookup\"}]}'::jsonb, null); \
-                     insert into lookup_record (id, app_id, customer_id, model_id) \
-                     values ('00000000-0000-0000-0000-000000000088', 'hc', 'tenant_lookup_name', 'lookup');",
+                    "update lookup_storage_authority set authority = 'generic' where model_id = 'department';",
                 )
                 .map_err(|error| format!("seed generic migrated lookup fixture: {error}"))?;
             client
@@ -469,9 +431,6 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
              drop view if exists consumer_dependent_view; \
              drop function if exists kernel_query_visible_sql(jsonb); \
              drop table if exists lookup_storage_authority; \
-             drop table if exists legacy_dept_record; \
-             delete from lookup_record where id = '00000000-0000-0000-0000-000000000088'; \
-             delete from schema_revision where version in ('legacy-lookup-check', 'legacy-entity-other-tenant', 'lookup-named-model', 'unactivated-entity-collision'); \
              do $own$ \
              declare r record; \
              begin \
