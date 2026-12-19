@@ -828,6 +828,10 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         linked_edit["writes"][0]["values"] = json!({
             "tag":{"type":"relation","value":{"type":"record_id","value":Uuid::new_v4()}}
         });
+        let mut first = linked_edit["writes"][0].clone();
+        first["record_key"]["value"] = json!("00000000-0000-0000-0000-000000000001");
+        first["expected_version_id"] = json!("00000000-0000-0000-0000-000000000011");
+        let mut first_error = None;
         for source_id in [
             json!(Uuid::new_v4()),
             json!("00000000-0000-0000-0000-000000000002"),
@@ -836,6 +840,14 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             linked_edit["writes"][0]["record_key"]["value"] = source_id;
             let result = call(&mut runtime, "kernel_apply_change_set", linked_edit.clone())?;
             assert_eq!(result, unknown_under_predicate);
+
+            // Source and relation discovery run in the same per-write loop.
+            // A later subject cannot affect the first authorized write's error.
+            let mut batch = linked_edit.clone();
+            batch["writes"] = json!([first, linked_edit["writes"][0]]);
+            let result = call(&mut runtime, "kernel_apply_change_set", batch)?;
+            assert_eq!(result["error"]["code"], "record_target_missing", "{result}");
+            assert_eq!(first_error.get_or_insert_with(|| result.clone()), &result);
         }
         runtime
             .batch_execute("commit")
