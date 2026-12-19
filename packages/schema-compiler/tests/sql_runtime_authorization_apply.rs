@@ -705,21 +705,21 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             "create must authorize: {created_result}"
         );
         let owner_transfer_with_stale_version = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"owner-transfer","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":created},"effective_start":"2026-01-03","expected_version_id":"00000000-0000-0000-0000-000000000000","values":{"owner":{"type":"text","value":"actor_b"}}}]});
-        runtime
-            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
-            .map_err(|error| error.to_string())?;
-        let denied_transfer = call(
-            &mut runtime,
-            "kernel_apply_change_set",
-            owner_transfer_with_stale_version,
-        )?;
-        runtime
-            .batch_execute("commit")
-            .map_err(|error| error.to_string())?;
-        assert_eq!(
-            denied_transfer["error"]["code"], "authorization_denied",
-            "new owner denial must precede version guard: {denied_transfer}"
-        );
+        for mode in ["mainline", "draft"] {
+            let mut transfer = owner_transfer_with_stale_version.clone();
+            transfer["mode"] = json!(mode);
+            runtime
+                .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+                .map_err(|error| error.to_string())?;
+            let denied_transfer = call(&mut runtime, "kernel_apply_change_set", transfer)?;
+            runtime
+                .batch_execute("commit")
+                .map_err(|error| error.to_string())?;
+            assert_eq!(
+                denied_transfer["error"]["code"], "authorization_denied",
+                "new owner denial must precede {mode} version guard: {denied_transfer}"
+            );
+        }
         runtime
             .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
             .map_err(|error| error.to_string())?;
@@ -729,6 +729,134 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             .map_err(|error| error.to_string())?;
         assert_eq!(replay["ok"], true, "replay must authorize: {replay}");
         assert_eq!(replay["data"], created_result["data"]);
+
+        let anonymous_with_lookup = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":"anonymous-with-lookup","mode":"draft",
+            "writes":[
+                {"model_id":"work_item","record_key":null,"effective_start":"2026-01-03","values":{
+                    "owner":{"type":"text","value":"actor_a"},
+                    "tag":{"type":"relation","value":{"type":"lookup_or_create","value":{"label":"New tag"}}}
+                }},
+                {"model_id":"work_item","effective_start":"2026-01-03","values":{
+                    "owner":{"type":"text","value":"actor_a"},"summary":{"type":"text","value":"Second item"}
+                }}
+            ]
+        });
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        let anonymous_receipt = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            anonymous_with_lookup.clone(),
+        )?;
+        assert_ok(&anonymous_receipt);
+        assert_eq!(
+            call(
+                &mut runtime,
+                "kernel_apply_change_set",
+                anonymous_with_lookup.clone()
+            )?,
+            anonymous_receipt,
+        );
+        let mut changed_anonymous = anonymous_with_lookup.clone();
+        changed_anonymous["writes"][1]["values"]["summary"]["value"] = json!("Changed");
+        assert_eq!(
+            call(&mut runtime, "kernel_apply_change_set", changed_anonymous)?["error"]["code"],
+            "idempotency_conflict",
+        );
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        let anonymous_change_set = anonymous_receipt["data"]["id"].as_i64().unwrap();
+        let anonymous_versions: i64 = client
+            .query_one(
+                "select count(*) from work_item_version where change_set_id=$1",
+                &[&anonymous_change_set],
+            )
+            .map_err(|error| error.to_string())?
+            .get(0);
+        assert_eq!(anonymous_versions, 2);
+        let lookup_versions: i64 = client.query_one(
+            "select count(*) from lookup_version where change_set_id=$1 and model_id='work_tag'",
+            &[&anonymous_change_set],
+        ).map_err(|error| error.to_string())?.get(0);
+        assert_eq!(lookup_versions, 1);
+
+        let visible_version: Uuid = client
+            .query_one(
+                "select id from work_item_version where record_id=$1 and stage='mainline'",
+                &[&Uuid::parse_str(created).unwrap()],
+            )
+            .map_err(|error| error.to_string())?
+            .get(0);
+        let guarded_edit = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":"edit-deleted","mode":"draft",
+            "writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":created},
+                "effective_start":"2026-01-04","expected_version_id":visible_version,
+                "values":{"summary":{"type":"text","value":"Edited from the old version"}}}]
+        });
+        let delete = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":"delete-created","mode":"mainline",
+            "writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":created},
+                "effective_start":"2026-01-04","tombstones_record":true}]
+        });
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        assert_ok(&call(&mut runtime, "kernel_apply_change_set", delete)?);
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        let mut unknown_record = guarded_edit.clone();
+        unknown_record["writes"][0]["record_key"]["value"] = json!(Uuid::new_v4());
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        let deleted_under_predicate = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            guarded_edit.clone(),
+        )?;
+        let unknown_under_predicate =
+            call(&mut runtime, "kernel_apply_change_set", unknown_record)?;
+        // Source permission must be checked before resolving incoming relations.
+        let mut linked_edit = guarded_edit.clone();
+        linked_edit["writes"][0]["values"] = json!({
+            "tag":{"type":"relation","value":{"type":"record_id","value":Uuid::new_v4()}}
+        });
+        let mut first = linked_edit["writes"][0].clone();
+        first["record_key"]["value"] = json!("00000000-0000-0000-0000-000000000001");
+        first["expected_version_id"] = json!("00000000-0000-0000-0000-000000000011");
+        let mut first_error = None;
+        for source_id in [
+            json!(Uuid::new_v4()),
+            json!("00000000-0000-0000-0000-000000000002"),
+            json!(created),
+        ] {
+            linked_edit["writes"][0]["record_key"]["value"] = source_id;
+            let result = call(&mut runtime, "kernel_apply_change_set", linked_edit.clone())?;
+            assert_eq!(result, unknown_under_predicate);
+
+            // Source and relation discovery run in the same per-write loop.
+            // A later subject cannot affect the first authorized write's error.
+            let mut batch = linked_edit.clone();
+            batch["writes"] = json!([first, linked_edit["writes"][0]]);
+            let result = call(&mut runtime, "kernel_apply_change_set", batch)?;
+            assert_eq!(result["error"]["code"], "record_target_missing", "{result}");
+            assert_eq!(first_error.get_or_insert_with(|| result.clone()), &result);
+        }
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        assert_eq!(
+            deleted_under_predicate["error"]["code"],
+            "authorization_denied"
+        );
+        assert_eq!(deleted_under_predicate, unknown_under_predicate);
 
         let update_owned = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"update-owned","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-02","values":{"summary":{"type":"text","value":"updated"}}}]});
         let clear_owned = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"clear-owned","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-03","clear_fields":["summary"]}]});
@@ -771,6 +899,102 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             &mut client,
             "kernel_bind_actor_membership",
             json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"reviewer","active":false,"fence_generation":6}),
+        )?);
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_actor_membership",
+            json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"update_all","active":true}),
+        )?);
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        let deleted_with_grants = call(&mut runtime, "kernel_apply_change_set", guarded_edit)?;
+        // A prior draft deletion changes the composed predecessor. The guard
+        // still refers to the same deleted mainline version as a single edit.
+        let mut repeated_delete = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":"repeat-delete","mode":"draft",
+            "writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":created},
+                "effective_start":"2026-01-05","tombstones_record":true}]
+        });
+        let mut guarded_delete = repeated_delete["writes"][0].clone();
+        guarded_delete["effective_start"] = json!("2026-01-06");
+        guarded_delete["expected_version_id"] = json!(visible_version);
+        repeated_delete["writes"]
+            .as_array_mut()
+            .unwrap()
+            .push(guarded_delete);
+        let repeated = call(&mut runtime, "kernel_apply_change_set", repeated_delete)?;
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        assert_eq!(
+            deleted_with_grants["error"],
+            json!({
+                "code":"version_conflict","message":"This record has changed. Reload and try again.","details":[]
+            })
+        );
+        assert_eq!(
+            repeated["error"], deleted_with_grants["error"],
+            "{repeated}"
+        );
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_actor_membership",
+            json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"update_all","active":false}),
+        )?);
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_actor_membership",
+            json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"create_only","active":true}),
+        )?);
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        let denied_lookup = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            anonymous_with_lookup.clone(),
+        )?;
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        assert_eq!(
+            denied_lookup["error"]["code"], "authorization_denied",
+            "{denied_lookup}"
+        );
+        assert_eq!(
+            denied_lookup["error"]["details"][0]["message"], "work_tag",
+            "{denied_lookup}"
+        );
+        // Old receipts have no identity bindings. Leave them fail-closed even
+        // when the stored payload is retried by an otherwise authorized actor.
+        client
+            .execute(
+                "update change_set set replay_subjects=null where id=$1",
+                &[&anonymous_change_set],
+            )
+            .map_err(|error| error.to_string())?;
+        runtime
+            .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
+            .map_err(|error| error.to_string())?;
+        let no_binding = call(
+            &mut runtime,
+            "kernel_apply_change_set",
+            anonymous_with_lookup,
+        )?;
+        runtime
+            .batch_execute("commit")
+            .map_err(|error| error.to_string())?;
+        assert_eq!(no_binding["error"]["code"], "schema_drift", "{no_binding}");
+        assert_eq!(
+            no_binding["error"]["details"][0]["code"], "replay_request_subject_missing",
+            "{no_binding}"
+        );
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_actor_membership",
+            json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"create_only","active":false}),
         )?);
         assert_ok(&call(
             &mut client,
@@ -1504,13 +1728,21 @@ fn policy_manifest() -> Value {
       "app_id":APP_ID,"customer_id":CUSTOMER_ID,"version":VERSION,
       "models":[{"id":"work_item","kind":"entity","label":"Work item","fields":[
         {"id":"owner","label":"Owner","type":"text","required":true},
-        {"id":"summary","label":"Summary","type":"text"}
+        {"id":"summary","label":"Summary","type":"text"},
+        {"id":"tag","label":"Tag","type":"relation","target_model":"work_tag"}
+      ]},{"id":"work_tag","kind":"lookup","label":"Work tag","display_field_id":"name","fields":[
+        {"id":"name","label":"Name","type":"text","required":true}
       ]}],
       "authorization":{"roles":[{"id":"reviewer"},{"id":"summary_only"},{"id":"create_only"},{"id":"update_all"}],"grants":[{
         "role":"reviewer","model":"work_item","operations":["read","create","update","delete"],
-        "write_fields":["owner","summary"],
-        "read_fields":["owner","summary","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
+        "write_fields":["owner","summary","tag"],
+        "read_fields":["owner","summary","tag","$id","$version","$effectiveStart","$effectiveEnd","$metadata"],
         "record":{"kind":"actor_equals_field","field":"owner"}
+      },{
+        "role":"reviewer","model":"work_tag","operations":["read","create"],
+        "read_fields":["$id","name"],
+        "write_fields":["name"],
+        "record":{"kind":"all"}
       },{
         "role":"summary_only","model":"work_item","operations":["read","create"],
         "read_fields":["$id","summary"],
@@ -1518,11 +1750,11 @@ fn policy_manifest() -> Value {
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
         "role":"create_only","model":"work_item","operations":["read","create"],
-        "read_fields":["$id","owner","summary"],
-        "write_fields":["owner","summary"],
+        "read_fields":["$id","owner","summary","tag"],
+        "write_fields":["owner","summary","tag"],
         "record":{"kind":"actor_equals_field","field":"owner"}
       },{
-        "role":"update_all","model":"work_item","operations":["read","update"],
+        "role":"update_all","model":"work_item","operations":["read","update","delete"],
         "read_fields":["$id","owner","summary"],
         "write_fields":["owner","summary"],
         "record":{"kind":"all"}
