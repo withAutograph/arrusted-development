@@ -176,6 +176,8 @@ arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>]
 arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ```
 
+`arrusted compile` warns on stderr when the manifest has no authorization policy. Tenant isolation still applies. Add an `authorization` block to enforce model, field, and record permissions within each tenant.
+
 ## Upgrading from `0.1.0-alpha.4` (`@arrusted/{core,auth,ui}`)
 
 `0.2` consolidates `@arrusted/core`, `@arrusted/auth`, and `@arrusted/ui` into `arrusted`:
