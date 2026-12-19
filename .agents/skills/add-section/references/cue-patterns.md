@@ -26,9 +26,10 @@ manifest: #AppManifest & {
 ```
 
 Never change `app_id` or `customer_id`: the migrator refuses a change of
-application or organization identity. Do not add an `authorization:` block in
-`0.2` unless explicitly requested, because policy-enabled schemas disable
-Canvas Save and Drafts until `0.3`.
+application or organization identity. When adding an `authorization:` block,
+every role that writes a field must also include that field in `read_fields`
+(`write ⊆ read`), and `$historyActorId` / `$historyNotes` on `'history'` grants
+control visibility of change-set and thread metadata.
 
 Field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`,
 `text_list`, `enum`, `json`, `iso_country`, `iso_currency`, `money_rate`,

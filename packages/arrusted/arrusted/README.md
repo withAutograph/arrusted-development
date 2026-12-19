@@ -61,7 +61,7 @@ manifest: #AppManifest & {
 }
 ```
 
-> **Note on `authorization:` in `0.2`:** Single-team workspace access works out of the box without declaring `authorization:`. If you add an `authorization:` block, the compiler enforces DB/API policy grants and emits a warning: Drafts, Revert, and Canvas Save/Review are disabled (with a banner in `<Canvas />`) on policy-enabled schemas until `0.3`, and combining `authorization:` with `agent_writes` is rejected at compile time.
+> **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on every written or changed field in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* if any existing role grants `write_fields` without matching `read_fields`, add the written fields to `read_fields` before running `arrusted compile && arrusted migrate`.
 
 ### 2. Compile & Migrate
 
@@ -212,7 +212,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 
 ## Typed Drafts & Agent Runs
 
-The generated data client supports typed draft staging and review without raw kernel calls (on policy-absent schemas; policy-aware drafts are planned for `0.3`). Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
+The generated data client supports typed draft staging and review without raw kernel calls on both policy-absent and policy-enabled schemas. Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
 
 ```ts
 const run = await ops.agentRuns.record({

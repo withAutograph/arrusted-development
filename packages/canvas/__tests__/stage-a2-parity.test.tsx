@@ -131,6 +131,83 @@ describe("Stage A2 Canvas parity", () => {
     expect(document.querySelector("[data-save-approve-button]")).toBeNull();
   });
 
+  it("enables Canvas Save and Show drafts on policy-enabled schemas when draft is supported", async () => {
+    const policySupportedDefinition: DataDefinition = {
+      ...manyRelDefinition,
+      capabilities: { authorization: true, workSessions: true },
+      authorization: {
+        version: 1,
+        membership: {
+          required: true,
+          identity: "exact_principal_app_customer_actor_role",
+          roles: "current_active_memberships",
+        },
+        grants: {
+          fieldEvaluation: "per_matching_record_predicate",
+          recordPredicates: ["all"],
+          history: "current_policy_all_or_error_temporal_images",
+        },
+        supported: ["create", "get", "list", "update", "work_sessions", "draft_lifecycle"],
+        unsupported: ["legacy_raw_sql"],
+      },
+      unsupportedCapabilities: ["restore", "schema_administration"],
+    };
+    const memory = createMemoryCanvasClient({
+      definition: policySupportedDefinition,
+      rows: {
+        tag: [{ id: TAG_1, values: { label: { type: "text", value: "Urgent" } } }],
+        task: [
+          {
+            id: TASK_1,
+            values: {
+              title: { type: "text", value: "Ship 0.3" },
+              tags: { type: "relation_list", value: [{ type: "record_id", value: TAG_1 }] },
+            },
+          },
+        ],
+      },
+      session: {
+        id: SESSION_POLICY,
+        title: "Policy Supported Session",
+        as_of: "2026-11-27",
+        layout: {
+          units: [{ id: "u1", kind: "grid", config: { model_id: "task" }, x: 0, y: 0, w: 6, h: 4 }],
+        },
+      },
+      drafts: { canApprove: true },
+    });
+
+    await memory.client.session.request({
+      operation: "stage",
+      session_id: SESSION_POLICY,
+      changes: [
+        {
+          model_id: "task",
+          record_id: TASK_1,
+          field_id: "title",
+          value: { type: "text", value: "Ship 0.3.0" },
+        },
+      ],
+    });
+
+    render(
+      <div style={{ width: 1200, height: 800 }}>
+        <Canvas client={memory.client} sessionId={SESSION_POLICY} />
+      </div>,
+    );
+
+    await waitFor(() => {
+      const saveButton = document.querySelector<HTMLButtonElement>("[data-save-button]");
+      expect(saveButton).not.toBeNull();
+      expect(saveButton?.disabled).toBe(false);
+    });
+    expect(document.querySelector("[data-drafts-unsupported-banner]")).toBeNull();
+    expect(document.querySelector("[data-show-drafts]")).not.toBeNull();
+    expect(document.querySelector<HTMLButtonElement>("[data-save-approve-button]")?.disabled).toBe(
+      false,
+    );
+  });
+
   it("edits relation_list in RecordPanel through stage -> Save -> approve", async () => {
     const user = userEvent.setup();
     const memory = createMemoryCanvasClient({

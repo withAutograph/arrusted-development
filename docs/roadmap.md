@@ -71,9 +71,9 @@
 
 ## `0.2` Product Horizon (Explicitly Deferred From `0.1`)
 
-- [x] **`arrusted/canvas` + Lighter Draft Approvals** (PR #93, closes [#45](https://github.com/withAutograph/arrusted-development/issues/45), part of [#29](https://github.com/withAutograph/arrusted-development/issues/29)):
+- [x] **`arrusted/canvas` + Lighter Draft Approvals + Policy-Aware SQL Runtime** (PR #93, closes [#45](https://github.com/withAutograph/arrusted-development/issues/45); PR #145 + follow-up E2E/docs PR, closes [#29](https://github.com/withAutograph/arrusted-development/issues/29)):
   - Exported `arrusted/canvas`, `arrusted/canvas/client`, `arrusted/canvas/server`, and `arrusted/canvas/protocol` alongside `agent_writes.allow_mainline` and `$historyActorId`/`$historyNotes`.
-  - Policy-enabled SQL runtime support for drafts, `change_set_diff`, `revert`, `recent_activity`, and `agent_run` recording (`#29` remaining tail) is deferred to `0.3` (full design spec saved on [#29](https://github.com/withAutograph/arrusted-development/issues/29)).
+  - Policy-enabled SQL runtime support for drafts, `change_set_diff`, `revert`, `recent_activity`, Canvas Save, and `agent_run` recording (`write ⊆ read`, human-only approve/revert with post-lock & relation-target re-authorization, uniform `'history'` metadata disclosure, and policy-scoped Save thread anchoring).
 - [x] **Hosted `/reset-password` UI + one-time invite links** in `arrusted/auth` / `arrusted/ui` ([#30](https://github.com/withAutograph/arrusted-development/issues/30)).
 - [x] **Web-First Ingestion & Mapping Component + Retire `external_key`** (PRs #99, #100, #120, #121, #123; closes [#31](https://github.com/withAutograph/arrusted-development/issues/31)):
   - Shipped web-first, host-agnostic `<DataImporter />` (`arrusted/import`, `arrusted/import/server`, `arrusted/import/ui`, and MCP App `open_importer` door) shared by one-off CSV uploads (`#31`) and recurring connectors (`#32`), with saved mappings (`SavedImportMapping`), deterministic browser preparation, and a *"needs mapping"* queue for connector drift.

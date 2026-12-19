@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe("compileSchema policy warning", () => {
-  it("warns when a schema declares authorization and stays silent otherwise", () => {
+  it("stays silent when a schema declares authorization", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const plainDir = makeTempDir("compile-warn-plain-");
@@ -90,9 +90,6 @@ manifest: #AppManifest & {
       schemaPath: policyCue,
       outDir: path.join(policyDir, "out"),
     });
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]?.[0]).toContain(
-      'schema "policy_app" declares an authorization policy',
-    );
+    expect(warn).not.toHaveBeenCalled();
   });
 });
