@@ -2390,6 +2390,7 @@ declare
   proposed_schema jsonb := {schema_json}::jsonb;
   candidate record;
   still_declared boolean;
+  existing_definition text;
 begin
   perform set_config('kernel.schema_catalog_read', 'on', true);
 
@@ -2489,10 +2490,13 @@ begin
     -- The installer's drift check deliberately tolerates equivalent spellings.
     -- For retirement require the exact generated definition, including any
     -- differences in quoted literals, predicates and INCLUDE columns.
-    if exists (
-      select 1 from pg_class i
-      where i.oid = to_regclass(format('%I.%I', current_schema(), candidate.object_name))
-        and i.relkind = 'i' and pg_get_indexdef(i.oid) =
+    select pg_get_indexdef(i.oid) into existing_definition
+    from pg_class i join pg_index idx on idx.indexrelid = i.oid
+    where i.oid = to_regclass(format('%I.%I', current_schema(), candidate.object_name))
+      and i.relkind = 'i' and idx.indisunique
+      and idx.indrelid = to_regclass(format('%I.%I', current_schema(), candidate.table_name));
+    if not found then continue; end if;
+    if existing_definition = (
       format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
         candidate.object_name, current_schema(), candidate.table_name)
       || case when candidate.lookup_id is null then
@@ -2503,6 +2507,9 @@ begin
       end
     ) then
       execute format('drop index %I.%I', current_schema(), candidate.object_name);
+    elsif candidate.was_unique then
+      raise notice 'Preserved unique index %.% on % because its definition differs from the generated one. Inspect it before relying on duplicate values.',
+        current_schema(), candidate.object_name, candidate.table_name;
     end if;
   end loop;
 

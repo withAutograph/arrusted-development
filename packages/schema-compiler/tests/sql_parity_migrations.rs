@@ -407,6 +407,15 @@ fn retire_hashed_entity_and_lookup_unique_indexes_without_touching_app_indexes()
     for index in &indexes {
         assert!(!index_exists(&mut h.client, index), "stale {index}");
     }
+    // A maintainer customized these previously generated indexes. Their
+    // historical names alone cannot authorize dropping them on reinstall.
+    let customized = original_indexes.replace(" WHERE ", " INCLUDE (id) WHERE ");
+    assert_eq!(customized.matches(" INCLUDE (id)").count(), 2);
+    h.client.batch_execute(&customized).unwrap();
+    h.install(&successor);
+    for index in &indexes {
+        assert!(index_exists(&mut h.client, index), "customized {index}");
+    }
     assert!(index_exists(&mut h.client, &app_index));
     assert!(index_exists(&mut h.client, "app_live_unique_idx"));
     assert!(index_exists(
