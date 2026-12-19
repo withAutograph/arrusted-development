@@ -83,9 +83,10 @@ email delivery, invitation UI, or password-reset sender configured in this spike
 The example currently uses tenant isolation without a declared fine-grained
 schema policy; it does not claim per-field or per-role restrictions.
 
-Local checks: `bun run check`; the Auth regression test accepts an explicit
-loopback `SINGLE_ORG_TEST_DATABASE_URL`, creates a unique database, and drops it
-when complete. Provider deployment and connector UI behavior require separate
+Local checks: `bun run check`; the Auth regression tests run against a disposable
+local PostgreSQL cluster under `AUTH_AGENT_GRANT_POSTGRES=1` (or an explicit
+loopback `SINGLE_ORG_TEST_DATABASE_URL`), creating a unique database and dropping
+it when complete. Provider deployment and connector UI behavior require separate
 hosted proof.
 
 Mise exposes the same app-owned commands from the repository root:
@@ -120,7 +121,7 @@ disposable database; no provider credentials are used:
 ```sh
 export KERNEL_TEST_DATABASE_URL=postgres://postgres:test@localhost:55432/postgres
 export RESTORE_POINTS_TEST_DATABASE_URL="$KERNEL_TEST_DATABASE_URL"
-export SINGLE_ORG_TEST_DATABASE_URL="$KERNEL_TEST_DATABASE_URL"
+export AUTH_AGENT_GRANT_POSTGRES=1
 export CARGO_TARGET_DIR="$PWD/target"
 export CARGO_INCREMENTAL=0
 mise exec -- ./node_modules/.bin/vp test --config app/vite.config.ts --run
