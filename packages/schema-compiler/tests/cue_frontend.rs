@@ -91,25 +91,32 @@ manifest: #AppManifest & {
     }
   }]
 }"#;
-    let compiled = run_cue_fixture("invalid-nested-expression", source);
-    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
     let operand_line = source
         .lines()
         .position(|line| line.contains("field: 12"))
         .unwrap()
         + 1;
-    let location = format!(
-        "schema-cue-invalid-nested-expression-{}.cue:{operand_line}:",
-        std::process::id()
-    );
+    for (label, tag, expected_diagnostic) in [
+        (
+            "invalid-nested-expression-operand",
+            "field_present",
+            "manifest.constraints.0.expression.expressions.0.field: conflicting values 12 and string",
+        ),
+        (
+            "invalid-nested-expression-tag",
+            "unknown_tag",
+            "manifest.constraints.0.expression.expressions.0: invalid expression",
+        ),
+    ] {
+        let compiled = run_cue_fixture(label, &source.replace("field_present", tag));
+        let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+        let location = format!("schema-cue-{label}-{}.cue:{operand_line}:", std::process::id());
 
-    assert!(!compiled.status.success());
-    assert!(
-        diagnostic.contains("manifest.constraints.0.expression.expressions.0.field: conflicting values 12 and string"),
-        "{diagnostic}"
-    );
-    assert!(diagnostic.contains(&location), "{diagnostic}");
-    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+        assert!(!compiled.status.success());
+        assert!(diagnostic.contains(expected_diagnostic), "{diagnostic}");
+        assert!(diagnostic.contains(&location), "{diagnostic}");
+        assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+    }
 }
 
 #[test]

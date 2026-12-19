@@ -157,6 +157,7 @@ fn summarize_cue_errors(stderr: &str) -> String {
         // Preserve the operand diagnostics when present, including nested ones.
         let child_prefix = format!("{path}.");
         let previous_length = summary.len();
+        let mut fallback_path = path;
         let mut fallback_locations = Vec::new();
         while let Some((child, detail)) = lines.peek().and_then(|next| next.split_once(": ")) {
             if child != path && !child.starts_with(&child_prefix) {
@@ -166,13 +167,20 @@ fn summarize_cue_errors(stderr: &str) -> String {
             let locations: Vec<_> =
                 std::iter::from_fn(|| lines.next_if(|line| line.starts_with(char::is_whitespace)))
                     .collect();
-            let rejected_variant =
-                child.ends_with(".type") && detail.starts_with("conflicting values ");
-            if !rejected_variant && !detail.ends_with(" errors in empty disjunction:") {
+            let rejected_variant = child
+                .strip_suffix(".type")
+                .filter(|_| detail.starts_with("conflicting values "));
+            if let Some(operand) = rejected_variant {
+                if !locations.is_empty()
+                    && (fallback_locations.is_empty()
+                        || operand.matches('.').count() > fallback_path.matches('.').count())
+                {
+                    fallback_path = operand;
+                    fallback_locations = locations;
+                }
+            } else if !detail.ends_with(" errors in empty disjunction:") {
                 summary.push(next.to_string());
                 summary.extend(locations.into_iter().map(String::from));
-            } else if fallback_locations.is_empty() {
-                fallback_locations = locations;
             }
         }
         if summary.len() == previous_length {
@@ -182,7 +190,7 @@ fn summarize_cue_errors(stderr: &str) -> String {
                 ":"
             };
             summary.push(format!(
-                "{path}: invalid expression (check its type and operands){suffix}"
+                "{fallback_path}: invalid expression (check its type and operands){suffix}"
             ));
             summary.extend(fallback_locations.into_iter().map(String::from));
         }
