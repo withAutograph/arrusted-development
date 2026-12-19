@@ -475,6 +475,7 @@ export type FieldHistoryEntry = {
 export type RecentActivityRequest = {
   app_id: AppId;
   customer_id: CustomerId;
+  model_id?: ModelId | null;
   limit?: number | null;
   statuses?: ChangeSetStatus[];
   source_kinds?: string[];

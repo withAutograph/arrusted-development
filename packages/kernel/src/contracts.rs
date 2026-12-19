@@ -1354,6 +1354,8 @@ pub struct EnumAuditHydratedValue {
 pub struct RecentActivityRequest {
     pub app_id: AppId,
     pub customer_id: CustomerId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<ModelId>,
     #[serde(default)]
     pub limit: Option<i64>,
     #[serde(default)]

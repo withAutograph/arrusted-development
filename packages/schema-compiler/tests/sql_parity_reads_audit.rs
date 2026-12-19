@@ -899,6 +899,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
         &RecentActivityRequest {
             app_id: AppId::from("core_app"),
             customer_id: CustomerId::from("customer_activity"),
+            model_id: None,
             limit: Some(10),
             statuses: vec![],
             source_kinds: vec![],
@@ -918,18 +919,149 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
     assert_eq!(activity[1].status, ChangeSetStatus::Draft);
     assert_eq!(activity[1].touched_record_count, 1);
 
+    let mut revert_request = RecentActivityRequest {
+        app_id: AppId::from("core_app"),
+        customer_id: db.customer_id.clone(),
+        model_id: Some(ModelId::from("company")),
+        limit: None,
+        statuses: vec![ChangeSetStatus::Mainline],
+        source_kinds: vec!["revert".to_string()],
+    };
     let revert_only: Vec<RecentActivityEntry> = call_generated_sql(
         &mut db.client,
         GeneratedSqlFunction::RecentActivity,
-        &RecentActivityRequest {
-            app_id: AppId::from("core_app"),
-            customer_id: CustomerId::from("customer_activity"),
-            limit: None,
-            statuses: vec![ChangeSetStatus::Mainline],
-            source_kinds: vec!["revert".to_string()],
-        },
+        &revert_request,
     )
     .expect("generated SQL filtered recent activity");
-    assert_eq!(revert_only.len(), 1);
-    assert_eq!(revert_only[0].change_set_id, revert.id);
+    assert_eq!(revert_only, vec![activity[0].clone()]);
+
+    revert_request.model_id = Some(ModelId::from("employee"));
+    let unrelated_revert: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &revert_request,
+    )
+    .expect("generated SQL recent activity for model unrelated to the revert");
+    assert!(unrelated_revert.is_empty());
+}
+
+#[test]
+fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
+    let Some(mut db) = GeneratedReadFixture::connect("customer_activity_by_model") else {
+        return;
+    };
+    let older = db.apply(
+        ApplyMode::Mainline,
+        "activity-older",
+        vec![write_new(
+            "company",
+            "older",
+            "2026-05-01",
+            Some(text_values("Older Company")),
+            false,
+        )],
+    );
+    let mixed = db.apply(
+        ApplyMode::Mainline,
+        "activity-mixed",
+        vec![
+            write_new(
+                "company",
+                "mixed",
+                "2026-05-01",
+                Some(text_values("Mixed Company")),
+                false,
+            ),
+            write_new(
+                "employee",
+                "mixed",
+                "2026-05-01",
+                Some(text_values("Mixed Employee")),
+                false,
+            ),
+        ],
+    );
+    for index in 0..26 {
+        let label = format!("unrelated-{index}");
+        db.apply(
+            ApplyMode::Mainline,
+            &label,
+            vec![write_new(
+                "employee",
+                &label,
+                "2026-05-01",
+                Some(text_values(&label)),
+                false,
+            )],
+        );
+    }
+
+    let mut request = RecentActivityRequest {
+        app_id: AppId::from("core_app"),
+        customer_id: db.customer_id.clone(),
+        model_id: None,
+        limit: Some(25),
+        statuses: vec![],
+        source_kinds: vec![],
+    };
+    let unfiltered: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("unfiltered activity");
+    assert_eq!(unfiltered.len(), 25);
+    assert!(unfiltered
+        .iter()
+        .all(|entry| entry.change_set_id > mixed.id));
+
+    request.limit = Some(100);
+    let all_entries: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("unfiltered activity including both older entries");
+    let expected = &all_entries[26..];
+    assert_eq!(expected.len(), 2);
+    assert_eq!(expected[0].change_set_id, mixed.id);
+    assert_eq!(expected[0].touched_record_count, 2);
+    assert_eq!(expected[1].change_set_id, older.id);
+
+    request.model_id = Some(ModelId::from("company"));
+    request.limit = Some(25);
+    let filtered: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("model-scoped activity including the older entries");
+    assert_eq!(filtered, expected);
+
+    request.limit = Some(1);
+    let first: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("limited model-scoped activity");
+    assert_eq!(first, &expected[..1]);
+
+    request.source_kinds = vec!["unmatched".into()];
+    let empty: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("no matching activity for a declared model");
+    assert!(empty.is_empty());
+
+    request.model_id = Some(ModelId::from("unknown"));
+    let error = call_generated_sql::<Vec<RecentActivityEntry>>(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect_err("an undeclared model must not look like an empty history");
+    assert_eq!(error.into_envelope().code, "record_target_missing");
 }

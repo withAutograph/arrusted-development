@@ -1751,20 +1751,18 @@ volatile
 security invoker
 set search_path from current
 as $kernel$
-<<read_activity>>
 declare
   app_id text;
   customer_id text;
+  requested_model_id text;
   requested_limit bigint;
   statuses text[];
   source_kinds text[];
   schema_json jsonb;
+  requested_model jsonb;
+  candidates_sql text;
   activity_row record;
   model_json jsonb;
-  model_identifier text;
-  version_table text;
-  model_filter text;
-  version_change_set_id bigint;
   model_count bigint;
   touched_count bigint;
   query_sql text;
@@ -1778,6 +1776,7 @@ begin
   end if;
   app_id := request->>'app_id';
   customer_id := request->>'customer_id';
+  requested_model_id := request->>'model_id';
   requested_limit := least(greatest(coalesce((request->>'limit')::bigint, 50), 1), 100);
   select coalesce(array_agg(status.value order by status.ordinal), array[]::text[])
   into statuses
@@ -1792,15 +1791,44 @@ begin
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
-  for activity_row in
-    select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
-    from change_set
-    where change_set.app_id = read_activity.app_id
-      and change_set.customer_id = read_activity.customer_id
-      and status = any(statuses)
-      and (cardinality(source_kinds) = 0 or source_kind = any(source_kinds))
+  candidates_sql := $query$
+    select activity.*
+    from (
+      select id, status, actor_id, source_kind, source_ref, change_type_id, notes,
+             created_at, applied_at, created_order, applied_order,
+             case
+               when source_kind <> 'revert' then id
+               when source_ref ~ '^-?[0-9]+$' and pg_input_is_valid(source_ref, 'bigint') then source_ref::bigint
+             end as version_change_set_id
+      from change_set
+      where app_id = $1 and customer_id = $2
+        and status = any($3)
+        and (cardinality($4) = 0 or source_kind = any($4))
+    ) activity
+  $query$;
+  if requested_model_id is not null then
+    select model.value into requested_model
+    from jsonb_array_elements(schema_json->'models') model(value)
+    where model.value->>'id' = requested_model_id;
+    if requested_model is null then
+      raise exception 'record_target_missing: model `%` is not declared in active schema', requested_model_id;
+    end if;
+    -- Keep invalid revert references in the candidate set so authorized drift still surfaces.
+    candidates_sql := candidates_sql || format($query$
+      where activity.version_change_set_id is null or exists (
+        select 1 from %I v
+        where v.app_id = $1 and v.customer_id = $2
+          and v.change_set_id = activity.version_change_set_id
+          and (activity.source_kind <> 'revert' or v.stage = 'reverted')%s
+      )
+    $query$, kernel_draft_version_table(requested_model), kernel_draft_model_filter(requested_model, 'v'));
+  end if;
+  candidates_sql := candidates_sql || $query$
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
-    limit case when policy_declared then null else requested_limit end
+    limit $5
+  $query$;
+  for activity_row in execute candidates_sql using app_id, customer_id, statuses, source_kinds,
+    case when policy_declared then null else requested_limit end
   loop
     if policy_declared then
       access := kernel_policy_change_set_authorize(app_id, customer_id, activity_row.id, 'read', policy_snapshot);
@@ -1810,29 +1838,21 @@ begin
     else
       access := jsonb_build_object('allowed', true, 'allow_actor_id', true, 'allow_notes', true);
     end if;
-    if activity_row.source_kind = 'revert' then
+    if activity_row.version_change_set_id is null then
       if activity_row.source_ref is null or activity_row.source_ref !~ '^-?[0-9]+$' then
         raise exception 'schema_drift: change_set.source_ref|revert change_set `%` source_ref is not a change_set id', activity_row.id;
       end if;
-      version_change_set_id := activity_row.source_ref::bigint;
-    else
-      version_change_set_id := activity_row.id;
+      -- Preserve the existing error for a numeric reference outside the bigint range.
+      perform activity_row.source_ref::bigint;
     end if;
     touched_count := 0;
     for model_json in select model.value from jsonb_array_elements(schema_json->'models') model(value) loop
-      if model_json->>'kind'='lookup' then
-        version_table:='lookup_version'; model_filter:=format(' and model_id=%L',model_json->>'id');
-      else
-        model_identifier := kernel_read_physical_identifier(model_json->>'id');
-        version_table := kernel_read_physical_identifier((model_json->>'id') || '_version');
-        model_filter:='';
-      end if;
       query_sql := format(
-        'select count(distinct record_id) from %I where app_id = $1 and customer_id = $2 and change_set_id = $3%s',
-        version_table,
-        model_filter || case when activity_row.source_kind = 'revert' then ' and stage = ''reverted''' else '' end
+        'select count(distinct v.record_id) from %I v where v.app_id = $1 and v.customer_id = $2 and v.change_set_id = $3 and (not $4 or v.stage = ''reverted'')%s',
+        kernel_draft_version_table(model_json), kernel_draft_model_filter(model_json, 'v')
       );
-      execute query_sql using app_id, customer_id, version_change_set_id into model_count;
+      execute query_sql using app_id, customer_id, activity_row.version_change_set_id,
+        activity_row.source_kind = 'revert' into model_count;
       touched_count := touched_count + model_count;
     end loop;
     entries_json := entries_json || jsonb_build_array(jsonb_build_object(
