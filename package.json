@@ -96,6 +96,7 @@
   "packageManager": "bun@1.3.14",
   "catalog": {
     "@better-auth/cimd": "1.7.30",
+    "@better-auth/kysely-adapter": "1.7.30",
     "@better-auth/memory-adapter": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
     "@heroicons/react": "2.2.0",

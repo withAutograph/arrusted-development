@@ -2068,7 +2068,10 @@ OAuth/Canvas enabled or running `people reset-password` revokes the member's
 scoped consents, refresh and access tokens, unexchanged authorization codes,
 and Canvas device codes in the password-reset transaction.
 `people remove` does the same when it removes the membership. Revocation uses the
-app's auth schema and the affected organization. Token release waits for a
+app's auth schema and the affected organization. MCP consent and authorization
+code writes lock their originating session in the same transaction as the write.
+Revocation deletes sessions before sweeping grants, so writes either complete
+before the sweep or fail after the login is revoked. Token release waits for a
 concurrent consent deletion before returning credentials.
 
 The app's MCP route is bearer-only. It verifies the bearer in the app with

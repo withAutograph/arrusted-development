@@ -88,6 +88,7 @@
         "arrusted": "./bin/arrusted.mjs",
       },
       "dependencies": {
+        "@better-auth/kysely-adapter": "catalog:",
         "@heroicons/react": "catalog:",
         "@modelcontextprotocol/server": "catalog:",
         "ag-charts-community": "catalog:",
@@ -158,6 +159,7 @@
       "name": "@autograph/auth",
       "dependencies": {
         "@better-auth/cimd": "catalog:",
+        "@better-auth/kysely-adapter": "catalog:",
         "@better-auth/oauth-provider": "catalog:",
         "better-auth": "catalog:",
         "class-variance-authority": "0.7.1",
@@ -313,6 +315,7 @@
   },
   "catalog": {
     "@better-auth/cimd": "1.7.30",
+    "@better-auth/kysely-adapter": "1.7.30",
     "@better-auth/memory-adapter": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",
     "@heroicons/react": "2.2.0",

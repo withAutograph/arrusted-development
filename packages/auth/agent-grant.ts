@@ -46,6 +46,7 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { jwt } from "better-auth/plugins";
 import { z } from "zod";
 
+import { guardAgentAuthorizationWrites } from "./agent-authorization-writes";
 import {
   AGENT_ACCESS_TOKEN_SECONDS,
   AGENT_GRANT_CONSENT_PAGE,
@@ -597,6 +598,7 @@ function agentGrantOrganizationPlugin(
   options: ReturnType<typeof providerOptions>,
 ): BetterAuthPlugin {
   const seedCanvasClient = canvasClientSeeder(config.database);
+  let consentWrites: Awaited<ReturnType<typeof guardAgentAuthorizationWrites>> | undefined;
   const readOAuthQuery = async (): Promise<string> => {
     const state = await getOAuthProviderState();
     if (!state?.query) throw new APIError("BAD_REQUEST", { error: "invalid_request" });
@@ -626,11 +628,13 @@ function agentGrantOrganizationPlugin(
       // organization the person picked on the device page.
       deviceCode: { fields: { referenceId: { type: "string", required: false } } },
     },
-    init(ctx) {
+    async init(ctx) {
       context.current = ctx as unknown as PluginContext;
       const appId = config.appIds[0];
       const organizationId = config.singleOrganizationId;
-      if (appId === undefined || organizationId === undefined || config.appIds.length !== 1) return;
+      if (appId === undefined || organizationId === undefined || config.appIds.length !== 1)
+        return {};
+      consentWrites = await guardAgentAuthorizationWrites(ctx.adapter, ctx.options);
       const canvasResource = canvasResourceIdentifier(config.publicOrigin, appId);
       return {
         options: {
@@ -647,7 +651,7 @@ function agentGrantOrganizationPlugin(
                   )
                     return;
                   // Better Auth consumes the reset token inside its password
-                  // transaction. Lock out old sessions before sweeping devices,
+                  // transaction. Delete old sessions before sweeping grants,
                   // which serialize their writes against the session row.
                   await endpoint.context.internalAdapter.deleteUserSessions(verification.value);
                   await revokePasswordResetGrants(
@@ -794,6 +798,10 @@ function agentGrantOrganizationPlugin(
                 error: "unauthorized_client",
                 error_description: "Only public clients may receive an agent grant.",
               });
+            if (!consentWrites || ctx.body?.accept !== true) return;
+            const session = await getSessionFromCtx(ctx);
+            if (!session) return; // The provider returns its normal unauthorized response.
+            return { context: { context: { adapter: consentWrites(session.session), session } } };
           }),
         },
         {

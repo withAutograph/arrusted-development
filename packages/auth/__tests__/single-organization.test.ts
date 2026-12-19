@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { Pool } from "pg";
 import { createSingleOrganizationAuth } from "../single-organization";
 import {
@@ -623,6 +623,170 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     expect(await remainingLegacy()).toEqual(["cli-unclaimed", "cli-unregistered"]);
     await expectGrants(scoped, "cli-other-org", true);
     await expectGrants(sibling, "cli-target", true);
+  });
+
+  test.each([
+    { action: "hosted reset", boundary: "consent" },
+    { action: "CLI reset", boundary: "code" },
+    { action: "member removal", boundary: "committing consent" },
+  ])("$action orders against an in-flight MCP $boundary write", async ({ action, boundary }) => {
+    const organizationId = "team";
+    const authSchema = `auth_lifecycle_${randomUUID().replaceAll("-", "")}`;
+    await pool.query(`create schema "${authSchema}"`);
+    const scoped = bindPoolToSearchPath(pool, authSchema);
+    await scoped.query(await readFile(new URL("../schema.sql", import.meta.url), "utf8"));
+    let resetToken = "";
+    const app = createSingleOrganizationAuth({
+      database: pool,
+      authSchema,
+      origin: ORIGIN,
+      secret: SECRET,
+      appId: "canvas",
+      organizationId,
+      name: "MCP lifecycle test",
+      allowSignUp: true,
+      sendResetPassword: ({ token }) => {
+        resetToken = token;
+      },
+    });
+    const realm = { auth: app.auth };
+    const email = "lifecycle@example.test";
+    const signup = await call(realm, "POST", "/api/auth/sign-up/email", {
+      body: { email, name: "Lifecycle member", password: "test-password-123" },
+    });
+    expect(signup.response.status, signup.text).toBe(200);
+    const memberCookie = signup.response.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0])
+      .join("; ");
+    const userId = (signup.json!.user as { id: string }).id;
+    const registration = await register(realm);
+    expect(registration.response.status, registration.text).toBe(201);
+    const clientId = String(registration.json!.client_id);
+    const flow = await authorize(realm, {
+      clientId,
+      cookie: memberCookie,
+      organizationId,
+      stopAtConsent: true,
+    });
+    const consentUrl = new URL(flow.next, ORIGIN);
+    expect(consentUrl.pathname).toBe("/auth/oauth/consent");
+    if (action === "hosted reset") {
+      const request = await call(realm, "POST", "/api/auth/request-password-reset", {
+        body: { email, redirectTo: `${ORIGIN}/auth/reset-password` },
+      });
+      expect(request.response.status, request.text).toBe(200);
+      expect(resetToken).not.toBe("");
+    }
+
+    // Pause the actual checked-out connection just before the targeted write
+    // or its session lock. The insert fallback also reproduces this race when
+    // run against the former unguarded provider implementation.
+    const atWrite = Promise.withResolvers<void>();
+    const resumeWrite = Promise.withResolvers<void>();
+    const connect = pool.connect.bind(pool);
+    let passedConsent = false;
+    let paused = false;
+    const connectionSpy = vi.spyOn(pool, "connect").mockImplementation(((
+      callback?: Parameters<Pool["connect"]>[0],
+    ) => {
+      if (callback) return connect(callback);
+      return connect().then(
+        (client) =>
+          new Proxy(client, {
+            get(target, key) {
+              if (key === "query")
+                return async (sql: string, values?: unknown[]) => {
+                  const consent =
+                    sql.startsWith('insert into "oauthConsent"') && values?.includes(clientId);
+                  const code =
+                    sql.startsWith('insert into "verification"') &&
+                    values?.some(
+                      (value) =>
+                        typeof value === "string" &&
+                        value.includes('"type":"authorization_code"') &&
+                        value.includes(clientId),
+                    );
+                  const sessionLock = sql.endsWith("for key share") && values?.includes(userId);
+                  const pause =
+                    boundary === "consent"
+                      ? sessionLock || consent
+                      : boundary === "code"
+                        ? (sessionLock && passedConsent) || code
+                        : consent;
+                  if (pause && !paused) {
+                    paused = true;
+                    atWrite.resolve();
+                    await resumeWrite.promise;
+                  }
+                  const result = await target.query(sql, values);
+                  if (consent) passedConsent = true;
+                  return result;
+                };
+              const value = Reflect.get(target, key, target);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          }),
+      );
+    }) as Pool["connect"]);
+    const staleConsent = call(realm, "POST", "/api/auth/oauth2/consent", {
+      cookie: memberCookie,
+      body: { accept: true, oauth_query: consentUrl.search.slice(1) },
+    });
+    const operator = { database: pool, authSchema, email, organizationId };
+    let removal: ReturnType<typeof removePerson> | undefined;
+    let removalLock: Promise<void> | undefined;
+    try {
+      await Promise.race([
+        atWrite.promise,
+        staleConsent.then(({ text }) => {
+          throw new Error(`OAuth completed before the write pause: ${text}`);
+        }),
+      ]);
+      if (action === "hosted reset") {
+        const reset = await call(realm, "POST", "/api/auth/reset-password", {
+          body: { token: resetToken, newPassword: "new-password-456" },
+        });
+        expect(reset.response.status, reset.text).toBe(200);
+      } else if (action === "CLI reset") {
+        expect(await resetPersonPassword(operator)).toMatchObject({ userId });
+      } else {
+        removal = removePerson(operator);
+        removalLock = expect
+          .poll(async () => {
+            const result = await pool.query(`select 1 from pg_stat_activity
+                  where datname = current_database() and wait_event_type = 'Lock'
+                    and query like 'delete from "session" where "userId" =%'`);
+            return result.rows.length;
+          })
+          .toBe(1);
+        await Promise.race([
+          removalLock,
+          removal.then(() => {
+            throw new Error("Removal finished while consent still held the session lock");
+          }),
+        ]);
+      }
+    } finally {
+      resumeWrite.resolve();
+      connectionSpy.mockRestore();
+      await Promise.allSettled([staleConsent, removal, removalLock]);
+    }
+    const consent = await staleConsent;
+    if (removal) expect(await removal).toMatchObject({ removed: true, userId });
+    else expect(consent.response.status, consent.text).toBe(401);
+    expect(
+      (await scoped.query('select 1 from "oauthConsent" where "clientId" = $1', [clientId])).rows,
+    ).toEqual([]);
+    expect(
+      (
+        await scoped.query(
+          `select 1 from "verification" where "value" like '{"type":"authorization_code"%'
+      and strpos("value", $1) > 0`,
+          [clientId],
+        )
+      ).rows,
+    ).toEqual([]);
   });
 
   test("device pairing issues only a human canvas token for the same organization", async () => {

@@ -217,6 +217,7 @@
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
+    "@better-auth/kysely-adapter": "catalog:",
     "@heroicons/react": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
     "ag-charts-community": "catalog:",

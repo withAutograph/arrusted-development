@@ -12,7 +12,12 @@ type GrantDatabase = {
   query(text: string, values: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
 };
 
-type AuthorizationCode = { userId: string; clientId: string; referenceId: string };
+type AuthorizationCode = {
+  userId: string;
+  clientId: string;
+  referenceId: string;
+  sessionId: string | null;
+};
 type StoredAuthorizationCode = AuthorizationCode & { id: string; value: string };
 
 // verification.value holds several data formats. Keep malformed or unrelated
@@ -27,7 +32,12 @@ export function parseAuthorizationCode(value: unknown): AuthorizationCode | null
       typeof code.query?.client_id === "string" &&
       typeof code.referenceId === "string"
     ) {
-      return { userId: code.userId, clientId: code.query.client_id, referenceId: code.referenceId };
+      return {
+        userId: code.userId,
+        clientId: code.query.client_id,
+        referenceId: code.referenceId,
+        sessionId: typeof code.sessionId === "string" ? code.sessionId : null,
+      };
     }
   } catch {
     return null;

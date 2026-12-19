@@ -150,6 +150,7 @@ const nodeExternals = [
   "client-only",
   "@better-auth/cimd",
   "@better-auth/cimd/node",
+  "@better-auth/kysely-adapter",
   "@better-auth/oauth-provider",
   "better-auth",
   "better-auth/api",
