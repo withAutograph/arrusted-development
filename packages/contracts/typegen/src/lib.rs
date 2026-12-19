@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use kernel::{
     ActiveSchemaRevision, AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, Aggregate,
     App, AppId, AppIdentity, AppliedChangeSet, ApplyChangeSet, ApplyMode, AtomicApplyDryRunRequest,
@@ -14,14 +12,13 @@ use kernel::{
     LookupRecordView, LookupReferenceCount, LookupReferenceCountRequest, LookupResolveBatchRequest,
     LookupResolvedRecord, LookupSetAvailabilityRequest, LookupSetAvailabilityResult,
     ManyRelationDefinition, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue,
-    PrincipalScopeCapability, QueryColumn, QueryResult, QueryVisibleSql, RecentActivityEntry,
-    RecentActivityRequest, RecordDiff, RecordId, RecordKey, RecordMetadataLimits,
-    RecordMetadataPatch, RecordOptionsRequest, RecordsByModelRequest, RevertChangeSet,
-    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy,
-    SchemaRevisionId, SchemaVersion, SqlParam, StoredAgentRun, TenantCreateModelInput,
-    TenantSchemaAffectedReference, TenantSchemaOperation, TenantSchemaRevisionDryRunResult,
-    TenantSchemaRevisionRequest, TenantSchemaRevisionResult, TypedLiteral, VersionStage,
-    VisibleRecord,
+    PrincipalScopeCapability, RecentActivityEntry, RecentActivityRequest, RecordDiff, RecordId,
+    RecordKey, RecordMetadataLimits, RecordMetadataPatch, RecordOptionsRequest,
+    RecordsByModelRequest, RevertChangeSet, RowVersionWrite, Schema, SchemaElementLifecycle,
+    SchemaElementOrigin, SchemaManagementPolicy, SchemaRevisionId, SchemaVersion, StoredAgentRun,
+    TenantCreateModelInput, TenantSchemaAffectedReference, TenantSchemaOperation,
+    TenantSchemaRevisionDryRunResult, TenantSchemaRevisionRequest, TenantSchemaRevisionResult,
+    TypedLiteral, VersionStage, VisibleRecord,
 };
 
 pub fn generated_wire_typescript() -> String {
@@ -33,63 +30,6 @@ pub fn generated_wire_typescript() -> String {
     let mut output = generated_header("mise run generate:contracts");
     render_contract_wire_types(&mut output);
     trim_extra_terminal_blank_line(&mut output);
-    output
-}
-
-pub struct AppClientSpec<'a> {
-    pub command: &'a str,
-    pub app_id: &'a str,
-    pub customer_id: &'a str,
-    pub schema: &'a Schema,
-    pub default_actor_id: &'a str,
-    pub include_model_field_aliases: bool,
-    pub include_draft_apply: bool,
-    pub typescript_extra_types_before_visible_record: &'a str,
-    pub typescript_extra_types_after_visible_record: &'a str,
-    pub typescript_http_mode: TypeScriptHttpMode<'a>,
-    pub typescript_extra_before_read_json_response: &'a str,
-    pub javascript_runtime_before_helpers: &'a str,
-    pub javascript_runtime_after_apply: &'a str,
-}
-
-#[derive(Clone, Copy)]
-pub enum TypeScriptHttpMode<'a> {
-    Plain,
-    ConfigurableBasePath {
-        options_type: &'a str,
-        configure_function: &'a str,
-        state_variable: &'a str,
-    },
-}
-
-pub fn generated_app_typescript(spec: &AppClientSpec<'_>) -> String {
-    assert_contract_shapes();
-
-    let mut output = generated_header(spec.command);
-    render_app_schema_constants(&mut output, spec.schema, false);
-    render_app_wire_types(&mut output, spec);
-    append_trimmed_block(
-        &mut output,
-        spec.typescript_extra_types_before_visible_record,
-    );
-    render_visible_record_type(&mut output, "string", "string");
-    append_trimmed_block(
-        &mut output,
-        spec.typescript_extra_types_after_visible_record,
-    );
-    render_typescript_http_helpers(&mut output, spec);
-    append_trimmed_block(&mut output, spec.typescript_extra_before_read_json_response);
-    render_typescript_read_json_response(&mut output);
-    render_typescript_apply_helpers(&mut output, spec);
-    output
-}
-
-pub fn generated_app_javascript(spec: &AppClientSpec<'_>) -> String {
-    let mut output = generated_header(spec.command);
-    render_app_schema_constants(&mut output, spec.schema, true);
-    append_trimmed_block(&mut output, spec.javascript_runtime_before_helpers);
-    render_javascript_value_helpers(&mut output, spec);
-    append_trailing_runtime_block(&mut output, spec.javascript_runtime_after_apply);
     output
 }
 
@@ -235,32 +175,6 @@ fn render_contract_wire_types(output: &mut String) {
     );
     render_agent_run_ledger_entry(output);
     render_agent_run_status_update(output);
-    render_sql_param(output);
-    render_object_type(
-        output,
-        "QueryVisibleSql",
-        &[
-            field("app_id", "AppId"),
-            field("customer_id", "CustomerId"),
-            optional_field("as_of", "string | null"),
-            field("sql", "string"),
-            optional_field("params", "SqlParam[]"),
-            optional_field("statement_timeout_ms", "number | null"),
-        ],
-    );
-    render_object_type(
-        output,
-        "QueryResult",
-        &[
-            field("columns", "QueryColumn[]"),
-            field("rows", "unknown[][]"),
-        ],
-    );
-    render_object_type(
-        output,
-        "QueryColumn",
-        &[field("name", "string"), field("type_name", "string")],
-    );
     render_inline_string_union(
         output,
         "VersionStage",
@@ -370,180 +284,6 @@ fn render_contract_wire_types(output: &mut String) {
             field("as_of", "string"),
             optional_field("query", "string | null"),
         ],
-    );
-    render_enum_audit_hydration_type(output);
-}
-
-fn render_app_wire_types(output: &mut String, spec: &AppClientSpec<'_>) {
-    let model_union = literal_union(spec.schema.models.iter().map(|model| model.id.as_str()));
-    let change_type_union = literal_union(
-        spec.schema
-            .change_types
-            .iter()
-            .map(|change_type| change_type.id.as_str()),
-    );
-    let app_id_literal = quoted(spec.app_id);
-    let customer_id_type = "CustomerId";
-    let effective_model_id_type = format!("{model_union} | RuntimeModelId");
-
-    render_field_type_union(output);
-    render_field_object_type(output, "string", &format!("{model_union} | null"));
-    render_model_type(output, &model_union, "string");
-    if spec.include_model_field_aliases {
-        output.push_str("export type ModelId = Model[\"id\"];\n");
-        output.push_str("export type FieldId = string;\n\n");
-    }
-    render_alias(output, "CustomerId", "string");
-    render_alias(output, "SchemaRevisionId", "string");
-    output.push('\n');
-    render_change_type_object_type(
-        output,
-        &change_type_union,
-        &model_union,
-        "string[]",
-        "string[]",
-    );
-    render_custom_field_types(output, "string", "string", "string", "string");
-    render_object_type(
-        output,
-        "Schema",
-        &[
-            field("app_id", &app_id_literal),
-            field("customer_id", customer_id_type),
-            field("version", "string"),
-            field("models", "Model[]"),
-            optional_field("custom_fields", "readonly CustomFieldDefinition[]"),
-            field("change_types", "ChangeType[]"),
-            optional_field("agent_writes", "AgentWritesPolicy | null"),
-        ],
-    );
-    render_inline_string_union(
-        output,
-        "AgentWriteOperation",
-        &["create", "update", "delete"],
-    );
-    render_object_type(
-        output,
-        "AgentWriteAllowance",
-        &[
-            field("change_type", &change_type_union),
-            field("operations", "AgentWriteOperation[]"),
-        ],
-    );
-    render_object_type(
-        output,
-        "AgentWritesPolicy",
-        &[
-            field("default", "\"draft\""),
-            optional_field("allow_mainline", "AgentWriteAllowance[]"),
-        ],
-    );
-    render_record_key(output, "string");
-    render_inline_string_union(
-        output,
-        "ChangeSetStatus",
-        &["draft", "mainline", "discarded"],
-    );
-    render_inline_string_union(
-        output,
-        "VersionStage",
-        &["draft", "mainline", "discarded", "reverted"],
-    );
-    render_app_money_rate_types(output);
-    render_field_value(output);
-    render_runtime_discovered_types(output, &model_union, true);
-    render_custom_field_entry(output, "string");
-    render_custom_field_value(output);
-    render_row_version_write_type(
-        output,
-        &effective_model_id_type,
-        "string",
-        "RecordKey",
-        "Record<string, FieldValue>",
-        "CustomFieldEntry[]",
-        "string",
-    );
-    render_apply_change_set_type(
-        output,
-        &app_id_literal,
-        customer_id_type,
-        "number",
-        "string",
-        "string",
-        "string",
-        &change_type_union,
-        "string",
-        "\"mainline\" | \"draft\"",
-    );
-    render_revert_change_set_type(
-        output,
-        &app_id_literal,
-        customer_id_type,
-        "string",
-        "string",
-        "string",
-    );
-    render_sql_param(output);
-    render_object_type(
-        output,
-        "QueryVisibleSql",
-        &[
-            field("app_id", &app_id_literal),
-            field("customer_id", customer_id_type),
-            optional_field("as_of", "string | null"),
-            field("sql", "string"),
-            optional_field("params", "SqlParam[]"),
-            optional_field("statement_timeout_ms", "number"),
-        ],
-    );
-    render_object_type(
-        output,
-        "ChangeSetDiffRequest",
-        &[
-            field("app_id", &app_id_literal),
-            field("customer_id", customer_id_type),
-            field("change_set_id", "number"),
-            optional_field("project", "string[]"),
-        ],
-    );
-    render_app_change_set_diff_types(output, &effective_model_id_type);
-    render_field_history_types(
-        output,
-        &app_id_literal,
-        customer_id_type,
-        &effective_model_id_type,
-        "string",
-        "string",
-    );
-    render_recent_activity_types(
-        output,
-        &app_id_literal,
-        customer_id_type,
-        "string",
-        "number",
-    );
-    render_draft_types(
-        output,
-        "string",
-        &effective_model_id_type,
-        "string",
-        &change_type_union,
-    );
-    render_object_type(
-        output,
-        "AppliedChangeSet",
-        &[
-            field("id", "number"),
-            field("schema_revision_id", "SchemaRevisionId"),
-        ],
-    );
-    render_lookup_types(
-        output,
-        &app_id_literal,
-        customer_id_type,
-        &effective_model_id_type,
-        "string",
-        "string",
     );
     render_enum_audit_hydration_type(output);
 }
@@ -936,21 +676,6 @@ fn render_agent_run_status_update(output: &mut String) {
     );
 }
 
-fn render_sql_param(output: &mut String) {
-    render_tagged_union(
-        output,
-        "SqlParam",
-        &[
-            variant("text", "string"),
-            variant("int", "number"),
-            variant("number", "string"),
-            variant("bool", "boolean"),
-            variant("date", "string"),
-            variant("json", "unknown"),
-        ],
-    );
-}
-
 fn render_change_set_diff_types(
     output: &mut String,
     model_id_type: &str,
@@ -1005,59 +730,6 @@ fn render_change_set_diff_types(
             optional_field("after", "CustomFieldValue | null"),
             optional_field("before_enum", "EnumAuditHydratedValue | null"),
             optional_field("after_enum", "EnumAuditHydratedValue | null"),
-        ],
-    );
-}
-
-fn render_app_change_set_diff_types(output: &mut String, model_id_type: &str) {
-    render_object_type(
-        output,
-        "FieldDiff",
-        &[
-            field("field_id", "string"),
-            optional_field("before", "FieldValue | null"),
-            optional_field("after", "FieldValue | null"),
-            optional_field("before_enum", "EnumAuditHydratedValue | null"),
-            optional_field("after_enum", "EnumAuditHydratedValue | null"),
-        ],
-    );
-    render_object_type(
-        output,
-        "CustomFieldDiff",
-        &[
-            field("field_id", "string"),
-            optional_field("before", "CustomFieldValue | null"),
-            optional_field("after", "CustomFieldValue | null"),
-            optional_field("before_enum", "EnumAuditHydratedValue | null"),
-            optional_field("after_enum", "EnumAuditHydratedValue | null"),
-        ],
-    );
-    render_object_type(
-        output,
-        "RecordDiff",
-        &[
-            field("model_id", model_id_type),
-            field("record_id", "string"),
-            field("version_id", "string"),
-            field("change_set_id", "number"),
-            field("stage", "VersionStage"),
-            field("effective_start", "string"),
-            optional_field("effective_end", "string | null"),
-            field("before_tombstones_record", "boolean"),
-            field("after_tombstones_record", "boolean"),
-            field("before_untombstones_record", "boolean"),
-            field("after_untombstones_record", "boolean"),
-            field("fields", "FieldDiff[]"),
-            field("custom_fields", "CustomFieldDiff[]"),
-        ],
-    );
-    render_object_type(
-        output,
-        "ChangeSetDiff",
-        &[
-            field("change_set_id", "number"),
-            field("source_change_set_id", "number"),
-            field("records", "RecordDiff[]"),
         ],
     );
 }
@@ -1638,23 +1310,6 @@ fn render_money_rate_types(output: &mut String) {
     );
 }
 
-fn render_app_money_rate_types(output: &mut String) {
-    render_inline_string_union(
-        output,
-        "MoneyRatePeriod",
-        &["hourly", "daily", "weekly", "monthly", "annual"],
-    );
-    render_object_type(
-        output,
-        "MoneyRateValue",
-        &[
-            field("amount", "string"),
-            field("currency", "string"),
-            field("period", "MoneyRatePeriod"),
-        ],
-    );
-}
-
 fn render_visible_record_type(output: &mut String, record_id_type: &str, field_id_type: &str) {
     render_object_type(
         output,
@@ -1722,425 +1377,6 @@ fn render_draft_types(
     );
 }
 
-fn render_typescript_http_helpers(output: &mut String, spec: &AppClientSpec<'_>) {
-    let fetch_path = match spec.typescript_http_mode {
-        TypeScriptHttpMode::Plain => "path".to_string(),
-        TypeScriptHttpMode::ConfigurableBasePath {
-            options_type,
-            configure_function,
-            state_variable,
-        } => {
-            output.push_str(&format!(
-                "export type {options_type} = {{\n  apiBasePath?: string | null;\n}};\n\n"
-            ));
-            output.push_str(&format!("let {state_variable} = \"\";\n\n"));
-            output.push_str(&format!(
-                "export function {configure_function}(options: {options_type} = {{}}): void {{\n"
-            ));
-            output.push_str(&format!(
-                "  {state_variable} = normalizeApiBasePath(options.apiBasePath);\n"
-            ));
-            output.push_str("}\n\n");
-            output.push_str("export function resolveApiPath(path: string): string {\n");
-            output.push_str(&format!(
-                "  if (!{state_variable} || !path.startsWith(\"/api\")) return path;\n"
-            ));
-            output.push_str(&format!(
-                "  if (path === \"/api\") return {state_variable};\n"
-            ));
-            output.push_str(&format!(
-                "  if (path.startsWith(\"/api/\")) return `${{{state_variable}}}${{path.slice(4)}}`;\n"
-            ));
-            output.push_str("  return path;\n");
-            output.push_str("}\n\n");
-            output.push_str(
-                "function normalizeApiBasePath(value: string | null | undefined): string {\n",
-            );
-            output.push_str("  if (!value) return \"\";\n");
-            output.push_str("  const trimmed = value.trim().replace(/\\/+$/, \"\");\n");
-            output.push_str("  if (!trimmed || trimmed === \"/api\") return \"\";\n");
-            output.push_str("  return trimmed.startsWith(\"/\") ? trimmed : `/${trimmed}`;\n");
-            output.push_str("}\n\n");
-            "resolveApiPath(path)".to_string()
-        }
-    };
-
-    output.push_str(
-        "export async function postJson<T>(\n  path: string,\n  body: unknown,\n  init: { signal?: AbortSignal } = {},\n): Promise<T> {\n",
-    );
-    output.push_str(&format!(
-        "  const response = await fetch({fetch_path}, {{\n"
-    ));
-    output.push_str("    method: \"POST\",\n");
-    output.push_str("    headers: { \"content-type\": \"application/json\" },\n");
-    output.push_str("    body: JSON.stringify(body),\n");
-    output.push_str("    signal: init.signal,\n");
-    output.push_str("  });\n");
-    output.push_str("  const payload = await readJsonResponse(response);\n");
-    output.push_str("  if (!response.ok) {\n");
-    output.push_str("    throw payload;\n");
-    output.push_str("  }\n");
-    output.push_str("  return payload as T;\n");
-    output.push_str("}\n\n");
-
-    output.push_str("export async function getJson<T>(path: string): Promise<T> {\n");
-    output.push_str(&format!("  const response = await fetch({fetch_path});\n"));
-    output.push_str("  const payload = await readJsonResponse(response);\n");
-    output.push_str("  if (!response.ok) {\n");
-    output.push_str("    throw payload;\n");
-    output.push_str("  }\n");
-    output.push_str("  return payload as T;\n");
-    output.push_str("}\n\n");
-}
-
-fn render_typescript_read_json_response(output: &mut String) {
-    output.push_str("async function readJsonResponse(response: Response): Promise<unknown> {\n");
-    output.push_str("  const text = await response.text();\n");
-    output.push_str("  if (text.length === 0) return null;\n");
-    output.push_str("  try {\n");
-    output.push_str("    return JSON.parse(text);\n");
-    output.push_str("  } catch (error) {\n");
-    output.push_str("    throw {\n");
-    output.push_str("      code: \"invalid_json_response\",\n");
-    output
-        .push_str("      message: `Expected JSON response from ${response.url || \"request\"}`,\n");
-    output.push_str("      details: [\n");
-    output.push_str("        {\n");
-    output.push_str("          path: \"response\",\n");
-    output.push_str("          code: \"invalid_json_response\",\n");
-    output.push_str("          message: error instanceof Error ? error.message : String(error),\n");
-    output.push_str("        },\n");
-    output.push_str("      ],\n");
-    output.push_str("    };\n");
-    output.push_str("  }\n");
-    output.push_str("}\n\n");
-}
-
-fn render_typescript_apply_helpers(output: &mut String, spec: &AppClientSpec<'_>) {
-    let change_type_union = literal_union(
-        spec.schema
-            .change_types
-            .iter()
-            .map(|change_type| change_type.id.as_str()),
-    );
-    output.push_str("export type ApplyInput = {\n");
-    output.push_str("  customerId: string;\n");
-    output.push_str("  sourceKind: string;\n");
-    output.push_str("  idempotencyKey?: string;\n");
-    output.push_str("  writes: RowVersionWrite[];\n");
-    output.push_str("  actorId?: string;\n");
-    output.push_str(&format!("  changeTypeId?: {change_type_union};\n"));
-    output.push_str("  notes?: string;\n");
-    output.push_str("};\n\n");
-    output.push_str("export function mainlineApply(input: ApplyInput): ApplyChangeSet {\n");
-    output.push_str("  return applyWithMode(\"mainline\", input);\n");
-    output.push_str("}\n\n");
-    if spec.include_draft_apply {
-        output.push_str("export function draftApply(input: ApplyInput): ApplyChangeSet {\n");
-        output.push_str("  return applyWithMode(\"draft\", input);\n");
-        output.push_str("}\n\n");
-    }
-    let apply_mode_type = if spec.include_draft_apply {
-        "ApplyChangeSet[\"mode\"]"
-    } else {
-        "\"mainline\""
-    };
-    output.push_str(&format!(
-        "function applyWithMode(mode: {apply_mode_type}, input: ApplyInput): ApplyChangeSet {{\n"
-    ));
-    output.push_str("  return {\n");
-    output.push_str("    app_id: APP_ID,\n");
-    output.push_str("    customer_id: input.customerId,\n");
-    output.push_str(&format!(
-        "    actor_id: input.actorId ?? \"{}\",\n",
-        spec.default_actor_id
-    ));
-    output.push_str("    source_kind: input.sourceKind,\n");
-    output.push_str("    idempotency_key: input.idempotencyKey,\n");
-    output.push_str("    change_type_id: input.changeTypeId,\n");
-    output.push_str("    notes: input.notes,\n");
-    output.push_str("    mode,\n");
-    output.push_str("    writes: input.writes,\n");
-    output.push_str("  };\n");
-    output.push_str("}\n");
-}
-
-fn render_javascript_value_helpers(output: &mut String, spec: &AppClientSpec<'_>) {
-    output.push_str("export function recordKey(type, value) {\n");
-    output.push_str("  return { type, value };\n");
-    output.push_str("}\n\n");
-    output.push_str("export function fieldValue(type, value) {\n");
-    output.push_str("  return { type, value };\n");
-    output.push_str("}\n\n");
-    output.push_str(&format!(
-        "export function mainlineApply({{ customerId, sourceKind, idempotencyKey, writes, actorId = \"{}\", changeTypeId = undefined, notes = undefined }}) {{\n",
-        spec.default_actor_id
-    ));
-    output.push_str("  return applyWithMode(\"mainline\", { customerId, sourceKind, idempotencyKey, writes, actorId, changeTypeId, notes });\n");
-    output.push_str("}\n\n");
-    if spec.include_draft_apply {
-        output.push_str(&format!(
-            "export function draftApply({{ customerId, sourceKind, idempotencyKey, writes, actorId = \"{}\", changeTypeId = undefined, notes = undefined }}) {{\n",
-            spec.default_actor_id
-        ));
-        output.push_str("  return applyWithMode(\"draft\", { customerId, sourceKind, idempotencyKey, writes, actorId, changeTypeId, notes });\n");
-        output.push_str("}\n\n");
-    }
-    output.push_str(&format!(
-        "function applyWithMode(mode, {{ customerId, sourceKind, idempotencyKey, writes, actorId = \"{}\", changeTypeId = undefined, notes = undefined }}) {{\n",
-        spec.default_actor_id
-    ));
-    output.push_str("  return {\n");
-    output.push_str("    app_id: APP_ID,\n");
-    output.push_str("    customer_id: customerId,\n");
-    output.push_str("    actor_id: actorId,\n");
-    output.push_str("    source_kind: sourceKind,\n");
-    output.push_str("    idempotency_key: idempotencyKey,\n");
-    output.push_str("    change_type_id: changeTypeId,\n");
-    output.push_str("    notes,\n");
-    output.push_str("    mode,\n");
-    output.push_str("    writes,\n");
-    output.push_str("  };\n");
-    output.push_str("}\n");
-}
-
-fn render_app_schema_constants(output: &mut String, schema: &Schema, runtime: bool) {
-    let model_entries = schema
-        .models
-        .iter()
-        .map(|model| format!(r#"  {}: "{}","#, js_property(model.id.as_str()), model.id))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let field_entries = schema
-        .models
-        .iter()
-        .map(|model| {
-            let fields = model
-                .fields
-                .iter()
-                .map(|field| format!(r#"    {}: "{}","#, js_property(field.id.as_str()), field.id))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if runtime {
-                format!(
-                    "  {}: Object.freeze({{\n{}\n  }}),",
-                    js_property(model.id.as_str()),
-                    fields
-                )
-            } else {
-                format!(
-                    "  {}: {{\n{}\n  }},",
-                    js_property(model.id.as_str()),
-                    fields
-                )
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let change_type_entries = schema
-        .change_types
-        .iter()
-        .map(|change_type| {
-            format!(
-                r#"  {}: "{}","#,
-                js_property(change_type.id.as_str()),
-                change_type.id
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let table_entries = sql_table_entries(schema, runtime);
-    let column_entries = sql_column_entries(schema, runtime);
-
-    if runtime {
-        output.push_str(&format!(
-            r#"export const APP_ID = "{}";
-
-export const MODEL_IDS = Object.freeze({{
-{}
-}});
-
-export const FIELD_IDS = Object.freeze({{
-{}
-}});
-
-export const CHANGE_TYPE_IDS = Object.freeze({{
-{}
-}});
-
-export const SYSTEM_FIELD_IDS = Object.freeze({{
-  lookup_lifecycle: "__lookup_lifecycle",
-  record_metadata: "__record_metadata",
-}});
-
-export const SQL_TABLES = Object.freeze({{
-{}
-}});
-
-export const SQL_COLUMNS = Object.freeze({{
-{}
-}});
-
-"#,
-            schema.app_id,
-            model_entries,
-            field_entries,
-            change_type_entries,
-            table_entries,
-            column_entries
-        ));
-    } else {
-        output.push_str(&format!(
-            r#"export const APP_ID = "{}" as const;
-
-export const MODEL_IDS = {{
-{}
-}} as const;
-
-export const FIELD_IDS = {{
-{}
-}} as const;
-
-export const CHANGE_TYPE_IDS = {{
-{}
-}} as const;
-
-export const SYSTEM_FIELD_IDS = {{
-  lookup_lifecycle: "__lookup_lifecycle",
-  record_metadata: "__record_metadata",
-}} as const;
-
-export const SQL_TABLES = {{
-{}
-}} as const;
-
-export const SQL_COLUMNS = {{
-{}
-}} as const;
-
-"#,
-            schema.app_id,
-            model_entries,
-            field_entries,
-            change_type_entries,
-            table_entries,
-            column_entries
-        ));
-    }
-}
-
-fn sql_table_entries(schema: &Schema, runtime: bool) -> String {
-    schema
-        .models
-        .iter()
-        .map(|model| {
-            let open = if runtime { "Object.freeze({" } else { "{" };
-            let close = if runtime { "})" } else { "}" };
-            let (record_table, version_table) = if model.kind == ModelKind::Lookup {
-                ("lookup_record".to_string(), "lookup_version".to_string())
-            } else {
-                (
-                    format!("{}_record", model.id),
-                    format!("{}_version", model.id),
-                )
-            };
-            format!(
-                "  {}: {open} record: \"{}\", version: \"{}\" {close},",
-                js_property(model.id.as_str()),
-                record_table,
-                version_table
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn sql_column_entries(schema: &Schema, runtime: bool) -> String {
-    schema
-        .models
-        .iter()
-        .map(|model| {
-            let mut record_column_names = vec!["id", "app_id", "customer_id", "created_at"];
-            if model.kind == ModelKind::Lookup {
-                record_column_names.insert(3, "model_id");
-            }
-            let record_columns = record_column_names
-                .into_iter()
-                .map(|column| format!("      {}: \"{}\",", js_property(column), column))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let mut version_columns = vec![
-                "id".to_string(),
-                "record_id".to_string(),
-                "app_id".to_string(),
-                "customer_id".to_string(),
-                "stage".to_string(),
-                "effective_start".to_string(),
-                "effective_end".to_string(),
-                "change_set_id".to_string(),
-                "created_at".to_string(),
-                "applied_at".to_string(),
-                "tombstones_record".to_string(),
-                "untombstones_record".to_string(),
-                "provenance".to_string(),
-                "custom_fields".to_string(),
-                "metadata".to_string(),
-            ];
-            if model.kind == ModelKind::Lookup {
-                version_columns.insert(4, "model_id".to_string());
-                version_columns.extend([
-                    "availability".to_string(),
-                    "many_relations".to_string(),
-                    "values".to_string(),
-                ]);
-            } else {
-                for field in &model.fields {
-                    version_columns.extend(sql_field_columns(field));
-                }
-            }
-            let mut seen = BTreeSet::new();
-            let version_columns = version_columns
-                .into_iter()
-                .map(|column| {
-                    let property = if seen.insert(column.clone()) {
-                        js_property(&column)
-                    } else {
-                        js_property(&format!("field_{column}"))
-                    };
-                    format!("      {property}: \"{column}\",")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let freeze = |body: String| {
-                if runtime {
-                    format!("Object.freeze({{\n{body}\n    }})")
-                } else {
-                    format!("{{\n{body}\n    }}")
-                }
-            };
-            let open = if runtime { "Object.freeze({" } else { "{" };
-            let close = if runtime { "})" } else { "}" };
-            format!(
-                "  {}: {open}\n    record: {},\n    version: {}\n  {close},",
-                js_property(model.id.as_str()),
-                freeze(record_columns),
-                freeze(version_columns)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn sql_field_columns(field: &Field) -> Vec<String> {
-    match field.field_type {
-        FieldType::MoneyRate => ["amount", "currency", "period"]
-            .into_iter()
-            .map(|suffix| format!("{}_{}", field.id, suffix))
-            .collect(),
-        _ => vec![field.id.to_string()],
-    }
-}
-
 fn render_alias(output: &mut String, name: &str, ty: &str) {
     output.push_str(&format!("export type {name} = {ty};\n"));
 }
@@ -2204,38 +1440,6 @@ fn variant<'a>(tag: &'a str, value: &'a str) -> TaggedVariant<'a> {
     TaggedVariant { tag, value }
 }
 
-fn append_trimmed_block(output: &mut String, block: &str) {
-    let block = block.trim_matches('\n');
-    if block.is_empty() {
-        return;
-    }
-    output.push_str(block);
-    output.push_str("\n\n");
-}
-
-fn append_trailing_runtime_block(output: &mut String, block: &str) {
-    let block = block.trim_matches('\n');
-    if block.is_empty() {
-        return;
-    }
-    output.push('\n');
-    output.push_str(block);
-    output.push('\n');
-}
-
-fn literal_union<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
-    let union = values
-        .into_iter()
-        .map(quoted)
-        .collect::<Vec<_>>()
-        .join(" | ");
-    if union.is_empty() {
-        "never".to_string()
-    } else {
-        union
-    }
-}
-
 fn quoted(value: &str) -> String {
     format!(r#""{value}""#)
 }
@@ -2243,21 +1447,6 @@ fn quoted(value: &str) -> String {
 fn trim_extra_terminal_blank_line(output: &mut String) {
     while output.ends_with("\n\n") {
         output.pop();
-    }
-}
-
-fn js_property(value: &str) -> String {
-    if value
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || character == '_')
-        && !value
-            .chars()
-            .next()
-            .is_some_and(|character| character.is_ascii_digit())
-    {
-        value.to_string()
-    } else {
-        format!("{value:?}")
     }
 }
 
@@ -2542,38 +1731,6 @@ fn assert_contract_shapes() {
             actor_id: _,
             idempotency_key: _,
             notes: _,
-        } = value;
-    }
-    fn query_visible_sql(value: &QueryVisibleSql) {
-        let QueryVisibleSql {
-            app_id: _,
-            customer_id: _,
-            as_of: _,
-            sql: _,
-            params: _,
-            statement_timeout_ms: _,
-        } = value;
-    }
-    fn sql_param(value: &SqlParam) {
-        match value {
-            SqlParam::Text(_)
-            | SqlParam::Int(_)
-            | SqlParam::Number(_)
-            | SqlParam::Bool(_)
-            | SqlParam::Date(_)
-            | SqlParam::Json(_) => {}
-        }
-    }
-    fn query_result(value: &QueryResult) {
-        let QueryResult {
-            columns: _,
-            rows: _,
-        } = value;
-    }
-    fn query_column(value: &QueryColumn) {
-        let QueryColumn {
-            name: _,
-            type_name: _,
         } = value;
     }
     fn version_stage(value: &VersionStage) {
@@ -3317,10 +2474,6 @@ fn assert_contract_shapes() {
     let _ = agent_run_status_update as fn(&AgentRunStatusUpdate);
     let _ = agent_run_status as fn(&AgentRunStatus);
     let _ = revert_change_set as fn(&RevertChangeSet);
-    let _ = query_visible_sql as fn(&QueryVisibleSql);
-    let _ = sql_param as fn(&SqlParam);
-    let _ = query_result as fn(&QueryResult);
-    let _ = query_column as fn(&QueryColumn);
     let _ = version_stage as fn(&VersionStage);
     let _ = change_set_status as fn(&ChangeSetStatus);
     let _ = change_set_diff_request as fn(&ChangeSetDiffRequest);
@@ -3377,22 +2530,8 @@ fn assert_contract_shapes() {
 }
 
 #[cfg(test)]
-mod literal_union_tests {
-    use super::{
-        generated_app_typescript, generated_wire_typescript, literal_union, AppClientSpec,
-        TypeScriptHttpMode,
-    };
-    use kernel::{AppId, CustomerId, Model, ModelId, ModelKind, Schema, SchemaVersion};
-
-    #[test]
-    fn empty_literal_union_is_never() {
-        assert_eq!(literal_union(std::iter::empty()), "never");
-    }
-
-    #[test]
-    fn non_empty_literal_union_quotes_each_value() {
-        assert_eq!(literal_union(["one", "two"]), r#""one" | "two""#);
-    }
+mod wire_typegen_tests {
+    use super::generated_wire_typescript;
 
     #[test]
     fn agent_run_status_uses_formatter_stable_multiline_output() {
@@ -3437,37 +2576,9 @@ mod literal_union_tests {
         assert!(generated.contains("capability: \"runtime\""));
         assert!(generated.contains("capability: \"schema_admin\""));
         assert!(generated.contains("export type InstallerPrincipalScopeBindingResult = {"));
-
-        let schema = Schema {
-            app_id: AppId::from("core_app"),
-            customer_id: CustomerId::from("customer_a"),
-            version: SchemaVersion::from("test"),
-            models: vec![Model {
-                id: ModelId::from("record"),
-                kind: ModelKind::Entity,
-                label: "Record".to_string(),
-                ..Default::default()
-            }],
-            custom_fields: Vec::new(),
-            change_types: Vec::new(),
-            agent_writes: None,
-        };
-        let app_generated = generated_app_typescript(&AppClientSpec {
-            command: "typegen test",
-            app_id: "core_app",
-            customer_id: "customer_a",
-            schema: &schema,
-            default_actor_id: "test-actor",
-            include_model_field_aliases: true,
-            include_draft_apply: true,
-            typescript_extra_types_before_visible_record: "",
-            typescript_extra_types_after_visible_record: "",
-            typescript_http_mode: TypeScriptHttpMode::Plain,
-            typescript_extra_before_read_json_response: "",
-            javascript_runtime_before_helpers: "",
-            javascript_runtime_after_apply: "",
-        });
-        assert!(!app_generated.contains("InstallerPrincipalScopeBinding"));
-        assert!(!app_generated.contains("PrincipalScopeCapability"));
+        assert!(!generated.contains("QueryVisibleSql"));
+        assert!(!generated.contains("SqlParam"));
+        assert!(!generated.contains("QueryResult"));
+        assert!(!generated.contains("QueryColumn"));
     }
 }

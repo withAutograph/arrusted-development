@@ -98,8 +98,24 @@ export function nextAppConfig(
       "/*": [
         ...new Set([
           "./.generated/release/**/*",
-          "./node_modules/arrusted/assets/mcp-app.html",
+          "./schema/**/*.cue",
           ...(config.outputFileTracingIncludes?.["/*"] ?? []),
+        ]),
+      ],
+      "/**/api/**": [
+        ...new Set([
+          "./node_modules/arrusted/assets/mcp-app.html",
+          ...(config.outputFileTracingIncludes?.["/**/api/**"] ?? []),
+        ]),
+      ],
+    },
+    outputFileTracingExcludes: {
+      ...config.outputFileTracingExcludes,
+      "/*": [
+        ...new Set([
+          "./.generated/release/sql-bundle.sql",
+          "./.generated/release/sql-manifest.json",
+          ...(config.outputFileTracingExcludes?.["/*"] ?? []),
         ]),
       ],
     },

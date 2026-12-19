@@ -1178,54 +1178,6 @@ impl RevertChangeSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QueryVisibleSql {
-    pub app_id: AppId,
-    pub customer_id: CustomerId,
-    #[serde(default)]
-    pub as_of: Option<NaiveDate>,
-    pub sql: String,
-    #[serde(default)]
-    pub params: Vec<SqlParam>,
-    #[serde(default)]
-    pub statement_timeout_ms: Option<u64>,
-}
-
-impl QueryVisibleSql {
-    pub fn identity(&self) -> AppIdentity {
-        AppIdentity {
-            app_id: self.app_id.clone(),
-            customer_id: self.customer_id.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "value", rename_all = "snake_case")]
-pub enum SqlParam {
-    Text(String),
-    Int(i64),
-    Number(#[serde(with = "rust_decimal::serde::str")] Decimal),
-    Bool(bool),
-    Date(NaiveDate),
-    Json(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QueryResult {
-    pub columns: Vec<QueryColumn>,
-    pub rows: Vec<Vec<Value>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct QueryColumn {
-    pub name: String,
-    pub type_name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VersionStage {
     Draft,

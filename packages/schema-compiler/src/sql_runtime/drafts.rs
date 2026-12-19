@@ -537,47 +537,6 @@ begin
 end
 $kernel$;
 
-create or replace function kernel_draft_assert_lookup_storage_authority(
-  requested_app_id text,
-  requested_customer_id text,
-  requested_model_id text
-)
-returns void language plpgsql volatile
-as $kernel$
-declare authority_error jsonb;
-begin
-  authority_error:=kernel_lookup_storage_authority_error(
-    requested_app_id,requested_customer_id,requested_model_id
-  );
-  if authority_error is not null then
-    perform kernel_draft_fail(
-      authority_error->>'code',authority_error->>'message',authority_error->'details'
-    );
-  end if;
-end
-$kernel$;
-
-create or replace function kernel_draft_assert_schema_lookup_authority(
-  schema_json jsonb,
-  requested_app_id text,
-  requested_customer_id text
-)
-returns void language plpgsql volatile
-as $kernel$
-declare model jsonb;
-begin
-  for model in
-    select value from jsonb_array_elements(coalesce(schema_json->'models','[]'::jsonb)) item(value)
-    where value->>'kind'='lookup'
-    order by value->>'id'
-  loop
-    perform kernel_draft_assert_lookup_storage_authority(
-      requested_app_id,requested_customer_id,model->>'id'
-    );
-  end loop;
-end
-$kernel$;
-
 create or replace function kernel_draft_normalize_identifier(value text)
 returns text language sql immutable parallel safe
 as $kernel$
@@ -1251,7 +1210,6 @@ begin
   end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('change_set `%s` has status `%s`, not `draft`', change_set_id, current_status)); end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
-  perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
     version_filter := kernel_draft_model_filter(model,'v'); record_filter := kernel_draft_model_filter(model,'r');
@@ -1299,6 +1257,9 @@ as $kernel$
 <<kernel_draft_api>>
 declare app_id text; customer_id text; change_set_id bigint; current_status text;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
   if app_id is null or btrim(app_id) = '' then return kernel_draft_contract_error('app_id', 'required', 'app_id is required'); end if;
@@ -1329,6 +1290,9 @@ as $kernel$
 <<kernel_draft_api>>
 declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; reason text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
   if app_id is null or btrim(app_id) = '' then return kernel_draft_contract_error('app_id', 'required', 'app_id is required'); end if;
@@ -1348,7 +1312,6 @@ begin
   if current_status = 'discarded' then return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id)); end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('cannot discard change_set `%s` with status `%s`', change_set_id, current_status)); end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
-  perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
     version_filter := kernel_draft_model_filter(model,''); record_filter := kernel_draft_model_filter(model,'r');
@@ -1390,6 +1353,9 @@ declare
   replacement_id bigint;
   replacement_revision_id bigint;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request) <> 'object' then
     return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object');
   end if;
@@ -1611,8 +1577,6 @@ begin
   end if;
   actor := kernel_policy_request_actor(app_id, customer_id);
   agent := kernel_request_is_agent(app_id, customer_id, actor);
-  guard := kernel_http_mutation_guard(request, 'kernel_draft_threads');
-  if (guard->'ok') = 'false'::jsonb then return guard; end if;
   fingerprint := kernel_draft_thread_fingerprint(actor, request);
   select c.threads, c.thread_receipts into stored
   from change_set c
@@ -1663,7 +1627,6 @@ begin
     then jsonb_build_object('message', (
       select m from jsonb_array_elements(thread->'messages') m where m->>'id' = request->>'request_id' limit 1))
     else jsonb_build_object('thread', thread) end);
-  perform kernel_http_mutation_record(request, guard, result);
   return result;
 exception when serialization_failure then raise;
 when others then
@@ -1699,10 +1662,9 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
-  -- A context marked as agent never approves, on any app (the mutation guard
-  -- refuses it first; this holds for every caller of the body).
+  -- A context marked as agent never approves, on any app.
   if kernel_request_marked_agent() then
-    perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
   end if;
   -- Only scopes that declare an authorization policy bind the actor here
   -- (binding every app's writers is follow-up ad.51.5).
@@ -1755,7 +1717,6 @@ begin
   end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('cannot approve change_set `%s` with status `%s`', change_set_id, current_status)); end if;
   schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
-  perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
 
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table := kernel_draft_version_table(model);
@@ -2010,10 +1971,9 @@ begin
   begin target_id:=(request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id','invalid','change_set_id must be an integer'); end;
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
-  -- A context marked as agent never reverts, on any app (the mutation guard
-  -- refuses it first; this holds for every caller of the body).
+  -- A context marked as agent never reverts, on any app.
   if kernel_request_marked_agent() then
-    perform kernel_draft_fail('authorization_denied', 'Revert requires human authority');
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
   end if;
   -- Only scopes that declare an authorization policy bind the actor here
   -- (binding every app's writers is follow-up ad.51.5).
@@ -2077,7 +2037,6 @@ begin
   if target_source='revert' then perform kernel_draft_fail('revert_conflict',format('change_set `%s` is itself a revert',target_id)); end if;
   if target_order is null then perform kernel_draft_fail('schema_drift','Schema drift detected',jsonb_build_array(jsonb_build_object('path','object','code','schema_drift','message',format('change_set.applied_order: mainline change_set `%s` has no applied_order',target_id)))); end if;
   schema_json:=kernel_draft_active_schema(app_id,customer_id,revision_id);
-  perform kernel_draft_assert_schema_lookup_authority(schema_json,app_id,customer_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table:=kernel_draft_version_table(model); version_filter:=kernel_draft_model_filter(model,'v');
     for row_data in execute format('select to_jsonb(v) from %I v where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage=''mainline''%s order by effective_start,tombstones_record,untombstones_record,id',version_table,version_filter) using app_id,customer_id,target_id loop

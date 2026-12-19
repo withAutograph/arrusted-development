@@ -143,7 +143,6 @@ fn read_runtime_artifacts_cover_the_family_and_same_day_authority() {
         "kernel_read_visible_records_by_model(jsonb)",
         "kernel_read_visible_records_by_text_fields(jsonb)",
         "kernel_read_visible_record_for_update(jsonb)",
-        "kernel_query_visible_sql(jsonb)",
         "kernel_change_set_diff(jsonb)",
         "kernel_field_history(jsonb)",
         "kernel_recent_activity(jsonb)",
@@ -160,7 +159,6 @@ fn read_runtime_artifacts_cover_the_family_and_same_day_authority() {
         .filter(|artifact| {
             artifact.name.starts_with("kernel_read_")
                 || [
-                    "kernel_query_visible_sql(jsonb)",
                     "kernel_change_set_diff(jsonb)",
                     "kernel_field_history(jsonb)",
                     "kernel_recent_activity(jsonb)",
@@ -191,35 +189,10 @@ fn read_runtime_artifacts_cover_the_family_and_same_day_authority() {
         .sql
         .contains("'limit', request->'limit_per_model'"));
 
-    let query_function = functions
-        .iter()
-        .find(|artifact| artifact.name == "kernel_query_visible_sql(jsonb)")
-        .expect("generated query boundary");
-    assert!(query_function
-        .sql
-        .contains("arbitrary SQL requires the generated same-session query protocol"));
-    for unsafe_fragment in [
-        "execute ",
-        "set_config(",
-        "set local role",
-        "grant select",
-        "create role",
-        "create temp",
-        "pg_temp",
-        "statement_timeout",
-        "transaction_read_only",
-        "work_mem",
-        "kernel_read_scope_schema",
-    ] {
-        assert!(
-            !query_function
-                .sql
-                .to_ascii_lowercase()
-                .contains(unsafe_fragment),
-            "query boundary must not contain `{unsafe_fragment}`"
-        );
-    }
     for removed_helper in [
+        "kernel_query_visible_sql(jsonb)",
+        "kernel_prepare_visible_query(jsonb)",
+        "kernel_cleanup_generated_visible_query()",
         "kernel_read_drop_query_temp_views()",
         "kernel_read_query_param_literal(jsonb)",
         "kernel_read_query_sql_with_literals(text,jsonb)",
@@ -229,7 +202,7 @@ fn read_runtime_artifacts_cover_the_family_and_same_day_authority() {
             functions
                 .iter()
                 .all(|artifact| artifact.name != removed_helper),
-            "unsafe direct-query helper `{removed_helper}` must not be emitted"
+            "retired query helper `{removed_helper}` must not be emitted"
         );
     }
 

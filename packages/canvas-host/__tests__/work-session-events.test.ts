@@ -1,10 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import type { PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
-import {
-  workSessionEventsResponse,
-  type WorkSessionListener,
-} from "../../policy/verified-data-context";
+import { workSessionEventsResponse, type WorkSessionListener } from "../work-session-events";
 
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const runtime = {

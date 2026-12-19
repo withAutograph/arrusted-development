@@ -362,14 +362,10 @@ fn sql_manifest_and_bundle_are_byte_deterministic() {
     let principal_helper = bundle
         .find("-- artifact: function kernel_principal_scope_authorized(text,text,text,text)")
         .expect("bundle has principal-scope helper");
-    let lookup_policy_bootstrap = bundle
-        .find("-- artifact: function kernel_lookup_migration_error(text,text,text)")
-        .expect("bundle has lookup migration substrate");
     let seed_policy_bootstrap = bundle
         .find("-- artifact: function kernel_apply_seed_defaults(jsonb)")
         .expect("bundle has seed substrate");
     assert!(capability_helper < principal_helper);
-    assert!(principal_helper < lookup_policy_bootstrap);
     assert!(principal_helper < seed_policy_bootstrap);
     for kind in [
         "table",
@@ -403,51 +399,8 @@ fn sql_manifest_and_bundle_are_byte_deterministic() {
 }
 
 #[test]
-fn public_runtime_boundaries_clean_persisted_temp_views_without_breaking_query_validation() {
+fn active_schema_reader_authorizes_before_binding_scope() {
     let manifest = compile_sql_artifact_manifest(&compiled_schema()).unwrap();
-    for signature in [
-        "kernel_apply_change_set(jsonb)",
-        "kernel_read_visible_records(jsonb)",
-        "kernel_change_set_diff(jsonb)",
-        "kernel_field_history(jsonb)",
-        "kernel_prepare_visible_query(jsonb)",
-        "kernel_dry_run_tenant_schema_revision(jsonb)",
-    ] {
-        let artifact = manifest
-            .artifacts
-            .iter()
-            .rev()
-            .find(|artifact| artifact.name == signature)
-            .unwrap_or_else(|| panic!("generated runtime function {signature}"));
-        assert!(
-            artifact
-                .sql
-                .contains("perform kernel_cleanup_generated_visible_query();"),
-            "runtime boundary {signature} must clear persisted temp views"
-        );
-    }
-    let dry_run = manifest
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.name == "kernel_dry_run_tenant_schema_revision(jsonb)")
-        .expect("generated tenant schema dry-run function");
-    assert!(dry_run.sql.contains("language plpgsql"));
-    assert!(dry_run
-        .sql
-        .contains("return kernel_tenant_schema_execute(request, true);"));
-
-    let validator = manifest
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.name == "kernel_validate_visible_query(jsonb)")
-        .expect("generated query validator");
-    assert!(
-        !validator
-            .sql
-            .contains("perform kernel_cleanup_generated_visible_query();"),
-        "validation runs after query-view preparation and must preserve those views"
-    );
-
     let active_schema = manifest
         .artifacts
         .iter()

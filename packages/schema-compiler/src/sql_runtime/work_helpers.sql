@@ -121,9 +121,6 @@ begin
   values_expression := case when model->>'kind' = 'lookup'
     then format('kernel_read_lookup_values(%L::jsonb,live.values,%L::jsonb)', model::text, (fields || predicate_fields)::text)
     else kernel_read_field_values_expression('live', model, fields || predicate_fields) end;
-  if model->>'kind' = 'lookup' then
-    perform kernel_read_assert_lookup_storage_authority(request->>'app_id', request->>'customer_id', model_id);
-  end if;
   perform kernel_read_assert_mainline_order(table_name, request->>'app_id', request->>'customer_id');
   -- Archived or inactive custom fields keep their staged entries readable as
   -- gone. A declared field id always means the declared field, never a

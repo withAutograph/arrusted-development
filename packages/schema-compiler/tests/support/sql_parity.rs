@@ -40,7 +40,6 @@ pub enum GeneratedSqlFunction {
     LookupResolveBatch,
     LookupSetAvailability,
     LookupTransferAlias,
-    QueryVisibleSql,
     ReadActiveSchemaRevision,
     ReadDraftChangeSet,
     ReadVisibleRecord,
@@ -58,7 +57,7 @@ pub enum GeneratedSqlFunction {
 }
 
 impl GeneratedSqlFunction {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 31] = [
         Self::ApplyChangeSet,
         Self::ApplyChangeSetInTransaction,
         Self::ApplySeedDefaults,
@@ -76,7 +75,6 @@ impl GeneratedSqlFunction {
         Self::LookupResolveBatch,
         Self::LookupSetAvailability,
         Self::LookupTransferAlias,
-        Self::QueryVisibleSql,
         Self::ReadActiveSchemaRevision,
         Self::ReadDraftChangeSet,
         Self::ReadVisibleRecord,
@@ -118,7 +116,6 @@ impl GeneratedSqlFunction {
             Self::LookupResolveBatch => "select kernel_lookup_resolve_batch($1::jsonb)",
             Self::LookupSetAvailability => "select kernel_lookup_set_availability($1::jsonb)",
             Self::LookupTransferAlias => "select kernel_lookup_transfer_alias($1::jsonb)",
-            Self::QueryVisibleSql => "select kernel_query_visible_sql($1::jsonb)",
             Self::ReadActiveSchemaRevision => {
                 "select kernel_read_active_schema_revision($1::jsonb)"
             }

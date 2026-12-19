@@ -479,7 +479,6 @@ begin
   -- Query canonical row versions directly. Filtering, aggregates and pagination
   -- execute before JSON aggregation; no full collection crosses the transport.
   if model_json->>'kind'='lookup' then
-    perform kernel_read_assert_lookup_storage_authority(request->>'app_id',request->>'customer_id',request->>'model_id');
     record_table := 'lookup_record'; version_table := 'lookup_version';
     lookup_filter := ' and r.model_id=$3 and v.model_id=r.model_id';
     values_expression := format('kernel_read_lookup_values(%L::jsonb,v.values,''[]''::jsonb)',model_json::text);
@@ -553,7 +552,6 @@ begin
       raise exception 'authorization_denied: relation source model is not present in the active schema';
     end if;
     if source_model_json->>'kind' = 'lookup' then
-      perform kernel_read_assert_lookup_storage_authority(request->>'app_id',request->>'customer_id',relation_source->>'model_id');
       source_record_table := 'lookup_record'; source_version_table := 'lookup_version';
       source_lookup_filter := ' and r.model_id=$3 and v.model_id=r.model_id';
       source_values_expression := format('kernel_read_lookup_values(%L::jsonb,v.values,''[]''::jsonb)',source_model_json::text);

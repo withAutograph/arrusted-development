@@ -58,18 +58,49 @@ function formatMemberMismatch(actual: readonly string[], expected: readonly stri
   return parts.length > 0 ? ` (${parts.join("; ")})` : "";
 }
 
+export type VerifyCheckedReleaseOptions = {
+  /**
+   * Require `sql-bundle.sql` and `sql-manifest.json` to be present on disk.
+   * Defaults to `false` so serverless runtimes that exclude migration-only SQL
+   * assets from bundle tracing can still verify the runtime release members.
+   * When SQL assets are present on disk, their checksums are always verified.
+   */
+  requireSqlAssets?: boolean;
+};
+
+const sqlOnlyReleaseMembers = new Set<string>(["sql-bundle.sql", "sql-manifest.json"]);
+const verifiedReleaseCache = new Map<string, ReleaseManifest>();
+
+/** Clear the in-process production release verification cache (primarily for tests). */
+export function clearReleaseVerificationCache(): void {
+  verifiedReleaseCache.clear();
+}
+
 export function verifyCheckedRelease(
   releaseDirectory: string,
   sourceCue?: string,
+  options: VerifyCheckedReleaseOptions = {},
 ): ReleaseManifest {
+  const requireSqlAssets = options.requireSqlAssets === true;
+  const cacheKey =
+    process.env.NODE_ENV === "production"
+      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}\0${requireSqlAssets ? "1" : "0"}`
+      : null;
+  if (cacheKey !== null) {
+    const cached = verifiedReleaseCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
   const names = readdirSync(releaseDirectory).sort();
-  const expected = releaseMembers.toSorted();
+  const presentSet = new Set(names);
+  const expected = releaseMembers
+    .filter((name) => requireSqlAssets || !sqlOnlyReleaseMembers.has(name) || presentSet.has(name))
+    .toSorted();
   if (names.join("\n") !== expected.join("\n"))
     throw new Error(
       `Generated release ${releaseDirectory} has unexpected or missing members${formatMemberMismatch(names, expected)}`,
     );
   const members = new Map(
-    releaseMembers.map((name) => [
+    expected.map((name) => [
       name,
       // Callers package the selected release explicitly; tracing this dynamic
       // path would pull the whole project into every server function.
@@ -78,16 +109,22 @@ export function verifyCheckedRelease(
       ),
     ]),
   );
-  return verifyCheckedReleaseMembers(members, sourceCue);
+  const manifest = verifyCheckedReleaseMembers(members, sourceCue, options);
+  if (cacheKey !== null) verifiedReleaseCache.set(cacheKey, manifest);
+  return manifest;
 }
 
 /** Verify an already captured release snapshot without rereading mutable paths. */
 export function verifyCheckedReleaseMembers(
   members: ReadonlyMap<string, Buffer>,
   sourceCue?: string,
+  options: VerifyCheckedReleaseOptions = {},
 ): ReleaseManifest {
+  const requireSqlAssets = options.requireSqlAssets === true;
   const names = [...members.keys()].sort();
-  const expected = releaseMembers.toSorted();
+  const expected = releaseMembers
+    .filter((name) => requireSqlAssets || !sqlOnlyReleaseMembers.has(name) || members.has(name))
+    .toSorted();
   if (names.join("\n") !== expected.join("\n"))
     throw new Error(
       `Generated release snapshot has unexpected or missing members${formatMemberMismatch(names, expected)}`,
@@ -101,9 +138,16 @@ export function verifyCheckedReleaseMembers(
   const hashKeys = Object.keys(manifest.hashes ?? {}).sort();
   if (hashKeys.join("\n") !== releaseHashKeys.toSorted().join("\n"))
     throw new Error("Generated release manifest has missing or unknown hash entries");
-  for (const [name, member] of Object.entries(releaseHashMembers)) {
-    if (sha256(members.get(member)!) !== manifest.hashes[name])
-      throw new Error(`Generated release member ${member} checksum does not match its manifest`);
+  for (const [name, memberName] of Object.entries(releaseHashMembers)) {
+    const bytes = members.get(memberName);
+    if (bytes === undefined) {
+      if (!requireSqlAssets && sqlOnlyReleaseMembers.has(memberName)) continue;
+      throw new Error(`Generated release snapshot is missing ${memberName}`);
+    }
+    if (sha256(bytes) !== manifest.hashes[name])
+      throw new Error(
+        `Generated release member ${memberName} checksum does not match its manifest`,
+      );
   }
   const artifact = JSON.parse(member("app-artifact.json").toString("utf8")) as {
     client?: unknown;

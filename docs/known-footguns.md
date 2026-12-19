@@ -202,26 +202,10 @@ authz on schema authoring is needed).
 
 ## SQL Read Surface Safety
 
-The layered defense (read-only role, RLS, temp views, transaction_read_only, plan-based catalog rejection, parameterized prepare, and cost cap) holds when all layers are intact. Each layer matters.
-
-### Watch: SQL workbench owns current-session temp views
-
-`pg_temp` views are session-scoped, not transaction-scoped. `query_visible_sql`
-drops existing temp views in the current session before creating the request's
-tenant-filtered views and drops the request views again after either success or
-rejection. Stale views therefore cannot shadow the current query schema, and
-every internal kernel transaction also drops all current-session temp views
-before resolving catalog or model relations. Failed or interrupted workbench
-cleanup therefore cannot make query-only record/version projections shadow
-canonical reads, history, apply, or revert operations that later reuse the same
-connection.
-
-The SQL workbench therefore owns the connection's temp-view namespace while it
-runs, and kernel calls own that namespace when they begin. This is acceptable
-for V0 because user SQL is read-only and cannot create temp views. Trigger to
-revisit: a supported caller needs unrelated temporary views to survive a
-kernel/workbench call on the same connection; that requires a narrower
-ownership registry rather than weakening the cleanup boundary.
+Arbitrary SQL workbench execution (`query_visible_sql` and its session-scoped
+`pg_temp` view cleanup helpers) has been retired. All runtime reads execute
+through structured `kernel_data_query` and generated read RPCs with tenant
+settings and forced RLS.
 
 ### Watch: `quote_literal` is the only escape used for tenant id interpolation in temp view definitions
 

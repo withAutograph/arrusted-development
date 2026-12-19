@@ -183,36 +183,7 @@ fn admin_runtime_artifacts_are_family_prefixed_and_public_functions_return_envel
             .find(|artifact| artifact.name == signature)
             .unwrap_or_else(|| panic!("missing generated admin function {signature}"));
         assert!(artifact.sql.contains("returns jsonb"));
-        if signature == "kernel_schema_revision_is_active_with_materialized_tables(jsonb)" {
-            assert!(artifact.sql.contains("jsonb_build_object('ok'"));
-        } else {
-            let original = signature.trim_end_matches("(jsonb)");
-            let private_signature = format!(
-                "kernel_http_body_{}(jsonb)",
-                original.trim_start_matches("kernel_")
-            );
-            let body = functions
-                .iter()
-                .find(|item| item.name == private_signature)
-                .expect("private envelope body is included");
-            assert!(body.sql.contains("returns jsonb"));
-            assert!(body.sql.contains("jsonb_build_object('ok'"));
-            assert!(artifact.sql.contains(&format!(
-                "result := {}(request)",
-                private_signature.trim_end_matches("(jsonb)")
-            )));
-            assert!(artifact
-                .sql
-                .contains("if guard->'ok'='false'::jsonb then return guard; end if"));
-            assert!(artifact.sql.contains("return result;"));
-            let guard = functions
-                .iter()
-                .find(|item| item.name == "kernel_http_mutation_guard(jsonb,text)")
-                .expect("guard contract is included");
-            assert!(guard
-                .sql
-                .contains("kernel_installer_error('authorization_denied'"));
-        }
+        assert!(artifact.sql.contains("jsonb_build_object('ok'"));
         assert!(!artifact.sql.contains("_result("));
     }
     assert!(functions

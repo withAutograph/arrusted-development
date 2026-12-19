@@ -20,8 +20,6 @@ mod derived;
 
 #[path = "../src/sql_runtime/installer.rs"]
 mod installer;
-#[path = "../src/sql_runtime/lookup_migration.rs"]
-mod lookup_migration;
 #[path = "../src/sql_runtime/shared.rs"]
 mod shared;
 
@@ -617,7 +615,6 @@ fn create_installer_schema(database_url: &str, suffix: &str) -> String {
             ]
             .contains(&function.signature)
         }))
-        .chain(lookup_migration::functions())
         .chain(derived::functions())
     {
         client

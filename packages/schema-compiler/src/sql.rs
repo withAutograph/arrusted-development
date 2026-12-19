@@ -2161,130 +2161,13 @@ fn push_runtime_function_artifact(
     signature: impl Into<String>,
     sql: impl Into<String>,
 ) -> Result<(), SqlCompileError> {
-    let signature = signature.into();
-    let sql = inject_runtime_boundary_cleanup(&signature, sql.into())?;
-    push_artifact(artifacts, SqlArtifactKind::Function, signature, sql);
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::Function,
+        signature.into(),
+        sql.into(),
+    );
     Ok(())
-}
-
-fn inject_runtime_boundary_cleanup(
-    signature: &str,
-    sql: String,
-) -> Result<String, SqlCompileError> {
-    if !is_runtime_boundary(signature) {
-        return Ok(sql);
-    }
-    let function_name = signature
-        .split_once('(')
-        .map_or(signature, |(name, _)| name);
-    let declaration = format!("create or replace function {function_name}(");
-    let declaration_offset = sql.rfind(&declaration).ok_or_else(|| {
-        SqlCompileError::new(
-            "runtime_boundary_declaration_missing",
-            format!("runtime.{signature}"),
-            "generated runtime entrypoint declaration is missing",
-        )
-    })?;
-    let Some(body_offset) = sql[declaration_offset..]
-        .find("\nbegin\n")
-        .map(|offset| declaration_offset + offset)
-    else {
-        return inject_sql_runtime_boundary_cleanup(signature, declaration_offset, sql);
-    };
-    let insertion_offset = body_offset + "\nbegin\n".len();
-    let mut guarded = String::with_capacity(sql.len() + 44);
-    guarded.push_str(&sql[..insertion_offset]);
-    guarded.push_str("  perform kernel_cleanup_generated_visible_query();\n");
-    guarded.push_str(&sql[insertion_offset..]);
-    Ok(guarded)
-}
-
-fn inject_sql_runtime_boundary_cleanup(
-    signature: &str,
-    declaration_offset: usize,
-    sql: String,
-) -> Result<String, SqlCompileError> {
-    let language_offset = sql[declaration_offset..]
-        .find("\nlanguage sql\n")
-        .map(|offset| declaration_offset + offset)
-        .ok_or_else(|| runtime_boundary_body_error(signature))?;
-    let body_marker = "\nas $kernel$\n";
-    let body_start = sql[language_offset..]
-        .find(body_marker)
-        .map(|offset| language_offset + offset + body_marker.len())
-        .ok_or_else(|| runtime_boundary_body_error(signature))?;
-    let body_end = sql[body_start..]
-        .find("\n$kernel$;")
-        .map(|offset| body_start + offset)
-        .ok_or_else(|| runtime_boundary_body_error(signature))?;
-    let expression = sql[body_start..body_end]
-        .trim()
-        .strip_prefix("select ")
-        .and_then(|value| value.strip_suffix(';').or(Some(value)))
-        .ok_or_else(|| runtime_boundary_body_error(signature))?;
-
-    let mut guarded = String::with_capacity(sql.len() + 72);
-    guarded.push_str(&sql[..language_offset]);
-    guarded.push_str("\nlanguage plpgsql\n");
-    guarded.push_str(&sql[language_offset + "\nlanguage sql\n".len()..body_start]);
-    guarded.push_str("begin\n  perform kernel_cleanup_generated_visible_query();\n  return ");
-    guarded.push_str(expression);
-    guarded.push_str(";\nend;");
-    guarded.push_str(&sql[body_end..]);
-    Ok(guarded)
-}
-
-fn runtime_boundary_body_error(signature: &str) -> SqlCompileError {
-    SqlCompileError::new(
-        "runtime_boundary_body_missing",
-        format!("runtime.{signature}"),
-        "generated runtime entrypoint must have a PL/pgSQL body or a scalar SQL SELECT wrapper",
-    )
-}
-
-fn is_runtime_boundary(signature: &str) -> bool {
-    matches!(
-        signature,
-        "kernel_apply_change_set(jsonb)"
-            | "kernel_resolve_source_identities(jsonb)"
-            | "kernel_apply_change_set_in_transaction(jsonb)"
-            | "kernel_validate_change_set_dry_run(jsonb)"
-            | "kernel_validate_change_sets_dry_run(jsonb)"
-            | "kernel_apply_seed_defaults(jsonb)"
-            | "kernel_list_draft_change_sets(jsonb)"
-            | "kernel_read_draft_change_set(jsonb)"
-            | "kernel_update_draft_notes(jsonb)"
-            | "kernel_discard_draft_change_set(jsonb)"
-            | "kernel_replace_draft_change_set(jsonb)"
-            | "kernel_approve_draft_change_set(jsonb)"
-            | "kernel_draft_threads(jsonb)"
-            | "kernel_revert_change_set(jsonb)"
-            | "kernel_read_active_schema_revision(jsonb)"
-            | "kernel_read_visible_records(jsonb)"
-            | "kernel_read_visible_record(jsonb)"
-            | "kernel_read_visible_records_by_text_fields(jsonb)"
-            | "kernel_read_visible_record_for_update(jsonb)"
-            | "kernel_read_visible_records_by_model(jsonb)"
-            | "kernel_data_query(jsonb)"
-            | "kernel_work_session(jsonb)"
-            | "kernel_query_visible_sql(jsonb)"
-            | "kernel_prepare_visible_query(jsonb)"
-            | "kernel_change_set_diff(jsonb)"
-            | "kernel_field_history(jsonb)"
-            | "kernel_recent_activity(jsonb)"
-            | "kernel_lookup_list(jsonb)"
-            | "kernel_lookup_resolve_batch(jsonb)"
-            | "kernel_lookup_hydrate(jsonb)"
-            | "kernel_lookup_reference_count(jsonb)"
-            | "kernel_lookup_set_availability(jsonb)"
-            | "kernel_lookup_transfer_alias(jsonb)"
-            | "kernel_record_agent_run(jsonb)"
-            | "kernel_update_agent_run_status(jsonb)"
-            | "kernel_schema_revision_is_active_with_materialized_tables(jsonb)"
-            | "kernel_dry_run_tenant_schema_revision(jsonb)"
-            | "kernel_commit_tenant_schema_revision(jsonb)"
-            | "kernel_preflight_schema_materialization(jsonb)"
-    )
 }
 
 const KERNEL_PREFLIGHT_SCHEMA_MATERIALIZATION_FUNCTION: &str = r#"
@@ -4078,7 +3961,6 @@ fn runtime_api_capabilities(artifacts: &[SqlArtifact]) -> Vec<SqlRuntimeApiCapab
         ("preflight_schema_materialization_guarded", &[]),
         ("reconcile_schema_materialization_policies", &[]),
         ("ensure_schema_activation_head_policy", &[]),
-        ("query_visible_sql", &["kernel_query_visible_sql(jsonb)"]),
         (
             "read_active_schema_revision",
             &["kernel_read_active_schema_revision(jsonb)"],

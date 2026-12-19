@@ -93,10 +93,6 @@ fn generated_sql_function_mapping_is_static_and_complete() {
             "select kernel_lookup_transfer_alias($1::jsonb)",
         ),
         (
-            GeneratedSqlFunction::QueryVisibleSql,
-            "select kernel_query_visible_sql($1::jsonb)",
-        ),
-        (
             GeneratedSqlFunction::ReadActiveSchemaRevision,
             "select kernel_read_active_schema_revision($1::jsonb)",
         ),

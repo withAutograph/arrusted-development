@@ -182,18 +182,6 @@ begin
         where installation.schema_revision_id = installer_app_base_continuation.schema_revision_id
           and installation.app_id = installer_app_base_continuation.app_id
           and installation.customer_id = installer_app_base_continuation.customer_id;
-        insert into lookup_storage_authority(
-          app_id, customer_id, model_id, schema_hash, authority,
-          legacy_record_table, legacy_version_table, activated_at
-        )
-        select sr.app_id, sr.customer_id, model.value->>'id', sr.schema_hash,
-               'generic', 'lookup_record', 'lookup_version', now()
-        from schema_revision sr
-        cross join lateral jsonb_array_elements(sr.schema->'models') model(value)
-        where sr.id = installer_app_base_continuation.schema_revision_id
-          and model.value->>'kind' = 'lookup'
-          and not kernel_lookup_has_typed_history(sr.app_id, sr.customer_id, model.value->>'id')
-        on conflict on constraint lookup_storage_authority_pkey do nothing;
         perform kernel_reconcile_lookup_foreign_key_targets(
           installer_app_base_continuation.app_id,
           installer_app_base_continuation.customer_id

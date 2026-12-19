@@ -198,7 +198,9 @@ async function installGeneratedAppRelease(
   suppliedClient?: PoolClient,
   suppliedTransitionContract?: unknown,
 ): Promise<{ releaseId: string; artifactHash: string }> {
-  const manifest = verifyCheckedRelease(input.releaseDirectory, input.sourceCue);
+  const manifest = verifyCheckedRelease(input.releaseDirectory, input.sourceCue, {
+    requireSqlAssets: true,
+  });
   if (manifest.app !== input.appId) {
     throw new Error("Checked release does not match the requested application");
   }

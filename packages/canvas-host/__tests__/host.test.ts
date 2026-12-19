@@ -7,7 +7,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
 import type { PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
-import type { WorkSessionListener } from "../policy/verified-data-context";
+import type { WorkSessionListener } from "../work-session-events";
 import {
   createCanvasHost,
   runtimeFromDatabaseUrl,
@@ -15,9 +15,7 @@ import {
   type CanvasDataOptions,
   type CanvasViewer,
 } from "../server";
-import { VERIFIED_METHOD_HEADER, VERIFIED_TARGET_HEADER } from "../policy/next-request-ingress";
 import type { CanvasChat } from "../mcp-app/resource";
-import { gatewayHeaders, verifier } from "./principal";
 
 const definition = {
   formatVersion: 1,
@@ -823,30 +821,6 @@ describe("routes", () => {
     const response = await mcp(host);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "unavailable" } });
-  });
-
-  test("in protected mode the MCP route refuses unverified requests and human principals", async () => {
-    const { host, state } = harness({
-      agent: {
-        kind: "protected",
-        verification: { kind: "public-key", verifier },
-        runtime,
-        verifyRelease: () => {},
-      },
-    });
-    // No request facts verified by the app's proxy: never authenticated.
-    expect((await mcp(host)).status).toBe(401);
-    // A browser user's signed principal is not an agent grant, whatever its roles.
-    state.actorId = "person";
-    const target = "/canvas-host/api/mcp";
-    const headers = gatewayHeaders(
-      { actorId: "person", customerId: "tenant", grants: [{ role: "member", fenceGeneration: 1 }] },
-      "POST",
-      target,
-    );
-    headers.set(VERIFIED_METHOD_HEADER, "POST");
-    headers.set(VERIFIED_TARGET_HEADER, target);
-    expect((await mcp(host, headers)).status).toBe(403);
   });
 
   test("in legacy mode the app's bearer verification answers refusals and opens the grant", async () => {

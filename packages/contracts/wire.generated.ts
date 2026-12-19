@@ -28,8 +28,22 @@ export type KernelErrorDto = ErrorEnvelope;
 export type PrincipalScopeCapability = "runtime" | "schema_admin";
 
 export type InstallerPrincipalScopeBindingRequest =
-  | { capability: "runtime"; principal_name: string; app_id: AppId; customer_id: CustomerId; actor_id?: string | null; active?: boolean }
-  | { capability: "schema_admin"; principal_name: string; app_id: AppId; customer_id: CustomerId; actor_id: string; active?: boolean };
+  | {
+      capability: "runtime";
+      principal_name: string;
+      app_id: AppId;
+      customer_id: CustomerId;
+      actor_id?: string | null;
+      active?: boolean;
+    }
+  | {
+      capability: "schema_admin";
+      principal_name: string;
+      app_id: AppId;
+      customer_id: CustomerId;
+      actor_id: string;
+      active?: boolean;
+    };
 
 export type InstallerPrincipalScopeBindingResult = {
   principal_name: string;
@@ -268,24 +282,64 @@ export type TenantCreateModelInput = {
 
 export type TenantSchemaOperation =
   | { type: "create_model"; model: TenantCreateModelInput }
-  | { type: "update_model"; model_id: ModelId; label?: string | null; management?: SchemaManagementPolicy | null; extensions?: EntityExtensionCapabilities | null }
+  | {
+      type: "update_model";
+      model_id: ModelId;
+      label?: string | null;
+      management?: SchemaManagementPolicy | null;
+      extensions?: EntityExtensionCapabilities | null;
+    }
   | { type: "retire_model"; model_id: ModelId }
   | { type: "restore_model"; model_id: ModelId }
   | { type: "create_field"; model_id: ModelId; field: Field }
-  | { type: "update_field"; model_id: ModelId; field_id: FieldId; label?: string | null; required?: boolean | null; is_unique?: boolean | null; management?: SchemaManagementPolicy | null }
+  | {
+      type: "update_field";
+      model_id: ModelId;
+      field_id: FieldId;
+      label?: string | null;
+      required?: boolean | null;
+      is_unique?: boolean | null;
+      management?: SchemaManagementPolicy | null;
+    }
   | { type: "retire_field"; model_id: ModelId; field_id: FieldId }
   | { type: "restore_field"; model_id: ModelId; field_id: FieldId }
   | { type: "create_many_relation"; model_id: ModelId; relation: ManyRelationDefinition }
-  | { type: "update_many_relation"; model_id: ModelId; relation_id: FieldId; label?: string | null; management?: SchemaManagementPolicy | null }
+  | {
+      type: "update_many_relation";
+      model_id: ModelId;
+      relation_id: FieldId;
+      label?: string | null;
+      management?: SchemaManagementPolicy | null;
+    }
   | { type: "retire_many_relation"; model_id: ModelId; relation_id: FieldId }
   | { type: "restore_many_relation"; model_id: ModelId; relation_id: FieldId }
   | { type: "create_enum_option"; model_id: ModelId; field_id: FieldId; option: EnumOption }
-  | { type: "update_enum_option"; model_id: ModelId; field_id: FieldId; option_id: EnumOptionId; label?: string | null; aliases?: string[] | null; management?: SchemaManagementPolicy | null }
+  | {
+      type: "update_enum_option";
+      model_id: ModelId;
+      field_id: FieldId;
+      option_id: EnumOptionId;
+      label?: string | null;
+      aliases?: string[] | null;
+      management?: SchemaManagementPolicy | null;
+    }
   | { type: "retire_enum_option"; model_id: ModelId; field_id: FieldId; option_id: EnumOptionId }
   | { type: "restore_enum_option"; model_id: ModelId; field_id: FieldId; option_id: EnumOptionId }
-  | { type: "transfer_enum_alias"; model_id: ModelId; field_id: FieldId; alias: string; from_option_id: EnumOptionId; to_option_id: EnumOptionId }
+  | {
+      type: "transfer_enum_alias";
+      model_id: ModelId;
+      field_id: FieldId;
+      alias: string;
+      from_option_id: EnumOptionId;
+      to_option_id: EnumOptionId;
+    }
   | { type: "create_custom_field"; definition: CustomFieldDefinition }
-  | { type: "update_custom_field"; definition_id: CustomFieldDefinitionId; label?: string | null; management?: SchemaManagementPolicy | null }
+  | {
+      type: "update_custom_field";
+      definition_id: CustomFieldDefinitionId;
+      label?: string | null;
+      management?: SchemaManagementPolicy | null;
+    }
   | { type: "retire_custom_field"; definition_id: CustomFieldDefinitionId }
   | { type: "restore_custom_field"; definition_id: CustomFieldDefinitionId };
 
@@ -390,33 +444,6 @@ export type AgentRunStatusUpdate = {
   token_usage?: unknown;
   validation_failures?: unknown;
   final_outputs?: unknown;
-};
-
-export type SqlParam =
-  | { type: "text"; value: string }
-  | { type: "int"; value: number }
-  | { type: "number"; value: string }
-  | { type: "bool"; value: boolean }
-  | { type: "date"; value: string }
-  | { type: "json"; value: unknown };
-
-export type QueryVisibleSql = {
-  app_id: AppId;
-  customer_id: CustomerId;
-  as_of?: string | null;
-  sql: string;
-  params?: SqlParam[];
-  statement_timeout_ms?: number | null;
-};
-
-export type QueryResult = {
-  columns: QueryColumn[];
-  rows: unknown[][];
-};
-
-export type QueryColumn = {
-  name: string;
-  type_name: string;
 };
 
 export type VersionStage = "draft" | "mainline" | "discarded" | "reverted";

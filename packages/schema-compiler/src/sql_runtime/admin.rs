@@ -1948,6 +1948,9 @@ declare
   policy_actor text;
   validation_issues jsonb := '[]'::jsonb;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request) <> 'object' then
     return kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
       'path', 'request', 'code', 'invalid_request', 'message', 'request must be a JSON object'
@@ -2161,6 +2164,9 @@ declare
   policy_actor text;
   validation_issues jsonb := '[]'::jsonb;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request) <> 'object' then
     return kernel_admin_validation_error(jsonb_build_array(jsonb_build_object(
       'path', 'request', 'code', 'invalid_request', 'message', 'request must be a JSON object'

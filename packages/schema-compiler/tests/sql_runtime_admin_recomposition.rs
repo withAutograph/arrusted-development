@@ -24,9 +24,6 @@ mod derived;
 #[path = "../src/sql_runtime/installer.rs"]
 mod installer;
 #[allow(dead_code)]
-#[path = "../src/sql_runtime/lookup_migration.rs"]
-mod lookup_migration;
-#[allow(dead_code)]
 #[path = "../src/sql_runtime/shared.rs"]
 mod shared;
 #[allow(dead_code)]
@@ -427,13 +424,6 @@ fn tenant_schema_mutation_racing_rebased_app_activation_loses_expected_hash_cas_
                 .batch_execute(&function.sql)
                 .map_err(|error| format!("install {}: {error:?}", function.signature))?;
         }
-        let lookup_substrate = lookup_migration::functions()
-            .into_iter()
-            .find(|function| function.signature == "kernel_lookup_migration_error(text,text,text)")
-            .expect("missing generated lookup migration substrate");
-        client
-            .batch_execute(&lookup_substrate.sql)
-            .map_err(|error| format!("install lookup migration substrate: {error:?}"))?;
 
         let base_v1 = previous_base();
         let overlay_v1 = tenant_overlay();
@@ -796,7 +786,6 @@ fn install_admin_overlay_runtime(database_url: &str) -> (postgres::Client, Strin
         ))
         .expect("create isolated admin recomposition schema");
     for signature in [
-        "kernel_lookup_has_typed_history(text,text,text)",
         "kernel_physical_identifier(text)",
         "kernel_canonical_json(jsonb)",
     ] {

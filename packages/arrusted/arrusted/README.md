@@ -239,3 +239,9 @@ const draft = await agentOps.apply({
   idempotencyKey: `draft-${run.run_id}`,
 });
 ```
+
+## Upgrading to 0.3
+
+- **Retired `queryVisibleSql` / arbitrary SQL workbench:** `QueryVisibleSql` and the `kernel_query_visible_sql` / `kernel_prepare_visible_query` SQL functions have been removed. Use typed reads on `createDataClient()` (`list`, `get`, `count`, `aggregate`, `history`) backed by `kernel_data_query`.
+- **Retired `canvas-host` `"protected"` Gateway mode & `policy/*` exports:** `CanvasAgentBinding` now supports only app-owned bearer authentication (`kind: "legacy"`), and `protectedHttpRequest` has been removed from `createPostgresDataContext`. Upgrading an existing database with `arrusted migrate` idempotently drops the retired `kernel_query_visible_sql`, `lookup_migration`, and `kernel_http_*` SQL functions and tables.
+- **Runtime release verification & Next.js tracing:** `nextAppConfig()` excludes migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js server tracing and scopes `assets/mcp-app.html` to `"/**/api/**"`. `verifyCheckedRelease()` memoizes in `NODE_ENV === "production"` and allows missing SQL assets by default unless `{ requireSqlAssets: true }` is passed.

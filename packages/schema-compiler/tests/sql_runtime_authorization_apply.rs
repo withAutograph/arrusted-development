@@ -149,6 +149,55 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
         client.batch_execute(&current_bundle).map_err(|error| {
             format!("restore current policy fixture bundle after replay: {error}")
         })?;
+        // Verify upgrading from the historical v52 bundle drops all retired 0.2.x RPCs and tables.
+        let leftover_retired_procs: Vec<String> = client
+            .query(
+                "select p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' \
+                 from pg_proc p join pg_namespace n on n.oid = p.pronamespace \
+                 where n.nspname = current_schema() \
+                   and (p.proname like 'kernel_http_%' \
+                     or p.proname like 'kernel_admit_http_%' \
+                     or p.proname like 'kernel_finish_http_%' \
+                     or p.proname like 'kernel_prune_expired_http_%' \
+                     or p.proname like '%visible_query%' \
+                     or p.proname like '%lookup_migration%' \
+                     or p.proname like '%lookup_storage_authority%' \
+                     or p.proname = 'kernel_lookup_has_typed_history') \
+                 order by 1",
+                &[],
+            )
+            .map_err(|error| format!("query retired pg_proc entries: {error}"))?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert!(
+            leftover_retired_procs.is_empty(),
+            "retired functions remained after upgrade: {leftover_retired_procs:?}"
+        );
+        let leftover_retired_tables: Vec<String> = client
+            .query(
+                "select tablename from pg_tables \
+                 where schemaname = current_schema() \
+                   and tablename in (\
+                     'kernel_http_operation_receipt', \
+                     'kernel_http_request_consumption', \
+                     'kernel_http_operation_admission', \
+                     'kernel_http_request_admission', \
+                     'lookup_migration_phase', \
+                     'lookup_migration_revision', \
+                     'lookup_storage_authority'\
+                   ) \
+                 order by 1",
+                &[],
+            )
+            .map_err(|error| format!("query retired pg_tables entries: {error}"))?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert!(
+            leftover_retired_tables.is_empty(),
+            "retired tables remained after upgrade: {leftover_retired_tables:?}"
+        );
         assert_ok(&call(
             &mut client,
             "kernel_bind_actor_membership",

@@ -605,11 +605,10 @@ historical transition coverage remains reproducible. Production HC installation
 does not call it. The checked HC
 bundle installs and reconciles its compiler-owned `kernel_tenant_isolation`
 policy transactionally, and failed installation rolls back partial schema
-objects. When a populated typed-lookup predecessor must be adopted, HC selects
-the required bootstrap tables and functions verbatim from the checked SQL
-manifest, lets `kernel_prepare_lookup_migration` stage the shadow copy, and
-then installs the exact bundle. Application code authors no backfill SQL and
-does not switch lookup read authority. The complete temporary compatibility register is in
+objects. Lookup models use generic lookup storage (`lookup_record` /
+`lookup_version`) directly; the legacy `lookup_migration` /
+`lookup_storage_authority` staging protocol has been retired. The complete
+temporary compatibility register is in
 [`schema-compiler.md`](schema-compiler.md#temporary-compatibility-register).
 
 Every `kernel_tenant_isolation` policy (and the session owner policy) requires
@@ -1163,14 +1162,9 @@ variants perform it at their own boundary. Because a caller-owned transaction
 can roll its drop back, every later entrypoint repeats the isolation step.
 Physical relation references remain schema-local and unqualified;
 schema-qualifying every generated catalog and model reference is not the V0
-isolation contract.
-
-`query_visible_sql` still removes workbench views after successful and rejected
-requests as defense in depth, and it drops prior views before preparing a
-repeated query. Callers must not rely on unrelated temporary views surviving a
-kernel or SQL-workbench call on the same connection. Tenant settings, forced
-RLS, the read-only query role, and tenant predicates on workbench views remain
-independent isolation layers.
+isolation contract. Arbitrary SQL workbench execution (`query_visible_sql` and
+its session-scoped temp-view cleanup helpers) has been retired; all reads go
+through the structured `kernel_data_query` and generated read RPCs.
 
 Mainline reads select `stage = 'mainline'` rows covering an as-of date and join their owning mainline change sets. The shared semantic precedence is:
 
@@ -1178,14 +1172,7 @@ Mainline reads select `stage = 'mainline'` rows covering an as-of date and join 
 2. tombstone, then untombstone, then ordinary value; and
 3. greatest `change_set.applied_order`.
 
-Version UUIDs are defensive final sort keys only. `created_at`, `applied_at`, and wall-clock order have no visibility authority. Direct/list reads, record and relation visibility, previous-snapshot overlays, query-visible temporary views, next-boundary selection, history/diffs, draft composition, approval, and revert all use this precedence. A mainline or reverted version whose owning change set is missing, non-mainline, or missing `applied_order` fails as storage drift.
-
-Query-visible temporary relations exist only for the lifetime of one
-`query_visible_sql` request. The kernel removes all current-session temporary
-views after either a successful or rejected query before returning the
-connection to its caller. A later read, history, diff, apply, or revert on that
-same connection therefore resolves unqualified record/version names to the
-canonical materialized tables, never to a query-only tenant/as-of projection.
+Version UUIDs are defensive final sort keys only. `created_at`, `applied_at`, and wall-clock order have no visibility authority. Direct/list reads, record and relation visibility, previous-snapshot overlays, next-boundary selection, history/diffs, draft composition, approval, and revert all use this precedence. A mainline or reverted version whose owning change set is missing, non-mainline, or missing `applied_order` fails as storage drift.
 
 Draft reads are explicit by `change_set_id`, with one exception: a data query
 with `include_pending_drafts` previews every pending draft over mainline (see
@@ -1394,7 +1381,7 @@ replaced.
 Every committed new revision (create, duplicate and each mutation; never a
 receipt replay) notifies channel `kernel_work_session` with
 `<customer>:<session id>:<revision>` and no session data.
-`workSessionEventsResponse` (`packages/canvas-host/policy/verified-data-context.ts`) streams one session's
+`workSessionEventsResponse` (`packages/canvas-host/work-session-events.ts`) streams one session's
 revisions as Server-Sent Events to a verified human: it listens on its own
 direct connection, then reads the session without its overlay as that human,
 so a session the human cannot read never streams, and forwards only that
@@ -1752,31 +1739,34 @@ mutations are denied. This scope check applies independently of model policy.
 sets transaction-local bindings, clearing earlier connection settings first.
 Omitting or replaying an old binding is denied for protected scopes.
 
-## Protected HTTP mutation replay
+## Request transactions & retired HTTP mutation replay
 
-Protected runtime mutations require a verifier-produced HTTP request descriptor
-with issuer, audience, target, method, JTI, and a signed raw-body SHA-256 checked
-against the actual forwarded request bytes. The trusted mutation consumer also
-supplies a separate SHA-256 of its normalized action payload. A computed payload
-digest is not a verified signed-body claim. Reads do not consume a nonce.
+`createPostgresDataContext` exposes `requestTransaction(run)` so one Server
+Action may perform multiple generated operations in a single PostgreSQL
+transaction. Nested generated operations reuse the active connection.
+Application idempotency keys require equivalent canonical writes across retries.
 
-`createPostgresDataContext` snapshots `protectedHttpRequest` and exposes
-`requestTransaction(run)`. `withPostgresDataContext(input, run)` wraps one entire
-Server Action in that transaction. Nested generated operations reuse its actual
-connection; ordered mutations are serialized. The shared context also supplies
-stable generated create IDs for an exact nonce/request retry. Application
-idempotency keys still require equivalent canonical writes across different
-HTTP requests.
+The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
+`protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
+All canonical write RPCs retain their direct `kernel_request_marked_agent()`
+guards so agent-marked transactions remain restricted to working sessions and
+draft thread replies.
 
-App-owned request and ordered operation admission records survive business
-rollback. They bind the physical session principal, app, organization, actor,
-role, fence, verified request identity, signed body digest, and normalized
-payload digest. Admission uses separate runtime-only autocommit connections,
-including with a single-connection business pool. Changed body, identity, or
-previously admitted operation order is refused after rollback as well as commit.
-Nonce consumption and mutation receipts commit atomically with business effects;
-rollback permits an exact retry. Concurrent duplicate consumption serializes
-inside PostgreSQL. These are business request records, not an operator journal.
+### Runtime release verification & Next.js tracing
+
+`verifyCheckedRelease(releaseDirectory, sourceCue, { requireSqlAssets })`
+verifies the checked release manifest and member checksums. In
+`NODE_ENV === "production"`, successful verification is memoized in-process per
+`(releaseDirectory, sourceCue, requireSqlAssets)`; outside production the cache
+is bypassed so local rebuilds and tamper tests always re-read disk.
+`requireSqlAssets` defaults to `false` so serverless runtimes can exclude
+migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js tracing
+(`outputFileTracingExcludes` in `nextAppConfig`), while still verifying their
+checksums whenever present on disk and requiring them when `requireSqlAssets:
+true` (such as during release installation). `nextAppConfig` scopes
+`assets/mcp-app.html` tracing to `"/**/api/**"` so `/api/mcp`,
+`/<appId>/api/mcp`, and future `/api/arrusted/[...all]` handlers include it
+without bloating UI/RSC routes.
 
 Exact committed `kernel_apply_change_set` (including its caller-owned transaction
 variant) retries with an idempotency key re-enter the existing `change_set`

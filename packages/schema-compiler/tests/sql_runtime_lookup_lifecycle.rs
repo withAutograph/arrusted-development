@@ -62,20 +62,6 @@ impl LookupFixture {
             .expect("install lookup SQL");
         let revision_id = activate(&mut client, &active_schema);
         activate(&mut client, &schema("tenant_b"));
-        client
-            .batch_execute(
-                r#"
-                insert into lookup_storage_authority(
-                  app_id,customer_id,model_id,schema_hash,authority,
-                  legacy_record_table,legacy_version_table,activated_at
-                )
-                select 'lookup_lifecycle_app',customer_id,model_id,repeat('a',64),'generic',
-                       model_id || '_record',model_id || '_version',now()
-                from (values ('tenant_a'),('tenant_b')) tenants(customer_id)
-                cross join (values ('region'),('department')) models(model_id)
-                "#,
-            )
-            .expect("activate generic lookup authority for lifecycle fixtures");
 
         trusted_human::bind(&mut client, APP_ID, "tenant_a", "lookup-admin");
         trusted_human::bind(&mut client, APP_ID, "tenant_a", "lookup-tester");
@@ -666,72 +652,4 @@ fn generic_lookup_visible_tokens_guard_mainline_updates() {
     let current = fixture.ok("kernel_read_visible_record", read);
     assert_ne!(current["version_id"], initial["version_id"]);
     assert_eq!(current["values"]["name"]["value"], "Updated");
-}
-
-#[test]
-fn protected_lookup_availability_replays_canonical_receipt_and_hydration_reads_without_nonce() {
-    let Some(mut fixture) = LookupFixture::connect() else {
-        return;
-    };
-    let record_id = Uuid::new_v4();
-    fixture.client.execute("insert into lookup_record(app_id,customer_id,model_id,id) values($1,'tenant_a','region',$2)", &[&APP_ID,&record_id]).unwrap();
-    fixture.apply("tenant_a","mainline","protected-region-create",json!([{"model_id":"region","record_key":record_key(record_id),"effective_start":"2026-08-05","values":{"name":text("Protected region")}}]));
-    let principal: String = fixture
-        .client
-        .query_one("select session_user::text", &[])
-        .unwrap()
-        .get(0);
-    fixture.ok("kernel_bind_principal_scope",json!({"principal_name":principal,"capability":"runtime","app_id":APP_ID,"customer_id":"tenant_a","actor_binding_required":true}));
-    fixture.ok("kernel_bind_actor_membership",json!({"principal_name":principal,"app_id":APP_ID,"customer_id":"tenant_a","actor_id":"lookup-admin","actor_kind":"human","role":"member","active":true,"fence_generation":1}));
-    fixture.client.batch_execute("set kernel.actor_id='lookup-admin'; set kernel.actor_role='member'; set kernel.actor_fence_generation='1'").unwrap();
-    let now: i64 = fixture
-        .client
-        .query_one(
-            "select floor(extract(epoch from clock_timestamp()))::bigint",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    let descriptor = json!({"jti":"lookup-retire-request","issuer":"https://gateway.fixture","audience":APP_ID,"method":"POST","target":"/lookup/action","bodySha256":"A".repeat(43),"payloadSha256":"A".repeat(43),"expiresAt":now+240});
-    let request = json!({"app_id":APP_ID,"customer_id":"tenant_a","model_id":"region","record_id":record_id,"availability":"retired","effective_start":"2026-08-06","schema_revision_id":fixture.revision_id,"actor_id":"lookup-admin","idempotency_key":"protected-region-retire","reason":"retire once"});
-    fixture.ok("kernel_admit_http_operation",json!({"app_id":APP_ID,"customer_id":"tenant_a","actor_id":"lookup-admin","actor_kind":"human","role":"member","fence_generation":1,"http_request":descriptor,"operation":"kernel_lookup_set_availability","sequence":1,"payload":request}));
-    fixture.client.execute("select set_config('kernel.http_jti',$1,false),set_config('kernel.http_descriptor',$2,false),set_config('kernel.http_sequence','1',false)", &[&"lookup-retire-request",&descriptor.to_string()]).unwrap();
-    fixture.client.batch_execute("begin").unwrap();
-    let first = fixture.ok("kernel_lookup_set_availability", request.clone());
-    fixture.ok(
-        "kernel_finish_http_request",
-        json!({"app_id":APP_ID,"customer_id":"tenant_a","operation_count":1}),
-    );
-    let receipt_rows: Value=fixture.client.query_one("select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from kernel_http_operation_receipt r",&[]).unwrap().get(0);
-    assert_eq!(
-        receipt_rows[0]["change_set_id"], first["id"],
-        "{receipt_rows}"
-    );
-    let key_rows: Value=fixture.client.query_one("select coalesce(jsonb_agg(jsonb_build_object('id',id,'key',idempotency_key)), '[]'::jsonb) from change_set where idempotency_key='protected-region-retire'",&[]).unwrap().get(0);
-    assert_eq!(key_rows[0]["id"], first["id"], "{key_rows}");
-    fixture.client.batch_execute("commit; begin").unwrap();
-    let replay = fixture.ok("kernel_lookup_set_availability", request);
-    fixture.ok(
-        "kernel_finish_http_request",
-        json!({"app_id":APP_ID,"customer_id":"tenant_a","operation_count":1}),
-    );
-    fixture.client.batch_execute("commit").unwrap();
-    assert_eq!(first, replay);
-    let count: i64 = fixture
-        .client
-        .query_one(
-            "select count(*) from change_set where idempotency_key='protected-region-retire'",
-            &[],
-        )
-        .unwrap()
-        .get(0);
-    assert_eq!(count, 1);
-    fixture
-        .client
-        .batch_execute(
-            "reset kernel.http_jti; reset kernel.http_descriptor; reset kernel.http_sequence",
-        )
-        .unwrap();
-    let hydrated=fixture.ok("kernel_lookup_hydrate",json!({"app_id":APP_ID,"customer_id":"tenant_a","as_of":"2026-08-07","references":[{"model_id":"region","record_id":record_id}]}));
-    assert_eq!(hydrated.as_array().unwrap().len(), 1);
 }

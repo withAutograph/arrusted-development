@@ -532,29 +532,13 @@ fn artifacts_and_rust_runtime_boundary_are_explicit() {
             artifact.kind == SqlArtifactKind::Function && artifact.name == signature
         }));
     }
-    let history = manifest
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.name == "kernel_lookup_has_typed_history(text,text,text)")
-        .expect("shared typed history reader");
-    let history_sql = history.sql.to_ascii_lowercase();
-    assert!(history_sql.contains("stable\nsecurity invoker"));
-    assert!(history_sql.contains("select exists(select 1"));
-    assert!(history_sql.contains("where app_id=$1 and customer_id=$2"));
-    for write in [
-        "insert ",
-        "update ",
-        "delete ",
-        "alter ",
-        "drop ",
-        "truncate ",
-        "set_config(",
-    ] {
-        assert!(
-            !history_sql.contains(write),
-            "typed history helper must only read: {write}"
-        );
-    }
+    assert!(
+        manifest
+            .artifacts
+            .iter()
+            .all(|artifact| artifact.name != "kernel_lookup_has_typed_history(text,text,text)"),
+        "retired typed history helper must not be emitted"
+    );
     let execute = manifest
         .artifacts
         .iter()

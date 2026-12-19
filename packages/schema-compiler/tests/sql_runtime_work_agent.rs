@@ -247,44 +247,6 @@ fn the_mark_cannot_make_a_membership_agent_human() {
 }
 
 #[test]
-fn human_callers_keep_the_protected_request_protocol() {
-    let Some(mut f) = Fixture::new() else { return };
-    f.actor("human");
-    assert_ok(&f.create());
-    f.client
-        .batch_execute("reset session authorization; update kernel_principal_scope set actor_binding_required=true; update kernel_actor_membership set fence_generation=1")
-        .unwrap();
-    let fence: i64 = f
-        .client
-        .query_one(
-            "select fence_generation from kernel_actor_membership where principal_name=$1 and actor_id='human'",
-            &[&f.principal],
-        )
-        .unwrap()
-        .get(0);
-    f.actor("human");
-    f.client
-        .batch_execute(&format!(
-            "set kernel.actor_role='editor'; set kernel.actor_fence_generation='{fence}'"
-        ))
-        .unwrap();
-    // A human mutation without a verified request is refused.
-    let refused = stage(&mut f, "human", json!([change("score", "12")]));
-    assert_error(&refused, "authorization_denied");
-    assert_eq!(
-        refused["error"]["details"][0]["code"], "http_request_required",
-        "{refused}"
-    );
-    // The marked agent context stages last-write-wins, without the protocol.
-    mark(&mut f, Some(TURN));
-    let staged = stage(&mut f, "agent", json!([change("score", "12")]));
-    assert_ok(&staged);
-    let restaged = f.work(json!({"operation":"stage","changes":[change("score", "12")]}));
-    assert_ok(&restaged);
-    assert_error(&apply(&mut f, "mainline"), "authorization_denied");
-}
-
-#[test]
 fn agent_staging_stamps_the_context_turn_and_restaging_moves_it() {
     let Some(mut f) = Fixture::new() else { return };
     f.actor("human");
@@ -630,30 +592,24 @@ fn marked_caller_cannot_approve_or_revert_in_a_policy_less_scope_even_past_the_g
         &f.call("kernel_revert_change_set", revert.clone()),
         "authorization_denied",
     );
-    // The bodies refuse it too, outside the declared-policy block: the
-    // installer owner reaches them without the guard.
+    // The owner path refuses marked agents too, outside the declared-policy block.
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
-    for (function, request, message) in [
-        (
-            "kernel_http_body_approve_draft_change_set",
-            approve.clone(),
-            "Draft approval requires human authority",
-        ),
-        (
-            "kernel_http_body_revert_change_set",
-            revert.clone(),
-            "Revert requires human authority",
-        ),
+    for (function, request) in [
+        ("kernel_approve_draft_change_set", approve.clone()),
+        ("kernel_revert_change_set", revert.clone()),
     ] {
         let refused = f.call(function, request);
         assert_error(&refused, "authorization_denied");
-        assert_eq!(refused["error"]["message"], message, "{refused}");
+        assert_eq!(
+            refused["error"]["details"][0]["code"], "agent_canonical_write_forbidden",
+            "{refused}"
+        );
     }
     // Unmarked, the same owner path approves.
     unmark(&mut f);
-    assert_ok(&f.call("kernel_http_body_approve_draft_change_set", approve));
+    assert_ok(&f.call("kernel_approve_draft_change_set", approve));
 }
 
 #[test]

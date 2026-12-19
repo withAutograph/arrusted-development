@@ -708,11 +708,8 @@ describe("createAppRoutes & gridSchema", () => {
       },
     });
     expect(merged.outputFileTracingIncludes).toEqual({
-      "/*": [
-        "./.generated/release/**/*",
-        "./node_modules/arrusted/assets/mcp-app.html",
-        "./custom-assets/**/*",
-      ],
+      "/*": ["./.generated/release/**/*", "./schema/**/*.cue", "./custom-assets/**/*"],
+      "/**/api/**": ["./node_modules/arrusted/assets/mcp-app.html"],
       "/api/export": ["./templates/**/*"],
     });
   });

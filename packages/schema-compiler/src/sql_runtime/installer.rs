@@ -534,38 +534,6 @@ create table if not exists kernel_principal_scope (
 alter table kernel_principal_scope
   add column if not exists actor_binding_required boolean not null default false;
 
-create table if not exists kernel_http_request_admission (
-  principal_name name not null, app_id text not null, customer_id text not null,
-  jti text not null, identity jsonb not null, expires_at bigint,
-  primary key (principal_name,app_id,customer_id,jti)
-);
-alter table kernel_http_request_admission add column if not exists expires_at bigint;
-create index if not exists kernel_http_request_admission_expiry_scope_idx
-  on kernel_http_request_admission(principal_name,app_id,customer_id,expires_at)
-  where expires_at is not null;
-create table if not exists kernel_http_operation_admission (
-  principal_name name not null, app_id text not null, customer_id text not null,
-  jti text not null, sequence bigint not null check(sequence>0),
-  operation text not null, fingerprint text not null,
-  primary key(principal_name,app_id,customer_id,jti,sequence),
-  foreign key(principal_name,app_id,customer_id,jti) references kernel_http_request_admission
-);
-create table if not exists kernel_http_request_consumption (
-  principal_name name not null, app_id text not null, customer_id text not null,
-  jti text not null, owner_xid xid8 not null, executing boolean not null default false, executing_xid xid8,
-  operation_count bigint,
-  primary key(principal_name,app_id,customer_id,jti),
-  foreign key(principal_name,app_id,customer_id,jti) references kernel_http_request_admission
-);
-alter table kernel_http_request_consumption add column if not exists executing_xid xid8;
-create table if not exists kernel_http_operation_receipt (
-  principal_name name not null, app_id text not null, customer_id text not null,
-  jti text not null, sequence bigint not null,
-  change_set_id bigint,
-  primary key(principal_name,app_id,customer_id,jti,sequence),
-  foreign key(principal_name,app_id,customer_id,jti,sequence) references kernel_http_operation_admission
-);
-
 alter table schema_installation_revision
   add column if not exists seed_change_sets jsonb not null default '[]';
 
@@ -4571,38 +4539,9 @@ begin
     update schema_installation_revision as sir
     set activated_at = now()
     where sir.schema_revision_id = installer_tenant_activation.schema_revision_id;
-    for model_json in
-      select value from jsonb_array_elements(coalesce(prepared.schema_json->'models', '[]'::jsonb)) item(value)
-      where coalesce(value->>'kind', 'entity') = 'lookup'
-      order by value->>'id'
-    loop
-      model_id := model_json->>'id';
-      has_typed_history := kernel_lookup_has_typed_history(
-        installer_tenant_activation.app_id,
-        installer_tenant_activation.customer_id,
-        model_id
-      );
-      if not has_typed_history
-      then
-        insert into lookup_storage_authority(
-          app_id, customer_id, model_id, schema_hash, authority,
-          legacy_record_table, legacy_version_table, activated_at
-        ) values (
-          installer_tenant_activation.app_id,
-          installer_tenant_activation.customer_id,
-          model_id,
-          prepared.schema_hash,
-          'generic',
-          'lookup_record',
-          'lookup_version',
-          now()
-        )
-        on conflict on constraint lookup_storage_authority_pkey do nothing;
-      end if;
-    end loop;
     -- Seed defaults can reference lookup identities retained by entity history.
-    -- Reconcile those value-free generic shells after lookup authority is
-    -- established and before generated seed writes validate their FKs.
+    -- Reconcile those value-free generic shells before generated seed writes
+    -- validate their FKs.
     perform kernel_reconcile_lookup_foreign_key_targets(
       installer_tenant_activation.app_id,
       installer_tenant_activation.customer_id
@@ -4753,9 +4692,6 @@ begin
   end loop;
 
   foreach entrypoint in array array[
-    'kernel_admit_http_request(jsonb)',
-    'kernel_admit_http_operation(jsonb)',
-    'kernel_finish_http_request(jsonb)',
     'kernel_apply_change_set(jsonb)',
     'kernel_resolve_source_identities(jsonb)',
     'kernel_apply_change_set_in_transaction(jsonb)',
@@ -4781,8 +4717,6 @@ begin
     'kernel_read_visible_records_by_model(jsonb)',
     'kernel_data_query(jsonb)',
     'kernel_work_session(jsonb)',
-    'kernel_query_visible_sql(jsonb)',
-    'kernel_prepare_visible_query(jsonb)',
     'kernel_change_set_diff(jsonb)',
     'kernel_field_history(jsonb)',
     'kernel_recent_activity(jsonb)',
@@ -4804,20 +4738,6 @@ begin
     execute format('alter function %I.%s security definer', schema_name, entrypoint);
     execute format('grant execute on function %I.%s to %I', schema_name, entrypoint, runtime_role);
   end loop;
-
-  if to_regprocedure(format('%I.kernel_cleanup_visible_query()', schema_name)) is null then
-    raise exception using
-      errcode = '42883',
-      message = 'required runtime entrypoint kernel_cleanup_visible_query() is missing';
-  end if;
-  execute format(
-    'alter function %I.kernel_cleanup_visible_query() security invoker',
-    schema_name
-  );
-  execute format(
-    'grant execute on function %I.kernel_cleanup_visible_query() to %I',
-    schema_name, runtime_role
-  );
 
   foreach entrypoint in array array[
     'kernel_dry_run_tenant_schema_revision(jsonb)',
@@ -4860,16 +4780,6 @@ begin
     execute format('revoke all privileges on all tables in schema %I from %I', schema_name, query_role);
     execute format('revoke all privileges on all sequences in schema %I from %I', schema_name, query_role);
     execute format(
-      'alter function %I.kernel_validate_visible_query(jsonb) set search_path to pg_temp, %I, pg_catalog',
-      schema_name, schema_name
-    );
-    execute format(
-      'alter function %I.kernel_validate_visible_query(text) set search_path to pg_temp, %I, pg_catalog',
-      schema_name, schema_name
-    );
-    execute format('grant execute on function %I.kernel_validate_visible_query(jsonb) to %I', schema_name, query_role);
-    execute format('grant execute on function %I.kernel_validate_visible_query(text) to %I', schema_name, query_role);
-    execute format(
       'alter function %I.kernel_principal_scope_authorized(text,text,text,text) security definer',
       schema_name
     );
@@ -4878,6 +4788,84 @@ begin
       schema_name, query_role
     );
   end if;
+
+  -- Clean up retired 0.2.x SQL entrypoints and tables on upgrade so upgraded
+  -- databases do not retain dead RPCs in pg_proc or obsolete gateway/migration tables.
+  foreach entrypoint in array array[
+    'kernel_query_visible_sql(jsonb)',
+    'kernel_prepare_visible_query(jsonb)',
+    'kernel_prepare_visible_query_unchecked(jsonb)',
+    'kernel_read_guarded_prepare_visible_query(jsonb)',
+    'kernel_validate_visible_query(jsonb)',
+    'kernel_validate_visible_query(text)',
+    'kernel_cleanup_visible_query()',
+    'kernel_cleanup_generated_visible_query()',
+    'kernel_lookup_has_typed_history(text,text,text)',
+    'kernel_read_assert_lookup_storage_authority(text,text,text)',
+    'kernel_apply_assert_lookup_storage_authority(text,text,text)',
+    'kernel_draft_assert_lookup_storage_authority(text,text,text)',
+    'kernel_draft_assert_schema_lookup_authority(jsonb,text,text)',
+    'kernel_lookup_migration_error(text,text,text)',
+    'kernel_lookup_migration_block_legacy_write()',
+    'kernel_lookup_migration_mark_generic_write()',
+    'kernel_lookup_migration_model_evidence(text,text,text,jsonb)',
+    'kernel_lookup_migration_snapshot(jsonb,jsonb)',
+    'kernel_lookup_storage_authority_error(text,text,text)',
+    'kernel_prepare_lookup_migration(jsonb)',
+    'kernel_validate_lookup_migration(jsonb)',
+    'kernel_activate_lookup_migration(jsonb)',
+    'kernel_lookup_migration_status(jsonb)',
+    'kernel_admit_http_request(jsonb)',
+    'kernel_admit_http_operation(jsonb)',
+    'kernel_http_mutation_guard(jsonb,text)',
+    'kernel_http_mutation_record(jsonb,jsonb,jsonb)',
+    'kernel_finish_http_request(jsonb)',
+    'kernel_prune_expired_http_requests()',
+    'kernel_prune_expired_http_requests(text,text)',
+    'kernel_http_body_apply_change_set(jsonb)',
+    'kernel_http_body_apply_change_set_in_transaction(jsonb)',
+    'kernel_http_body_update_draft_notes(jsonb)',
+    'kernel_http_body_discard_draft_change_set(jsonb)',
+    'kernel_http_body_replace_draft_change_set(jsonb)',
+    'kernel_http_body_approve_draft_change_set(jsonb)',
+    'kernel_http_body_revert_change_set(jsonb)',
+    'kernel_http_body_lookup_set_availability(jsonb)',
+    'kernel_http_body_lookup_transfer_alias(jsonb)',
+    'kernel_http_body_record_agent_run(jsonb)',
+    'kernel_http_body_update_agent_run_status(jsonb)'
+  ] loop
+    execute format('drop function if exists %I.%s cascade', schema_name, entrypoint);
+  end loop;
+
+  -- Fail closed if an upgraded database still has non-generic lookup storage authority
+  -- before dropping the retired lookup_storage_authority table.
+  if to_regclass(format('%I.lookup_storage_authority', schema_name)) is not null then
+    declare
+      has_non_generic_lookup_authority boolean := false;
+    begin
+      execute format(
+        'select exists(select 1 from %I.lookup_storage_authority where authority is distinct from ''generic'')',
+        schema_name
+      ) into has_non_generic_lookup_authority;
+      if has_non_generic_lookup_authority then
+        raise exception using
+          errcode = 'P0001',
+          message = 'lookup_storage_authority contains non-generic rows; migrate lookup authority to generic before upgrading to 0.3';
+      end if;
+    end;
+  end if;
+
+  foreach entrypoint in array array[
+    'kernel_http_operation_receipt',
+    'kernel_http_request_consumption',
+    'kernel_http_operation_admission',
+    'kernel_http_request_admission',
+    'lookup_migration_phase',
+    'lookup_migration_revision',
+    'lookup_storage_authority'
+  ] loop
+    execute format('drop table if exists %I.%I', schema_name, entrypoint);
+  end loop;
 end;
 $kernel$;
 "#;
