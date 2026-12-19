@@ -1811,7 +1811,7 @@ begin
     from jsonb_array_elements(schema_json->'models') model(value)
     where model.value->>'id' = requested_model_id;
     if requested_model is null then
-      return jsonb_build_object('ok', true, 'data', entries_json);
+      raise exception 'record_target_missing: model `%` is not declared in active schema', requested_model_id;
     end if;
     -- Keep invalid revert references in the candidate set so authorized drift still surfaces.
     candidates_sql := candidates_sql || format($query$

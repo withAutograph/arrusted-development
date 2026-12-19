@@ -1047,12 +1047,21 @@ fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
     .expect("limited model-scoped activity");
     assert_eq!(first, &expected[..1]);
 
-    request.model_id = Some(ModelId::from("unknown"));
-    let unknown: Vec<RecentActivityEntry> = call_generated_sql(
+    request.source_kinds = vec!["unmatched".into()];
+    let empty: Vec<RecentActivityEntry> = call_generated_sql(
         &mut db.client,
         GeneratedSqlFunction::RecentActivity,
         &request,
     )
-    .expect("activity for an unknown model");
-    assert!(unknown.is_empty());
+    .expect("no matching activity for a declared model");
+    assert!(empty.is_empty());
+
+    request.model_id = Some(ModelId::from("unknown"));
+    let error = call_generated_sql::<Vec<RecentActivityEntry>>(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect_err("an undeclared model must not look like an empty history");
+    assert_eq!(error.into_envelope().code, "record_target_missing");
 }
