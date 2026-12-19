@@ -11,8 +11,9 @@ export type DatabaseTarget = {
   migratorRole: string;
 };
 type ConnectionPurpose = "migrator" | "runtime";
+const identityMismatch = "protected_installer_identity_mismatch";
 const reject = (): never => {
-  throw new Error("protected_installer_identity_mismatch");
+  throw new Error(identityMismatch);
 };
 
 /** Validate a direct connection before pg can apply query-string endpoint overrides. */
@@ -66,11 +67,18 @@ export async function verifyDatabaseConnection(
   )
     reject();
   if (purpose === "migrator") {
+    // USAGE requires inherited privileges, but reports true for any superuser.
     const owner = await client.query(
-      "select pg_get_userbyid(datdba) as owner from pg_database where datname=current_database()",
+      `select d.datdba = r.oid or
+         (not r.rolsuper and pg_catalog.pg_has_role(r.oid, d.datdba, 'USAGE')) as owns_database
+       from pg_catalog.pg_database d cross join pg_catalog.pg_roles r
+       where d.datname = pg_catalog.current_database() and r.rolname = current_user`,
     );
-    if (owner.rows[0]?.owner !== resource.migratorRole) reject();
-    return;
+    if (owner.rows[0]?.owns_database !== true) {
+      throw new Error(
+        `${identityMismatch}: The connected migration login must own the database or inherit the database owner's privileges. Superusers must own the database directly.`,
+      );
+    }
   }
 }
 

@@ -193,7 +193,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 
 | Variable | Required for | Purpose |
 | --- | --- | --- |
-| `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | Owner-privileged PostgreSQL connection used to install/upgrade kernel and auth tables. |
+| `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | PostgreSQL login that owns the database or, for a non-superuser, inherits the owner role's privileges. Used to install or upgrade kernel and auth tables. |
 | `APP_DATABASE_URL` | Runtime + `migrate` | Least-privilege runtime PostgreSQL connection used by the web app (password ≥ 32 chars). |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
