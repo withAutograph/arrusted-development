@@ -1120,6 +1120,15 @@ async function reconcileNonHumanActors(
   }
 }
 
+export function declaredAuthTableNames(auth: string): string[] {
+  // The packaged Auth DDL starts each table declaration on its own line.
+  const declarations =
+    /^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?"((?:[^"\r\n]|"")+)"\s*\(/gimu;
+  return [
+    ...new Set(Array.from(auth.matchAll(declarations), (match) => match[1]!.replaceAll('""', '"'))),
+  ];
+}
+
 async function bindRuntime(
   client: PoolClient,
   artifact: Artifact,
@@ -1184,9 +1193,7 @@ async function bindRuntime(
       );
     }
   }
-  const authTableNames = [
-    ...new Set([...auth.matchAll(/create table "([^"]+)"/gu)].map((match) => match[1]!)),
-  ];
+  const authTableNames = declaredAuthTableNames(auth);
   if (input.authRole) {
     const existingSchemaAuthOwners = await findAuthorizedAuthLogins(
       client,
@@ -1328,9 +1335,7 @@ async function bindRuntime(
   }
   if (input.authRole) {
     // Only Better Auth's owned tables in this app's authSchema; never grant direct writes to generated model tables.
-    const tables = [...auth.matchAll(/create table "([^"]+)"/gu)].map(
-      (match) => `${quote(authSchema)}.${quote(match[1]!)}`,
-    );
+    const tables = authTableNames.map((table) => `${quote(authSchema)}.${quote(table)}`);
     await client.query(
       `grant usage on schema ${quote(authSchema)} to ${quote(input.authRole)}; grant select, insert, update, delete on ${tables.join(",")} to ${quote(input.authRole)}`,
     );
