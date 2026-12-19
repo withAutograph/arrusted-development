@@ -1755,13 +1755,13 @@ as $kernel$
 declare
   app_id text;
   customer_id text;
+  requested_model_id text;
   requested_limit bigint;
   statuses text[];
   source_kinds text[];
   schema_json jsonb;
   activity_row record;
   model_json jsonb;
-  model_identifier text;
   version_table text;
   model_filter text;
   version_change_set_id bigint;
@@ -1778,6 +1778,7 @@ begin
   end if;
   app_id := request->>'app_id';
   customer_id := request->>'customer_id';
+  requested_model_id := request->>'model_id';
   requested_limit := least(greatest(coalesce((request->>'limit')::bigint, 50), 1), 100);
   select coalesce(array_agg(status.value order by status.ordinal), array[]::text[])
   into statuses
@@ -1792,6 +1793,11 @@ begin
   if policy_declared then
     perform kernel_policy_request_actor(app_id, customer_id);
   end if;
+  if requested_model_id is not null
+    and not (schema_json->'models' @> jsonb_build_array(jsonb_build_object('id', requested_model_id))) then
+    return jsonb_build_object('ok', true, 'data', entries_json);
+  end if;
+  <<candidates>>
   for activity_row in
     select id, status, actor_id, source_kind, source_ref, change_type_id, notes, created_at, applied_at
     from change_set
@@ -1800,7 +1806,7 @@ begin
       and status = any(statuses)
       and (cardinality(source_kinds) = 0 or source_kind = any(source_kinds))
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
-    limit case when policy_declared then null else requested_limit end
+    limit case when policy_declared or requested_model_id is not null then null else requested_limit end
   loop
     if policy_declared then
       access := kernel_policy_change_set_authorize(app_id, customer_id, activity_row.id, 'read', policy_snapshot);
@@ -1819,11 +1825,14 @@ begin
       version_change_set_id := activity_row.id;
     end if;
     touched_count := 0;
-    for model_json in select model.value from jsonb_array_elements(schema_json->'models') model(value) loop
+    -- Count the requested model first so unrelated events can skip the remaining models.
+    for model_json in
+      select model.value from jsonb_array_elements(schema_json->'models') model(value)
+      order by (model.value->>'id' = requested_model_id) desc
+    loop
       if model_json->>'kind'='lookup' then
         version_table:='lookup_version'; model_filter:=format(' and model_id=%L',model_json->>'id');
       else
-        model_identifier := kernel_read_physical_identifier(model_json->>'id');
         version_table := kernel_read_physical_identifier((model_json->>'id') || '_version');
         model_filter:='';
       end if;
@@ -1833,6 +1842,7 @@ begin
         model_filter || case when activity_row.source_kind = 'revert' then ' and stage = ''reverted''' else '' end
       );
       execute query_sql using app_id, customer_id, version_change_set_id into model_count;
+      continue candidates when model_json->>'id' = requested_model_id and model_count = 0;
       touched_count := touched_count + model_count;
     end loop;
     entries_json := entries_json || jsonb_build_array(jsonb_build_object(

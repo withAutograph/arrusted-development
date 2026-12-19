@@ -208,6 +208,7 @@ fn render_contract_wire_types(output: &mut String) {
         output,
         "AppId",
         "CustomerId",
+        "ModelId",
         "ChangeTypeId",
         "number | null",
     );
@@ -785,6 +786,7 @@ fn render_recent_activity_types(
     output: &mut String,
     app_id_type: &str,
     customer_id_type: &str,
+    model_id_type: &str,
     change_type_id_type: &str,
     limit_type: &str,
 ) {
@@ -794,6 +796,7 @@ fn render_recent_activity_types(
         &[
             field("app_id", app_id_type),
             field("customer_id", customer_id_type),
+            optional_field("model_id", &format!("{model_id_type} | null")),
             optional_field("limit", limit_type),
             optional_field("statuses", "ChangeSetStatus[]"),
             optional_field("source_kinds", "string[]"),
@@ -1841,6 +1844,7 @@ fn assert_contract_shapes() {
         let RecentActivityRequest {
             app_id: _,
             customer_id: _,
+            model_id: _,
             limit: _,
             statuses: _,
             source_kinds: _,

@@ -494,6 +494,12 @@ fn generic_lookup_drafts_reads_audit_labels_and_retirement_are_model_and_tenant_
         fixture.revision_id
     );
     let retirement_id = retirement_result.id;
+    let lookup_activity = fixture.ok(
+        "kernel_recent_activity",
+        json!({"app_id":APP_ID,"customer_id":"tenant_a","model_id":"region","limit":1}),
+    );
+    assert_eq!(lookup_activity[0]["change_set_id"], retirement_id);
+    assert_eq!(lookup_activity[0]["touched_record_count"], 1);
     let lifecycle_diff = fixture.ok(
         "kernel_change_set_diff",
         json!({

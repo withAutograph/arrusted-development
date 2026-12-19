@@ -1186,7 +1186,13 @@ History APIs derive from version rows and change_set metadata:
 
 - `change_set_diff(change_set_id)`
 - `field_history(model_id, record_id, field_id?, as_of?, limit?)`
-- `recent_activity(scope, limit)`
+- `recent_activity(scope, limit?, model_id?)`
+
+`recent_activity` applies its optional `model_id` filter before the limit,
+alongside the existing status, source-kind and history authorization filters.
+A matching entry includes the same metadata and count of touched records
+across all of its models as it does in the unfiltered feed. Revert entries
+match the models of the reverted versions. An unknown model has no matches.
 
 `change_set_diff` returns one entry per touched version row, not one entry per record id, because a single change_set may contain multiple effective-start entries for the same record. Each record diff reports declared-field changes in `fields` and custom-field changes in `custom_fields`; request projection filters both lists by `field_id`. A revert change_set is audit-only; diffing it resolves `source_ref` to the target change_set and returns the reverse effect without creating revert-owned version rows.
 
