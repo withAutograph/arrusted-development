@@ -1754,9 +1754,12 @@ draft thread replies.
 
 `verifyCheckedRelease(releaseDirectory, sourceCue, { requireSqlAssets })`
 verifies the checked release manifest and member checksums. In
-`NODE_ENV === "production"`, successful verification is memoized in-process per
-`(releaseDirectory, sourceCue, requireSqlAssets)`; outside production the cache
-is bypassed so local rebuilds and tamper tests always re-read disk.
+`NODE_ENV === "production"`, successful runtime verification
+(`requireSqlAssets: false`) is memoized in-process per
+`(releaseDirectory, sourceCue)`; strict installation checks
+(`requireSqlAssets: true`, or `readAndVerifyCheckedRelease`) and non-production
+environments always bypass the cache and re-read disk so local rebuilds,
+installations, and tamper tests always verify fresh bytes.
 `requireSqlAssets` defaults to `false` so serverless runtimes can exclude
 migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js tracing
 (`outputFileTracingExcludes` in `nextAppConfig`), while still verifying their
@@ -2060,39 +2063,14 @@ granting the same app and organization again (a new row) never revives it; a rem
 app or assignment answers 403. Agent limits are those of the platform agent
 context: no Save, resolve, publish, approval, revert or canonical write.
 
-In protected mode the Gateway (inside the bounded custom Gateway only, no
-provider routing) has three lanes. G1: `POST /api/auth/oauth2/token`,
-`/oauth2/register`, `/oauth2/revoke` and `/device/code` on the default app
-accept requests without a browser session (no `Origin`, or the canvas
-frame's cross-origin call) in every environment, with the `Cookie` header
-removed; `/device/approve` stays a cookie-bound browser POST. G2: for a protected app, the exact path `/<app>/api/mcp`
-authenticates by `Authorization: Bearer` only: cookies are dropped, the
-browser-origin check is skipped, the token is verified in preflight and again
-when signing, and a refusal answers 401 or 403 with
-`WWW-Authenticate: Bearer resource_metadata="…", scope="work_session"` (plus
-`error="invalid_token"` for a bad token). The signed principal carries the
-current `appActorGrants`, the body digest and `agentGrant: { id, clientId }`.
-Every principal verifier refuses an `agentGrant` principal unless the
-consumer asks for an agent, so human pages, actions, API delegation and
-verified data contexts never accept one; `createVerifiedAgentDataContext`
-requires one. A bearer on any other app path is ignored and stripped. The
-app's mandatory Next proxy (`createProtectedNextProxy` with `agentPathname`
-set to the app's MCP path) verifies an agent principal, with its body digest,
-on that exact public pathname only and refuses a human one there; every other
-path, including trailing-slash, case and encoding variants, refuses an agent
-principal.
-
-The app's MCP route is bearer-only in both modes. Protected mode opens the
-agent context from the signed agent principal, binding the approver role
-when granted, else member. Legacy mode (no Gateway) verifies the bearer in the
-app with `requireGrantContext` (kind `work_session`), answers the challenge itself, and runs
-`createLegacyAgentSession` on its own pool with the same capability list,
-re-reading the grant before each transaction. A legacy app behind a deployed
-Gateway gets no bearer lane: its MCP route answers 503 (no challenge) when a
-Gateway principal is present, as it does when the realm origin is not
-configured. The conversation identity is the grant id plus
-the MCP session; each tool call is its own turn. `mise
-//apps/comp-canvas:mcp:local` proves the flow locally with a real MCP client.
+The app's MCP route is bearer-only. It verifies the bearer in the app with
+`requireGrantContext` (kind `work_session`), answers the `WWW-Authenticate`
+challenge itself, and runs `createLegacyAgentSession` on its own pool with the
+same capability list, re-reading the grant before each transaction. When the
+realm origin is not configured, the MCP route answers 503 (no challenge). The
+conversation identity is the grant id plus the MCP session; each tool call is
+its own turn. `mise //apps/comp-canvas:mcp:local` proves the flow locally with
+a real MCP client.
 
 ### The canvas in a chat (device sign-in and canvas API)
 
@@ -2155,17 +2133,10 @@ route, through the same host calls and their member and approver checks.
 /<app>/api/canvas/events?session_id=` is the session stream. The route
 resolves the person once per request from the bearer and carries that
 identity explicitly through access, read and write: never a cookie, and an
-agent token is refused (as a canvas token is on the MCP route). Legacy mode
+agent token is refused (as a canvas token is on the MCP route). The route
 verifies the bearer in the app (`requireGrantContext`, kind `canvas`) and
 opens a human context on its own pool, re-reading the grant before every
-transaction. Protected mode's G3: the Gateway's bearer lane also matches
-exactly the two canvas paths, answers their CORS, verifies the canvas token
-in preflight and again when signing, and signs the human principal (body
-digest bound) plus `canvasGrant: { id }`. The app's mandatory proxy
-(`createProtectedNextProxy(..., { canvasPathnames })`) verifies a canvas
-principal on those exact paths only and refuses agent or plain human
-principals there; every other consumer refuses a `canvasGrant` principal, as
-it refuses `agentGrant`. `createCanvasHttpClient` is the canvas's client in
+transaction. `createCanvasHttpClient` is the canvas's client in
 the frame: the same `CanvasClient` over the canvas API, with a `fetch`
 Server-Sent Events reader; the frame keeps its refresh token in
 `localStorage` per canvas resource, person and organization (the resource's

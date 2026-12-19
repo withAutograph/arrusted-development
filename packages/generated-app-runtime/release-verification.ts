@@ -76,22 +76,17 @@ export function clearReleaseVerificationCache(): void {
   verifiedReleaseCache.clear();
 }
 
-export function verifyCheckedRelease(
+/**
+ * Capture every release member from disk once, verify the snapshot without
+ * memoization, and return both the verified manifest and the exact buffers so
+ * installers never reopen mutable paths after verification.
+ */
+export function readAndVerifyCheckedRelease(
   releaseDirectory: string,
   sourceCue?: string,
   options: VerifyCheckedReleaseOptions = {},
-): ReleaseManifest {
+): { manifest: ReleaseManifest; members: ReadonlyMap<string, Buffer> } {
   const requireSqlAssets = options.requireSqlAssets === true;
-  // Memoize only immutable runtime serving checks in production; strict SQL
-  // installation verification (`requireSqlAssets: true`) always re-reads disk.
-  const cacheKey =
-    process.env.NODE_ENV === "production" && !requireSqlAssets
-      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}`
-      : null;
-  if (cacheKey !== null) {
-    const cached = verifiedReleaseCache.get(cacheKey);
-    if (cached !== undefined) return cached;
-  }
   const names = readdirSync(releaseDirectory).sort();
   const presentSet = new Set(names);
   const expected = releaseMembers
@@ -112,6 +107,26 @@ export function verifyCheckedRelease(
     ]),
   );
   const manifest = verifyCheckedReleaseMembers(members, sourceCue, options);
+  return { manifest, members };
+}
+
+export function verifyCheckedRelease(
+  releaseDirectory: string,
+  sourceCue?: string,
+  options: VerifyCheckedReleaseOptions = {},
+): ReleaseManifest {
+  const requireSqlAssets = options.requireSqlAssets === true;
+  // Memoize only immutable runtime serving checks in production; strict SQL
+  // installation verification (`requireSqlAssets: true`) always re-reads disk.
+  const cacheKey =
+    process.env.NODE_ENV === "production" && !requireSqlAssets
+      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}`
+      : null;
+  if (cacheKey !== null) {
+    const cached = verifiedReleaseCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  const { manifest } = readAndVerifyCheckedRelease(releaseDirectory, sourceCue, options);
   if (cacheKey !== null) verifiedReleaseCache.set(cacheKey, manifest);
   return manifest;
 }
