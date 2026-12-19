@@ -182,10 +182,10 @@ and `@arrusted/cli-linux-x64`, packs `@arrusted/{core,auth,ui}` with workspace
 PostgreSQL 17 via `clean-machine.test.ts`, and publishes to public npm only when
 `publish=true` is explicitly selected.
 
-CI Postgres service containers use the `CI_POSTGRES_IMAGE` repository variable
-(set here to the public mirror `ghcr.io/withautograph/postgres:17`) and fall
-back to `public.ecr.aws/docker/library/postgres:17` when it is unset, as in
-fresh generated repositories.
+CI jobs that need a PostgreSQL server on `127.0.0.1:5432` use the local
+`.github/actions/start-postgres` composite action to initialize and start the
+pinned `conda:postgresql` binary installed by `setup-workspace`, avoiding
+external Docker registry pulls and rate limits.
 
 ## External ownership
 
