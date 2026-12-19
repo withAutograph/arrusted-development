@@ -1,6 +1,8 @@
-# Autograph Docs
+# Arrusted docs
 
-These docs are the source of truth for Autograph.
+Maintaining an app? Start with the [package guide](../packages/arrusted/arrusted/README.md)
+and [0.3 public compatibility contract](public-compatibility.md). For changes
+to Arrusted itself, see the [contributor guide](../AGENTS.md).
 
 ## Reading Order
 
@@ -21,9 +23,8 @@ These docs are the source of truth for Autograph.
 
 ## Operations and Tooling
 
-- [Agent Tooling Reference](agent-tooling.md): the durable Actions contract:
-  each pull request automatically creates only the change-aware `Check` run;
-  the default branch automatically creates `CI` followed by `CD`.
+- [Agent Tooling Reference](agent-tooling.md) covers local checks, PR and main
+  CI, and the separate manual package release workflow.
 - [Tooling Script Ownership](tooling-script-ownership.md): the task-first command
   contract for humans and agents, the prohibition on root `scripts/`, and the
   narrow package-local script boundary.
@@ -46,10 +47,8 @@ These docs are the source of truth for Autograph.
   workspace: one transient human-editable draft, agent preparation, exact
   pending-Save recovery, one canonical atomic Save, and the public
   package/app/kernel authority split.
-- `agent-tooling.md` defines the durable Actions topology: one automatic
-  change-aware `Check` workflow for pull requests, and `CI` then `CD` for
-  default-branch delivery. It also names the contract-test requirement for
-  any intentional workflow-topology change.
+- `public-compatibility.md` defines which app-facing behaviors need upgrade
+  coverage and distinguishes app-owned files from compiler output.
 - `known-footguns.md` is institutional memory of bounded risks and subtle edge cases, not unresolved architecture questions.
 - Canonical docs retain decided contracts and product rulings; `roadmap.md` mirrors active GitHub Issues and Milestones.
 
