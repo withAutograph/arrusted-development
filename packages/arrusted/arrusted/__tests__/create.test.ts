@@ -10,7 +10,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { version } from "../package.json";
 import { createApp, isValidGithubRepo, slugifyAppId, slugifyPackageName } from "../src/create";
 import { runCoreCli } from "../src/cli";
 
@@ -79,7 +78,7 @@ describe("arrusted create", () => {
     expect(pkgRaw).not.toContain("catalog:");
     const pkg = JSON.parse(pkgRaw) as { name: string; dependencies: Record<string, string> };
     expect(pkg.name).toBe("two-shop-bakery-tracker");
-    expect(pkg.dependencies.arrusted).toBe(`^${version}`);
+    expect(pkg.dependencies.arrusted).toMatch(/^\^\d+\.\d+\.\d+/);
 
     // Standalone tsconfig.json without monorepo extends.
     const tsconfig = JSON.parse(readFileSync(path.join(targetDir, "tsconfig.json"), "utf8")) as {
@@ -248,6 +247,12 @@ describe("arrusted create", () => {
       agent: "cursor",
       deploy: false,
     });
+
+    const { version } = await import("../package.json");
+    const manifest = JSON.parse(readFileSync(path.join(targetDir, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    expect(manifest.dependencies.arrusted).toBe(`^${version}`);
   });
 
   it("handles $ replacement sequences in app names, spaces in directory paths, and actionable gh failure recovery", () => {
