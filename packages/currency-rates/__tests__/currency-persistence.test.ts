@@ -88,22 +88,26 @@ beforeAll(async () => {
     databaseUrl: runtimeUrl.toString(),
     releaseDirectory: release.directory,
   });
-  store = createCurrencyRateStore({
-    kernel: runtime.operations,
-    scope: { appId, customerId },
-    actorId: "currency-proof",
-  });
+  store = createCurrencyRateStore(
+    runtime.dataContext({
+      actorId: "currency-proof",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
   otherRuntime = createGeneratedAppRuntime({
     appId,
     customerId: otherCustomerId,
     databaseUrl: otherRuntimeUrl.toString(),
     releaseDirectory: release.directory,
   });
-  otherStore = createCurrencyRateStore({
-    kernel: otherRuntime.operations,
-    scope: { appId, customerId: otherCustomerId },
-    actorId: "currency-proof-other",
-  });
+  otherStore = createCurrencyRateStore(
+    otherRuntime.dataContext({
+      actorId: "currency-proof-other",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
 }, 180000);
 
 afterAll(async () => {
@@ -352,3 +356,56 @@ test("inverse entry replaces the same pair record and governs both conversion di
     origin: "frankfurter",
   });
 }, 60000);
+
+test("a concurrent override and provider refresh cannot mix two snapshots", async () => {
+  const request = { sourceCurrency: "GBP", targetCurrency: "USD", asOf: "2026-08-15" };
+  const refresh = (rate: string) =>
+    store.importMonthly(
+      { ...request, month: "2026-08" },
+      {
+        ...key("gbp-" + rate),
+        today: "2026-10-24",
+        fetch: async () =>
+          new Response(JSON.stringify({ base: "GBP", quote: "USD", date: "2026-08-01", rate })),
+      },
+    );
+  await refresh("1.10");
+  const context = runtime.dataContext({
+    actorId: "currency-proof",
+    sourceKind: "human",
+    authorize: async (capability) => {
+      expect(capability).toBe("exchange_rate.list");
+    },
+  });
+  let queries = 0;
+  const reader = createCurrencyRateStore({
+    ...context,
+    transaction: (run) =>
+      context.transaction((db) =>
+        run({
+          ...db,
+          call: async (operation, input) => {
+            const result = await db.call(operation, input);
+            if (operation === "kernel_data_query" && ++queries === 1) {
+              // A different context commits between the reader's SQL statements.
+              await store.saveCustom(
+                { ...request, effectiveStart: "2026-08-01", effectiveEnd: null, rate: "1.30" },
+                key("gbp-custom"),
+              );
+              await refresh("1.20");
+            }
+            return result;
+          },
+        }),
+      ),
+  });
+  expect(resolveCurrencyRate(await reader.read(request), request)).toMatchObject({
+    rate: "1.10",
+    origin: "frankfurter",
+  });
+  expect(queries).toBe(1);
+  expect(resolveCurrencyRate(await store.read(request), request)).toMatchObject({
+    rate: "1.30",
+    origin: "custom",
+  });
+});
