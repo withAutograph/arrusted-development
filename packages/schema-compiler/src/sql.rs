@@ -2445,36 +2445,60 @@ begin
     end if;
   end loop;
 
+  -- A bounded name can lose the entire suffix. Derive candidate identities
+  -- from the predecessor, proposed schema and active siblings instead. The
+  -- predecessor identifies retired fields but cannot keep its own rules alive.
   for candidate in
-    select index_relation.relname as object_name
-    from pg_class as index_relation
-    join pg_namespace as namespace on namespace.oid = index_relation.relnamespace
-    where namespace.nspname = current_schema()
-      and index_relation.relkind = 'i'
-      and index_relation.relname like '%\_live\_unique\_idx' escape '\'
+    with scopes(schema_json, retained) as (
+      select proposed_schema, true
+      union all
+      select schema, (app_id, customer_id) <> (proposed_schema->>'app_id', proposed_schema->>'customer_id')
+      from schema_revision where activated_at is not null
+    ), field_indexes as (
+      select
+        case when model.value->>'kind' = 'lookup' then model.value->>'id' end as lookup_id,
+        case when model.value->>'kind' = 'lookup' then 'lookup_version'
+          else kernel_physical_identifier(model.value->>'id' || '_version') end as table_name,
+        case when model.value->>'kind' = 'lookup' then field.value->>'id'
+          else kernel_physical_identifier(field.value->>'id') end as field_name,
+        retained, coalesce((field.value->>'is_unique')::boolean, false)
+          and (coalesce(model.value->>'kind', 'entity') <> 'lookup'
+            or coalesce(field.value->>'lifecycle', 'active') = 'active') as declared_unique
+      from scopes
+      cross join lateral jsonb_array_elements(scopes.schema_json->'models') as model(value)
+      cross join lateral jsonb_array_elements(model.value->'fields') as field(value)
+    )
+    select table_name, lookup_id, field_name, bool_or(declared_unique) as was_unique,
+      coalesce(lookup_id || '_version', table_name) || '_' || field_name || '_live_unique_idx' as object_name
+    from field_indexes
+    group by table_name, lookup_id, field_name
+    having not bool_or(retained and declared_unique)
   loop
-    select exists (
-      select 1
-      from (
-        select proposed_schema as schema_json
-        union all
-        select schema
-        from schema_revision
-        where activated_at is not null
-          and not (
-            app_id = proposed_schema->>'app_id'
-            and customer_id = proposed_schema->>'customer_id'
-          )
-      ) as declared_schema
-      cross join lateral jsonb_array_elements(coalesce(declared_schema.schema_json->'models', '[]'::jsonb)) as model(value)
-      cross join lateral jsonb_array_elements(coalesce(model.value->'fields', '[]'::jsonb)) as field(value)
-      where coalesce((field.value->>'is_unique')::boolean, false)
-        and kernel_physical_identifier(
-          kernel_physical_identifier(model.value->>'id' || '_version') || '_' ||
-          kernel_physical_identifier(field.value->>'id') || '_live_unique_idx'
-        ) = candidate.object_name
-    ) into still_declared;
-    if not still_declared then
+    -- Match bounded_identifier without normalizing a second time. A bounded
+    -- column can legitimately contain two underscores before its hash.
+    if octet_length(candidate.object_name) > 63 then
+      -- The legacy, reserved *_live_unique_idx shape is reclaimed even for
+      -- stale sibling columns. A hash has no such marker: require a prior
+      -- declaration before touching a name outside that namespace.
+      if not candidate.was_unique then continue; end if;
+      candidate.object_name := left(candidate.object_name, 46) || '_' || kernel_fnv1a64_hex(candidate.object_name);
+    end if;
+    -- The installer's drift check deliberately tolerates equivalent spellings.
+    -- For retirement require the exact generated definition, including any
+    -- differences in quoted literals, predicates and INCLUDE columns.
+    if exists (
+      select 1 from pg_class i
+      where i.oid = to_regclass(format('%I.%I', current_schema(), candidate.object_name))
+        and i.relkind = 'i' and pg_get_indexdef(i.oid) =
+      format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
+        candidate.object_name, current_schema(), candidate.table_name)
+      || case when candidate.lookup_id is null then
+        format('%1$I) WHERE ((stage = ''mainline''::text) AND (effective_end IS NULL) AND (%1$I IS NOT NULL))', candidate.field_name)
+      else
+        format('((("values" -> %1$L::text) -> ''value''::text))) WHERE ((model_id = %2$L::text) AND (stage = ''mainline''::text) AND (effective_end IS NULL) AND ((("values" -> %1$L::text) -> ''value''::text) IS NOT NULL))',
+          candidate.field_name, candidate.lookup_id)
+      end
+    ) then
       execute format('drop index %I.%I', current_schema(), candidate.object_name);
     end if;
   end loop;
