@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileSchema } from "../../../generated-app-runtime/compile-schema";
 import { runCreateCli } from "./create";
+import type { DataDefinition } from "./data";
 import { migrate, rehearse, runtimeRoles, undo, type MigrationInput } from "./migrate";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +131,18 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
       sourceDirty,
     });
     console.log(`Compiled ${compiled.app} ${compiled.version} into ${compiled.directory}`);
+    try {
+      const manifest = JSON.parse(
+        readFileSync(path.join(compiled.directory, "operation-manifest.json"), "utf8"),
+      ) as Pick<DataDefinition, "schemaVersion" | "capabilities">;
+      if (manifest.schemaVersion === compiled.version && !manifest.capabilities?.authorization) {
+        console.warn(
+          "Warning: The manifest has no authorization policy. Tenant isolation still applies. Add an authorization block to enforce model, field, and record permissions within each tenant.",
+        );
+      }
+    } catch {
+      // An unavailable diagnostic must not change a successful compile's exit status.
+    }
     return;
   }
 
