@@ -5,6 +5,9 @@
 !/app/.env.migrate.example
 .env.local
 .env.*.local
+.config/fnox/local.toml
+.config/fnox/fnox.local.toml
+.config/pitchfork.local.toml
 .devin/
 .playwright-mcp/
 log/
