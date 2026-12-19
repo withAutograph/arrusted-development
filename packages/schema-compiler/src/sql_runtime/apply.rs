@@ -2912,16 +2912,16 @@ begin
         perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
       end if;
       if record_id is null then
-        if request_mode = 'draft' and write->>'expected_version_id' is not null then
-          if policy_declared and not installer_seed then
-            perform kernel_apply_fail(
-              'authorization_denied', 'Write is not authorized',
-              'writes[' || write_index || ']', 'write_not_authorized', model_id
-            );
-          end if;
-          perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
+        if write->>'expected_version_id' is null then
+          perform kernel_apply_fail('record_target_missing', 'record key `' || kernel_apply_record_key_debug(record_key) || '` did not resolve');
         end if;
-        perform kernel_apply_fail('record_target_missing', 'record key `' || kernel_apply_record_key_debug(record_key) || '` did not resolve');
+        -- A declared policy requires an actual subject before disclosing a guard conflict.
+        if policy_declared and not installer_seed then
+          perform kernel_apply_fail(
+            'authorization_denied', 'Write is not authorized',
+            'writes[' || write_index || ']', 'write_not_authorized', model_id
+          );
+        end if;
       end if;
     else
       record_id := gen_random_uuid();
@@ -3006,6 +3006,9 @@ begin
         end loop;
       end if;
     end if;
+    if record_id is null then
+      perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
+    end if;
     subject_map := subject_map || jsonb_build_object(write_index::text, record_id::text);
     subject_map := subject_map || jsonb_build_object(model_id || ':record_id:' || record_id, record_id::text);
     lock_map := lock_map || jsonb_build_object(model_id || ':' || record_id, jsonb_build_object('model_id', model_id, 'record_id', record_id));
@@ -3031,11 +3034,9 @@ begin
     end if;
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
 
-    -- Check visibility before resolving relations. A prior draft write may
-    -- supply the actual predecessor, so authorize the operation on the
-    -- locked, composed images below, not on this mainline identity.
-    if policy_declared and not installer_seed and request_mode = 'draft'
-      and write->>'expected_version_id' is not null then
+    -- Check source identity visibility before resolving relations. The write
+    -- itself is authorized below against the locked, composed images.
+    if policy_declared and not installer_seed and write->>'expected_version_id' is not null then
       policy_read_fields := jsonb_build_array('$id');
       policy_old_values := case when row_json is null then null else
         kernel_apply_policy_record_values(
@@ -3286,11 +3287,10 @@ begin
       execute format('select to_jsonb(v) || jsonb_build_object(''__applied_order'',cs.applied_order) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id and cs.status=''mainline'' and cs.applied_order is not null where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table)
         using record_id, app_id, customer_id, effective_start into rechecked_json;
     end if;
-    if not policy_declared and write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
+    if (not policy_declared or installer_seed) and write->>'expected_version_id' is not null then
       expected_version_id := (write->>'expected_version_id')::uuid;
-      if rechecked_json is null
-        or (rechecked_json->>'id')::uuid is distinct from expected_version_id
-        or (request_mode = 'draft' and (rechecked_json->>'tombstones_record')::boolean)
+      if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+        or (rechecked_json->>'tombstones_record')::boolean
       then
         perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
       end if;
@@ -3385,6 +3385,7 @@ begin
     end if;
     record_id := (subject_map->>write_index::text)::uuid;
     effective_start := (write->>'effective_start')::date;
+    expected_version_id := (write->>'expected_version_id')::uuid;
     tombstone := coalesce((write->>'tombstones_record')::boolean,false);
     values_json := write->'values';
     custom_fields_json := write->'custom_fields';
@@ -3413,7 +3414,7 @@ begin
       execute format('select effective_start from %s where record_id=$1 and app_id=$2 and customer_id=$3 and change_set_id=$4 and stage=''draft'' and effective_start>$5%s order by effective_start limit 1',version_table,version_model_filter)
         using record_id,app_id,customer_id,change_set_id,effective_start into next_start;
       if next_start is not null then perform kernel_apply_fail('timeline_conflict','draft change_set `' || change_set_id || '` already has a later version for record `' || record_id || '` at ' || next_start || '; submit same-record draft writes in effective_start order'); end if;
-    elsif tombstone then
+    elsif tombstone and expected_version_id is null then
       execute format('select exists(select 1 from %s where record_id=$1 and app_id=$2 and customer_id=$3 and stage=''mainline'' and effective_start=$4 and tombstones_record=true and untombstones_record=false%s)',version_table,version_model_filter)
         using record_id,app_id,customer_id,effective_start into planned_visible;
       if planned_visible then perform kernel_apply_fail('timeline_conflict','record `' || record_id || '` already has a mainline version at ' || effective_start); end if;
@@ -3428,10 +3429,8 @@ begin
       if predecessor_json->'effective_end' <> 'null'::jsonb then predecessor_end := (predecessor_json->>'effective_end')::date; end if;
     predecessor_tombstone := coalesce((predecessor_json->>'tombstones_record')::boolean,false);
     end if;
-    -- For a guarded draft, authorize before disclosing a deleted predecessor.
-    if predecessor_tombstone and not tombstone
-      and not (request_mode = 'draft' and write->>'expected_version_id' is not null)
-    then
+    -- A guarded write must authorize and check its baseline before reporting a tombstone.
+    if predecessor_tombstone and not tombstone and expected_version_id is null then
       perform kernel_apply_fail('tombstoned_record','record `' || record_id || '` is tombstoned as of ' || effective_start);
     end if;
     predecessor_snapshot := kernel_apply_snapshot(predecessor_json,model);
@@ -3795,14 +3794,12 @@ begin
           'writes[' || write_index || ']', 'write_not_authorized', model_id
         );
       end if;
-      if write ? 'expected_version_id' and write->'expected_version_id' <> 'null'::jsonb then
-        expected_version_id := (write->>'expected_version_id')::uuid;
+      if expected_version_id is not null then
         rechecked_json := rechecked_map->write_index::text;
-        -- The locked mainline baseline already passed the draft identity
-        -- check, even when a prior write supplies the composed predecessor.
-        if rechecked_json is null
-          or (rechecked_json->>'id')::uuid is distinct from expected_version_id
-          or (request_mode = 'draft' and (rechecked_json->>'tombstones_record')::boolean)
+        -- A preceding write can supply the predecessor for authorization; the
+        -- guard still compares against the locked, pre-apply mainline baseline.
+        if (rechecked_json->>'id')::uuid is distinct from expected_version_id
+          or (rechecked_json->>'tombstones_record')::boolean
         then
           perform kernel_apply_fail('version_conflict', 'This record has changed. Reload and try again.');
         end if;

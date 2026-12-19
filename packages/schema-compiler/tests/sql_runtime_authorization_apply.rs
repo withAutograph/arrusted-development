@@ -811,18 +811,37 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         runtime
             .batch_execute("commit")
             .map_err(|error| error.to_string())?;
+        let tombstone_version: Uuid = client
+            .query_one(
+                "select id from work_item_version where record_id=$1 and stage='mainline' and tombstones_record",
+                &[&Uuid::parse_str(created).unwrap()],
+            )
+            .map_err(|error| error.to_string())?
+            .get(0);
         let mut unknown_record = guarded_edit.clone();
         unknown_record["writes"][0]["record_key"]["value"] = json!(Uuid::new_v4());
         runtime
             .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
             .map_err(|error| error.to_string())?;
-        let deleted_under_predicate = call(
+        let unknown_under_predicate = call(
             &mut runtime,
             "kernel_apply_change_set",
-            guarded_edit.clone(),
+            unknown_record.clone(),
         )?;
-        let unknown_under_predicate =
-            call(&mut runtime, "kernel_apply_change_set", unknown_record)?;
+        assert_eq!(
+            unknown_under_predicate["error"]["code"],
+            "authorization_denied"
+        );
+        for mode in ["draft", "mainline"] {
+            for mut request in [guarded_edit.clone(), unknown_record.clone()] {
+                request["mode"] = json!(mode);
+                assert_eq!(
+                    call(&mut runtime, "kernel_apply_change_set", request)?,
+                    unknown_under_predicate,
+                    "{mode}"
+                );
+            }
+        }
         // Source permission must be checked before resolving incoming relations.
         let mut linked_edit = guarded_edit.clone();
         linked_edit["writes"][0]["values"] = json!({
@@ -838,8 +857,12 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             json!(created),
         ] {
             linked_edit["writes"][0]["record_key"]["value"] = source_id;
-            let result = call(&mut runtime, "kernel_apply_change_set", linked_edit.clone())?;
-            assert_eq!(result, unknown_under_predicate);
+            for mode in ["draft", "mainline"] {
+                let mut request = linked_edit.clone();
+                request["mode"] = json!(mode);
+                let result = call(&mut runtime, "kernel_apply_change_set", request)?;
+                assert_eq!(result, unknown_under_predicate, "{mode}");
+            }
 
             // Source and relation discovery run in the same per-write loop.
             // A later subject cannot affect the first authorized write's error.
@@ -852,12 +875,6 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         runtime
             .batch_execute("commit")
             .map_err(|error| error.to_string())?;
-        assert_eq!(
-            deleted_under_predicate["error"]["code"],
-            "authorization_denied"
-        );
-        assert_eq!(deleted_under_predicate, unknown_under_predicate);
-
         let update_owned = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"update-owned","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-02","values":{"summary":{"type":"text","value":"updated"}}}]});
         let clear_owned = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"clear-owned","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-03","clear_fields":["summary"]}]});
         let delete_owned = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"delete-owned","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-04","tombstones_record":true}]});
@@ -908,7 +925,33 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         runtime
             .batch_execute("begin; select set_config('kernel.actor_id', 'actor_a', true)")
             .map_err(|error| error.to_string())?;
-        let deleted_with_grants = call(&mut runtime, "kernel_apply_change_set", guarded_edit)?;
+        let version_conflict = json!({
+            "code":"version_conflict","message":"This record has changed. Reload and try again.","details":[]
+        });
+        for mode in ["draft", "mainline"] {
+            let mut unknown_record = unknown_record.clone();
+            unknown_record["mode"] = json!(mode);
+            assert_eq!(
+                call(&mut runtime, "kernel_apply_change_set", unknown_record)?,
+                unknown_under_predicate,
+                "{mode}: an all-record grant still requires a subject"
+            );
+            let mut deleted = guarded_edit.clone();
+            deleted["mode"] = json!(mode);
+            let mut backdated = deleted.clone();
+            backdated["writes"][0]["effective_start"] = json!("2026-01-01");
+            let mut delete_again = deleted.clone();
+            delete_again["writes"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("values");
+            delete_again["writes"][0]["tombstones_record"] = json!(true);
+            delete_again["writes"][0]["expected_version_id"] = json!(tombstone_version);
+            for request in [deleted, backdated, delete_again] {
+                let result = call(&mut runtime, "kernel_apply_change_set", request)?;
+                assert_eq!(result["error"], version_conflict, "{mode}: {result}");
+            }
+        }
         // A prior draft deletion changes the composed predecessor. The guard
         // still refers to the same deleted mainline version as a single edit.
         let mut repeated_delete = json!({
@@ -928,16 +971,7 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         runtime
             .batch_execute("commit")
             .map_err(|error| error.to_string())?;
-        assert_eq!(
-            deleted_with_grants["error"],
-            json!({
-                "code":"version_conflict","message":"This record has changed. Reload and try again.","details":[]
-            })
-        );
-        assert_eq!(
-            repeated["error"], deleted_with_grants["error"],
-            "{repeated}"
-        );
+        assert_eq!(repeated["error"], version_conflict, "{repeated}");
         assert_ok(&call(
             &mut client,
             "kernel_bind_actor_membership",
