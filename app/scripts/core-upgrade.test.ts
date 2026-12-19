@@ -5,6 +5,7 @@ import path from "node:path";
 import { Pool } from "pg";
 import { buildGeneratedRelease } from "../../.config/mise/scripts/repository/compile-test-fixture";
 import { resolveBuildMetadataPath } from "../../packages/generated-app-runtime/compile-schema";
+import { resolveCompilerExecutable } from "../../packages/generated-app-runtime/compiler-executable";
 import { createDataClient, type DataDefinition } from "../../packages/generated-app-runtime/data";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
 import { verifyCheckedRelease } from "../../packages/generated-app-runtime/release-verification";
@@ -36,12 +37,17 @@ const write = (release: string, file: string, value: unknown) =>
 // rebuild. Real compiler output supplies all schema SQL; this test-only core
 // function changes between package versions without changing the app models.
 function packageFixture(source: string, version: number): string {
+  const binary = resolveCompilerExecutable(
+    repositoryRoot,
+    process.env,
+    process.env.SCHEMA_COMPILER_BIN || undefined,
+  );
   const release = buildGeneratedRelease(
     "starter",
     path.join(directory, `package-${version}`),
     ["packages/schema-compiler/cue/app-manifest.cue", path.relative(repositoryRoot, source)],
     repositoryRoot,
-    process.env,
+    { ...process.env, SCHEMA_COMPILER_BIN: binary },
     [],
     {
       schemaVersion: `core-fixture-v${version}`,
@@ -122,10 +128,6 @@ function packageFixture(source: string, version: number): string {
   checked.installer.expected_hash = manifest.checksum;
   write(release, "release-manifest.json", checked);
   verifyCheckedRelease(release, source);
-  const binary =
-    process.env.SCHEMA_COMPILER_BIN ||
-    process.env.ARRUSTED_SCHEMA_COMPILER_BIN?.trim() ||
-    path.resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "target", "debug/schema-compiler");
   copyFileSync(binary, path.join(path.dirname(release), "schema-compiler"));
   writeFileSync(
     resolveBuildMetadataPath(release),

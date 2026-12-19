@@ -63,13 +63,52 @@ fn cue_reports_invalid_expressions_without_listing_rejected_variants() {
 
     assert!(!compiled.status.success());
     assert!(
-        diagnostic.contains("manifest.models.0.derived_fields.0.expression: invalid expression"),
+        diagnostic.contains("manifest.models.0.derived_fields.0.expression"),
         "{diagnostic}"
     );
     assert!(
         diagnostic.contains("schema-cue-invalid-expression-"),
         "{diagnostic}"
     );
+    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+}
+
+#[test]
+fn cue_preserves_nested_operand_errors_and_their_source_locations() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "invalid_expression"
+  customer_id: "base"
+  version: "v1"
+  models: [{id: "item", kind: "entity", label: "Item", fields: [{id: "name", label: "Name", type: "text"}]}]
+  constraints: [{
+    id: "item_name"
+    label: "Item name"
+    model: "item"
+    expression: {
+      type: "and"
+      expressions: [{type: "field_present", field: 12}]
+    }
+  }]
+}"#;
+    let compiled = run_cue_fixture("invalid-nested-expression", source);
+    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+    let operand_line = source
+        .lines()
+        .position(|line| line.contains("field: 12"))
+        .unwrap()
+        + 1;
+    let location = format!(
+        "schema-cue-invalid-nested-expression-{}.cue:{operand_line}:",
+        std::process::id()
+    );
+
+    assert!(!compiled.status.success());
+    assert!(
+        diagnostic.contains("manifest.constraints.0.expression.expressions.0.field: conflicting values 12 and string"),
+        "{diagnostic}"
+    );
+    assert!(diagnostic.contains(&location), "{diagnostic}");
     assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
 }
 

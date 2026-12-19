@@ -153,28 +153,38 @@ fn summarize_cue_errors(stderr: &str) -> String {
             continue;
         }
 
-        // CUE lists rejected variants, often with no error from the selected
-        // variant. Keep the expression path and source locations from the
-        // first branch without suggesting that the other types were intended.
-        summary.push(format!(
-            "{path}: invalid expression (check its type and operands):"
-        ));
+        // CUE can report an operand error alongside every rejected type tag.
+        // Preserve the operand diagnostics when present, including nested ones.
         let child_prefix = format!("{path}.");
-        let mut branch_count = 0;
-        while let Some(next) = lines.peek() {
-            if next.starts_with(char::is_whitespace) {
-                if branch_count <= 1 {
-                    summary.push(next.to_string());
-                }
-            } else if let Some((child, _)) = next.split_once(": ") {
-                if child != path && !child.starts_with(&child_prefix) {
-                    break;
-                }
-                branch_count += 1;
-            } else {
+        let previous_length = summary.len();
+        let mut fallback_locations = Vec::new();
+        while let Some((child, detail)) = lines.peek().and_then(|next| next.split_once(": ")) {
+            if child != path && !child.starts_with(&child_prefix) {
                 break;
             }
-            lines.next();
+            let next = lines.next().expect("child diagnostic");
+            let locations: Vec<_> =
+                std::iter::from_fn(|| lines.next_if(|line| line.starts_with(char::is_whitespace)))
+                    .collect();
+            let rejected_variant =
+                child.ends_with(".type") && detail.starts_with("conflicting values ");
+            if !rejected_variant && !detail.ends_with(" errors in empty disjunction:") {
+                summary.push(next.to_string());
+                summary.extend(locations.into_iter().map(String::from));
+            } else if fallback_locations.is_empty() {
+                fallback_locations = locations;
+            }
+        }
+        if summary.len() == previous_length {
+            let suffix = if fallback_locations.is_empty() {
+                ""
+            } else {
+                ":"
+            };
+            summary.push(format!(
+                "{path}: invalid expression (check its type and operands){suffix}"
+            ));
+            summary.extend(fallback_locations.into_iter().map(String::from));
         }
     }
     summary.join("\n")
