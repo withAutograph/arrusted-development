@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 import { compileApp, repositoryRoot } from "./compile";
 import { migrate, undo, rehearse, migrationLock } from "./migrate";
 import { PgDumpRestorePoints } from "./restore-points";
@@ -446,24 +446,26 @@ suite("Auth checksum and users survive undoing the first app migration", async (
   const firstUrl = new URL(connectionString);
   firstUrl.pathname = `/${firstDatabase}`;
   await admin.query(`create database "${firstDatabase}"`);
-  const firstPool = new Pool({ connectionString: firstUrl.href });
+  // Wait for the actual connection to close before dropping its database.
+  const firstClient = new Client({ connectionString: firstUrl.href });
   const firstInput = { ...input("initial"), databaseUrl: firstUrl.href };
   try {
+    await firstClient.connect();
     await migrate(firstInput);
-    await firstPool.query(
+    await firstClient.query(
       `insert into "user" (id,name,email,"emailVerified") values ('retained','Retained','retained@example.test',false)`,
     );
     await undo(firstInput);
-    expect((await firstPool.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
+    expect((await firstClient.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
     expect((await migrate(firstInput)).applied).toBe(true);
     await undo(firstInput);
-    await firstPool.query(`comment on table "user" is 'autograph:auth-schema:changed'`);
+    await firstClient.query(`comment on table "user" is 'autograph:auth-schema:changed'`);
     await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
-    await firstPool.query(`comment on table "user" is null`);
+    await firstClient.query(`comment on table "user" is null`);
     await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
-    expect((await firstPool.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
+    expect((await firstClient.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
   } finally {
-    await firstPool.end();
+    await firstClient.end();
     const roles = (
       await admin.query("select rolname from pg_roles where starts_with(rolname,$1)", [
         `${firstDatabase}_`,
