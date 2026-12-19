@@ -536,6 +536,7 @@ pub struct CompileError {
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    additional_diagnostics: String,
 }
 
 impl CompileError {
@@ -544,6 +545,7 @@ impl CompileError {
             code,
             path: path.into(),
             message: message.into(),
+            additional_diagnostics: String::new(),
         }
     }
 
@@ -557,8 +559,8 @@ impl CompileError {
         });
         let mut error = issues.next().expect("validation issue");
         for issue in issues {
-            error.message.push('\n');
-            error.message.push_str(&issue.to_string());
+            error.additional_diagnostics.push('\n');
+            error.additional_diagnostics.push_str(&issue.to_string());
         }
         error
     }
@@ -567,14 +569,15 @@ impl CompileError {
 impl fmt::Display for CompileError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.path.is_empty() {
-            write!(formatter, "{}: {}", self.code, self.message)
+            write!(formatter, "{}: {}", self.code, self.message)?;
         } else {
             write!(
                 formatter,
                 "{} at {}: {}",
                 self.code, self.path, self.message
-            )
+            )?;
         }
+        formatter.write_str(&self.additional_diagnostics)
     }
 }
 
