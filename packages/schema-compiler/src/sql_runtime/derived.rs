@@ -812,10 +812,9 @@ end;
 $kernel$
 "#;
 
-// Stored fields a derived expression reads, with derived references expanded.
-// A relation lookup reads its relation field here; the related field is
-// authorized by the lookup's own query on the related model. `visiting`
-// guards against a stored cycle, as in kernel_derived_typed_sql.
+// Stored-field and relation lookup nodes a derived expression reads, with
+// derived references expanded. The related field is authorized by the
+// lookup's own query. `visiting` guards against a stored cycle.
 const DERIVED_REFERENCES: &str = r#"
 create or replace function kernel_derived_references(expression jsonb, environment jsonb, visiting jsonb)
 returns jsonb
@@ -839,10 +838,10 @@ begin
       return kernel_derived_references(target->'expression', environment,
         visiting || jsonb_build_array(expression->>'field'));
     end if;
-    return jsonb_build_array(expression->>'field');
+    return jsonb_build_array(expression);
   end if;
   if expression->>'type' = 'relation_field' then
-    return jsonb_build_array(expression->>'relation');
+    return jsonb_build_array(expression);
   end if;
   for child in
     select value from jsonb_array_elements(coalesce(expression->'expressions', '[]'::jsonb))

@@ -840,9 +840,10 @@ derived fields a request reads (select, filter, order, group, bin, and metric
 fields, or every field for an unselected list read). It authorizes a derived
 field through the stored fields its expression reads, and a declared field or
 many-relation id, retired ones included, always resolves to the declared
-element, never to a custom definition. A stored
-derived cycle fails as `schema_drift`. Writes that set or clear a
-derived field fail with `derived_field_read_only`. App-authored `derived_fields`
+element, never to a custom definition. The query builds relation lookups only
+for the expressions the request reaches, including transitive derived
+references. A stored derived cycle fails as `schema_drift`. Writes that set or
+clear a derived field fail with `derived_field_read_only`. App-authored `derived_fields`
 compile to fixed derived custom fields and need no `typed_custom_fields` opt-in;
 tenant-authored derived fields follow the model's custom-field opt-in.
 
