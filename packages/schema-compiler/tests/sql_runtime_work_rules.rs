@@ -462,10 +462,14 @@ fn derived_custom_fields_are_computed_from_overlaid_staged_values() {
 #[test]
 fn computed_columns_read_relation_lookups_over_the_overlay() {
     let Some(mut f) = Fixture::new() else { return };
-    let computed =
-        |expression: Value| json!([{"id":"parent_double","type":"number","expression":expression}]);
+    let computed = |expression: Value| {
+        json!([
+            {"id":"related_value","type":"number","expression":expression},
+            {"id":"parent_double","type":"number","expression":binary("multiply", field("related_value"), number("2"))}
+        ])
+    };
     let value = |result: &Value| result["data"][0]["custom_fields"][0]["value"].clone();
-    let doubled = computed(binary("multiply", relation("score"), number("2")));
+    let doubled = computed(relation("score"));
     let select = json!(["$id", "parent_double"]);
     // relation_field reads the related record (here the record itself).
     let canonical = f.query(json!({"computed":doubled,"select":select}));
@@ -477,6 +481,16 @@ fn computed_columns_read_relation_lookups_over_the_overlay() {
     let overlaid = f.query(json!({"computed":doubled,"select":select,"work":f.work_ref()}));
     assert_ok(&overlaid);
     assert_eq!(value(&overlaid), json!("24"), "{overlaid}");
+    let filtered = f.query(
+        json!({"computed":doubled,"select":["$id"],"work":f.work_ref(),
+        "where":[{"field":"parent_double","op":"eq","value":"24"}]}),
+    );
+    assert_ok(&filtered);
+    assert_eq!(
+        filtered["data"],
+        json!([{"record_id":RECORD}]),
+        "{filtered}"
+    );
     // The related field is authorized by the lookup's own query.
     let secret = f.query(json!({"computed":computed(relation("secret")),"select":select}));
     assert_error(&secret, "authorization_denied");
