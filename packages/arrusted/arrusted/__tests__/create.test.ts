@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { version } from "../package.json";
 import { createApp, isValidGithubRepo, slugifyAppId, slugifyPackageName } from "../src/create";
 import { runCoreCli } from "../src/cli";
 
@@ -78,7 +79,7 @@ describe("arrusted create", () => {
     expect(pkgRaw).not.toContain("catalog:");
     const pkg = JSON.parse(pkgRaw) as { name: string; dependencies: Record<string, string> };
     expect(pkg.name).toBe("two-shop-bakery-tracker");
-    expect(pkg.dependencies.arrusted).toMatch(/^\^\d+\.\d+\.\d+/);
+    expect(pkg.dependencies.arrusted).toBe(`^${version}`);
 
     // Standalone tsconfig.json without monorepo extends.
     const tsconfig = JSON.parse(readFileSync(path.join(targetDir, "tsconfig.json"), "utf8")) as {
