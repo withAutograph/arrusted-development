@@ -823,6 +823,20 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
         )?;
         let unknown_under_predicate =
             call(&mut runtime, "kernel_apply_change_set", unknown_record)?;
+        // Source permission must be checked before resolving incoming relations.
+        let mut linked_edit = guarded_edit.clone();
+        linked_edit["writes"][0]["values"] = json!({
+            "tag":{"type":"relation","value":{"type":"record_id","value":Uuid::new_v4()}}
+        });
+        for source_id in [
+            json!(Uuid::new_v4()),
+            json!("00000000-0000-0000-0000-000000000002"),
+            json!(created),
+        ] {
+            linked_edit["writes"][0]["record_key"]["value"] = source_id;
+            let result = call(&mut runtime, "kernel_apply_change_set", linked_edit.clone())?;
+            assert_eq!(result, unknown_under_predicate);
+        }
         runtime
             .batch_execute("commit")
             .map_err(|error| error.to_string())?;

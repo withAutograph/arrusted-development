@@ -3031,6 +3031,27 @@ begin
     end if;
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
 
+    -- Check visibility before resolving relations. A prior draft write may
+    -- supply the actual predecessor, so authorize the operation on the
+    -- locked, composed images below, not on this mainline identity.
+    if policy_declared and not installer_seed and request_mode = 'draft'
+      and write->>'expected_version_id' is not null then
+      policy_read_fields := jsonb_build_array('$id');
+      policy_old_values := case when row_json is null then null else
+        kernel_apply_policy_record_values(
+          kernel_apply_snapshot(row_json, model), row_json->'custom_fields',
+          row_json->'metadata', row_json->'many_relations'
+        ) end;
+      if not kernel_policy_required_fields_allowed(policy, model_id, 'read', policy_read_fields)
+        or not kernel_policy_record_allowed(policy, model_id, 'read', policy_read_fields, policy_old_values)
+      then
+        perform kernel_apply_fail(
+          'authorization_denied', 'Write is not authorized',
+          'writes[' || write_index || ']', 'write_not_authorized', model_id
+        );
+      end if;
+    end if;
+
     -- Incoming and inherited relation targets join the canonical lock set.
     for relation_field in select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb)) item(value) where value->>'type' = 'relation' loop
       field_id := relation_field->>'id';
