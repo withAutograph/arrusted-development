@@ -249,6 +249,59 @@ fn same_day_deletion_bounds_the_preceding_draft_value_before_unique_promotion() 
 }
 
 #[test]
+fn approval_rejects_inherited_blank_text_under_new_unique_rules() {
+    for composite in [false, true] {
+        let Some(mut db) = EnumSqlDb::new("pending_blank") else {
+            return;
+        };
+        let id = Uuid::new_v4();
+        db.submit(
+            "mainline",
+            json!([{
+                "model_id":"employee","new_record_id":id,"effective_start":"2026-01-01",
+                "values":{"name":{"type":"text","value":"  "}}
+            }]),
+        );
+        let draft = db.submit(
+            "draft",
+            json!([{
+                "model_id":"employee","record_key":{"type":"record_id","value":id},
+                "effective_start":"2026-02-01","values":{"status":{"type":"enum","value":"active"}}
+            }]),
+        );
+        let mut next = db.base_schema.clone();
+        next.version = SchemaVersion::from("2026-09-03");
+        let employee = next
+            .models
+            .iter_mut()
+            .find(|m| m.id.as_str() == "employee")
+            .unwrap();
+        if composite {
+            employee
+                .unique_together
+                .push(vec![FieldId::from("name"), FieldId::from("status")]);
+        } else {
+            employee
+                .fields
+                .iter_mut()
+                .find(|f| f.id.as_str() == "name")
+                .unwrap()
+                .is_unique = true;
+        }
+        db.activate_compiled_base(next);
+        let result = db.draft_call("kernel_approve_draft_change_set", draft);
+        assert_eq!(
+            result["error"]["details"][0]["code"], "blank_unique_text_value",
+            "{result}"
+        );
+        assert_eq!(
+            db.draft_call("kernel_read_draft_change_set", draft)["ok"],
+            true
+        );
+    }
+}
+
+#[test]
 fn approval_rechecks_custom_sets_and_clears_that_became_derived() {
     let Some(mut db) = EnumSqlDb::new("pending_derived") else {
         return;

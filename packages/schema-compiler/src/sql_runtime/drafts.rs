@@ -964,15 +964,6 @@ begin
     if not (snapshot ? field_id) or row_data->'many_relations'->field_id = '[]'::jsonb then
       continue;
     end if;
-    if not is_custom and definition->>'type' = 'text'
-      and btrim(snapshot->field_id->>'value') = ''
-      and (coalesce((definition->>'is_unique')::boolean, false) or exists (
-        select 1 from jsonb_array_elements(model->'unique_together') members where members ? field_id
-      )) then
-      issue := 'blank_unique_text_value';
-      problem := 'cannot be blank under the current uniqueness rule';
-      exit;
-    end if;
     target_model_id := coalesce(definition->>'target_model', definition->>'target_model_id');
     if target_model_id is not null and not exists (
       select 1 from jsonb_array_elements(active_schema->'models')
@@ -991,15 +982,28 @@ begin
       end if;
     end if;
   end loop;
-  -- Requiredness applies to the complete proposed version, including fields
-  -- that became required while the draft was pending.
+  -- New required and unique rules apply to the complete proposed version,
+  -- including unchanged fields carried forward from the predecessor.
   if issue is null then
-    select value->>'id' into field_id from jsonb_array_elements(model->'fields')
-    where coalesce((value->>'required')::boolean,false)
-      and coalesce(value->>'lifecycle','active') = 'active'
-      and coalesce(snapshot->(value->>'id'),'null'::jsonb) = 'null'::jsonb
-    limit 1;
-    if found then issue := 'required_field_missing'; problem := 'is now required'; end if;
+    for definition in select value from jsonb_array_elements(model->'fields')
+      where coalesce(value->>'lifecycle','active') = 'active'
+    loop
+      field_id := definition->>'id';
+      if coalesce((definition->>'required')::boolean,false)
+        and coalesce(snapshot->field_id,'null'::jsonb) = 'null'::jsonb then
+        issue := 'required_field_missing';
+        problem := 'is now required';
+        exit;
+      end if;
+      if definition->>'type' = 'text' and btrim(snapshot->field_id->>'value') = ''
+        and (coalesce((definition->>'is_unique')::boolean, false) or exists (
+          select 1 from jsonb_array_elements(model->'unique_together') members where members ? field_id
+        )) then
+        issue := 'blank_unique_text_value';
+        problem := 'cannot be blank under the current uniqueness rule';
+        exit;
+      end if;
+    end loop;
   end if;
   if issue is not null then
     perform kernel_draft_fail('contract_validation_failed',
