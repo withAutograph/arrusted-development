@@ -27,9 +27,7 @@ records as a whole.
 
 If any write fails validation, the entire draft stays pending with its
 original diff. Use the reported field and effective date to prepare a
-replacement or discard the draft. An older draft without a record of which
-fields were written cannot be checked after a revision change. Replace it
-before approval.
+replacement or discard the draft.
 
 ## End-to-End Example: Agent Proposes, Person Reviews & Approves
 

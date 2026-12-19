@@ -123,6 +123,7 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
     let mut missing = write("Missing");
     missing["values"].as_object_mut().unwrap().remove("status");
     let missing = db.submit("draft", json!([missing]));
+    let blank = db.submit("draft", json!([write("  ")]));
     let duplicate = db.submit("draft", json!([write("Duplicate"), write("Duplicate")]));
     // Only the final open interval for each record must be unique.
     let mut first = write("Reused");
@@ -156,6 +157,7 @@ fn approval_enforces_active_fields_and_uniqueness_across_pending_rows() {
     db.activate_compiled_base(next);
     for (id, code) in [
         (retired, "retired_write_field"),
+        (blank, "blank_unique_text_value"),
         (missing, "required_field_missing"),
     ] {
         let result = db.draft_call("kernel_approve_draft_change_set", id);
@@ -188,6 +190,14 @@ fn approval_refuses_links_to_a_newly_retired_model() {
         target_model: Some(ModelId::from("company")),
         ..text_field("employer", false, false)
     });
+    employee
+        .many_relations
+        .push(kernel::ManyRelationDefinition {
+            id: FieldId::from("past_employers"),
+            label: "Past employers".into(),
+            target_model: ModelId::from("company"),
+            ..Default::default()
+        });
     db.activate_compiled_base(base.clone());
     let target = Uuid::new_v4();
     db.submit(
@@ -205,6 +215,22 @@ fn approval_refuses_links_to_a_newly_retired_model() {
             "employer":{"type":"relation","value":{"type":"record_id","value":target}}}
         }]),
     );
+    let employee_id = Uuid::new_v4();
+    db.submit(
+        "mainline",
+        json!([{
+            "model_id":"employee","new_record_id":employee_id,"effective_start":"2026-01-01",
+            "values":{"name":{"type":"text","value":"Example"},
+            "past_employers":{"type":"relation_list","value":[{"type":"record_id","value":target}]}}
+        }]),
+    );
+    let clear = db.submit(
+        "draft",
+        json!([{
+            "model_id":"employee","record_key":{"type":"record_id","value":employee_id},
+            "effective_start":"2026-02-01","clear_fields":["past_employers"]
+        }]),
+    );
     base.version = SchemaVersion::from("2026-08-07");
     base.models
         .iter_mut()
@@ -217,6 +243,8 @@ fn approval_refuses_links_to_a_newly_retired_model() {
         reply["error"]["details"][0]["code"], "retired_relation_target_model",
         "{reply}"
     );
+    let cleared = db.draft_call("kernel_approve_draft_change_set", clear);
+    assert_eq!(cleared["ok"], true, "{cleared}");
 }
 
 #[test]

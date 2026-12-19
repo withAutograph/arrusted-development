@@ -939,7 +939,7 @@ declare
 begin
   if jsonb_typeof(written) is distinct from 'array' then
     perform kernel_draft_fail('contract_validation_failed',
-      'This older draft has no field history to check against the new schema. Replace or discard the draft.');
+      'This draft lacks the field history needed to check the current schema. Replace or discard the draft.');
   end if;
   for field_id in select jsonb_array_elements_text(written) loop
     select value into definition
@@ -955,7 +955,19 @@ begin
       problem := 'is no longer writable';
       exit;
     end if;
-    if not (snapshot ? field_id) then continue; end if;
+    -- A cleared collection is stored as an empty list, with no target to check.
+    if not (snapshot ? field_id) or row_data->'many_relations'->field_id = '[]'::jsonb then
+      continue;
+    end if;
+    if not is_custom and definition->>'type' = 'text'
+      and btrim(snapshot->field_id->>'value') = ''
+      and (coalesce((definition->>'is_unique')::boolean, false) or exists (
+        select 1 from jsonb_array_elements(model->'unique_together') members where members ? field_id
+      )) then
+      issue := 'blank_unique_text_value';
+      problem := 'cannot be blank under the current uniqueness rule';
+      exit;
+    end if;
     target_model_id := coalesce(definition->>'target_model', definition->>'target_model_id');
     if target_model_id is not null and not exists (
       select 1 from jsonb_array_elements(active_schema->'models')
