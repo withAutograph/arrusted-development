@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@better-auth/cimd": "catalog:",
-    "@better-auth/kysely-adapter": "catalog:",
     "@better-auth/oauth-provider": "catalog:",
     "better-auth": "catalog:",
     "class-variance-authority": "0.7.1",

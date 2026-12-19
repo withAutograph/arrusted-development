@@ -46,7 +46,10 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { jwt } from "better-auth/plugins";
 import { z } from "zod";
 
-import { guardAgentAuthorizationWrites } from "./agent-authorization-writes";
+import {
+  guardAgentAuthorizationWrites,
+  liveAuthorizationSession,
+} from "./agent-authorization-writes";
 import {
   AGENT_ACCESS_TOKEN_SECONDS,
   AGENT_GRANT_CONSENT_PAGE,
@@ -541,14 +544,6 @@ const deviceRefusal = (description: string, status: "BAD_REQUEST" | "FORBIDDEN" 
     error_description: description,
   });
 
-// A Canvas write either happens before session revocation and is swept with
-// the other device credentials, or waits and sees that its session is gone.
-function liveDeviceSession(userId: string, sessionId: string) {
-  return `exists (select 1 from "session"
-    where "userId" = ${userId} and "id" = ${sessionId} and "expiresAt" > now()
-    for key share)`;
-}
-
 /**
  * Read an unclaimed or owned pending code for this app. The user's explicit
  * choice can then claim it. Codes use the provider's normalized alphabet.
@@ -598,7 +593,7 @@ function agentGrantOrganizationPlugin(
   options: ReturnType<typeof providerOptions>,
 ): BetterAuthPlugin {
   const seedCanvasClient = canvasClientSeeder(config.database);
-  let consentWrites: Awaited<ReturnType<typeof guardAgentAuthorizationWrites>> | undefined;
+  let consentWrites: ReturnType<typeof guardAgentAuthorizationWrites> | undefined;
   const readOAuthQuery = async (): Promise<string> => {
     const state = await getOAuthProviderState();
     if (!state?.query) throw new APIError("BAD_REQUEST", { error: "invalid_request" });
@@ -628,13 +623,12 @@ function agentGrantOrganizationPlugin(
       // organization the person picked on the device page.
       deviceCode: { fields: { referenceId: { type: "string", required: false } } },
     },
-    async init(ctx) {
+    init(ctx) {
       context.current = ctx as unknown as PluginContext;
       const appId = config.appIds[0];
       const organizationId = config.singleOrganizationId;
-      if (appId === undefined || organizationId === undefined || config.appIds.length !== 1)
-        return {};
-      consentWrites = await guardAgentAuthorizationWrites(ctx.adapter, ctx.options);
+      if (appId === undefined || organizationId === undefined || config.appIds.length !== 1) return;
+      consentWrites = guardAgentAuthorizationWrites(config.database, ctx.adapter, ctx.generateId);
       const canvasResource = canvasResourceIdentifier(config.publicOrigin, appId);
       return {
         options: {
@@ -737,7 +731,7 @@ function agentGrantOrganizationPlugin(
                  update "deviceCode" set "status" = 'approved'
                   where "id" = $7 and "userId" = $3 and "status" = 'pending'
                     and "referenceId" = $4 and "expiresAt" > now()
-                    and ${liveDeviceSession("$3", "$8")}
+                    and ${liveAuthorizationSession("$3", "$8")}
                   returning 1)
                insert into "oauthConsent" ("id", "clientId", "userId", "referenceId", "scopes",
                  "resources", "createdAt", "updatedAt")
@@ -801,7 +795,8 @@ function agentGrantOrganizationPlugin(
             if (!consentWrites || ctx.body?.accept !== true) return;
             const session = await getSessionFromCtx(ctx);
             if (!session) return; // The provider returns its normal unauthorized response.
-            return { context: { context: { adapter: consentWrites(session.session), session } } };
+            const adapter = { ...ctx.context.adapter, ...consentWrites(session.session) };
+            return { context: { context: { adapter, session } } };
           }),
         },
         {
@@ -1070,7 +1065,7 @@ function agentGrantOrganizationPlugin(
               `update "deviceCode" set "userId" = $2
                 where "id" = $1 and ("userId" is null or "userId" = $2)
                   and "status" = 'pending' and "expiresAt" > now()
-                  and ${liveDeviceSession("$2", "$3")}
+                  and ${liveAuthorizationSession("$2", "$3")}
                 returning "id"`,
               [request.id, session.user.id, session.session.id],
             );
@@ -1122,7 +1117,7 @@ function agentGrantOrganizationPlugin(
             `update "deviceCode" set "userId" = $2, "referenceId" = $3
               where "id" = $1 and ("userId" is null or "userId" = $2)
                 and "status" = 'pending' and "expiresAt" > now()
-                and ${liveDeviceSession("$2", "$4")}
+                and ${liveAuthorizationSession("$2", "$4")}
               returning "id"`,
             [
               request.id,

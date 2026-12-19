@@ -679,13 +679,28 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
       expect(resetToken).not.toBe("");
     }
 
-    // Pause the actual checked-out connection just before the targeted write
-    // or its session lock. The insert fallback also reproduces this race when
-    // run against the former unguarded provider implementation.
+    // Pause the checked-out connection just before a targeted write for each
+    // reset. For removal, pause inside PostgreSQL after the write has locked
+    // the session, and observe that removal is waiting on that lock.
+    if (boundary === "committing consent") {
+      await scoped.query(`create function pause_test_consent() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(57558); return new; end $$;
+        create trigger pause_test_consent before insert on "oauthConsent"
+          for each row execute function pause_test_consent();`);
+    }
+    const blocker = boundary === "committing consent" ? await pool.connect() : undefined;
+    if (blocker) {
+      try {
+        await blocker.query("begin");
+        await blocker.query("select pg_advisory_xact_lock(57558)");
+      } catch (error) {
+        blocker.release(true);
+        throw error;
+      }
+    }
     const atWrite = Promise.withResolvers<void>();
     const resumeWrite = Promise.withResolvers<void>();
     const connect = pool.connect.bind(pool);
-    let passedConsent = false;
     let paused = false;
     const connectionSpy = vi.spyOn(pool, "connect").mockImplementation(((
       callback?: Parameters<Pool["connect"]>[0],
@@ -697,31 +712,20 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
             get(target, key) {
               if (key === "query")
                 return async (sql: string, values?: unknown[]) => {
-                  const consent =
-                    sql.startsWith('insert into "oauthConsent"') && values?.includes(clientId);
-                  const code =
-                    sql.startsWith('insert into "verification"') &&
-                    values?.some(
-                      (value) =>
-                        typeof value === "string" &&
-                        value.includes('"type":"authorization_code"') &&
-                        value.includes(clientId),
-                    );
-                  const sessionLock = sql.endsWith("for key share") && values?.includes(userId);
-                  const pause =
+                  const targetWrite =
                     boundary === "consent"
-                      ? sessionLock || consent
-                      : boundary === "code"
-                        ? (sessionLock && passedConsent) || code
-                        : consent;
-                  if (pause && !paused) {
+                      ? sql.startsWith('insert into "oauthConsent"')
+                      : boundary === "code" && sql.startsWith('insert into "verification"');
+                  if (
+                    targetWrite &&
+                    !paused &&
+                    values?.some((value) => typeof value === "string" && value.includes(clientId))
+                  ) {
                     paused = true;
                     atWrite.resolve();
                     await resumeWrite.promise;
                   }
-                  const result = await target.query(sql, values);
-                  if (consent) passedConsent = true;
-                  return result;
+                  return target.query(sql, values);
                 };
               const value = Reflect.get(target, key, target);
               return typeof value === "function" ? value.bind(target) : value;
@@ -735,10 +739,21 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     });
     const operator = { database: pool, authSchema, email, organizationId };
     let removal: ReturnType<typeof removePerson> | undefined;
+    let consentLock: Promise<void> | undefined;
     let removalLock: Promise<void> | undefined;
     try {
+      const writePaused = blocker
+        ? (consentLock = expect
+            .poll(async () => {
+              const result = await pool.query(`select 1 from pg_stat_activity
+            where datname = current_database() and wait_event = 'advisory'
+              and query like 'insert into "oauthConsent"%'`);
+              return result.rows.length;
+            })
+            .toBe(1))
+        : atWrite.promise;
       await Promise.race([
-        atWrite.promise,
+        writePaused,
         staleConsent.then(({ text }) => {
           throw new Error(`OAuth completed before the write pause: ${text}`);
         }),
@@ -770,7 +785,8 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     } finally {
       resumeWrite.resolve();
       connectionSpy.mockRestore();
-      await Promise.allSettled([staleConsent, removal, removalLock]);
+      if (blocker) await blocker.query("rollback").finally(() => blocker.release());
+      await Promise.allSettled([staleConsent, removal, consentLock, removalLock]);
     }
     const consent = await staleConsent;
     if (removal) expect(await removal).toMatchObject({ removed: true, userId });
@@ -831,12 +847,23 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     const realm = { pool, auth: identity.auth } as unknown as Realm;
     const registration = await register(realm);
     expect(registration.response.status, registration.text).toBe(201);
-    const flow = await authorize(realm, {
-      clientId: String(registration.json!.client_id),
+    const clientId = String(registration.json!.client_id);
+    const flow = await authorize(realm, { clientId, cookie, organizationId: "team" });
+    expect(flow.token?.response.status, flow.token?.text ?? JSON.stringify(flow)).toBe(200);
+    const consentId = () =>
+      pool.query('select "id" from "oauthConsent" where "clientId" = $1', [clientId]);
+    const beforeRenewal = (await consentId()).rows;
+    const renewed = await authorize(realm, {
+      clientId,
       cookie,
       organizationId: "team",
+      promptConsent: true,
     });
-    expect(flow.token?.response.status, flow.token?.text ?? JSON.stringify(flow)).toBe(200);
+    expect(new URL(renewed.next, ORIGIN).pathname).toBe("/auth/oauth/consent");
+    expect(renewed.token?.response.status, renewed.token?.text ?? JSON.stringify(renewed)).toBe(
+      200,
+    );
+    expect((await consentId()).rows).toEqual(beforeRenewal);
     token = String(flow.token!.json!.access_token);
     expect((await identity.grant(token, "work_session")).actor.actorId).toBe(actorId);
     await expect(identity.grant(token, "canvas")).rejects.toMatchObject({ status: 401 });
