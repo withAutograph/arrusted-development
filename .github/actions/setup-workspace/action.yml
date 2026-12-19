@@ -9,6 +9,10 @@ inputs:
     description: Restore the Bun cache and install frozen workspace dependencies
     required: false
     default: 'true'
+  cache_cargo:
+    description: Restore Cargo registry and target cache (saved on refs/heads/main only)
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -67,6 +71,49 @@ runs:
       with:
         path: ${{ runner.temp }}/bun-install-cache
         key: ${{ steps.bun-cache.outputs.cache-primary-key }}
+
+    - name: Restore and save trusted Cargo cache
+      id: cargo-cache-main
+      if: inputs.cache_cargo == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ github.workspace }}/.cargo-target
+        key: ${{ runner.os }}-cargo-v1-${{ github.job }}-${{ hashFiles('.config/mise/mise.lock', 'Cargo.lock', 'Cargo.toml', 'packages/**/Cargo.toml') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-v1-${{ github.job }}-
+          ${{ runner.os }}-cargo-v1-
+
+    - name: Restore Cargo cache
+      id: cargo-cache-restore
+      if: inputs.cache_cargo == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ github.workspace }}/.cargo-target
+        key: ${{ runner.os }}-cargo-v1-${{ github.job }}-${{ hashFiles('.config/mise/mise.lock', 'Cargo.lock', 'Cargo.toml', 'packages/**/Cargo.toml') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-v1-${{ github.job }}-
+          ${{ runner.os }}-cargo-v1-
+
+    - name: Report Cargo cache state
+      if: inputs.cache_cargo == 'true'
+      shell: bash
+      env:
+        CARGO_CACHE_HIT: ${{ steps.cargo-cache-main.outputs.cache-hit || steps.cargo-cache-restore.outputs.cache-hit }}
+      run: |
+        cache_state="miss"
+        [[ "${CARGO_CACHE_HIT}" == true ]] && cache_state="hit"
+        echo "::notice title=CI cache::Cargo cache ${cache_state}"
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          printf '\n- Cargo cache: **%s**\n' "${cache_state}" >>"${GITHUB_STEP_SUMMARY}"
+        fi
 
     - name: Configure Turbo remote cache
       shell: bash
