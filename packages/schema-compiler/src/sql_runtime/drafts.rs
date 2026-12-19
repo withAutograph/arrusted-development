@@ -263,6 +263,8 @@ declare
   target_model_json jsonb;
   target_version_table text;
   target_version_filter text;
+  target_as_of date;
+  target_row jsonb;
   created_in_draft boolean;
   denied jsonb := jsonb_build_object('allowed', false, 'allow_actor_id', false, 'allow_notes', false);
 begin
@@ -488,6 +490,41 @@ begin
           or (inverse_op in ('create', 'update') and not kernel_policy_record_allowed(policy, model_id, inverse_op, inverse_fields, old_values))
         then
           return denied;
+        end if;
+        if old_row is not null and not coalesce((old_row->>'tombstones_record')::boolean, false) then
+          for relation_target in select value from jsonb_array_elements(kernel_draft_relation_targets(schema_json, model, old_row)) loop
+            select value into target_model_json
+            from jsonb_array_elements(coalesce(schema_json->'models', '[]'::jsonb)) item(value)
+            where item.value->>'id' = relation_target->>'model_id';
+            if target_model_json is null then return denied; end if;
+            target_version_table := kernel_draft_version_table(target_model_json);
+            target_version_filter := kernel_draft_model_filter(target_model_json, 'tv');
+            for target_as_of in
+              select distinct d from unnest(array[(old_row->>'effective_start')::date, (row_data->>'effective_start')::date]) d
+            loop
+              execute format(
+                'select to_jsonb(tv) from %I tv join change_set tcs on tcs.id=tv.change_set_id and tcs.app_id=tv.app_id and tcs.customer_id=tv.customer_id ' ||
+                'where tv.app_id=$1 and tv.customer_id=$2 and tv.record_id=$3 and tv.stage=''mainline'' and tcs.status=''mainline'' and tcs.applied_order is not null ' ||
+                'and tv.change_set_id<>$4 and tv.effective_start <= $5%s ' ||
+                'order by tv.effective_start desc, tv.tombstones_record desc, tv.untombstones_record desc, tcs.applied_order desc, tv.id desc limit 1',
+                target_version_table, target_version_filter
+              ) using requested_app_id, requested_customer_id, (relation_target->>'record_id')::uuid, inspected_id, target_as_of
+              into target_row;
+              if target_row is null
+                or coalesce((target_row->>'tombstones_record')::boolean, false)
+                or not kernel_policy_required_fields_allowed(policy, relation_target->>'model_id', 'read', '["$id"]'::jsonb)
+                or not kernel_policy_record_allowed(
+                  policy, relation_target->>'model_id', 'read', '["$id"]'::jsonb,
+                  kernel_apply_policy_record_values(
+                    kernel_apply_snapshot(target_row, target_model_json),
+                    target_row->'custom_fields', target_row->'metadata', target_row->'many_relations'
+                  )
+                )
+              then
+                return denied;
+              end if;
+            end loop;
+          end loop;
         end if;
       end if;
     end loop;

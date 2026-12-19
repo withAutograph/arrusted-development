@@ -578,4 +578,45 @@ fn policy_revert_authorizes_backdated_surviving_predecessor_and_save_scopes_thre
         !threads.contains_key("t-other"),
         "unrelated-record thread must be excluded under policy: {threads:?}"
     );
+
+    // Qodo #1: Reverting a write that cleared a relation to a now-unreadable target is denied.
+    f.client
+        .batch_execute(&format!(
+            "reset session authorization;
+             update item_version set parent = '{OTHER_RECORD}'::uuid where record_id = '{new_rec}'::uuid and effective_start = '2026-02-01';"
+        ))
+        .unwrap();
+    f.actor("human");
+    let clear_parent = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": "clear-parent",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": new_rec},
+                "effective_start": "2026-03-01",
+                "clear_fields": ["parent"]
+            }]
+        }),
+    );
+    assert_ok(&clear_parent);
+    let clear_parent_id = clear_parent["data"]["id"].as_i64().unwrap();
+    assert_error(
+        &f.call(
+            "kernel_revert_change_set",
+            json!({
+                "app_id": APP,
+                "customer_id": CUSTOMER,
+                "change_set_id": clear_parent_id,
+                "actor_id": "human",
+                "idempotency_key": "revert-clear-parent"
+            }),
+        ),
+        "authorization_denied",
+    );
 }
