@@ -8,10 +8,10 @@ this interface alone does not prove those product flows or hosted delivery.
 
 ## Explicit app-base installation targets
 
-Repository-owned setup can use
-`installGeneratedAppProductionTargets({ appId, customerIds, databaseUrl, releaseDirectory, sourceCue })`
-from `@autograph/generated-app-runtime/server` to install a checked release
-without demo seeds for an explicit tenant set. It prepares and validates every
+Programmatic setup can use
+`installGeneratedAppRuntime({ appId, customerIds, databaseUrl, releaseDirectory, sourceCue })`
+from `arrusted/server` to install a checked release without demo seeds for an
+explicit tenant set. It prepares and validates every
 requested tenant before one atomic app-base activation. Batch preparation,
 readiness validation and activation share one transaction, so a later-target
 failure leaves no earlier target staged by that attempt. Tenants sharing a
@@ -23,10 +23,12 @@ expansion may mix exact already-active targets with pending targets: the active
 targets retain their revisions, activation timestamps and history while the
 pending targets advance atomically. A failed attempt rolls back its preparation
 and leaves existing active targets unchanged. Empty or duplicate sets and omitted
-prepared targets fail closed. The helper never adds unrequested tenants or changes kernel
-activation rules. Existing singleton and local setup interfaces retain their
-behavior. This API grants no deployment, provider, migration, or Production
-authority; callers still need the applicable environment authorization.
+prepared targets fail closed. Use a one-element `customerIds` array for a
+single tenant, or `setupGeneratedAppLocal` for local demo seeds.
+`installGeneratedAppProductionTargets` remains an alias of
+`installGeneratedAppRuntime`. Use `arrusted migrate` for the standard CLI
+migration and restore-point workflow. Callers need the applicable environment
+authorization to install a release.
 
 The application CUE schema generates its data-access interface. Server-only app data modules import from `@/schema`; Next Server Components
 consume their authorized presentation results. Apps explicitly export browser mutations
@@ -144,21 +146,10 @@ status on the next request. The result reports schema readiness only.
 Server Actions still enforce record and field permissions, and mutations
 recheck the active schema when submitted.
 
-For an existing managed database, a new checked release may also include an
-online materialization plan in `transition-plan.json`. The compiler emits
-this plan only when it can compare the exact checked predecessor and prove
-that the physical change is one nullable text column and its record-event
-constraint. The protected installer verifies the active tenant revisions,
-retained policy and role boundaries, and catalog entries before activation.
-It adds the column and unvalidated constraint in a short transaction that
-does not queue for an exclusive table lock. If the table is busy, the
-installer rolls back the attempt and retries. Constraint validation runs in
-a separate transaction that permits ordinary reads and writes. Retries
-verify and reuse the same physical changes. The existing prepare, readiness,
-and activation contract still binds the exact release and approved tenants.
-When checking an issued online release, the generator resolves its predecessor
-by the recorded artifact digest from the app's checked release history.
-Initial installs and releases without this plan use the checked full bundle.
+The compiler records the planned schema transition in `transition-plan.json`.
+`arrusted migrate` checks retirements against the applied predecessor, then
+installs the checked SQL bundle using a transition contract compiled under the
+migration lock.
 
 The generated runtime treats every successful kernel response as untrusted until
 the operation boundary validates its wire shape. It validates active schema
@@ -182,8 +173,7 @@ shape without applying general response coercion.
 
 Generated Next.js apps use the shared release configuration at build time to
 trace the checked CUE and selected release at their mount and exclude historical
-release files. The app supplies its verified public origin from the protected
-boundary so the Next configuration can bind Server Actions to that exact host.
+release files.
 
 ## Authenticated app foundation
 
@@ -199,8 +189,8 @@ untrusted input, call DAL mutation commands, then revalidate affected routes onl
 after successful persistence. Route and action modules never import generated
 operations or return raw generated records. The DAL verifies the checked release
 and binds app, customer, and actor scope for each operation; database policy
-continues to enforce operation, field, and row access. Legacy mode shares only the connection pool between requests. Protected mode
-uses request pools closed by the DAL lifecycle helpers.
+continues to enforce operation, field, and row access. The connection pool can
+be shared across requests.
 
 Authentication does not install a database principal or membership. Those must
 already be configured by the administrator. The scaffold does not generate
@@ -585,51 +575,6 @@ version preconditions after a concurrent winner commits. Continuing contention
 returns `serialization_retry_required`; the caller may retry the same request.
 This bounds work within one request and does not limit subsequent recovery.
 
-## Operator-selected protected Next foundation
-
-New data foundations include a public `app/data/protected-config.ts` loader and
-`proxy.ts`. Normal repository delivery publishes `<APP>_APP_BOUNDARY`, where
-`<APP>` is the app ID uppercased with hyphens replaced by underscores. Its version
-1 `protected-gateway-v1` value contains the exact app ID, approved public
-origin/JWKS URL, and independent runtime host, port, database, role and environment.
-These facts come from the protected operator's saved destination and owned storage,
-not browser input or the database credential itself. The app's own
-`<APP>_DATABASE_URL` stays separate. A shared Services project can therefore carry
-several apps' boundaries without one selecting another app's configuration.
-
-The generated loader selects its app-scoped key first and falls back to historical
-`PLATFORM_APP_BOUNDARY` only when that key is absent. A present empty, malformed or
-conflicting scoped value fails closed even if the historical value is valid.
-Absence of both preserves the existing Auth path. Protected requests use public
-Gateway verification and only the app's runtime PostgreSQL credential; they do not
-initialize the shared Auth database client or receive its browser session cookies.
-Static frontend-only generation does not allocate storage or require this data
-boundary.
-
-The protected proxy covers every route and forwards verified request facts after
-checking the signed request body. `skipProxyUrlNormalize` preserves the signed
-request target. The generated Next configuration reads this same public boundary
-once, uses it for `skipProxyUrlNormalize`, and passes its exact
-`verification.publicOrigin` to the shared `nextAppConfig` factory as
-`trustedPublicOrigin`. The factory adds only that public host and explicit port
-to Next's Server Action origin list when native service ingress reports an
-internal host. Loading the configuration requires no app database, Auth session,
-or provider credential. Without a boundary, the existing local/frontend behavior
-is retained. Existing custom proxies/configuration remain app-owned; an author
-must explicitly integrate this mandatory ingress before enabling protected mode.
-
-Use `getAppSession()` for session-only rendering. For DAL reads, use
-`withAppDataContext({ requiredRole }, async ({ operations }) => ...)`; its
-verified read context permits only the fixed generated read entry points while
-retaining fresh actor-binding locks, including an RSC refresh after a Server
-Action. It denies mutation calls before invocation without consuming the nonce. For actions, validate and normalize a plain JSON
-DTO, then call `withAppActionDataContext(dto, { requiredRole }, async ({ operations })
-=> ...)`. Every generated mutation in that callback shares one request transaction
-and the signed request nonce. Both helpers close the request pool in `finally`.
-The low-level `createAppDataContext` handle requires the caller to close it.
-Current actor binding and fence checks still run inside actual database transactions.
-No separate backend or self-HTTP endpoint is generated.
-
 ## Working sessions
 
 Generated operations expose `workSessions`, a typed platform client for
@@ -705,27 +650,14 @@ application's transaction lock until the receipt check and apply finish.
 ### Authenticated apps without business roles
 
 An app may omit schema authorization and still require authenticated app access.
-Its protected server data context selects explicit app admission with `role: null`;
-Gateway must supply a signed positive `appAccess.fenceGeneration` for the exact app,
-organization and actor. PostgreSQL checks the matching active `kernel_actor_access`
-row under the restricted runtime principal on every transaction. This does not
-create a business role or satisfy any declared schema policy. A request selecting
-a named role still requires that role's ordinary signed grant and membership.
+The host can select explicit app admission through the server data context's
+`actorBinding` with `role: null` and a current positive `fenceGeneration` for
+the exact app, organization and actor. PostgreSQL checks the matching active
+`kernel_actor_access` row under the restricted runtime principal on every
+transaction. A request selecting a named role requires that role's ordinary
+grant and membership.
 Activating a schema with named roles closes existing role-free database admissions
 in the same transaction, including access to work-session headers. It retains their
 fence tombstones, so an old grant cannot restore them. Installing an already-active
 named policy reconciles admissions left by older installers. Preparing an inactive
 revision does not change current admission.
-
-The protected installer binds app admission before publishing its Auth projection,
-closes Auth before database admission on removal, and reconciles both stores at the
-same fence generation. Switching between named roles and role-free admission first
-closes the actor's previous mode in Auth and PostgreSQL before opening the new
-mode. Removal closes both modes; reconciliation cannot report success while the
-previous mode remains active. A newer fence in either mode prevents an older
-operation from changing access. Interrupted transitions finish that same closure
-before granting, preserving the app database and its records. The owning Builder
-workspace is required when existing or requested app admission is present in Auth. Stale grants cannot restore removed access; interrupted grants resume against
-the same app database. Generated server foundations use app admission only when no
-business role was requested or granted. App-authored operations and schema policy
-continue to own which data an authenticated actor may read or change.

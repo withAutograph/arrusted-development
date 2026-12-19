@@ -7,11 +7,7 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { Pool } from "pg";
 import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
-import {
-  generatedAppLocalDatabaseUrl,
-  installGeneratedAppProduction,
-  installGeneratedAppProductionTargets,
-} from "../server";
+import { generatedAppLocalDatabaseUrl, installGeneratedAppProductionTargets } from "../server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const appId = "production-targets-fixture";
@@ -150,11 +146,11 @@ test("explicit targets activate together, replay together, and never silently om
   expect(await activeCustomers(database)).toEqual(["qa-a", "qa-b"]);
 }, 120000);
 
-test("existing singleton installs stay idempotent and expand the approved target set atomically", async () => {
+test("explicit singleton installs replay and expand the approved target set atomically", async () => {
   const database = databases[1]!;
-  const input = { ...options(database), customerId: "qa-a" };
-  const first = await installGeneratedAppProduction(input);
-  expect(await installGeneratedAppProduction(input)).toEqual(first);
+  const input = { ...options(database), customerIds: ["qa-a"] };
+  const first = await installGeneratedAppProductionTargets(input);
+  expect(await installGeneratedAppProductionTargets(input)).toEqual(first);
   expect(await activeCustomers(database)).toEqual(["qa-a"]);
   expect(
     await installGeneratedAppProductionTargets({
@@ -176,4 +172,17 @@ test("empty and duplicate target sets fail before opening a database connection"
       }),
     ).rejects.toThrow("nonempty, unique tenant set");
   }
+});
+
+test("retired protected installation authority fails before loading the release", async () => {
+  const legacyInput = {
+    appId,
+    customerIds: ["qa-a"],
+    databaseUrl: "invalid",
+    releaseDirectory: "missing",
+    authority: {},
+  };
+  await expect(installGeneratedAppProductionTargets(legacyInput)).rejects.toThrow(
+    "Protected installation authority has been removed. Use arrusted migrate.",
+  );
 });
