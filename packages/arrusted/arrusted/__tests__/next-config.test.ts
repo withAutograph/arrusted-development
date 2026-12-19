@@ -52,3 +52,54 @@ describe("nextAppConfig trustedPublicOrigin validation", () => {
     },
   );
 });
+
+describe("nextAppConfig output file tracing", () => {
+  test("excludes migration-only sql-* files and scopes mcp-app.html to /api/** and /**/api/**", () => {
+    const config = nextAppConfig();
+    expect(config.outputFileTracingIncludes?.["/*"]).toEqual([
+      "./.generated/release/**/*",
+      "./schema/**/*.cue",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/**/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
+    ]);
+    expect(config.outputFileTracingExcludes?.["/*"]).toEqual([
+      "./.generated/release/sql-bundle.sql",
+      "./.generated/release/sql-manifest.json",
+    ]);
+  });
+
+  test("preserves caller-supplied tracing includes and excludes without duplicates", () => {
+    const config = nextAppConfig({
+      outputFileTracingIncludes: {
+        "/*": ["./schema/**/*.cue", "./custom/**/*"],
+        "/api/**": ["./extra-root-api-asset.html"],
+        "/**/api/**": ["./extra-mcp-asset.html"],
+      },
+      outputFileTracingExcludes: {
+        "/*": ["./.generated/release/sql-bundle.sql", "./ignored/**/*"],
+      },
+    });
+    expect(config.outputFileTracingIncludes?.["/*"]).toEqual([
+      "./.generated/release/**/*",
+      "./schema/**/*.cue",
+      "./custom/**/*",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
+      "./extra-root-api-asset.html",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/**/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
+      "./extra-mcp-asset.html",
+    ]);
+    expect(config.outputFileTracingExcludes?.["/*"]).toEqual([
+      "./.generated/release/sql-bundle.sql",
+      "./.generated/release/sql-manifest.json",
+      "./ignored/**/*",
+    ]);
+  });
+});

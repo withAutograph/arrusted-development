@@ -3,9 +3,7 @@ mod apply;
 mod authorization;
 mod derived;
 mod drafts;
-mod http_replay;
 mod installer;
-mod lookup_migration;
 mod lookups;
 mod reads;
 mod search;
@@ -31,11 +29,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
     functions.extend(reads::functions());
     functions.extend(work_sessions::functions());
     functions.extend(lookups::functions());
-    functions.extend(lookup_migration::functions());
     functions.extend(seeds::functions());
     functions.extend(tenant_schema::functions());
     functions.extend(installer::functions());
-    http_replay::wrap(functions)
+    functions
 }
 
 pub(super) fn installer_substrate_sql() -> &'static str {

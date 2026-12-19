@@ -2,7 +2,7 @@
 // cluster (or an explicitly supplied loopback test server), test-owned generated
 // apps, and the human and agent contexts over them. Never uses an app database.
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -11,27 +11,11 @@ import path from "node:path";
 import { Pool } from "pg";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { setupGeneratedAppLocal } from "@autograph/generated-app-runtime/server";
-import type { DataDefinition } from "@autograph/generated-app-runtime/data";
-import {
-  createPrincipalSigner,
-  createPrincipalVerifier,
-  PRINCIPAL_HEADER,
-} from "../../canvas-host/policy/identity";
-import { createVerifiedAgentDataContext } from "../../canvas-host/policy/verified-data-context";
+import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
+import { agentCapabilityAllowed } from "../../canvas-host/work-session-events";
 import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
 const root = path.resolve(import.meta.dirname, "../../..");
-const keys = generateKeyPairSync("ed25519");
-const signer = createPrincipalSigner({
-  issuer: "https://fixture.example",
-  keyId: "fixture",
-  privateKey: keys.privateKey,
-});
-const verifier = createPrincipalVerifier({
-  issuer: "https://fixture.example",
-  keyId: "fixture",
-  publicKey: keys.publicKey,
-});
 const password = `fixture-${randomUUID()}`;
 let scratch = "";
 // Release sources live under the ignored repository scratch so generated
@@ -286,35 +270,33 @@ export function runtimeOf(app: InstalledApp) {
   };
 }
 
-/** The verified agent context for the same person; `contextForTurn` marks its writes. */
+/** The agent context for the same person; `contextForTurn` marks its writes. */
 export async function agent(app: InstalledApp) {
-  return await createVerifiedAgentDataContext({
-    request: {
-      kind: "server-request",
-      headers: new Headers({
-        [PRINCIPAL_HEADER]: signer.issue({
-          aud: app.app,
-          sub: "person",
-          organizationId: "tenant",
-          customerId: "tenant",
-          organizationRole: "member",
-          appActorGrants: [{ role: "editor", fenceGeneration: 1 }],
-          // The Gateway's agent principal: an MCP agent's OAuth grant.
-          agentGrant: { id: "grant-fixture", clientId: "client-fixture" },
-          method: "GET",
-          path: "/mcp",
-          jti: randomUUID(),
-        }),
+  const pool = ignoreAdminTermination(
+    new Pool({ connectionString: url(app.runtimeRole, app.database) }),
+  );
+  const authorize: DataContext["authorize"] = async (capability) => {
+    if (!agentCapabilityAllowed(app.definition, capability))
+      throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
+  };
+  return {
+    contextForTurn: (turnId: string) =>
+      createPostgresDataContext({
+        pool,
+        appId: app.app,
+        customerId: "tenant",
+        actorId: "person",
+        actorBinding: Object.freeze({ role: "editor", fenceGeneration: 1 }),
+        sourceKind: "agent",
+        agent: { turnId },
+        authorize,
+        verifyRelease: () => {},
       }),
-      method: "GET",
-      target: "/mcp",
-    },
-    verification: { kind: "public-key", verifier },
-    scope: { appId: app.app, actorId: "person", organizationId: "tenant" },
+    agentGrant: { id: "grant-fixture", clientId: "client-fixture" },
     role: "editor",
-    runtime: runtimeOf(app),
-    definition: app.definition,
-    authorize: async () => {},
-    verifyRelease: () => {},
-  });
+    scope: { appId: app.app, actorId: "person", organizationId: "tenant" },
+    close: async () => {
+      await pool.end();
+    },
+  };
 }

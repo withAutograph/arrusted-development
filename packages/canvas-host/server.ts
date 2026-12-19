@@ -12,19 +12,12 @@ import {
   type PostgresDataContext,
 } from "@autograph/generated-app-runtime/postgres";
 import {
-  VERIFIED_BODY_HEADER,
-  VERIFIED_METHOD_HEADER,
-  VERIFIED_TARGET_HEADER,
-} from "./policy/verified-request-headers";
-import {
   agentCapabilityAllowed,
-  createVerifiedAgentDataContext,
   workSessionEventsResponse,
   type ProtectedDataPayload,
   type VerifiedDataRuntime,
-  type VerifiedDataVerification,
   type WorkSessionListener,
-} from "./policy/verified-data-context";
+} from "./work-session-events";
 import { mainModelOrder } from "@autograph/work-session-tools/labels";
 import { newSessionLayout } from "@autograph/work-session-tools/layout";
 import {
@@ -137,22 +130,14 @@ export type CanvasAgentSession = {
   close: () => Promise<void>;
 };
 
-export type CanvasAgentBinding =
-  | {
-      /** Protected Gateway facts for the agent context (public verifier, runtime credential). */
-      kind: "protected";
-      verification: VerifiedDataVerification;
-      runtime: VerifiedDataRuntime;
-      verifyRelease: () => void;
-    }
-  | {
-      /**
-       * Legacy mode: the app verifies the bearer itself. Answers the agent's
-       * session, or the refusal (401 with the challenge, or 403) as a Response.
-       */
-      kind: "legacy";
-      open(request: Request): Promise<CanvasAgentSession | Response>;
-    };
+export type CanvasAgentBinding = {
+  /**
+   * The app verifies the bearer itself. Answers the agent's
+   * session, or the refusal (401 with the challenge, or 403) as a Response.
+   */
+  kind: "legacy";
+  open(request: Request): Promise<CanvasAgentSession | Response>;
+};
 
 /**
  * A legacy-mode agent session over the app's own pool, for a grant the app
@@ -1343,58 +1328,10 @@ export function createCanvasHost(config: CanvasHostConfig) {
           const binding = data.agent();
           if (binding === undefined)
             throw new CanvasHostUnavailable("This app serves no MCP agents in this mode.");
-          let session: CanvasAgentSession;
-          let forwarded: Request = request;
-          if (binding.kind === "legacy") {
-            const opened = await binding.open(request);
-            if (opened instanceof Response) return opened;
-            session = opened;
-          } else {
-            // The facts the app's mandatory proxy verified for this request.
-            const method = request.headers.get(VERIFIED_METHOD_HEADER);
-            const target = request.headers.get(VERIFIED_TARGET_HEADER);
-            if (method === null || target === null || method !== request.method.toUpperCase())
-              throw authRequired();
-            // A verified body digest binds the bytes the Gateway signed.
-            const body = request.headers.has(VERIFIED_BODY_HEADER)
-              ? new Uint8Array(await request.arrayBuffer())
-              : undefined;
-            const agent = await createVerifiedAgentDataContext({
-              request: {
-                headers: new Headers(request.headers),
-                method,
-                target,
-                ...(body === undefined
-                  ? { kind: "server-request" as const }
-                  : { kind: "delegated-api" as const, body }),
-              },
-              verification: binding.verification,
-              // The grant's user and organization come from the signed principal.
-              scope: { appId },
-              // The role the grant's user holds now: approver, else member.
-              role: [roles.approver, roles.member],
-              runtime: binding.runtime,
-              definition,
-              // The kernel re-checks the bound role and fence in each transaction.
-              authorize: async () => {},
-              verifyRelease: binding.verifyRelease,
-            }).catch(() => {
-              // Not an agent principal, or no current grant for this app.
-              throw accessRequired();
-            });
-            session = {
-              grantId: agent.agentGrant.id,
-              contextForTurn: agent.contextForTurn,
-              close: agent.close,
-            };
-            if (body !== undefined)
-              forwarded = new Request(request.url, {
-                method: request.method,
-                headers: request.headers,
-                body: body as BodyInit,
-                signal: request.signal,
-              });
-          }
+          const opened = await binding.open(request);
+          if (opened instanceof Response) return opened;
+          const session = opened;
+          const forwarded: Request = request;
           try {
             const chat = await data.chat?.();
             // Without the built document the route offers no view: text only.

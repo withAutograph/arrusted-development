@@ -25,10 +25,6 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             READ_LOOKUP_VALUES,
         ),
         (
-            "kernel_read_assert_lookup_storage_authority(text,text,text)",
-            READ_ASSERT_LOOKUP_STORAGE_AUTHORITY,
-        ),
-        (
             "kernel_read_assert_mainline_order(text,text,text)",
             READ_ASSERT_MAINLINE_ORDER,
         ),
@@ -107,11 +103,6 @@ $kernel$;
             "kernel_read_visible_record_for_update(jsonb)",
             READ_VISIBLE_RECORD_FOR_UPDATE,
         ),
-        (
-            "kernel_read_guarded_prepare_visible_query(jsonb)",
-            READ_GUARDED_PREPARE_VISIBLE_QUERY,
-        ),
-        ("kernel_query_visible_sql(jsonb)", QUERY_VISIBLE_SQL),
         ("kernel_change_set_diff(jsonb)", CHANGE_SET_DIFF),
         ("kernel_field_history(jsonb)", FIELD_HISTORY),
         ("kernel_recent_activity(jsonb)", RECENT_ACTIVITY),
@@ -232,16 +223,6 @@ begin
         'message', coalesce(details, 'the authenticated database principal is not bound to the requested tenant')
       ))
     );
-  elsif error_code = 'lookup_storage_authority_mismatch' then
-    return jsonb_build_object(
-      'code', 'lookup_storage_authority_mismatch',
-      'message', 'Lookup storage authority mismatch',
-      'details', jsonb_build_array(jsonb_build_object(
-        'path', 'model_id',
-        'code', 'lookup_storage_authority_mismatch',
-        'message', details
-      ))
-    );
   elsif error_code = 'contract_validation_failed'
         or error_sqlstate in ('22007', '22P02', '22023') then
     return jsonb_build_object(
@@ -260,63 +241,6 @@ begin
     'message', 'Database operation failed',
     'details', '[]'::jsonb
   );
-end;
-$kernel$
-"#;
-
-const READ_ASSERT_LOOKUP_STORAGE_AUTHORITY: &str = r#"
-create or replace function kernel_read_assert_lookup_storage_authority(
-  requested_app_id text,
-  requested_customer_id text,
-  requested_model_id text
-)
-returns void
-language plpgsql
-volatile
-security invoker
-set search_path from current
-as $kernel$
-declare
-  authority_error jsonb;
-  authority_exists boolean;
-  generic_rows_exist boolean;
-begin
-  authority_error := kernel_lookup_storage_authority_error(
-    requested_app_id, requested_customer_id, requested_model_id
-  );
-  if authority_error is not null then
-    raise exception 'lookup_storage_authority_mismatch: %',
-      authority_error#>>'{details,0,message}';
-  end if;
-
-  select exists(
-    select 1
-    from lookup_storage_authority authority
-    where authority.app_id = requested_app_id
-      and authority.customer_id = requested_customer_id
-      and authority.model_id = requested_model_id
-  ) into authority_exists;
-  if authority_exists then
-    return;
-  end if;
-
-  select exists(
-    select 1
-    from lookup_record record
-    where record.app_id = requested_app_id
-      and record.customer_id = requested_customer_id
-      and record.model_id = requested_model_id
-    union all
-    select 1
-    from lookup_version version
-    where version.app_id = requested_app_id
-      and version.customer_id = requested_customer_id
-      and version.model_id = requested_model_id
-  ) into generic_rows_exist;
-  if generic_rows_exist then
-    raise exception 'lookup_storage_authority_mismatch: generic lookup storage has rows but no authority is declared for `%/%/%`',
-      requested_app_id, requested_customer_id, requested_model_id;
-  end if;
 end;
 $kernel$
 "#;
@@ -761,9 +685,6 @@ begin
     raise exception 'record_target_missing: field `%` is not declared on model `%`', field_identifier, request_model_id;
   end if;
   if model_json->>'kind'='lookup' then
-    perform kernel_read_assert_lookup_storage_authority(
-      request_app_id, request_customer_id, request_model_id
-    );
     record_table := 'lookup_record';
     version_table := 'lookup_version';
   else
@@ -1019,97 +940,6 @@ end;
 $kernel$
 "#;
 
-const QUERY_VISIBLE_SQL: &str = r#"
-create or replace function kernel_query_visible_sql(request jsonb)
-returns jsonb
-language plpgsql
-stable
-security invoker
-set search_path from current
-as $kernel$
-begin
-  return jsonb_build_object(
-    'ok', false,
-    'error', kernel_read_error_envelope(
-      '0A000',
-      'query_rejected: arbitrary SQL requires the generated same-session query protocol'
-    )
-  );
-end;
-$kernel$
-"#;
-
-const READ_GUARDED_PREPARE_VISIBLE_QUERY: &str = r#"
-do $kernel$
-begin
-  if to_regprocedure('kernel_prepare_visible_query_unchecked(jsonb)') is null then
-    alter function kernel_prepare_visible_query(jsonb)
-      rename to kernel_prepare_visible_query_unchecked;
-  end if;
-end
-$kernel$;
-
-create or replace function kernel_read_guarded_prepare_visible_query(request jsonb)
-returns jsonb
-language plpgsql
-volatile
-security invoker
-set search_path from current
-as $kernel$
-declare
-  request_app_id text;
-  request_customer_id text;
-  active_schema jsonb;
-  model_json jsonb;
-begin
-  if request is null or jsonb_typeof(request) <> 'object' then
-    return kernel_prepare_visible_query_unchecked(request);
-  end if;
-  request_app_id := request->>'app_id';
-  request_customer_id := request->>'customer_id';
-  if request_app_id is null or btrim(request_app_id) = ''
-     or request_customer_id is null or btrim(request_customer_id) = '' then
-    return kernel_prepare_visible_query_unchecked(request);
-  end if;
-
-  perform set_config('kernel.app_id', request_app_id, true);
-  perform set_config('kernel.customer_id', request_customer_id, true);
-  select schema_revision.schema
-  into active_schema
-  from schema_revision
-  where app_id = request_app_id
-    and customer_id = request_customer_id
-    and activated_at is not null;
-  if active_schema is null then
-    return kernel_prepare_visible_query_unchecked(request);
-  end if;
-
-  for model_json in
-    select model.value
-    from jsonb_array_elements(coalesce(active_schema->'models', '[]'::jsonb)) model(value)
-    where coalesce(model.value->>'kind', 'entity') = 'lookup'
-  loop
-    perform kernel_read_assert_lookup_storage_authority(
-      request_app_id, request_customer_id, model_json->>'id'
-    );
-  end loop;
-  return kernel_prepare_visible_query_unchecked(request);
-exception when others then
-  return jsonb_build_object('ok', false, 'error', kernel_read_error_envelope(sqlstate, sqlerrm));
-end;
-$kernel$;
-
-create or replace function kernel_prepare_visible_query(request jsonb)
-returns jsonb
-language sql
-volatile
-security invoker
-set search_path from current
-as $kernel$
-  select kernel_read_guarded_prepare_visible_query(request)
-$kernel$;
-"#;
-
 const CHANGE_SET_DIFF: &str = r#"
 create or replace function kernel_change_set_diff(request jsonb)
 returns jsonb
@@ -1241,7 +1071,6 @@ begin
   loop
     model_id := model_json->>'id';
     if model_json->>'kind'='lookup' then
-      perform kernel_read_assert_lookup_storage_authority(app_id, customer_id, model_id);
       record_table:='lookup_record'; version_table:='lookup_version';
       version_filter:=format(' and v.model_id=%L',model_id);
       candidate_filter:=format(' and candidate.model_id=%L',model_id);
@@ -1623,9 +1452,6 @@ begin
   if model_json is null then
     raise exception 'record_target_missing: model `%` is not declared in active schema', model_id;
   end if;
-  if model_json->>'kind' = 'lookup' then
-    perform kernel_read_assert_lookup_storage_authority(app_id, customer_id, model_id);
-  end if;
   if requested_field_id is not null then
     if exists (
       select 1 from jsonb_array_elements(model_json->'fields') field(value)
@@ -1995,9 +1821,6 @@ begin
     touched_count := 0;
     for model_json in select model.value from jsonb_array_elements(schema_json->'models') model(value) loop
       if model_json->>'kind'='lookup' then
-        perform kernel_read_assert_lookup_storage_authority(
-          app_id, customer_id, model_json->>'id'
-        );
         version_table:='lookup_version'; model_filter:=format(' and model_id=%L',model_json->>'id');
       else
         model_identifier := kernel_read_physical_identifier(model_json->>'id');

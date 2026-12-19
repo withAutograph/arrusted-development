@@ -204,7 +204,6 @@ begin
         'retired_relation_target_model','lookup_or_create cannot target a retired lookup model'
       );
     end if;
-    perform kernel_apply_assert_lookup_storage_authority(app_id,customer_id,target_model_id);
     display_field_id:=target_model->>'display_field_id';
     if display_field_id is null then
       perform kernel_apply_fail('schema_drift','Schema drift detected',intent->>'path_label','lookup_display_field_missing','lookup model has no display_field_id');
@@ -396,12 +395,6 @@ begin
   select value into model_json from jsonb_array_elements(schema_json->'models') item(value)
   where value->>'id'=requested_model_id and value->>'kind'='lookup';
   if model_json is null then raise exception 'record_target_missing: lookup model `%` did not resolve',requested_model_id; end if;
-  authority_error:=kernel_lookup_storage_authority_error(
-    requested_app_id,requested_customer_id,requested_model_id
-  );
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
-  end if;
   display_field_id:=coalesce(model_json->>'display_field_id','name');
   select v.id,v.change_set_id,v.effective_start,v.availability,v.tombstones_record,
          coalesce(v.values->display_field_id->>'value',requested_record_id::text) label,
@@ -466,10 +459,6 @@ begin
     and coalesce(value->>'lifecycle','active')='active';
   if model_json is null then
     return jsonb_build_object('ok',false,'error',kernel_read_error_envelope('P0001','record_target_missing: lookup model `' || model_id || '` did not resolve'));
-  end if;
-  authority_error:=kernel_lookup_storage_authority_error(app_id,customer_id,model_id);
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
   end if;
   display_field_id := coalesce(model_json->>'display_field_id','name');
   select coalesce(jsonb_agg(row_json order by normalized_label,record_id),'[]'::jsonb) into rows_json
@@ -566,10 +555,6 @@ begin
   select value into model_json from jsonb_array_elements(schema_json->'models') item(value)
   where value->>'id'=model_id and value->>'kind'='lookup';
   if model_json is null then raise exception 'record_target_missing: lookup model `%` did not resolve',model_id; end if;
-  authority_error:=kernel_lookup_storage_authority_error(app_id,customer_id,model_id);
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
-  end if;
   display_field_id := coalesce(model_json->>'display_field_id','name');
   select coalesce(jsonb_agg(jsonb_build_object(
     'model_id',kernel_lookup_resolve_batch.model_id,'record_id',r.id,
@@ -678,21 +663,6 @@ begin
   perform kernel_policy_reject_unsupported_capability(
     app_id, customer_id, 'lookup reference counts'
   );
-  authority_error:=kernel_lookup_storage_authority_error(app_id,customer_id,model_id);
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
-  end if;
-  for source_model in
-    select value from jsonb_array_elements(schema_json->'models') item(value)
-    where value->>'kind'='lookup'
-  loop
-    authority_error:=kernel_lookup_storage_authority_error(
-      app_id,customer_id,source_model->>'id'
-    );
-    if authority_error is not null then
-      return jsonb_build_object('ok',false,'error',authority_error);
-    end if;
-  end loop;
   if not exists(select 1 from lookup_record r where r.app_id=kernel_lookup_reference_count.app_id
     and r.customer_id=kernel_lookup_reference_count.customer_id and r.model_id=kernel_lookup_reference_count.model_id
     and r.id=kernel_lookup_reference_count.record_id) then
@@ -875,8 +845,10 @@ declare
   schema_json jsonb;
   model_json jsonb;
   apply_request jsonb;
-  authority_error jsonb;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if jsonb_typeof(request) is distinct from 'object' then
     validation_path := 'request';
     validation_code := 'invalid_request';
@@ -1007,12 +979,6 @@ begin
       'P0001','record_target_missing: lookup model `' || model_id || '` did not resolve'
     ));
   end if;
-  authority_error:=kernel_lookup_storage_authority_error(
-    app_id,customer_id,model_id
-  );
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
-  end if;
   apply_request := jsonb_build_object(
     'app_id',app_id,'customer_id',customer_id,
     'schema_revision_id',schema_revision_id,'actor_id',actor_id,
@@ -1098,6 +1064,9 @@ declare
   apply_result jsonb;
   caught_constraint text;
 begin
+  if kernel_request_marked_agent() then
+    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  end if;
   if request is null or jsonb_typeof(request)<>'object' then
     return kernel_lookup_transfer_error(
       'contract_validation_failed','Contract validation failed','request',
@@ -1254,10 +1223,6 @@ begin
       'retired_relation_target_model','Lookup model is retired','model_id',
       'aliases cannot be transferred on a retired lookup model'
     );
-  end if;
-  authority_error:=kernel_lookup_storage_authority_error(app_id,customer_id,model_id);
-  if authority_error is not null then
-    return jsonb_build_object('ok',false,'error',authority_error);
   end if;
 
   perform pg_advisory_xact_lock(hashtextextended(

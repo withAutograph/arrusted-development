@@ -286,20 +286,6 @@ fn generated_apply_persists_extension_snapshots_on_postgres_17() {
             &[],
         )
         .unwrap();
-    client
-        .execute(
-            r#"
-            insert into lookup_storage_authority(
-              app_id,customer_id,model_id,schema_hash,authority,
-              legacy_record_table,legacy_version_table,activated_at
-            ) values(
-              'sql_extensions','tenant_a','department',repeat('a',64),'generic',
-              'department_record','department_version',now()
-            )
-            "#,
-            &[],
-        )
-        .expect("activate generic department authority");
 
     let department_a = Uuid::new_v4();
     let department_b = Uuid::new_v4();
@@ -961,13 +947,6 @@ fn pending_drafts_overlay_written_many_relations() {
     client
         .query_one(
             "select set_config('kernel.app_id','sql_extensions',false), set_config('kernel.customer_id','tenant_a',false)",
-            &[],
-        )
-        .unwrap();
-    client
-        .execute(
-            "insert into lookup_storage_authority(app_id,customer_id,model_id,schema_hash,authority,legacy_record_table,legacy_version_table,activated_at) \
-             values('sql_extensions','tenant_a','department',repeat('a',64),'generic','department_record','department_version',now())",
             &[],
         )
         .unwrap();

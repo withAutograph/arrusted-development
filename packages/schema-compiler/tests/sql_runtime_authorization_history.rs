@@ -201,10 +201,6 @@ fn policy_enabled_history_requires_history_grant_and_current_membership_for_ever
                 json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"model_id":"work_item","as_of":"2026-01-01","fields":["summary"]}),
             ),
             (
-                "kernel_prepare_visible_query",
-                json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"as_of":"2026-01-01"}),
-            ),
-            (
                 "kernel_lookup_list",
                 json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"model_id":"work_item"}),
             ),

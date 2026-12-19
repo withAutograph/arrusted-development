@@ -162,23 +162,8 @@ fn policy_activation_closes_legacy_temp_views_and_prepared_queries_for_runtime_p
                    set kernel.actor_id = 'actor_a';"#
             ))
             .map_err(|error| format!("assume restricted runtime principal: {error}"))?;
-        assert_ok(&call(
-            &mut client,
-            "kernel_prepare_visible_query",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"as_of":"2026-01-01"}),
-        )?);
         client
-            .batch_execute(&format!(
-                "set role \"{query_role}\"; set kernel.app_id = '{APP_ID}'; set kernel.customer_id = '{CUSTOMER_ID}'; prepare legacy_visible as select summary from work_item_version order by summary"
-            ))
-            .map_err(|error| format!("prepare legacy query as query role: {error}"))?;
-        assert_eq!(
-            query_texts(&mut client, "execute legacy_visible")?,
-            vec!["protected row"],
-            "the legacy protocol must work before the policy revision activates"
-        );
-        client
-            .batch_execute("reset role; reset session authorization")
+            .batch_execute("reset session authorization")
             .map_err(|error| format!("restore installer principal: {error}"))?;
 
         let policy_revision = prepare_validate_activate(
@@ -220,13 +205,10 @@ fn policy_activation_closes_legacy_temp_views_and_prepared_queries_for_runtime_p
         client
             .batch_execute(&format!("set role \"{query_role}\""))
             .map_err(|error| format!("assume restricted query role: {error}"))?;
-        assert!(
-            query_texts(&mut client, "select summary from work_item_version")?.is_empty(),
-            "the existing legacy temp view must not expose rows after ordinary activation"
-        );
-        assert!(
-            query_texts(&mut client, "execute legacy_visible")?.is_empty(),
-            "the already-prepared legacy query must not expose rows after ordinary activation"
+        assert_permission_denied(
+            &mut client,
+            "select summary from work_item_version",
+            "work_item_version",
         );
         client
             .batch_execute("reset role")
@@ -358,13 +340,6 @@ fn call(client: &mut Client, function: &str, request: Value) -> Result<Value, St
                 error.as_db_error()
             )
         })
-}
-
-fn query_texts(client: &mut Client, sql: &str) -> Result<Vec<String>, String> {
-    client
-        .query(sql, &[])
-        .map(|rows| rows.into_iter().map(|row| row.get(0)).collect())
-        .map_err(|error| format!("{sql}: {error}; database error: {:?}", error.as_db_error()))
 }
 
 fn scalar(client: &mut Client, sql: &str) -> Result<String, String> {

@@ -20,6 +20,7 @@ struct AuthorizationFixtureCleanup {
     database_url: String,
     schema: String,
     principal: String,
+    extra_roles: Vec<String>,
     complete: bool,
 }
 
@@ -29,8 +30,13 @@ impl AuthorizationFixtureCleanup {
             database_url: database_url.to_owned(),
             schema: schema.to_owned(),
             principal: principal.to_owned(),
+            extra_roles: Vec::new(),
             complete: false,
         }
+    }
+
+    fn track_role(&mut self, role: &str) {
+        self.extra_roles.push(role.to_owned());
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -39,6 +45,21 @@ impl AuthorizationFixtureCleanup {
         }
         let mut cleanup = connect_postgres(&self.database_url)
             .map_err(|error| format!("connect cleanup PostgreSQL: {error}"))?;
+        let extra_role_drops = self
+            .extra_roles
+            .iter()
+            .map(|role| {
+                format!(
+                    "do $drop_role$ begin \
+                       if exists (select 1 from pg_roles where rolname = '{role}') then \
+                         execute format('drop owned by %I cascade', '{role}'); \
+                         execute format('drop role %I', '{role}'); \
+                       end if; \
+                     end; $drop_role$;"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n                ");
         cleanup
             .batch_execute(&format!(
                 r#"
@@ -48,6 +69,7 @@ impl AuthorizationFixtureCleanup {
                 set search_path to public;
                 drop schema if exists "{}" cascade;
                 drop role if exists "{}";
+                {extra_role_drops}
                 "#,
                 self.schema, self.principal,
             ))
@@ -149,6 +171,284 @@ fn historical_release_replay_cannot_bypass_actor_membership_fence() {
         client.batch_execute(&current_bundle).map_err(|error| {
             format!("restore current policy fixture bundle after replay: {error}")
         })?;
+        // Verify upgrading from the historical v52 bundle drops all retired 0.2.x RPCs and tables.
+        let leftover_retired_procs: Vec<String> = client
+            .query(
+                "select p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' \
+                 from pg_proc p join pg_namespace n on n.oid = p.pronamespace \
+                 where n.nspname = current_schema() \
+                   and (p.proname like 'kernel_http_%' \
+                     or p.proname like 'kernel_admit_http_%' \
+                     or p.proname like 'kernel_finish_http_%' \
+                     or p.proname like 'kernel_prune_expired_http_%' \
+                     or p.proname like '%visible_query%' \
+                     or p.proname like '%visible_sql%' \
+                     or p.proname like '%lookup_migration%' \
+                     or p.proname like '%lookup_storage_authority%' \
+                     or p.proname = 'kernel_lookup_has_typed_history') \
+                 order by 1",
+                &[],
+            )
+            .map_err(|error| format!("query retired pg_proc entries: {error}"))?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert!(
+            leftover_retired_procs.is_empty(),
+            "retired functions remained after upgrade: {leftover_retired_procs:?}"
+        );
+        let leftover_retired_tables: Vec<String> = client
+            .query(
+                "select tablename from pg_tables \
+                 where schemaname = current_schema() \
+                   and tablename in (\
+                     'kernel_http_operation_receipt', \
+                     'kernel_http_request_consumption', \
+                     'kernel_http_operation_admission', \
+                     'kernel_http_request_admission', \
+                     'lookup_migration_phase', \
+                     'lookup_migration_revision', \
+                     'lookup_storage_authority'\
+                   ) \
+                 order by 1",
+                &[],
+            )
+            .map_err(|error| format!("query retired pg_tables entries: {error}"))?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert!(
+            leftover_retired_tables.is_empty(),
+            "retired tables remained after upgrade: {leftover_retired_tables:?}"
+        );
+        // Verify the fail-closed upgrade guard refuses non-generic lookup_storage_authority rows
+        // even under a NOSUPERUSER NOBYPASSRLS owner with FORCE ROW LEVEL SECURITY + deny-all.
+        let upgrade_owner = format!("upgrade_owner_{}", Uuid::new_v4().simple());
+        cleanup.track_role(&upgrade_owner);
+        let guard_check = (|| -> Result<(), String> {
+            client
+                .batch_execute(&format!(
+                    "create role \"{upgrade_owner}\" login nosuperuser nobypassrls nocreatedb createrole; \
+                     create table lookup_storage_authority (\
+                       app_id text not null, customer_id text not null, model_id text not null, \
+                       authority text not null\
+                     ); \
+                     insert into lookup_storage_authority(app_id, customer_id, model_id, authority) \
+                     values ('hc', 'hc', 'department', 'typed'); \
+                     alter table lookup_storage_authority enable row level security; \
+                     alter table lookup_storage_authority force row level security; \
+                     create policy deny_all on lookup_storage_authority using (false); \
+                     do $own$ \
+                     declare r record; \
+                     begin \
+                       execute format('alter schema %I owner to %I', '{schema}', '{upgrade_owner}'); \
+                       for r in select tablename from pg_tables where schemaname = '{schema}' loop \
+                         execute format('alter table %I.%I owner to %I', '{schema}', r.tablename, '{upgrade_owner}'); \
+                       end loop; \
+                       for r in select sequencename from pg_sequences where schemaname = '{schema}' loop \
+                         execute format('alter sequence %I.%I owner to %I', '{schema}', r.sequencename, '{upgrade_owner}'); \
+                       end loop; \
+                       for r in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = '{schema}' loop \
+                         execute format('alter function %s owner to %I', r.sig, '{upgrade_owner}'); \
+                       end loop; \
+                       for r in select unnest(array['runtime','schema_admin','execution_owner','query','seed','migration']) as cap loop \
+                         if exists (select 1 from pg_roles where rolname = kernel_installer_capability_role(r.cap)) then \
+                           execute format('grant %I to %I with admin option', kernel_installer_capability_role(r.cap), '{upgrade_owner}'); \
+                         end if; \
+                       end loop; \
+                     end; \
+                     $own$;"
+                ))
+                .map_err(|error| format!("seed typed lookup_storage_authority fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| format!("assume non-BYPASSRLS upgrade owner: {error}"))?;
+            let hidden_count: i64 = client
+                .query_one("select count(*) from lookup_storage_authority", &[])
+                .map_err(|error| format!("verify RLS hides typed authority row: {error}"))?
+                .get(0);
+            assert_eq!(
+                hidden_count, 0,
+                "FORCE RLS deny-all must hide lookup_storage_authority rows from non-BYPASSRLS owner before upgrade"
+            );
+            let typed_upgrade_err = client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .expect_err(
+                    "upgrade must fail closed when lookup_storage_authority contains typed rows",
+                );
+            let typed_upgrade_error = typed_upgrade_err
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| typed_upgrade_err.to_string());
+            assert!(
+                typed_upgrade_error.contains("lookup_storage_authority contains non-generic rows"),
+                "unexpected typed upgrade error: {typed_upgrade_error}"
+            );
+            let _ = client.batch_execute("rollback");
+            let rls_still_forced: bool = client
+                .query_one(
+                    "select relrowsecurity and relforcerowsecurity \
+                     from pg_class \
+                     where relnamespace = current_schema()::regnamespace \
+                       and relname = 'lookup_storage_authority'",
+                    &[],
+                )
+                .map_err(|error| format!("check lookup_storage_authority RLS rollback: {error}"))?
+                .get(0);
+            assert!(
+                rls_still_forced,
+                "failed upgrade must roll back temporary RLS relaxation on lookup_storage_authority"
+            );
+
+            // Verify a migrated DB with generic authority succeeds on initial 0.3 upgrade
+            // and on repeat idempotent 0.3 installation after lookup_storage_authority is dropped.
+            client
+                .batch_execute("reset session authorization;")
+                .map_err(|error| {
+                    format!("reset session auth for generic repeat fixture: {error}")
+                })?;
+            client
+                .batch_execute(
+                    "update lookup_storage_authority set authority = 'generic' where model_id = 'department';",
+                )
+                .map_err(|error| format!("seed generic migrated lookup fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| format!("assume upgrade owner for repeat install: {error}"))?;
+            client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .map_err(|error| {
+                    format!("first 0.3 install with generic authority failed: {error}")
+                })?;
+            client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .map_err(|error| format!("repeat 0.3 install after retirement failed: {error}"))?;
+
+            // Verify restrictive function drops abort rather than CASCADE-deleting a
+            // consumer-owned view that depends on a retired function.
+            client
+                .batch_execute("reset session authorization;")
+                .map_err(|error| {
+                    format!("reset session auth for dependent view fixture: {error}")
+                })?;
+            client
+                .batch_execute(&format!(
+                    "create function kernel_query_visible_sql(jsonb) returns jsonb language sql immutable as $fn$ select $1 $fn$; \
+                     alter function kernel_query_visible_sql(jsonb) owner to \"{upgrade_owner}\"; \
+                     create view consumer_dependent_view as select kernel_query_visible_sql('{{}}'::jsonb) as payload; \
+                     alter view consumer_dependent_view owner to \"{upgrade_owner}\";"
+                ))
+                .map_err(|error| format!("seed consumer dependent view fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| {
+                    format!("assume upgrade owner for dependent view check: {error}")
+                })?;
+            let dep_err = client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .expect_err("restrictive drop must abort when a consumer view depends on a retired function");
+            let dep_msg = dep_err
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| dep_err.to_string());
+            assert!(
+                dep_msg.contains("cannot drop function") || dep_msg.contains("depends on"),
+                "unexpected dependent-view drop error: {dep_msg}"
+            );
+            let _ = client.batch_execute("rollback");
+            let view_preserved: bool = client
+                .query_one(
+                    "select to_regclass(format('%I.consumer_dependent_view', current_schema())) is not null",
+                    &[],
+                )
+                .map_err(|error| format!("verify consumer view preserved: {error}"))?
+                .get(0);
+            assert!(
+                view_preserved,
+                "consumer-owned dependent view must be preserved when upgrade aborts"
+            );
+
+            // Also verify a consumer-created trigger with a colliding trigger/table name
+            // (`lookup_migration_write_block` on `consumer_audit_record`) referencing a retired
+            // trigger function is NOT dropped and aborts the upgrade instead.
+            client
+                .batch_execute("reset session authorization;")
+                .map_err(|error| {
+                    format!("reset session auth for consumer trigger fixture: {error}")
+                })?;
+            client
+                .batch_execute(&format!(
+                    "drop view consumer_dependent_view; \
+                     drop function kernel_query_visible_sql(jsonb); \
+                     create table consumer_audit_record (id int); \
+                     alter table consumer_audit_record owner to \"{upgrade_owner}\"; \
+                     create function kernel_lookup_migration_block_legacy_write() returns trigger language plpgsql as $fn$ begin return new; end; $fn$; \
+                     alter function kernel_lookup_migration_block_legacy_write() owner to \"{upgrade_owner}\"; \
+                     create trigger lookup_migration_write_block before insert on consumer_audit_record for each row execute function kernel_lookup_migration_block_legacy_write();"
+                ))
+                .map_err(|error| format!("seed consumer dependent trigger fixture: {error}"))?;
+            client
+                .batch_execute(&format!("set session authorization \"{upgrade_owner}\";"))
+                .map_err(|error| {
+                    format!("assume upgrade owner for consumer trigger check: {error}")
+                })?;
+            let trig_err = client
+                .batch_execute("begin; select kernel_install_runtime_privileges(); commit;")
+                .expect_err("restrictive drop must abort when a consumer trigger depends on a retired trigger function");
+            let trig_msg = trig_err
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| trig_err.to_string());
+            assert!(
+                trig_msg.contains("cannot drop function") || trig_msg.contains("depends on"),
+                "unexpected consumer-trigger drop error: {trig_msg}"
+            );
+            let _ = client.batch_execute("rollback");
+            let trigger_preserved: bool = client
+                .query_one(
+                    "select exists(\
+                       select 1 from pg_trigger t \
+                       join pg_class c on c.oid = t.tgrelid \
+                       where c.relnamespace = current_schema()::regnamespace \
+                         and c.relname = 'consumer_audit_record' \
+                         and t.tgname = 'lookup_migration_write_block'\
+                     )",
+                    &[],
+                )
+                .map_err(|error| format!("verify consumer trigger preserved: {error}"))?
+                .get(0);
+            assert!(
+                trigger_preserved,
+                "consumer-owned trigger must be preserved when upgrade aborts"
+            );
+            Ok(())
+        })();
+        let _ = client.batch_execute("rollback");
+        let _ = client.batch_execute("reset session authorization");
+        let _ = client.batch_execute(&format!(
+            "drop table if exists consumer_audit_record; \
+             drop function if exists kernel_lookup_migration_block_legacy_write(); \
+             drop view if exists consumer_dependent_view; \
+             drop function if exists kernel_query_visible_sql(jsonb); \
+             drop table if exists lookup_storage_authority; \
+             do $own$ \
+             declare r record; \
+             begin \
+               for r in select tablename from pg_tables where schemaname = '{schema}' loop \
+                 execute format('alter table %I.%I owner to %I', '{schema}', r.tablename, current_user); \
+               end loop; \
+               for r in select sequencename from pg_sequences where schemaname = '{schema}' loop \
+                 execute format('alter sequence %I.%I owner to %I', '{schema}', r.sequencename, current_user); \
+               end loop; \
+               for r in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = '{schema}' loop \
+                 execute format('alter function %s owner to %I', r.sig, current_user); \
+               end loop; \
+               execute format('alter schema %I owner to %I', '{schema}', current_user); \
+             end; \
+             $own$; \
+             drop role if exists \"{upgrade_owner}\";"
+        ));
+        guard_check?;
         assert_ok(&call(
             &mut client,
             "kernel_bind_actor_membership",
@@ -625,292 +925,6 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             .batch_execute("update kernel_principal_scope set actor_binding_required=false")
             .is_err());
         assert!(call(&mut runtime,"kernel_bind_actor_membership",json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","actor_kind":"human","role":"reviewer","active":true,"fence_generation":99})).is_err());
-        // Supply the trusted test request's immutable nonce/body admission before the
-        // protected mutation; this fixture diagnoses SQL fences, not HTTP signatures.
-        let admitted_write = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"binding-locked-commit","mode":"mainline","writes":[{"model_id":"work_item","record_key":{"type":"record_id","value":"00000000-0000-0000-0000-000000000001"},"effective_start":"2026-01-02","values":{"summary":{"type":"text","value":"before revoke"}}}]});
-        let database_now: i64 = client
-            .query_one(
-                "select floor(extract(epoch from clock_timestamp()))::bigint",
-                &[],
-            )
-            .map_err(|e| e.to_string())?
-            .get(0);
-        let descriptor = json!({"jti":"binding-locked-http-request","issuer":"https://gateway.fixture","audience":APP_ID,"method":"POST","target":"/action","bodySha256":"A".repeat(43),"payloadSha256":"A".repeat(43),"expiresAt":database_now+240});
-        let mut expired_descriptor = descriptor.clone();
-        expired_descriptor["jti"] = json!("owned-expiry-proof");
-        expired_descriptor["expiresAt"] = json!(database_now - 1);
-        let expired_admission = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":expired_descriptor});
-        let denied_expired = call(
-            &mut runtime,
-            "kernel_admit_http_request",
-            expired_admission.clone(),
-        )?;
-        assert_eq!(
-            denied_expired["error"]["details"][0]["code"],
-            "http_request_expired"
-        );
-        // Only synthetic state in this owned isolated schema is inserted/discarded.
-        // The same expired descriptor remains denied with and without retained rows.
-        client.execute("insert into kernel_http_request_admission(principal_name,app_id,customer_id,jti,identity,expires_at) values($1::name,$2,$3,'owned-expiry-proof','{}',$4)",&[&principal,&APP_ID,&CUSTOMER_ID,&(database_now-1)]).map_err(|e|e.to_string())?;
-        assert_eq!(
-            call(
-                &mut runtime,
-                "kernel_admit_http_request",
-                expired_admission.clone()
-            )?["error"]["details"][0]["code"],
-            "http_request_expired"
-        );
-        client.execute("delete from kernel_http_request_admission where principal_name=$1::name and app_id=$2 and customer_id=$3 and jti='owned-expiry-proof'", &[&principal,&APP_ID,&CUSTOMER_ID]).map_err(|e|e.to_string())?;
-        assert_eq!(
-            call(&mut runtime, "kernel_admit_http_request", expired_admission)?["error"]["details"]
-                [0]["code"],
-            "http_request_expired"
-        );
-        client.execute("insert into kernel_http_request_admission(principal_name,app_id,customer_id,jti,identity,expires_at) values($1::name,$2,$3,'owned-prune-proof','{}',$4)",&[&principal,&APP_ID,&CUSTOMER_ID,&(database_now-1)]).map_err(|e|e.to_string())?;
-        client.execute("insert into kernel_http_request_consumption(principal_name,app_id,customer_id,jti,owner_xid) values($1::name,$2,$3,'owned-prune-proof',pg_current_xact_id())", &[&principal,&APP_ID,&CUSTOMER_ID]).map_err(|e|e.to_string())?;
-        assert!(
-            runtime
-                .query_one("select kernel_prune_expired_http_requests()", &[])
-                .is_err(),
-            "runtime cannot prune private nonce records"
-        );
-        client.batch_execute("begin").map_err(|e| e.to_string())?;
-        client.query_one("select jti from kernel_http_request_consumption where jti='owned-prune-proof' for update",&[]).map_err(|e|e.to_string())?;
-        let mut maintenance = connect_postgres(&database_url).map_err(|e| e.to_string())?;
-        maintenance
-            .batch_execute(&format!("set search_path to \"{schema}\""))
-            .map_err(|e| e.to_string())?;
-        let skipped: i64 = maintenance
-            .query_one("select kernel_prune_expired_http_requests()", &[])
-            .map_err(|e| e.to_string())?
-            .get(0);
-        assert_eq!(
-            skipped, 0,
-            "active consumption lock must preserve all nonce state"
-        );
-        client.batch_execute("commit").map_err(|e| e.to_string())?;
-        let removed: i64 = maintenance
-            .query_one("select kernel_prune_expired_http_requests()", &[])
-            .map_err(|e| e.to_string())?
-            .get(0);
-        assert_eq!(
-            removed, 1,
-            "only proven expired owned nonce is removed after lock release"
-        );
-        let mut pruned_descriptor = expired_descriptor.clone();
-        pruned_descriptor["jti"] = json!("owned-prune-proof");
-        let denied_after_prune = call(
-            &mut runtime,
-            "kernel_admit_http_request",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":pruned_descriptor}),
-        )?;
-        assert_eq!(
-            denied_after_prune["error"]["details"][0]["code"],
-            "http_request_expired"
-        );
-
-        // Authenticated admission performs only same-login/app/customer expiry cleanup.
-        // These are synthetic rows in the owned disposable schema, never provider/customer state.
-        for (nonce, login, app, customer, expiry) in [
-            (
-                "auto-expired",
-                principal.as_str(),
-                APP_ID,
-                CUSTOMER_ID,
-                Some(database_now - 1),
-            ),
-            (
-                "auto-locked-consumption",
-                principal.as_str(),
-                APP_ID,
-                CUSTOMER_ID,
-                Some(database_now - 1),
-            ),
-            (
-                "auto-locked-admission",
-                principal.as_str(),
-                APP_ID,
-                CUSTOMER_ID,
-                Some(database_now - 1),
-            ),
-            (
-                "auto-other-login",
-                "fixture_other_login",
-                APP_ID,
-                CUSTOMER_ID,
-                Some(database_now - 1),
-            ),
-            (
-                "auto-other-app",
-                principal.as_str(),
-                "other_app",
-                CUSTOMER_ID,
-                Some(database_now - 1),
-            ),
-            (
-                "auto-other-customer",
-                principal.as_str(),
-                APP_ID,
-                "other_customer",
-                Some(database_now - 1),
-            ),
-            (
-                "auto-live",
-                principal.as_str(),
-                APP_ID,
-                CUSTOMER_ID,
-                Some(database_now + 240),
-            ),
-            ("auto-legacy", principal.as_str(), APP_ID, CUSTOMER_ID, None),
-        ] {
-            client.execute("insert into kernel_http_request_admission(principal_name,app_id,customer_id,jti,identity,expires_at) values($1::name,$2,$3,$4,'{}',$5)", &[&login,&app,&customer,&nonce,&expiry]).map_err(|e|e.to_string())?;
-        }
-        for nonce in ["auto-expired", "auto-locked-consumption"] {
-            client.execute("insert into kernel_http_request_consumption(principal_name,app_id,customer_id,jti,owner_xid) values($1::name,$2,$3,$4,pg_current_xact_id())", &[&principal,&APP_ID,&CUSTOMER_ID,&nonce]).map_err(|e|e.to_string())?;
-        }
-        client.execute("insert into kernel_http_operation_admission(principal_name,app_id,customer_id,jti,sequence,operation,fingerprint) values($1::name,$2,$3,'auto-expired',1,'kernel_apply_change_set','fixture')", &[&principal,&APP_ID,&CUSTOMER_ID]).map_err(|e|e.to_string())?;
-        client.execute("insert into kernel_http_operation_receipt(principal_name,app_id,customer_id,jti,sequence) values($1::name,$2,$3,'auto-expired',1)", &[&principal,&APP_ID,&CUSTOMER_ID]).map_err(|e|e.to_string())?;
-        assert!(
-            runtime
-                .query_one(
-                    "select kernel_prune_expired_http_requests($1,$2)",
-                    &[&APP_ID, &CUSTOMER_ID]
-                )
-                .is_err(),
-            "runtime cannot call scoped private cleanup"
-        );
-        let denied_scope = call(
-            &mut runtime,
-            "kernel_admit_http_request",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"unknown","role":"reviewer","fence_generation":7,"http_request":descriptor}),
-        )?;
-        assert_eq!(denied_scope["ok"], false);
-        assert!(client.query_one("select exists(select 1 from kernel_http_request_admission where jti='auto-expired')", &[]).map_err(|e|e.to_string())?.get::<_,bool>(0),"denied admission cannot trigger maintenance");
-        client.batch_execute("begin").map_err(|e| e.to_string())?;
-        client.query_one("select jti from kernel_http_request_consumption where jti='auto-locked-consumption' for update", &[]).map_err(|e|e.to_string())?;
-        client.query_one("select jti from kernel_http_request_admission where jti='auto-locked-admission' for update", &[]).map_err(|e|e.to_string())?;
-        runtime
-            .batch_execute("set statement_timeout='2000ms'")
-            .map_err(|e| e.to_string())?;
-        let mut cleanup_descriptor = descriptor.clone();
-        cleanup_descriptor["jti"] = json!("authenticated-cleanup-one");
-        assert_ok(&call(
-            &mut runtime,
-            "kernel_admit_http_request",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":cleanup_descriptor}),
-        )?);
-        let kept:Vec<String>=client.query("select jti from kernel_http_request_admission where jti like 'auto-%' order by jti", &[]).map_err(|e|e.to_string())?.iter().map(|row|row.get(0)).collect();
-        assert_eq!(
-            kept,
-            vec![
-                "auto-legacy",
-                "auto-live",
-                "auto-locked-admission",
-                "auto-locked-consumption",
-                "auto-other-app",
-                "auto-other-customer",
-                "auto-other-login"
-            ]
-        );
-        for table in [
-            "kernel_http_request_consumption",
-            "kernel_http_operation_admission",
-            "kernel_http_operation_receipt",
-        ] {
-            assert_eq!(
-                scalar(
-                    &mut client,
-                    &format!("select count(*)::text from {table} where jti='auto-expired'")
-                )?,
-                "0"
-            );
-        }
-        client.batch_execute("commit").map_err(|e| e.to_string())?;
-        cleanup_descriptor["jti"] = json!("authenticated-cleanup-two");
-        assert_ok(&call(
-            &mut runtime,
-            "kernel_admit_http_request",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":cleanup_descriptor}),
-        )?);
-        assert_eq!(scalar(&mut client,"select count(*)::text from kernel_http_request_admission where jti like 'auto-locked-%'")?,"0");
-        assert_eq!(scalar(&mut client,"select count(*)::text from pg_indexes where schemaname=current_schema() and indexname='kernel_http_request_admission_expiry_scope_idx'")?,"1");
-        runtime
-            .batch_execute("set statement_timeout=0")
-            .map_err(|e| e.to_string())?;
-
-        // Real actor-lock wait proves the second native-clock expiry check runs before cleanup/admission.
-        client
-            .batch_execute(
-                "begin; select 1 from kernel_actor_membership where actor_id='actor_a' for update",
-            )
-            .map_err(|e| e.to_string())?;
-        let expiry_config = runtime_config.clone();
-        let expiry_schema = schema.clone();
-        let expiry_application = format!("admission_expiry_{}", Uuid::new_v4().simple());
-        let thread_application = expiry_application.clone();
-        let mut waiting_descriptor = descriptor.clone();
-        waiting_descriptor["jti"] = json!("expires-on-actor-lock");
-        waiting_descriptor["expiresAt"] = json!(client
-            .query_one(
-                "select floor(extract(epoch from clock_timestamp()))::bigint+2",
-                &[]
-            )
-            .map_err(|e| e.to_string())?
-            .get::<_, i64>(0));
-        let waiting = std::thread::spawn(move || -> Result<Value, String> {
-            let mut connection = expiry_config.connect(NoTls).map_err(|e| e.to_string())?;
-            connection
-                .batch_execute(&format!(
-                    "set search_path to \"{expiry_schema}\";set statement_timeout='10000ms'"
-                ))
-                .map_err(|e| e.to_string())?;
-            connection
-                .execute(
-                    "select set_config('application_name',$1,false)",
-                    &[&thread_application],
-                )
-                .map_err(|e| e.to_string())?;
-            connection.execute("select set_config('kernel.app_id',$1,false),set_config('kernel.customer_id',$2,false),set_config('kernel.actor_id','actor_a',false)",&[&APP_ID,&CUSTOMER_ID]).map_err(|e|e.to_string())?;
-            call(
-                &mut connection,
-                "kernel_admit_http_request",
-                json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":waiting_descriptor}),
-            )
-        });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        let mut actor_blocked = false;
-        while std::time::Instant::now() < deadline {
-            client
-                .batch_execute("select pg_stat_clear_snapshot()")
-                .map_err(|e| e.to_string())?;
-            actor_blocked=client.query_one("select exists(select 1 from pg_stat_activity where application_name=$1 and wait_event_type='Lock')",&[&expiry_application]).map_err(|e|e.to_string())?.get(0);
-            if actor_blocked {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        client
-            .batch_execute("select pg_sleep(3);commit")
-            .map_err(|e| e.to_string())?;
-        let expired_after_wait = waiting
-            .join()
-            .map_err(|_| "expiry admission thread panicked".to_owned())??;
-        assert!(
-            actor_blocked,
-            "admission must actually wait on actor authority: {expired_after_wait}"
-        );
-        assert_eq!(
-            expired_after_wait["error"]["details"][0]["code"],
-            "http_request_expired"
-        );
-        assert_eq!(scalar(&mut client,"select count(*)::text from kernel_http_request_admission where jti='expires-on-actor-lock'")?,"0");
-
-        assert_ok(&call(
-            &mut runtime,
-            "kernel_admit_http_operation",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"reviewer","fence_generation":7,"http_request":descriptor,"operation":"kernel_apply_change_set","sequence":1,"payload":admitted_write}),
-        )?);
-        runtime.execute("select set_config('kernel.http_jti',$1,false),set_config('kernel.http_descriptor',$2,false),set_config('kernel.http_sequence','1',false)", &[&"binding-locked-http-request",&descriptor.to_string()]).map_err(|e|e.to_string())?;
         runtime.batch_execute("begin").map_err(|e| e.to_string())?;
         let accepted_write = call(
             &mut runtime,
@@ -951,11 +965,6 @@ fn policy_enabled_apply_uses_current_membership_and_checks_old_and_new_owner_ima
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_ok(&call(
-            &mut runtime,
-            "kernel_finish_http_request",
-            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"operation_count":1}),
-        )?);
         runtime.batch_execute("commit").map_err(|e| e.to_string())?;
         let revoked = revoker
             .join()

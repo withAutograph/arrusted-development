@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from "pg";
 import { ResilientPool } from "./pool";
 import type { PostgresDataContext, PostgresDataContextInput } from "./postgres";
 import { checkedReleaseDirectory, verifyCheckedRelease } from "./release";
+import { readAndVerifyCheckedRelease } from "./release-verification";
 
 export { checkedReleaseDirectory, verifyCheckedRelease } from "./release";
 export { resolveGeneratedDiagnostic } from "./diagnostics";
@@ -198,31 +199,34 @@ async function installGeneratedAppRelease(
   suppliedClient?: PoolClient,
   suppliedTransitionContract?: unknown,
 ): Promise<{ releaseId: string; artifactHash: string }> {
-  const manifest = verifyCheckedRelease(input.releaseDirectory, input.sourceCue);
+  const { manifest, members } = readAndVerifyCheckedRelease(
+    input.releaseDirectory,
+    input.sourceCue,
+    { requireSqlAssets: true },
+  );
   if (manifest.app !== input.appId) {
     throw new Error("Checked release does not match the requested application");
   }
-  const artifactBytes = readFileSync(path.join(input.releaseDirectory, "app-artifact.json"));
-  const transitionBytes = readFileSync(
-    path.join(input.releaseDirectory, "transition-contract.json"),
-  );
-  const sqlManifestBytes = readFileSync(path.join(input.releaseDirectory, "sql-manifest.json"));
-  const bundle = readFileSync(path.join(input.releaseDirectory, "sql-bundle.sql"), "utf8");
+  const artifactBytes = members.get("app-artifact.json")!;
+  const transitionBytes = members.get("transition-contract.json")!;
+  const sqlManifestBytes = members.get("sql-manifest.json")!;
+  const bundleBytes = members.get("sql-bundle.sql")!;
+  const bundle = bundleBytes.toString("utf8");
   if (authority) {
-    const manifestBytes = readFileSync(path.join(input.releaseDirectory, "release-manifest.json"));
+    const manifestBytes = members.get("release-manifest.json")!;
     if (
       manifest.schema_version !== authority.releaseId ||
       hashValue(sha256(artifactBytes)) !== authority.artifactHash ||
       hashValue(sha256(manifestBytes)) !== authority.manifestHash ||
       JSON.stringify(JSON.parse(manifestBytes.toString("utf8"))) !== JSON.stringify(manifest) ||
-      hashValue(sha256(Buffer.from(bundle))) !== authority.sqlBundleHash ||
+      hashValue(sha256(bundleBytes)) !== authority.sqlBundleHash ||
       sha256(transitionBytes) !== manifest.hashes.transition_contract ||
       sha256(sqlManifestBytes) !== manifest.hashes.sql_manifest
     ) {
       throw new Error("Protected release differs from operator-pinned artifact or installer");
     }
   }
-  // These exact bytes are consumed below; no file is reopened after the authority checks.
+  // These exact verified buffers are consumed below; no file is reopened after verification.
   const artifact = JSON.parse(artifactBytes.toString("utf8")) as {
     schema: Record<string, unknown>;
     extras?: { seed_change_sets?: unknown[] };

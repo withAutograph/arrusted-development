@@ -174,12 +174,6 @@ fn entity_many_relations_mainline_drafts_reads_diff_history_and_where_contains()
         )
         .expect("insert active schema revision");
     client
-        .execute(
-            "insert into lookup_storage_authority (app_id,customer_id,model_id,schema_hash,authority,legacy_record_table,legacy_version_table,activated_at) values ($1,$2,'tag',repeat('a',64),'generic','tag_record','tag_version',now())",
-            &[&APP_ID, &CUSTOMER_ID],
-        )
-        .expect("insert lookup storage authority");
-    client
         .batch_execute(&format!(
             "select set_config('kernel.app_id','{APP_ID}',false), set_config('kernel.customer_id','{CUSTOMER_ID}',false);"
         ))

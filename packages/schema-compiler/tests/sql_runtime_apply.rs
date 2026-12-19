@@ -327,7 +327,6 @@ fn generated_apply_family_is_deterministic_namespaced_and_security_invoker() {
         .filter(|artifact| {
             artifact.kind == SqlArtifactKind::Function
                 && (artifact.name.starts_with("kernel_apply_")
-                    || artifact.name.starts_with("kernel_http_body_apply_")
                     || artifact.name.starts_with("kernel_validate_change_set"))
         })
         .collect::<Vec<_>>();
@@ -347,20 +346,6 @@ fn generated_apply_family_is_deterministic_namespaced_and_security_invoker() {
         .iter()
         .find(|artifact| artifact.name == "kernel_apply_change_set_in_transaction(jsonb)")
         .expect("generated caller-owned transaction entrypoint");
-    assert!(transaction_apply
-        .sql
-        .contains("kernel_http_mutation_guard(request,'kernel_apply_change_set_in_transaction')"));
-    assert_eq!(
-        transaction_apply
-            .sql
-            .matches("kernel_http_body_apply_change_set_in_transaction(request)")
-            .count(),
-        1
-    );
-    let transaction_apply = functions
-        .iter()
-        .find(|artifact| artifact.name == "kernel_http_body_apply_change_set_in_transaction(jsonb)")
-        .expect("private unchanged caller-owned transaction body");
     assert_eq!(
         transaction_apply
             .sql
@@ -384,8 +369,8 @@ fn generated_apply_family_is_deterministic_namespaced_and_security_invoker() {
             .filter(|artifact| {
                 matches!(
                     artifact.name.as_str(),
-                    "kernel_http_body_apply_change_set(jsonb)"
-                        | "kernel_http_body_apply_change_set_in_transaction(jsonb)"
+                    "kernel_apply_change_set(jsonb)"
+                        | "kernel_apply_change_set_in_transaction(jsonb)"
                         | "kernel_validate_change_set_dry_run(jsonb)"
                         | "kernel_validate_change_sets_dry_run(jsonb)"
                 ) && artifact

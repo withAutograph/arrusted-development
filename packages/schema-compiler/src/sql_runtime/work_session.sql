@@ -92,8 +92,6 @@ begin
     ) then
       raise exception 'contract_validation_failed: selection must be at most 200 targets';
     end if;
-    guard := kernel_http_mutation_guard(request, 'kernel_work_session');
-    if guard ? 'ok' then return guard; end if;
     if not exists (select 1 from work_session s
         where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id and s.owner_id = actor) then
       raise exception 'authorization_denied: session is unavailable';
@@ -101,11 +99,9 @@ begin
     insert into work_session_presence as p (app_id, customer_id, session_id, actor_id, selection, updated_at)
     values (request->>'app_id', request->>'customer_id', work_id, actor, patch, clock_timestamp())
     on conflict (app_id, customer_id, session_id, actor_id) do update set selection = excluded.selection, updated_at = excluded.updated_at;
-    result := jsonb_build_object('ok', true, 'data', jsonb_build_object('targets', jsonb_array_length(patch)));
-    perform kernel_http_mutation_record(request, guard, result);
-    return result;
+    return jsonb_build_object('ok', true, 'data', jsonb_build_object('targets', jsonb_array_length(patch)));
   end if;
-  -- A page of staged entries; reads need no request ID or mutation guard.
+  -- A page of staged entries; reads need no request ID.
   if op = 'entries' then return jsonb_build_object('ok', true, 'data', kernel_work_entries_page(request)); end if;
 
   if lww and (request ? 'request_id' or request ? 'expected_revision') then
@@ -113,8 +109,6 @@ begin
   elsif not lww and (coalesce(btrim(request->>'request_id'), '') = '' or coalesce(request->>'expected_revision', '') !~ '^[0-9]+$') then
     raise exception 'contract_validation_failed: mutation requires request_id and expected_revision';
   end if;
-  guard := kernel_http_mutation_guard(request, 'kernel_work_session');
-  if guard ? 'ok' then return guard; end if;
   work_id := (request->>'session_id')::uuid;
   if work_id is null then raise exception 'contract_validation_failed: session_id is required'; end if;
   fingerprint := encode(sha256(convert_to(kernel_canonical_json(request), 'UTF8')), 'hex');
@@ -637,7 +631,6 @@ begin
     || case when op in ('stage', 'unstage', 'pull', 'discard_source', 'discard_turn', 'rule_create', 'rule_parameters', 'rule_remove')
       then jsonb_build_object('entries', coalesce(entries, '[]'::jsonb), 'removed', coalesce(removed, '[]'::jsonb)) else '{}'::jsonb end
     || extra);
-  perform kernel_http_mutation_record(request, guard, result);
   return result;
 exception when serialization_failure then raise;
 when others then

@@ -6,13 +6,12 @@ use kernel::{
     SchemaVersion,
 };
 use postgres::error::SqlState;
-use postgres::types::{ToSql, Type};
-use postgres::{Client, Transaction};
+use postgres::Client;
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
     NormalizedManifestExtras,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use uuid::Uuid;
 
 mod support;
@@ -23,7 +22,6 @@ struct TestDatabase {
     client: Client,
     schema_name: String,
     role_name: String,
-    query_role: String,
 }
 
 impl TestDatabase {
@@ -76,24 +74,14 @@ impl TestDatabase {
         client
             .batch_execute(&render_sql_artifact_bundle(&manifest))
             .unwrap_or_else(|error| panic!("install generated SQL RLS bundle: {error:?}"));
-        let capability_roles: Vec<String> = ["execution_owner", "runtime", "schema_admin", "query"]
-            .into_iter()
-            .map(|capability| {
-                client
-                    .query_one(
-                        "select kernel_installer_capability_role($1)",
-                        &[&capability],
-                    )
-                    .expect("read generated capability role")
-                    .get(0)
-            })
-            .collect();
-        let query_role = capability_roles[3].clone();
+        let query_role: String = client
+            .query_one("select kernel_installer_capability_role('query')", &[])
+            .expect("read generated query capability role")
+            .get(0);
         client
             .batch_execute(&format!(
-                "grant \"{}\" to \"{role_name}\"; grant \"{}\" to current_user",
+                "grant \"{}\" to \"{role_name}\"",
                 query_role.replace('"', "\"\""),
-                query_role.replace('"', "\"\"")
             ))
             .expect("grant generated query role to test caller");
         seed_schema_revisions(&mut client, &schema);
@@ -114,7 +102,6 @@ impl TestDatabase {
             client,
             schema_name,
             role_name,
-            query_role,
         })
     }
 
@@ -125,100 +112,6 @@ impl TestDatabase {
                 &[&APP_ID, &customer_id],
             )
             .expect("set generated SQL tenant scope");
-    }
-
-    fn run_visible_query(
-        &mut self,
-        customer_id: &str,
-        sql: &str,
-        parameter_types: &[Type],
-        parameters: &[&(dyn ToSql + Sync)],
-        validate_plan: bool,
-        timeout_ms: Option<u64>,
-    ) -> Result<Vec<Value>, QueryFailure> {
-        let mut transaction = self.client.transaction().expect("begin visible query");
-        let prepared = prepare_visible_query(&mut transaction, &self.schema_name, customer_id);
-        if let Err(error) = prepared {
-            transaction.rollback().expect("rollback rejected prepare");
-            return Err(error);
-        }
-        transaction
-            .batch_execute(&format!(
-                "set local search_path to pg_temp; set local role \"{}\"; set local statement_timeout = '{}ms'",
-                self.query_role.replace('"', "\"\""),
-                timeout_ms.unwrap_or(1_000)
-            ))
-            .expect("bind generated visible-query read role");
-        if validate_plan {
-            let validation: Value = match transaction.query_one(
-                &format!(
-                    "select \"{}\".kernel_validate_visible_query($1)",
-                    self.schema_name
-                ),
-                &[&sql],
-            ) {
-                Ok(row) => row.get(0),
-                Err(error) => {
-                    let timeout = error.code() == Some(&SqlState::QUERY_CANCELED);
-                    transaction
-                        .rollback()
-                        .expect("rollback failed query validation");
-                    return Err(if timeout {
-                        QueryFailure::Timeout
-                    } else {
-                        QueryFailure::Rejected(error.code().map_or_else(
-                            || "query_rejected".to_string(),
-                            |code| code.code().into(),
-                        ))
-                    });
-                }
-            };
-            if validation["ok"] != json!(true) {
-                let code = validation["error"]["code"]
-                    .as_str()
-                    .unwrap_or("query_rejected")
-                    .to_string();
-                let message = validation["error"]["message"]
-                    .as_str()
-                    .unwrap_or("query rejected");
-                transaction.rollback().expect("rollback rejected query");
-                return Err(QueryFailure::Rejected(format!("{code}: {message}")));
-            }
-        }
-
-        let wrapped =
-            format!("select to_jsonb(kernel_query_result) from ({sql}) kernel_query_result");
-        let statement = match transaction.prepare_typed(&wrapped, parameter_types) {
-            Ok(statement) => statement,
-            Err(error) => {
-                transaction
-                    .rollback()
-                    .expect("rollback rejected preparation");
-                return Err(QueryFailure::Rejected(error.code().map_or_else(
-                    || "query_rejected".to_string(),
-                    |code| code.code().into(),
-                )));
-            }
-        };
-        let rows =
-            match transaction.query(&statement, parameters) {
-                Ok(rows) => rows,
-                Err(error) => {
-                    let timeout = error.code() == Some(&SqlState::QUERY_CANCELED);
-                    transaction.rollback().expect("rollback failed query");
-                    return Err(if timeout {
-                        QueryFailure::Timeout
-                    } else {
-                        QueryFailure::Rejected(error.code().map_or_else(
-                            || "query_rejected".to_string(),
-                            |code| code.code().into(),
-                        ))
-                    });
-                }
-            };
-        let values = rows.into_iter().map(|row| row.get(0)).collect();
-        transaction.rollback().expect("rollback visible query");
-        Ok(values)
     }
 }
 
@@ -236,12 +129,6 @@ impl Drop for TestDatabase {
             self.role_name
         ));
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum QueryFailure {
-    Rejected(String),
-    Timeout,
 }
 
 #[test]
@@ -348,195 +235,6 @@ fn tenant_scoped_foreign_keys_reject_cross_customer_links() {
         )
         .expect_err("tenant-composite relation FK blocks cross-tenant target");
     assert_eq!(blocked.code(), Some(&SqlState::FOREIGN_KEY_VIOLATION));
-}
-
-#[test]
-fn query_visible_sql_rejects_unsafe_sql_and_read_role_has_no_write_grants() {
-    let Some(mut database) = TestDatabase::connect(false) else {
-        return;
-    };
-    let query_role = database
-        .client
-        .query_one(
-            "select rolcanlogin, rolbypassrls from pg_roles where rolname = $1",
-            &[&database.query_role],
-        )
-        .expect("read generated query role attributes");
-    assert!(!query_role.get::<_, bool>("rolcanlogin"));
-    assert!(!query_role.get::<_, bool>("rolbypassrls"));
-    seed_query_rows(&mut database);
-
-    for sql in [
-        "select 1; select 2",
-        "insert into company_record (id) values (gen_random_uuid())",
-        "create table query_escape (id int)",
-        "update change_set set notes = 'bad'",
-        "delete from change_set",
-        "select set_config('kernel.customer_id', 'tenant_b', true)",
-        "select count(*) from pg_catalog.pg_tables",
-        "select count(*) from pg_tables",
-        "select count(*) from information_schema.tables",
-    ] {
-        assert!(matches!(
-            database.run_visible_query("tenant_a", sql, &[], &[], true, None),
-            Err(QueryFailure::Rejected(_))
-        ));
-    }
-    let qualified = format!(
-        "select count(*) from \"{}\".company_record",
-        database.schema_name
-    );
-    assert!(matches!(
-        database.run_visible_query("tenant_a", &qualified, &[], &[], true, None),
-        Err(QueryFailure::Rejected(_))
-    ));
-    assert_eq!(
-        database
-            .run_visible_query("tenant_a", "select 'pg_foo' as label", &[], &[], true, None,)
-            .expect("incidental catalog-like text is safe"),
-        vec![json!({"label": "pg_foo"})]
-    );
-    assert_eq!(
-        database.run_visible_query("tenant_a", "select pg_sleep(1)", &[], &[], true, Some(1),),
-        Err(QueryFailure::Timeout)
-    );
-
-    let mut transaction = database
-        .client
-        .transaction()
-        .expect("begin read-role ACL test");
-    transaction
-        .batch_execute(&format!(
-            "set local search_path to \"{}\"; set local role \"{}\"",
-            database.schema_name,
-            database.query_role.replace('"', "\"\"")
-        ))
-        .expect("assume generated read role");
-    let blocked = transaction
-        .execute(
-            "insert into change_set (app_id, customer_id, schema_revision_id, created_with_mode, status, source_kind, created_order) values ('rls_app', 'tenant_a', 1, 'mainline', 'mainline', 'test', 100)",
-            &[],
-        )
-        .expect_err("generated query role has no base-table write grant");
-    assert_eq!(blocked.code(), Some(&SqlState::INSUFFICIENT_PRIVILEGE));
-    transaction.rollback().expect("rollback read-role ACL test");
-}
-
-#[test]
-fn query_visible_sql_sets_tenant_scope_before_schema_resolution_for_non_bypass_roles() {
-    let Some(mut database) = TestDatabase::connect(true) else {
-        return;
-    };
-    database.set_scope("tenant_a");
-    database
-        .client
-        .batch_execute(
-            r#"
-            insert into change_set (
-              id, app_id, customer_id, schema_revision_id, created_with_mode, status,
-              source_kind, created_order, applied_order, applied_at
-            ) values (101, 'rls_app', 'tenant_a', 1, 'mainline', 'mainline', 'test', 1, 1, now());
-            insert into company_record (id, app_id, customer_id)
-            values ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a');
-            insert into company_version (
-              id, record_id, app_id, customer_id, stage, effective_start,
-              change_set_id, applied_at, name
-            ) values (
-              '00000000-0000-0000-0000-000000000201',
-              '00000000-0000-0000-0000-000000000101',
-              'rls_app', 'tenant_a', 'mainline', '2026-08-04', 101, now(), 'Acme'
-            );
-            "#,
-        )
-        .expect("seed non-bypass schema owner");
-    assert_eq!(
-        database
-            .run_visible_query(
-                "tenant_a",
-                "select id::text as id from company_record",
-                &[],
-                &[],
-                true,
-                None,
-            )
-            .expect("query after tenant scope resolves active schema"),
-        vec![json!({"id": "00000000-0000-0000-0000-000000000101"})]
-    );
-}
-
-#[test]
-fn query_visible_sql_reads_drafts_change_sets_and_respects_rls() {
-    let Some(mut database) = TestDatabase::connect(false) else {
-        return;
-    };
-    seed_query_rows(&mut database);
-    assert_eq!(
-        database
-            .run_visible_query(
-                "tenant_a",
-                "select id::text as id from company_record order by id",
-                &[],
-                &[],
-                true,
-                None,
-            )
-            .expect("read tenant records including draft"),
-        vec![
-            json!({"id": "00000000-0000-0000-0000-000000000101"}),
-            json!({"id": "00000000-0000-0000-0000-000000000102"})
-        ]
-    );
-    let draft_id = 102_i64;
-    assert_eq!(
-        database
-            .run_visible_query(
-                "tenant_a",
-                "select stage, name from company_version where change_set_id = $1 and stage = 'draft'",
-                &[Type::INT8],
-                &[&draft_id],
-                false,
-                None,
-            )
-            .expect("read generated draft view"),
-        vec![json!({"name": "Draft A", "stage": "draft"})]
-    );
-    assert_eq!(
-        database
-            .run_visible_query(
-                "tenant_a",
-                "select count(*) as count from change_set",
-                &[],
-                &[],
-                true,
-                None,
-            )
-            .expect("read tenant-filtered change sets"),
-        vec![json!({"count": 2})]
-    );
-}
-
-fn prepare_visible_query(
-    transaction: &mut Transaction<'_>,
-    schema_name: &str,
-    customer_id: &str,
-) -> Result<(), QueryFailure> {
-    let response: Value = transaction
-        .query_one(
-            &format!("select \"{schema_name}\".kernel_prepare_visible_query($1)"),
-            &[&json!({"app_id": APP_ID, "customer_id": customer_id})],
-        )
-        .expect("call generated visible-query prepare function")
-        .get(0);
-    if response["ok"] == json!(true) {
-        Ok(())
-    } else {
-        Err(QueryFailure::Rejected(
-            response["error"]["code"]
-                .as_str()
-                .unwrap_or("query_rejected")
-                .to_string(),
-        ))
-    }
 }
 
 fn compiled_manifest(schema: Schema) -> CompiledManifest {
@@ -691,52 +389,4 @@ fn seed_tenant_rows(database: &mut TestDatabase) {
             )
             .expect("seed tenant employee version");
     }
-}
-
-fn seed_query_rows(database: &mut TestDatabase) {
-    database.set_scope("tenant_a");
-    database
-        .client
-        .batch_execute(
-            r#"
-            insert into change_set (
-              id, app_id, customer_id, schema_revision_id, created_with_mode, status,
-              source_kind, created_order, applied_order, applied_at
-            ) values
-              (101, 'rls_app', 'tenant_a', 1, 'mainline', 'mainline', 'test', 1, 1, now()),
-              (102, 'rls_app', 'tenant_a', 1, 'draft', 'draft', 'test', 2, null, null);
-            insert into company_record (id, app_id, customer_id) values
-              ('00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a'),
-              ('00000000-0000-0000-0000-000000000102', 'rls_app', 'tenant_a');
-            insert into company_version (
-              id, record_id, app_id, customer_id, stage, effective_start,
-              change_set_id, applied_at, name
-            ) values
-              ('00000000-0000-0000-0000-000000000201', '00000000-0000-0000-0000-000000000101', 'rls_app', 'tenant_a', 'mainline', '2026-08-04', 101, now(), 'Acme A'),
-              ('00000000-0000-0000-0000-000000000202', '00000000-0000-0000-0000-000000000102', 'rls_app', 'tenant_a', 'draft', '2026-08-04', 102, null, 'Draft A');
-            "#,
-        )
-        .expect("seed tenant A generated query rows");
-    database.set_scope("tenant_b");
-    database
-        .client
-        .batch_execute(
-            r#"
-            insert into change_set (
-              id, app_id, customer_id, schema_revision_id, created_with_mode, status,
-              source_kind, created_order, applied_order, applied_at
-            ) values (201, 'rls_app', 'tenant_b', 2, 'mainline', 'mainline', 'test', 3, 3, now());
-            insert into company_record (id, app_id, customer_id)
-            values ('00000000-0000-0000-0000-000000000301', 'rls_app', 'tenant_b');
-            insert into company_version (
-              id, record_id, app_id, customer_id, stage, effective_start,
-              change_set_id, applied_at, name
-            ) values (
-              '00000000-0000-0000-0000-000000000302',
-              '00000000-0000-0000-0000-000000000301',
-              'rls_app', 'tenant_b', 'mainline', '2026-08-04', 201, now(), 'Other Tenant'
-            );
-            "#,
-        )
-        .expect("seed tenant B generated query rows");
 }

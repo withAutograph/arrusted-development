@@ -241,33 +241,8 @@ fn draft_runtime_artifacts_are_family_scoped_and_use_shared_canonical_json() {
             .iter()
             .find(|artifact| artifact.name == name)
             .unwrap_or_else(|| panic!("missing {name}"));
-        let body = if name == "kernel_list_draft_change_sets(jsonb)"
-            || name == "kernel_read_draft_change_set(jsonb)"
-        {
-            function
-        } else {
-            let operation = name.trim_end_matches("(jsonb)");
-            assert!(function.sql.contains(&format!(
-                "kernel_http_mutation_guard(request,'{operation}')"
-            )));
-            let body_name = format!(
-                "kernel_http_body_{}",
-                operation.trim_start_matches("kernel_")
-            );
-            assert_eq!(
-                function
-                    .sql
-                    .matches(&format!("{body_name}(request)"))
-                    .count(),
-                1
-            );
-            functions
-                .iter()
-                .find(|artifact| artifact.name == format!("{body_name}(jsonb)"))
-                .unwrap_or_else(|| panic!("missing private draft body for {name}"))
-        };
-        assert!(body.sql.contains("kernel_draft_ok"));
-        assert!(body.sql.contains("kernel_draft_error"));
+        assert!(function.sql.contains("kernel_draft_ok"));
+        assert!(function.sql.contains("kernel_draft_error"));
     }
     let helper = functions
         .iter()
@@ -277,8 +252,8 @@ fn draft_runtime_artifacts_are_family_scoped_and_use_shared_canonical_json() {
     assert!(helper.sql.contains("kernel_canonical_json"));
     let approval = functions
         .iter()
-        .find(|artifact| artifact.name == "kernel_http_body_approve_draft_change_set(jsonb)")
-        .expect("private draft approval preserves serialization contract");
+        .find(|artifact| artifact.name == "kernel_approve_draft_change_set(jsonb)")
+        .expect("draft approval preserves serialization contract");
     assert!(approval
         .sql
         .contains("when serialization_failure then raise;"));

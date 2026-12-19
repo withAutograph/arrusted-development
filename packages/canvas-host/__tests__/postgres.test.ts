@@ -20,24 +20,14 @@
 // (protected) or a removed assignment (legacy). Reuses the work-session acceptance fixture's
 // private cluster and test-owned app.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, test } from "vitest";
 import { createDataClient, type WorkSession } from "@autograph/generated-app-runtime/data";
 import {
   createPostgresDataContext,
   type PostgresDataContext,
 } from "@autograph/generated-app-runtime/postgres";
-import { PRINCIPAL_HEADER } from "../policy/identity";
-import {
-  protectedNextActionRequest,
-  VERIFIED_BODY_HEADER,
-  VERIFIED_METHOD_HEADER,
-  VERIFIED_TARGET_HEADER,
-} from "../policy/next-request-ingress";
-import {
-  createVerifiedGatewayDataContext,
-  type WorkSessionListener,
-} from "../policy/verified-data-context";
+import type { WorkSessionListener } from "../work-session-events";
 import { Client } from "pg";
 import {
   human,
@@ -58,7 +48,11 @@ import {
   type CanvasPersonData,
   type CanvasViewer,
 } from "../server";
-import { actionHeaders, pageHeaders, verifier, type Who } from "./principal";
+type Who = {
+  actorId: string;
+  customerId: string;
+  grants: readonly { role: string; fenceGeneration: number }[];
+};
 
 /** Edits are last-write-wins: sent with no revision or request id. */
 const isEdit = (request: Record<string, unknown>) =>
@@ -100,7 +94,6 @@ async function bind(app: InstalledApp, request: Record<string, unknown>, operati
   assert.equal(result.ok, true, `${operation}: ${JSON.stringify(result)}`);
 }
 
-type Mode = "legacy" | "protected";
 /** What the test sets for the next request: Gateway headers and, in legacy mode, the signed-in user. */
 type RequestState = { headers: Headers; who: Who | null; ended: number };
 
@@ -194,104 +187,9 @@ function legacyData(app: InstalledApp, state: RequestState): CanvasHostData {
   };
 }
 
-/**
- * The protected Gateway foundation, as `createProtectedDataContext` builds
- * it: the session from the verified principal's grants, and verified
- * contexts for the request the app's proxy verified (`next/headers` here is
- * the test's headers). No shared Auth database: no author names.
- */
-function protectedData(app: InstalledApp, state: RequestState): CanvasHostData {
-  const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {
-    const method = state.headers.get(VERIFIED_METHOD_HEADER);
-    const target = state.headers.get(VERIFIED_TARGET_HEADER);
-    const token = state.headers.get(PRINCIPAL_HEADER);
-    if (!method || !target || !token)
-      throw new Error("Verified Next request ingress is unavailable");
-    // As `getAppSession` maps it: an unverifiable principal (an agent
-    // principal included) is a sign-in, never a session.
-    let principal: ReturnType<typeof verifier.verify>;
-    try {
-      principal = verifier.verify(token, { audience: app.app, method, path: target });
-    } catch {
-      throw denied("auth_required", 401);
-    }
-    const roles = (principal.appActorGrants ?? [])
-      .filter((grant) => grant.fenceGeneration > 0)
-      .map((grant) => grant.role);
-    if (
-      !principal.organizationId ||
-      roles.length === 0 ||
-      (options.requiredRole !== undefined && !roles.includes(options.requiredRole))
-    )
-      throw new Error("Protected app role is required");
-    return { scope: { actorId: principal.sub, customerId: principal.organizationId }, roles };
-  };
-  const open = async (
-    options: CanvasDataOptions,
-    payload?: Parameters<CanvasHostData["action"]>[0],
-  ): Promise<{ context: PostgresDataContext; close: () => Promise<void> }> => {
-    const viewer = await session(options);
-    const role = options.requiredRole ?? viewer.roles[0]!;
-    const headers = new Headers(state.headers);
-    const method = headers.get(VERIFIED_METHOD_HEADER)!;
-    const target = headers.get(VERIFIED_TARGET_HEADER)!;
-    return await createVerifiedGatewayDataContext({
-      request:
-        payload === undefined
-          ? { kind: "next-read", headers, method, target }
-          : { kind: "next-action", ...protectedNextActionRequest(headers) },
-      verification: { kind: "public-key", verifier },
-      scope: {
-        appId: app.app,
-        actorId: viewer.scope.actorId,
-        organizationId: viewer.scope.customerId,
-      },
-      role,
-      runtime: runtimeOf(app),
-      sourceKind: "human",
-      authorize: async () => {
-        const current = await session({ requiredRole: role });
-        if (
-          current.scope.actorId !== viewer.scope.actorId ||
-          current.scope.customerId !== viewer.scope.customerId
-        )
-          throw new Error("Protected app scope changed during operation");
-      },
-      verifyRelease: () => {},
-      ...(payload === undefined ? {} : { normalizedPayload: payload }),
-    });
-  };
-  return {
-    session,
-    read: async (options, run) => {
-      const handle = await open(options);
-      try {
-        return await run(handle);
-      } finally {
-        await handle.close();
-      }
-    },
-    action: async (payload, options, run) => {
-      const handle = await open(options, payload);
-      try {
-        return await handle.context.requestTransaction(() => run(handle));
-      } finally {
-        await handle.close();
-      }
-    },
-    events: () => ({ runtime: runtimeOf(app) }),
-    agent: () => ({
-      kind: "protected",
-      verification: { kind: "public-key", verifier },
-      runtime: runtimeOf(app),
-      verifyRelease: () => {},
-    }),
-  };
-}
-
-async function roundTrip(app: InstalledApp, mode: Mode) {
+async function roundTrip(app: InstalledApp) {
   const state: RequestState = { headers: new Headers(), who: null, ended: 0 };
-  const foundation = mode === "legacy" ? legacyData(app, state) : protectedData(app, state);
+  const foundation = legacyData(app, state);
   const host = createCanvasHost({
     appId: app.app,
     definition: app.definition,
@@ -318,15 +216,14 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
       }),
     },
   });
-  const target = `/${app.app}/session`;
   /** The next server action, as `who`. */
   const as = (who: Who) => {
     state.who = who;
-    state.headers = actionHeaders(who, target);
+    state.headers = new Headers();
   };
   const page = (who: Who) => {
     state.who = who;
-    state.headers = pageHeaders(who, target);
+    state.headers = new Headers();
   };
   /**
    * One read through the read route, as the last `as` user: the Gateway
@@ -335,7 +232,6 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   const readPath = `/${app.app}/api/read`;
   const readRoute = async (body: unknown): Promise<CanvasActionResult<unknown>> => {
     const text = JSON.stringify(body);
-    if (state.who !== null) state.headers = actionHeaders(state.who, readPath, text);
     const headers = new Headers(state.headers);
     headers.set("content-type", "application/json");
     const response = await host.routes.read(
@@ -377,14 +273,6 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
       { customer_id: "tenant", actor_id: actor, role, actor_kind: "human", fence_generation: 1 },
       "kernel_bind_actor_membership",
     );
-  // Protected mode: the runtime scope requires every context's actor binding.
-  if (mode === "protected")
-    await bind(
-      app,
-      { capability: "runtime", customer_id: "tenant", actor_binding_required: true },
-      "kernel_bind_principal_scope",
-    );
-
   // New session: the browser names the session, the gesture and its as-of
   // date once and keeps all three across a retry, so a retry whose first
   // answer was lost replays (protected: the same signed request, or a new
@@ -400,18 +288,8 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     as_of: yesterday,
   };
   as(author);
-  const createHeaders = state.headers;
   const { sessionId } = await ok<{ sessionId: string }>(host.mutations.createSession(creation));
   assert.equal(sessionId, creation.session_id);
-  if (mode === "protected") {
-    state.headers = createHeaders;
-    assert.deepEqual(await ok(host.mutations.createSession(creation)), { sessionId });
-    state.headers = createHeaders;
-    await refused(
-      host.mutations.createSession({ ...creation, title: "Other plan" }),
-      "authorization_denied",
-    );
-  }
   as(author);
   assert.deepEqual(await ok(host.mutations.createSession(creation)), { sessionId });
   as(author);
@@ -484,15 +362,6 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   const again = await ok<{ revision: number }>(host.mutations.session(staged));
   assert.equal(again.revision, first.revision);
   assert.equal((await header()).revision, first.revision);
-  if (mode === "protected") {
-    state.who = author;
-    state.headers = replayHeaders;
-    await refused(
-      host.mutations.session({ ...staged, request_id: randomUUID() }),
-      "authorization_denied",
-    );
-    assert.equal((await header()).revision, first.revision);
-  }
   // Staging is last-write-wins: no revision or request id; a repeat applies again.
   as(author);
   const stagedOnce = await ok<{ revision: number }>(
@@ -576,16 +445,12 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     as(who);
     assert.deepEqual(await ok(reads.drafts("/api/drafts/rejected")), []);
     as(who);
-    // Names come from the shared Auth database, which protected mode never opens.
-    assert.deepEqual(
-      await ok(reads.authors(["person"])),
-      mode === "legacy" ? { person: "Pat Person" } : {},
-    );
+    assert.deepEqual(await ok(reads.authors(["person"])), { person: "Pat Person" });
   }
   page(colleague);
   assert.deepEqual(await host.viewer(), {
     canApprove: false,
-    authors: mode === "legacy",
+    authors: true,
   });
   // The author lists the drafts their session saved; nobody else does.
   as(author);
@@ -688,7 +553,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   // Protected mode has no author-name source, so the browser never asks.
   assert.deepEqual(await host.viewer(), {
     canApprove: true,
-    authors: mode === "legacy",
+    authors: true,
   });
   as(boss);
   const drafts = await ok<{ id: number; source_kind: string; actor_id: string }[]>(
@@ -699,11 +564,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     [[draftId, "work_session", "person"]],
   );
   as(boss);
-  // Names come from the shared Auth database, which protected mode never opens.
-  assert.deepEqual(
-    await ok(reads.authors(["person", "stranger"])),
-    mode === "legacy" ? { person: "Pat Person" } : {},
-  );
+  assert.deepEqual(await ok(reads.authors(["person", "stranger"])), { person: "Pat Person" });
   as(boss);
   const diff = await ok<{ records: unknown[] }>(
     reads.drafts("/api/diff", {
@@ -736,7 +597,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   const authorEvents = new AbortController();
   const authorEventsPath = `/${app.app}/api/events/${sessionId}`;
   state.who = author;
-  state.headers = pageHeaders(author, authorEventsPath);
+  state.headers = new Headers();
   const authorStream = await host.routes.events(
     new Request(`https://zone.test${authorEventsPath}`, {
       headers: state.headers,
@@ -861,7 +722,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   const abort = new AbortController();
   const expectedRevision = (await header()).revision;
   state.who = author;
-  state.headers = pageHeaders(author, eventsPath);
+  state.headers = new Headers();
   const response = await host.routes.events(
     new Request(`https://zone.test${eventsPath}`, {
       headers: state.headers,
@@ -881,7 +742,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   // The MCP route uses a signed agent principal in protected mode and the
   // app's own bearer verification in legacy mode. A browser session is refused.
   const mcpPath = `/${app.app}/api/mcp`;
-  const agentAuthor: Who = { ...author, agentGrant: { id: "grant-protected", clientId: "client" } };
+  const agentAuthor: Who = author;
   let mcpSession: string | null = null;
   type RpcBody = {
     result?: { content: { text: string }[]; isError?: boolean; tools?: { name: string }[] };
@@ -895,13 +756,10 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     who: Who | "human" = agentAuthor,
   ): Promise<{ status: number; body: RpcBody; headers: Headers }> => {
     const body = JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params });
-    let headers: Headers;
-    if (mode === "protected") {
-      headers = actionHeaders(who === "human" ? author : who, mcpPath, body);
-    } else {
-      headers = new Headers(who === "human" ? {} : { authorization: "Bearer legacy-agent-token" });
-      state.who = who === "human" ? author : null;
-    }
+    const headers = new Headers(
+      who === "human" ? {} : { authorization: "Bearer legacy-agent-token" },
+    );
+    state.who = who === "human" ? author : null;
     headers.set("content-type", "application/json");
     headers.set("accept", "application/json, text/event-stream");
     headers.set("mcp-protocol-version", "2025-06-18");
@@ -947,25 +805,8 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   };
   // A browser session (a human principal, or a cookie-only request) is refused.
   const browser = await rpcStatus(1, "initialize", {}, "human");
-  if (mode === "protected") {
-    assert.equal(browser.status, 403, JSON.stringify(browser.body));
-    const cookieOnly = await host.routes.mcp(
-      new Request(`https://zone.test${mcpPath}`, {
-        method: "POST",
-        headers: {
-          cookie: "better-auth.session_token=x",
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": "2025-06-18",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-      }),
-    );
-    assert.equal(cookieOnly.status, 401);
-  } else {
-    assert.equal(browser.status, 401, JSON.stringify(browser.body));
-    assert.match(browser.headers.get("www-authenticate") ?? "", /resource_metadata/u);
-  }
+  assert.equal(browser.status, 401, JSON.stringify(browser.body));
+  assert.match(browser.headers.get("www-authenticate") ?? "", /resource_metadata/u);
   await rpc(1, "initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
@@ -988,7 +829,7 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   as(author);
   const { sessionId: work } = await ok<{ sessionId: string }>(
     host.mutations.createSession({
-      title: `Agent ${mode}`,
+      title: "Agent legacy",
       models: ["item"],
       session_id: randomUUID(),
       request_id: randomUUID(),
@@ -1067,48 +908,6 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
     group_by: "Phase",
   });
   assert.ok(typeof added.unit_id === "string", JSON.stringify(added));
-  if (mode === "protected") {
-    // An agent principal reaches no human route: the read route, the events
-    // route and a Server Action all refuse it.
-    const agentRead = JSON.stringify({
-      read: "session",
-      input: { operation: "get", session_id: work, overlay: false },
-    });
-    const agentReadHeaders = actionHeaders(agentAuthor, readPath, agentRead);
-    agentReadHeaders.set("content-type", "application/json");
-    state.who = agentAuthor;
-    state.headers = agentReadHeaders;
-    const readAnswer = (await (
-      await host.routes.read(
-        new Request(`https://zone.test${readPath}`, {
-          method: "POST",
-          headers: agentReadHeaders,
-          body: agentRead,
-        }),
-      )
-    ).json()) as CanvasActionResult<unknown>;
-    assert.equal(readAnswer.ok, false, JSON.stringify(readAnswer));
-    if (!readAnswer.ok) assert.equal(readAnswer.error.code, "auth_required");
-    const agentEventsPath = `/${app.app}/api/events/${work}`;
-    state.headers = pageHeaders(agentAuthor, agentEventsPath);
-    const agentEvents = await host.routes.events(
-      new Request(`https://zone.test${agentEventsPath}`, { headers: state.headers }),
-      work,
-    );
-    assert.ok(agentEvents.status >= 400, String(agentEvents.status));
-    await agentEvents.body?.cancel();
-    as(agentAuthor);
-    const agentAction = await host.mutations.createSession({
-      title: "Agent as human",
-      models: ["item"],
-      session_id: randomUUID(),
-      request_id: randomUUID(),
-      as_of: yesterday,
-    });
-    assert.equal(agentAction.ok, false, JSON.stringify(agentAction));
-    if (!agentAction.ok) assert.equal(agentAction.error.code, "auth_required");
-  }
-
   // The author sees the agent's staged work; the agent cannot Save it.
   as(author);
   const agentHeader = await ok<{ revision: number }>(
@@ -1174,74 +973,32 @@ async function roundTrip(app: InstalledApp, mode: Mode) {
   );
   assert.equal(approved.find((row) => row.id === rows[1]!.id)?.score, "25");
 
-  if (mode === "legacy") {
-    // The legacy agent context refuses Save and canonical writes before any
-    // kernel call, whatever the tool surface.
-    const session = createLegacyAgentSession({
-      pool: app.runtime,
-      appId: app.app,
-      definition: app.definition,
-      grant: { grantId: "grant-legacy", actorId: "person", organizationId: "tenant" },
-      recheck: async () => {},
-      verifyRelease: () => {},
-    });
-    const context = session.contextForTurn(randomUUID());
-    for (const capability of [
-      "work_session.save",
-      "item.create",
-      "item.update",
-      "drafts.kernel_approve_draft_change_set",
-    ])
-      await assert.rejects(context.authorize(capability), /authorization_denied/u, capability);
-    // Removing the assignment cuts the agent off on its next call.
-    delete assignments["tenant:person"];
-    const removed = await rpcStatus(rpcId++, "tools/call", {
-      name: "list_sessions",
-      arguments: {},
-    });
-    assert.equal(removed.status, 403);
-    assignments["tenant:person"] = ["editor"];
-    return;
-  }
-
-  // A revoked fence: the app database closes the author's binding, and the
-  // signed grant the Gateway still carries is refused for reads and writes.
-  await app.owner.query(
-    "update kernel_actor_membership set active = false, fence_generation = 2 where actor_id = 'person' and role = 'editor'",
-  );
-  as(author);
-  await refused(
-    reads.session({ operation: "get", session_id: sessionId, overlay: false }),
-    "authorization_denied",
-  );
-  as(author);
-  await refused(
-    host.mutations.createSession({
-      title: "After revoke",
-      models: ["item"],
-      session_id: randomUUID(),
-      request_id: randomUUID(),
-      as_of: yesterday,
-    }),
-    "authorization_denied",
-  );
-  // The agent route too: the fence closed the author's binding, so the
-  // signed grant no longer reaches the tools.
-  const revokedCall = await rpcStatus(3, "tools/call", { name: "list_sessions", arguments: {} });
-  // The tool answers the kernel's own coded refusal: the closed binding no
-  // longer reaches the tenant.
-  assert.equal(revokedCall.status, 200, JSON.stringify(revokedCall));
-  assert.equal(revokedCall.body?.result?.isError, true, JSON.stringify(revokedCall));
-  const revoked = JSON.parse(revokedCall.body!.result!.content[0]!.text) as {
-    code: string;
-    details?: { code: string }[];
-  };
-  assert.equal(revoked.code, "authorization_denied");
-  assert.deepEqual(
-    revoked.details?.map((detail) => detail.code),
-    ["tenant_scope_not_bound"],
-  );
-  assert.ok(!JSON.stringify(revokedCall.body ?? {}).includes(sessionId));
+  // The legacy agent context refuses Save and canonical writes before any
+  // kernel call, whatever the tool surface.
+  const agentSession = createLegacyAgentSession({
+    pool: app.runtime,
+    appId: app.app,
+    definition: app.definition,
+    grant: { grantId: "grant-legacy", actorId: "person", organizationId: "tenant" },
+    recheck: async () => {},
+    verifyRelease: () => {},
+  });
+  const context = agentSession.contextForTurn(randomUUID());
+  for (const capability of [
+    "work_session.save",
+    "item.create",
+    "item.update",
+    "drafts.kernel_approve_draft_change_set",
+  ])
+    await assert.rejects(context.authorize(capability), /authorization_denied/u, capability);
+  // Removing the assignment cuts the agent off on its next call.
+  delete assignments["tenant:person"];
+  const removed = await rpcStatus(rpcId++, "tools/call", {
+    name: "list_sessions",
+    arguments: {},
+  });
+  assert.equal(removed.status, 403);
+  assignments["tenant:person"] = ["editor"];
 }
 
 /** Legacy mode's issued canvas tokens: the person each acts as (the real verifier is Auth's). */
@@ -1474,330 +1231,6 @@ async function canvasApi(app: InstalledApp) {
   }
 }
 
-/**
- * Protected mode's canvas API person for one request, using the signed canvas principal on
- * the headers the mandatory proxy forwarded, and verified contexts that
- * consume only a canvas principal.
- */
-function protectedPerson(app: InstalledApp, request: Request): CanvasPersonData {
-  const headers = new Headers(request.headers);
-  const method = headers.get(VERIFIED_METHOD_HEADER) ?? "";
-  const target = headers.get(VERIFIED_TARGET_HEADER) ?? "";
-  const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {
-    let principal: ReturnType<typeof verifier.verify>;
-    try {
-      principal = verifier.verify(headers.get(PRINCIPAL_HEADER) ?? "", {
-        audience: app.app,
-        method,
-        path: target,
-        canvas: true,
-      });
-    } catch {
-      throw denied("auth_required", 401);
-    }
-    const roles = (principal.appActorGrants ?? [])
-      .filter((grant) => grant.fenceGeneration > 0)
-      .map((grant) => grant.role);
-    if (roles.length === 0 || (options.requiredRole && !roles.includes(options.requiredRole)))
-      throw denied("app_access_required", 403);
-    return { scope: { actorId: principal.sub, customerId: principal.organizationId }, roles };
-  };
-  const open = async (
-    options: CanvasDataOptions,
-    payload?: Parameters<CanvasHostData["action"]>[0],
-  ) => {
-    const viewer = await session(options);
-    const role = options.requiredRole ?? viewer.roles[0]!;
-    return await createVerifiedGatewayDataContext({
-      request:
-        payload === undefined
-          ? { kind: "next-read", headers, method, target }
-          : { kind: "next-action", ...protectedNextActionRequest(headers) },
-      verification: { kind: "public-key", verifier },
-      scope: {
-        appId: app.app,
-        actorId: viewer.scope.actorId,
-        organizationId: viewer.scope.customerId,
-      },
-      role,
-      runtime: runtimeOf(app),
-      sourceKind: "human",
-      canvas: true,
-      authorize: async () => {},
-      verifyRelease: () => {},
-      ...(payload === undefined ? {} : { normalizedPayload: payload }),
-    });
-  };
-  return {
-    session,
-    read: async (options, run) => {
-      const handle = await open(options);
-      try {
-        return await run(handle);
-      } finally {
-        await handle.close();
-      }
-    },
-    action: async (payload, options, run) => {
-      const handle = await open(options, payload);
-      try {
-        return await handle.context.requestTransaction(() => run(handle));
-      } finally {
-        await handle.close();
-      }
-    },
-  };
-}
-
-/** Signed Canvas ingress against an actor_binding_required installation. */
-async function protectedCanvasApi(app: InstalledApp) {
-  const host = createCanvasHost({
-    appId: app.app,
-    definition: app.definition,
-    roles: { member: "editor", approver: "approver" },
-    data: {
-      ...protectedData(app, { headers: new Headers(), who: null, ended: 0 }),
-      person: async (request) => protectedPerson(app, request),
-    },
-  });
-  const seed = createDataClient(app.definition, human(app)) as unknown as Record<
-    string,
-    { create(values: unknown, options: unknown): Promise<unknown> }
-  >;
-  await seed.item!.create(
-    { owner: "person", score: "10", phase: "draft" },
-    { effectiveStart: "2026-01-01", idempotencyKey: "protected-chat-seed" },
-  );
-  await bind(
-    app,
-    {
-      customer_id: "tenant",
-      actor_id: "boss",
-      role: "approver",
-      actor_kind: "human",
-      fence_generation: 1,
-    },
-    "kernel_bind_actor_membership",
-  );
-  await bind(
-    app,
-    { capability: "runtime", customer_id: "tenant", actor_binding_required: true },
-    "kernel_bind_principal_scope",
-  );
-  const people: Record<string, Who> = {
-    "canvas.person.token": { ...author, audience: app.app, canvasGrant: { id: "canvas-person" } },
-    "canvas.boss.token": { ...boss, audience: app.app, canvasGrant: { id: "canvas-boss" } },
-    "agent.mcp.token": {
-      ...author,
-      audience: app.app,
-      agentGrant: { id: "agent", clientId: "client" },
-    },
-  };
-  const canvasPath = `/${app.app}/api/canvas`;
-  const call = async (token: string | null, body: unknown, extra: Record<string, string> = {}) => {
-    const bytes = JSON.stringify(body);
-    const who = token === null ? undefined : people[token];
-    const headers = who ? actionHeaders(who, canvasPath, bytes) : new Headers();
-    headers.set("content-type", "application/json");
-    for (const [key, value] of Object.entries(extra)) headers.set(key, value);
-    const response = await host.routes.canvas(
-      new Request(`https://zone.test${canvasPath}`, {
-        method: "POST",
-        headers,
-        body: bytes,
-      }),
-    );
-    return {
-      status: response.status,
-      result: (await response.json().catch(() => null)) as CanvasActionResult<unknown> | null,
-    };
-  };
-  const value = async <T>(token: string, body: unknown): Promise<T> => {
-    const answer = await call(token, body);
-    assert.ok(answer.result?.ok, JSON.stringify(answer));
-    return (answer.result as { value: T }).value;
-  };
-
-  // A cookie, an MCP agent principal, and forged signatures cannot become a Canvas person.
-  const none = await call(null, { call: "viewer" }, { cookie: "better-auth.session_token=x" });
-  assert.equal(none.status, 401);
-  assert.equal((await call("agent.mcp.token", { call: "viewer" })).status, 401);
-  assert.equal(
-    (await call(null, { call: "viewer" }, { [PRINCIPAL_HEADER]: "forged" })).status,
-    401,
-  );
-  // The person works through signed ingress: create, stage, Save.
-  assert.deepEqual(await value("canvas.person.token", { call: "viewer" }), {
-    canApprove: false,
-    authors: false,
-  });
-  const sessionId = randomUUID();
-  await value("canvas.person.token", {
-    call: "create_session",
-    input: {
-      title: "Protected chat",
-      models: ["item"],
-      session_id: sessionId,
-      request_id: randomUUID(),
-      as_of: "2026-06-01",
-    },
-  });
-  const rows = await value<{ id: string }[]>("canvas.person.token", {
-    call: "read",
-    request: { read: "list", model: "item", query: { asOf: "2026-06-01", select: ["id"] } },
-  });
-  const revision = async () =>
-    (
-      await value<WorkSession>("canvas.person.token", {
-        call: "read",
-        request: {
-          read: "session",
-          input: { operation: "get", session_id: sessionId, overlay: false },
-        },
-      })
-    ).revision;
-  await value("canvas.person.token", {
-    call: "session",
-    input: {
-      operation: "stage",
-      session_id: sessionId,
-      changes: [
-        {
-          model_id: "item",
-          record_id: rows[0]!.id,
-          field_id: "score",
-          value: { type: "number", value: "42" },
-        },
-      ],
-    },
-  });
-  const session = async () =>
-    await value<WorkSession & { presence?: { selection: unknown[] } | null }>(
-      "canvas.person.token",
-      {
-        call: "read",
-        request: {
-          read: "session",
-          input: { operation: "get", session_id: sessionId, overlay: false },
-        },
-      },
-    );
-  // The person's selection, as presence through signed ingress: no revision.
-  const beforePresence = await revision();
-  await value("canvas.person.token", {
-    call: "session",
-    input: {
-      operation: "presence",
-      session_id: sessionId,
-      selection: [{ model_id: "item", record_id: rows[0]!.id, field_id: "score" }],
-    },
-  });
-  assert.deepEqual((await session()).presence?.selection, [
-    { model_id: "item", record_id: rows[0]!.id, field_id: "score" },
-  ]);
-  assert.equal(await revision(), beforePresence);
-
-  // The agent asks to Save over MCP; the person's Save through the canvas resolves it.
-  let mcpSession: string | null = null;
-  const rpc = async (id: number | null, method: string, params: unknown) => {
-    const body = JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params });
-    const mcpPath = `/${app.app}/api/mcp`;
-    const headers = actionHeaders(
-      { ...author, audience: app.app, agentGrant: { id: "grant-chat-agent", clientId: "client" } },
-      mcpPath,
-      body,
-    );
-    headers.set("content-type", "application/json");
-    headers.set("accept", "application/json, text/event-stream");
-    headers.set("mcp-protocol-version", "2025-06-18");
-    if (mcpSession !== null) headers.set("mcp-session-id", mcpSession);
-    const response = await host.routes.mcp(
-      new Request(`https://zone.test${mcpPath}`, {
-        method: "POST",
-        headers,
-        body,
-      }),
-    );
-    mcpSession = response.headers.get("mcp-session-id") ?? mcpSession;
-    const text = await response.text();
-    assert.ok(response.status < 300, `${method}: ${response.status} ${text}`);
-    if (id === null || text === "") return null;
-    const json = text.trimStart().startsWith("{")
-      ? text
-      : text
-          .split("\n")
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5))
-          .join("");
-    return JSON.parse(json) as { result?: { isError?: boolean; content: { text: string }[] } };
-  };
-  await rpc(1, "initialize", {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "canvas-host-test", version: "1.0.0" },
-  });
-  await rpc(null, "notifications/initialized", {});
-  const asked = await rpc(2, "tools/call", {
-    name: "request_save",
-    arguments: {
-      session_id: sessionId,
-      expected_revision: await revision(),
-      reason: "The score is staged and ready",
-    },
-  });
-  assert.ok(asked?.result && !asked.result.isError, JSON.stringify(asked));
-  /** The open request to Save, from the session's threads. */
-  const openRequest = async () =>
-    Object.values((await session()).threads as Record<string, Record<string, unknown>>).find(
-      (thread) => thread.kind === "save_request" && thread.resolved !== true,
-    ) ?? null;
-  assert.equal((await openRequest())?.reason, "The score is staged and ready");
-  const saved = await value<{ change_set: { id: number } | null }>("canvas.person.token", {
-    call: "session",
-    input: {
-      operation: "save",
-      session_id: sessionId,
-      expected_revision: await revision(),
-      request_id: randomUUID(),
-    },
-  });
-  assert.ok(saved.change_set);
-  assert.equal(await openRequest(), null);
-  // The approver's canvas approves through the same lane.
-  const [draft] = await value<{ id: number }[]>("canvas.boss.token", {
-    call: "read",
-    request: { read: "drafts", path: "/api/drafts", body: null },
-  });
-  assert.ok(draft);
-  const notApprover = await call("canvas.person.token", {
-    call: "drafts",
-    path: "/api/draft/approve",
-    body: { change_set_id: Number(draft!.id) },
-  });
-  assert.equal(notApprover.status, 403);
-  await value("canvas.boss.token", {
-    call: "drafts",
-    path: "/api/draft/approve",
-    body: { change_set_id: Number(draft!.id) },
-  });
-
-  // The signed Canvas person can stream session revisions.
-  const abort = new AbortController();
-  const eventsPath = `${canvasPath}/events?session_id=${sessionId}`;
-  const stream = await host.routes.canvasEvents(
-    new Request(`https://zone.test${eventsPath}`, {
-      headers: pageHeaders(people["canvas.person.token"]!, eventsPath),
-      signal: abort.signal,
-    }),
-  );
-  assert.equal(stream.status, 200);
-  const reader = stream.body!.getReader();
-  const opening = new TextDecoder().decode((await reader.read()).value);
-  assert.match(opening, /^event: revision\ndata: \d+\n\n$/u);
-  abort.abort();
-  await reader.cancel().catch(() => {});
-}
-
 const POLICY_CUE = ` authorization: {
   roles:[
    {id:"editor",label:"Editor"},
@@ -1815,14 +1248,64 @@ const POLICY_CUE = ` authorization: {
 
 /** Policy-enabled Canvas Save, thread scoping, write ⊆ read, agent draft -> human approve, and metadata redaction. */
 async function policyCanvasRoundTrip(app: InstalledApp) {
+  const people: Record<"editor" | "approver" | "blind" | "viewer", Who> = {
+    editor: author,
+    approver: boss,
+    blind: {
+      actorId: "blind",
+      customerId: "tenant",
+      grants: [{ role: "blind_writer", fenceGeneration: 1 }],
+    },
+    viewer: {
+      actorId: "viewer",
+      customerId: "tenant",
+      grants: [{ role: "limited_viewer", fenceGeneration: 1 }],
+    },
+  };
+  const personDataFor = (who: Who): CanvasPersonData => {
+    const roles = who.grants.map((g) => g.role);
+    const open = (readOnly: boolean, options: CanvasDataOptions): PostgresDataContext => {
+      const grant =
+        options.requiredRole === undefined
+          ? who.grants[0]!
+          : who.grants.find((g) => g.role === options.requiredRole);
+      if (!grant) throw Object.assign(new Error("forbidden"), { status: 403 });
+      return createPostgresDataContext({
+        pool: app.runtime,
+        appId: app.app,
+        customerId: who.customerId,
+        actorId: who.actorId,
+        actorBinding: { role: grant.role, fenceGeneration: grant.fenceGeneration },
+        readOnly,
+        sourceKind: "human",
+        authorize: async () => {},
+        verifyRelease: () => {},
+      });
+    };
+    return {
+      session: async () => ({
+        scope: { actorId: who.actorId, customerId: who.customerId },
+        roles,
+      }),
+      read: async (options, run) => await run({ context: open(true, options) }),
+      action: async (_payload, options, run) => {
+        const context = open(false, options);
+        return await context.requestTransaction(() => run({ context }));
+      },
+    };
+  };
   const hostFor = (member: string) =>
     createCanvasHost({
       appId: app.app,
       definition: app.definition,
       roles: { member, approver: "approver" },
       data: {
-        ...protectedData(app, { headers: new Headers(), who: null, ended: 0 }),
-        person: async (request) => protectedPerson(app, request),
+        ...legacyData(app, { headers: new Headers(), who: null, ended: 0 }),
+        person: async (request) => {
+          const whoKey = request.headers.get("x-test-who") as keyof typeof people | null;
+          if (!whoKey || !people[whoKey]) return new Response(null, { status: 401 });
+          return personDataFor(people[whoKey]);
+        },
       },
     });
   const hosts = {
@@ -1856,29 +1339,10 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
     { capability: "runtime", customer_id: "tenant", actor_binding_required: true },
     "kernel_bind_principal_scope",
   );
-  const people: Record<keyof typeof hosts, Who> = {
-    editor: { ...author, audience: app.app, canvasGrant: { id: "canvas-policy-editor" } },
-    approver: { ...boss, audience: app.app, canvasGrant: { id: "canvas-policy-approver" } },
-    blind: {
-      actorId: "blind",
-      customerId: "tenant",
-      grants: [{ role: "blind_writer", fenceGeneration: 1 }],
-      audience: app.app,
-      canvasGrant: { id: "canvas-policy-blind" },
-    },
-    viewer: {
-      actorId: "viewer",
-      customerId: "tenant",
-      grants: [{ role: "limited_viewer", fenceGeneration: 1 }],
-      audience: app.app,
-      canvasGrant: { id: "canvas-policy-viewer" },
-    },
-  };
   const canvasPath = `/${app.app}/api/canvas`;
   const call = async (whoKey: keyof typeof people, body: unknown) => {
     const bytes = JSON.stringify(body);
-    const headers = actionHeaders(people[whoKey]!, canvasPath, bytes);
-    headers.set("content-type", "application/json");
+    const headers = new Headers({ "content-type": "application/json", "x-test-who": whoKey });
     const response = await hosts[whoKey].routes.canvas(
       new Request(`https://zone.test${canvasPath}`, { method: "POST", headers, body: bytes }),
     );
@@ -2120,27 +1584,20 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       };
     }) => Promise<T>,
   ): Promise<T> => {
-    const path = `/${app.app}/api/apply`;
-    const headers = actionHeaders(who, path, "{}");
-    const handle = await createVerifiedGatewayDataContext({
-      request: { kind: "next-action", ...protectedNextActionRequest(headers) },
-      verification: { kind: "public-key", verifier },
-      scope: { appId: app.app, actorId: who.actorId, organizationId: who.customerId },
-      role,
-      runtime: runtimeOf(app),
+    const context = createPostgresDataContext({
+      pool: app.runtime,
+      appId: app.app,
+      customerId: who.customerId,
+      actorId: who.actorId,
+      actorBinding: { role, fenceGeneration: 1 },
       sourceKind,
       authorize: async () => {},
       verifyRelease: () => {},
-      normalizedPayload: {},
     });
-    try {
-      const client = createDataClient(app.definition, handle.context) as unknown as Parameters<
-        typeof run
-      >[0];
-      return await handle.context.requestTransaction(() => run(client));
-    } finally {
-      await handle.close();
-    }
+    const client = createDataClient(app.definition, context) as unknown as Parameters<
+      typeof run
+    >[0];
+    return await context.requestTransaction(() => run(client));
   };
   await assert.rejects(
     () =>
@@ -2149,7 +1606,6 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
           actorId: "blind",
           customerId: "tenant",
           grants: [{ role: "blind_writer", fenceGeneration: 1 }],
-          audience: app.app,
         },
         "blind_writer",
         "human",
@@ -2171,7 +1627,6 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
     actorId: "agent-bot",
     customerId: "tenant",
     grants: [{ role: "editor", fenceGeneration: 1 }],
-    audience: app.app,
   };
   const agentRun = await withVerifiedClient(agentWho, "editor", "human", (agentClient) =>
     agentClient.agentRuns.record({
@@ -2181,7 +1636,7 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       finalOutputs: { proposed: 1 },
     }),
   );
-  const agentContext = (target: string, sourceRef?: string) =>
+  const agentContext = (_target: string, sourceRef?: string) =>
     createPostgresDataContext({
       pool: app.runtime,
       appId: app.app,
@@ -2192,16 +1647,6 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       ...(sourceRef === undefined ? {} : { sourceRef }),
       authorize: async () => {},
       verifyRelease: () => {},
-      protectedHttpRequest: {
-        audience: app.app,
-        expiresAt: Math.floor(Date.now() / 1000) + 300,
-        issuer: "https://fixture.example",
-        jti: randomUUID(),
-        method: "POST",
-        target,
-        bodySha256: createHash("sha256").update("{}").digest("base64url"),
-        payloadSha256: createHash("sha256").update("{}").digest("base64url"),
-      },
     });
   const agentDraftContext = agentContext(`/${app.app}/api/apply`, agentRun.run_id);
   const agentDraftClient = createDataClient(app.definition, agentDraftContext) as unknown as {
@@ -2218,7 +1663,18 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
     }),
   );
   const agentDraftId = Number(agentDraft.id);
-  const agentApproveContext = agentContext(`/${app.app}/api/draft/approve`, agentRun.run_id);
+  const agentApproveContext = createPostgresDataContext({
+    pool: app.runtime,
+    appId: app.app,
+    customerId: "tenant",
+    actorId: people.approver.actorId,
+    actorBinding: { role: "approver", fenceGeneration: 1 },
+    agent: { turnId: "00000000-0000-0000-0000-000000000001" },
+    sourceKind: "agent",
+    sourceRef: agentRun.run_id,
+    authorize: async () => {},
+    verifyRelease: () => {},
+  });
   const agentApproveClient = createDataClient(app.definition, agentApproveContext) as unknown as {
     drafts: { approve(id: number): Promise<unknown> };
   };
@@ -2227,7 +1683,7 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       agentApproveContext.requestTransaction(() => agentApproveClient.drafts.approve(agentDraftId)),
     (error: { envelope?: { code?: string; details?: { code?: string }[] } }) =>
       error.envelope?.code === "authorization_denied" &&
-      error.envelope?.details?.[0]?.code !== "http_request_required",
+      error.envelope?.details?.[0]?.code === "agent_canonical_write_forbidden",
   );
   await value("approver", {
     call: "drafts",
@@ -2251,14 +1707,8 @@ describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over Post
   afterAll(async () => {
     await stopPostgres();
   }, 120_000);
-  test("legacy Auth mode: session, draft Save, threads, review, approve, reject, replay, revoke, events; no MCP", async () => {
-    await roundTrip(await install("canvas-host-legacy", false), "legacy");
-  }, 600_000);
-  test("protected Gateway mode: the same, with signed replay, payload mismatch, revoked fence and MCP", async () => {
-    await roundTrip(await install("canvas-host", false), "protected");
-  }, 600_000);
-  test("protected canvas API with signed Canvas principals and actor bindings", async () => {
-    await protectedCanvasApi(await install("canvas-host-chat-protected", false));
+  test("legacy Auth mode: session, draft Save, threads, review, approve, reject, replay, revoke, events; MCP", async () => {
+    await roundTrip(await install("canvas-host-legacy", false));
   }, 600_000);
   test("legacy canvas API: the bearer's person, the web canvas's checks, Save names its mode, the stream", async () => {
     await canvasApi(await install("canvas-host-chat", false));

@@ -796,7 +796,7 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       },
     });
 
-    verifyCheckedRelease(stagedRelease, stagedPrimaryCue);
+    verifyCheckedRelease(stagedRelease, stagedPrimaryCue, { requireSqlAssets: true });
     const releaseHash = sha256Hex(readFileSync(path.join(stagedRelease, "release-manifest.json")));
 
     const stagedMetadataPath = path.join(stagingRoot, "staged-build.json");

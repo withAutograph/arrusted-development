@@ -605,11 +605,10 @@ historical transition coverage remains reproducible. Production HC installation
 does not call it. The checked HC
 bundle installs and reconciles its compiler-owned `kernel_tenant_isolation`
 policy transactionally, and failed installation rolls back partial schema
-objects. When a populated typed-lookup predecessor must be adopted, HC selects
-the required bootstrap tables and functions verbatim from the checked SQL
-manifest, lets `kernel_prepare_lookup_migration` stage the shadow copy, and
-then installs the exact bundle. Application code authors no backfill SQL and
-does not switch lookup read authority. The complete temporary compatibility register is in
+objects. Lookup models use generic lookup storage (`lookup_record` /
+`lookup_version`) directly; the legacy `lookup_migration` /
+`lookup_storage_authority` staging protocol has been retired. The complete
+temporary compatibility register is in
 [`schema-compiler.md`](schema-compiler.md#temporary-compatibility-register).
 
 Every `kernel_tenant_isolation` policy (and the session owner policy) requires
@@ -1151,26 +1150,19 @@ See [Generated Data Operations](generated-data-operations.md#atomic-source-ident
 
 ## Reads And History
 
-**Decision:** internal kernel database entrypoints drop all current-session
-temporary views before they resolve catalog or model relations. The SQL
-workbench intentionally creates tenant-filtered `pg_temp` views with the same
-names as physical `change_set`, record, and version tables, so internal
-correctness must not depend on search-path resolution or on workbench cleanup
-having completed. Client-owned entrypoints perform the drop immediately before
-opening their kernel transaction, which releases cleanup's catalog locks before
-materialization acquires advisory and DDL locks. Public caller-owned transaction
-variants perform it at their own boundary. Because a caller-owned transaction
-can roll its drop back, every later entrypoint repeats the isolation step.
-Physical relation references remain schema-local and unqualified;
-schema-qualifying every generated catalog and model reference is not the V0
-isolation contract.
+**Decision:** arbitrary SQL workbench execution (`query_visible_sql` and its
+session-scoped `pg_temp` temp-view helpers) has been retired; all reads execute
+through structured `kernel_data_query` and generated read RPCs. Isolation from
+caller-session `pg_temp` views uses two controls:
 
-`query_visible_sql` still removes workbench views after successful and rejected
-requests as defense in depth, and it drops prior views before preparing a
-repeated query. Callers must not rely on unrelated temporary views surviving a
-kernel or SQL-workbench call on the same connection. Tenant settings, forced
-RLS, the read-only query role, and tenant predicates on workbench views remain
-independent isolation layers.
+- **Install-time preflight:** the install bundle drops caller-session temporary
+  views once before installing or reconciling kernel relations.
+- **Function `search_path`:** installed `kernel_*` functions run with
+  `search_path` set to `<kernel_schema>, pg_catalog, pg_temp`, so physical
+  relations in the kernel schema always resolve ahead of any same-named
+  temporary view without per-call temp-view drops. Physical relation references
+  remain schema-local and unqualified; schema-qualifying every generated catalog
+  and model reference is not the V0 isolation contract.
 
 Mainline reads select `stage = 'mainline'` rows covering an as-of date and join their owning mainline change sets. The shared semantic precedence is:
 
@@ -1178,14 +1170,7 @@ Mainline reads select `stage = 'mainline'` rows covering an as-of date and join 
 2. tombstone, then untombstone, then ordinary value; and
 3. greatest `change_set.applied_order`.
 
-Version UUIDs are defensive final sort keys only. `created_at`, `applied_at`, and wall-clock order have no visibility authority. Direct/list reads, record and relation visibility, previous-snapshot overlays, query-visible temporary views, next-boundary selection, history/diffs, draft composition, approval, and revert all use this precedence. A mainline or reverted version whose owning change set is missing, non-mainline, or missing `applied_order` fails as storage drift.
-
-Query-visible temporary relations exist only for the lifetime of one
-`query_visible_sql` request. The kernel removes all current-session temporary
-views after either a successful or rejected query before returning the
-connection to its caller. A later read, history, diff, apply, or revert on that
-same connection therefore resolves unqualified record/version names to the
-canonical materialized tables, never to a query-only tenant/as-of projection.
+Version UUIDs are defensive final sort keys only. `created_at`, `applied_at`, and wall-clock order have no visibility authority. Direct/list reads, record and relation visibility, previous-snapshot overlays, next-boundary selection, history/diffs, draft composition, approval, and revert all use this precedence. A mainline or reverted version whose owning change set is missing, non-mainline, or missing `applied_order` fails as storage drift.
 
 Draft reads are explicit by `change_set_id`, with one exception: a data query
 with `include_pending_drafts` previews every pending draft over mainline (see
@@ -1376,12 +1361,11 @@ The platform agent context marks its transactions with
 `kernel.actor_kind = 'agent'` and `kernel.turn_id`. A marked caller is an agent
 whatever its membership says (`kernel_request_is_agent`); the mark never makes a
 caller human, and membership still decides for unmarked callers. On every app,
-with or without a declared policy, the mutation guard lets a marked caller's
-work-session mutations skip the protected request protocol (edits are
-last-write-wins and every other mutation's revision and request ID receipt
-makes it retry-safe) and refuses every other mutation:
-canonical apply, draft approval and revert, lookup mutation and agent-run
-recording. Human callers keep the protected protocol unchanged. An agent's
+with or without a declared policy, direct `kernel_request_marked_agent()` guards
+allow a marked caller's work-session mutations (edits are last-write-wins and
+every other mutation's revision and request ID receipt makes it retry-safe) and
+refuse every canonical mutation: canonical apply, draft approval and revert,
+lookup mutation and agent-run recording. An agent's
 staged entries, and the outputs of an agent-owned rule restaged by its agent,
 carry the context's turn; request input never sets it, human edits carry none,
 restaging moves an entry to the current turn and duplicate copies none.
@@ -1394,7 +1378,7 @@ replaced.
 Every committed new revision (create, duplicate and each mutation; never a
 receipt replay) notifies channel `kernel_work_session` with
 `<customer>:<session id>:<revision>` and no session data.
-`workSessionEventsResponse` (`packages/canvas-host/policy/verified-data-context.ts`) streams one session's
+`workSessionEventsResponse` (`packages/canvas-host/work-session-events.ts`) streams one session's
 revisions as Server-Sent Events to a verified human: it listens on its own
 direct connection, then reads the session without its overlay as that human,
 so a session the human cannot read never streams, and forwards only that
@@ -1587,9 +1571,8 @@ status, so threads stay with an approved or discarded change set. Review cards,
 threads and the Comments pane name a record and every related record by its
 title column (the model's `display_field_id`, which the generated definition
 carries for every lookup), read from published data at the session's as-of; a
-name still loading shows as `…`, and no surface shows a record id. Mutations take
-the protected-request guard like other draft mutations; agent contexts write
-replies without one, as with work sessions.
+name still loading shows as `…`, and no surface shows a record id. Agent
+contexts may write draft thread replies and resolutions, as with work sessions.
 
 `kernel_list_draft_change_sets` takes an optional `status`: `draft` (default)
 lists pending drafts, and `discarded` lists rejected drafts with their original
@@ -1752,31 +1735,39 @@ mutations are denied. This scope check applies independently of model policy.
 sets transaction-local bindings, clearing earlier connection settings first.
 Omitting or replaying an old binding is denied for protected scopes.
 
-## Protected HTTP mutation replay
+## Request transactions & retired HTTP mutation replay
 
-Protected runtime mutations require a verifier-produced HTTP request descriptor
-with issuer, audience, target, method, JTI, and a signed raw-body SHA-256 checked
-against the actual forwarded request bytes. The trusted mutation consumer also
-supplies a separate SHA-256 of its normalized action payload. A computed payload
-digest is not a verified signed-body claim. Reads do not consume a nonce.
+`createPostgresDataContext` exposes `requestTransaction(run)` so one Server
+Action may perform multiple generated operations in a single PostgreSQL
+transaction. Nested generated operations reuse the active connection.
+Application idempotency keys require equivalent canonical writes across retries.
 
-`createPostgresDataContext` snapshots `protectedHttpRequest` and exposes
-`requestTransaction(run)`. `withPostgresDataContext(input, run)` wraps one entire
-Server Action in that transaction. Nested generated operations reuse its actual
-connection; ordered mutations are serialized. The shared context also supplies
-stable generated create IDs for an exact nonce/request retry. Application
-idempotency keys still require equivalent canonical writes across different
-HTTP requests.
+The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
+`protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
+All canonical write RPCs retain their direct `kernel_request_marked_agent()`
+guards so agent-marked transactions remain restricted at the kernel boundary to
+working sessions and draft thread replies/resolutions (`thread_resolve`), while
+app and grant layers further restrict agent capabilities (e.g., no `thread_resolve`
+from MCP agent grants).
 
-App-owned request and ordered operation admission records survive business
-rollback. They bind the physical session principal, app, organization, actor,
-role, fence, verified request identity, signed body digest, and normalized
-payload digest. Admission uses separate runtime-only autocommit connections,
-including with a single-connection business pool. Changed body, identity, or
-previously admitted operation order is refused after rollback as well as commit.
-Nonce consumption and mutation receipts commit atomically with business effects;
-rollback permits an exact retry. Concurrent duplicate consumption serializes
-inside PostgreSQL. These are business request records, not an operator journal.
+### Runtime release verification & Next.js tracing
+
+`verifyCheckedRelease(releaseDirectory, sourceCue, { requireSqlAssets })`
+verifies the checked release manifest and member checksums. In
+`NODE_ENV === "production"`, successful runtime verification
+(`requireSqlAssets: false`) is memoized in-process per
+`(releaseDirectory, sourceCue)`; strict installation checks
+(`requireSqlAssets: true`, or `readAndVerifyCheckedRelease`) and non-production
+environments always bypass the cache and re-read disk so local rebuilds,
+installations, and tamper tests always verify fresh bytes.
+`requireSqlAssets` defaults to `false` so serverless runtimes can exclude
+migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js tracing
+(`outputFileTracingExcludes` in `nextAppConfig`), while still verifying their
+checksums whenever present on disk and requiring them when `requireSqlAssets:
+true` (such as during release installation). `nextAppConfig` scopes
+`assets/mcp-app.html` tracing to `"/api/**"` and `"/**/api/**"` so `/api/mcp`,
+`/<appId>/api/mcp`, and future `/api/arrusted/[...all]` handlers include it
+without bloating UI/RSC routes.
 
 Exact committed `kernel_apply_change_set` (including its caller-owned transaction
 variant) retries with an idempotency key re-enter the existing `change_set`
@@ -2072,39 +2063,14 @@ granting the same app and organization again (a new row) never revives it; a rem
 app or assignment answers 403. Agent limits are those of the platform agent
 context: no Save, resolve, publish, approval, revert or canonical write.
 
-In protected mode the Gateway (inside the bounded custom Gateway only, no
-provider routing) has three lanes. G1: `POST /api/auth/oauth2/token`,
-`/oauth2/register`, `/oauth2/revoke` and `/device/code` on the default app
-accept requests without a browser session (no `Origin`, or the canvas
-frame's cross-origin call) in every environment, with the `Cookie` header
-removed; `/device/approve` stays a cookie-bound browser POST. G2: for a protected app, the exact path `/<app>/api/mcp`
-authenticates by `Authorization: Bearer` only: cookies are dropped, the
-browser-origin check is skipped, the token is verified in preflight and again
-when signing, and a refusal answers 401 or 403 with
-`WWW-Authenticate: Bearer resource_metadata="…", scope="work_session"` (plus
-`error="invalid_token"` for a bad token). The signed principal carries the
-current `appActorGrants`, the body digest and `agentGrant: { id, clientId }`.
-Every principal verifier refuses an `agentGrant` principal unless the
-consumer asks for an agent, so human pages, actions, API delegation and
-verified data contexts never accept one; `createVerifiedAgentDataContext`
-requires one. A bearer on any other app path is ignored and stripped. The
-app's mandatory Next proxy (`createProtectedNextProxy` with `agentPathname`
-set to the app's MCP path) verifies an agent principal, with its body digest,
-on that exact public pathname only and refuses a human one there; every other
-path, including trailing-slash, case and encoding variants, refuses an agent
-principal.
-
-The app's MCP route is bearer-only in both modes. Protected mode opens the
-agent context from the signed agent principal, binding the approver role
-when granted, else member. Legacy mode (no Gateway) verifies the bearer in the
-app with `requireGrantContext` (kind `work_session`), answers the challenge itself, and runs
-`createLegacyAgentSession` on its own pool with the same capability list,
-re-reading the grant before each transaction. A legacy app behind a deployed
-Gateway gets no bearer lane: its MCP route answers 503 (no challenge) when a
-Gateway principal is present, as it does when the realm origin is not
-configured. The conversation identity is the grant id plus
-the MCP session; each tool call is its own turn. `mise
-//apps/comp-canvas:mcp:local` proves the flow locally with a real MCP client.
+The app's MCP route is bearer-only. It verifies the bearer in the app with
+`requireGrantContext` (kind `work_session`), answers the `WWW-Authenticate`
+challenge itself, and runs `createLegacyAgentSession` on its own pool with the
+same capability list, re-reading the grant before each transaction. When the
+realm origin is not configured, the MCP route answers 503 (no challenge). The
+conversation identity is the grant id plus the MCP session; each tool call is
+its own turn. `mise //apps/comp-canvas:mcp:local` proves the flow locally with
+a real MCP client.
 
 ### The canvas in a chat (device sign-in and canvas API)
 
@@ -2167,17 +2133,10 @@ route, through the same host calls and their member and approver checks.
 /<app>/api/canvas/events?session_id=` is the session stream. The route
 resolves the person once per request from the bearer and carries that
 identity explicitly through access, read and write: never a cookie, and an
-agent token is refused (as a canvas token is on the MCP route). Legacy mode
+agent token is refused (as a canvas token is on the MCP route). The route
 verifies the bearer in the app (`requireGrantContext`, kind `canvas`) and
 opens a human context on its own pool, re-reading the grant before every
-transaction. Protected mode's G3: the Gateway's bearer lane also matches
-exactly the two canvas paths, answers their CORS, verifies the canvas token
-in preflight and again when signing, and signs the human principal (body
-digest bound) plus `canvasGrant: { id }`. The app's mandatory proxy
-(`createProtectedNextProxy(..., { canvasPathnames })`) verifies a canvas
-principal on those exact paths only and refuses agent or plain human
-principals there; every other consumer refuses a `canvasGrant` principal, as
-it refuses `agentGrant`. `createCanvasHttpClient` is the canvas's client in
+transaction. `createCanvasHttpClient` is the canvas's client in
 the frame: the same `CanvasClient` over the canvas API, with a `fetch`
 Server-Sent Events reader; the frame keeps its refresh token in
 `localStorage` per canvas resource, person and organization (the resource's
@@ -2251,169 +2210,23 @@ Git, latest-version or freshness gate. It neither discovers historical
 deployments nor establishes old-client skew support after that binding rotates.
 Source changes alone do not prove the hosted asset path works.
 
-### Verified Gateway to generated PostgreSQL context
+### Verified Gateway to generated PostgreSQL context (retired)
 
-`packages/canvas-host/policy/verified-data-context.ts` exports
-`createVerifiedGatewayDataContext`. Its server-only input consists of the actual
-request headers/method/target, a public verifier or public JWKS configuration,
-an exact app/actor/organization scope, a server-selected role, the app's own
-restricted runtime URL and independently selected database/login identity,
-and the existing release checker and capability authorizer. It requires an
-explicit signed role with a positive fence. Missing claims or a scope, request,
-role or runtime-identity mismatch fails before opening an app connection.
-It takes no realm SQL URL, Better Auth secret, private signing key, or fake
-current-binding callback.
+The v1 protected-Gateway adapter (`packages/canvas-host/policy/*`:
+`createVerifiedGatewayDataContext`, `createProtectedNextProxy`,
+`createVerifiedNextActionDataContext`, `createVerifiedNextReadDataContext`) has
+been retired. Applications open `createPostgresDataContext` directly from their
+own authenticated session/bearer layer. `workSessionEventsResponse` and
+`agentCapabilityAllowed` live in `packages/canvas-host/work-session-events.ts`.
 
-The returned `context` is the actual generated PostgreSQL `DataContext`, with
-its actor ID and immutable role/fence supplied on the operation connection.
-Protected kernel scopes recheck current active membership and hold its SHARE
-lock inside that same transaction. A preliminary snapshot does not substitute
-for this admission. The handle's `close` releases its owned app pool. The
-capability authorizer and app business policy remain necessary; this adapter
-alone does not establish hosted human sign-in or semantic product behavior.
-
-Protected Next hosts install `createProtectedNextProxy` from
-`packages/canvas-host/policy/next-request-ingress.ts` as their mandatory
-`proxy.ts`, without matcher exclusions for mutation routes. Set the standard
-`skipProxyUrlNormalize: true` Next configuration option. The proxy uses the
-actual received downstream URL, including native `basePath` and query, verifies
-the public Gateway signature and complete cloned request bytes, strips caller
-verification markers, then forwards its checked method/target/body identity
-internally. Truncated bodies fail the signed digest comparison. The proxy
-establishes request integrity; each action and kernel transaction still authorize
-access.
-
-After those checks, the shared proxy restores `x-forwarded-host` from the exact
-configured public origin already verified as the Gateway principal's issuer.
-Native Services may replace that header with a private service hostname in
-transit. The browser's `Origin` and request body remain unchanged, and Next's
-normal Server Action origin check still rejects a foreign origin. Restoring this
-header does not itself change the Server Action origin configuration.
-
-When native transport replaces that verified host again before rendering,
-`nextAppConfig(config, { trustedPublicOrigin })` accepts the same public origin
-from trusted protected-boundary configuration. It adds only the normalized
-`URL.host` to Next's supported `experimental.serverActions.allowedOrigins`,
-preserving caller origins, body limits and other options without mutation.
-The child-app source policy accepts this second argument as an inspectable
-object containing only `trustedPublicOrigin`; the shared factory validates its
-value. Extra adapter options and further arguments remain unsupported, and the
-first configuration argument retains its existing platform-identity checks.
-Equivalent casing, default ports and a trailing slash normalize to the same
-host; credentials, wildcard hosts and non-origin paths, queries or fragments
-are rejected without echoing the value. An absent option adds no origin and
-does not infer one from headers, environment or deployment metadata. This
-shared reverse-proxy adaptation retains Next's unconfigured foreign-host rejection and
-all protected principal, app, method, target, grant and body checks; it neither
-rewrites browser `Origin` nor trusts an internal service host.
-
-Protected POSTs also emit best-effort private JSON
-`protected_next_action_diagnostic` events, separate from the operational alert
-catalog. Their closed projection contains an `outcome`, sanitized configured
-`appId`, environment and validated deployment context. The fixed
-`proxy-post-entered` outcome contains no request-derived fields.
-After existing signature, app, method, target, grant and full-body verification,
-the return event checks the actual `NextResponse` override list and forwarded
-host value. It reports only `proxy-returned-public-host-override` or
-`proxy-returned-override-missing`, response status, and the existing Gateway
-request ID when its verified nonce is a valid UUID; other nonce values are
-omitted without rejecting the request. No headers, origins, principals, actors,
-paths, bodies or credentials are serialized. These events describe entry and
-returned request-header instructions, not consumption by the native render.
-Correlate them with the provider's existing action-error observation; an absent
-event alone does not prove that the proxy was bypassed. Logging failure changes
-neither acceptance nor the existing denial diagnostic. These informational
-diagnostics introduce no operational-alert service, category, failure class,
-runbook or provider configuration.
-
-At its existing denial catch, the shared proxy emits one best-effort private
-`protected-next-ingress-denied` diagnostic with closed `stage` and `reason`
-labels for request-target, principal, JWKS, grant, body-proof or forwarding
-failure. JWKS metadata comes only from the existing request: its HTTP status
-and a closed content-type category when a response exists. Only a target-binding
-failure reached after signature verification, claim parsing, issuer, audience
-and method checks adds target-comparison fields, before the later time and grant
-checks. The flat booleans `targetPathnameEqual`, `targetSearchEqual` and
-`targetSearchWithoutDeploymentEqual` compare the signed and expected target
-components. `signedTargetHasDeploymentQuery` and
-`expectedTargetHasDeploymentQuery` report whether each search contains a query
-entry whose decoded key is exactly the case-sensitive `dpl`. Searches are split
-from targets at the first `?`, retaining that delimiter when present, without
-URL reserialization. The comparison without deployment entries removes only
-those entries using `URLSearchParams` key decoding, preserving the raw bytes
-and order of every other entry, including empty entries; when no entries remain,
-the search is empty.
-
-`signedTargetPathKind` and `expectedTargetPathKind` contain only `next-static`
-for `/_next/static` and its descendants, `prefixed-next-static` for the same
-shape after any nonempty path prefix, or `other`. `targetHeaderPresent` reports
-whether the request-target header exists, including an empty header.
-`targetHeaderMatchesSigned` and `targetHeaderMatchesExpected` compare its exact
-whole value with each target; an absent header matches neither. Private,
-ephemeral SHA-256 comparisons may produce these booleans, but no hashes are
-returned or logged. These fields are diagnostic only: the header and a search
-comparison with `dpl` removed cannot authorize a request, remove `dpl` from its
-binding, or accept an alternate target.
-
-Original failures are associated with safe metadata in a private WeakMap and
-rethrown unchanged; only exact repository-owned messages map to reason labels,
-while unfamiliar errors remain `unknown`. No errors, messages, request paths,
-URLs, headers, identities, claims, tokens, cookies, keys or hashes are logged.
-Diagnostics add no requests or body reads, preserve the existing verification
-decisions and order, and retain the generic 403. Configuration failures caught
-outside this shared factory are not covered. Target comparisons identify a
-failure's shape; they do not establish its cause, repair a denial, or prove
-hosted app behavior.
-
-`readVerifiedNextAppSession` derives server-only actor, organization and app
-grant facts from this verified request without a realm SQL URL or cookie
-secret. Normal Next Server Actions use `createVerifiedNextActionDataContext`
-from `packages/canvas-host/policy/verified-data-context.ts`, which reads
-actual `await headers()` and requires the proxy's verified POST context. Supply
-the validated, server-normalized JSON DTO as `normalizedPayload`. Do not take principal headers,
-role, verb, target or expected runtime identity from form controls or caller
-JSON. Resolve actor and organization from public-key-verified Gateway context,
-then retain the same exact scope through the operation. Keep normal Server
-Actions as the mutation boundary and direct server reads as the read boundary;
-no self-HTTP app call is introduced.
-
-For Next pages using the legacy organization-scoped principal, Gateway binds
-the complete body of Server Action requests and progressive form submissions
-after authenticated preflight. API routes and non-Next applications retain
-their own request boundaries. The app proxy verifies the signed method, target,
-and body before the action consumes the principal; a role alone is not a body
-verification marker.
-
-For delegated API requests, select `kind: "delegated-api"` and supply the actual
-request body. The signed body digest is checked in addition to public signature
-and method/target/audience. A body-bound delegation cannot be downgraded to the
-ordinary server-request mode. Public verifier configuration uses
-`PLATFORM_PUBLIC_ORIGIN` and `PLATFORM_JWKS_URL`; existing private-zone transport
-may also use `PLATFORM_ORIGIN`. These settings are public configuration, not
-realm authority. Their presence does not prove provider environment separation.
-
-The adapter supplies verifier-produced request claims and a separate canonical
-normalized DTO hash to the actual PostgreSQL context. Mutations require both
-the signed complete-body digest and normalized operation identity. Wrap all
-generated operations for one Server Action in `context.requestTransaction` so
-their writes, nonce consumption and receipts commit in one business transaction.
-Admission survives rollback to reject changed identity or ordered operations;
-exact retries may reuse existing kernel change-set receipts. Arbitrary callback
-results are not cached. Reads remain non-consuming. Application submission
-idempotency across separate HTTP requests still needs the app's stable
-idempotency key and canonical write identity.
-
-The trusted Gateway host enables this policy through
-`PLATFORM_GATEWAY_PROTECTED_APPLICATIONS` (a JSON array of declared non-default
-app IDs) or the equivalent `protectedApplicationIds` runtime option. It loads
-fresh app grants and signs the complete forwarded entity-body digest for
-mutations. Body capture uses private temporary files, preserves original entity
-bytes and framing through the neutral proxy, and cleans up on completion or
-disconnect. Its untrusted input bound defaults to Next's 10 MiB proxy buffer;
-apps with another configured body bound must align both settings. Absence of
-this trusted policy retains the explicit legacy contract and is not protected
-hosted evidence. Physical app/Gateway/operator environment separation remains
-a required independently observed boundary.
+`nextAppConfig(config, { trustedPublicOrigin })` still accepts an explicit
+HTTP(S) public origin and adds only the normalized `URL.host` to Next's
+`experimental.serverActions.allowedOrigins`, preserving caller origins, body
+limits and other options without mutation. Equivalent casing, default ports and
+a trailing slash normalize to the same host; credentials, wildcard hosts and
+non-origin paths, queries or fragments are rejected without echoing the value.
+An absent option adds no origin and does not infer one from headers,
+environment or deployment metadata.
 
 ### Starting a canvas session (page components)
 

@@ -19,14 +19,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub mod data_plane;
-mod generated_query;
 mod sql;
 mod sql_runtime;
-
-pub use generated_query::{
-    query_generated_visible_sql, GeneratedQueryClient, GeneratedQueryError,
-    GeneratedQueryExecutionError, GeneratedQueryTransaction,
-};
 
 pub use kernel::{
     Aggregate, Comparison, ConstraintExpr, DerivedExpr, MoneyRatePeriod, TypedLiteral,

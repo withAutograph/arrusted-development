@@ -202,44 +202,10 @@ authz on schema authoring is needed).
 
 ## SQL Read Surface Safety
 
-The layered defense (read-only role, RLS, temp views, transaction_read_only, plan-based catalog rejection, parameterized prepare, and cost cap) holds when all layers are intact. Each layer matters.
-
-### Watch: SQL workbench owns current-session temp views
-
-`pg_temp` views are session-scoped, not transaction-scoped. `query_visible_sql`
-drops existing temp views in the current session before creating the request's
-tenant-filtered views and drops the request views again after either success or
-rejection. Stale views therefore cannot shadow the current query schema, and
-every internal kernel transaction also drops all current-session temp views
-before resolving catalog or model relations. Failed or interrupted workbench
-cleanup therefore cannot make query-only record/version projections shadow
-canonical reads, history, apply, or revert operations that later reuse the same
-connection.
-
-The SQL workbench therefore owns the connection's temp-view namespace while it
-runs, and kernel calls own that namespace when they begin. This is acceptable
-for V0 because user SQL is read-only and cannot create temp views. Trigger to
-revisit: a supported caller needs unrelated temporary views to survive a
-kernel/workbench call on the same connection; that requires a narrower
-ownership registry rather than weakening the cleanup boundary.
-
-### Watch: `quote_literal` is the only escape used for tenant id interpolation in temp view definitions
-
-`prepare_query_temp_views` interpolates tenant ids into temp view definitions with `quote_literal`. `quote_literal` escapes single quotes by doubling them. This is safe assuming `standard_conforming_strings = on`, the Postgres default. If a deployment ever runs with `standard_conforming_strings = off`, backslash escape sequences become active and a tenant id containing backslashes could escape the quoted string.
-
-Trigger to revisit: Postgres deployments with non-default `standard_conforming_strings`. Worth a startup assertion or a comment near `quote_literal` documenting the assumption.
-
-### Watch: `set_config` keyword check is substring-only
-
-`reject_forbidden_query_functions` checks for `set_config` by substring. False-positive risk: a user query containing the literal string `'set_config audit'` would be rejected. False-negative risk is low because the read-only role, transaction_read_only, and RLS layers still catch tenant-scope manipulation attempts even if this check missed them.
-
-Trigger to revisit: false positives surface in normal analytical SQL. Tighten to a parser-backed function-name check or a narrower regex such as `\bset_config\s*\(`.
-
-### Watch: catalog rejection via `EXPLAIN (FORMAT JSON)` plan walking
-
-`plan_references_catalog` walks the JSON plan tree looking for catalog schemas or `pg_` relation names. This is heuristic; Postgres plan output shape can change across versions. If a plan references a catalog table through a shape the walker does not recognize, the typed `QueryRejected` may not surface, though the role/grant layer should still prevent actual access.
-
-Trigger to revisit: Postgres major version upgrades or SQL surface expansion. Re-test catalog rejection cases after each upgrade.
+Arbitrary SQL workbench execution (`query_visible_sql` and its session-scoped
+`pg_temp` view cleanup helpers) has been retired. All runtime reads execute
+through structured `kernel_data_query` and generated read RPCs with tenant
+settings and forced RLS.
 
 ## Agent-led CSV workspace
 

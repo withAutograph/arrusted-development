@@ -392,33 +392,6 @@ export type AgentRunStatusUpdate = {
   final_outputs?: unknown;
 };
 
-export type SqlParam =
-  | { type: "text"; value: string }
-  | { type: "int"; value: number }
-  | { type: "number"; value: string }
-  | { type: "bool"; value: boolean }
-  | { type: "date"; value: string }
-  | { type: "json"; value: unknown };
-
-export type QueryVisibleSql = {
-  app_id: AppId;
-  customer_id: CustomerId;
-  as_of?: string | null;
-  sql: string;
-  params?: SqlParam[];
-  statement_timeout_ms?: number | null;
-};
-
-export type QueryResult = {
-  columns: QueryColumn[];
-  rows: unknown[][];
-};
-
-export type QueryColumn = {
-  name: string;
-  type_name: string;
-};
-
 export type VersionStage = "draft" | "mainline" | "discarded" | "reverted";
 
 export type ChangeSetStatus = "draft" | "mainline" | "discarded";

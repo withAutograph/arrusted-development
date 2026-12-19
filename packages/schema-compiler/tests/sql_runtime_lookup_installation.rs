@@ -1573,30 +1573,11 @@ fn seed_active_schema(client: &mut Client, schema: &Schema) -> Result<String, St
 fn seed_lookup_timeline(client: &mut Client) -> Result<(), String> {
     let revision = client
         .query_one(
-                "select id, schema_hash from schema_revision where app_id = 'lookup_install_app' and customer_id = 'tenant_a' and activated_at is not null",
+                "select id from schema_revision where app_id = 'lookup_install_app' and customer_id = 'tenant_a' and activated_at is not null",
             &[],
         )
         .map_err(|error| format!("read active revision: {error:?}"))?;
     let revision_id: i64 = revision.get(0);
-    let schema_hash: String = revision.get(1);
-    client
-        .execute(
-            r#"
-            insert into lookup_storage_authority (
-              app_id, customer_id, model_id, schema_hash, authority,
-              legacy_record_table, legacy_version_table, activated_at
-            ) values (
-              'lookup_install_app', 'tenant_a', 'department', $1, 'generic',
-              'department_record', 'department_version', now()
-            )
-            on conflict (app_id, customer_id, model_id) do update
-            set schema_hash = excluded.schema_hash,
-                authority = 'generic',
-                activated_at = now()
-            "#,
-            &[&schema_hash],
-        )
-        .map_err(|error| format!("establish generic lookup authority: {error:?}"))?;
     let record_id = Uuid::new_v4();
     let first_version = Uuid::new_v4();
     let retired_version = Uuid::new_v4();
@@ -1674,40 +1655,35 @@ fn assert_lookup_view(
     expected_count: i64,
     expected_name: Option<&str>,
 ) -> Result<(), String> {
-    let mut transaction = client
-        .transaction()
-        .map_err(|error| format!("begin safe query: {error:?}"))?;
-    let prepared: Value = transaction
+    let response: Value = client
         .query_one(
-            "select kernel_prepare_visible_query($1::jsonb)",
+            "select kernel_read_visible_records($1::jsonb)",
             &[&json!({
                 "app_id": "lookup_install_app",
                 "customer_id": "tenant_a",
+                "model_id": "department",
                 "as_of": as_of
             })],
         )
-        .map_err(|error| format!("prepare lookup views: {error:?}"))?
+        .map_err(|error| format!("read visible lookup records: {error:?}"))?
         .get(0);
     assert_eq!(
-        prepared["ok"], true,
-        "safe query preparation failed: {prepared}"
+        response["ok"], true,
+        "lookup visibility read failed: {response}"
     );
-    let count: i64 = transaction
-        .query_one("select count(*) from department_record", &[])
-        .map_err(|error| format!("query lookup record view: {error:?}"))?
-        .get(0);
-    assert_eq!(count, expected_count);
+    let rows = response["data"]
+        .as_array()
+        .ok_or_else(|| format!("expected lookup data array: {response}"))?;
+    let active_rows: Vec<&Value> = rows
+        .iter()
+        .filter(|row| row["availability"] == "active")
+        .collect();
+    assert_eq!(active_rows.len() as i64, expected_count, "{response}");
     if let Some(expected_name) = expected_name {
-        let row = transaction
-            .query_one("select name, code, metadata from department_version", &[])
-            .map_err(|error| format!("query lookup version view: {error:?}"))?;
-        assert_eq!(row.get::<_, String>(0), expected_name);
-        assert_eq!(row.get::<_, String>(1), "OPS");
-        assert_eq!(row.get::<_, Value>(2), json!({}));
+        assert_eq!(active_rows[0]["values"]["name"]["value"], expected_name);
+        assert_eq!(active_rows[0]["values"]["code"]["value"], "OPS");
     }
-    transaction
-        .rollback()
-        .map_err(|error| format!("rollback safe query: {error:?}"))
+    Ok(())
 }
 
 fn set_scope(client: &mut Client) -> Result<(), String> {
