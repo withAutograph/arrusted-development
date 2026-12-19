@@ -102,6 +102,12 @@ export function nextAppConfig(
           ...(config.outputFileTracingIncludes?.["/*"] ?? []),
         ]),
       ],
+      "/api/**": [
+        ...new Set([
+          "./node_modules/arrusted/assets/mcp-app.html",
+          ...(config.outputFileTracingIncludes?.["/api/**"] ?? []),
+        ]),
+      ],
       "/**/api/**": [
         ...new Set([
           "./node_modules/arrusted/assets/mcp-app.html",

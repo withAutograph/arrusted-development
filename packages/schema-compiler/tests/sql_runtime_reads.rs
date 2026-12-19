@@ -29,7 +29,6 @@ macro_rules! call {
             "kernel_read_visible_record_for_update" => {
                 "select kernel_read_visible_record_for_update($1::jsonb)"
             }
-            "kernel_query_visible_sql" => "select kernel_query_visible_sql($1::jsonb)",
             "kernel_change_set_diff" => "select kernel_change_set_diff($1::jsonb)",
             "kernel_field_history" => "select kernel_field_history($1::jsonb)",
             "kernel_recent_activity" => "select kernel_recent_activity($1::jsonb)",
@@ -40,18 +39,6 @@ macro_rules! call {
             .map_err(|error| format!("{statement}: {error:?}"))?
             .try_get::<_, Value>(0)
             .map_err(|error| format!("{statement}: {error:?}"))
-    }};
-}
-
-macro_rules! temp_view_count {
-    ($client:expr) => {{
-        $client
-            .query_one(
-                "select count(*) from pg_class where relkind = 'v' and relnamespace = pg_my_temp_schema()",
-                &[],
-            )
-            .map_err(|error| error.to_string())?
-            .get::<_, i64>(0)
     }};
 }
 
@@ -214,101 +201,6 @@ fn read_runtime_artifacts_cover_the_family_and_same_day_authority() {
     assert!(identifier_function
         .sql
         .contains("kernel_physical_identifier(logical_id)"));
-}
-
-#[test]
-fn direct_sql_query_boundary_rejects_without_executing_or_provisioning() {
-    let Some(database_url) = test_database_url() else {
-        return;
-    };
-    let manifest = compile_sql_artifact_manifest(&compiled_schema()).unwrap();
-    let function_sql = |signature: &str| {
-        manifest
-            .artifacts
-            .iter()
-            .find(|artifact| {
-                artifact.kind == SqlArtifactKind::Function && artifact.name == signature
-            })
-            .unwrap_or_else(|| panic!("missing generated function {signature}"))
-            .sql
-            .as_str()
-    };
-    let mut client = connect_postgres(&database_url).expect("connect to test PostgreSQL");
-    let database_schema = format!("kernel_sql_query_boundary_{}", Uuid::new_v4().simple());
-    client
-        .batch_execute(&format!(
-            "create schema \"{database_schema}\"; set search_path to \"{database_schema}\";\n{};\n{};\n{};\n{};\n{};",
-            function_sql("kernel_physical_identifier(text)"),
-            function_sql("kernel_cleanup_generated_visible_query()"),
-            function_sql("kernel_read_error_envelope(text,text)"),
-            function_sql("kernel_read_physical_identifier(text)"),
-            function_sql("kernel_query_visible_sql(jsonb)"),
-        ))
-        .expect("install isolated query boundary");
-    trusted_human::before_install(&mut client);
-
-    let result = (|| {
-        let before: Option<String> = client
-            .query_one(
-                "select current_setting('kernel.query_protocol_probe', true)",
-                &[],
-            )
-            .map_err(|error| error.to_string())?
-            .get(0);
-        let rejected = call!(
-            &mut client,
-            "kernel_query_visible_sql",
-            json!({
-                "app_id": "read_app",
-                "customer_id": "tenant_a",
-                "sql": "select set_config('kernel.query_protocol_probe', 'executed', false)",
-                "params": [{"type": "text", "value": "ignored"}],
-                "statement_timeout_ms": 5000
-            }),
-        )?;
-        assert_error(&rejected, "query_rejected");
-        assert_eq!(
-            rejected["error"]["message"],
-            "arbitrary SQL requires the generated same-session query protocol"
-        );
-        let after: Option<String> = client
-            .query_one(
-                "select current_setting('kernel.query_protocol_probe', true)",
-                &[],
-            )
-            .map_err(|error| error.to_string())?
-            .get(0);
-        assert_eq!(after, before, "rejected SQL must not execute");
-        for removed_helper in [
-            "kernel_read_drop_query_temp_views()",
-            "kernel_read_query_param_literal(jsonb)",
-            "kernel_read_query_sql_with_literals(text,jsonb)",
-            "kernel_read_query_plan_references_catalog(jsonb,text[])",
-        ] {
-            let installed: Option<String> = client
-                .query_one("select to_regprocedure($1)::text", &[&removed_helper])
-                .map_err(|error| error.to_string())?
-                .get(0);
-            assert_eq!(installed, None, "unsafe helper must not be installed");
-        }
-
-        let overlength_identifier = "a".repeat(64);
-        let identifier_row = client
-            .query_one(
-                "select kernel_read_physical_identifier($1), kernel_physical_identifier($1)",
-                &[&overlength_identifier],
-            )
-            .expect("derive the compiler-compatible overlength identifier");
-        assert_eq!(
-            identifier_row.get::<_, String>(0),
-            identifier_row.get::<_, String>(1)
-        );
-        Ok::<_, String>(())
-    })();
-
-    trusted_human::drop_fixture(&mut client, &database_schema)
-        .expect("drop isolated query boundary schema");
-    result.expect("generated query boundary rejects direct execution");
 }
 
 #[test]
@@ -608,22 +500,6 @@ fn generated_reads_queries_locks_and_audit_outputs_match_postgres_contracts() {
         assert_eq!(activity["data"][0]["touched_record_count"], 3);
         assert_eq!(activity["data"][0]["source_kind"], "fixture");
 
-        let rejected_query = call!(
-            &mut client,
-            "kernel_query_visible_sql",
-            json!({
-                "app_id": "read_app", "customer_id": "tenant_a", "as_of": "2026-08-04",
-                "sql": "select name, score::text as score from company_version where name = $1 order by name",
-                "params": [{"type": "text", "value": "Beta"}]
-            }),
-        )?;
-        assert_error(&rejected_query, "query_rejected");
-        assert_eq!(
-            rejected_query["error"]["message"],
-            "arbitrary SQL requires the generated same-session query protocol"
-        );
-        assert_eq!(temp_view_count!(&mut client), 0);
-
         let overlength_identifier = "a".repeat(64);
         let identifier_row = client
             .query_one(
@@ -635,23 +511,6 @@ fn generated_reads_queries_locks_and_audit_outputs_match_postgres_contracts() {
             identifier_row.get::<_, String>(0),
             identifier_row.get::<_, String>(1)
         );
-
-        for unsafe_sql in [
-            "select * from pg_catalog.pg_class",
-            "select set_config('kernel.customer_id', 'tenant_b', true)",
-            "select 1; select 2",
-            "delete from company_record returning id",
-        ] {
-            let rejected = call!(
-                &mut client,
-                "kernel_query_visible_sql",
-                json!({
-                    "app_id": "read_app", "customer_id": "tenant_a", "sql": unsafe_sql
-                }),
-            )?;
-            assert_error(&rejected, "query_rejected");
-            assert_eq!(temp_view_count!(&mut client), 0);
-        }
 
         let tenant_b = call!(
             &mut client,
@@ -750,17 +609,8 @@ fn field_history_entries_carry_attribution_lifecycle_and_revert_marks() {
         crate::seed_fixture!(&mut client, &compiled.schema)
             .map_err(|error| format!("fixture seed: {error}"))?;
         client
-            .batch_execute(
-                r#"
-                set kernel.app_id = 'read_app'; set kernel.customer_id = 'tenant_a';
-                insert into lookup_storage_authority(
-                  app_id,customer_id,model_id,schema_hash,authority,activated_at,
-                  legacy_record_table,legacy_version_table
-                ) values('read_app','tenant_a','region',repeat('a',64),'generic',now(),
-                  'region_record','region_version');
-                "#,
-            )
-            .map_err(|error| format!("lookup authority: {error:?}"))?;
+            .batch_execute("set kernel.app_id = 'read_app'; set kernel.customer_id = 'tenant_a';")
+            .map_err(|error| format!("tenant scope: {error:?}"))?;
         let mut run = |function: &str, request: Value| -> Result<Value, String> {
             if let Some(actor) = request["actor_id"].as_str() {
                 trusted_human::select(&mut client, actor);
@@ -980,249 +830,6 @@ fn field_history_entries_carry_attribution_lifecycle_and_revert_marks() {
     trusted_human::drop_fixture(&mut client, &database_schema)
         .expect("drop isolated history schema");
     result.expect("generated field history attribution fixture");
-}
-
-#[test]
-fn generic_lookup_read_and_audit_surfaces_fail_closed_on_storage_authority() {
-    let Some(database_url) = test_database_url() else {
-        return;
-    };
-    let compiled = compiled_schema();
-    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
-    let mut client = connect_postgres(&database_url).expect("connect to test PostgreSQL");
-    let version: i32 = client
-        .query_one("show server_version_num", &[])
-        .expect("read PostgreSQL version")
-        .get::<_, String>(0)
-        .parse()
-        .expect("numeric PostgreSQL version");
-    assert!(
-        version >= 170_000,
-        "read authority parity requires PostgreSQL 17"
-    );
-    let database_schema = format!("kernel_sql_read_authority_{}", Uuid::new_v4().simple());
-    client
-        .batch_execute(&format!(
-            "create schema \"{database_schema}\"; set search_path to \"{database_schema}\""
-        ))
-        .expect("create isolated read-authority schema");
-    trusted_human::before_install(&mut client);
-
-    let result = (|| {
-        client
-            .batch_execute(&bundle)
-            .map_err(|error| format!("bundle install: {error:?}"))?;
-        crate::seed_fixture!(&mut client, &compiled.schema)
-            .map_err(|error| format!("fixture seed: {error}"))?;
-
-        let call_json = |client: &mut postgres::Client, function: &str, request: Value| {
-            client
-                .query_one(&format!("select {function}($1::jsonb)"), &[&request])
-                .map(|row| row.get::<_, Value>(0))
-                .map_err(|error| format!("call {function}: {error:?}"))
-        };
-        let set_authority = |client: &mut postgres::Client,
-                             customer_id: &str,
-                             model_id: &str,
-                             authority: &str|
-         -> Result<(), String> {
-            client
-                .query_one(
-                    "select set_config('kernel.app_id','read_app',false),set_config('kernel.customer_id',$1,false)",
-                    &[&customer_id],
-                )
-                .map_err(|error| error.to_string())?;
-            client
-                .execute(
-                    r#"
-                    insert into lookup_storage_authority(
-                      app_id,customer_id,model_id,schema_hash,authority,
-                      legacy_record_table,legacy_version_table
-                    ) values('read_app',$1,$2,repeat('a',64),$3,$2 || '_record',$2 || '_version')
-                    on conflict(app_id,customer_id,model_id) do update
-                    set authority=excluded.authority,
-                        activated_at=case when excluded.authority='generic' then now() else null end
-                    "#,
-                    &[&customer_id, &model_id, &authority],
-                )
-                .map_err(|error| error.to_string())?;
-            Ok(())
-        };
-        let visible_request = json!({
-            "app_id":"read_app","customer_id":"tenant_a","model_id":"region",
-            "as_of":"2026-08-05"
-        });
-        let prepare_request = json!({
-            "app_id":"read_app","customer_id":"tenant_a","as_of":"2026-08-05"
-        });
-
-        // Generic rows in another model and tenant must not affect an empty model in this scope.
-        client
-            .query_one(
-                "select set_config('kernel.app_id','read_app',false),set_config('kernel.customer_id','tenant_a',false)",
-                &[],
-            )
-            .map_err(|error| error.to_string())?;
-        client
-            .execute(
-                "insert into lookup_record(id,app_id,customer_id,model_id) values($1,'read_app','tenant_a','unrelated_lookup')",
-                &[&Uuid::new_v4()],
-            )
-            .map_err(|error| error.to_string())?;
-        let tenant_b_apply = call_json(
-            &mut client,
-            "kernel_apply_change_set",
-            json!({
-                "app_id":"read_app","customer_id":"tenant_b","actor_id":"fixture",
-                "source_kind":"fixture","idempotency_key":"tenant-b-region","mode":"mainline",
-                "writes":[{"model_id":"region","new_record_id":Uuid::new_v4(),
-                  "effective_start":"2026-08-05","values":{"name":{"type":"text","value":"West"}}}]
-            }),
-        )?;
-        assert_eq!(tenant_b_apply["ok"], true, "{tenant_b_apply:#}");
-        assert_eq!(
-            call_json(
-                &mut client,
-                "kernel_read_visible_records",
-                visible_request.clone()
-            )?["ok"],
-            true
-        );
-        assert_eq!(
-            call_json(
-                &mut client,
-                "kernel_prepare_visible_query",
-                prepare_request.clone()
-            )?["ok"],
-            true
-        );
-
-        let region_record_id = Uuid::new_v4();
-        let applied = call_json(
-            &mut client,
-            "kernel_apply_change_set",
-            json!({
-                "app_id":"read_app","customer_id":"tenant_a","actor_id":"fixture",
-                "source_kind":"fixture","idempotency_key":"tenant-a-region","mode":"mainline",
-                "writes":[{"model_id":"region","new_record_id":region_record_id,
-                  "effective_start":"2026-08-05","values":{"name":{"type":"text","value":"East"}}}]
-            }),
-        )?;
-        assert_eq!(applied["ok"], true, "{applied:#}");
-        let change_set_id = applied["data"]["id"]
-            .as_i64()
-            .expect("lookup change set id");
-        let diff_request = json!({
-            "app_id":"read_app","customer_id":"tenant_a","change_set_id":change_set_id
-        });
-        let history_request = json!({
-            "app_id":"read_app","customer_id":"tenant_a","model_id":"region",
-            "record_id":region_record_id,"field_id":"name"
-        });
-        let activity_request = json!({"app_id":"read_app","customer_id":"tenant_a"});
-        let by_model_request = json!({
-            "app_id":"read_app","customer_id":"tenant_a","as_of":"2026-08-05",
-            "model_ids":["region"]
-        });
-
-        for (function, request) in [
-            ("kernel_read_visible_records", visible_request.clone()),
-            (
-                "kernel_read_visible_records_by_model",
-                by_model_request.clone(),
-            ),
-            ("kernel_change_set_diff", diff_request.clone()),
-            ("kernel_field_history", history_request.clone()),
-            ("kernel_recent_activity", activity_request.clone()),
-            ("kernel_prepare_visible_query", prepare_request.clone()),
-        ] {
-            assert_error(
-                &call_json(&mut client, function, request)?,
-                "lookup_storage_authority_mismatch",
-            );
-        }
-
-        set_authority(&mut client, "tenant_a", "region", "generic")?;
-        for (function, request) in [
-            ("kernel_read_visible_records", visible_request.clone()),
-            (
-                "kernel_read_visible_records_by_model",
-                by_model_request.clone(),
-            ),
-            ("kernel_change_set_diff", diff_request.clone()),
-            ("kernel_field_history", history_request.clone()),
-            ("kernel_recent_activity", activity_request.clone()),
-            ("kernel_prepare_visible_query", prepare_request.clone()),
-        ] {
-            let response = call_json(&mut client, function, request)?;
-            assert_eq!(response["ok"], true, "{function}: {response:#}");
-        }
-
-        set_authority(&mut client, "tenant_a", "unrelated_lookup", "typed")?;
-        set_authority(&mut client, "tenant_b", "region", "typed")?;
-        assert_eq!(
-            call_json(
-                &mut client,
-                "kernel_read_visible_records",
-                visible_request.clone()
-            )?["ok"],
-            true
-        );
-        assert_eq!(
-            call_json(
-                &mut client,
-                "kernel_prepare_visible_query",
-                prepare_request.clone()
-            )?["ok"],
-            true
-        );
-
-        set_authority(&mut client, "tenant_a", "region", "typed")?;
-        for (function, request) in [
-            ("kernel_read_visible_records", visible_request),
-            ("kernel_read_visible_records_by_model", by_model_request),
-            ("kernel_change_set_diff", diff_request),
-            ("kernel_field_history", history_request),
-            ("kernel_recent_activity", activity_request),
-            ("kernel_prepare_visible_query", prepare_request),
-        ] {
-            assert_error(
-                &call_json(&mut client, function, request)?,
-                "lookup_storage_authority_mismatch",
-            );
-        }
-
-        let entity_visible = call_json(
-            &mut client,
-            "kernel_read_visible_records_by_model",
-            json!({
-                "app_id":"read_app","customer_id":"tenant_a","as_of":"2026-08-04",
-                "model_ids":["company"]
-            }),
-        )?;
-        assert_eq!(entity_visible["ok"], true, "{entity_visible:#}");
-        let enum_history = call_json(
-            &mut client,
-            "kernel_field_history",
-            json!({
-                "app_id":"read_app","customer_id":"tenant_a","model_id":"company",
-                "record_id":"00000000-0000-0000-0000-000000000101","field_id":"status"
-            }),
-        )?;
-        assert_eq!(enum_history["ok"], true, "{enum_history:#}");
-        assert!(enum_history["data"].as_array().is_some_and(|entries| {
-            entries.iter().all(|entry| {
-                entry["enum_value"]["event_label"] == "Active"
-                    && entry["enum_value"]["current_label"] == "Active"
-            })
-        }));
-
-        Ok::<_, String>(())
-    })();
-
-    trusted_human::drop_fixture(&mut client, &database_schema)
-        .expect("drop isolated read-authority schema");
-    result.expect("generated reads enforce lookup authority");
 }
 
 #[test]

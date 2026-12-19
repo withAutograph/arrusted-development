@@ -4837,12 +4837,26 @@ begin
     execute format('drop function if exists %I.%s cascade', schema_name, entrypoint);
   end loop;
 
-  -- Fail closed if an upgraded database still has non-generic lookup storage authority
-  -- before dropping the retired lookup_storage_authority table.
+  -- Fail closed on 0.2.x -> 0.3 upgrades if lookup_storage_authority still contains
+  -- non-generic rows or if any populated legacy typed lookup table has rows without
+  -- generic authority in lookup_storage_authority. Temporarily disable forced RLS
+  -- inside this transaction so non-BYPASSRLS installers inspect every tenant's rows
+  -- (if this raises, the transaction rolls back all ALTER TABLE statements). Once
+  -- verified, lookup_storage_authority is dropped below so subsequent 0.3 installs
+  -- are idempotent without mutating table comments or retaining dead metadata.
   if to_regclass(format('%I.lookup_storage_authority', schema_name)) is not null then
     declare
       has_non_generic_lookup_authority boolean := false;
+      sr_rls boolean := false;
+      sr_force_rls boolean := false;
+      legacy_rls boolean := false;
+      legacy_force_rls boolean := false;
+      lookup_rec record;
+      legacy_table text;
+      has_unmigrated_legacy_rows boolean := false;
     begin
+      execute format('alter table %I.lookup_storage_authority no force row level security', schema_name);
+      execute format('alter table %I.lookup_storage_authority disable row level security', schema_name);
       execute format(
         'select exists(select 1 from %I.lookup_storage_authority where authority is distinct from ''generic'')',
         schema_name
@@ -4850,7 +4864,96 @@ begin
       if has_non_generic_lookup_authority then
         raise exception using
           errcode = 'P0001',
-          message = 'lookup_storage_authority contains non-generic rows; migrate lookup authority to generic before upgrading to 0.3';
+          message = 'lookup_storage_authority contains non-generic rows; migrate lookup authority to generic on 0.2.x before upgrading to 0.3';
+      end if;
+
+      if to_regclass(format('%I.schema_revision', schema_name)) is not null then
+        select relrowsecurity, relforcerowsecurity
+        into sr_rls, sr_force_rls
+        from pg_class
+        where oid = to_regclass(format('%I.schema_revision', schema_name));
+
+        if sr_force_rls then
+          execute format('alter table %I.schema_revision no force row level security', schema_name);
+        end if;
+        if sr_rls then
+          execute format('alter table %I.schema_revision disable row level security', schema_name);
+        end if;
+
+        for lookup_rec in execute format(
+          'select distinct active_sr.app_id, active_sr.customer_id, m->>''id'' as model_id
+           from (
+             select distinct on (sr.app_id, sr.customer_id) sr.app_id, sr.customer_id, sr.schema
+             from %I.schema_revision sr
+             where sr.activated_at is not null
+             order by sr.app_id, sr.customer_id, sr.activated_at desc, sr.id desc
+           ) active_sr
+           cross join lateral jsonb_array_elements(coalesce(active_sr.schema->''models'', ''[]''::jsonb)) as m
+           where m->>''kind'' = ''lookup''
+             and nullif(m->>''id'', '''') is not null',
+          schema_name
+        ) loop
+          foreach legacy_table in array array[
+            kernel_physical_identifier(lookup_rec.model_id || '_record'),
+            kernel_physical_identifier(lookup_rec.model_id || '_version')
+          ] loop
+            if legacy_table in ('lookup_record', 'lookup_version') then
+              continue;
+            end if;
+            if to_regclass(format('%I.%I', schema_name, legacy_table)) is null then
+              continue;
+            end if;
+
+            select relrowsecurity, relforcerowsecurity
+            into legacy_rls, legacy_force_rls
+            from pg_class
+            where oid = to_regclass(format('%I.%I', schema_name, legacy_table));
+
+            if legacy_force_rls then
+              execute format('alter table %I.%I no force row level security', schema_name, legacy_table);
+            end if;
+            if legacy_rls then
+              execute format('alter table %I.%I disable row level security', schema_name, legacy_table);
+            end if;
+
+            execute format(
+              'select exists(
+                 select 1 from %I.%I t
+                 where t.app_id = $1 and t.customer_id = $2
+                   and not exists(
+                     select 1 from %I.lookup_storage_authority a
+                     where a.app_id = $1 and a.customer_id = $2 and a.model_id = $3
+                       and a.authority = ''generic''
+                   )
+               )',
+              schema_name, legacy_table, schema_name
+            ) into has_unmigrated_legacy_rows
+            using lookup_rec.app_id, lookup_rec.customer_id, lookup_rec.model_id;
+
+            if legacy_rls then
+              execute format('alter table %I.%I enable row level security', schema_name, legacy_table);
+            end if;
+            if legacy_force_rls then
+              execute format('alter table %I.%I force row level security', schema_name, legacy_table);
+            end if;
+
+            if has_unmigrated_legacy_rows then
+              raise exception using
+                errcode = 'P0001',
+                message = format(
+                  'unmigrated legacy typed lookup table %I.%I contains rows for %s/%s/%s without generic lookup_storage_authority; migrate on 0.2.x before upgrading to 0.3',
+                  schema_name, legacy_table, lookup_rec.app_id, lookup_rec.customer_id, lookup_rec.model_id
+                );
+            end if;
+          end loop;
+        end loop;
+
+        if sr_rls then
+          execute format('alter table %I.schema_revision enable row level security', schema_name);
+        end if;
+        if sr_force_rls then
+          execute format('alter table %I.schema_revision force row level security', schema_name);
+        end if;
       end if;
     end;
   end if;

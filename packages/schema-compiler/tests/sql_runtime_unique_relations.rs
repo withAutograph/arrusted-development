@@ -115,30 +115,6 @@ impl Fixture {
                 ],
             )
             .expect("record empty constraint identity catalog");
-        for model in &schema.models {
-            if model.kind == ModelKind::Lookup {
-                let record_table = format!("{}_record", model.id);
-                let version_table = format!("{}_version", model.id);
-                self.client
-                    .execute(
-                        r#"
-                        insert into lookup_storage_authority (
-                          app_id, customer_id, model_id, schema_hash, authority,
-                          legacy_record_table, legacy_version_table, activated_at
-                        ) values ($1, $2, $3, repeat('a', 64), 'generic', $4, $5, now())
-                        on conflict (app_id, customer_id, model_id) do nothing
-                        "#,
-                        &[
-                            &schema.app_id.as_str(),
-                            &schema.customer_id.as_str(),
-                            &model.id.as_str(),
-                            &record_table,
-                            &version_table,
-                        ],
-                    )
-                    .expect("register generic lookup authority");
-            }
-        }
     }
 
     fn apply(&mut self, request: &ApplyChangeSet) -> Result<AppliedChangeSet, KernelError> {

@@ -198,29 +198,6 @@ impl Fixture {
             .get(0)
     }
 
-    fn set_authority(&mut self, model_id: &str, authority: &str) {
-        self.client
-            .query_one(
-                "select set_config('kernel.app_id',$1,false),set_config('kernel.customer_id',$2,false)",
-                &[&APP_ID, &CUSTOMER_ID],
-            )
-            .expect("set fixture scope");
-        self.client
-            .execute(
-                r#"
-                insert into lookup_storage_authority(
-                  app_id,customer_id,model_id,schema_hash,authority,
-                  legacy_record_table,legacy_version_table
-                ) values($1,$2,$3,repeat('a',64),$4,$3 || '_record',$3 || '_version')
-                on conflict(app_id,customer_id,model_id) do update
-                set authority=excluded.authority,
-                    activated_at=case when excluded.authority='generic' then now() else null end
-                "#,
-                &[&APP_ID, &CUSTOMER_ID, &model_id, &authority],
-            )
-            .expect("set storage authority");
-    }
-
     fn retire(&mut self, record_id: Uuid, key: &str) -> Value {
         let request = json!({
             "app_id":APP_ID,"customer_id":CUSTOMER_ID,"model_id":"department",
@@ -662,10 +639,6 @@ fn transfer_rejects_invalid_scope_identity_authority_and_internal_markers_on_pos
             "contract_validation_failed",
         );
     }
-
-    fixture.set_authority("department", "typed");
-    let typed = fixture.call("kernel_lookup_transfer_alias", &base);
-    assert_error(&typed, "lookup_storage_authority_mismatch");
 }
 
 #[test]

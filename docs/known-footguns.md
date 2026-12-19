@@ -207,24 +207,6 @@ Arbitrary SQL workbench execution (`query_visible_sql` and its session-scoped
 through structured `kernel_data_query` and generated read RPCs with tenant
 settings and forced RLS.
 
-### Watch: `quote_literal` is the only escape used for tenant id interpolation in temp view definitions
-
-`prepare_query_temp_views` interpolates tenant ids into temp view definitions with `quote_literal`. `quote_literal` escapes single quotes by doubling them. This is safe assuming `standard_conforming_strings = on`, the Postgres default. If a deployment ever runs with `standard_conforming_strings = off`, backslash escape sequences become active and a tenant id containing backslashes could escape the quoted string.
-
-Trigger to revisit: Postgres deployments with non-default `standard_conforming_strings`. Worth a startup assertion or a comment near `quote_literal` documenting the assumption.
-
-### Watch: `set_config` keyword check is substring-only
-
-`reject_forbidden_query_functions` checks for `set_config` by substring. False-positive risk: a user query containing the literal string `'set_config audit'` would be rejected. False-negative risk is low because the read-only role, transaction_read_only, and RLS layers still catch tenant-scope manipulation attempts even if this check missed them.
-
-Trigger to revisit: false positives surface in normal analytical SQL. Tighten to a parser-backed function-name check or a narrower regex such as `\bset_config\s*\(`.
-
-### Watch: catalog rejection via `EXPLAIN (FORMAT JSON)` plan walking
-
-`plan_references_catalog` walks the JSON plan tree looking for catalog schemas or `pg_` relation names. This is heuristic; Postgres plan output shape can change across versions. If a plan references a catalog table through a shape the walker does not recognize, the typed `QueryRejected` may not surface, though the role/grant layer should still prevent actual access.
-
-Trigger to revisit: Postgres major version upgrades or SQL surface expansion. Re-test catalog rejection cases after each upgrade.
-
 ## Agent-led CSV workspace
 
 ### Watch: unfinished work is deliberately transient

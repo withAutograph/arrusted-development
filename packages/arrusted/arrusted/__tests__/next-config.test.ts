@@ -54,11 +54,14 @@ describe("nextAppConfig trustedPublicOrigin validation", () => {
 });
 
 describe("nextAppConfig output file tracing", () => {
-  test("excludes migration-only sql-* files and scopes mcp-app.html to /**/api/**", () => {
+  test("excludes migration-only sql-* files and scopes mcp-app.html to /api/** and /**/api/**", () => {
     const config = nextAppConfig();
     expect(config.outputFileTracingIncludes?.["/*"]).toEqual([
       "./.generated/release/**/*",
       "./schema/**/*.cue",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
     ]);
     expect(config.outputFileTracingIncludes?.["/**/api/**"]).toEqual([
       "./node_modules/arrusted/assets/mcp-app.html",
@@ -73,6 +76,7 @@ describe("nextAppConfig output file tracing", () => {
     const config = nextAppConfig({
       outputFileTracingIncludes: {
         "/*": ["./schema/**/*.cue", "./custom/**/*"],
+        "/api/**": ["./extra-root-api-asset.html"],
         "/**/api/**": ["./extra-mcp-asset.html"],
       },
       outputFileTracingExcludes: {
@@ -83,6 +87,10 @@ describe("nextAppConfig output file tracing", () => {
       "./.generated/release/**/*",
       "./schema/**/*.cue",
       "./custom/**/*",
+    ]);
+    expect(config.outputFileTracingIncludes?.["/api/**"]).toEqual([
+      "./node_modules/arrusted/assets/mcp-app.html",
+      "./extra-root-api-asset.html",
     ]);
     expect(config.outputFileTracingIncludes?.["/**/api/**"]).toEqual([
       "./node_modules/arrusted/assets/mcp-app.html",

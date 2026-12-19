@@ -54,30 +54,17 @@ fn generated_bundle_installs_principal_helper_before_policy_bootstraps() {
             .get(0);
         let policy_count: i64 = client
             .query_one(
-                "select count(*) from pg_policies where schemaname = current_schema() and tablename in ('lookup_storage_authority', 'installed_seed') and policyname = 'kernel_tenant_isolation'",
+                "select count(*) from pg_policies where schemaname = current_schema() and tablename = 'installed_seed' and policyname = 'kernel_tenant_isolation'",
                 &[],
             )
             .map_err(|error| format!("inspect generated policies: {error:#?}"))?
             .get(0);
         assert!(helper_exists);
-        assert_eq!(policy_count, 2);
+        assert_eq!(policy_count, 1);
 
         client
-            .batch_execute(
-                "create temp view schema_revision as select 1::bigint as id; create temp view lookup_storage_authority as select 'stale'::text as authority",
-            )
-            .map_err(|error| format!("install persisted temp views: {error:#?}"))?;
-        client
             .batch_execute(&render_sql_artifact_bundle(&manifest))
-            .map_err(|error| format!("reinstall generated bundle after temp views: {error:#?}"))?;
-        let temp_view_count: i64 = client
-            .query_one(
-                "select count(*) from pg_class where relkind = 'v' and relnamespace = pg_my_temp_schema()",
-                &[],
-            )
-            .map_err(|error| format!("inspect temp-view cleanup: {error:#?}"))?
-            .get(0);
-        assert_eq!(temp_view_count, 0);
+            .map_err(|error| format!("reinstall generated bundle: {error:#?}"))?;
         Ok::<_, String>(())
     })();
     if result.is_err() {

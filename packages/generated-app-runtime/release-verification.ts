@@ -82,9 +82,11 @@ export function verifyCheckedRelease(
   options: VerifyCheckedReleaseOptions = {},
 ): ReleaseManifest {
   const requireSqlAssets = options.requireSqlAssets === true;
+  // Memoize only immutable runtime serving checks in production; strict SQL
+  // installation verification (`requireSqlAssets: true`) always re-reads disk.
   const cacheKey =
-    process.env.NODE_ENV === "production"
-      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}\0${requireSqlAssets ? "1" : "0"}`
+    process.env.NODE_ENV === "production" && !requireSqlAssets
+      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}`
       : null;
   if (cacheKey !== null) {
     const cached = verifiedReleaseCache.get(cacheKey);

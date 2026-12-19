@@ -105,11 +105,17 @@ describe("verifyCheckedRelease", () => {
     vi.stubEnv("NODE_ENV", "production");
     const first = verifyCheckedRelease(dir, sourceCue);
     expect(first.app).toBe("demo");
+    expect(verifyCheckedRelease(dir, sourceCue, { requireSqlAssets: true }).app).toBe("demo");
 
-    // Mutate disk after production verification: cache hit avoids re-reading disk.
+    // Mutate disk after production verification: runtime cache hit avoids re-reading disk.
     writeFileSync(path.join(dir, "data-server.ts"), "// mutated\n");
     const cached = verifyCheckedRelease(dir, sourceCue);
     expect(cached).toBe(first);
+
+    // Strict installation checks (`requireSqlAssets: true`) are never memoized, even in production.
+    expect(() => verifyCheckedRelease(dir, sourceCue, { requireSqlAssets: true })).toThrow(
+      /checksum/,
+    );
 
     // Outside production (dev/test), cache is skipped so edits are detected immediately.
     vi.stubEnv("NODE_ENV", "development");
