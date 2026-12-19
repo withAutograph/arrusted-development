@@ -63,6 +63,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Option<Self> {
+        Self::with_manifest(fixture())
+    }
+
+    fn with_manifest(manifest: Value) -> Option<Self> {
         let url = match std::env::var("KERNEL_TEST_DATABASE_URL") {
             Ok(url) => url,
             Err(std::env::VarError::NotPresent) => {
@@ -77,7 +81,7 @@ impl Harness {
             .batch_execute(&format!("create schema {name}; set search_path to {name}"))
             .unwrap();
         trusted_human::before_install(&mut client);
-        let compiled = compile_manifest_json(&fixture().to_string()).unwrap();
+        let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
         let schema = serde_json::to_value(&compiled.schema).unwrap();
         let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
         client.batch_execute(&bundle).unwrap();
@@ -560,6 +564,48 @@ fn concurrent_writers_hit_the_partial_index_and_report_the_set() {
     assert!(details[3]["message"].as_str().unwrap().contains(&ioi));
     assert!(details[4]["message"].as_str().unwrap().contains(&deal));
     assert_eq!(h.live_links(), 1);
+}
+
+#[test]
+fn sql_keywords_are_quoted_in_writes_reads_and_unique_indexes() {
+    let Some(mut h) = Harness::with_manifest(json!({
+        "app_id":APP, "customer_id":"tenant_a", "version":"unique-sets-v1",
+        "models":[{"id":"order","kind":"entity","label":"Order","fields":[
+            {"id":"user","label":"User","type":"text","required":true},
+            {"id":"group","label":"Group","type":"text","required":true},
+            {"id":"select","label":"Selection","type":"text","is_unique":true}
+        ],"unique_together":[["user","group"]]}]
+    })) else {
+        return;
+    };
+    let order = |group: &str, selection: &str| {
+        json!([{
+            "model_id":"order","new_record_id":new_id(),"effective_start":"2026-02-01",
+            "values":{"user":text("Lee"),"group":text(group),"select":text(selection)}
+        }])
+    };
+    let first = order("North", "A");
+    let created = h.apply("create", first.clone());
+    assert_eq!(created["ok"], true, "{created}");
+    let rows = h.call(
+        "kernel_data_query",
+        json!({
+            "app_id":APP,"customer_id":"tenant_a","schema_version":"unique-sets-v1",
+            "model_id":"order","as_of":"2026-02-01","select":["user","group","select"]
+        }),
+    );
+    assert_eq!(
+        rows["data"],
+        json!([{"values":first[0]["values"]}]),
+        "{rows}"
+    );
+    let duplicate = h.apply("duplicate", order("North", "B"));
+    assert_eq!(
+        duplicate["error"],
+        conflict("order", &["user", "group"], &["Lee", "North"])
+    );
+    let same_selection = h.apply("same-selection", order("South", "A"));
+    assert_eq!(same_selection["error"]["code"], "unique_field_conflict");
 }
 
 #[test]
