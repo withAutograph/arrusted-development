@@ -41,7 +41,7 @@ function packageFixture(source: string, version: number): string {
     path.join(directory, `package-${version}`),
     ["packages/schema-compiler/cue/app-manifest.cue", path.relative(repositoryRoot, source)],
     repositoryRoot,
-    { ...process.env, CARGO_TARGET_DIR: path.join(repositoryRoot, "target") },
+    process.env,
     [],
     {
       schemaVersion: `core-fixture-v${version}`,
@@ -122,7 +122,10 @@ function packageFixture(source: string, version: number): string {
   checked.installer.expected_hash = manifest.checksum;
   write(release, "release-manifest.json", checked);
   verifyCheckedRelease(release, source);
-  const binary = path.join(repositoryRoot, "target/debug/schema-compiler");
+  const binary =
+    process.env.SCHEMA_COMPILER_BIN ||
+    process.env.ARRUSTED_SCHEMA_COMPILER_BIN?.trim() ||
+    path.resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "target", "debug/schema-compiler");
   copyFileSync(binary, path.join(path.dirname(release), "schema-compiler"));
   writeFileSync(
     resolveBuildMetadataPath(release),

@@ -35,7 +35,6 @@ manifest: #AppManifest & {
       path.join(root, "compiled"),
       ["packages/schema-compiler/cue/app-manifest.cue", sourceRelativePath],
       root,
-      { ...process.env, CARGO_TARGET_DIR: path.join(repositoryRoot, "target") },
     );
     return {
       root,

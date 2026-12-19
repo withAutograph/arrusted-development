@@ -36,6 +36,67 @@ fn cue_example_compiles_to_normalized_schema_and_extras() {
 }
 
 #[test]
+fn cue_infers_expression_tags_from_unambiguous_operands() {
+    let source = include_str!("../../../docs/examples/schema-compiler/company.cue");
+    let inferred = source.replace(r#"type: "literal", value:"#, "value:");
+    let original = run_cue_fixture("explicit-expression", source);
+    let compiled = run_cue_fixture("inferred-expression", &inferred);
+
+    assert!(
+        original.status.success(),
+        "original expression must compile"
+    );
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert_eq!(compiled.stdout, original.stdout);
+}
+
+#[test]
+fn cue_reports_invalid_expressions_without_listing_rejected_variants() {
+    let source = include_str!("../../../docs/examples/schema-compiler/company.cue");
+    let malformed = source.replace(r#"field: "annual_revenue"}"#, "field: 12}");
+    let compiled = run_cue_fixture("invalid-expression", &malformed);
+    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+
+    assert!(!compiled.status.success());
+    assert!(
+        diagnostic.contains("manifest.models.0.derived_fields.0.expression: invalid expression"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("schema-cue-invalid-expression-"),
+        "{diagnostic}"
+    );
+    assert!(!diagnostic.contains("empty disjunction"), "{diagnostic}");
+}
+
+#[test]
+fn cue_reports_multiple_schema_validation_issues_with_their_paths() {
+    let compiled = run_cue_fixture(
+        "schema-validation-issues",
+        r#"package schema
+manifest: #AppManifest & {
+  app_id: " "
+  customer_id: " "
+  version: "v1"
+  models: []
+}"#,
+    );
+    let diagnostic = String::from_utf8_lossy(&compiled.stderr);
+
+    assert!(!compiled.status.success());
+    assert!(diagnostic.contains(" at app_id:"), "{diagnostic}");
+    assert!(diagnostic.contains(" at customer_id:"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("empty_models at models:"),
+        "{diagnostic}"
+    );
+}
+
+#[test]
 fn cue_authorization_metadata_compiles_to_normalized_policy() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = r#"package schema

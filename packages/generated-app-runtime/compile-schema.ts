@@ -74,6 +74,17 @@ type SqlManifest = {
   artifacts: Array<{ kind: string; name: string; sql: string }>;
 };
 
+type AppArtifact = {
+  schema: {
+    app_id: string;
+    customer_id: string;
+    version: string;
+    models: Array<{ id: string; fields: Array<{ id: string }> }>;
+  };
+  extras?: { constraints?: Array<{ id: string; model: string }> };
+  client?: unknown;
+};
+
 export type CompileSchemaOptions = {
   /** Path to a schema directory containing *.cue files, or a single *.cue file. */
   schemaPath: string;
@@ -145,15 +156,13 @@ function generatedDataServerText(nextApp: boolean, runtimePkg: string): string {
   );
 }
 
-let monorepoCompilerReady = false;
+const monorepoCompilers = new Map<string, string>();
 
 function resolveCompilerInvocation(
   explicitBinary?: string,
   explicitCueBinary?: string,
 ): {
   executable: string;
-  prefixArgs: string[];
-  cwd: string;
   env: NodeJS.ProcessEnv;
 } {
   const configuredCue = explicitCueBinary?.trim() || process.env.ARRUSTED_CUE_BIN?.trim();
@@ -177,40 +186,55 @@ function resolveCompilerInvocation(
     if (!existsSync(resolved)) {
       throw new Error(`Configured schema-compiler binary does not exist: ${resolved}`);
     }
-    return { executable: resolved, prefixArgs: [], cwd: process.cwd(), env: baseEnv };
+    return { executable: resolved, env: baseEnv };
   }
   const platformCompiler = resolvePlatformCliBinary("schema-compiler");
   if (platformCompiler) {
-    return { executable: platformCompiler, prefixArgs: [], cwd: process.cwd(), env: baseEnv };
+    return { executable: platformCompiler, env: baseEnv };
   }
   const cargoToml = path.join(defaultRepoRoot, "Cargo.toml");
   if (existsSync(cargoToml)) {
-    const debugBin = path.join(defaultRepoRoot, "target/debug/schema-compiler");
-    const cargoEnv = { ...baseEnv, CARGO_TARGET_DIR: path.join(defaultRepoRoot, "target") };
-    if (!monorepoCompilerReady) {
-      const build = spawnSync("cargo", ["build", "--quiet", "-p", "schema-compiler"], {
-        cwd: defaultRepoRoot,
-        encoding: "utf8",
-        env: cargoEnv,
-      });
+    const targetDir = path.resolve(defaultRepoRoot, baseEnv.CARGO_TARGET_DIR || "target");
+    const key = JSON.stringify([targetDir, baseEnv.CARGO_BUILD_TARGET]);
+    let compiler = monorepoCompilers.get(key);
+    if (!compiler || !existsSync(compiler)) {
+      const build = spawnSync(
+        "cargo",
+        ["build", "--quiet", "-p", "schema-compiler", "--message-format=json-render-diagnostics"],
+        {
+          cwd: defaultRepoRoot,
+          encoding: "utf8",
+          env: { ...baseEnv, CARGO_TARGET_DIR: targetDir },
+        },
+      );
       if (build.status !== 0) {
         throw new Error(
           `Failed to build schema-compiler: ${build.stderr?.trim() || build.error?.message || "unknown error"}`,
         );
       }
-      monorepoCompilerReady = true;
+      for (const line of build.stdout.trim().split("\n")) {
+        if (!line.startsWith("{")) continue;
+        const message = JSON.parse(line) as {
+          reason: string;
+          target?: { name: string };
+          executable?: string | null;
+        };
+        if (
+          message.reason === "compiler-artifact" &&
+          message.target?.name === "schema-compiler" &&
+          message.executable
+        ) {
+          compiler = message.executable;
+        }
+      }
+      if (!compiler || !existsSync(compiler)) {
+        throw new Error(`Cargo built no schema-compiler executable under ${targetDir}.`);
+      }
+      monorepoCompilers.set(key, compiler);
     }
-    if (existsSync(debugBin)) {
-      return { executable: debugBin, prefixArgs: [], cwd: process.cwd(), env: baseEnv };
-    }
-    return {
-      executable: "cargo",
-      prefixArgs: ["run", "--quiet", "-p", "schema-compiler", "--"],
-      cwd: defaultRepoRoot,
-      env: cargoEnv,
-    };
+    return { executable: compiler, env: baseEnv };
   }
-  return { executable: "schema-compiler", prefixArgs: [], cwd: process.cwd(), env: baseEnv };
+  return { executable: "schema-compiler", env: baseEnv };
 }
 
 function formatMissingBinaryError(kind: "compiler" | "cue"): Error {
@@ -239,7 +263,7 @@ function rewriteStagedPaths(
   for (const { from, to } of pathRewrites) {
     expanded.push({ from, to });
     const rel = path.relative(process.cwd(), from);
-    if (rel && rel !== from && !rel.startsWith("..")) {
+    if (rel && rel !== from) {
       expanded.push({ from: rel, to });
     }
   }
@@ -263,8 +287,7 @@ function runCompiler(
         arg !== "--compiled-artifact" &&
         arg !== "--previous-compiled-artifact",
     ) ?? "manifest";
-  const result = spawnSync(invocation.executable, [...invocation.prefixArgs, ...args], {
-    cwd: invocation.cwd,
+  const result = spawnSync(invocation.executable, args, {
     encoding: "utf8",
     env: invocation.env,
     maxBuffer: 64 * 1024 * 1024,
@@ -577,16 +600,21 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       }
     }
 
-    const cuePathRewrites: Array<{ from: string; to: string }> = stagedCueFiles.map(
-      (entry, idx) => {
-        const original = cueFiles[idx]!;
-        const display = path.relative(process.cwd(), original);
-        return {
-          from: entry.stagedPath,
-          to: display && !display.startsWith("..") ? display : original,
-        };
-      },
-    );
+    const cuePathRewrites = stagedCueFiles.map((entry, idx) => {
+      const original = cueFiles[idx]!;
+      const display = path.relative(process.cwd(), original);
+      return {
+        from: entry.stagedPath,
+        to: display && !display.startsWith("..") ? display : original,
+      };
+    });
+    cuePathRewrites.push({ from: stagedAppManifestCue, to: appManifestCue });
+    if (resolvedSelectionCue !== undefined) {
+      cuePathRewrites.push({
+        from: path.join(inputSnapshotDir, "app-selection.cue"),
+        to: resolvedSelectionCue,
+      });
+    }
 
     // 1. Probe pass to compute a portable, platform-, directory-, and line-ending-independent buildHash
     // covering adapter options, normalized CUE manifest, data-plane bindings, emitted SQL runtime, and auth SQL
@@ -610,11 +638,7 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       manifest: Record<string, unknown>;
       typescript: string;
     };
-    const probeArtifact = JSON.parse(probeArtifactRaw) as {
-      schema: Record<string, unknown>;
-      extras?: unknown;
-      client?: unknown;
-    };
+    const probeArtifact = JSON.parse(probeArtifactRaw) as AppArtifact;
     const probeSqlManifest = JSON.parse(probeSqlManifestRaw) as SqlManifest;
     const { version: _ignoredVersion, ...versionlessSchema } = probeArtifact.schema;
     const { schemaVersion: _ignoredDataPlaneVersion, ...versionlessDataPlaneManifest } =
@@ -673,21 +697,9 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
     const stagedRelease = path.join(stagingRoot, "release");
     mkdirSync(stagedRelease, { recursive: true });
 
-    const appArtifactRaw = runCompiler(
-      invocation,
-      ["--app-artifact", "--schema-version", version, ...compilerInputs],
-      cuePathRewrites,
-    );
-    const artifact = JSON.parse(appArtifactRaw) as {
-      schema: {
-        app_id: string;
-        customer_id: string;
-        version: string;
-        models: Array<{ id: string; fields: Array<{ id: string }> }>;
-      };
-      extras?: { constraints?: Array<{ id: string; model: string }> };
-      client?: unknown;
-    };
+    // The compiler's version override only assigns schema.version. Reuse the
+    // normalized artifact so CUE evaluation and manifest validation run once.
+    const artifact = { ...probeArtifact, schema: { ...probeArtifact.schema, version } };
     const app = artifact.schema.app_id;
     const artifactPath = path.join(stagedRelease, "app-artifact.json");
     writeJson(artifactPath, artifact);

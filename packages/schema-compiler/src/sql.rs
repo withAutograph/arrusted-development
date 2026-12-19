@@ -13,7 +13,9 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Comparison, CompiledManifest, ConstraintAuthority, ConstraintExpr, TypedLiteral};
+use crate::{
+    Comparison, CompileError, CompiledManifest, ConstraintAuthority, ConstraintExpr, TypedLiteral,
+};
 
 const SQL_ARTIFACT_FORMAT_VERSION: u32 = 1;
 const TENANT_POLICY: &str = "kernel_tenant_isolation";
@@ -407,8 +409,8 @@ fn compile_sql_materialization_with_catalog(
     compiled: &CompiledManifest,
 ) -> Result<(SqlArtifactManifest, Vec<ConstraintCatalogEntry>), SqlCompileError> {
     validate_schema(&compiled.schema).map_err(|error| {
-        let issue = error.issues.into_iter().next().expect("validation issue");
-        SqlCompileError::new(issue.code, issue.path, issue.message)
+        let error = CompileError::from_validation(error, "");
+        SqlCompileError::new(error.code, error.path, error.message)
     })?;
     if let Some(previous) = previous {
         validate_archived_names(std::slice::from_ref(previous), compiled)?;

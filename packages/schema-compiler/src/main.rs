@@ -55,7 +55,7 @@ fn run(arguments: Vec<OsString>) -> Result<(), CliError> {
 
     if !cue_output.status.success() {
         let stderr = String::from_utf8_lossy(&cue_output.stderr);
-        let detail = stderr.trim();
+        let detail = summarize_cue_errors(stderr.trim());
         let message = if detail.is_empty() {
             format!("`cue export` failed with {}", cue_output.status)
         } else {
@@ -135,6 +135,49 @@ fn run(arguments: Vec<OsString>) -> Result<(), CliError> {
         CliError::runtime(format!("failed to serialize the compiler output: {error}"))
     })?;
     print_json(&output)
+}
+
+fn summarize_cue_errors(stderr: &str) -> String {
+    let mut summary = Vec::new();
+    let mut lines = stderr.lines().peekable();
+    while let Some(line) = lines.next() {
+        let Some((path, message)) = line.split_once(": ") else {
+            summary.push(line.to_string());
+            continue;
+        };
+        if !(path.ends_with(".expression")
+            && (path.contains(".derived_fields.") || path.contains(".constraints."))
+            && message.ends_with(" errors in empty disjunction:"))
+        {
+            summary.push(line.to_string());
+            continue;
+        }
+
+        // CUE lists rejected variants, often with no error from the selected
+        // variant. Keep the expression path and source locations from the
+        // first branch without suggesting that the other types were intended.
+        summary.push(format!(
+            "{path}: invalid expression (check its type and operands):"
+        ));
+        let child_prefix = format!("{path}.");
+        let mut branch_count = 0;
+        while let Some(next) = lines.peek() {
+            if next.starts_with(char::is_whitespace) {
+                if branch_count <= 1 {
+                    summary.push(next.to_string());
+                }
+            } else if let Some((child, _)) = next.split_once(": ") {
+                if child != path && !child.starts_with(&child_prefix) {
+                    break;
+                }
+                branch_count += 1;
+            } else {
+                break;
+            }
+            lines.next();
+        }
+    }
+    summary.join("\n")
 }
 
 fn run_compiled_artifact(

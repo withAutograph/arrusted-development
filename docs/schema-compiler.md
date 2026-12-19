@@ -30,6 +30,12 @@ without `.git` must provide `SOURCE_COMMIT`; set `SOURCE_DIRTY=true` if that
 archive includes uncommitted changes (otherwise it defaults to `false`). Git
 checkouts record their actual dirty state.
 
+Workspace builds use `CARGO_TARGET_DIR` for the local compiler when present.
+`compileSchema()` evaluates CUE once and reuses the normalized app artifact
+for the final version. A malformed expression reports its manifest path and
+source locations without listing each rejected CUE variant. Compiler errors
+from kernel validation report every issue returned by the validator.
+
 At migration time (`app/scripts/migrate.ts`), `ARRUSTED_SCHEMA_COMPILER_BIN` (or
 `compilerBinary`, falling back to the workspace `schema-compiler`) computes the
 transition contract against `public.autograph_applied_schema` after proving the
