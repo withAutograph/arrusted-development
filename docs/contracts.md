@@ -2107,7 +2107,9 @@ client may start a device sign-in, and only for one enrolled canvas
 resource and the canvas scopes; no other client may register for, or be
 issued, the `canvas` scope or a canvas resource, and the canvas client is
 never issued `work_session` or an MCP resource (the claims gate and the
-token response both hold this). The shell's `/auth/device?user_code=…` page
+token response both hold this). The provider's `GET /api/auth/device`
+redirects to `/auth/device`, carrying only `user_code` and leaving the code
+unclaimed. The shell's `/auth/device?user_code=…` page
 signs the person in if needed, loads the context without claiming the code,
 and shows the consent
 ("Let <app> in this chat act as you: edit, Save, review and, if you approve

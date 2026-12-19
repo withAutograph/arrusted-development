@@ -671,6 +671,20 @@ function agentGrantOrganizationPlugin(
     hooks: {
       before: [
         {
+          // The provider's GET can claim the code. Send every verification
+          // visit to the app page before the provider reads or changes it.
+          matcher: (ctx) => ctx.path === "/device",
+          handler: createAuthMiddleware(async (ctx) => {
+            const code = ctx.query?.user_code;
+            const query =
+              typeof code === "string" ? `?${new URLSearchParams({ user_code: code })}` : "";
+            return new Response(null, {
+              status: 302,
+              headers: { location: `${CANVAS_DEVICE_PAGE}${query}`, "cache-control": "no-store" },
+            });
+          }),
+        },
+        {
           // A device sign-in is the canvas's only: the static client, one
           // enrolled canvas resource, the canvas scopes.
           matcher: (ctx) => ctx.path === "/device/code",

@@ -805,7 +805,7 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     ).toEqual([]);
   });
 
-  test("device pairing issues only a human canvas token for the same organization", async () => {
+  test("device verification redirects without claiming and Canvas still pairs", async () => {
     const realm = { pool, auth: identity.auth } as unknown as Realm;
     const started = await call(realm, "POST", "/api/auth/device/code", {
       origin: false,
@@ -817,6 +817,35 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     });
     expect(started.response.status, started.text).toBe(200);
     const userCode = String(started.json!.user_code);
+    for (const browserCookie of [cookie, undefined]) {
+      // The app accepts the code as shown in chat, including pasted whitespace.
+      const pastedCode = ` ${userCode} `;
+      const query = new URLSearchParams({
+        user_code: pastedCode,
+        redirectTo: "https://example.test",
+      });
+      const opened = await call(realm, "GET", `/api/auth/device?${query}`, {
+        cookie: browserCookie,
+      });
+      expect(opened.response.status, opened.text).toBe(302);
+      expect(opened.response.headers.get("location")).toBe(
+        `/auth/device?${new URLSearchParams({ user_code: pastedCode })}`,
+      );
+      expect(opened.response.headers.getSetCookie()).toEqual([]);
+      const preview = await call(realm, "POST", "/api/auth/canvas-grant/context", {
+        cookie: browserCookie,
+        body: { user_code: pastedCode, claim: false },
+      });
+      expect(preview.response.status, preview.text).toBe(browserCookie ? 200 : 401);
+      expect(
+        (
+          await pool.query(
+            'select "status", "userId", "referenceId" from "deviceCode" where "userCode" = $1',
+            [userCode],
+          )
+        ).rows,
+      ).toEqual([{ status: "pending", userId: null, referenceId: null }]);
+    }
     const selected = await call(realm, "POST", "/api/auth/canvas-grant/organization", {
       cookie,
       body: { user_code: userCode, organizationId: "team" },
