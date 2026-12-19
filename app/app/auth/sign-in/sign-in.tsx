@@ -5,10 +5,12 @@ export function SignIn({
   redirectTo,
   oauth,
   allowSignUp,
+  passwordResetEnabled,
 }: {
   redirectTo: string;
   oauth: boolean;
   allowSignUp: boolean;
+  passwordResetEnabled: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const isCreating = allowSignUp && creating;
@@ -85,7 +87,7 @@ export function SignIn({
           {error}
         </p>
       )}
-      {!isCreating && (
+      {!isCreating && passwordResetEnabled && (
         <p style={{ marginTop: 16 }}>
           <a href="/auth/reset-password">Forgot password?</a>
         </p>
