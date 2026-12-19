@@ -85,7 +85,7 @@ export function SaveBar(props: {
    * canvas places under its top bar. Without it the request is not shown.
    */
   requestSlot?: HTMLElement | null;
-  /** True when the schema's capabilities do not support saving drafts (e.g. policy-enabled in 0.2). */
+  /** True when the schema runtime does not support saving drafts. */
   draftsUnsupported?: boolean;
 }) {
   const { client, session, onSaved, beforeSave, requestSlot, draftsUnsupported = false } = props;
@@ -214,7 +214,7 @@ export function SaveBar(props: {
           size="sm"
           title={
             draftsUnsupported
-              ? "Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2"
+              ? "Canvas Save and Drafts are unavailable for this workspace"
               : "Saves a draft and publishes it"
           }
           aria-label={count === 0 ? "Save and approve" : `Save and approve ${changes(count)}`}
@@ -230,7 +230,7 @@ export function SaveBar(props: {
         size="sm"
         title={
           draftsUnsupported
-            ? "Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2"
+            ? "Canvas Save and Drafts are unavailable for this workspace"
             : "Saves a draft for review"
         }
         // The unsaved-changes pill shows the count; the button says Save (its name keeps the count).

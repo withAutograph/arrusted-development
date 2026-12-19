@@ -160,7 +160,7 @@ export async function stopPostgres() {
   await rm(releases, { recursive: true, force: true });
 }
 
-const cue = (app: string, policy: boolean) => `package schema
+const cue = (app: string, policy: boolean | string) => `package schema
 manifest: #AppManifest & {
  app_id: "${app}", customer_id: "tenant", version: "${app}-v1"
  models: [{id:"item",label:"Item",kind:"entity",fields:[
@@ -170,19 +170,21 @@ manifest: #AppManifest & {
   {id:"phase",label:"Phase",type:"enum",option_set:[{id:"draft",label:"Draft"},{id:"done",label:"Done"}]},
  ]}]
 ${
-  policy
-    ? ` authorization: {
+  typeof policy === "string"
+    ? policy
+    : policy
+      ? ` authorization: {
   roles:[{id:"editor",label:"Editor"}]
   grants:[{role:"editor",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score","phase"],write_fields:["owner","score","phase"],record:{kind:"all"}}]
  }`
-    : ""
+      : ""
 }
  seed_change_sets: []
 }
 `;
 
 /** Compiles a test-owned app and returns its release directory and generated definition. */
-async function compile(app: string, policy: boolean) {
+async function compile(app: string, policy: boolean | string) {
   const source = path.join(releases, `${app}.cue`);
   await mkdir(releases, { recursive: true });
   await writeFile(source, cue(app, policy));
@@ -204,7 +206,7 @@ async function compile(app: string, policy: boolean) {
 }
 
 /** Installs a test-owned app (Item: owner, score, phase) in its own database. */
-export async function install(app: string, policy: boolean) {
+export async function install(app: string, policy: boolean | string) {
   const { directory, definition } = await compile(app, policy);
   const database = `${app.replaceAll("-", "_")}_${randomUUID().slice(0, 8)}`;
   const admin = ignoreAdminTermination(new Pool({ connectionString: url("postgres", "postgres") }));

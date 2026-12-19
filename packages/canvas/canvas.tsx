@@ -120,9 +120,7 @@ function CanvasBody({
   );
   const toast = useToast();
   const [openThread, setOpenThread] = useState<string | null>(null);
-  const draftsUnsupported =
-    Boolean(client.definition.authorization) ||
-    (client.definition.unsupportedCapabilities?.includes("draft") ?? false);
+  const draftsUnsupported = client.definition.unsupportedCapabilities?.includes("draft") ?? false;
   // View state, never saved: every unit reads pending drafts over mainline
   // (under the staged values) unless the person turns them off or drafts are unsupported.
   const [showDrafts, setShowDrafts] = useState(true);
@@ -263,7 +261,7 @@ type ViewProps = {
   /** Whether units read pending drafts (the header's Show drafts). */
   showDrafts: boolean;
   onShowDraftsChange: (showDrafts: boolean) => void;
-  /** True when the schema does not support Drafts/Canvas Save (e.g. policy-enabled in 0.2). */
+  /** True when the schema runtime does not support Drafts/Canvas Save. */
   draftsUnsupported?: boolean;
 };
 
@@ -987,8 +985,7 @@ function CanvasView({
           data-drafts-unsupported-banner
           role="status"
         >
-          Canvas Save and Drafts are unavailable for policy-enabled schemas in 0.2 (planned for
-          0.3).
+          Canvas Save and Drafts are unavailable for this workspace.
         </div>
       ) : null}
       {compact || reviewing ? null : (

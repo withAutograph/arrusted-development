@@ -1798,6 +1798,453 @@ async function protectedCanvasApi(app: InstalledApp) {
   await reader.cancel().catch(() => {});
 }
 
+const POLICY_CUE = ` authorization: {
+  roles:[
+   {id:"editor",label:"Editor"},
+   {id:"approver",label:"Approver"},
+   {id:"blind_writer",label:"Blind Writer"},
+   {id:"limited_viewer",label:"Limited Viewer"},
+  ]
+  grants:[
+   {role:"editor",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","owner","score","phase"],write_fields:["owner","score","phase"],record:{kind:"all"}},
+   {role:"approver",model:"item",operations:["read","create","update","history"],read_fields:["$id","$version","$historyActorId","$historyNotes","owner","score","phase"],write_fields:["owner","score","phase"],record:{kind:"all"}},
+   {role:"blind_writer",model:"item",operations:["read","update"],read_fields:["$id","$version","owner"],write_fields:["owner","score"],record:{kind:"all"}},
+   {role:"limited_viewer",model:"item",operations:["read"],read_fields:["$id","$version","owner"],record:{kind:"all"}},
+  ]
+ }`;
+
+/** Policy-enabled Canvas Save, thread scoping, write ⊆ read, agent draft -> human approve, and metadata redaction. */
+async function policyCanvasRoundTrip(app: InstalledApp) {
+  const hostFor = (member: string) =>
+    createCanvasHost({
+      appId: app.app,
+      definition: app.definition,
+      roles: { member, approver: "approver" },
+      data: {
+        ...protectedData(app, { headers: new Headers(), who: null, ended: 0 }),
+        person: async (request) => protectedPerson(app, request),
+      },
+    });
+  const hosts = {
+    editor: hostFor("editor"),
+    approver: hostFor("editor"),
+    blind: hostFor("blind_writer"),
+    viewer: hostFor("limited_viewer"),
+  };
+  const seed = createDataClient(app.definition, human(app)) as unknown as Record<
+    string,
+    { create(values: unknown, options: unknown): Promise<{ id: string }> }
+  >;
+  await seed.item!.create(
+    { owner: "person", score: "10", phase: "draft" },
+    { effectiveStart: "2026-01-01", idempotencyKey: "policy-canvas-seed" },
+  );
+  for (const membership of [
+    { actor_id: "boss", role: "approver", actor_kind: "human" },
+    { actor_id: "blind", role: "blind_writer", actor_kind: "human" },
+    { actor_id: "viewer", role: "limited_viewer", actor_kind: "human" },
+    { actor_id: "agent-bot", role: "editor", actor_kind: "agent" },
+  ] as const) {
+    await bind(
+      app,
+      { customer_id: "tenant", fence_generation: 1, ...membership },
+      "kernel_bind_actor_membership",
+    );
+  }
+  await bind(
+    app,
+    { capability: "runtime", customer_id: "tenant", actor_binding_required: true },
+    "kernel_bind_principal_scope",
+  );
+  const people: Record<keyof typeof hosts, Who> = {
+    editor: { ...author, audience: app.app, canvasGrant: { id: "canvas-policy-editor" } },
+    approver: { ...boss, audience: app.app, canvasGrant: { id: "canvas-policy-approver" } },
+    blind: {
+      actorId: "blind",
+      customerId: "tenant",
+      grants: [{ role: "blind_writer", fenceGeneration: 1 }],
+      audience: app.app,
+      canvasGrant: { id: "canvas-policy-blind" },
+    },
+    viewer: {
+      actorId: "viewer",
+      customerId: "tenant",
+      grants: [{ role: "limited_viewer", fenceGeneration: 1 }],
+      audience: app.app,
+      canvasGrant: { id: "canvas-policy-viewer" },
+    },
+  };
+  const canvasPath = `/${app.app}/api/canvas`;
+  const call = async (whoKey: keyof typeof people, body: unknown) => {
+    const bytes = JSON.stringify(body);
+    const headers = actionHeaders(people[whoKey]!, canvasPath, bytes);
+    headers.set("content-type", "application/json");
+    const response = await hosts[whoKey].routes.canvas(
+      new Request(`https://zone.test${canvasPath}`, { method: "POST", headers, body: bytes }),
+    );
+    return {
+      status: response.status,
+      result: (await response.json().catch(() => null)) as CanvasActionResult<unknown> | null,
+    };
+  };
+  const value = async <T>(whoKey: keyof typeof people, body: unknown): Promise<T> => {
+    const answer = await call(whoKey, body);
+    assert.ok(answer.result?.ok, JSON.stringify(answer));
+    return (answer.result as { value: T }).value;
+  };
+
+  // 1. Authorized human stages a change on Canvas, adds open threads, and clicks Save -> creates draft.
+  const rows = await value<{ id: string; values: { score?: { value: string } } }[]>("editor", {
+    call: "read",
+    request: {
+      read: "list",
+      model: "item",
+      query: { asOf: "2026-06-01", select: ["id", "score"] },
+    },
+  });
+  assert.equal(rows.length, 1);
+  const recordId = rows[0]!.id;
+  const sessionId = randomUUID();
+  await value("editor", {
+    call: "create_session",
+    input: {
+      title: "Policy Save",
+      models: ["item"],
+      session_id: sessionId,
+      request_id: randomUUID(),
+      as_of: "2026-06-01",
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "stage",
+      session_id: sessionId,
+      changes: [
+        {
+          model_id: "item",
+          record_id: recordId,
+          field_id: "score",
+          value: { type: "number", value: "42" },
+        },
+      ],
+    },
+  });
+  const getSession = async (whoKey: keyof typeof people = "editor", sid = sessionId) =>
+    await value<WorkSession>(whoKey, {
+      call: "read",
+      request: { read: "session", input: { operation: "get", session_id: sid, overlay: false } },
+    });
+  const guard = async (whoKey: keyof typeof people = "editor", sid = sessionId) => ({
+    expected_revision: (await getSession(whoKey, sid)).revision,
+    request_id: randomUUID(),
+  });
+  const openThreadId = randomUUID();
+  const anchoredThreadId = randomUUID();
+  const uneditedAnchorThreadId = randomUUID();
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_open",
+      session_id: sessionId,
+      thread_id: openThreadId,
+      ...(await guard()),
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_reply",
+      session_id: sessionId,
+      thread_id: openThreadId,
+      message: "Ready for review",
+      ...(await guard()),
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_open",
+      session_id: sessionId,
+      thread_id: anchoredThreadId,
+      anchor: { model_id: "item", record_id: recordId, field_id: "score" },
+      ...(await guard()),
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_reply",
+      session_id: sessionId,
+      thread_id: anchoredThreadId,
+      message: "Adjusted score",
+      ...(await guard()),
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_open",
+      session_id: sessionId,
+      thread_id: uneditedAnchorThreadId,
+      anchor: { model_id: "item", record_id: recordId, field_id: "phase" },
+      ...(await guard()),
+    },
+  });
+  await value("editor", {
+    call: "session",
+    input: {
+      operation: "thread_reply",
+      session_id: sessionId,
+      thread_id: uneditedAnchorThreadId,
+      message: "Unstaged phase note",
+      ...(await guard()),
+    },
+  });
+  const saved = await value<{ change_set: { id: number } | null }>("editor", {
+    call: "session",
+    input: {
+      operation: "save",
+      session_id: sessionId,
+      ...(await guard()),
+    },
+  });
+  assert.ok(saved.change_set);
+  const draftId = Number(saved.change_set!.id);
+
+  await value("approver", {
+    call: "drafts",
+    path: "/api/draft/notes",
+    body: { change_set_id: draftId, notes: "Policy Canvas Save" },
+  });
+
+  // 2. Metadata redaction: editor lacks $historyActorId/$historyNotes -> redacted; approver sees both.
+  const editorDrafts = await value<{ id: number; actor_id: string | null; notes: string | null }[]>(
+    "editor",
+    { call: "read", request: { read: "drafts", path: "/api/drafts", body: null } },
+  );
+  assert.equal(editorDrafts.length, 1);
+  assert.equal(Number(editorDrafts[0]!.id), draftId);
+  assert.equal(editorDrafts[0]!.actor_id, null);
+  assert.equal(editorDrafts[0]!.notes, null);
+
+  const approverDrafts = await value<
+    { id: number; actor_id: string | null; notes: string | null }[]
+  >("approver", { call: "read", request: { read: "drafts", path: "/api/drafts", body: null } });
+  assert.equal(approverDrafts.length, 1);
+  assert.equal(approverDrafts[0]!.actor_id, "person");
+  assert.equal(approverDrafts[0]!.notes, "Policy Canvas Save");
+
+  const draftThreads = await value<{ threads: Record<string, unknown> }>("approver", {
+    call: "read",
+    request: { read: "threads", operation: "get", input: { change_set_id: draftId } },
+  });
+  assert.ok(openThreadId in draftThreads.threads);
+  assert.ok(anchoredThreadId in draftThreads.threads);
+  assert.equal(uneditedAnchorThreadId in draftThreads.threads, false);
+
+  // 3. Unauthorized viewer (cannot read score) sees no draft in list and is denied diff.
+  const viewerDrafts = await value<unknown[]>("viewer", {
+    call: "read",
+    request: { read: "drafts", path: "/api/drafts", body: null },
+  });
+  assert.deepEqual(viewerDrafts, []);
+  const viewerDiff = await call("viewer", {
+    call: "read",
+    request: { read: "drafts", path: "/api/diff", body: { change_set_id: draftId } },
+  });
+  assert.equal(viewerDiff.result?.ok, false);
+  assert.equal(
+    (viewerDiff.result as { error: { code: string } }).error.code,
+    "authorization_denied",
+  );
+
+  // 4. Approver approves the draft -> score lands on mainline.
+  await value("approver", {
+    call: "drafts",
+    path: "/api/draft/approve",
+    body: { change_set_id: draftId },
+  });
+  const afterApprove = await value<{ id: string; score: string | number }[]>("editor", {
+    call: "read",
+    request: {
+      read: "list",
+      model: "item",
+      query: { asOf: "2026-06-01", select: ["id", "score"] },
+    },
+  });
+  assert.equal(String(afterApprove[0]!.score), "42");
+
+  // 5. write ⊆ read: blind_writer has write on score without read on score -> both Canvas stage and draft apply are refused.
+  const blindSessionId = randomUUID();
+  await value("blind", {
+    call: "create_session",
+    input: {
+      title: "Blind write",
+      models: ["item"],
+      session_id: blindSessionId,
+      request_id: randomUUID(),
+      as_of: "2026-06-01",
+    },
+  });
+  const blindStage = await call("blind", {
+    call: "session",
+    input: {
+      operation: "stage",
+      session_id: blindSessionId,
+      changes: [
+        {
+          model_id: "item",
+          record_id: recordId,
+          field_id: "score",
+          value: { type: "number", value: "99" },
+        },
+      ],
+    },
+  });
+  assert.equal(blindStage.result?.ok, false);
+  assert.equal(
+    (blindStage.result as { error: { code: string } }).error.code,
+    "authorization_denied",
+  );
+  const withVerifiedClient = async <T>(
+    who: Who,
+    role: string,
+    sourceKind: "human" | "agent",
+    run: (client: {
+      item: { writes: { update(id: string, values: Record<string, unknown>): unknown } };
+      apply(input: unknown): Promise<{ id: number }>;
+      drafts: { approve(id: number): Promise<unknown> };
+      agentRuns: {
+        record(input: unknown): Promise<{ run_id: string }>;
+      };
+    }) => Promise<T>,
+  ): Promise<T> => {
+    const path = `/${app.app}/api/apply`;
+    const headers = actionHeaders(who, path, "{}");
+    const handle = await createVerifiedGatewayDataContext({
+      request: { kind: "next-action", ...protectedNextActionRequest(headers) },
+      verification: { kind: "public-key", verifier },
+      scope: { appId: app.app, actorId: who.actorId, organizationId: who.customerId },
+      role,
+      runtime: runtimeOf(app),
+      sourceKind,
+      authorize: async () => {},
+      verifyRelease: () => {},
+      normalizedPayload: {},
+    });
+    try {
+      const client = createDataClient(app.definition, handle.context) as unknown as Parameters<
+        typeof run
+      >[0];
+      return await handle.context.requestTransaction(() => run(client));
+    } finally {
+      await handle.close();
+    }
+  };
+  await assert.rejects(
+    () =>
+      withVerifiedClient(
+        {
+          actorId: "blind",
+          customerId: "tenant",
+          grants: [{ role: "blind_writer", fenceGeneration: 1 }],
+          audience: app.app,
+        },
+        "blind_writer",
+        "human",
+        (blindClient) =>
+          blindClient.apply({
+            mode: "draft",
+            effectiveStart: "2026-06-01",
+            idempotencyKey: "policy-blind-draft",
+            writes: [blindClient.item.writes.update(recordId, { score: "99" })],
+          }),
+      ),
+    (error: { envelope?: { code?: string; details?: { code?: string }[] } }) =>
+      error.envelope?.code === "authorization_denied" &&
+      error.envelope?.details?.[0]?.code !== "http_request_required",
+  );
+
+  // 6. Agent actor records an agent_run, creates a draft (write + read), agent approve is refused, human approver approves it.
+  const agentWho: Who = {
+    actorId: "agent-bot",
+    customerId: "tenant",
+    grants: [{ role: "editor", fenceGeneration: 1 }],
+    audience: app.app,
+  };
+  const agentRun = await withVerifiedClient(agentWho, "editor", "human", (agentClient) =>
+    agentClient.agentRuns.record({
+      agentIdentityId: "agent-bot",
+      status: "completed",
+      sourceArtifacts: [{ sourceId: "policy-e2e" }],
+      finalOutputs: { proposed: 1 },
+    }),
+  );
+  const agentContext = (target: string, sourceRef?: string) =>
+    createPostgresDataContext({
+      pool: app.runtime,
+      appId: app.app,
+      customerId: "tenant",
+      actorId: "agent-bot",
+      actorBinding: { role: "editor", fenceGeneration: 1 },
+      sourceKind: "agent",
+      ...(sourceRef === undefined ? {} : { sourceRef }),
+      authorize: async () => {},
+      verifyRelease: () => {},
+      protectedHttpRequest: {
+        audience: app.app,
+        expiresAt: Math.floor(Date.now() / 1000) + 300,
+        issuer: "https://fixture.example",
+        jti: randomUUID(),
+        method: "POST",
+        target,
+        bodySha256: createHash("sha256").update("{}").digest("base64url"),
+        payloadSha256: createHash("sha256").update("{}").digest("base64url"),
+      },
+    });
+  const agentDraftContext = agentContext(`/${app.app}/api/apply`, agentRun.run_id);
+  const agentDraftClient = createDataClient(app.definition, agentDraftContext) as unknown as {
+    item: { writes: { update(id: string, values: Record<string, unknown>): unknown } };
+    apply(input: unknown): Promise<{ id: number }>;
+  };
+  const agentDraft = await agentDraftContext.requestTransaction(() =>
+    agentDraftClient.apply({
+      mode: "draft",
+      effectiveStart: "2026-06-01",
+      idempotencyKey: "policy-agent-draft",
+      notes: "Agent proposal",
+      writes: [agentDraftClient.item.writes.update(recordId, { score: "77" })],
+    }),
+  );
+  const agentDraftId = Number(agentDraft.id);
+  const agentApproveContext = agentContext(`/${app.app}/api/draft/approve`, agentRun.run_id);
+  const agentApproveClient = createDataClient(app.definition, agentApproveContext) as unknown as {
+    drafts: { approve(id: number): Promise<unknown> };
+  };
+  await assert.rejects(
+    () =>
+      agentApproveContext.requestTransaction(() => agentApproveClient.drafts.approve(agentDraftId)),
+    (error: { envelope?: { code?: string; details?: { code?: string }[] } }) =>
+      error.envelope?.code === "authorization_denied" &&
+      error.envelope?.details?.[0]?.code !== "http_request_required",
+  );
+  await value("approver", {
+    call: "drafts",
+    path: "/api/draft/approve",
+    body: { change_set_id: agentDraftId },
+  });
+  const afterAgentApprove = await value<{ id: string; score: string | number }[]>("editor", {
+    call: "read",
+    request: {
+      read: "list",
+      model: "item",
+      query: { asOf: "2026-06-01", select: ["id", "score"] },
+    },
+  });
+  assert.equal(String(afterAgentApprove[0]!.score), "77");
+}
+
 // Needs PostgreSQL binaries and the schema compiler; the package test script sets the flag.
 describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over PostgreSQL", () => {
   beforeAll(startPostgres, 120_000);
@@ -1815,5 +2262,8 @@ describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over Post
   }, 600_000);
   test("legacy canvas API: the bearer's person, the web canvas's checks, Save names its mode, the stream", async () => {
     await canvasApi(await install("canvas-host-chat", false));
+  }, 600_000);
+  test("policy-enabled schema: Canvas Save, policy threads, write subset read, agent draft to human approve, and metadata redaction", async () => {
+    await policyCanvasRoundTrip(await install("canvas-host-policy", POLICY_CUE));
   }, 600_000);
 });
