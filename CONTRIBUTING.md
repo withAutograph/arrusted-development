@@ -10,7 +10,7 @@ Thanks for your interest in contributing to **arrusted**!
 mise trust
 mise install
 mise exec -- bun install --frozen-lockfile
-mise exec -- hk install
+mise exec -- hk install --mise
 ```
 
 For local PostgreSQL development and testing, PostgreSQL 16+ (17 recommended) is required.
@@ -34,7 +34,7 @@ mise run test
 
 # Rust kernel & compiler (pure Rust, no database required)
 mise run kernel:check
-cargo test --workspace
+mise exec -- cargo test --workspace
 
 # Live PostgreSQL generated-SQL runtime suite
 KERNEL_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres mise run schema:test-parity
