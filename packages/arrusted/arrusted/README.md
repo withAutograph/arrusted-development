@@ -446,6 +446,15 @@ const draft = await agentOps.apply({
 
 ## Upgrading to 0.3
 
+- **Import updates require a version.** When a row has a `recordId`, pass
+  its effective-date `$version` as `ifVersion`, or preview with
+  `applyRecordImport(definition, context, input, { preview: true, mode })`
+  and save the returned `input` with the same `mode` and `schemaRevisionId`.
+  `previewMappedImport` also fills in the version. Grant importers read access
+  to `$version` on updated records. Discard older unsent previews and preview
+  again. Resolve any uncertain saves before upgrading. Creates take no version.
+  Ordinary generated update and delete operations still accept optional guards.
+
 - Rebuild with the 0.3 CLI and run `arrusted migrate` once, even if the model
   definitions are unchanged. Migrate before using the updated importer so the
   database can match unique text keys in batches. After taking a restore point,

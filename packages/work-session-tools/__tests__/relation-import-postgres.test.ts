@@ -18,7 +18,7 @@ test("mapped relation preview batches visible unique codes and preserves exact a
   roles:[{id:"editor",label:"Editor"},{id:"seeder",label:"Seeder"}]
   grants:[
     {role:"editor",model:"vendor",operations:["read"],read_fields:["$id","code","alternate","name"],record:{kind:"actor_equals_field",field:"owner"}},
-    {role:"seeder",model:"vendor",operations:["read"],read_fields:["$id","owner","code","alternate","name","restricted"],record:{kind:"all"}},
+    {role:"seeder",model:"vendor",operations:["read"],read_fields:["$id","$version","owner","code","alternate","name","restricted"],record:{kind:"all"}},
     {role:"seeder",model:"vendor",operations:["create","update"],write_fields:["owner","code","alternate","name","restricted"],record:{kind:"all"}},
     {role:"editor",model:"order",operations:["read"],read_fields:["$id","primary_vendor","secondary_vendor"],record:{kind:"all"}},
     {role:"editor",model:"order",operations:["create"],write_fields:["primary_vendor","secondary_vendor"],record:{kind:"all"}},
@@ -190,7 +190,18 @@ test("mapped relation preview batches visible unique codes and preserves exact a
 
   // A key reused after a rename can still be ambiguous at an earlier date.
   // A full one-key batch must use the existing exact query to report ambiguity.
-  await saveVendors([{ recordId: expectedIds[0], values: { code: "renamed" } }], later);
+  const rename = await applyRecordImport(
+    app.definition,
+    seeder,
+    {
+      ...seed,
+      requestId: randomUUID(),
+      asOf: later,
+      rows: [{ recordId: expectedIds[0], values: { code: "renamed" } }],
+    },
+    { preview: true },
+  );
+  await applyRecordImport(app.definition, seeder, rename.input);
   const laterRequest = { ...input, asOf: later, rows: [{ Primary: "vendor-0" }] };
   const laterMissing = await preview(laterRequest);
   expect(laterMissing.transform.issues).toMatchObject([{ code: "unresolved_relation", row: 1 }]);

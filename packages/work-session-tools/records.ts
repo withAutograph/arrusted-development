@@ -4,6 +4,7 @@ import type {
   DataDefinition,
   DataField,
   DataModel,
+  DataSession,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { maxImportRows } from "./import/csv";
@@ -33,7 +34,12 @@ function buildWorkspaceWrites(draft: WorkspaceDraft): RowVersionWrite[] {
   }));
 }
 
-export type RecordImportRow = { values: Record<string, unknown>; recordId?: string };
+export type RecordImportRow = {
+  values: Record<string, unknown>;
+  recordId?: string;
+  /** Required when saving an update. Preview fills this from the effective-date version. */
+  ifVersion?: string;
+};
 
 export type RecordImport = {
   model: string;
@@ -151,11 +157,19 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         seenRecordIds.add(lower);
         resolvedRecordId = lower;
       }
+      if (
+        row.ifVersion !== undefined &&
+        (!resolvedRecordId || typeof row.ifVersion !== "string" || !uuidPattern.test(row.ifVersion))
+      )
+        throw new WorkSessionToolInputError(
+          `Row ${index + 1}: ifVersion requires a recordId and a valid version UUID.`,
+        );
       const values: WorkspaceDraft["rows"][number]["values"] = {};
       const clearFields: string[] = [];
       const touched = new Set<string>();
       const normalized: RecordImportRow = {
         values: {},
+        ...(row.ifVersion === undefined ? {} : { ifVersion: row.ifVersion.toLowerCase() }),
         ...(resolvedRecordId === undefined ? {} : { recordId: resolvedRecordId }),
       };
       normalizedRows.push(normalized);
@@ -222,10 +236,14 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     }),
   };
   const writes = buildWorkspaceWrites(draft).map((write, index) => {
-    const recordId = normalizedRows[index]!.recordId;
+    const { recordId, ifVersion } = normalizedRows[index]!;
     if (recordId === undefined) return write;
     const { new_record_id: _id, ...rest } = write;
-    return { ...rest, record_key: { type: "record_id" as const, value: recordId } };
+    return {
+      ...rest,
+      record_key: { type: "record_id" as const, value: recordId },
+      ...(ifVersion === undefined ? {} : { expected_version_id: ifVersion }),
+    };
   });
   return {
     model,
@@ -238,6 +256,57 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       rows: normalizedRows,
     },
   };
+}
+
+// Resolve identity before asking for $version. A narrower read grant can hide a
+// matched row in the version query. Such a row must never become a create.
+async function previewVersions(
+  db: DataSession,
+  query: Record<string, unknown>,
+  rows: RecordImportRow[],
+  writes: RowVersionWrite[],
+  original: RecordImportRow[],
+  matchField?: DataField,
+) {
+  const pending = rows.flatMap((row, index) =>
+    row.recordId && !row.ifVersion ? [{ id: row.recordId, index }] : [],
+  );
+  const explicit = pending.filter(({ index }) => original[index]!.recordId);
+  const matched = pending.filter(({ index }) => !original[index]!.recordId);
+  const read = async (batch: typeof pending, field?: DataField) => {
+    if (!batch.length) return;
+    const where: { field: string; op: string; value: unknown }[] = [
+      { field: "$id", op: "in", value: batch.map(({ id }) => id) },
+    ];
+    // Check the key in the same read as its version. Let PostgreSQL compare
+    // scalar keys (e.g. equivalent numeric spellings) just as it did at match.
+    const textKey = field?.type === "text" && !field.aliasOf;
+    const key = (index: number) => matchFilterValue(field!, writes[index]!.values?.[field!.id]);
+    if (field && !textKey) where.push({ field: field.id, op: "eq", value: key(batch[0]!.index) });
+    const result = (await db.call("kernel_data_query", {
+      ...query,
+      where,
+      select: ["$id", "$version", ...(textKey ? [field.id] : [])],
+      limit: batch.length,
+    })) as { record_id: string; version_id?: string; values?: Record<string, FieldValue> }[];
+    const byId = new Map(result.map((row) => [row.record_id, row]));
+    for (const { id, index } of batch) {
+      const row = byId.get(id);
+      if (
+        !row?.version_id ||
+        !uuidPattern.test(row.version_id) ||
+        (textKey && row.values?.[field.id]?.value !== key(index))
+      )
+        throw new WorkSessionToolInputError(
+          `Row ${index + 1}: cannot confirm the matched record and version. Check read access and preview again.`,
+        );
+      rows[index]!.ifVersion = row.version_id;
+      writes[index]!.expected_version_id = row.version_id;
+    }
+  };
+  await read(explicit);
+  if (matchField?.type === "text" && !matchField.aliasOf) await read(matched, matchField);
+  else for (const match of matched) await read([match], matchField);
 }
 
 /** Member write composition. The host supplies authority; the kernel enforces the actor boundary. */
@@ -266,8 +335,13 @@ export async function applyRecordImport(
     );
   }
   const hasExplicitUpdates = preparedInput.rows.some((row) => row.recordId !== undefined);
+  const missingVersion = preparedInput.rows.some((row) => row.recordId && !row.ifVersion);
+  if (missingVersion && !options.preview)
+    throw new WorkSessionToolInputError(
+      "An import update requires ifVersion. Preview the rows again before saving.",
+    );
   await context.authorize(`${model.id}.create`);
-  if (needsMatchLookup) await context.authorize(`${model.id}.read`);
+  if (needsMatchLookup || missingVersion) await context.authorize(`${model.id}.read`);
   if (needsMatchLookup || hasExplicitUpdates) await context.authorize(`${model.id}.update`);
   return context.transaction(async (db) => {
     const active = (await db.call("kernel_read_active_schema_revision", {})) as {
@@ -276,13 +350,13 @@ export async function applyRecordImport(
     const schemaRevisionId = options.schemaRevisionId ?? String(active.schema_revision_id);
     let writes = preparedWrites;
     const resolvedRows = preparedInput.rows.map((row) => ({ ...row }));
+    const query = {
+      kind: "list",
+      schema_version: definition.schemaVersion,
+      model_id: model.id,
+      as_of: input.asOf,
+    };
     if (needsMatchLookup && matchField !== undefined) {
-      const query = {
-        kind: "list",
-        schema_version: definition.schemaVersion,
-        model_id: model.id,
-        as_of: input.asOf,
-      };
       const textKeys: string[] = [];
       if (matchField.type === "text" && !matchField.aliasOf) {
         for (const write of preparedWrites) {
@@ -327,6 +401,8 @@ export async function applyRecordImport(
       }
       writes = resolved;
     }
+    if (options.preview)
+      await previewVersions(db, query, resolvedRows, writes, preparedInput.rows, matchField);
     const request = {
       schema_revision_id: schemaRevisionId,
       actor_id: db.actorId,

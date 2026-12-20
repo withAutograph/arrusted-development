@@ -20,6 +20,17 @@ function validationFailure(error: unknown): { error: string } {
       message?: string;
       details?: { message?: string }[];
     };
+    if (envelope.code === "version_conflict" || envelope.code === "tombstoned_record") {
+      return {
+        error:
+          "A record changed or was deleted after preview. Preview the rows again before saving.",
+      };
+    }
+    if (envelope.code === "authorization_denied") {
+      return {
+        error: "Check that you can read the records and their versions and save these changes.",
+      };
+    }
     if (envelope.code === "idempotency_conflict") {
       return { error: "This request ID has already been used for a different save." };
     }

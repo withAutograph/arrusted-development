@@ -22,6 +22,9 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   authorized records at the import effective date. Preview uses exact lookups
   capped at two matches for nonunique relation fields and keys whose batches
   cannot establish all matches. Save uses the IDs resolved during preview.
+  Import updates also retain the subject's effective-date `ifVersion`. If any
+  record changed, preview the batch again. After a lost reply, retry the same
+  resolved input, schema revision and mode to recover the original receipt.
 - **`arrusted/import/ui`** (`"use client"`): `<DataImporter />` (host-controlled
   `model`, `asOf`, `mode`, `onLockChange` with internal upload → map → preview →
   explicit Save workflow, optional preloaded `initialSource` / `initialMapping`,

@@ -445,7 +445,16 @@ function FrameImporter(props: {
             "import_save",
             payload,
           );
-          if (!res.ok) return { ok: false, error: res.error.message };
+          if (!res.ok) {
+            const stale =
+              res.error.code === "version_conflict" || res.error.code === "tombstoned_record";
+            return {
+              ok: false,
+              error: stale
+                ? "A record changed or was deleted after preview. Edit the mapping and preview the rows again."
+                : res.error.message,
+            };
+          }
           if (typeof res.value?.count !== "number") {
             throw new Error("Unexpected response from server.");
           }
