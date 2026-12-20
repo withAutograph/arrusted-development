@@ -450,6 +450,7 @@ function FrameImporter(props: {
               res.error.code === "version_conflict" || res.error.code === "tombstoned_record";
             return {
               ok: false,
+              stale,
               error: stale
                 ? "A record changed or was deleted after preview. Preview the rows again before saving."
                 : res.error.message,

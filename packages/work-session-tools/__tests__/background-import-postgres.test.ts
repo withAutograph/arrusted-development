@@ -108,13 +108,23 @@ test("a restarted job retries the stored update without previewing it again", as
   });
   for (const mode of ["mainline", "draft"] as const) {
     const options = { mode, ...(mode === "mainline" ? { changeTypeId: "stock" } : {}) };
-    const result = await previewMappedImport(definition, context, {
-      ...options,
-      asOf,
-      mapping,
-      rows: [{ Code: "E17", Owner: "Updated " + mode }],
-      requestId: randomUUID(),
-    });
+    const prepare = (rows: Record<string, unknown>[]) => {
+      if (
+        rows.some((row) => Object.keys(row).some((key) => !Object.hasOwn(mapping.columns, key)))
+      ) {
+        throw new Error("Mapping review required");
+      }
+      return previewMappedImport(definition, context, {
+        ...options,
+        asOf,
+        mapping,
+        rows,
+        requestId: randomUUID(),
+      });
+    };
+    const row = { Code: "E17", Owner: "Updated " + mode };
+    expect(() => prepare([{ ...row, Extra: "new" }])).toThrow("Mapping review required");
+    const result = await prepare([row]);
     if (!result.ok) throw new Error("Mapping review required");
     const { input, schemaRevisionId } = result.preview;
     expect(input.rows[0]?.ifVersion).toBeDefined();

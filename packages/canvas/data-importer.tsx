@@ -62,7 +62,7 @@ export type DataImporterSavePayload = {
 
 export type DataImporterSaveResult =
   | { ok: true; count: number; changeSetId?: number | string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; stale?: boolean };
 
 export type DataImporterProps = {
   /** Active target table owned by the host. */
@@ -611,9 +611,9 @@ export function DataImporter({
       });
       setSaving(false);
       if (!result.ok) {
-        // Before uncertainty, a definitive rejection permits editing.
-        // After uncertainty, a rejected retry does NOT unlock editing because
-        // the earlier Save may have already committed.
+        // The kernel checks for an existing receipt before testing versions.
+        // A stale replay settles a lost reply. A permissions failure cannot.
+        if (result.stale) setSaveUncertain(false);
         setError(result.error);
         return;
       }

@@ -389,10 +389,6 @@ test.each(["mainline", "draft"] as const)(
           schemaRevisionId: frozen.schemaRevisionId,
         }),
       ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
-      const receipt = await app.owner.query("select id from change_set where idempotency_key=$1", [
-        frozen.input.requestId,
-      ]);
-      expect(receipt.rows).toEqual([]);
     }
     const beforeRename = await preview(true);
     const replacement = randomUUID();
@@ -423,6 +419,12 @@ test.each(["mainline", "draft"] as const)(
     await expect(
       applyRecordImport(app.definition, context, doomed.input, { mode }),
     ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+    const refused = [matched, explicit, beforeRename, doomed].map(({ input }) => input.requestId);
+    const receipts = await app.owner.query(
+      "select id from change_set where idempotency_key = any($1::text[])",
+      [refused],
+    );
+    expect(receipts.rows).toEqual([]);
   },
   60_000,
 );

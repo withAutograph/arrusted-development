@@ -154,6 +154,23 @@ test("a rejected retry keeps the Claude proposal locked until the same draft sav
   expect(mocks.refresh).toHaveBeenCalledOnce();
 });
 
+test("a stale retry settles a lost reply and allows a new preview", async () => {
+  open();
+  fireEvent.change(screen.getByLabelText("Owner (required for new records)"), {
+    target: { value: "Jane" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+  mocks.save
+    .mockRejectedValueOnce(new Error("Lost reply"))
+    .mockResolvedValueOnce({ stale: true, error: "Preview again" });
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
+  await screen.findByText("Preview again");
+  expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  expect(screen.getByRole("button", { name: "Preview changes" })).toBeTruthy();
+});
+
 test("a definitive rejection on the first save allows correcting the record", async () => {
   open();
   const owner = screen.getByLabelText("Owner (required for new records)");

@@ -74,6 +74,10 @@ prepare once in the job's trusted context and **persist before sending**.
 import { previewMappedImport, applyRecordImport } from "arrusted/import/server";
 
 const options = { mode: "mainline" as const, changeTypeId: "stock" };
+// Explicitly ignored headers are present in mapping.columns with an empty target.
+if (rows.some(row => Object.keys(row).some(key => !Object.hasOwn(mapping.columns, key)))) {
+  throw new Error("Mapping review required");
+}
 const result = await previewMappedImport(definition, context, {
   ...options, asOf, mapping, rows, requestId,
 });
