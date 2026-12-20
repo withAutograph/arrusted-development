@@ -286,6 +286,27 @@ test("Save validates the complete canonical change set receipt", async () => {
   }
 });
 
+test("Save requires a boolean deletion opt-in at the inspected revision", async () => {
+  const h = harness({ revision: 2, change_set: null, cleared: true });
+  const save = {
+    operation: "save",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "save-reviewed",
+    include_deletions: true,
+  } as const;
+  await expect(
+    h.client.request({ ...save, include_deletions: "true" } as unknown as WorkSessionRequest),
+  ).rejects.toThrow("include_deletions must be boolean");
+  expect(h.capabilities).toEqual([]);
+  expect(h.calls).toEqual([]);
+  await h.client.request(save);
+  expect(h.capabilities).toEqual(["work_session.save"]);
+  expect(h.calls).toEqual([
+    { operation: "kernel_work_session", input: { ...save, schema_version: "test-v1" } },
+  ]);
+});
+
 test("Save accepts an all-gone result without a canonical change set", async () => {
   const response = { revision: 2, change_set: null, cleared: true };
   const h = harness({ ...response, mode: null });
@@ -662,6 +683,33 @@ test("full reads and deletion projections validate deletions separately from fie
       include_deletions: false,
     }),
   ).rejects.toThrow();
+});
+
+test("undo sends one deletion target with its revision and decodes record targets", async () => {
+  const target = { model_id: deletion.model_id, record_id: deletion.record_id };
+  const undo = {
+    operation: "unstage_delete",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "undo-deletion",
+    ...target,
+  } as const;
+  const response = { revision: 2, removed: [target] };
+  const h = harness(response);
+  const result = await h.client.request(undo);
+  expect(result).toEqual(response);
+  expectTypeOf(result.removed).toEqualTypeOf<{ model_id: string; record_id: string }[]>();
+  expect(h.capabilities).toEqual(["work_session.unstage_delete"]);
+  expect(h.calls).toEqual([
+    { operation: "kernel_work_session", input: { ...undo, schema_version: "test-v1" } },
+  ]);
+
+  // A replay can return no removed target if that deletion has since been staged again.
+  const replay = { revision: 3, removed: [] };
+  await expect(harness(replay).client.request(undo)).resolves.toEqual(replay);
+  await expect(
+    harness({ revision: 2, removed: [{ ...target, record_id: "invalid" }] }).client.request(undo),
+  ).rejects.toThrow("UUID");
 });
 
 test("discard_turn is a last-write-wins edit answering with touched targets", async () => {

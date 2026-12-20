@@ -376,6 +376,7 @@ const humanOperations = new Set([
   "unarchive",
   "stage",
   "unstage",
+  "unstage_delete",
   "discard_source",
   "discard_turn",
   "rule_create",

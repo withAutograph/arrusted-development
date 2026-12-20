@@ -13,6 +13,7 @@ export type WorkJson =
   | readonly WorkJson[]
   | { readonly [key: string]: WorkJson };
 export type WorkTarget = { model_id: string; record_id: string; field_id: string };
+type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
 /** One staged entry per target field, with its provenance. */
 export type WorkChange = WorkTarget & {
   value: FieldValue | null;
@@ -147,6 +148,8 @@ export type WorkSessionRequest =
       note?: string;
     })
   | (Edit & { operation: "unstage" } & WorkTarget)
+  /** Undo one pending record deletion at the inspected session revision. */
+  | (Guard & { operation: "unstage_delete" } & WorkRecordTarget)
   | (Edit & { operation: "discard_source"; source: "user" | "agent" })
   /** Removes one agent turn's entries; an agent removes only its own. */
   | (Edit & { operation: "discard_turn"; turn_id: string })
@@ -180,6 +183,8 @@ export type WorkSessionRequest =
   | (Guard & {
       /** `expected_revision` identifies the overlay the caller saw; Save always writes one draft. */
       operation: "save";
+      /** Set to true only after reviewing the pending deletions at `expected_revision`. */
+      include_deletions?: boolean;
       confirmed_stale?: readonly (WorkTarget & {
         current_version: string;
         gone?: "record_gone" | "field_archived";
@@ -249,7 +254,9 @@ type WorkMutationResult<R extends WorkSessionRequest> = R extends {
                     change_set: AppliedChangeSet | null;
                     cleared: true;
                   }
-                : { revision: number };
+                : R extends { operation: "unstage_delete" }
+                  ? { revision: number; removed: WorkRecordTarget[] }
+                  : { revision: number };
 export interface WorkSessionClient {
   request<const R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>>;
 }
@@ -309,9 +316,8 @@ const deletionSchema = z.object({
   current_version: workUuidSchema.nullable(),
   gone: z.literal("record_gone").optional(),
 });
-const targetSchema = z
-  .object({ model_id: z.string().min(1), record_id: workUuidSchema, field_id: z.string().min(1) })
-  .passthrough();
+const recordTargetSchema = z.object({ model_id: z.string().min(1), record_id: workUuidSchema });
+const targetSchema = recordTargetSchema.extend({ field_id: z.string().min(1) }).passthrough();
 const revisionSchema = z.number().int().nonnegative();
 const touchedSchema = z
   .object({
@@ -401,6 +407,12 @@ export function createWorkSessionClient(
         throw new Error(
           "contract_validation_failed: work session revision and request identity required",
         );
+      if (
+        input.operation === "save" &&
+        input.include_deletions !== undefined &&
+        typeof input.include_deletions !== "boolean"
+      )
+        throw new Error("contract_validation_failed: include_deletions must be boolean");
       await context.authorize(workSessionCapability(input));
       return context.transaction(async (db) => {
         const result = await db.call("kernel_work_session", {
@@ -450,6 +462,10 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
       .parse(result);
   if (operation === "create" || operation === "duplicate")
     return z.object({ revision: revisionSchema, session_id: workUuidSchema }).parse(result);
+  if (operation === "unstage_delete")
+    return z
+      .object({ revision: revisionSchema, removed: z.array(recordTargetSchema) })
+      .parse(result);
   if (operation === "rule_create" || operation === "rule_parameters")
     return touchedSchema
       .extend({
