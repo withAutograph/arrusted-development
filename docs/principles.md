@@ -1,12 +1,18 @@
 # Principles
 
-The root `app/` single-deployment starter is scoped separately; historical multi-app deployment rules below do not describe that starter.
+## What Arrusted is for
 
-## Product Center
+Arrusted helps people and agents maintain structured records that change over
+time. An app defines the models and access rules. The generated PostgreSQL
+runtime keeps effective dates, history, review decisions and retry behavior
+consistent across the app's forms, imports and agent workflows.
 
-Autograph builds data-centric software -- operational, analytics, and planning around structured domain data: imports, review, reconciliation, agent assistance, and audited writes. It should fit around systems of record, not replace them wholesale. Some early use cases include headcount planning / org design, people analytics, requisition / hiring pipeline management, and subscription -> ARR calculations.
-
-The first app should be narrow but representative of the operational/analytics/planning bias: a few typed models, CSV import, relation lookup, mainline writes, filtered + projected reads of one model, one cross-model read, and one period comparison. Broad app-shell work waits until the substrate proves itself.
+Consider an equipment register. A technician corrects a location effective last
+Monday while a planned transfer takes effect next month. A reviewer needs to
+see both dates, check the correction and later explain which location applied
+on a particular day. That mix of dated facts, corrections and review is a good
+fit. A read-only reporting page or a table that only needs its latest values
+may gain little from carrying this lifecycle.
 
 ## Layer Boundaries
 
@@ -15,7 +21,7 @@ defines the accepted authority chain and the separate Local, CI, Preview, and
 Production evidence predicates. Roadmap goals are planned behavior until the
 named implementation and evidence exist.
 
-**Decision:** Autograph has four layers.
+Arrusted separates four responsibilities.
 
 1. **Kernel** is a generic PostgreSQL runtime API compiled by Rust from
    app-owned manifests. PostgreSQL owns schema installation, row-version apply,
@@ -23,29 +29,25 @@ named implementation and evidence exist.
    auth/policy enforcement. Rust owns build-time validation, lowering,
    installation, generated artifacts, migrations, and parity tests; it is not
    the target request-time authority.
-2. **Libraries** are reusable accelerants. They may provide Rust helpers, TypeScript components, import scaffolds, review surfaces, generated-client helpers, and reference implementations. They may know kernel contracts. They must not know app-specific product semantics.
-3. **Domain blueprints** (extracted to [`withAutograph/model-home`](https://github.com/withAutograph/model-home)) own optional, app-agnostic domain vocabulary: starter `#AppManifest` CUE schemas, seed vocabulary, and integration recipes. Borrowable by >=2 apps; no I/O and no app workflow. They may know kernel/library contracts; they must not know app workflows.
-4. **Apps** own domain _workflow_. They compose schema and import the relevant domain identity policies unchanged, then own relation/lookup-create actions, product-specific confirmation thresholds, connectors, auth/routes, persistence, prompt guidance and overrides, integration glue, and UI composition. Reusable engines execute supplied policies without embedding domain orderings; reusable agent packages may own agent-type mechanics, tool contracts, and domain-neutral prompt scaffolding.
-
-Treat these as if they were separate repos where each layer imports only the layers below it.
+2. **Libraries** provide reusable clients, import tools and review components.
+   They use the kernel contract and leave domain decisions to the app.
+3. **Optional blueprints** supply reusable model vocabulary and seed data.
+   An app can also author all its models directly.
+4. **Apps** own workflows, identity, access policy, connectors, routes, user
+   interfaces and the instructions their agents follow. For example, the app
+   decides when a transfer needs confirmation.
 
 ### Repository layout
 
-**Decision:** directory names express ownership, not implementation language.
-
-- `apps/` holds deployable, app-owned code in any language.
-- `packages/kernel/` contains the distinct Rust/Postgres compiler, installer,
-  verifier, migration, and parity support; it is a Cargo crate,
-  but is not a peer utility package.
-- `packages/` holds every reusable unit, including Cargo-only Rust packages,
-  cross-language contracts, and private platform infrastructure. A Rust package
-  under `packages/` does not need a `package.json`; Cargo workspace membership
-  is its build identity.
-
-The repository has no root `crates/` directory. Reusable Rust packages live
-under `packages/` (for example `packages/kernel`, `packages/schema-compiler`,
-and `packages/contracts/typegen`). New reusable Rust code follows the same
-`packages/` rule; it does not recreate `crates/`.
+- [`app/`](../app/README.md) is the deployable starter. Consumer applications
+  keep their own schema, routes and deployment in their own projects.
+- [`packages/arrusted/arrusted/`](../packages/arrusted/arrusted/README.md)
+  defines the public package, its exports and CLI.
+- [`packages/kernel/`](../packages/kernel/src/lib.rs) defines Rust contracts and
+  validation. [`packages/schema-compiler/`](../packages/schema-compiler/src/lib.rs)
+  compiles manifests and generates the SQL runtime.
+- Reusable code lives under `packages/`. Cargo workspace membership identifies
+  Rust packages, including those without a `package.json`.
 
 ### Compiler And Runtime Authority
 
@@ -54,21 +56,16 @@ compiler, and PostgreSQL is the compiled execution target.
 
 - CUE is the first external authoring frontend. Equivalent Rust fixtures remain
   available for compiler and parity tests; neither is a request-time dependency.
-- Reusable domain blueprints live in [`withAutograph/model-home`](https://github.com/withAutograph/model-home)
-  as standalone `#AppManifest` CUE schemas and an optional `catalog.json`; an app
-  copies or selects that vocabulary in its own CUE package. TypeScript recipes
-  are not parallel persisted-schema authority.
+- A consumer that starts with a blueprint owns the resulting CUE package.
+  TypeScript recipes use the generated schema.
 - The compiler emits canonical `schema.json`, generated wire/client artifacts,
   deterministic SQL, install metadata, checksums, and drift assertions.
 - Raw app-authored SQL, ORM metadata, GraphQL schemas, frontend types, and YAML
   are not schema authority.
-- Generated SQL must run in Neon managed Postgres without true superuser, host
-  access, C extensions, privileged hooks, or an in-database Rust runtime.
-- During migration, the existing Rust runtime is the behavioral reference. An
-  operation changes authority only when its SQL function passes the same
-  black-box fixtures and application callers switch atomically.
-- Completion means no application request path depends on the Rust kernel
-  runtime. Rust remains compiler, installer, migration, and verification code.
+- Generated SQL must work on managed PostgreSQL without superuser rights,
+  host access, C extensions, privileged hooks or an in-database Rust runtime.
+  Rust builds and verifies artifacts. PostgreSQL executes data operations.
+  Use parity tests to check generated behavior against the contracts.
 - Apps own import policy, provider selection, target bindings, source identity,
   matching precedence and workflow even when persisted schema is compiled from
   CUE. Platform-maintained provider recipe factories may normalize supported
@@ -112,7 +109,10 @@ security, and actual command failures.
 
 **Decision:** the kernel uses opaque `app_id`, `customer_id`, and active schema revision for scoping. These scope ids are non-empty text, not SQL identifiers. They may come from external platform ids and must not derive physical table or column names.
 
-`app_id` is a platform-level scope. One `app_id` may host multiple mini-apps / UI surfaces (e.g., a comp-architecture surface and a people-analytics surface inside the same `apps/<platform>/`); they share kernel scope and may share models. Restricting which mini-app sees which models or change types is an app-level concern (route config, navigation, app-side authorization). The kernel does not infer mini-app scoping. RLS enforces the `(app_id, customer_id)` boundary; optional app-owned CUE authorization policies additionally compile into database-enforced model, field, and record grants. Route and navigation ownership remain app concerns.
+Several routes or views may share an `app_id` and models. The app decides which
+routes a person can open. PostgreSQL enforces the tenant boundary and, when
+declared, the app's model, field and record grants. Hiding a route or column
+does not revoke a data grant.
 
 **Decision:** multi-tenant isolation is enforced in Postgres with row-level
 security on `schema_revision`, `change_set`, and every model record/version
@@ -152,9 +152,8 @@ Reasons to extract:
 - **Avoid parallel implementations of the same business logic within one app or domain.** Two formatters, two validators, two change_type catalogs in the same app are drift waiting to happen. Centralize.
 - **App-wide domain policy.** Domain rules that apply across multiple flows in
   one app should become app-level shared code, not generic library code and not
-  flow-local code. For example, HC relation policy, identity ordering,
-  normalization, and lookup policy may be shared across CSV import, grid edits,
-  org-chart edits, and non-agent flows while still belonging to the HC app.
+  flow-local code. Share the same matching rules across CSV import, grid edits
+  and agent actions within an app.
 
 Reasons to wait — defer extraction until the second consumer:
 
@@ -220,6 +219,12 @@ deployment and recovery plan. Keep the source and release history available
 across development sessions. An agent continuing work on an existing app
 should use those records to identify the app and its target environment.
 
+The starter uses Better Auth. Existing applications can keep their own sign-in
+and supply trusted memberships. Use a dedicated Arrusted database, which may
+share a PostgreSQL server with other databases. Neither Neon nor Vercel is
+required. Check the [package guide](../packages/arrusted/arrusted/README.md)
+for identity configuration and the recovery limits of each mode.
+
 Publishing a package makes it available to consumers. Each app controls when
 to adopt it, regenerate artifacts, migrate its database and deploy its code.
 Verify each step independently. Rolling back a deployment can leave newer
@@ -268,12 +273,13 @@ client/domain model state must enter the same apply lifecycle. Do not add
 parallel save hooks, direct import apply endpoints, agent save endpoints,
 compatibility translators, or alternate data-write envelopes.
 
-Agents in a canvas work session stage values into the session overlay through
-the platform agent context; they have no apply, approval, revert or Save path.
-The kernel treats a context marked as agent as an agent on every app and
-refuses its canonical writes. A human reviews the staged changes and Save is
-the one canonical write: staged agent work a human saves is human-disposed
-and enters ordinary apply under the human's attribution.
+A connected Canvas agent stages changes. A person reviews them and saves under
+their own identity. That agent context cannot submit a canonical write or
+decide a draft. A server can separately bind an agent with its own membership
+and run provenance. Such agents default to drafts. Direct publication requires
+an allowed change type and operations under `agent_writes.allow_mainline`,
+along with applicable grants. Permission to publish a write does not authorize
+deciding a pending draft. See the [compiler guide](schema-compiler.md).
 
 The interactive CSV workspace's exact pending-Save recovery receipt is not a
 second write path or durable import session. It retains the same request for
@@ -297,6 +303,10 @@ Do not add event logs, prompt-derived status, side tables, or competing lifecycl
 ## Attribution Granularity
 
 **Decision:** attribution is per-change_set, not per-field. `change_set` carries `actor_id`, `source_kind`, `source_ref`, `change_type_id`, and free-text `notes`; every version row inherits this attribution via its `change_set_id`. Optional version-row `provenance jsonb` carries per-record metadata that doesn't earn its own column.
+
+A draft keeps its original proposer. The first decision records the deciding
+actor, outcome and time separately. Older decisions may lack this evidence.
+Never infer the reviewer from the proposer.
 
 Staged agent work in a canvas session that a human saves is human-disposed: the
 Save change set is the human's, with `source_kind = 'work_session'`, and carries
