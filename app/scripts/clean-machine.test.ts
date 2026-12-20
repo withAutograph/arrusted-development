@@ -292,6 +292,29 @@ async function verifyReviewLifecycle(
     .waitFor();
 }
 
+async function verifyAgentHandoff(page: Page) {
+  // Capture the installed starter's clipboard write inside this page only.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (prompt: string) => {
+          document.documentElement.dataset.agentPrompt = prompt;
+        },
+      },
+    });
+  });
+  const drafts = page.getByRole("checkbox", { name: "Show drafts" });
+  const copy = page.getByRole("button", { name: /^(Copy for agent|Copied)$/ });
+  const initial = await drafts.isChecked();
+  for (const shown of [initial, !initial]) {
+    await copy.click();
+    const prompt = await page.locator("html").getAttribute("data-agent-prompt");
+    expect(prompt).toContain(`session_id: ${new URL(page.url()).pathname.split("/").at(-1)}`);
+    expect(prompt).toContain(`include_pending_drafts: ${shown}`);
+    await drafts.click();
+  }
+}
+
 async function verifyFirstRun(
   origin: string,
   email: string,
@@ -333,6 +356,8 @@ async function verifyFirstRun(
     await button("Open canvas").click();
 
     const titleCell = (name: string) => page.getByRole("gridcell", { name, exact: true });
+    await titleCell(original).waitFor();
+    await verifyAgentHandoff(page);
     await titleCell(original).dblclick();
     const editor = page.getByLabel("Title", { exact: true }).filter({ visible: true }).first();
     await editor.fill(updated);

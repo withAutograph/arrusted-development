@@ -17,6 +17,7 @@ import { Bolt, ClipboardDocumentList, Comment } from "@autograph/icons";
 import { createLabelIndex, modelLabel, pluralLabel } from "@autograph/work-session-tools/labels";
 
 import { AddUnitButton, type NewUnit } from "./add-unit";
+import { CanvasHandoffContext } from "./agent-handoff";
 import { ReviewSurface, ReviewSwitch, useReview, type CanvasMode } from "./review-mode";
 import { CanvasPlane, onScreen, type PlaneFocus, type UnitView } from "./canvas-plane";
 import { ChartUnit, chartUnitTitle } from "./chart-unit";
@@ -293,6 +294,10 @@ function CanvasView({
   review: { drafts: CanvasDrafts; controller: DraftReviewController } | null;
 }) {
   const header = session.session!;
+  const handoff = useMemo(
+    () => ({ sessionId: header.id, asOf: header.as_of, includePendingDrafts: showDrafts }),
+    [header.id, header.as_of, showDrafts],
+  );
   const toast = useToast();
   const labels = useMemo(() => createLabelIndex(client.definition), [client.definition]);
   const [record, setRecord] = useState<Opened | null>(null);
@@ -863,7 +868,7 @@ function CanvasView({
               title={
                 showDrafts
                   ? "Showing saved drafts that wait for approval"
-                  : "Showing published data only"
+                  : "Hiding saved drafts that wait for approval. Staged session edits are still shown."
               }
             >
               <Checkbox
@@ -976,7 +981,7 @@ function CanvasView({
               />
             </>
           )}
-          {headerActions}
+          <CanvasHandoffContext value={handoff}>{headerActions}</CanvasHandoffContext>
         </div>
       </header>
       {draftsUnsupported ? (

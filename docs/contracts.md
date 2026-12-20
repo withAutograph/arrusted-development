@@ -1531,7 +1531,10 @@ The `view` in each successful answer reports `session_id`, `as_of`,
 `include_pending_drafts` and `includes_persisted_session_edits`. Draft inclusion
 describes the read scope even when no draft contributes. The tools use the
 session's stored date and cannot read the browser's local Show drafts setting
-or edits the browser has yet to send.
+or edits the browser has yet to send. The web Canvas header's Copy for agent
+prompt carries the active Show drafts value for those three reads and directs
+the agent to use the session's stored date. The prompt identifies the session
+by ID. A copy from the session menu still uses the plain session handoff.
 
 Tombstoned/ended records and archived/inactive custom fields mark affected
 entries, proposal changes and anchors `gone` (`record_gone` or `field_archived`).

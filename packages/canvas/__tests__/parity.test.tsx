@@ -12,10 +12,11 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
+import { CopySessionButton, formatAgentSessionPrompt } from "../agent-handoff";
 import { Canvas } from "../canvas";
 import { rangeMaxOffset, ChartUnit } from "../chart-unit";
 import {
@@ -558,6 +559,81 @@ describe("top bar", () => {
     // A fresh request id per gesture.
     const ids = calls.flatMap((call) => (call.request_id === undefined ? [] : [call.request_id]));
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("copies the active draft view and stored date from the Canvas header", async () => {
+    const memory = await parityMemory();
+    const onCopied = vi.fn();
+    const onOpenInBrowser = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Canvas
+        client={memory.client}
+        sessionId={paritySession}
+        headerActions={
+          <>
+            <CopySessionButton
+              sessionId={paritySession}
+              title="Q4 pay review"
+              mcpUrl=" https://example.test/mcp "
+              onCopied={onCopied}
+            />
+            <button type="button" onClick={onOpenInBrowser}>
+              Open in browser
+            </button>
+          </>
+        }
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Copy for agent" }));
+    const firstCopy = await navigator.clipboard.readText();
+    expect(firstCopy.split("\n")[0]).toBe(
+      `Open the current Canvas with open_canvas using session: ${paritySession}. MCP endpoint: https://example.test/mcp`,
+    );
+    expect(firstCopy).toContain(
+      `Use session_id: ${paritySession} and include_pending_drafts: true with describe_workspace, find_records, and aggregate.`,
+    );
+    expect(firstCopy).toContain("Use the session's stored as_of for reads (shown as 2026-10-01");
+    expect(firstCopy).toContain(
+      "Reads apply permitted staged edits already stored in the session. Unsent browser input stays in the browser.",
+    );
+    expect(firstCopy).not.toContain("Q4 pay review");
+
+    await user.click(screen.getByRole("checkbox", { name: "Show drafts" }));
+    const date = document.querySelector<HTMLButtonElement>("[data-as-of] button")!;
+    await user.click(date);
+    await user.click(await screen.findByRole("button", { name: /October 15/ }));
+    await waitFor(() =>
+      expect(document.querySelector("[data-as-of]")).toHaveAttribute("data-as-of", "2026-10-15"),
+    );
+
+    await user.click(screen.getByRole("button", { name: /^(Copied|Copy for agent)$/ }));
+    const secondCopy = await navigator.clipboard.readText();
+    expect(secondCopy).toContain("include_pending_drafts: false");
+    expect(secondCopy).toContain("Use the session's stored as_of for reads (shown as 2026-10-15");
+    expect(onCopied).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "Open in browser" }));
+    expect(onOpenInBrowser).toHaveBeenCalledOnce();
+  });
+
+  it("copies a plain session prompt from the session menu", async () => {
+    const memory = await parityMemory();
+    mount(memory.client);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Q4 pay review/ }));
+    await user.click(await screen.findByRole("button", { name: "Actions for Promotions 2027" }));
+    const list = screen.getByRole("list", { name: "Your sessions" });
+    await user.click(within(list).getByRole("button", { name: "Copy for agent" }));
+    const otherId = "00000000-0000-4000-8000-000000005200";
+    expect(await navigator.clipboard.readText()).toBe(
+      `Continue Canvas work session session_id: ${otherId} using open_canvas.`,
+    );
+    expect(
+      formatAgentSessionPrompt({ sessionId: otherId, mcpUrl: " https://example.test/mcp " }),
+    ).toBe(
+      `Continue Canvas work session session_id: ${otherId} using open_canvas. MCP endpoint: https://example.test/mcp`,
+    );
   });
 
   it("moves the session to another as-of date from the date picker", async () => {

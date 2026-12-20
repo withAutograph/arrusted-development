@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Button, useToast } from "@autograph/components";
 
 export type AgentSessionPromptInput = {
@@ -7,25 +7,45 @@ export type AgentSessionPromptInput = {
   mcpUrl?: string;
 };
 
+type CanvasHandoff = {
+  sessionId: string;
+  asOf: string;
+  includePendingDrafts: boolean;
+};
+
+/** Only the active Canvas header actions receive this view. */
+export const CanvasHandoffContext = createContext<CanvasHandoff | null>(null);
+
 /**
  * Formats a compact, host-agnostic prompt for resuming a Postgres-owned Canvas
  * `work_session` in any connected MCP host (Claude, Codex, Cursor, Antigravity).
  */
-export function formatAgentSessionPrompt({ sessionId, mcpUrl }: AgentSessionPromptInput): string {
+export function formatAgentSessionPrompt(input: AgentSessionPromptInput): string {
+  return formatPrompt(input, null);
+}
+
+function formatPrompt({ sessionId, mcpUrl }: AgentSessionPromptInput, view: CanvasHandoff | null) {
   const cleanId = sessionId.trim();
-  const base = `Continue Canvas work session session_id: ${cleanId} using open_canvas.`;
   const cleanUrl = mcpUrl?.trim();
-  return cleanUrl ? `${base} MCP endpoint: ${cleanUrl}` : base;
+  const endpoint = cleanUrl ? ` MCP endpoint: ${cleanUrl}` : "";
+  if (view?.sessionId !== cleanId) {
+    return `Continue Canvas work session session_id: ${cleanId} using open_canvas.${endpoint}`;
+  }
+  return [
+    `Open the current Canvas with open_canvas using session: ${cleanId}.${endpoint}`,
+    `Use session_id: ${cleanId} and include_pending_drafts: ${view.includePendingDrafts} with describe_workspace, find_records, and aggregate.`,
+    `Use the session's stored as_of for reads (shown as ${view.asOf} when copied).`,
+    "Reads apply permitted staged edits already stored in the session. Unsent browser input stays in the browser.",
+  ].join("\n");
 }
 
 /**
  * Compact 1-click shortcut for copying a Canvas session handoff prompt to the
  * clipboard. Designed for a web host's `Canvas` `headerActions` slot so
- * `<Canvas />` itself stays host-agnostic.
+ * the copied prompt includes that session's current read view.
  */
 export function CopySessionButton({
   sessionId,
-  title,
   mcpUrl,
   label = "Copy for agent",
   intent = "ghost",
@@ -37,6 +57,7 @@ export function CopySessionButton({
   size?: "xs" | "sm";
   onCopied?: () => void;
 }) {
+  const view = useContext(CanvasHandoffContext);
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -49,7 +70,7 @@ export function CopySessionButton({
   );
 
   const onCopy = useCallback(async () => {
-    const prompt = formatAgentSessionPrompt({ sessionId, title, mcpUrl });
+    const prompt = formatPrompt({ sessionId, mcpUrl }, view);
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
@@ -60,7 +81,7 @@ export function CopySessionButton({
     } catch {
       toast.warning("Could not copy to clipboard");
     }
-  }, [mcpUrl, onCopied, sessionId, title, toast]);
+  }, [mcpUrl, onCopied, sessionId, toast, view]);
 
   return (
     <Button intent={intent} size={size} onClick={() => void onCopy()}>
