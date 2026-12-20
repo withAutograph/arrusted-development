@@ -35,6 +35,7 @@ const schema: Schema = {
         { id: "f_budget", label: "Budget", type: "number", required: false },
         { id: "f_status", label: "Status", type: "text", required: false },
         { id: "f_rate", label: "Rate", type: "money_rate", required: false },
+        { id: "f_labels", label: "Labels", type: "text_list", required: false },
       ],
     },
     {
@@ -770,6 +771,55 @@ describe("draft-review canvas options", () => {
     expect(
       deleted.getByRole("cell", { name: "10025.00 CAD monthly" }).querySelector("s"),
     ).toBeNull();
+    expect(deleted.queryByText("(cleared)")).toBeNull();
+    expect(deleted.queryByText("→")).toBeNull();
+  });
+
+  it("keeps text list item boundaries in comparisons, clears and deletions", async () => {
+    const labels = (...value: string[]): FieldValue => ({ type: "text_list", value });
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const base = draft.records[0]!;
+    const change = (recordId: string, before: FieldValue, after: FieldValue | null) => ({
+      ...base,
+      record_id: recordId,
+      version_id: `v-${recordId}`,
+      fields: [{ field_id: "f_labels", before, after }],
+    });
+    draft.records = [
+      change("comma", labels("North, South"), labels("North", "South")),
+      change(
+        "escapes",
+        labels('A "quote"'),
+        labels("two  spaces", "back\\slash", "\tline\n", "\u00a0"),
+      ),
+      change("empty", labels(""), labels()),
+      change("clear", labels("Label"), null),
+      { ...change("delete", labels("North, South", ""), null), after_tombstones_record: true },
+    ];
+
+    mount(fakeClient({ 1: draft }), { config: { cardPerDraft: true } });
+    const row = async (id: string) =>
+      within((await screen.findByText(`m_project:${id}`)).closest("tr")!);
+    const cases = [
+      ["comma", '"North, South"', '"North", "South"'],
+      [
+        "escapes",
+        String.raw`"A \"quote\""`,
+        String.raw`"two  spaces", "back\\slash", "\tline\n", "\u00a0"`,
+      ],
+      ["empty", '""', "·"],
+      ["clear", '"Label"', "(cleared)"],
+    ] as const;
+    for (const [id, before, after] of cases) {
+      const rendered = await row(id);
+      expect(rendered.getByText(before, { normalizer: (text) => text }).tagName).toBe("S");
+      expect(rendered.getByText(after, { normalizer: (text) => text })).toBeTruthy();
+    }
+    expect((await row("escapes")).getByText("→").parentElement?.style.whiteSpace).toBe("pre");
+
+    const deleted = await row("delete");
+    expect(deleted.getByText("Delete record")).toBeTruthy();
+    expect(deleted.getByRole("cell", { name: '"North, South", ""' }).querySelector("s")).toBeNull();
     expect(deleted.queryByText("(cleared)")).toBeNull();
     expect(deleted.queryByText("→")).toBeNull();
   });

@@ -1232,7 +1232,8 @@ shows the previous values supplied by the diff. A version without a lifecycle
 label or visible field changes stays in Review with the message “No visible
 field differences”. A field clear retains its field
 diff. Review cards order the change type's declared fields first and include
-every additional field supplied in the diff. Stock Review cells show money
+every additional field supplied in the diff. Stock Review quotes text list
+items so punctuation and whitespace remain part of the correct item. Stock Review cells show money
 rates with the exact decimal amount, currency code and period, including the
 previous rate on a deletion.
 
