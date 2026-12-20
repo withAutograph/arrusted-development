@@ -1,0 +1,79 @@
+# Compose a page with Arrusted UI
+
+Import the components below from `arrusted/ui`. The starter's global
+`app/styles.css` already includes `@import "arrusted/ui/styles.css";`. Reuse the
+shared variants and tokens. Put interactive state and callbacks in a client
+component within the section.
+
+## Review records
+
+Use `RecordList` and `RecordListDetailLayout` when each row needs an identity,
+secondary context, and status beside the selected record's evidence. Keep
+selection in section state so Back can clear it and the detail follows it.
+
+```tsx
+"use client";
+
+import { useState } from "react";
+import { RecordDetailPanel, RecordList, RecordListDetailLayout, Tag } from "arrusted/ui";
+import { sampleRequests } from "./sample-data";
+
+export function RequestReview() {
+  const [selectedId, setSelectedId] = useState<string>();
+  const selected = sampleRequests.find((request) => request.id === selectedId);
+
+  return (
+    <RecordListDetailLayout
+      selectedId={selectedId}
+      hasSelection={Boolean(selected)}
+      onBack={() => setSelectedId(undefined)}
+      list={
+        <RecordList
+          ariaLabel="Requests"
+          items={sampleRequests.map(({ id, name, owner, status }) => ({
+            id,
+            primary: name,
+            secondary: owner,
+            trailing: <Tag label={status} />,
+          }))}
+          emptyState="No requests to review."
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+        />
+      }
+      detail={
+        selected ? (
+          <RecordDetailPanel title={selected.name} sections={selected.sections} />
+        ) : (
+          <p>Choose a request to see its details.</p>
+        )
+      }
+    />
+  );
+}
+```
+
+Each sample request has a stable string `id`, `name`, `owner`, `status`, and
+`sections` typed as `RecordDetailPanelSectionSpec[]`. For tabular comparison,
+use `DataTable` with `columns`, `rows` and a stable `getRowId`. Connect
+`selectedRowId` and `onRowSelect` to the same selection state when opening detail.
+
+## Collect input
+
+Use `SchemaFormComposition` for a structured form. Pass a
+`spec={{ type: "schema_form", config: { fields, submitLabel: "Add request" } }}`
+and feed values and validation messages back through `fields` after
+`onFieldChange`. Wire `onSubmit` to a visible result and supply `onReset` if
+you offer a reset. For one or two inputs, use `FieldFrame`, `TextField` and
+`Button` in a semantic form.
+
+## Summarize a workflow
+
+Start with `PageHeader`, a `KpiCard` for each measure the person needs, and a
+primary list or `DataTable`. Pair a label with its value, for example
+`<KpiCard title="Open requests" value={openRequests.length} />`. Keep counts
+and details derived from the same data so a simulated change updates both.
+
+In a prototype, keep rows in `features/<section>/sample-data.ts` and writes in
+memory. Label consequential actions as simulated. Connect real reads and
+writes through `add-section` after the builder says to implement the workflow.

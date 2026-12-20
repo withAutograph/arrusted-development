@@ -4,9 +4,6 @@ Use when the builder says "I want a page that stores this, shows that, and lets
 me do X" and needs a board, a dashboard, a guided form, or a view across
 tables. Table pages already support ordinary record creation and CSV import.
 
-> Components & styles: import shared UI primitives, compositions, and grids from
-> `arrusted/ui` (with `@import "arrusted/ui/styles.css";` in `app/styles.css`).
-
 ## Custom-page participation (One App, Two Doors)
 
 Custom pages and Canvas are two doors into the **same app and same data**:
@@ -48,10 +45,11 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   only thing stopping them.
 - For editing an existing record, link to its table in Canvas
   (`/tables/<model>`) rather than rebuilding a record editor.
-- Design: read `../../design-app/references/information-composition.md` and
-  `../../design-app/references/interactions.md`. Use semantic HTML (labeled
-  inputs, real buttons, tables for tabular data) and the existing classes in
-  `app/styles.css`; add a class only when nothing fits.
+- Start with the shared [UI composition examples](../../design-app/references/ui-composition.md),
+  [information composition guidance](../../design-app/references/information-composition.md)
+  and [interaction guidance](../../design-app/references/interactions.md).
+  When turning a prototype into a real page, keep its reviewed layout and
+  interactions as you connect the generated operations.
 - Follow the record entry panel's status feedback with `role="status"` for
   success and `role="alert"` for errors. Use words the builder would use.
 

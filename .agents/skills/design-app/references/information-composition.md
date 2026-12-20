@@ -70,12 +70,10 @@ task rather than filling cards or copying another page's layout.
 
 ## The app's existing look is the visual foundation
 
-Use what the app already has: Canvas for seeing and editing a table's rows,
-and for custom pages semantic HTML with the classes in `app/styles.css`,
-following the Overview page. Ordinary layout, data mapping and state wiring
-are composition, not new design. (The shared component library in
-`packages/design-systems/core` is not wired into the starter yet; do not add it
-without the builder's go-ahead.)
+Use Canvas for seeing and editing real table rows. For custom pages, start
+with the [UI composition examples](ui-composition.md) and use semantic HTML
+and `app/styles.css` for surrounding layout. Follow the app's existing look
+while wiring the data and interactions the task needs.
 
 If a capability is genuinely missing: adapt with what exists, tell the builder
 what you could not show, and keep any new class in `styles.css` small and
