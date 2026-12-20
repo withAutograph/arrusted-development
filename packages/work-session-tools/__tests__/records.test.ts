@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { KernelFailure } from "../../kernel-client/postgres";
 import { mapImportCsv, readImportCsv } from "../import/csv";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
@@ -63,8 +64,8 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     const fake = fakeContext(({ operation, input: callInput }) => {
       if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
       if (operation === "kernel_data_query") {
-        const eqVal = (callInput.where as { value: string }[])[0]?.value;
-        return eqVal === "row-1" ? [{ record_id: existingId }] : [];
+        expect(callInput.where).toEqual([{ field: "code", op: "in", value: ["row-1", "row-2"] }]);
+        return [{ record_id: existingId, values: { code: { type: "text", value: "row-1" } } }];
       }
       return { id: 42 };
     });
@@ -103,6 +104,98 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(writes[1]?.record_key).toBeUndefined();
     expect(writes[1]?.new_record_id).toBeTruthy();
   });
+  test.each(["unsupported", "truncated", "unusable projection"])(
+    "uses row lookups for a %s text key batch and excludes explicit IDs",
+    async (failure) => {
+      const existingId = "00000000-0000-4000-8000-000000000099";
+      const explicitId = "00000000-0000-4000-8000-000000000098";
+      const fallback = { record_id: existingId };
+      const fake = fakeContext(({ operation, input: callInput }) => {
+        if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+        if (operation !== "kernel_data_query") return { id: 42 };
+        const [filter] = callInput.where as { op: string; value: unknown }[];
+        if (filter?.op === "in") {
+          if (failure === "unsupported")
+            throw new KernelFailure({
+              code: "contract_validation_failed",
+              message: "Contract validation failed",
+              details: [
+                {
+                  code: "sql_contract_validation_failed",
+                  message: "unsupported query operator or value",
+                },
+              ],
+            });
+          return failure === "truncated" ? [fallback, fallback, fallback] : [fallback];
+        }
+        return filter?.value === "existing" ? [fallback] : [];
+      });
+      const preview = await applyRecordImport(
+        uniqueDefinition,
+        fake.context,
+        {
+          ...input,
+          matchBy: "code",
+          rows: [
+            { values: { code: "existing" } },
+            { recordId: explicitId, values: { owner: "Explicit" } },
+            { values: { code: "new", owner: "New" } },
+          ],
+        },
+        { preview: true },
+      );
+      expect(
+        fake.calls
+          .filter(({ operation }) => operation === "kernel_data_query")
+          .map(({ input }) => input.where),
+      ).toEqual([
+        [{ field: "code", op: "in", value: ["existing", "new"] }],
+        [{ field: "code", op: "eq", value: "existing" }],
+        [{ field: "code", op: "eq", value: "new" }],
+      ]);
+      expect(preview.input.rows.map((row) => row.recordId)).toEqual([
+        existingId,
+        explicitId,
+        undefined,
+      ]);
+    },
+  );
+
+  test("keeps non-text unique fields on the row lookup path", async () => {
+    const model = definition.models[0];
+    const numericDefinition = {
+      ...definition,
+      models: [
+        {
+          ...model,
+          fields: model.fields.map((field) =>
+            field.id === "score" ? { ...field, is_unique: true } : field,
+          ),
+        },
+      ],
+    };
+    const existingId = "00000000-0000-4000-8000-000000000099";
+    const fake = fakeContext(({ operation, input: callInput }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation !== "kernel_data_query") return { id: 42 };
+      const [filter] = callInput.where as { op: string; value: unknown }[];
+      expect(filter?.op).toBe("eq");
+      return filter?.value === "12" ? [{ record_id: existingId }] : [];
+    });
+    const result = await applyRecordImport(
+      numericDefinition,
+      fake.context,
+      {
+        ...input,
+        matchBy: "score",
+        rows: [{ values: { score: "12" } }, { values: { score: "21", owner: "New" } }],
+      },
+      { preview: true },
+    );
+    expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(2);
+    expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined]);
+  });
+
   test("refuses legacy externalKey, non-unique matchBy, duplicate and empty match values, duplicate destinations, malformed dates, oversized imports", () => {
     expect(() =>
       prepareRecordImport(uniqueDefinition, {
