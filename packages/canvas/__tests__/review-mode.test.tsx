@@ -195,6 +195,15 @@ describe("Review mode", () => {
     const unresolved = "id-without-a-name";
     const createdAt = "2026-01-01T02:10:00Z";
     const decidedAt = "2026-01-01T10:31:00Z";
+    const localTime = (value: string) =>
+      new Date(value).toLocaleString("en-US", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short",
+      });
     const decisions = new Map<number, ChangeSetDecision>([
       [knownApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
       [secondApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
@@ -270,13 +279,10 @@ describe("Review mode", () => {
     expect(namesShown).toHaveLength(2);
     const namedCard = namesShown[0]!.closest<HTMLElement>("[data-card]")!;
     expect(within(namedCard).getByText("Change by Ravi Patel")).toBeTruthy();
-    expect(within(namedCard).getByText("Jan 1, 2026, 2:10 AM UTC")).toBeTruthy();
-    expect(within(namedCard).getByText("Jan 1, 2026, 10:31 AM UTC")).toBeTruthy();
-    expect(
-      cards()
-        .filter((card) => !card.querySelector("[data-recorded-decision]"))
-        .every((card) => !card.textContent?.includes("UTC")),
-    ).toBe(true);
+    for (const card of cards()) {
+      expect(within(card).getByText(localTime(createdAt))).toBeTruthy();
+    }
+    expect(within(namedCard).getByText(localTime(decidedAt))).toBeTruthy();
     expect(namedCard.querySelector("[data-recorded-decision] time")?.getAttribute("datetime")).toBe(
       decidedAt,
     );
@@ -294,8 +300,8 @@ describe("Review mode", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Rejected" }));
     const replacedLabel = await screen.findByText("Replaced", { exact: true });
     const replacedCard = replacedLabel.closest<HTMLElement>("[data-card]")!;
-    expect(within(replacedCard).getByText("Jan 1, 2026, 2:10 AM UTC")).toBeTruthy();
-    expect(within(replacedCard).getByText("Jan 1, 2026, 10:31 AM UTC")).toBeTruthy();
+    expect(within(replacedCard).getByText(localTime(createdAt))).toBeTruthy();
+    expect(within(replacedCard).getByText(localTime(decidedAt))).toBeTruthy();
     expect(replacedLabel.parentElement?.querySelector("time")?.getAttribute("datetime")).toBe(
       decidedAt,
     );

@@ -141,7 +141,6 @@ const historyTimeFormat = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   hour: "numeric",
   minute: "2-digit",
-  timeZone: "UTC",
   timeZoneName: "short",
 });
 
@@ -166,13 +165,6 @@ function RecordedDecision({
     </div>
   );
 }
-
-const savedAtFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
 
 export function CardView(props: {
   card: ApprovalCard;
@@ -225,7 +217,7 @@ export function CardView(props: {
   const decision = card.kind === "named" && card.status !== "draft" ? card.decision : undefined;
   const savedAt =
     card.kind === "named" && card.created_at !== undefined
-      ? (decision ? historyTimeFormat : savedAtFormat).format(new Date(card.created_at))
+      ? historyTimeFormat.format(new Date(card.created_at))
       : null;
   const note = card.kind === "named" ? (card.note ?? null) : null;
   // A per-draft card names its author in the title and its models in the meta
