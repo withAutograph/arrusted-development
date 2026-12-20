@@ -576,7 +576,7 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           {note}
         </span>,
       );
-    if (replacedYours(entry) && !pendingLink(entry.field_id))
+    if (replacedYours(entry))
       notes.push(
         <span
           key="replaced"
@@ -584,7 +584,9 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           data-replaced-yours
         >
           <span className="text-[var(--color-text-secondary)]">
-            Agent replaced your {format(entry.field_id, entry.replaced?.value) ?? "empty value"}
+            {pendingLink(entry.field_id)
+              ? "Agent replaced your edit"
+              : `Agent replaced your ${format(entry.field_id, entry.replaced?.value) ?? "empty value"}`}
           </span>
           <Button
             disabled={restoring}

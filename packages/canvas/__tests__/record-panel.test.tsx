@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { CanvasClient } from "../client";
@@ -151,4 +151,31 @@ it("names the staged, original, replaced and current owner in the panel", async 
     expect(panel).toHaveTextContent("Changed since the edit: now Tomás Lindqvist");
   });
   for (const n of [1, 2, 3, 4]) expect(panel).not.toHaveTextContent(personId(n));
+});
+
+it("restores a replaced link even while its title read is pending", async () => {
+  const scenario = gridMemory(1);
+  const { client } = scenario;
+  await stageAs(client.session, [change(1, "f_owner", link(personId(3)))]);
+  await stageAs(scenario.asAgent(turns.first), [change(1, "f_owner", link(personId(2)))]);
+  const list = client.data.list.bind(client.data);
+  const names = Promise.withResolvers<void>();
+  const reading = vi.fn();
+  vi.spyOn(client.data, "list").mockImplementation(async (modelId, query) => {
+    if (modelId === person.id) {
+      reading();
+      await names.promise;
+    }
+    return list(modelId, query);
+  });
+  const panel = await mount(client);
+  try {
+    await waitFor(() => expect(reading).toHaveBeenCalled());
+    expect(panel).not.toHaveTextContent("Agent replaced your Unknown record");
+    fireEvent.click(within(panel).getByRole("button", { name: "Restore yours" }));
+    await waitFor(() => expect(panel.querySelector("[data-replaced-yours]")).toBeNull());
+  } finally {
+    names.resolve();
+  }
+  await within(panel).findByText("Priya Natarajan");
 });
