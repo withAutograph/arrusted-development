@@ -464,6 +464,16 @@ const draft = await agentOps.apply({
   that identifies those tables during upgrade.
 - Update undo automation to pass `--accept-data-loss` (or `acceptDataLoss: true`
   to `undo`) only after an operator confirms the snapshot restore and its impact.
+- **Outstanding direct creates with automatic IDs.** Before replacing an older
+  client, resolve requests whose receipts are missing. The updated client derives
+  automatic IDs independently of the schema version. A request sent under the
+  old rule can return `idempotency_conflict` when retried under the new rule. To
+  recover the receipt, replay the original request with the original client and
+  SDK while they are compatible with the active schema, or pass the original UUID
+  as `options.id` in the updated client. Keep the original key, effective date,
+  values, metadata, provenance and actor. If neither recovery path is available,
+  verify whether the original write committed. Never retry an unresolved create
+  with a fresh key. Existing IDs are preserved.
 - Replace `installGeneratedAppProduction({ customerId, ...options })` from
   `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
   Pass every tenant in the installation's scope when they share an app and
