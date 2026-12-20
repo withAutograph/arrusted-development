@@ -9,7 +9,7 @@ import type { WorkSessionRequest } from "@autograph/generated-app-runtime/data";
 import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 
 import { Canvas } from "../canvas";
-import type { CanvasClient } from "../client";
+import type { CanvasClient, CanvasRecord } from "../client";
 import {
   addUnit,
   freeSlot,
@@ -845,6 +845,35 @@ describe("Canvas", () => {
     pane = await screen.findByRole("dialog", { name: "Comments" });
     expect(await within(pane).findByText(/Client portal/u)).toBeInTheDocument();
     expect(within(pane).queryByText(/Customer portal/u)).toBeNull();
+  });
+
+  it("waits for the new as-of title in the Comments pane when the session moves dates", async () => {
+    const { client } = canvasMemory();
+    await send(client.session, {
+      operation: "thread_open",
+      thread_id: threadIds.cell,
+      anchor: { model_id: "m_project", record_id: projectId(2), field_id: "f_budget" },
+    });
+    mount(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Comments, 1" }));
+    const pane = within(await screen.findByRole("dialog", { name: "Comments" }));
+    await pane.findByText("Customer portal · Budget");
+
+    const pending = Promise.withResolvers<CanvasRecord[]>();
+    const list = client.data.list.bind(client.data);
+    vi.spyOn(client.data, "list").mockImplementation((modelId, input) =>
+      modelId === "m_project" && input.asOf === "2026-10-15"
+        ? pending.promise
+        : list(modelId, input),
+    );
+    fireEvent.click(document.querySelector<HTMLButtonElement>("[data-as-of] button")!);
+    fireEvent.click(await screen.findByRole("button", { name: /October 15/u }));
+
+    await pane.findByText("… · Budget");
+    expect(pane.queryByText("Customer portal · Budget")).toBeNull();
+
+    await act(async () => pending.resolve([{ id: projectId(2), name: "Client portal" }]));
+    await pane.findByText("Client portal · Budget");
   });
 
   it("toasts staged values changed underneath by someone else; Review opens the log at them", async () => {

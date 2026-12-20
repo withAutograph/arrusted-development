@@ -127,13 +127,20 @@ export function useRecordNames(
   refs: readonly RecordRef[],
   { overlay = true }: { overlay?: boolean } = {},
 ) {
-  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
-  /** Keys the last completed read covered: named or not, they are no longer loading. */
-  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const wanted = JSON.stringify([...new Set(refs.map((ref) => JSON.stringify(ref)))].toSorted());
   const sessionId = session.session?.id ?? null;
   const asOf = session.session?.as_of ?? null;
+  const scope = useMemo(
+    () => ({ client, sessionId, asOf, overlay }),
+    [client, sessionId, asOf, overlay],
+  );
+  const [read, setRead] = useState<{
+    scope: typeof scope;
+    names: ReadonlyMap<string, string>;
+    settled: ReadonlySet<string>;
+  }>();
   useEffect(() => {
+    const { client, sessionId, asOf, overlay } = scope;
     if (sessionId === null || asOf === null) return;
     const parsed = (JSON.parse(wanted) as string[]).map(
       (ref) => JSON.parse(ref) as [string, RelationKey],
@@ -146,23 +153,28 @@ export function useRecordNames(
       parsed,
     ).then((found) => {
       if (!live) return;
-      setNames(found);
-      setSettled(new Set(parsed.map(([modelId, key]) => recordNameKey(modelId, key))));
+      setRead({
+        scope,
+        names: found,
+        settled: new Set(parsed.map(([modelId, key]) => recordNameKey(modelId, key))),
+      });
     });
     return () => {
       live = false;
     };
-  }, [client, sessionId, asOf, wanted, overlay, session.generation]);
+  }, [scope, wanted, session.generation]);
+  // Retain names during refreshes within the same scope. A new scope starts loading on render.
+  const current = read?.scope === scope ? read : undefined;
   return useMemo(
     () =>
       Object.assign(
         (modelId: string, value: string, type: RelationKey["type"] = "record_id") =>
-          names.get(recordNameKey(modelId, { type, value })),
+          current?.names.get(recordNameKey(modelId, { type, value })),
         {
           settled: (modelId: string, value: string, type: RelationKey["type"] = "record_id") =>
-            settled.has(recordNameKey(modelId, { type, value })),
+            current?.settled.has(recordNameKey(modelId, { type, value })) ?? false,
         },
       ),
-    [names, settled],
+    [current],
   );
 }
