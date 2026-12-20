@@ -1578,14 +1578,13 @@ export function createDataClient<const D extends DataDefinition>(
       (typeof input.changeTypeId !== "string" || !input.changeTypeId.trim())
     )
       invalid("changeTypeId must be a non-empty string");
-    if (
-      typeof input.idempotencyKey !== "string" ||
-      !input.idempotencyKey.trim() ||
-      !Array.isArray(input.writes) ||
-      input.writes.length < 1 ||
-      input.writes.length > 100
-    )
-      invalid("write envelope");
+    if (typeof input.idempotencyKey !== "string" || !input.idempotencyKey.trim())
+      invalid("idempotencyKey must be a non-empty string");
+    if (!Array.isArray(input.writes) || input.writes.length < 1)
+      invalid("writes must be a non-empty array");
+    const maxWrites = 100;
+    if (input.writes.length > maxWrites)
+      invalid(`requested ${input.writes.length} writes, exceeding the limit of ${maxWrites}`);
     const intents = input.writes.map((write) => {
       const intent = preparedWrites.get(write);
       if (

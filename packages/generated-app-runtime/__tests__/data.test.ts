@@ -931,6 +931,54 @@ test("filters and sorts numeric values in PostgreSQL, pages stably, and counts i
   await expect(operations.asset.list({ ...query, offset: 10001 })).rejects.toThrow();
 });
 
+test("checks generated write request limits before opening a database transaction", async () => {
+  const receipt = { id: 1, schema_revision_id: "1" };
+  const call = vi
+    .fn()
+    .mockResolvedValueOnce({
+      schema_revision_id: "1",
+      schema: { version: definition.schemaVersion },
+    })
+    .mockResolvedValueOnce(receipt);
+  const authorize = vi.fn(async () => {});
+  const ops = createOperations({
+    scope: { appId: "asset-register", customerId: "local-demo" },
+    authorize,
+    transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
+  });
+  const writes = Array.from({ length: 101 }, (_, index) =>
+    ops.asset.writes.create({ title: `Boundary asset ${index}` }),
+  );
+  await expect(
+    ops.apply({ ...options("at-limit"), writes: writes.slice(0, 100) }),
+  ).resolves.toEqual(receipt);
+  expect(call.mock.calls.map(([operation]) => operation)).toEqual([
+    "kernel_read_active_schema_revision",
+    "kernel_apply_change_set",
+  ]);
+  expect(call.mock.calls[1]?.[1].writes).toHaveLength(100);
+  call.mockClear();
+  authorize.mockClear();
+
+  const keyError = "idempotencyKey must be a non-empty string";
+  const writesError = "writes must be a non-empty array";
+  for (const [request, message] of [
+    [{ ...options("over-limit"), writes }, "requested 101 writes, exceeding the limit of 100"],
+    [{ effectiveStart: asOf, writes }, keyError],
+    [{ ...options("   "), writes }, keyError],
+    [{ ...options("missing-writes") }, writesError],
+    [{ ...options("empty-writes"), writes: [] }, writesError],
+    [{ ...options("invalid-writes"), writes: "invalid" }, writesError],
+  ] as const) {
+    const input = request as Parameters<typeof ops.apply>[0];
+    const error = new Error(`contract_validation_failed: ${message}`);
+    await expect(ops.apply(input)).rejects.toThrow(error);
+    await expect(ops.drafts.replace(1, input)).rejects.toThrow(error);
+  }
+  expect(authorize).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+});
+
 test("rolls back a valid sibling when another write violates a database constraint", async () => {
   await expect(
     operations.apply({
