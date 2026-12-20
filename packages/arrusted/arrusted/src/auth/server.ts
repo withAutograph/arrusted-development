@@ -181,10 +181,11 @@ export async function setPersonRoles(
   const { email, organizationId } = validatePersonScope(input);
   const roles = explicitDataRoles(input.roles);
   const database = bindPoolToSearchPath(input.database, input.authSchema);
+  // A scalar subquery rejects ambiguous case variants before changing either member.
   const updated = await database.query(
     `update "member" set arrusted_roles = $3::text[]
        where "organizationId" = $1
-         and "userId" = (select "id" from "user" where lower("email") = $2 limit 1)`,
+         and "userId" = (select "id" from "user" where lower("email") = $2)`,
     [organizationId, email, roles],
   );
   if (!updated.rowCount) {

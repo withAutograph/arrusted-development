@@ -1500,14 +1500,11 @@ async function bindRuntime(
            and k.principal_name = $1::name
            and k.app_id = $2
            and k.customer_id = $3
-           and (
-             k.role <> $4
-             or not exists (
-               select 1 from ${quote(authSchema)}.member m
-               where m."userId" = k.actor_id and m."organizationId" = k.customer_id
-             )
+           and not exists (
+             select 1 from ${quote(authSchema)}.member m
+             where m."userId" = k.actor_id and m."organizationId" = k.customer_id
            )`,
-        [input.runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, kernelRole],
+        [input.runtimeRole, artifact.schema.app_id, artifact.schema.customer_id],
       );
       await client.query(
         `update ${quote(authSchema)}.member set "userId"="userId" where "organizationId"=$1`,

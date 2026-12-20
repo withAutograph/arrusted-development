@@ -15,7 +15,9 @@ set search_path = pg_catalog, public
 as $membership$
 declare
   actor text;
-  role_name text;
+  assigned_actor text;
+  explicit_roles jsonb;
+  assigned_roles text[];
   selected_roles text[];
   declared_roles jsonb;
 begin
@@ -24,35 +26,36 @@ begin
     or tg_nargs not in (3, 4) then
     raise exception 'Invalid membership trigger binding';
   end if;
-  if tg_op <> 'DELETE' and new."organizationId" is distinct from tg_argv[2]
-    and to_jsonb(new)->>'arrusted_roles' is not null then
-    raise exception 'Cannot assign data roles outside the configured organization';
+  if tg_op <> 'DELETE' then
+    -- Other installations sharing this function may not have the column yet.
+    explicit_roles := nullif(to_jsonb(new)->'arrusted_roles', 'null'::jsonb);
+    if new."organizationId" = tg_argv[2] then
+      assigned_actor := new."userId";
+    elsif explicit_roles is not null then
+      raise exception 'Cannot assign data roles outside the configured organization';
+    end if;
   end if;
-  role_name := case when tg_nargs = 4 then tg_argv[3] else 'member' end;
+  if explicit_roles is null then
+    assigned_roles := array[case when tg_nargs = 4 then tg_argv[3] else 'member' end];
+  else
+    assigned_roles := array(select jsonb_array_elements_text(explicit_roles));
+    declared_roles := public.kernel_policy_active_snapshot(tg_argv[1], tg_argv[2])#>'{policy,roles}';
+    if cardinality(assigned_roles) = 0 or exists (
+      select from unnest(assigned_roles) requested(id)
+      where not exists (
+        select from jsonb_array_elements(declared_roles) declared
+        where declared->>'id' = requested.id
+      )
+    ) then
+      raise exception 'Choose data roles declared in the active application schema. Member % has roles %. Before retiring a role, declare both roles and reassign members with people set-role.', assigned_actor, assigned_roles;
+    end if;
+  end if;
+  -- A moved membership revokes the previous actor and projects the new one.
   for actor in select distinct value from unnest(array[
     case when tg_op <> 'INSERT' and old."organizationId" = tg_argv[2] then old."userId" end,
-    case when tg_op <> 'DELETE' and new."organizationId" = tg_argv[2] then new."userId" end
+    assigned_actor
   ]) value where value is not null loop
-    -- Each actor has at most one membership here. An update may move the
-    -- membership, so revoke the old actor as well as projecting the new one.
-    selected_roles := '{}';
-    if tg_op <> 'DELETE' and new."organizationId" = tg_argv[2] and new."userId" = actor then
-      if to_jsonb(new)->>'arrusted_roles' is null then
-        selected_roles := array[role_name];
-      else
-        selected_roles := array(select jsonb_array_elements_text(to_jsonb(new)->'arrusted_roles'));
-        declared_roles := public.kernel_policy_active_snapshot(tg_argv[1], tg_argv[2])#>'{policy,roles}';
-        if cardinality(selected_roles) = 0 or exists (
-          select from unnest(selected_roles) requested(id)
-          where not exists (
-            select from jsonb_array_elements(declared_roles) declared
-            where declared->>'id' = requested.id
-          )
-        ) then
-          raise exception 'Choose data roles declared in the active application schema. Member % has roles %. Before retiring a role, declare both roles and reassign members with people set-role.', actor, selected_roles;
-        end if;
-      end if;
-    end if;
+    selected_roles := case when actor = assigned_actor then assigned_roles else '{}'::text[] end;
     update public.kernel_actor_membership k set active = false, bound_at = now()
       where k.principal_name = tg_argv[0]::name and k.app_id = tg_argv[1] and k.customer_id = tg_argv[2]
         and k.actor_id = actor and k.actor_kind = 'human' and k.fence_generation = 0

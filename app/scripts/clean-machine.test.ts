@@ -1167,6 +1167,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         /declared in the active.*Member .*unknown.*people set-role/,
       );
       expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+      // Imported accounts may have addresses differing only by case.
+      const accounts = new Pool({ connectionString: ownerDatabaseUrl });
+      try {
+        await accounts.query(
+          `update auth_crm."user" set email='BOB@acme.test' where email='alice@acme.test'`,
+        );
+        expect(() => setRoles("bob@acme.test", "crm_user", "observer")).toThrow(
+          /more than one row/,
+        );
+        expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+        expect(await activeRoles("BOB@acme.test")).toEqual(["crm_user"]);
+        await accounts.query(
+          `update auth_crm."user" set email='alice@acme.test' where email='BOB@acme.test'`,
+        );
+      } finally {
+        await accounts.end();
+      }
       setRoles("bob@acme.test", "observer", "crm_user");
       expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
       runClean(path.join(consumerDir, "node_modules/.bin/arrusted"), ["migrate"], {
