@@ -902,6 +902,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
             app_id: AppId::from("core_app"),
             customer_id: CustomerId::from("customer_activity"),
             model_id: None,
+            model_ids: vec![],
             limit: Some(10),
             statuses: vec![],
             source_kinds: vec![],
@@ -925,6 +926,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
         app_id: AppId::from("core_app"),
         customer_id: db.customer_id.clone(),
         model_id: Some(ModelId::from("company")),
+        model_ids: vec![],
         limit: None,
         statuses: vec![ChangeSetStatus::Mainline],
         source_kinds: vec!["revert".to_string()],
@@ -1002,6 +1004,7 @@ fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
         app_id: AppId::from("core_app"),
         customer_id: db.customer_id.clone(),
         model_id: None,
+        model_ids: vec![],
         limit: Some(25),
         statuses: vec![],
         source_kinds: vec![],
@@ -1040,6 +1043,17 @@ fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
     .expect("model-scoped activity including the older entries");
     assert_eq!(filtered, expected);
 
+    request.model_id = None;
+    request.model_ids = vec![ModelId::from("company"), ModelId::from("employee")];
+    request.limit = Some(100);
+    let union: Vec<RecentActivityEntry> = call_generated_sql(
+        &mut db.client,
+        GeneratedSqlFunction::RecentActivity,
+        &request,
+    )
+    .expect("an overlapping change appears once, in publication order");
+    assert_eq!(union, all_entries);
+    request.model_ids = vec![ModelId::from("company")];
     request.limit = Some(1);
     let first: Vec<RecentActivityEntry> = call_generated_sql(
         &mut db.client,
@@ -1058,6 +1072,7 @@ fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
     .expect("no matching activity for a declared model");
     assert!(empty.is_empty());
 
+    request.model_ids.clear();
     request.model_id = Some(ModelId::from("unknown"));
     let error = call_generated_sql::<Vec<RecentActivityEntry>>(
         &mut db.client,

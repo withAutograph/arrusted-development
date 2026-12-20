@@ -1213,7 +1213,9 @@ History APIs derive from version rows and change_set metadata:
 - `field_history(model_id, record_id, field_id?, as_of?, limit?)`
 - `recent_activity(scope, limit?, model_id?)`
 
-`recent_activity` applies its optional `model_id` filter before the limit,
+`recent_activity` accepts either a single `model_id` or a list of `model_ids`.
+A change that touches any selected model appears once in publication order.
+The filter applies before the limit,
 alongside the existing status, source-kind and history authorization filters.
 A matching entry includes the same metadata and count of touched records
 across all of its models as it does in the unfiltered feed. Revert entries

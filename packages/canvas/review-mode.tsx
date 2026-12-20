@@ -26,9 +26,6 @@ export type CanvasMode = "work" | "review";
  * its request bodies, which the canvas host ignores.
  */
 const REVIEW_SCOPE = { appId: "canvas", customerId: "canvas" };
-/** Published history shows canvas Saves and approvals, other app writes, and reverts. */
-const PUBLISHED_SOURCES = ["work_session", "user", "agent", "revert"];
-
 /**
  * The review module's controller over the host's drafts transport, scoped to
  * the session's models: one card per draft (two drafts touching the same
@@ -56,7 +53,6 @@ export function useReview(
     primaryModel: modelIds[0] ?? client.definition.models[0]?.id ?? "",
     // No change types: no type filter and no type pill.
     defaultChangeTypeId: "",
-    publishedSourceKinds: PUBLISHED_SOURCES,
     models: modelIds.length === 0 ? undefined : modelIds,
     cardPerDraft: true,
     // Every Save is a draft: pending and rejected drafts always have their tabs.

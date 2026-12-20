@@ -496,6 +496,19 @@ describe("reads and mutations keep to their own surfaces", () => {
     });
   });
 
+  test("activity scopes the page without forwarding caller identity", async () => {
+    const { host, state } = harness();
+    const input = {
+      model_ids: ["item", "owner"],
+      limit: 25,
+      source_kinds: ["human", "work_session"],
+    };
+    await expect(
+      reads(host).drafts("/api/activity", { ...input, app_id: "ignored" }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(state.kernel).toEqual([{ operation: "kernel_recent_activity", input }]);
+  });
+
   test("diff reads forward only the change set ID, projection, and optional decision flag", async () => {
     const { host, state } = harness();
     const read = reads(host);

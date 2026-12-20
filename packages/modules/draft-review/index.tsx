@@ -117,10 +117,7 @@ export type UseDraftReviewConfig = {
   // Fallback change_type id for drafts whose wire `change_type_id` is null.
   // Apps thread their catch-all type id here (e.g. HC's `position_update`).
   defaultChangeTypeId: ChangeTypeId;
-  // Provenance INCLUDE filter for the Published tab. Apps thread the
-  // `source_kind` values they want surfaced (default
-  // `["user", "agent", "revert"]` covers user-driven writes,
-  // agent-staged writes, and intentional reverts).
+  // Override the default business sources for a narrower Published feed.
   publishedSourceKinds?: ReadonlyArray<string>;
   // Cap on the recent_activity response for the Published tab. Defaults to 25.
   publishedLimit?: number;
@@ -182,6 +179,7 @@ export type DraftReviewController = {
   // the number of distinct proposals awaiting a decision.
   draftsCount: number;
   publishedCount: number;
+  publishedLimit?: number;
   rejectedCount: number;
   // Hide unknown history counts only for opt-in consumers.
   deferHistory?: boolean;
@@ -224,7 +222,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     primaryModel,
     defaultChangeTypeId,
     publishedSourceKinds,
-    publishedLimit,
+    publishedLimit = 25,
     models,
     cardPerDraft,
     compactActions = false,
@@ -287,6 +285,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     client,
     scope,
     sourceKinds: publishedSourceKinds,
+    models,
     limit: publishedLimit,
     historyDecisions: config.historyDecisions,
     enabled: !deferHistory || publishedVisited,
@@ -504,6 +503,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     cards,
     draftsCount,
     publishedCount,
+    publishedLimit: Math.min(publishedLimit, 100),
     rejectedCount,
     deferHistory,
     pendingDrafts,
@@ -666,6 +666,12 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           />
         ) : (
           <div className="grid gap-[var(--space-3)]">
+            {controller.tab === "published" &&
+              controller.published.data.length >= (controller.publishedLimit ?? 25) && (
+                <Typography variant="body" tone="secondary">
+                  Showing the latest {controller.published.data.length} published changes.
+                </Typography>
+              )}
             {controller.cards.map((card) => (
               <CardView
                 key={card.key}

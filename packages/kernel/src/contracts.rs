@@ -1381,6 +1381,8 @@ pub struct RecentActivityRequest {
     pub customer_id: CustomerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_id: Option<ModelId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_ids: Vec<ModelId>,
     #[serde(default)]
     pub limit: Option<i64>,
     #[serde(default)]

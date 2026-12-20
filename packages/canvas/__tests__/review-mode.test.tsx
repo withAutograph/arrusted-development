@@ -152,6 +152,35 @@ describe("Review mode", () => {
     ).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
   });
 
+  it("limits Published to the session models before loading diffs", async () => {
+    const memory = approveMemory();
+    const visible = await seedPublished(memory);
+    for (let i = 0; i < 26; i++) {
+      const id = memory.seedDraft({
+        actorId: authors.mei,
+        sessionId: "other",
+        changes: [
+          {
+            model_id: "m_person",
+            record_id: personId(1),
+            field_id: "f_person_name",
+            value: { type: "text", value: "Other " + i },
+          },
+        ],
+      });
+      memory.seedApproval(id);
+    }
+    const post = vi.spyOn(memory.client.drafts!.kernel, "postJson");
+    mount(memory);
+    fireEvent.click(await review());
+    fireEvent.click(await screen.findByRole("radio", { name: /^Published/ }));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    expect(screen.getByText("Change by Ravi Patel")).toBeTruthy();
+    const diffs = post.mock.calls.filter(([path]) => path === "/api/diff");
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]![1]).toMatchObject({ change_set_id: visible });
+  });
+
   it("lists published changes in Review; only an approver reverts", async () => {
     for (const canApprove of [true, false]) {
       const memory = approveMemory(canApprove);
