@@ -159,6 +159,51 @@ describe("useDraftReview: approval refusals", () => {
   });
 });
 
+it.each([
+  { customerId: "demo", leaveAndReturn: false },
+  { customerId: "other", leaveAndReturn: false },
+  { customerId: "demo", leaveAndReturn: true },
+])(
+  "refreshes only the active page in the original workspace ($customerId, return $leaveAndReturn)",
+  async ({ customerId, leaveAndReturn }) => {
+    const client = makeFakeClient();
+    const schema = makeStubSchema();
+    const approval = Promise.withResolvers<void>();
+    client.postJson.mockImplementation(async (path: string) => {
+      if (path === "/api/draft/approve") await approval.promise;
+      return [];
+    });
+    const { result, rerender } = renderHook(
+      ({ customerId, model }) =>
+        useDraftReview({
+          client,
+          scope: { appId: "hc", customerId },
+          schema,
+          primaryModel: model,
+          models: [model],
+          defaultChangeTypeId: "position_update",
+        }),
+      { wrapper: ToastProvider, initialProps: { customerId: "demo", model: "position" } },
+    );
+    await waitFor(() => expect(result.current.published.loaded).toBe(true));
+    let pending!: Promise<boolean>;
+    act(() => {
+      pending = result.current.onPublish(42);
+    });
+    if (leaveAndReturn) rerender({ customerId: "other", model: "position" });
+    rerender({ customerId, model: "team" });
+    await waitFor(() => expect(result.current.published.loaded).toBe(true));
+    client.postJson.mockClear();
+    await act(async () => {
+      approval.resolve();
+      expect(await pending).toBe(true);
+    });
+    const pages = client.postJson.mock.calls.filter(([path]) => path === "/api/activity");
+    expect(pages).toHaveLength(customerId === "demo" ? 1 : 0);
+    if (customerId === "demo") expect(pages[0]?.[1]).toMatchObject({ model_ids: ["team"] });
+  },
+);
+
 // Action handlers await refetchAfterAction() and warn on reload failure
 // instead of narrating success over stale data.
 describe("useDraftReview: reload failure narrates softer toast (FR-A F2)", () => {
