@@ -736,6 +736,29 @@ describe("Save and approve", () => {
     });
   });
 
+  it("does not claim a published change is pending when the approval reply is lost", async () => {
+    const { memory, result } = await staged(true);
+    const kernel = memory.client.drafts!.kernel;
+    const post = kernel.postJson.bind(kernel);
+    vi.spyOn(kernel, "postJson").mockImplementation(async (path, body) => {
+      const response = await post(path, body);
+      if (path === "/api/draft/approve") throw new TypeError("Reply lost");
+      return response;
+    });
+    const outcome = await act(() =>
+      result.current.save(result.current.revision!, [], { approve: true }),
+    );
+    expect(await kernel.getJson<unknown[]>("/api/drafts")).toHaveLength(0);
+    expect(await kernel.postJson("/api/activity", { statuses: ["mainline"] })).toMatchObject([
+      { change_set_id: 1 },
+    ]);
+    expect(saveToast(outcome, 1)).toEqual({
+      variant: "warning",
+      message:
+        "Saved change #1. Approval could not be confirmed. Check Published and Review before trying again.",
+    });
+  });
+
   it("keeps the draft for review when approval is refused", async () => {
     const { memory, result } = await staged(false);
     const outcome = await act(() =>
