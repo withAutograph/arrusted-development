@@ -91,6 +91,8 @@ export async function authorize(
     organizationId: string;
     resource?: string;
     redirectUri?: string;
+    /** Show the consent page even if this client already has a grant. */
+    promptConsent?: boolean;
     /** Stop at the consent page without accepting it. */
     stopAtConsent?: boolean;
     /** Exchange the code without a PKCE verifier. */
@@ -111,6 +113,7 @@ export async function authorize(
     code_challenge_method: "S256",
     resource: input.resource ?? RESOURCE,
   });
+  if (input.promptConsent) query.set("prompt", "consent");
   const start = await call(r, "GET", `/api/auth/oauth2/authorize?${query}`, {
     cookie: input.cookie,
   });

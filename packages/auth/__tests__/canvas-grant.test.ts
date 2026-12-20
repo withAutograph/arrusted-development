@@ -394,11 +394,17 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
       expect(polled.json?.access_token).toBeUndefined();
     });
 
-    test("approval requires an eligible pick and refuses cross-user code hijacking", async () => {
-      const { r, frame, member, signUp } = await createCanvasHarness();
+    test("context leaves device codes unclaimed until an eligible choice and protects the owner", async () => {
+      const { r, pool, frame, member, signUp } = await createCanvasHarness();
       const other = await signUp("other@example.test");
       const startedRes = await startDevice(frame);
       const userCode = String(startedRes.json!.user_code);
+
+      const preview = await call(r, "POST", "/api/auth/canvas-grant/context", {
+        cookie: other.cookie,
+        body: { user_code: userCode, claim: false },
+      });
+      expect(preview.response.status, preview.text).toBe(200);
 
       // Approving without picking an organization first is refused.
       const withoutPick = await call(r, "POST", "/api/auth/device/approve", {
@@ -413,6 +419,9 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
         body: { user_code: userCode, organizationId: "wrong-org" },
       });
       expect(badOrg.response.status).toBeGreaterThanOrEqual(400);
+      expect((await pool.query('select "userId" from "deviceCode"')).rows).toEqual([
+        { userId: null },
+      ]);
 
       // Member claims the code; another user cannot hijack context or approve it.
       const claimed = await call(r, "POST", "/api/auth/canvas-grant/organization", {
@@ -432,6 +441,25 @@ describe.skipIf(process.env.AUTH_AGENT_GRANT_POSTGRES !== "1")(
         body: { userCode },
       });
       expect(hijackApprove.response.status).toBe(403);
+    });
+
+    test("an explicit claim allows the person to decline before picking an organization", async () => {
+      const { r, pool, frame, member } = await createCanvasHarness();
+      const started = await startDevice(frame);
+      const userCode = String(started.json!.user_code);
+      const claimed = await call(r, "POST", "/api/auth/canvas-grant/context", {
+        cookie: member.cookie,
+        body: { user_code: userCode, claim: true },
+      });
+      expect(claimed.response.status, claimed.text).toBe(200);
+      const denied = await call(r, "POST", "/api/auth/device/deny", {
+        cookie: member.cookie,
+        body: { userCode },
+      });
+      expect(denied.response.status, denied.text).toBe(200);
+      expect((await pool.query('select "status" from "deviceCode"')).rows).toEqual([
+        { status: "denied" },
+      ]);
     });
 
     test("each client gets only its own scope and resources", async () => {

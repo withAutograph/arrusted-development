@@ -126,7 +126,8 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   external packages; and `arrusted/auth` (`createAppAuth` with
   `allowSignUp: false` by default, plus `arrusted auth people add|reset-password|reset-link|remove`)
   provisions isolated per-app Better Auth memberships without OAuth/infra/email
-  provider bloat.
+  provider bloat. See the [OAuth grants contract](contracts.md#mcp-agent-sign-in-oauth-grants)
+  for password reset and membership removal.
 
 Default inputs also include the existing domain catalog and CUE selection
 contracts. Additional schema files can extend the manifest using those catalog

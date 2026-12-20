@@ -3,6 +3,7 @@ import { bindPoolToSearchPath, validSearchPath } from "../pool";
 import { hashPassword } from "better-auth/crypto";
 import { toNextJsHandler } from "better-auth/next-js";
 import type { Pool } from "pg";
+import { revokePersonGrants } from "../../../../auth/grant-revocation";
 import {
   createBaseSingleOrgAuth,
   type ResetPasswordEmailPayload,
@@ -223,6 +224,7 @@ export async function resetPersonPassword(
       `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
       [userId],
     );
+    await revokePersonGrants(client, { userId, organizationId });
     await input.onGeneratedPassword?.(generatedPassword, email);
 
     await client.query("COMMIT");
@@ -285,6 +287,7 @@ export async function removePerson(
         `delete from "verification" where "value" = $1 and "identifier" like 'reset-password:%'`,
         [userId],
       );
+      await revokePersonGrants(client, { userId, organizationId });
     }
     await client.query("COMMIT");
     return { removed, userId };

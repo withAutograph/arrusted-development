@@ -34,7 +34,7 @@ import {
   oauthProvider,
   type OAuthProviderExtension,
 } from "@better-auth/oauth-provider";
-import type { BetterAuthPlugin } from "better-auth";
+import { getCurrentAdapter, type BetterAuthPlugin } from "better-auth";
 import {
   APIError,
   createAuthEndpoint,
@@ -46,6 +46,10 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { jwt } from "better-auth/plugins";
 import { z } from "zod";
 
+import {
+  guardAgentAuthorizationWrites,
+  liveAuthorizationSession,
+} from "./agent-authorization-writes";
 import {
   AGENT_ACCESS_TOKEN_SECONDS,
   AGENT_GRANT_CONSENT_PAGE,
@@ -67,6 +71,27 @@ import {
   grantKindFacts,
   type GrantKind,
 } from "./agent-grant-policy";
+import {
+  agentGrantReference,
+  canvasGrantReference,
+  grantReference,
+  parseAgentGrantReference,
+  parseCanvasGrantReference,
+} from "./grant-reference";
+import {
+  authorizationCodesForUser,
+  deleteAuthorizationCodes,
+  parseAuthorizationCode,
+  revokePasswordResetGrants,
+} from "./grant-revocation";
+
+export {
+  agentGrantReference,
+  canvasGrantReference,
+  grantReference,
+  parseAgentGrantReference,
+  parseCanvasGrantReference,
+} from "./grant-reference";
 
 /** The SQL surface the agent grant reads (the Auth runtime pool). */
 export type AgentGrantDatabase = {
@@ -156,77 +181,6 @@ export function agentAuthorizationRequestKey(query: string): string {
 
 const pickIdentifier = (sessionId: string, query: string) =>
   `${PICK_PREFIX}:${sessionId}:${agentAuthorizationRequestKey(query)}`;
-
-/**
- * The consent `referenceId` of one grant: the app and the organization,
- * encoded unambiguously. One consent row per user, client and reference, so
- * granting a second app never touches the first.
- */
-export function agentGrantReference(appId: string, organizationId: string): string {
-  return JSON.stringify([appId, organizationId]);
-}
-
-/**
- * The consent `referenceId` of a canvas grant: the person's canvas for the
- * app and organization. Its shape never parses as an agent reference.
- */
-export function canvasGrantReference(appId: string, organizationId: string): string {
-  return JSON.stringify([CANVAS_GRANT_SCOPE, appId, organizationId]);
-}
-
-/** The app and organization of a canvas consent `referenceId`, or null. */
-export function parseCanvasGrantReference(
-  referenceId: string | null | undefined,
-): { appId: string; organizationId: string } | null {
-  if (typeof referenceId !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(referenceId);
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 3 &&
-      parsed[0] === CANVAS_GRANT_SCOPE &&
-      typeof parsed[1] === "string" &&
-      typeof parsed[2] === "string" &&
-      parsed[1].length > 0 &&
-      parsed[2].length > 0 &&
-      canvasGrantReference(parsed[1], parsed[2]) === referenceId
-    )
-      return { appId: parsed[1], organizationId: parsed[2] };
-  } catch {
-    // Not a canvas reference.
-  }
-  return null;
-}
-
-/** The consent `referenceId` of a grant of one kind. */
-export function grantReference(kind: GrantKind, appId: string, organizationId: string): string {
-  return kind === "canvas"
-    ? canvasGrantReference(appId, organizationId)
-    : agentGrantReference(appId, organizationId);
-}
-
-/** The app and organization of a consent `referenceId`, or null. */
-export function parseAgentGrantReference(
-  referenceId: string | null | undefined,
-): { appId: string; organizationId: string } | null {
-  if (typeof referenceId !== "string") return null;
-  try {
-    const parsed: unknown = JSON.parse(referenceId);
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 2 &&
-      typeof parsed[0] === "string" &&
-      typeof parsed[1] === "string" &&
-      parsed[0].length > 0 &&
-      parsed[1].length > 0 &&
-      agentGrantReference(parsed[0], parsed[1]) === referenceId
-    )
-      return { appId: parsed[0], organizationId: parsed[1] };
-  } catch {
-    // Not a grant reference.
-  }
-  return null;
-}
 
 /** RFC 7591 client metadata a self-registering client may set; everything else is the server's. */
 const REGISTRATION_METADATA = [
@@ -355,14 +309,12 @@ async function sweepGrant(database: AgentGrantDatabase, grant: RevokedGrant) {
       where "userId" = $1 and "clientId" = $2 and "referenceId" = $3`,
     [grant.userId, grant.clientId, grant.referenceId],
   );
-  await database.query(
-    `delete from "verification" v
-      where v."value" like '{"type":"authorization_code"%'
-        and (case when v."value" like '{"type":"authorization_code"%'
-              then v."value"::jsonb end)
-            @> jsonb_build_object('userId', $1::text, 'referenceId', $3::text,
-                 'query', jsonb_build_object('client_id', $2::text))`,
-    [grant.userId, grant.clientId, grant.referenceId],
+  const codes = await authorizationCodesForUser(database, grant.userId);
+  await deleteAuthorizationCodes(
+    database,
+    codes.filter(
+      (code) => code.clientId === grant.clientId && code.referenceId === grant.referenceId,
+    ),
   );
   await database.query(
     `delete from "deviceCode"
@@ -407,14 +359,21 @@ async function deviceConsent(
  * the code or its consent is gone.
  */
 async function codeConsent(database: AgentGrantDatabase, codeIdentifier: string) {
-  const result = await database.query(
-    `select c."id" from "verification" v
-       join "oauthConsent" c
-         on c."userId" = (v."value"::jsonb ->> 'userId')
-        and c."clientId" = (v."value"::jsonb -> 'query' ->> 'client_id')
-        and c."referenceId" = (v."value"::jsonb ->> 'referenceId')
-      where v."identifier" = $1 and v."value" like '{"type":"authorization_code"%'`,
+  const candidate = await database.query(
+    `select "value" from "verification" where "identifier" = $1`,
     [codeIdentifier],
+  );
+  const value = candidate.rows[0]?.value;
+  const code = parseAuthorizationCode(value);
+  if (candidate.rows.length !== 1 || code === null) return "";
+  // A revoked or replaced credential cannot pick up the new consent row
+  // after parsing. Check the original payload in the consent read itself.
+  const result = await database.query(
+    `select c."id" from "oauthConsent" c
+      where c."userId" = $1 and c."clientId" = $2 and c."referenceId" = $3
+        and exists (select 1 from "verification" v
+          where v."identifier" = $4 and v."value" = $5)`,
+    [code.userId, code.clientId, code.referenceId, codeIdentifier, value],
   );
   const id = result.rows[0]?.id;
   return result.rows.length === 1 && typeof id === "string" ? id : "";
@@ -490,9 +449,10 @@ function scopeAllowed(clientId: unknown, response: Record<string, unknown>): boo
  * (`grant`) still exists now, after the provider wrote the refresh row, and,
  * for a code, refresh or device exchange, is the row the presented credential
  * was issued under (`credentialGrant`).
- * Otherwise the new refresh row is deleted and the response refused. Each
- * statement commits on its own, so with the revocation's post-delete sweep
- * one side always sees the other (see the delete-consent after hook).
+ * Otherwise the new refresh row is deleted and the response refused. The
+ * row lock orders the check after a concurrent password-reset or removal
+ * transaction that is deleting the consent. If the check wins first, the
+ * refresh row already exists for the revocation's subsequent token sweep.
  */
 async function releaseIssuedTokens(
   ctx: Parameters<typeof getOAuthProviderApi>[0],
@@ -504,9 +464,10 @@ async function releaseIssuedTokens(
   const grantId = accessTokenClaims(response.access_token).grant;
   // Not an agent or canvas token (no enrolled resource): nothing to bind.
   if (typeof grantId !== "string") return;
-  const live = await config.database.query(`select 1 from "oauthConsent" where "id" = $1`, [
-    grantId,
-  ]);
+  const live = await config.database.query(
+    `select 1 from "oauthConsent" where "id" = $1 for key share`,
+    [grantId],
+  );
   // A credential never inherits a grant made after it: revoking and granting
   // the same app and organization again while the exchange is in flight
   // leaves the claims naming the new row, not the credential's.
@@ -574,7 +535,6 @@ function canvasClientSeeder(database: AgentGrantDatabase) {
 type CanvasDeviceRequest = {
   id: string;
   appId: string;
-  userId: string;
   referenceId: string | null;
 };
 
@@ -585,10 +545,8 @@ const deviceRefusal = (description: string, status: "BAD_REQUEST" | "FORBIDDEN" 
   });
 
 /**
- * The pending canvas device code a user code names, claimed by this person:
- * an unclaimed code is claimed now (as the provider's `/device` does), one
- * claimed by someone else is refused. Codes are the provider's default
- * alphabet, so the user code is compared normalized.
+ * Read an unclaimed or owned pending code for this app. The user's explicit
+ * choice can then claim it. Codes use the provider's normalized alphabet.
  */
 async function canvasDeviceRequest(
   config: AgentGrantConfig,
@@ -596,15 +554,12 @@ async function canvasDeviceRequest(
   userId: string,
 ): Promise<CanvasDeviceRequest> {
   const code = userCode.replace(/[^a-zA-Z0-9]/gu, "").toUpperCase();
-  const read = async () =>
-    (
-      await config.database.query(
-        `select "id", "userId", "status", "expiresAt", "oauthClientId", "resources",
-                "referenceId" from "deviceCode" where "userCode" = $1`,
-        [code],
-      )
-    ).rows[0];
-  let row = await read();
+  const { rows } = await config.database.query(
+    `select "id", "userId", "status", "expiresAt", "oauthClientId", "resources",
+            "referenceId" from "deviceCode" where "userCode" = $1`,
+    [code],
+  );
+  const row = rows[0];
   if (row === undefined || typeof row.id !== "string")
     throw deviceRefusal("This sign-in code is not valid.");
   if (!(row.expiresAt instanceof Date) || row.expiresAt <= new Date())
@@ -612,22 +567,13 @@ async function canvasDeviceRequest(
   if (row.oauthClientId !== CANVAS_CLIENT_ID)
     throw deviceRefusal("This sign-in code is not for a canvas.");
   if (row.status !== "pending") throw deviceRefusal("This sign-in code was already used.");
-  if (row.userId === null) {
-    await config.database.query(
-      `update "deviceCode" set "userId" = $2
-        where "id" = $1 and "userId" is null and "status" = 'pending'`,
-      [row.id, userId],
-    );
-    row = await read();
-  }
-  if (row?.userId !== userId)
+  if (row.userId !== null && row.userId !== userId)
     throw deviceRefusal("This sign-in code belongs to someone else.", "FORBIDDEN");
   const appId = requestedCanvasApp(config, stringList(row.resources));
   if (appId === null) throw deviceRefusal("This sign-in code names no canvas.");
   return {
-    id: String(row.id),
+    id: row.id,
     appId,
-    userId,
     referenceId: typeof row.referenceId === "string" ? row.referenceId : null,
   };
 }
@@ -647,6 +593,7 @@ function agentGrantOrganizationPlugin(
   options: ReturnType<typeof providerOptions>,
 ): BetterAuthPlugin {
   const seedCanvasClient = canvasClientSeeder(config.database);
+  let consentWrites: ReturnType<typeof guardAgentAuthorizationWrites> | undefined;
   const readOAuthQuery = async (): Promise<string> => {
     const state = await getOAuthProviderState();
     if (!state?.query) throw new APIError("BAD_REQUEST", { error: "invalid_request" });
@@ -678,6 +625,44 @@ function agentGrantOrganizationPlugin(
     },
     init(ctx) {
       context.current = ctx as unknown as PluginContext;
+      const appId = config.appIds[0];
+      const organizationId = config.singleOrganizationId;
+      if (appId === undefined || organizationId === undefined || config.appIds.length !== 1) return;
+      consentWrites = guardAgentAuthorizationWrites(config.database, ctx.adapter, ctx.generateId);
+      const canvasResource = canvasResourceIdentifier(config.publicOrigin, appId);
+      return {
+        options: {
+          databaseHooks: {
+            verification: {
+              delete: {
+                before: async (verification, endpoint) => {
+                  const token = endpoint?.body?.token || endpoint?.query?.token;
+                  if (
+                    endpoint?.path !== "/reset-password" ||
+                    typeof token !== "string" ||
+                    verification.identifier !== `reset-password:${token}` ||
+                    verification.expiresAt < new Date()
+                  )
+                    return;
+                  // Better Auth consumes the reset token inside its password
+                  // transaction. Delete old sessions before sweeping grants,
+                  // which serialize their writes against the session row.
+                  await endpoint.context.internalAdapter.deleteUserSessions(verification.value);
+                  await revokePasswordResetGrants(
+                    await getCurrentAdapter(endpoint.context.adapter),
+                    {
+                      userId: verification.value,
+                      organizationId,
+                      appId,
+                      canvasResource,
+                    },
+                  );
+                },
+              },
+            },
+          },
+        },
+      };
     },
     rateLimit: [
       // Registration is unauthenticated: bound it per client address.
@@ -685,6 +670,20 @@ function agentGrantOrganizationPlugin(
     ],
     hooks: {
       before: [
+        {
+          // The provider's GET can claim the code. Send every verification
+          // visit to the app page before the provider reads or changes it.
+          matcher: (ctx) => ctx.path === "/device",
+          handler: createAuthMiddleware(async (ctx) => {
+            const code = ctx.query?.user_code;
+            const query =
+              typeof code === "string" ? `?${new URLSearchParams({ user_code: code })}` : "";
+            return new Response(null, {
+              status: 302,
+              headers: { location: `${CANVAS_DEVICE_PAGE}${query}`, "cache-control": "no-store" },
+            });
+          }),
+        },
         {
           // A device sign-in is the canvas's only: the static client, one
           // enrolled canvas resource, the canvas scopes.
@@ -746,6 +745,7 @@ function agentGrantOrganizationPlugin(
                  update "deviceCode" set "status" = 'approved'
                   where "id" = $7 and "userId" = $3 and "status" = 'pending'
                     and "referenceId" = $4 and "expiresAt" > now()
+                    and ${liveAuthorizationSession("$3", "$8")}
                   returning 1)
                insert into "oauthConsent" ("id", "clientId", "userId", "referenceId", "scopes",
                  "resources", "createdAt", "updatedAt")
@@ -762,6 +762,7 @@ function agentGrantOrganizationPlugin(
                 JSON.stringify(CANVAS_GRANT_SCOPES),
                 JSON.stringify([canvasResourceIdentifier(config.publicOrigin, request.appId)]),
                 request.id,
+                session.session.id,
               ],
             );
             if (approved.rows.length !== 1)
@@ -805,6 +806,11 @@ function agentGrantOrganizationPlugin(
                 error: "unauthorized_client",
                 error_description: "Only public clients may receive an agent grant.",
               });
+            if (!consentWrites || ctx.body?.accept !== true) return;
+            const session = await getSessionFromCtx(ctx);
+            if (!session) return; // The provider returns its normal unauthorized response.
+            const adapter = { ...ctx.context.adapter, ...consentWrites(session.session) };
+            return { context: { context: { adapter, session } } };
           }),
         },
         {
@@ -1048,12 +1054,12 @@ function agentGrantOrganizationPlugin(
           return ctx.json({ ok: true });
         },
       ),
-      /** What the canvas device page shows for this user code (claiming it for this person). */
+      /** Read the canvas device page context, with an explicit claim for the Deny action. */
       canvasGrantContext: createAuthEndpoint(
         "/canvas-grant/context",
         {
           method: "POST",
-          body: z.object({ user_code: z.string().min(1).max(64) }),
+          body: z.object({ user_code: z.string().min(1).max(64), claim: z.boolean().optional() }),
           use: [sessionMiddleware],
         },
         async (ctx) => {
@@ -1063,6 +1069,23 @@ function agentGrantOrganizationPlugin(
             userId: session.user.id,
             appId: request.appId,
           });
+          if (ctx.body.claim === true) {
+            if (organizations.length === 0)
+              throw deviceRefusal(
+                "None of your organizations gives you access to this canvas.",
+                "FORBIDDEN",
+              );
+            const claimed = await config.database.query(
+              `update "deviceCode" set "userId" = $2
+                where "id" = $1 and ("userId" is null or "userId" = $2)
+                  and "status" = 'pending' and "expiresAt" > now()
+                  and ${liveAuthorizationSession("$2", "$3")}
+                returning "id"`,
+              [request.id, session.user.id, session.session.id],
+            );
+            if (claimed.rows.length !== 1)
+              throw deviceRefusal("This sign-in code is no longer available.");
+          }
           const reference = parseCanvasGrantReference(request.referenceId);
           return ctx.json({
             app: {
@@ -1102,19 +1125,23 @@ function agentGrantOrganizationPlugin(
               error: "access_denied",
               error_description: "This organization cannot grant this app.",
             });
-          // One pick per code: a re-selection replaces the earlier one, only
-          // while the code is pending; once approved the pick stands.
+          // Claim and select the organization together. A re-selection by
+          // the owner replaces the earlier pick while the code is pending.
           const picked = await config.database.query(
-            `update "deviceCode" set "referenceId" = $3
-              where "id" = $1 and "userId" = $2 and "status" = 'pending'
+            `update "deviceCode" set "userId" = $2, "referenceId" = $3
+              where "id" = $1 and ("userId" is null or "userId" = $2)
+                and "status" = 'pending' and "expiresAt" > now()
+                and ${liveAuthorizationSession("$2", "$4")}
               returning "id"`,
             [
               request.id,
               session.user.id,
               canvasGrantReference(request.appId, ctx.body.organizationId),
+              session.session.id,
             ],
           );
-          if (picked.rows.length !== 1) throw deviceRefusal("This sign-in code was already used.");
+          if (picked.rows.length !== 1)
+            throw deviceRefusal("This sign-in code is no longer available.");
           return ctx.json({ ok: true });
         },
       ),

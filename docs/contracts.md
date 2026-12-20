@@ -2089,6 +2089,17 @@ granting the same app and organization again (a new row) never revives it; a rem
 app or assignment answers 403. Agent limits are those of the platform agent
 context: no Save, resolve, publish, approval, revert or canonical write.
 
+For a single-organization deployment, completing a hosted password reset with
+OAuth/Canvas enabled or running `people reset-password` revokes the member's
+scoped consents, refresh and access tokens, unexchanged authorization codes,
+and Canvas device codes in the password-reset transaction.
+`people remove` does the same when it removes the membership. Revocation uses the
+app's auth schema and the affected organization. MCP consent and authorization
+code writes lock their originating session in the same transaction as the write.
+Revocation deletes sessions before sweeping grants, so writes either complete
+before the sweep or fail after the login is revoked. Token release waits for a
+concurrent consent deletion before returning credentials.
+
 The app's MCP route is bearer-only. It verifies the bearer in the app with
 `requireGrantContext` (kind `work_session`), answers the `WWW-Authenticate`
 challenge itself, and runs `createLegacyAgentSession` on its own pool with the
@@ -2122,16 +2133,20 @@ client may start a device sign-in, and only for one enrolled canvas
 resource and the canvas scopes; no other client may register for, or be
 issued, the `canvas` scope or a canvas resource, and the canvas client is
 never issued `work_session` or an MCP resource (the claims gate and the
-token response both hold this). The shell's `/auth/device?user_code=…` page
-signs the person in if needed, claims the code for them, picks the
-organization on the device code itself (the agent organizations rule:
-membership, organization app, active assignment) and shows the consent
+token response both hold this). The provider's `GET /api/auth/device`
+redirects to `/auth/device`, carrying only `user_code` and leaving the code
+unclaimed. The shell's `/auth/device?user_code=…` page
+signs the person in if needed, loads the context without claiming the code,
+and shows the consent
 ("Let <app> in this chat act as you: edit, Save, review and, if you approve
-drafts, approve and publish"). Approve (`/device/approve`) first upserts the
-consent row (client `autograph-canvas`, the person,
+drafts, approve and publish"). Proceeding with approval claims the code and
+binds the eligible organization in one update. Denial explicitly claims the
+code before declining it. A claim or approval requires a live session in the
+same database statement. Approve (`/device/approve`) re-checks eligibility,
+then approves the code and upserts the consent in one statement (client
+`autograph-canvas`, the person,
 `canvasGrantReference(appId, organizationId)` = `["canvas", appId,
-organizationId]`, the canvas scopes and resource), re-checking eligibility,
-then the provider approves the code. The provider's device exchange carries
+organizationId]`, the canvas scopes and resource). The provider's device exchange carries
 no consent reference, so the token endpoint binds it: it reads the approved
 code's consent row before the provider consumes the code, the claims name
 that row (`org`, `grant`), the issued refresh row takes its reference, and
