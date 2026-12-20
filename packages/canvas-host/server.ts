@@ -1358,6 +1358,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
                 session.grantId,
                 request.headers.get("mcp-session-id") ?? randomUUID(),
               ]),
+              createSessionRetryScope: session.grantId,
               contextForTurn: session.contextForTurn,
             });
             return closeAfter(await handler.fetch(forwarded), session.close);

@@ -632,6 +632,36 @@ describe("errors", () => {
     ]);
   });
 
+  test("keyless create_session keeps the transport-derived identities", async () => {
+    const h = fakeContext(({ input }) => ({ revision: 1, session_id: input.session_id }));
+    const identity = call(h.context);
+    const session = mintedId(identity.conversationId, identity.callId, "session");
+    await expect(
+      core.call("create_session", { title: "Started" }, identity),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: { session_id: session },
+    });
+    expect(work(h.calls)[0]?.input).toMatchObject({
+      session_id: session,
+      request_id: workSessionRequestId(identity.conversationId, identity.callId, "create_session"),
+    });
+  });
+
+  test("create_session rejects a key when the host has no retry scope", async () => {
+    const h = fakeContext(() => touched);
+    await expect(
+      core.call("create_session", { title: "Started", request_key: "key" }, call(h.context)),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "contract_validation_failed",
+        message: "request_key is unavailable on this connection",
+      },
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
   test("create_session reports any other refusal", async () => {
     const h = fakeContext(() =>
       Object.assign(new Error("session already exists"), {

@@ -92,6 +92,8 @@ export type WorkSessionToolCall = {
   conversationId: string;
   /** The transport's id for this call; a retry reuses it. */
   callId: string | number;
+  /** Caller scope verified by the host and stable across connections. */
+  createSessionRetryScope?: string | undefined;
 };
 
 export type WorkSessionToolResult =
@@ -173,6 +175,38 @@ const unitSettings = {
   },
 } as const;
 
+const maxCreateSessionKeyLength = 128;
+
+export function createSessionInputSchema(keyedRetries: boolean) {
+  return schema.object(
+    {
+      title: {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        description: "The session's title.",
+      },
+      as_of: {
+        type: "string",
+        pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        description: "The date the session reads its data at (YYYY-MM-DD).",
+      },
+      ...(keyedRetries
+        ? {
+            request_key: {
+              type: "string",
+              minLength: 1,
+              maxLength: maxCreateSessionKeyLength,
+              description:
+                "Generate a new key (for example a UUID) for each new session. Keep it before sending and reuse it with the same arguments under the same grant if the reply is lost, including after reconnecting. A new grant has its own keys.",
+            },
+          }
+        : {}),
+    },
+    ["title"],
+  );
+}
+
 /**
  * The tool table. A tool may start a new session for the person (like
  * `git checkout -b`); none duplicates, retitles, rescopes, pins, pulls,
@@ -193,22 +227,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     capability: proposal,
     description:
       "Start a new working session for the person: one grid per model, arranged. It is theirs and private to them; only they Save it. as_of (YYYY-MM-DD) defaults to today. When the person has no canvas yet, first offer them two or three starting canvases and create the one they pick, then add its units with add_unit.",
-    inputSchema: schema.object(
-      {
-        title: {
-          type: "string",
-          minLength: 1,
-          maxLength: 200,
-          description: "The session's title.",
-        },
-        as_of: {
-          type: "string",
-          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-          description: "The date the session reads its data at (YYYY-MM-DD).",
-        },
-      },
-      ["title"],
-    ),
+    inputSchema: createSessionInputSchema(false),
   },
   {
     id: "describe_workspace",
@@ -997,31 +1016,60 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       case "create_session": {
         const title = text(args, "title").trim();
         if (title === "" || title.length > 200) fail("title must be 1 to 200 characters");
-        const asOf = calendarDate(
-          optionalText(args, "as_of") ?? new Date().toISOString().slice(0, 10),
-        );
+        const requestedAsOf = optionalText(args, "as_of");
+        const asOf = calendarDate(requestedAsOf ?? new Date().toISOString().slice(0, 10));
+        const requestKey = optionalText(args, "request_key");
+        let sessionId: string;
+        let requestId: string;
+        if (requestKey === undefined) {
+          sessionId = mintedId(call.conversationId, call.callId, "session");
+          requestId = workSessionRequestId(call.conversationId, call.callId, id);
+        } else {
+          if (requestKey.trim() === "" || requestKey.length > maxCreateSessionKeyLength)
+            fail(
+              `request_key must be nonblank and at most ${maxCreateSessionKeyLength} characters`,
+            );
+          const { appId, customerId } = call.context.scope;
+          const scope = JSON.stringify([
+            appId,
+            customerId,
+            call.createSessionRetryScope || fail("request_key is unavailable on this connection"),
+          ]);
+          sessionId = mintedId(scope, requestKey, "keyed-session");
+          // Changed arguments reach the same session without matching its receipt.
+          // Omission stays distinct from an explicit date even as defaults move.
+          requestId = workSessionRequestId(
+            scope,
+            JSON.stringify([requestKey, title, requestedAsOf ?? null]),
+            "keyed-create-session",
+          );
+        }
         const { models, layout } = newSessionLayout(
           mainModelOrder(definition).map((model) => model.id),
         );
-        // Named by the call, so a retried call replays the same create.
-        const sessionId = mintedId(call.conversationId, call.callId, "session");
-        let created: { revision: number };
+        let created: { revision: number } | undefined;
         try {
           created = await work.request({
             operation: "create",
             session_id: sessionId,
             expected_revision: 0,
-            request_id: workSessionRequestId(call.conversationId, call.callId, id),
+            request_id: requestId,
             title,
             as_of: asOf,
             scope: { models },
             layout: layout as unknown as WorkJson,
           });
         } catch (error) {
-          // This call already created its session, with a request that differs
-          // only by a default (a retry after UTC midnight dates it a day
-          // later): answer with the session it created.
-          if (toolError(error).error.code !== "idempotency_conflict") throw error;
+          const code = toolError(error).error.code;
+          if (requestKey !== undefined && code === "revision_conflict")
+            throw new Error(
+              "idempotency_conflict: request_key was already used with different arguments",
+            );
+          // The existing receipt matched the request ID, but the generated
+          // create arguments can drift, for example when the UTC date rolls over.
+          if (code !== "idempotency_conflict") throw error;
+        }
+        if (requestKey !== undefined || created === undefined) {
           const existing = await header(sessionId);
           const stored = parseLayout(existing.layout);
           return {

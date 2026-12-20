@@ -33,6 +33,9 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     expect(client.getInstructions()).toContain("web Canvas");
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(workSessionToolSpecs.map((spec) => spec.id));
+    const create = tools.find((tool) => tool.name === "create_session");
+    expect(create?.inputSchema.properties).toBeDefined();
+    expect(create?.inputSchema.properties).not.toHaveProperty("request_key");
     expect(tools.find((tool) => tool.name === "list_sessions")?.annotations?.readOnlyHint).toBe(
       true,
     );
