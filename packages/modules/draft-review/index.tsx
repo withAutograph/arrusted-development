@@ -126,8 +126,8 @@ export type UseDraftReviewConfig = {
   // counted (a draft is shown whole). Columns of every record are then
   // labelled from its own model in `schema`.
   models?: ReadonlyArray<ModelId>;
-  // One card per draft, with its author, time and note, instead of grouping
-  // unnamed drafts by change type.
+  // One card per draft, with its author, time and note. By default, unnamed
+  // drafts with one material row are grouped by change type.
   cardPerDraft?: boolean;
   // Lists pending drafts (the Drafts tab, its count and `pendingDrafts`).
   // On by default; off for an app whose Saves publish straight away, whose
@@ -249,20 +249,21 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     limit: publishedLimit,
   });
 
-  const primaryModelDef = useMemo<Model | null>(() => {
-    if (!schema) return null;
-    const model = schema.models.find((m) => m.id === primaryModel) ?? null;
-    if (!model) return null;
-    // Tenant custom fields label their diff columns too, retired ones
-    // included: a draft may predate the retirement.
-    const present = new Set(model.fields.map((field) => field.id));
-    const custom = (schema.custom_fields ?? []).flatMap((definition) =>
-      definition.model_id === model.id && !present.has(definition.field_id)
-        ? [customFieldDefinitionAsField(definition)]
-        : [],
-    );
-    return custom.length === 0 ? model : { ...model, fields: [...model.fields, ...custom] };
-  }, [schema, primaryModel]);
+  const reviewModels = useMemo<ReadonlyArray<Model> | undefined>(() => {
+    const definitions = schema?.custom_fields;
+    if (!schema || !definitions?.length) return schema?.models;
+    return schema.models.map((model) => {
+      // An older draft can refer to fields that have since retired.
+      const present = new Set(model.fields.map((field) => field.id));
+      const custom = definitions.flatMap((definition) =>
+        definition.model_id === model.id && !present.has(definition.field_id)
+          ? [customFieldDefinitionAsField(definition)]
+          : [],
+      );
+      return custom.length === 0 ? model : { ...model, fields: [...model.fields, ...custom] };
+    });
+  }, [schema]);
+  const primaryModelDef = reviewModels?.find((model) => model.id === primaryModel) ?? null;
 
   const allChangeTypes = useMemo<ReadonlyArray<ChangeType>>(
     () => schema?.change_types ?? [],
@@ -274,13 +275,6 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     [allChangeTypes, primaryModel],
   );
 
-  // Every model with its custom fields, for per-record column labels. Scoped
-  // and one-card-per-draft reviews show records of any model, so they label
-  // each from its own model even when no scope is set.
-  const scopeModelDefs = useMemo<ReadonlyArray<Model> | undefined>(
-    () => (models === undefined && !cardPerDraft ? undefined : (schema?.models ?? [])),
-    [models, cardPerDraft, schema],
-  );
   const modelsKey = models === undefined ? null : JSON.stringify(models);
   const inScope = useMemo(() => {
     const ids = modelsKey === null ? null : new Set<string>(JSON.parse(modelsKey) as string[]);
@@ -294,10 +288,10 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       primaryModel: primaryModelDef,
       changeTypes: allChangeTypes,
       defaultChangeTypeId,
-      models: scopeModelDefs,
+      models: reviewModels,
       cardPerDraft,
     }),
-    [primaryModelDef, allChangeTypes, defaultChangeTypeId, scopeModelDefs, cardPerDraft],
+    [primaryModelDef, allChangeTypes, defaultChangeTypeId, reviewModels, cardPerDraft],
   );
 
   const draftCards = useMemo(

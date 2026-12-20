@@ -13,16 +13,13 @@
 //   published — change_set with status=mainline (USER WORD: "Published")
 //
 // Grouping (same shape both tabs):
-//   Named bulks      = drafts WHERE notes is non-empty → one card per change_set,
-//                      header-level Discard / Publish actions.
-//   Unnamed by type  = drafts WHERE notes is null/empty → group by change_type_id
-//                      into ONE card per type. Each row inside is its own
-//                      change_set, so per-row actions.
+//   Per change set    = named entries and entries with several material rows,
+//                       with header-level actions.
+//   Unnamed by type   = single-material-row entries grouped by change_type_id,
+//                       with per-row actions.
 //
-// Columns are driven by the change_type's `touches` set (NOT the per-record
-// fields[] in the diff) so every row of a named bulk renders the same column
-// set even if some rows didn't touch every column. Rows that don't touch a
-// column show a muted em-dash.
+// Declared change type columns come first, even when a row has no diff for
+// them. The default multi-row card also includes every changed field.
 
 // Relative import (not `@engines/format`): the `mise run test:app`
 // runner uses Bun without a tsconfig path resolver, so the alias fails to
@@ -90,7 +87,7 @@ export type CardRow = {
 };
 
 // One card. `kind="named"` cards have a single `change_set_id`; the actions
-// at the header act on the whole bulk. `kind="unnamed-by-type"` cards
+// at the header act on the whole change set. `kind="unnamed-by-type"` cards
 // aggregate multiple change_sets of the same change_type — actions live in
 // the per-row strip and target each row's `change_set_id`.
 export type ApprovalCard =
@@ -103,7 +100,7 @@ export type ApprovalCard =
       // time so the named-bulk header pill renders the canonical label
       // rather than a snake_case-prettified fallback.
       change_type_label: string;
-      title: string; // notes
+      title: string; // notes or affected model labels
       // Status drives the actions: drafts get Discard/Publish; published get
       // Revert; rejected (discarded) drafts are read-only.
       status: CardStatus;
@@ -132,6 +129,9 @@ export type CardStatus = "draft" | "published" | "rejected";
 
 export type ColumnSpec = {
   field_id: string;
+  // Present when this field ID has a separate column for each affected model.
+  model_id?: ModelId;
+  model_label?: string;
   // Pulled from `field.label` in the schema — NEVER snake_case.
   label: string;
   // The field's declared type — drives value formatting on both sides of
@@ -186,37 +186,54 @@ export function columnsForCard(args: {
   diffs: ReadonlyArray<RecordDiff>;
 }): ColumnSpec[] {
   const { changeType, fieldsById, diffs } = args;
-  const ids = new Set<string>();
-  if (changeType && changeType.touches.length > 0) {
-    for (const f of changeType.touches) ids.add(f);
-  } else {
-    for (const r of diffs) {
-      for (const f of r.fields) ids.add(f.field_id);
+  return Array.from(columnModels(changeType, diffs).keys(), (id) =>
+    columnSpec(id, fieldsById.get(id)),
+  );
+}
+
+function columnModels(
+  changeType: ChangeType | null,
+  diffs: ReadonlyArray<RecordDiff>,
+  includeAllFields = false,
+): Map<string, Set<ModelId>> {
+  const columns = new Map<string, Set<ModelId>>();
+  const add = (fieldId: string, modelId: ModelId) => {
+    const modelIds = columns.get(fieldId);
+    if (modelIds) modelIds.add(modelId);
+    else columns.set(fieldId, new Set([modelId]));
+  };
+
+  if (changeType) {
+    for (const id of changeType.touches) add(id, changeType.target_model);
+  }
+  for (const record of diffs) {
+    for (const field of record.fields) {
+      if (includeAllFields || !changeType?.touches.length || columns.has(field.field_id)) {
+        add(field.field_id, record.model_id);
+      }
     }
   }
   // Tenant custom fields are never in a change type's touches; show every
   // one the diffs change, after the declared columns.
-  for (const r of diffs) {
-    for (const f of r.custom_fields ?? []) ids.add(f.field_id);
-  }
-  const columns: ColumnSpec[] = [];
-  for (const id of ids) {
-    const field = fieldsById.get(id);
-    columns.push({
-      field_id: id,
-      // Schema lookup wins over the raw id — "no snake_case in user copy".
-      label: field ? field.label : id,
-      type: field ? field.type : "text",
-      option_set: field?.option_set,
-    });
+  for (const record of diffs) {
+    for (const field of record.custom_fields ?? []) add(field.field_id, record.model_id);
   }
   return columns;
+}
+
+function columnSpec(id: string, field: Field | undefined): ColumnSpec {
+  return {
+    field_id: id,
+    label: field?.label ?? id,
+    type: field?.type ?? "text",
+    option_set: field?.option_set,
+  };
 }
 
 // Build the card list from the loaded drafts + their diffs.
 //
 // Order:
-//   - Named bulks first, sorted by change_set id desc (newest first).
+//   - Per-change-set cards first, sorted by change_set id desc (newest first).
 //   - Then unnamed type-group cards, sorted by change_type label asc.
 //
 // Each card's rows are sorted by record_id for stable paint.
@@ -240,12 +257,38 @@ export function buildDraftCards(args: {
   const { drafts, primaryModel, changeTypes, defaultChangeTypeId, models } = args;
   const cardStatus: CardStatus = args.status ?? "draft";
   const isRejected = cardStatus === "rejected";
-  const fieldMap = (diffs: ReadonlyArray<RecordDiff>) => buildFieldMap(primaryModel, models, diffs);
+  const modelsById = new Map(models?.map((model) => [model.id, model]));
+  if (primaryModel) modelsById.set(primaryModel.id, primaryModel);
+  const fieldsByModel = new Map(
+    Array.from(modelsById, ([id, model]) => [id, new Map(model.fields.map((f) => [f.id, f]))]),
+  );
+  const columnsFor = (
+    changeType: ChangeType | null,
+    records: ReadonlyArray<RecordDiff>,
+    includeAllFields = false,
+  ): ColumnSpec[] => {
+    const columns: ColumnSpec[] = [];
+    for (const [id, modelIds] of columnModels(changeType, records, includeAllFields)) {
+      for (const modelId of modelIds) {
+        const column = columnSpec(id, fieldsByModel.get(modelId)?.get(id));
+        columns.push(
+          modelIds.size > 1
+            ? {
+                ...column,
+                model_id: modelId,
+                model_label: modelsById.get(modelId)?.label ?? modelId,
+              }
+            : column,
+        );
+      }
+    }
+    return columns;
+  };
   const changeTypeById = new Map<string, ChangeType>();
   for (const ct of changeTypes) changeTypeById.set(ct.id, ct);
 
   const named: ApprovalCard[] = [];
-  const unnamedByType = new Map<string, DraftWithDiff[]>();
+  const unnamedByType = new Map<string, { draft: DraftWithDiff["draft"]; record: RecordDiff }[]>();
 
   for (const entry of drafts) {
     const draftId = entry.draft.id;
@@ -257,7 +300,8 @@ export function buildDraftCards(args: {
         ? (entry.draft.discard_reason ?? "").trim()
         : null;
     const authorNotes = isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null;
-    if (args.cardPerDraft) {
+    const unnamedMultiRow = authorNotes === null && rejectionReason === null && records.length > 1;
+    if (args.cardPerDraft || unnamedMultiRow) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",
@@ -268,7 +312,7 @@ export function buildDraftCards(args: {
         change_type_label: ct ? ct.label : "",
         title: modelsTitle(records, models),
         status: cardStatus,
-        columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
+        columns: columnsFor(ct, records, !args.cardPerDraft),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
@@ -286,18 +330,19 @@ export function buildDraftCards(args: {
         change_type_label: ct ? ct.label : ctId,
         title: authorNotes ?? modelsTitle(records, models),
         status: cardStatus,
-        columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
+        columns: columnsFor(ct, records),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {
+      const single = { draft: entry.draft, record: records[0]! };
       const bucket = unnamedByType.get(ctId);
       if (bucket) {
-        bucket.push(entry);
+        bucket.push(single);
       } else {
-        unnamedByType.set(ctId, [entry]);
+        unnamedByType.set(ctId, [single]);
       }
     }
   }
@@ -309,28 +354,17 @@ export function buildDraftCards(args: {
   const unnamed: ApprovalCard[] = [];
   for (const [ctId, entries] of unnamedByType.entries()) {
     const ct = changeTypeById.get(ctId) ?? null;
-    const allRecords: RecordDiff[] = [];
-    for (const e of entries) {
-      for (const r of e.records.filter(isMaterialDiff)) allRecords.push(r);
-    }
-    if (allRecords.length === 0) continue;
-    const rows: CardRow[] = [];
-    for (const e of entries) {
-      for (const r of e.records.filter(isMaterialDiff)) {
-        rows.push(buildCardRow(r, e.draft.id, e.draft.entry_notes));
-      }
-    }
+    const allRecords = entries.map(({ record }) => record);
+    const rows = entries.map(({ draft, record }) =>
+      buildCardRow(record, draft.id, draft.entry_notes),
+    );
     unnamed.push({
       kind: "unnamed-by-type",
       key: `unnamed:${ctId}`,
       change_type_id: ctId,
       title: pluralizeChangeTypeLabel(ct ? ct.label : ctId),
       status: cardStatus,
-      columns: columnsForCard({
-        changeType: ct,
-        fieldsById: fieldMap(allRecords),
-        diffs: allRecords,
-      }),
+      columns: columnsFor(ct, allRecords),
       rows: rows.sort((a, b) => a.record_id.localeCompare(b.record_id)),
       changeSetCount: entries.length,
     });
@@ -385,28 +419,6 @@ function buildCardRow(
     diffByField: m,
     ...(ruleNotes.size > 0 ? { ruleNotes } : {}),
   };
-}
-
-// Field labels for a card: the primary model's, or (when the app passes
-// every model) the fields of each model the card's records belong to.
-function buildFieldMap(
-  model: Model | null,
-  models: ReadonlyArray<Model> | undefined,
-  diffs: ReadonlyArray<RecordDiff>,
-): ReadonlyMap<string, Field> {
-  const m = new Map<string, Field>();
-  // With every model given, labels come from each record's own model only.
-  if (model && !models) {
-    for (const f of model.fields) m.set(f.id, f);
-  }
-  if (models) {
-    for (const id of new Set(diffs.map((r) => r.model_id))) {
-      for (const f of models.find((item) => item.id === id)?.fields ?? []) {
-        if (!m.has(f.id)) m.set(f.id, f);
-      }
-    }
-  }
-  return m;
 }
 
 // A per-draft card's title: the labels of the models it changes.

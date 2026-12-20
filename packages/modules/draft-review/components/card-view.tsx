@@ -1,7 +1,6 @@
 // CardView — header + table for one ApprovalCard. The kind switch governs
-// the header (batch actions for named-bulk, no actions for type-group) and
-// the row strip (no actions for named-bulk, per-row Discard / Publish for
-// type-group).
+// the header (actions for one change set) and the row strip (actions for
+// distinct single-row change sets grouped by type).
 //
 // The "primary" cell (leftmost column showing the record identity, e.g.
 // HR's avatar + position title) is rendered via an injected
@@ -528,6 +527,8 @@ function DiscardDialog(props: {
 
 function recordsCountLabel(card: ApprovalCard): string {
   if (card.kind === "named") {
+    const records = new Set(card.rows.map((row) => JSON.stringify([row.model_id, row.record_id])));
+    if (records.size < card.rows.length) return `${card.rows.length} changes`;
     return `${card.rows.length} record${card.rows.length === 1 ? "" : "s"}`;
   }
   // Type-group: also disclose the count of distinct change_sets so the
@@ -572,7 +573,7 @@ function StatusPillToken(props: { status: CardStatus }): ReactNode {
 }
 
 // ---------------------------------------------------------------------------
-// Card table — Primary | Effective | <one column per change_type touch> | Actions?
+// Card table — Primary | Effective | Changed fields | Actions?
 // ---------------------------------------------------------------------------
 function CardTable(props: {
   card: ApprovalCard;
@@ -603,8 +604,8 @@ function CardTable(props: {
             <th style={{ ...TH_STYLE, minWidth: 220 }}>{props.primaryColumnHeader ?? "Record"}</th>
             <th style={TH_STYLE}>Effective</th>
             {card.columns.map((col) => (
-              <th key={col.field_id} style={TH_STYLE}>
-                {col.label}
+              <th key={columnKey(col)} style={TH_STYLE}>
+                {col.model_label ? `${col.label} (${col.model_label})` : col.label}
               </th>
             ))}
             {showRowActions ? <th style={{ ...TH_RIGHT_STYLE, width: 160 }}>Actions</th> : null}
@@ -642,19 +643,22 @@ function CardTable(props: {
                     </div>
                   )}
                 </td>
-                {card.columns.map((col) => (
-                  <td key={col.field_id} style={cellStyle}>
-                    {renderCell(col, row, props)}
-                    {row.operation !== "delete" && row.ruleNotes?.has(col.field_id) ? (
-                      <div
-                        data-rule-note
-                        className="mt-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
-                      >
-                        By rule: {row.ruleNotes.get(col.field_id)}
-                      </div>
-                    ) : null}
-                  </td>
-                ))}
+                {card.columns.map((col) => {
+                  const applies = col.model_id === undefined || col.model_id === row.model_id;
+                  return (
+                    <td key={columnKey(col)} style={cellStyle}>
+                      {applies ? renderCell(col, row, props) : null}
+                      {applies && row.operation !== "delete" && row.ruleNotes?.has(col.field_id) ? (
+                        <div
+                          data-rule-note
+                          className="mt-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
+                        >
+                          By rule: {row.ruleNotes.get(col.field_id)}
+                        </div>
+                      ) : null}
+                    </td>
+                  );
+                })}
                 {showRowActions ? (
                   <td style={cellStyle}>
                     <div className="flex justify-end gap-[var(--space-1)]">
@@ -694,6 +698,10 @@ function CardTable(props: {
       </table>
     </div>
   );
+}
+
+function columnKey(column: ColumnSpec): string {
+  return JSON.stringify([column.model_id, column.field_id]);
 }
 
 function renderCell(
