@@ -267,7 +267,9 @@ const draft = await agentOps.apply({
 ## Upgrading to 0.3
 
 - Rebuild with the 0.3 CLI and run `arrusted migrate` once, even if the model
-  definitions are unchanged. After taking a restore point, the migrator renames
+  definitions are unchanged. Migrate before using the updated importer so the
+  database can match unique text keys in batches. After taking a restore point,
+  the migrator renames
   `public.autograph_applied_schema` to `public.kernel_applied_schema`. Update
   custom backup scripts to recognize both names. For Better Auth, the marker
   changes from `autograph:auth-schema:` to `arrusted:auth-schema:`, the trigger

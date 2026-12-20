@@ -4,6 +4,7 @@ import type {
   DataDefinition,
   DataField,
   DataModel,
+  DataSession,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { maxImportRows } from "./import/csv";
@@ -88,6 +89,54 @@ function matchFilterValue(field: DataField, encoded: unknown): string | boolean 
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Leave room for a sentinel match below the kernel's 100-row query limit.
+const matchBatchSize = 50;
+
+async function readTextMatches(
+  db: DataSession,
+  query: Record<string, unknown>,
+  field: DataField,
+  writes: readonly RowVersionWrite[],
+): Promise<Map<string, string[]>> {
+  const matches = new Map<string, string[]>();
+  if (field.type !== "text" || field.aliasOf) return matches;
+
+  const keys: string[] = [];
+  for (const write of writes) {
+    if (write.record_key) continue;
+    const key = matchFilterValue(field, write.values?.[field.id]);
+    if (typeof key !== "string") return matches;
+    keys.push(key);
+  }
+  for (let start = 0; start < keys.length; start += matchBatchSize) {
+    const batch = keys.slice(start, start + matchBatchSize);
+    const limit = batch.length + 1;
+    const rows = (await db.call("kernel_data_query", {
+      ...query,
+      where: [{ field: field.id, op: "in", value: batch }],
+      select: ["$id", field.id],
+      limit,
+    })) as { record_id: string; values?: Record<string, FieldValue> }[];
+    // A historical key can have several matches. Never treat a truncated result as a miss.
+    if (rows.length >= limit) continue;
+
+    // The kernel compares JSONB-extracted text using PostgreSQL's deterministic
+    // default collation. Its exact matches can be grouped by the returned string.
+    const group = new Map(batch.map((key) => [key, [] as string[]]));
+    for (const row of rows) {
+      const cell = row.values?.[field.id];
+      const ids = cell?.type === "text" ? group.get(cell.value) : undefined;
+      if (!ids) {
+        group.clear();
+        break;
+      }
+      ids.push(row.record_id);
+    }
+    for (const [key, ids] of group) matches.set(key, ids);
+  }
+  return matches;
+}
 
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
@@ -271,6 +320,13 @@ export async function applyRecordImport(
     let writes = preparedWrites;
     const resolvedRows = preparedInput.rows.map((row) => ({ ...row }));
     if (needsMatchLookup && matchField !== undefined) {
+      const query = {
+        kind: "list",
+        schema_version: definition.schemaVersion,
+        model_id: model.id,
+        as_of: input.asOf,
+      };
+      const textMatches = await readTextMatches(db, query, matchField, preparedWrites);
       const resolved = [];
       for (let index = 0; index < preparedWrites.length; index++) {
         const write = preparedWrites[index]!;
@@ -279,29 +335,31 @@ export async function applyRecordImport(
           continue;
         }
         const filterVal = matchFilterValue(matchField, write.values?.[matchField.id]);
-        const matches = (await db.call("kernel_data_query", {
-          kind: "list",
-          schema_version: definition.schemaVersion,
-          model_id: model.id,
-          as_of: input.asOf,
-          where: [{ field: matchField.id, op: "eq", value: filterVal }],
-          select: ["$id"],
-          limit: 2,
-        })) as { record_id: string }[];
+        const matches =
+          (typeof filterVal === "string" ? textMatches.get(filterVal) : undefined) ??
+          (
+            (await db.call("kernel_data_query", {
+              ...query,
+              where: [{ field: matchField.id, op: "eq", value: filterVal }],
+              select: ["$id"],
+              limit: 2,
+            })) as { record_id: string }[]
+          ).map(({ record_id }) => record_id);
         if (matches.length > 1)
           throw new WorkSessionToolInputError(
             `Row ${index + 1}: multiple records match ${String(matchField.label ?? matchField.name)}.`,
           );
-        if (matches.length === 1) {
-          if (matches[0]!.record_id === write.new_record_id) {
+        const [recordId] = matches;
+        if (recordId !== undefined) {
+          if (recordId === write.new_record_id) {
             // Exact idempotent retry of a create write: preserve new_record_id so the kernel fingerprint matches.
             resolved.push(write);
           } else {
             const { new_record_id: _id, ...rest } = write;
-            resolvedRows[index] = { ...resolvedRows[index]!, recordId: matches[0]!.record_id };
+            resolvedRows[index] = { ...resolvedRows[index]!, recordId };
             resolved.push({
               ...rest,
-              record_key: { type: "record_id" as const, value: matches[0]!.record_id },
+              record_key: { type: "record_id" as const, value: recordId },
             });
           }
         } else {
