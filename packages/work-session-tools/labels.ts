@@ -6,6 +6,16 @@ export class WorkSessionToolInputError extends Error {
   readonly code = "contract_validation_failed";
 }
 
+/** Connector-safe validation. Use field names and rules here, never cell values. */
+export class ImportRowError extends WorkSessionToolInputError {
+  constructor(
+    readonly row: number,
+    rule: string,
+  ) {
+    super(`Row ${row}: ${rule}`);
+  }
+}
+
 type Option = { id: string; label?: unknown; aliases?: unknown; lifecycle?: unknown };
 const fold = (value: string) => value.trim().toLocaleLowerCase("en-US");
 const modelLabel = (model: DataModel) =>

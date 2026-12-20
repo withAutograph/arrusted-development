@@ -489,6 +489,7 @@ describe("arrusted/import/server previewMappedImport", () => {
     });
     expect(imported).toMatchObject({
       status: "imported",
+      mode: "mainline",
       table: "contact",
       source: "stripe_customers",
       count: 1,
@@ -497,13 +498,13 @@ describe("arrusted/import/server previewMappedImport", () => {
     });
 
     dbCall.mockClear();
-    // Row 12 (past the first 10 rows) introduces an unmapped column — must still appear in headers & sampleRows.
+    // A late new column identifies the affected row without disclosing any cells.
     const twelveRows = [
       ...Array.from({ length: 11 }, (_, idx) => ({
         Name: `User ${idx}`,
         Email: `u${idx}@acme.io`,
       })),
-      { Name: "Ada", Email: "ada@acme.io", NewTier: "enterprise" },
+      { Name: "Ada", Email: "ada@acme.io", NewTier: { nested: "private-canary" } },
     ];
     const drifted = await importRecords(testDefinition, context, {
       table: "contact",
@@ -518,13 +519,61 @@ describe("arrusted/import/server previewMappedImport", () => {
     expect(drifted.status).toBe("needs_mapping");
     if (drifted.status === "needs_mapping") {
       expect(drifted.unmappedColumns).toEqual(["NewTier"]);
-      expect(drifted.headers).toContain("NewTier");
-      expect(drifted.sampleRows[0]).toEqual({
-        Name: "Ada",
-        Email: "ada@acme.io",
-        NewTier: "enterprise",
-      });
+      expect(drifted.rowNumbers).toEqual([12]);
+      expect(drifted).not.toHaveProperty("mapping");
+      expect(drifted).not.toHaveProperty("sampleRows");
+      expect(JSON.stringify(drifted)).not.toMatch(/private-canary|acme.io|Ada/);
     }
+    const invalid = await importRecords(testDefinition, context, {
+      table: "deal",
+      source: "sales",
+      records: [{ Code: "17", Title: "Deal", Stage: "private-stage" }],
+      mapping: {
+        model: "deal",
+        columns: { Code: "deal_code", Title: "title", Stage: "stage" },
+        enumValues: { stage: { "private-mapping": "closed_won" } },
+      },
+    });
+    expect(invalid).toMatchObject({
+      status: "needs_mapping",
+      rowNumbers: [1],
+      issues: [{ code: "unresolved_enum", row: 1, column: "Stage" }],
+    });
+    expect(JSON.stringify(invalid)).not.toContain("private-");
+    const boolDefinition = {
+      ...testDefinition,
+      models: [
+        {
+          ...companyModel,
+          fields: [
+            ...companyModel.fields,
+            {
+              id: "active",
+              name: "Active",
+              type: "bool" as const,
+              required: false,
+              readOnly: false,
+            },
+          ],
+        },
+      ],
+    };
+    const badFlag = await importRecords(boolDefinition, context, {
+      table: "company",
+      source: "sales",
+      mapping: { model: "company", columns: { Name: "name", Active: "active" } },
+      records: [
+        { Name: "A", Active: "true" },
+        { Name: "B", Active: "private-flag" },
+      ],
+    });
+    expect(badFlag).toMatchObject({
+      status: "needs_mapping",
+      rowNumbers: [2],
+      reasons: ["Row 2: active: use true or false."],
+    });
+    expect(JSON.stringify(badFlag)).not.toContain("private-flag");
+
     expect(dbCall).not.toHaveBeenCalledWith("kernel_apply_writes", expect.anything());
     expect(IMPORT_MAPPING_CUE_MODEL).toContain('id: "import_mapping"');
     expect(INTEGRATION_MODELS_CUE_TEMPLATE).toContain('id: "sync_log"');
@@ -566,7 +615,7 @@ describe("arrusted/import/server previewMappedImport", () => {
       );
     }
 
-    // 2. Row 12 has a blank matchBy cell — must return needs_mapping with row 12 prioritized in sampleRows.
+    // 2. Row 12 has a blank matchBy cell — must return needs_mapping with the row number.
     const blankMatchRows = [
       ...Array.from({ length: 11 }, (_, idx) => ({
         Name: `User ${idx}`,
@@ -588,7 +637,7 @@ describe("arrusted/import/server previewMappedImport", () => {
     expect(blankMatch.status).toBe("needs_mapping");
     if (blankMatch.status === "needs_mapping") {
       expect(blankMatch.reasons.some((r) => r.includes("row(s) 12"))).toBe(true);
-      expect(blankMatch.sampleRows[0]).toEqual({ Name: "No Email User", Email: "   " });
+      expect(blankMatch.rowNumbers).toEqual([12]);
     }
 
     // 3. Mapped required column disappears from batch.
@@ -647,7 +696,8 @@ describe("arrusted/import/server previewMappedImport", () => {
     expect(blankRequired.status).toBe("needs_mapping");
     if (blankRequired.status === "needs_mapping") {
       expect(blankRequired.reasons.length).toBeGreaterThan(0);
-      expect(blankRequired.sampleRows[0]).toEqual({ Name: "", Email: "blank-name@acme.io" });
+      expect(blankRequired.rowNumbers).toEqual([12]);
+      expect(JSON.stringify(blankRequired)).not.toContain("blank-name");
     }
 
     // 6. Existing-record partial update via matchBy succeeds when a mapped required column is absent.

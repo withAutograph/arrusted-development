@@ -74,6 +74,7 @@ test("background imports keep their registered run on preview, save and retry", 
       "select actor_id, source_kind, source_ref, status, change_type_id from change_set where idempotency_key = $1",
       [request.requestId],
     );
+    expect(receipt).toMatchObject({ mode: rows[0].status });
     expect(rows).toEqual([
       {
         actor_id: actorId,

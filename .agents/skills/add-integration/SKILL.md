@@ -69,19 +69,16 @@ const result = await importRecords(definition, context, {
   to `importRecords()`. Check that `agent_writes.allow_mainline` covers its
   operations. Keep the run ID and change type stable across retries.
 - **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
-- **`result.status === "imported"`**: records committed cleanly. Write a `sync_log` entry including all required fields (`run_key`, `source`, `target_model`, `status: "imported"`, `ran_at`, `record_count: result.count`, `change_set_id: String(result.changeSetId)`) and update `connection.last_synced_at`.
-- **`result.status === "needs_mapping"`**: the upstream API added an unmapped column, dropped/blanked a required or `matchBy` column, introduced a new enum value, or failed relation lookup. **Never swallow or silently drop the batch.** Write a `sync_log` entry with all required fields (`run_key`, `source`, `target_model`, `status: "needs_mapping"`, `ran_at`, `drift_json: result`). Note that `drift_json` holds at most 10 `sampleRows` (which may contain PII from the source payload — treat `sync_log` accordingly) for mapping review; for non-replayable webhooks, durably store the complete paused batch (`records`, `asOf`, `mode`, `requestId`) before acknowledging the webhook so it can be replayed in full once the mapping is fixed.
+- **Imported** — Save the change number and count. Check `result.mode` for the original destination. A `draft` was submitted for review. Only advance `connection.last_synced_at` for a published sync (`mainline` or confirmed approval). Use the change number to check a draft’s current status.
+- **Needs mapping** — Pause the batch and record its diagnostics in `sync_log.drift_json`. Keep the original data in the host's access-controlled source or delivery store. If the provider cannot replay a webhook, retain the delivery there before acknowledging it.
 - **Thrown errors** (DB/transport failures or `idempotency_conflict`): catch and log a `sync_log` entry with `status: "error"` and `error_message` (plus required `run_key`, `source`, `target_model`, `ran_at`) so failed runs are visible.
 
 ## 4. Build the "Needs mapping" drift queue
 
 When `sync_log` is present, add a small section page (e.g. `app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
 
-- Clicking a drifted sync mounts the **exact same `<DataImporter />`** preloaded from `drift_json`:
-  - `initialSource={{ fileName: drift.source, headers: drift.headers, rows: drift.sampleRows }}`
-  - `initialMapping={drift.mapping}`
-  - `onSaveMapping={...}` (updates the saved `import_mapping` record so future syncs succeed automatically!)
-- Use the preloaded `drift.sampleRows` **only to inspect and save the updated mapping** — do not commit records directly from the sample view (which contains at most 10 rows and would duplicate rows on mappings without `matchBy`). Once the human saves the corrected mapping, re-run the full paused sync batch to commit all records cleanly with zero code changes.
+- Show the column names, one-based row numbers and reasons. A batch-level issue can have no row numbers.
+- For an authorized operator, load the original data and saved mapping from the host into `<DataImporter />`. Save the corrected mapping via `onSaveMapping` and process the paused batch once.
 
 ## 5. Verify before finishing
 
