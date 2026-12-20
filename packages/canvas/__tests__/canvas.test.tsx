@@ -857,7 +857,7 @@ describe("Canvas", () => {
     await pane.findByText("Customer portal · Budget");
 
     const pending = Promise.withResolvers<CanvasRecord[]>();
-    const { list } = memory.client.data;
+    const list = memory.client.data.list.bind(memory.client.data);
     vi.spyOn(memory.client.data, "list").mockImplementation((modelId, input) =>
       modelId === "m_project" &&
       input.asOf === "2026-10-15" &&
