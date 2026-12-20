@@ -7,7 +7,7 @@ import {
   type WorkTarget,
 } from "@autograph/generated-app-runtime/data";
 import { z } from "zod";
-import { createWorkSessionToolCore } from "./core";
+import { createSessionInputSchema, createWorkSessionToolCore } from "./core";
 import { maxImportBytes, maxImportRows } from "./import/csv";
 
 /** An already verified agent: the route authenticates the user before building this. */
@@ -20,6 +20,8 @@ export type WorkSessionMcpInput = {
    * the OAuth grant); the MCP session id is folded in when there is one.
    */
   conversationId: string;
+  /** Verified caller identity for keyed session creation across connections. */
+  createSessionRetryScope?: string;
   /** Opens the platform agent context for one turn (one turn per tool call). */
   contextForTurn: (turnId: string) => DataContext;
   server?: { name: string; version: string };
@@ -161,7 +163,11 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       {
         title: spec.label,
         description: spec.description,
-        inputSchema: fromJsonSchema<Record<string, unknown>>(spec.inputSchema),
+        inputSchema: fromJsonSchema<Record<string, unknown>>(
+          spec.id === "create_session" && input.createSessionRetryScope
+            ? createSessionInputSchema(true)
+            : spec.inputSchema,
+        ),
         annotations: { readOnlyHint: spec.capability === "read_only", destructiveHint: false },
         // A started session shows in the chat, as open_canvas shows one.
         ...(spec.id === "create_session" && showsCanvas
@@ -179,10 +185,13 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
           conversationId: mcpConversationId(input.conversationId, ctx.sessionId),
           // The JSON-RPC id keeps its type: `1` and `"1"` are different calls.
           callId: ctx.mcpReq.id,
+          createSessionRetryScope: input.createSessionRetryScope,
         });
         const payload = result.ok ? result.data : result.error;
         if (spec.id === "create_session" && result.ok) {
           const created = result.data as { session_id: string; title: string; as_of: string };
+          // Keyed calls can return a session that already exists.
+          const action = args.request_key === undefined ? "Started" : "Canvas";
           // The text stands alone for clients without views.
           const link =
             input.canvas === undefined
@@ -192,7 +201,7 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             content: [
               {
                 type: "text",
-                text: `Started "${created.title}" (session ${created.session_id}), as of ${created.as_of}.${link}`,
+                text: `${action} "${created.title}" (session ${created.session_id}), as of ${created.as_of}.${link}`,
               },
             ],
             structuredContent: { session_id: created.session_id },

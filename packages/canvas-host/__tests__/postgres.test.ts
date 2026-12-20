@@ -21,7 +21,7 @@
 // private cluster and test-owned app.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, test } from "vitest";
+import { afterAll, beforeAll, describe, test, vi } from "vitest";
 import { createDataClient, type WorkSession } from "@autograph/generated-app-runtime/data";
 import {
   createPostgresDataContext,
@@ -115,7 +115,11 @@ const denied = (code: string, status: number) => Object.assign(new Error(code), 
  * session's scope and current roles, and a runtime context with no actor
  * binding that re-checks the session before each transaction.
  */
-function legacyData(app: InstalledApp, state: RequestState): CanvasHostData {
+function legacyData(
+  app: InstalledApp,
+  state: RequestState,
+  issuedTokens = agentTokens,
+): CanvasHostData {
   const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {
     if (state.who === null) throw denied("auth_required", 401);
     const roles = assignments[`${state.who.customerId}:${state.who.actorId}`] ?? [];
@@ -157,7 +161,7 @@ function legacyData(app: InstalledApp, state: RequestState): CanvasHostData {
     agent: () => ({
       kind: "legacy",
       open: async (request) => {
-        const grant = agentTokens[(request.headers.get("authorization") ?? "").slice(7)];
+        const grant = issuedTokens[(request.headers.get("authorization") ?? "").slice(7)];
         const challenge =
           'Bearer resource_metadata="https://zone.test/.well-known/oauth-protected-resource/x/api/mcp", scope="work_session"';
         if (grant === undefined)
@@ -1701,6 +1705,141 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
   assert.equal(String(afterAgentApprove[0]!.score), "77");
 }
 
+async function retrySessionCreation(app: InstalledApp) {
+  const sessionOwner = { actorId: "person", customerId: "tenant" };
+  const tokens: typeof agentTokens = {
+    first: { ...sessionOwner, grantId: "first-consent" },
+    second: { ...sessionOwner, grantId: "second-consent" },
+  };
+  const host = createCanvasHost({
+    appId: app.app,
+    definition: app.definition,
+    roles: { member: "editor", approver: "approver" },
+    data: legacyData(app, { headers: new Headers(), who: null, ended: 0 }, tokens),
+  });
+  const sessions = createDataClient(app.definition, human(app)).workSessions;
+  const currentSessions = () => sessions.request({ operation: "list" });
+  let rpcId = 0;
+  const send = (method: string, params: unknown, token = "first") =>
+    host.routes.mcp(
+      new Request(`https://zone.test/${app.app}/api/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+      }),
+    );
+  const sendCreate = (args: Record<string, unknown>, token?: string) =>
+    send("tools/call", { name: "create_session", arguments: args }, token);
+  const read = async (response: Response) => {
+    const body = (await response.text()).trim();
+    assert.equal(response.status, 200, body);
+    const json = body.startsWith("{")
+      ? body
+      : body
+          .split("\n")
+          .find((line) => line.startsWith("data:"))
+          ?.slice(5);
+    assert.ok(json, body);
+    return JSON.parse(json) as {
+      result?: {
+        content: { text: string }[];
+        isError?: boolean;
+        structuredContent?: { session_id: string };
+        tools?: { name: string; inputSchema: { properties: Record<string, unknown> } }[];
+      };
+      error?: unknown;
+    };
+  };
+  const created = async (response: Promise<Response>) => {
+    const reply = await read(await response);
+    assert.ok(reply.result && !reply.result.isError, JSON.stringify(reply));
+    assert.ok(reply.result.structuredContent?.session_id, JSON.stringify(reply));
+    return { id: reply.result.structuredContent.session_id, text: reply.result.content[0]!.text };
+  };
+  const rejectChange = async (args: Record<string, unknown>) => {
+    const reply = await read(await sendCreate(args));
+    assert.ok(reply.result?.isError, JSON.stringify(reply));
+    assert.equal(JSON.parse(reply.result.content[0]!.text).code, "idempotency_conflict");
+    assert.equal(reply.result.structuredContent, undefined);
+  };
+
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-20T23:59:00Z"));
+    const tools = (await read(await send("tools/list", {}))).result?.tools;
+    const create = tools?.find((tool) => tool.name === "create_session");
+    assert.ok(create?.inputSchema.properties.request_key);
+
+    const intent = { title: "Retry after a lost reply", request_key: randomUUID() };
+    // Let the first HTTP request finish, then discard the response without
+    // reading its session ID. Every call uses a new RPC ID and no MCP session.
+    const lost = await sendCreate(intent);
+    assert.equal(lost.status, 200);
+    await lost.arrayBuffer();
+    const [existing] = await currentSessions();
+    assert.ok(existing);
+    assert.equal(existing.as_of, "2026-12-20");
+    const retry = await created(sendCreate(intent));
+    assert.equal(retry.id, existing.id);
+    assert.equal((await currentSessions()).length, 1);
+    await rejectChange({ ...intent, title: "Different title" });
+    await rejectChange({ ...intent, as_of: "2026-12-20" });
+
+    const edit = await sessions.request({
+      operation: "update",
+      session_id: retry.id,
+      patch: { title: "Edited after creation", as_of: "2026-12-12" },
+    });
+    assert.ok(edit.revision > existing.revision);
+    const sameDay = await created(sendCreate(intent));
+    assert.equal(sameDay.id, retry.id);
+    assert.match(sameDay.text, /"Edited after creation".*as of 2026-12-12/);
+
+    vi.setSystemTime(new Date("2026-12-21T00:01:00Z"));
+    assert.deepEqual(await created(sendCreate(intent)), sameDay);
+    assert.equal((await currentSessions()).length, 1);
+
+    const next = { ...intent, request_key: randomUUID() };
+    const concurrent = await Promise.all([created(sendCreate(next)), created(sendCreate(next))]);
+    assert.deepEqual(concurrent[0], concurrent[1]);
+    assert.notEqual(concurrent[0].id, retry.id);
+    assert.equal((await currentSessions()).length, 2);
+
+    const dated = { title: intent.title, request_key: randomUUID(), as_of: "2026-12-20" };
+    await created(sendCreate(dated));
+    await rejectChange({ ...dated, as_of: "2026-12-21" });
+    assert.equal((await currentSessions()).length, 3);
+
+    const freshGrant = await created(sendCreate(intent, "second"));
+    assert.notEqual(freshGrant.id, retry.id);
+    assert.match(freshGrant.text, /"Retry after a lost reply".*as of 2026-12-21/);
+    assert.equal((await currentSessions()).length, 4);
+
+    const forged = await read(
+      await sendCreate({ ...intent, request_key: randomUUID(), grantId: tokens.first!.grantId }),
+    );
+    assert.ok(forged.error || forged.result?.isError, JSON.stringify(forged));
+    assert.equal((await currentSessions()).length, 4);
+
+    const keyless = await created(sendCreate({ title: "Keyless" }));
+    assert.match(keyless.text, /^Started "Keyless"/);
+    assert.notEqual((await created(sendCreate({ title: "Keyless" }))).id, keyless.id);
+    assert.equal((await currentSessions()).length, 6);
+
+    delete tokens.first;
+    const expired = await sendCreate(intent);
+    assert.equal(expired.status, 401);
+    assert.equal((await currentSessions()).length, 6);
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 // Needs PostgreSQL binaries and the schema compiler; the package test script sets the flag.
 describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over PostgreSQL", () => {
   beforeAll(startPostgres, 120_000);
@@ -1710,6 +1849,16 @@ describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over Post
   test("legacy Auth mode: session, draft Save, threads, review, approve, reject, replay, revoke, events; MCP", async () => {
     await roundTrip(await install("canvas-host-legacy", false));
   }, 600_000);
+  test.each([
+    ["open", false],
+    ["policy", true],
+  ] as const)(
+    "MCP session creation retries after a lost reply with %s authorization",
+    async (mode, policy) => {
+      await retrySessionCreation(await install(`canvas-host-create-retry-${mode}`, policy));
+    },
+    600_000,
+  );
   test("legacy canvas API: the bearer's person, the web canvas's checks, Save names its mode, the stream", async () => {
     await canvasApi(await install("canvas-host-chat", false));
   }, 600_000);

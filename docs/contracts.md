@@ -1304,7 +1304,9 @@ shape from current state (Save with its recorded change set): collections it
 no longer touches are empty, a rule replay reports `overlaps: []` (and
 `rule: null` once the rule was removed), and a superseded proposal is `null`. A replay returns only what a fresh authorized
 read would, reauthorizing the entries, proposal changes and thread anchor it
-returns; a reused request ID with a different payload fails.
+returns; a reused request ID with a different payload fails. Direct generated
+clients creating a session keep the original `session_id`, `request_id`,
+and creation arguments for any retry.
 Each mutation authorizes only the targets it touches: stage its changes, a
 thread its anchor, a proposal its changes, a rule its scan and outputs, Save
 everything it writes. Deleting entries reads nothing. A mutation does not
@@ -1374,8 +1376,16 @@ canvas tools apply each layout change to the layout they read, last write
 winning. An agent may create a session (`create_session`): it is
 owned by and private to the person the agent acts for, as when the person
 creates it, and starts with one arranged grid per model (no app supplies a
-starting layout). A retried `create_session` (same conversation and call)
-returns the session it already created. Duplication,
+starting layout). Where the connected MCP tool advertises `request_key`,
+generate and retain a fresh key for each intended session before calling
+`create_session`. If the reply is lost, reuse the key with the same title
+and date arguments under the same verified grant, even after reconnecting.
+An omitted date stays omitted on the retry, including across UTC midnight.
+Reusing the key with different arguments fails. A new grant has its own
+retry scope. A successful keyed retry returns the existing session with
+its current title and date. Keyless replay depends on the same conversation
+and transport call, which a stateless or reconnected client cannot rely on.
+Duplication,
 archive, unarchive, title/scope/pin updates, pull, Save, and removing another
 author's rule require a human actor. `unarchive` changes an archived session back to active under the
 same revision and replay guards.
