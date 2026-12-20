@@ -204,6 +204,8 @@ fn decision_diff_contract_requires_a_boolean_request_and_a_complete_decision() {
     assert!(serde_json::from_value::<ChangeSetDiff>(response).is_err());
 }
 
+const LONG_EMPLOYER: &str = "previous_employer_responsible_for_the_original_employment_contract";
+
 fn compiled_schema() -> CompiledManifest {
     let field = |id: &str, field_type: FieldType| Field {
         id: FieldId::from(id),
@@ -263,6 +265,10 @@ fn compiled_schema() -> CompiledManifest {
                         Field {
                             target_model: Some(ModelId::from("company")),
                             ..field("employer", FieldType::Relation)
+                        },
+                        Field {
+                            target_model: Some(ModelId::from("company")),
+                            ..field(LONG_EMPLOYER, FieldType::Relation)
                         },
                     ],
                     extensions: kernel::EntityExtensionCapabilities {
@@ -1111,6 +1117,111 @@ fn generated_revert_preserves_all_models_and_dates_after_a_later_conflict() {
             json!(["Original company", null, "Original employee", null, company])
         );
         Ok::<_, Box<dyn std::error::Error>>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}
+
+#[test]
+fn generated_approval_and_revert_check_shortened_relation_columns() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let former = Uuid::new_v4();
+        let current = Uuid::new_v4();
+        let employee = Uuid::new_v4();
+        let apply = |client: &mut postgres::Client, mode: &str, key: &str, writes: Value| {
+            let receipt = call_sql!(
+                client,
+                "kernel_apply_change_set",
+                json!({
+                    "app_id":"draft_app", "customer_id":"tenant_a", "schema_revision_id":revision_id,
+                    "mode":mode, "source_kind":"user", "idempotency_key":key, "writes":writes
+                })
+            )?;
+            assert_eq!(receipt["ok"], true, "{receipt}");
+            Ok::<_, postgres::Error>(receipt["data"]["id"].as_i64().unwrap())
+        };
+        let link = |id| json!({"type":"relation","value":{"type":"record_id","value":id}});
+        let hire = |id| {
+            json!({
+                "model_id":"employee","new_record_id":id,"effective_start":"2026-05-01",
+                "values":{"name":{"type":"text","value":"Alice"},(LONG_EMPLOYER):link(former)}
+            })
+        };
+        apply(
+            &mut client,
+            "mainline",
+            "companies",
+            json!([
+                {"model_id":"company","new_record_id":former,"effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Acme"}}},
+                {"model_id":"company","new_record_id":current,"effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Zenith"}}}
+            ]),
+        )?;
+        let draft = apply(
+            &mut client,
+            "draft",
+            "proposed",
+            json!([hire(Uuid::new_v4())]),
+        )?;
+        apply(&mut client, "mainline", "original", json!([hire(employee)]))?;
+        let update = apply(
+            &mut client,
+            "mainline",
+            "redirect",
+            json!([{
+                "model_id":"employee","record_key":{"type":"record_id","value":employee},
+                "effective_start":"2026-05-01","values":{(LONG_EMPLOYER):link(current)}
+            }]),
+        )?;
+        apply(
+            &mut client,
+            "mainline",
+            "remove",
+            json!([{
+                "model_id":"company","record_key":{"type":"record_id","value":former},
+                "effective_start":"2026-05-01","tombstones_record":true
+            }]),
+        )?;
+
+        // Discovery supplies the lock and policy checks, independently of visibility validation.
+        let targets: Value = client
+            .query_one(
+                "select kernel_draft_relation_targets(s.schema, m, to_jsonb(v))
+             from employee_version v join schema_revision s on s.id=$1
+             cross join lateral jsonb_array_elements(s.schema->'models') m
+             where v.change_set_id=$2 and m->>'id'='employee'",
+                &[&revision_id, &draft],
+            )?
+            .get(0);
+        assert_eq!(targets, json!([{"model_id":"company","record_id":former}]));
+        let approval = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":draft})
+        )?;
+        let reversal = call_sql!(
+            client,
+            "kernel_revert_change_set",
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":update,
+                   "idempotency_key":"undo-redirect"})
+        )?;
+        for refusal in [approval, reversal] {
+            assert_eq!(refusal["error"]["code"], "tombstoned_record", "{refusal}");
+        }
+        let unchanged: bool = client.query_one(
+            "select exists (select 1 from employee_version where change_set_id=$1 and stage='draft')
+                and exists (select 1 from employee_version where change_set_id=$2 and stage='mainline')
+                and not exists (select 1 from change_set where idempotency_key='undo-redirect')",
+            &[&draft, &update],
+        )?.get(0);
+        assert!(unchanged);
+        Ok::<_, postgres::Error>(())
     })();
     client
         .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
