@@ -14,7 +14,7 @@ import { createLabelIndex, type LabelIndex } from "@autograph/work-session-tools
 import type { CanvasClient, CanvasDrafts } from "./client";
 import { DraftCardThreads } from "./draft-threads";
 import { useRecordNames, type RecordRef } from "./record-names";
-import { gridSchema, relationKey } from "./record-values";
+import { gridSchema, relationKeys } from "./record-values";
 import { recordLabel, type RecordName } from "./thread-popover";
 import type { CanvasSession } from "./use-canvas-session";
 
@@ -136,8 +136,9 @@ function reviewRefs(
           const target = labels.fieldById(model, field.field_id)?.target_model;
           if (typeof target !== "string") continue;
           for (const value of [field.before, field.after]) {
-            const key = value?.type === "relation" ? relationKey(value.value) : null;
-            if (key !== null) refs.push([target, key]);
+            if (value?.type === "relation" || value?.type === "relation_list") {
+              for (const key of relationKeys(value.value)) refs.push([target, key]);
+            }
           }
         }
       }
