@@ -1900,7 +1900,12 @@ begin
     -- Use the pinned definitions for the resolved targets locked above.
     -- A carried-forward archived relation is not a newly authored link.
     perform kernel_draft_validate_relations(schema_json, item->'model', row_data, app_id, customer_id, (row_data->>'effective_start')::date, change_set_id);
-    if next_start is null and not (row_data->>'tombstones_record')::boolean then
+    -- Only scan peers if the model used for approval has a unique key.
+    if next_start is null and not (row_data->>'tombstones_record')::boolean
+      and (jsonb_array_length(coalesce(model->'unique_together','[]'::jsonb)) > 0 or exists (
+        select 1 from jsonb_array_elements(model->'fields') field_def
+        where coalesce((field_def->>'is_unique')::boolean,false)
+      )) then
       if not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and ((later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(row_data->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean))) then
         perform kernel_draft_validate_unique(model, row_data, version_table, app_id, customer_id, (row_data->>'record_id')::uuid);
         for other in select candidate from jsonb_array_elements(draft_rows) as candidates(candidate)
