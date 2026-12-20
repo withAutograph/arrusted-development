@@ -642,7 +642,7 @@ begin
                   and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)),'[]'::jsonb),
               kernel_derived_environment($4,$3)) end as values
         from source_drafted s where s.visible
-      )$navigation$,source_values_expression,source_record_table,source_version_table,source_lookup_filter,
+      $navigation$,source_values_expression,source_record_table,source_version_table,source_lookup_filter,
         kernel_read_draft_versions_sql(
           case when source_model_json->>'kind'='lookup'
             then format('kernel_read_lookup_values(%L::jsonb,dv.values,''[]''::jsonb)',source_model_json::text)
@@ -671,31 +671,33 @@ begin
         ) v on true
         where r.app_id=$1 and r.customer_id=$2 and r.id=$10::uuid
           and not v.tombstones_record and not v.untombstones_record
-      )$navigation$,source_values_expression,source_record_table,source_version_table,source_lookup_filter);
+      $navigation$,source_values_expression,source_record_table,source_version_table,source_lookup_filter);
     end if;
     -- A new source has no earlier image. Check both halves of the
     -- navigation grant against the same private values.
-    source_navigation_sql := source_navigation_sql || ', navigation_images as (select * from source_image';
     if work_state is not null and source_model_json->>'kind'<>'lookup' then
       source_navigation_sql := source_navigation_sql || format($navigation$
         union all
-        select candidate.fields,jsonb_build_object('values',candidate.fields)
-        from work_session_creation n cross join lateral (
-          select coalesce(jsonb_object_agg(w.field_id,w.value),'{}'::jsonb) fields
-          from work_session_record w where w.app_id=n.app_id and w.customer_id=n.customer_id
-            and w.session_id=n.session_id and w.model_id=n.model_id and w.record_id=n.record_id
-            and w.base_version is null and w.value<>'null'::jsonb
-            and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)
+        select candidate.image->'values',candidate.image
+        from (
+          select kernel_work_overlay_row(
+            jsonb_build_object('record_id',n.record_id,'values','{}'::jsonb,'custom_fields','[]'::jsonb),
+            (select jsonb_agg(jsonb_build_object('field_id',w.field_id,'value',w.value))
+             from work_session_record w where w.app_id=n.app_id and w.customer_id=n.customer_id
+               and w.session_id=n.session_id and w.model_id=n.model_id and w.record_id=n.record_id
+               and w.base_version is null and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)),
+            kernel_derived_environment($4,$3)) as image
+          from work_session_creation n
+          where n.app_id=$1 and n.customer_id=$2 and n.model_id=$3 and n.record_id=$10::uuid
+            and n.session_id=($13->>'session_id')::uuid and n.as_of=$5
+            and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
         ) candidate
-        where n.app_id=$1 and n.customer_id=$2 and n.model_id=$3 and n.record_id=$10::uuid
-          and n.session_id=($13->>'session_id')::uuid and n.as_of=$5
-          and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
       $navigation$,source_record_table);
     end if;
     source_navigation_sql := source_navigation_sql || $navigation$
       )
       select exists (
-        select 1 from navigation_images source_image
+        select 1 from source_image
         where not exists (
           select 1 from work_session_deletion d
           where $13::jsonb is not null and d.app_id=$1 and d.customer_id=$2

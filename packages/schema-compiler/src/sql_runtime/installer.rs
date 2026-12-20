@@ -332,7 +332,7 @@ create table if not exists work_session_creation (
  model_id text not null, record_id uuid not null, as_of date not null,
  source text not null check(source in ('user','agent')), actor_id text not null,
  author_principal text not null, author_kind text not null check(author_kind in ('human','agent')),
- turn_id uuid, note text check(note is null or char_length(note)<=200),
+ turn_id uuid,
  created_at timestamptz not null,
  primary key(app_id,customer_id,session_id,model_id,record_id),
  foreign key(app_id,customer_id,session_id) references work_session(app_id,customer_id,id) on delete cascade

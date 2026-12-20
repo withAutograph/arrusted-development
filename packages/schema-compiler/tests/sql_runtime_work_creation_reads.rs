@@ -92,6 +92,7 @@ fn private_creations_flow_through_pages_totals_and_derived_lookups() {
     let mut candidate = fields("human", "7");
     candidate["parent"] = json!({"type":"relation","value":{"type":"record_id","value":RECORD}});
     seed_creation(&mut f, NEW, candidate);
+    seed_creation(&mut f, HIDDEN, fields("other", "999"));
     seed_draft(&mut f, RECORD);
 
     for (drafts, existing_score, sum) in [(false, "10", "17"), (true, "40", "47")] {
@@ -124,6 +125,13 @@ fn private_creations_flow_through_pages_totals_and_derived_lookups() {
         );
         assert_eq!(page(&mut f, 2), json!([]));
 
+        assert_error(
+            &f.query(
+                json!({"work":work,"include_pending_drafts":drafts,"select":["$id"],
+                "relation_source":{"model_id":"item","relation_id":"children","record_id":HIDDEN}}),
+            ),
+            "authorization_denied",
+        );
         for (parent, child) in [(NEW, RECORD), (RECORD, NEW)] {
             let children = data(
                 &mut f,
