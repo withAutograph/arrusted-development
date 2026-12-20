@@ -1009,6 +1009,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       env: { NODE_ENV: "production" },
     });
 
+    const setRoles = (email: string, ...roles: string[]) =>
+      runClean(
+        path.join(consumerDir, "node_modules/.bin/arrusted"),
+        [
+          "auth",
+          "people",
+          "set-role",
+          email,
+          "--org",
+          "acme",
+          "--schema",
+          "auth_crm",
+          ...roles.flatMap((role) => ["--role", role]),
+        ],
+        { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
+      );
+
     async function activeRoles(email: string) {
       const db = new Pool({ connectionString: ownerDatabaseUrl });
       try {
@@ -1058,23 +1075,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         }),
       });
       expect(openSignUpRes.ok).toBe(false);
-
-      const setRoles = (email: string, ...roles: string[]) =>
-        runClean(
-          path.join(consumerDir, "node_modules/.bin/arrusted"),
-          [
-            "auth",
-            "people",
-            "set-role",
-            email,
-            "--org",
-            "acme",
-            "--schema",
-            "auth_crm",
-            ...roles.flatMap((role) => ["--role", role]),
-          ],
-          { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
-        );
 
       // Provision Alice via `arrusted auth people add` (secret written to 0600 auth_crm--alice@acme.test.txt)
       const addOut = runClean(
@@ -1357,6 +1357,21 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     expect(await activeRoles("alice@acme.test")).toEqual(["crm_user"]);
     expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
+    // An inactive, externally managed default must not suppress an explicit role.
+    setRoles("alice@acme.test", "observer");
+    const grants = new Pool({ connectionString: ownerDatabaseUrl });
+    try {
+      const retired = await grants.query(
+        `update public.kernel_actor_membership set fence_generation=1
+         where principal_name=$1 and role='crm_user' and not active
+           and actor_id=(select id from auth_crm."user" where email='alice@acme.test')`,
+        [crmRole],
+      );
+      expect(retired.rowCount).toBe(1);
+    } finally {
+      await grants.end();
+    }
+
     // Revert CUE schema back to v1 commit & run `arrusted migrate:undo`
     runClean(path.join(isolatedBinDir, "git"), ["checkout", "HEAD~1", "--", "schema/app.cue"], {
       cwd: consumerDir,
@@ -1373,6 +1388,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(undoOut).toContain("Database and applied-schema record restored");
+    expect(await activeRoles("alice@acme.test")).toEqual(["observer"]);
     expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
     // 8. Prove `analytics="advanced"` tier:

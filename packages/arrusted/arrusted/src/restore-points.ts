@@ -644,9 +644,11 @@ BEGIN
                )',
           binding.member_schema
         ) USING binding.principal_name, binding.app_id, binding.customer_id, binding.role_name;
+        -- A fenced default only governs members still using that default.
+        -- Older member tables have no arrusted_roles column.
         EXECUTE format(
           'UPDATE %I.member m SET "userId" = m."userId"
-             WHERE NOT EXISTS (
+             WHERE to_jsonb(m)->>''arrusted_roles'' IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM public.kernel_actor_membership k
                 WHERE k.principal_name = $1::name
                   AND k.app_id = $2
