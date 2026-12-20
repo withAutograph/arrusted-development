@@ -9,7 +9,7 @@ import {
   type DraftWithDiff,
   type RelationLabelLookup,
 } from "@modules/draft-review";
-import { createLabelIndex } from "@autograph/work-session-tools/labels";
+import { createLabelIndex, type LabelIndex } from "@autograph/work-session-tools/labels";
 
 import type { CanvasClient, CanvasDrafts } from "./client";
 import { DraftCardThreads } from "./draft-threads";
@@ -122,7 +122,7 @@ export function ReviewSwitch({
 
 /** The records draft rows change and the records their link values name. */
 function reviewRefs(
-  client: CanvasClient,
+  labels: LabelIndex,
   entries: readonly (readonly DraftWithDiff[])[],
 ): RecordRef[] {
   const refs: RecordRef[] = [];
@@ -130,9 +130,9 @@ function reviewRefs(
     for (const entry of list)
       for (const record of entry.records) {
         refs.push([record.model_id, { type: "record_id", value: record.record_id }]);
-        const model = client.definition.models.find((item) => item.id === record.model_id);
+        const model = labels.modelById(record.model_id);
         for (const field of record.fields) {
-          const target = model?.fields.find((item) => item.id === field.field_id)?.target_model;
+          const target = labels.fieldById(model, field.field_id)?.target_model;
           if (typeof target !== "string") continue;
           for (const value of [field.before, field.after]) {
             const key = value?.type === "relation" ? relationKey(value.value) : null;
@@ -164,7 +164,7 @@ export function ReviewSurface({
   const recordName = useRecordNames(
     client,
     session,
-    reviewRefs(client, [
+    reviewRefs(labels, [
       controller.drafts.data,
       controller.published.data,
       controller.rejected.data,
@@ -173,10 +173,9 @@ export function ReviewSurface({
     { overlay: false },
   );
   // A related record by name; while names load a placeholder; never its id.
-  const relationLabel: RelationLabelLookup = (fieldId, key) => {
-    const target = client.definition.models
-      .flatMap((model) => model.fields)
-      .find((field) => field.id === fieldId)?.target_model;
+  const relationLabel: RelationLabelLookup = (fieldId, key, sourceModelId) => {
+    const model = sourceModelId === undefined ? undefined : labels.modelById(sourceModelId);
+    const target = labels.fieldById(model, fieldId)?.target_model;
     return typeof target === "string"
       ? recordLabel(
           recordName,

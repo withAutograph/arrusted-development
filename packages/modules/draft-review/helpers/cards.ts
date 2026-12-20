@@ -141,17 +141,13 @@ export type ColumnSpec = {
   option_set?: Field["option_set"];
 };
 
-// App-supplied resolver from a relation's (field_id, target record_id) to
-// a display label. Returns null/undefined when the label hasn't loaded yet;
-// the caller falls back to the raw record id.
-//
-// Why a callback instead of a typed lookup: the module deliberately does
-// not name app-domain relations (e.g. `department`, `person`). The app
-// captures whatever lookup tables it has in closure and dispatches on
-// `field_id` itself.
+// Apps resolve relation keys to display labels. The default card renderer
+// supplies the source model for fields whose IDs are reused across models.
+// Returning null or undefined falls back to the raw record ID.
 export type RelationLabelLookup = (
   fieldId: string,
   key: Extract<RecordKey, { type: "record_id" }>,
+  sourceModelId?: ModelId,
 ) => string | null | undefined;
 
 // ---------------------------------------------------------------------------

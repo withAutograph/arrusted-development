@@ -723,7 +723,7 @@ function renderCell(
     <DiffCell
       diff={diff}
       column={column}
-      relationLabel={props.relationLabel}
+      relationLabel={(fieldId, key) => props.relationLabel(fieldId, key, row.model_id)}
       previousOnly={previousOnly}
     />
   );
