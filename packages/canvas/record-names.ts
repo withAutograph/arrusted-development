@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
-import { createLabelIndex } from "@autograph/work-session-tools/labels";
+import { createLabelIndex, type LabelIndex } from "@autograph/work-session-tools/labels";
 
 import type { CanvasClient, CanvasListInput } from "./client";
 import { threadAnchor } from "./comment-mode";
@@ -12,7 +12,7 @@ import {
   relationKey,
   relationKeyFilter,
   relationKeyId,
-  titleField,
+  titleSelection,
   type RelationKey,
 } from "./record-values";
 import type { CanvasThread } from "./threads";
@@ -20,6 +20,74 @@ import type { CanvasSession } from "./use-canvas-session";
 
 /** A record to name: its model and its key. */
 export type RecordRef = readonly [modelId: string, key: RelationKey];
+
+/** The map key for one record reference: its model, key type and value. */
+export const recordNameKey = (modelId: string, key: RelationKey) =>
+  `${modelId}:${relationKeyId(key)}`;
+
+/**
+ * Reads names of records by their title column in bounded ID batches, grouped
+ * by model. Canonical IDs use `id in [...]` pages of at most
+ * `RECORD_ID_FILTER_LIMIT`; noncanonical keys are read individually so a
+ * malformed key never hides its readable neighbors. Missing or unreadable
+ * targets are omitted.
+ */
+export async function readRecordNames(
+  client: CanvasClient,
+  scope: { asOf: string; work?: { sessionId: string } },
+  refs: readonly RecordRef[],
+  labels: LabelIndex = createLabelIndex(client.definition),
+): Promise<ReadonlyMap<string, string>> {
+  const byModel = new Map<string, Map<string, RelationKey>>();
+  for (const [modelId, key] of refs) {
+    const id = relationKeyId(key);
+    let keys = byModel.get(modelId);
+    if (keys === undefined) {
+      keys = new Map();
+      byModel.set(modelId, keys);
+    }
+    if (!keys.has(id)) keys.set(id, key);
+  }
+  if (byModel.size === 0) return new Map();
+  const reads = Array.from(byModel, async ([modelId, keys]) => {
+    const model = labels.modelById(modelId);
+    if (model === undefined) return [];
+    const select = titleSelection(model);
+    const read = async (filter: NonNullable<CanvasListInput["where"]>[number], limit: number) => {
+      try {
+        const records = await client.data.list(modelId, {
+          asOf: scope.asOf,
+          select,
+          ...(scope.work === undefined ? {} : { work: scope.work }),
+          where: [filter],
+          limit,
+        });
+        return records.map(
+          (record) =>
+            [
+              recordNameKey(modelId, { type: "record_id", value: record.id }),
+              recordTitle(model, record),
+            ] as const,
+        );
+      } catch {
+        return [];
+      }
+    };
+    const ids: string[] = [];
+    const batches: ReturnType<typeof read>[] = [];
+    for (const key of keys.values()) {
+      if (isCanonicalRecordId(key.value)) ids.push(key.value);
+      // A noncanonical ID must not make the kernel reject the rest of the batch.
+      else batches.push(read(relationKeyFilter(key), 1));
+    }
+    for (let i = 0; i < ids.length; i += RECORD_ID_FILTER_LIMIT) {
+      const page = ids.slice(i, i + RECORD_ID_FILTER_LIMIT);
+      batches.push(read({ field: "id", op: "in", value: page }, page.length));
+    }
+    return (await Promise.all(batches)).flat();
+  });
+  return new Map((await Promise.all(reads)).flat());
+}
 
 /**
  * The records threads name: what they are anchored to, the records their
@@ -72,54 +140,14 @@ export function useRecordNames(
     );
     if (parsed.length === 0) return;
     let live = true;
-    const labels = createLabelIndex(client.definition);
-    const byModel = new Map<string, RelationKey[]>();
-    for (const [modelId, key] of parsed) {
-      const keys = byModel.get(modelId);
-      if (keys === undefined) byModel.set(modelId, [key]);
-      else keys.push(key);
-    }
-    const reads = Array.from(byModel, async ([modelId, keys]) => {
-      const model = labels.modelById(modelId);
-      if (model === undefined) return [];
-      const title = titleField(model);
-      const read = async (filter: NonNullable<CanvasListInput["where"]>[number], limit: number) => {
-        try {
-          const records = await client.data.list(modelId, {
-            asOf,
-            select: title === undefined ? ["id"] : ["id", title.name],
-            ...(overlay ? { work: { sessionId } } : {}),
-            where: [filter],
-            limit,
-          });
-          return records.map(
-            (record) =>
-              [
-                `${modelId}:${relationKeyId({ type: "record_id", value: record.id })}`,
-                recordTitle(model, record),
-              ] as const,
-          );
-        } catch {
-          return [];
-        }
-      };
-      const ids: string[] = [];
-      const batches: ReturnType<typeof read>[] = [];
-      for (const key of keys) {
-        if (isCanonicalRecordId(key.value)) ids.push(key.value);
-        // A noncanonical ID must not make the kernel reject the rest of the batch.
-        else batches.push(read(relationKeyFilter(key), 1));
-      }
-      for (let i = 0; i < ids.length; i += RECORD_ID_FILTER_LIMIT) {
-        const page = ids.slice(i, i + RECORD_ID_FILTER_LIMIT);
-        batches.push(read({ field: "id", op: "in", value: page }, page.length));
-      }
-      return (await Promise.all(batches)).flat();
-    });
-    void Promise.all(reads).then((found) => {
+    void readRecordNames(
+      client,
+      { asOf, ...(overlay ? { work: { sessionId } } : {}) },
+      parsed,
+    ).then((found) => {
       if (!live) return;
-      setNames(new Map(found.flat()));
-      setSettled(new Set(parsed.map(([modelId, key]) => `${modelId}:${relationKeyId(key)}`)));
+      setNames(found);
+      setSettled(new Set(parsed.map(([modelId, key]) => recordNameKey(modelId, key))));
     });
     return () => {
       live = false;
@@ -129,10 +157,10 @@ export function useRecordNames(
     () =>
       Object.assign(
         (modelId: string, value: string, type: RelationKey["type"] = "record_id") =>
-          names.get(`${modelId}:${relationKeyId({ type, value })}`),
+          names.get(recordNameKey(modelId, { type, value })),
         {
           settled: (modelId: string, value: string, type: RelationKey["type"] = "record_id") =>
-            settled.has(`${modelId}:${relationKeyId({ type, value })}`),
+            settled.has(recordNameKey(modelId, { type, value })),
         },
       ),
     [names, settled],

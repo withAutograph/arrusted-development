@@ -3,7 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 
 import { withPendingDrafts } from "../client";
 import { createMemoryCanvasClient } from "../memory-client";
-import { useRecordNames, type RecordRef } from "../record-names";
+import { readRecordNames, recordNameKey, useRecordNames, type RecordRef } from "../record-names";
 import { useRecordNames as useStagedNames } from "../review-labels";
 import { definition, edit, ids, memory, text } from "./fixture";
 
@@ -166,4 +166,45 @@ test("a model with no title checks only for the record ID", async () => {
   const { result } = renderHook(() => useRecordNames(client, { session, generation: 1 }, refs));
   await waitFor(() => expect(result.current(model.id, ids.ada)).toBe("Untitled Person"));
   expect(read.mock.calls[0]?.[1].select).toEqual(["id"]);
+});
+
+test("isolates malformed keys so readable canonical neighbors still resolve", async () => {
+  const { client } = memory();
+  const list = client.data.list;
+  const read = vi.spyOn(client.data, "list").mockImplementation((modelId, query) => {
+    const eq = query.where?.find((filter) => filter.op === "eq");
+    if (eq?.value === "not-a-uuid") return Promise.reject(new Error("contract_validation_failed"));
+    return list(modelId, query);
+  });
+  const missing = recordId(99);
+  const names = await readRecordNames(client, { asOf, work: { sessionId: ids.session } }, [
+    ref(person.id, ids.ada),
+    ref(person.id, "not-a-uuid"),
+    ref(person.id, missing),
+    ref(person.id, ids.bo),
+    ref(person.id, ids.ada),
+  ]);
+  expect(names.get(recordNameKey(person.id, { type: "record_id", value: ids.ada }))).toBe("Ada");
+  expect(names.get(recordNameKey(person.id, { type: "record_id", value: ids.bo }))).toBe("Bo");
+  expect(
+    names.get(recordNameKey(person.id, { type: "record_id", value: missing })),
+  ).toBeUndefined();
+  expect(
+    names.get(recordNameKey(person.id, { type: "record_id", value: "not-a-uuid" })),
+  ).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledWith(person.id, {
+    asOf,
+    select: ["id", "name"],
+    work: { sessionId: ids.session },
+    where: [{ field: "id", op: "in", value: [ids.ada, missing, ids.bo] }],
+    limit: 3,
+  });
+  expect(read).toHaveBeenCalledWith(person.id, {
+    asOf,
+    select: ["id", "name"],
+    work: { sessionId: ids.session },
+    where: [{ field: "id", op: "eq", value: "not-a-uuid" }],
+    limit: 1,
+  });
 });

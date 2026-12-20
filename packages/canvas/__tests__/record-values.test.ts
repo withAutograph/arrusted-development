@@ -10,6 +10,7 @@ import {
   draftOrigin,
   gridSchema,
   shownFields,
+  titleSelection,
 } from "../record-values";
 
 const field = (id: string, type: string, extra: Record<string, unknown> = {}) => ({
@@ -92,4 +93,19 @@ it("forwards mutable: false on write-once fields in gridSchema", () => {
   const schema = gridSchema({ formatVersion: 1, schemaVersion: "v1", models: [model] });
   expect(schema.models[0]!.fields[0]!.mutable).toBe(false);
   expect(schema.models[0]!.fields[1]!.mutable).toBeUndefined();
+});
+
+it("selects only id and the model's title field in titleSelection", () => {
+  const displayFirst = {
+    ...named,
+    display_field_id: "f_label",
+    fields: [
+      field("f_code", "text", { name: "code" }),
+      field("f_label", "text", { name: "label" }),
+    ],
+  };
+  expect(titleSelection(named)).toEqual(["id", "f_name"]);
+  expect(titleSelection(displayFirst)).toEqual(["id", "label"]);
+  expect(titleSelection(unnamed)).toEqual(["id"]);
+  expect(titleSelection(undefined)).toEqual(["id"]);
 });
