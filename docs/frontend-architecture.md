@@ -506,7 +506,9 @@ The library owns:
   paints avatar + title + subline), `renderDiffCell(field, diff)` for
   per-cell display overrides, `emptyStateDrafts` / `emptyStatePublished` for
   empty-state copy, `toolbarTrailing` for app-specific toolbar widgets (e.g.
-  HC's `<AsOfDatePill>`), `filterBarTrailing` for extra filter dropdowns.
+  HC's `<AsOfDatePill>`), `filterBarTrailing` for extra filter dropdowns. On a
+  mixed-model card, the diff renderer runs only for cells that match the
+  column's model.
 - **Action confirmation chrome**: Publish, Discard, and Revert act on the
   whole change set. Multi-row proposals show the affected records and dated
   changes together beneath a single set of header actions. Grouped

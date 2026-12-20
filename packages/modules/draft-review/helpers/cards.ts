@@ -18,8 +18,8 @@
 //   Unnamed by type   = single-material-row entries grouped by change_type_id,
 //                       with per-row actions.
 //
-// Declared change type columns come first, even when a row has no diff for
-// them. The default multi-row card also includes every changed field.
+// Declared change type columns come first, followed by additional fields
+// supplied in the diff.
 
 // Relative import (not `@engines/format`): the `mise run test:app`
 // runner uses Bun without a tsconfig path resolver, so the alias fails to
@@ -129,8 +129,9 @@ export type CardStatus = "draft" | "published" | "rejected";
 
 export type ColumnSpec = {
   field_id: string;
-  // Present when this field ID has a separate column for each affected model.
+  // Limits this column's cells to the model on a mixed-model card.
   model_id?: ModelId;
+  // Disambiguates headers when several models share this field ID.
   model_label?: string;
   // Pulled from `field.label` in the schema — NEVER snake_case.
   label: string;
@@ -176,10 +177,7 @@ export function isMaterialDiff(record: RecordDiff): boolean {
   return false;
 }
 
-// Build the column spec list for a change_type — these are the columns the
-// CARD displays, regardless of what any individual row touches. Falls back
-// to the union of touched fields across the diff if `change_type.touches`
-// is empty (catch-all types).
+// Build the column spec list from the change type and the fields in the diff.
 export function columnsForCard(args: {
   changeType: ChangeType | null;
   fieldsById: ReadonlyMap<string, Field>;
@@ -194,7 +192,6 @@ export function columnsForCard(args: {
 function columnModels(
   changeType: ChangeType | null,
   diffs: ReadonlyArray<RecordDiff>,
-  includeAllFields = false,
 ): Map<string, Set<ModelId>> {
   const columns = new Map<string, Set<ModelId>>();
   const add = (fieldId: string, modelId: ModelId) => {
@@ -207,11 +204,7 @@ function columnModels(
     for (const id of changeType.touches) add(id, changeType.target_model);
   }
   for (const record of diffs) {
-    for (const field of record.fields) {
-      if (includeAllFields || !changeType?.touches.length || columns.has(field.field_id)) {
-        add(field.field_id, record.model_id);
-      }
-    }
+    for (const field of record.fields) add(field.field_id, record.model_id);
   }
   // Tenant custom fields are never in a change type's touches; show every
   // one the diffs change, after the declared columns.
@@ -265,21 +258,17 @@ export function buildDraftCards(args: {
   const columnsFor = (
     changeType: ChangeType | null,
     records: ReadonlyArray<RecordDiff>,
-    includeAllFields = false,
   ): ColumnSpec[] => {
+    const firstModelId = records[0]?.model_id;
+    const mixedModels = records.some((record) => record.model_id !== firstModelId);
     const columns: ColumnSpec[] = [];
-    for (const [id, modelIds] of columnModels(changeType, records, includeAllFields)) {
+    for (const [id, modelIds] of columnModels(changeType, records)) {
+      const sharedFieldId = modelIds.size > 1;
       for (const modelId of modelIds) {
         const column = columnSpec(id, fieldsByModel.get(modelId)?.get(id));
-        columns.push(
-          modelIds.size > 1
-            ? {
-                ...column,
-                model_id: modelId,
-                model_label: modelsById.get(modelId)?.label ?? modelId,
-              }
-            : column,
-        );
+        if (mixedModels || sharedFieldId) column.model_id = modelId;
+        if (sharedFieldId) column.model_label = modelsById.get(modelId)?.label ?? modelId;
+        columns.push(column);
       }
     }
     return columns;
@@ -312,7 +301,7 @@ export function buildDraftCards(args: {
         change_type_label: ct ? ct.label : "",
         title: modelsTitle(records, models),
         status: cardStatus,
-        columns: columnsFor(ct, records, !args.cardPerDraft),
+        columns: columnsFor(ct, records),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
