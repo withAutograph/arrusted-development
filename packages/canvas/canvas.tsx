@@ -121,6 +121,7 @@ function CanvasBody({
   );
   const toast = useToast();
   const [openThread, setOpenThread] = useState<string | null>(null);
+  const canDraft = client.drafts?.canDraft !== false;
   const draftsUnsupported = client.definition.unsupportedCapabilities?.includes("draft") ?? false;
   // View state, never saved: every unit reads pending drafts over mainline
   // (under the staged values) unless the person turns them off or drafts are unsupported.
@@ -188,12 +189,14 @@ function CanvasBody({
 
   return (
     <CommentModeProvider
+      canDraft={canDraft}
       threadOpen={session.threadOpen}
       onFailed={(outcome) => toast.warning(`The thread was not opened. ${failureText(outcome)}`)}
       onOpened={setOpenThread}
     >
       {client.drafts === undefined || draftsUnsupported ? (
         <CanvasView
+          canDraft={canDraft}
           client={reads}
           draftsUnsupported={draftsUnsupported}
           openThread={openThread}
@@ -208,6 +211,7 @@ function CanvasBody({
         />
       ) : (
         <ReviewingCanvasView
+          canDraft={canDraft}
           client={reads}
           drafts={client.drafts}
           showDrafts={showDrafts}
@@ -252,6 +256,7 @@ const sessionModelIds = (units: readonly CanvasUnit[]) => [
 ];
 
 type ViewProps = {
+  canDraft: boolean;
   client: CanvasClient;
   session: CanvasSession;
   store: SelectionStore;
@@ -278,6 +283,7 @@ function ReviewingCanvasView(props: ViewProps & { drafts: CanvasDrafts }) {
 }
 
 function CanvasView({
+  canDraft,
   client,
   session,
   store,
@@ -294,7 +300,6 @@ function CanvasView({
   review: { drafts: CanvasDrafts; controller: DraftReviewController } | null;
 }) {
   const header = session.session!;
-  const canDraft = client.drafts?.canDraft !== false;
   const asOf = header.as_of.slice(0, 10);
   const handoff = useMemo(
     () => ({ sessionId: header.id, asOf: header.as_of, includePendingDrafts: showDrafts }),
@@ -714,6 +719,7 @@ function CanvasView({
         content:
           rule === undefined ? null : (
             <RuleCard
+              canDraft={canDraft}
               definition={client.definition}
               inUnit
               rule={rule}
@@ -935,24 +941,30 @@ function CanvasView({
                   }}
                 >
                   <PaneHeader count={openThreads.length + sessionDrafts.open} title="Comments" />
-                  <div className="border-b border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-3)]">
-                    <Button
-                      className="w-full"
-                      data-add-comment
-                      intent="primary"
-                      leading={<Comment aria-hidden className="size-[var(--size-icon-sm)]" />}
-                      size="sm"
-                      onClick={() => {
-                        setPane(null);
-                        commentMode.setOn(true);
-                      }}
-                    >
-                      Add a comment
-                    </Button>
-                  </div>
+                  {canDraft ? (
+                    <div className="border-b border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-3)]">
+                      <Button
+                        className="w-full"
+                        data-add-comment
+                        intent="primary"
+                        leading={<Comment aria-hidden className="size-[var(--size-icon-sm)]" />}
+                        size="sm"
+                        onClick={() => {
+                          setPane(null);
+                          commentMode.setOn(true);
+                        }}
+                      >
+                        Add a comment
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="min-h-[var(--space-0)] overflow-y-auto">
                     <PaneList
-                      empty="No open comments. Choose Add a comment, then click a cell, row or unit."
+                      empty={
+                        canDraft
+                          ? "No open comments. Choose Add a comment, then click a cell, row or unit."
+                          : "No open comments."
+                      }
                       items={openThreads.map((item) => ({
                         key: item.id,
                         title: placeOf(item),
@@ -1094,6 +1106,7 @@ function CanvasView({
       />
       <ThreadPopover
         anchorRef={threadAnchorRef}
+        canDraft={canDraft}
         definition={client.definition}
         recordName={recordName}
         session={session}

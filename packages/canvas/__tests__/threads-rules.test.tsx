@@ -61,16 +61,22 @@ describe("comment mode", () => {
     const threadOpen = vi.fn<CanvasSession["threadOpen"]>(async () => ({ ok: true, revision: 2 }));
     const onOpened = vi.fn();
     const onPlain = vi.fn();
-    render(
-      <CommentModeProvider threadOpen={threadOpen} onOpened={onOpened}>
+    const content = (canDraft?: boolean) => (
+      <CommentModeProvider canDraft={canDraft} threadOpen={threadOpen} onOpened={onOpened}>
         <CommentModeToggle />
         <UnitFrame title="People" unitId="u1">
           <Row onPlain={onPlain} />
           <p>Empty space</p>
         </UnitFrame>
-      </CommentModeProvider>,
+      </CommentModeProvider>
     );
-    return { threadOpen, onOpened, onPlain };
+    const { rerender } = render(content());
+    return {
+      threadOpen,
+      onOpened,
+      onPlain,
+      setCanDraft: (canDraft: boolean) => rerender(content(canDraft)),
+    };
   }
 
   test("the next click anchors a new thread to the row under it, then comment mode ends", async () => {
@@ -101,6 +107,22 @@ describe("comment mode", () => {
     await user.click(screen.getByText("Empty space"));
     expect(threadOpen).toHaveBeenCalledTimes(1);
     expect(threadOpen.mock.calls[0]![1]).toEqual({ unit_id: "u1" });
+  });
+
+  test("losing draft permission ends comment mode and keeps ordinary clicks available", async () => {
+    const { threadOpen, onPlain, setCanDraft } = setup();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    setCanDraft(false);
+    expect(screen.queryByRole("button", { name: "Comment" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Amara" }));
+    setCanDraft(true);
+    expect(screen.getByRole("button", { name: "Comment" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(onPlain).toHaveBeenCalledTimes(1);
+    expect(threadOpen).not.toHaveBeenCalled();
   });
 
   test("pins count only the open threads on exactly that target", () => {
