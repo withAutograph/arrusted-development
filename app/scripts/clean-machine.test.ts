@@ -1181,15 +1181,41 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         await accounts.query(
           `update auth_crm."user" set email='alice@acme.test' where email='BOB@acme.test'`,
         );
-        // Simulate an independently managed grant. The CLI cannot revoke it.
-        await accounts.query(
-          `insert into public.kernel_actor_membership
-             (principal_name,app_id,customer_id,actor_id,role,actor_kind,active,fence_generation)
-           select principal_name,app_id,customer_id,actor_id,'crm_user','human',true,1
-           from public.kernel_actor_membership where principal_name=$1 and role='observer'
-             and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
-          [crmRole],
-        );
+        // A concurrent grant commits while the replacement waits on the same key.
+        const owner = await accounts.connect();
+        try {
+          await owner.query("begin");
+          await owner.query(
+            `insert into public.kernel_actor_membership
+               (principal_name,app_id,customer_id,actor_id,role,actor_kind,active,fence_generation)
+             select principal_name,app_id,customer_id,actor_id,'crm_user','human',true,1
+             from public.kernel_actor_membership where principal_name=$1 and role='observer'
+               and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+            [crmRole],
+          );
+          const replacement = accounts
+            .query(
+              `update auth_crm.member set arrusted_roles=array['crm_user']
+             where "userId"=(select id from auth_crm."user" where email='bob@acme.test')`,
+            )
+            .catch((error: Error) => error);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await owner.query(
+                    "select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))",
+                  )
+                ).rowCount,
+            )
+            .toBeGreaterThan(0);
+          await owner.query("commit");
+          expect(await replacement).toMatchObject({
+            message: expect.stringMatching(/externally managed roles/),
+          });
+        } finally {
+          owner.release(true);
+        }
         expect(() => setRoles("bob@acme.test", "observer")).toThrow(/externally managed roles/);
         expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
         // Role keys do not include actor kind. A different owner cannot be overwritten.

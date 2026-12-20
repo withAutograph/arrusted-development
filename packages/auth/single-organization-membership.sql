@@ -49,15 +49,6 @@ begin
     ) then
       raise exception 'Choose data roles declared in the active application schema. Member % has roles %. Before retiring a role, declare both roles and reassign members with people set-role.', assigned_actor, assigned_roles;
     end if;
-    -- Never claim a replacement succeeded when separately managed access disagrees.
-    if exists (
-      select from public.kernel_actor_membership k
-      where k.principal_name = tg_argv[0]::name and k.app_id = tg_argv[1] and k.customer_id = tg_argv[2]
-        and k.actor_id = assigned_actor and (k.actor_kind <> 'human' or k.fence_generation > 0)
-        and (k.active or k.role = any(assigned_roles))
-    ) then
-      raise exception 'Member % has conflicting externally managed roles. Reconcile them before replacing data roles.', assigned_actor;
-    end if;
   end if;
   -- A moved membership revokes the previous actor and projects the new one.
   for actor in select distinct value from unnest(array[
@@ -75,9 +66,18 @@ begin
       from unnest(selected_roles) requested
     on conflict (principal_name, app_id, customer_id, actor_id, role) do update
       set active = excluded.active, actor_kind = excluded.actor_kind, bound_at = now()
-      where public.kernel_actor_membership.fence_generation = 0;
-    -- Existing kernel guards still refuse changing any fenced membership.
+      where public.kernel_actor_membership.fence_generation = 0
+        and public.kernel_actor_membership.actor_kind = 'human';
   end loop;
+  -- Check after the upsert, which may have waited for another owner to commit.
+  if explicit_roles is not null and exists (
+    select from public.kernel_actor_membership k
+    where k.principal_name = tg_argv[0]::name and k.app_id = tg_argv[1] and k.customer_id = tg_argv[2]
+      and k.actor_id = assigned_actor and (k.actor_kind <> 'human' or k.fence_generation > 0)
+      and (k.active or k.role = any(assigned_roles))
+  ) then
+    raise exception 'Member % has conflicting externally managed roles. Reconcile them before replacing data roles.', assigned_actor;
+  end if;
   return null;
 end
 $membership$;
