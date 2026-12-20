@@ -45,6 +45,18 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
     }),
   ).toEqual(saved);
 
+  // Older imports omitted a human session's source reference from the receipt.
+  const withSource: DataContext = {
+    ...context,
+    transaction: (run) =>
+      context.transaction((session) => run({ ...session, sourceRef: "original-upload" })),
+  };
+  expect(
+    await applyRecordImport(app.definition, withSource, input, {
+      schemaRevisionId: preview.schemaRevisionId,
+    }),
+  ).toEqual(saved);
+
   const mapped = {
     ...input,
     requestId: randomUUID(),

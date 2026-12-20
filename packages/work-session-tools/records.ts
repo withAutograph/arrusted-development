@@ -331,7 +331,9 @@ export async function applyRecordImport(
       schema_revision_id: schemaRevisionId,
       actor_id: db.actorId,
       source_kind: db.sourceKind,
-      ...(db.sourceRef === undefined ? {} : { source_ref: db.sourceRef }),
+      ...(db.sourceKind === "agent" && db.sourceRef !== undefined
+        ? { source_ref: db.sourceRef }
+        : {}),
       mode: options.mode ?? "mainline",
       ...(options.changeTypeId === undefined ? {} : { change_type_id: options.changeTypeId }),
       idempotency_key: input.requestId,
