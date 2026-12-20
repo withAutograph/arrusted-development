@@ -613,12 +613,30 @@ function CardTable(props: {
               ? { ...TD_STYLE, borderBottom: "none" }
               : TD_STYLE;
             return (
-              <tr key={`${row.change_set_id}-${row.record_id}`}>
-                <td style={cellStyle}>{props.renderPrimaryCell(row)}</td>
+              <tr
+                key={
+                  row.version_id
+                    ? `${row.change_set_id}:${row.model_id}:${row.version_id}`
+                    : `${row.change_set_id}:${row.model_id}:${row.record_id}:${row.effective_start}`
+                }
+              >
+                <td style={cellStyle}>
+                  {props.renderPrimaryCell(row)}
+                  {row.operation && (
+                    <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
+                      {row.operation === "delete" ? "Delete record" : "Restore record"}
+                    </div>
+                  )}
+                </td>
                 <td style={cellStyle}>
                   <span style={EFFECTIVE_DATE_STYLE}>
                     {formatEffectiveDate(row.effective_start)}
                   </span>
+                  {row.effective_end != null && (
+                    <div style={EFFECTIVE_DATE_STYLE}>
+                      Through {formatEffectiveDate(row.effective_end)}
+                    </div>
+                  )}
                 </td>
                 {card.columns.map((col) => (
                   <td key={col.field_id} style={cellStyle}>

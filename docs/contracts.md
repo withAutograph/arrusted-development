@@ -1204,6 +1204,11 @@ an empty list.
 
 `change_set_diff` returns one entry per touched version row, not one entry per record id, because a single change_set may contain multiple effective-start entries for the same record. Each record diff reports declared-field changes in `fields` and custom-field changes in `custom_fields`; request projection filters both lists by `field_id`. A revert change_set is audit-only; diffing it resolves `source_ref` to the target change_set and returns the reverse effect without creating revert-owned version rows.
 
+Canvas Review retains one row per version and shows its effective start and
+inclusive end, when present. The review labels a record deletion or restoration
+from the diff lifecycle flags, including changes with no field values. Clearing
+a field is shown in the field diff.
+
 `field_history` without a `field_id` returns, per selected snapshot, an entry
 for every declared field, many relation, and active (not retired or archived) custom field
 of the model, in that order; record metadata and lookup lifecycle remain

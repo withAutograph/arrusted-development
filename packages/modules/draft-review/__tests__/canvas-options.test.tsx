@@ -75,7 +75,7 @@ const diff = (id: number, model: string, field: string, after: string): ChangeSe
   ],
 });
 
-function fakeClient() {
+function fakeClient(overrides: Record<number, ChangeSetDiff> = {}) {
   const drafts = [summary(1, "ravi"), summary(2, "mei"), summary(3, "mei")];
   const rejected = [summary(4, "ravi", "Too big for this quarter.")];
   const diffs: Record<number, ChangeSetDiff> = {
@@ -83,6 +83,7 @@ function fakeClient() {
     2: diff(2, "m_project", "f_budget", "90000"),
     3: diff(3, "m_person", "f_role", "Lead"),
     4: diff(4, "m_project", "f_budget", "500000"),
+    ...overrides,
   };
   const getJson = vi.fn(async (path: string) => {
     if (path === "/api/drafts") return drafts;
@@ -286,6 +287,56 @@ describe("draft-review canvas options", () => {
     );
     const discards = client.postJson.mock.calls.filter((call) => call[0] === "/api/draft/discard");
     expect(discards).toHaveLength(2);
+  });
+
+  it("shows dated versions, field clears, deletions and restorations separately", async () => {
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const clear = draft.records[0]!;
+    const deletion = {
+      ...clear,
+      version_id: "v-1-delete",
+      effective_start: "2026-11-01",
+      after_tombstones_record: true,
+      fields: [],
+    };
+    draft.records = [
+      {
+        ...clear,
+        effective_end: "2026-10-31",
+        fields: [{ field_id: "f_budget", before: { type: "number", value: "42" }, after: null }],
+      },
+      deletion,
+    ];
+    const restored = {
+      change_set_id: 5,
+      source_change_set_id: 1,
+      records: [
+        {
+          ...deletion,
+          stage: "reverted" as const,
+          before_tombstones_record: true,
+          after_tombstones_record: false,
+        },
+      ],
+    };
+
+    const consoleError = vi.spyOn(console, "error");
+    try {
+      mount(fakeClient({ 1: draft, 5: restored }), { config: { cardPerDraft: true } });
+      const deleteRow = await screen.findByRole("row", { name: /Delete record.*Nov 1, 2026/ });
+      const clearRow = screen.getByRole("row", { name: /Oct 1, 2026.*Through Oct 31, 2026/ });
+      expect(within(clearRow).getByText("(cleared)")).toBeTruthy();
+      expect(within(clearRow).queryByText("Delete record")).toBeNull();
+      expect(within(deleteRow).queryByText("(cleared)")).toBeNull();
+
+      fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+      expect(await screen.findByRole("row", { name: /Restore record.*Nov 1, 2026/ })).toBeTruthy();
+      expect(
+        consoleError.mock.calls.some(([message]) => String(message).includes("same key")),
+      ).toBe(false);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("keeps Publish, Discard and Revert by default, as hc's Approvals page uses it", async () => {
