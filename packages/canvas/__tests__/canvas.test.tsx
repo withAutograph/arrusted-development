@@ -138,6 +138,43 @@ describe("Canvas top bar", () => {
     expect(comments).toHaveAttribute("data-comment-mode", "off");
     expect(screen.queryByRole("dialog", { name: "Comments" })).toBeNull();
   });
+
+  it.each([false, true])(
+    "keeps proposals and rules readable with canDraft=%s",
+    async (canDraft) => {
+      const memory = canvasMemory(typicalLayout, 12, { canApprove: false });
+      await seedTypical(memory);
+      await send(memory.asAgent(turns.second), {
+        operation: "propose",
+        thread_id: threadIds.cell,
+        changes: [change(2, "f_budget", money("145000"))],
+      });
+      mount({ ...memory.client, drafts: { ...memory.client.drafts!, canDraft } });
+      const user = userEvent.setup();
+
+      await user.click(await screen.findByRole("button", { name: "Comments, 2" }));
+      const comments = within(await screen.findByRole("dialog", { name: "Comments" }));
+      expect(Boolean(comments.queryByRole("button", { name: "Add a comment" }))).toBe(canDraft);
+      await user.click(comments.getByRole("button", { name: /Customer portal · Budget/u }));
+
+      const thread = within(await screen.findByRole("dialog", { name: "Thread" }));
+      expect(thread.getByText(/Why did this budget drop/u)).toBeInTheDocument();
+      expect(thread.getByRole("list", { name: "Proposed changes" })).toHaveTextContent("$145K/yr");
+      expect(Boolean(thread.queryByRole("textbox", { name: "Reply" }))).toBe(canDraft);
+      for (const name of ["Add to unsaved changes", "Dismiss", "Resolve"]) {
+        expect(Boolean(thread.queryByRole("button", { name }))).toBe(canDraft);
+      }
+      await user.click(thread.getByRole("button", { name: "Close thread" }));
+
+      const ruleCard = await screen.findByRole("article", { name: "Rule setting Status" });
+      expect(ruleCard.textContent).toMatch(/Sets Status to On hold.*55/i);
+      const rule = within(ruleCard);
+      expect(Boolean(rule.queryByRole("button", { name: /estimate limit.*Change/iu }))).toBe(
+        canDraft,
+      );
+      expect(Boolean(rule.queryByRole("button", { name: "Remove" }))).toBe(canDraft);
+    },
+  );
 });
 
 describe("Canvas", () => {

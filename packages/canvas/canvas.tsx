@@ -121,15 +121,17 @@ function CanvasBody({
   );
   const toast = useToast();
   const [openThread, setOpenThread] = useState<string | null>(null);
+  const canDraft = client.drafts?.canDraft !== false;
   const draftsUnsupported = client.definition.unsupportedCapabilities?.includes("draft") ?? false;
   // View state, never saved: every unit reads pending drafts over mainline
   // (under the staged values) unless the person turns them off or drafts are unsupported.
   const [showDrafts, setShowDrafts] = useState(true);
   const effectiveShowDrafts = !draftsUnsupported && showDrafts;
-  const reads = useMemo(() => {
-    const base = withPendingDrafts(client, effectiveShowDrafts);
-    return draftsUnsupported ? { ...base, drafts: undefined } : base;
-  }, [client, effectiveShowDrafts, draftsUnsupported]);
+  // Keep viewer permissions available to every unit even when Review is unavailable.
+  const reads = useMemo(
+    () => withPendingDrafts(client, effectiveShowDrafts),
+    [client, effectiveShowDrafts],
+  );
 
   // The person's selection, as presence the agent reads: debounced, at most
   // 200 targets, and only what names records (a chart bar names none).
@@ -188,12 +190,14 @@ function CanvasBody({
 
   return (
     <CommentModeProvider
+      canDraft={canDraft}
       threadOpen={session.threadOpen}
       onFailed={(outcome) => toast.warning(`The thread was not opened. ${failureText(outcome)}`)}
       onOpened={setOpenThread}
     >
       {client.drafts === undefined || draftsUnsupported ? (
         <CanvasView
+          canDraft={canDraft}
           client={reads}
           draftsUnsupported={draftsUnsupported}
           openThread={openThread}
@@ -208,6 +212,7 @@ function CanvasBody({
         />
       ) : (
         <ReviewingCanvasView
+          canDraft={canDraft}
           client={reads}
           drafts={client.drafts}
           showDrafts={showDrafts}
@@ -252,6 +257,7 @@ const sessionModelIds = (units: readonly CanvasUnit[]) => [
 ];
 
 type ViewProps = {
+  canDraft: boolean;
   client: CanvasClient;
   session: CanvasSession;
   store: SelectionStore;
@@ -278,6 +284,7 @@ function ReviewingCanvasView(props: ViewProps & { drafts: CanvasDrafts }) {
 }
 
 function CanvasView({
+  canDraft,
   client,
   session,
   store,
@@ -294,6 +301,7 @@ function CanvasView({
   review: { drafts: CanvasDrafts; controller: DraftReviewController } | null;
 }) {
   const header = session.session!;
+  const asOf = header.as_of.slice(0, 10);
   const handoff = useMemo(
     () => ({ sessionId: header.id, asOf: header.as_of, includePendingDrafts: showDrafts }),
     [header.id, header.as_of, showDrafts],
@@ -387,7 +395,7 @@ function CanvasView({
     }
     setMode(next);
   };
-  const sessionDrafts = useSessionDrafts(client, client.drafts, header.id);
+  const sessionDrafts = useSessionDrafts(client, review?.drafts, header.id);
   const recordName = useRecordNames(
     client,
     session,
@@ -712,6 +720,7 @@ function CanvasView({
         content:
           rule === undefined ? null : (
             <RuleCard
+              canDraft={canDraft}
               definition={client.definition}
               inUnit
               rule={rule}
@@ -801,7 +810,7 @@ function CanvasView({
       />
     </PaneButton>
   );
-  const saveBar = (
+  const saveBar = !canDraft ? null : (
     <SaveBar
       beforeSave={beforeSave}
       draftsUnsupported={draftsUnsupported}
@@ -849,17 +858,23 @@ function CanvasView({
             )}
           </span>
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
-            <AsOfDatePill
-              size="sm"
-              value={header.as_of.slice(0, 10)}
-              onValueChange={(next) => {
-                if (next === header.as_of.slice(0, 10)) return;
-                void session.setAsOf(next).then((outcome) => {
-                  if (!outcome.ok)
-                    toast.warning(`The date was not changed. ${failureText(outcome)}`);
-                });
-              }}
-            />
+            {canDraft ? (
+              <AsOfDatePill
+                size="sm"
+                value={asOf}
+                onValueChange={(next) => {
+                  if (next === asOf) return;
+                  void session.setAsOf(next).then((outcome) => {
+                    if (!outcome.ok)
+                      toast.warning(`The date was not changed. ${failureText(outcome)}`);
+                  });
+                }}
+              />
+            ) : (
+              <span className="whitespace-nowrap text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
+                As of <time dateTime={asOf}>{asOf}</time>
+              </span>
+            )}
           </span>
           {compact || draftsUnsupported ? null : (
             <span
@@ -927,24 +942,30 @@ function CanvasView({
                   }}
                 >
                   <PaneHeader count={openThreads.length + sessionDrafts.open} title="Comments" />
-                  <div className="border-b border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-3)]">
-                    <Button
-                      className="w-full"
-                      data-add-comment
-                      intent="primary"
-                      leading={<Comment aria-hidden className="size-[var(--size-icon-sm)]" />}
-                      size="sm"
-                      onClick={() => {
-                        setPane(null);
-                        commentMode.setOn(true);
-                      }}
-                    >
-                      Add a comment
-                    </Button>
-                  </div>
+                  {canDraft ? (
+                    <div className="border-b border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-3)]">
+                      <Button
+                        className="w-full"
+                        data-add-comment
+                        intent="primary"
+                        leading={<Comment aria-hidden className="size-[var(--size-icon-sm)]" />}
+                        size="sm"
+                        onClick={() => {
+                          setPane(null);
+                          commentMode.setOn(true);
+                        }}
+                      >
+                        Add a comment
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="min-h-[var(--space-0)] overflow-y-auto">
                     <PaneList
-                      empty="No open comments. Choose Add a comment, then click a cell, row or unit."
+                      empty={
+                        canDraft
+                          ? "No open comments. Choose Add a comment, then click a cell, row or unit."
+                          : "No open comments."
+                      }
                       items={openThreads.map((item) => ({
                         key: item.id,
                         title: placeOf(item),
@@ -961,10 +982,10 @@ function CanvasView({
                       }))}
                       label="Open comments"
                     />
-                    {client.drafts === undefined ? null : (
+                    {review === null ? null : (
                       <SessionDraftThreads
                         client={client}
-                        drafts={client.drafts}
+                        drafts={review.drafts}
                         saved={sessionDrafts.saved}
                         session={session}
                         unitTitle={titleOf}
@@ -1086,6 +1107,7 @@ function CanvasView({
       />
       <ThreadPopover
         anchorRef={threadAnchorRef}
+        canDraft={canDraft}
         definition={client.definition}
         recordName={recordName}
         session={session}

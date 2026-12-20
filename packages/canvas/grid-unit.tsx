@@ -654,6 +654,7 @@ export function GridUnit({
   onReveal,
 }: GridUnitProps) {
   const definition = client.definition;
+  const canDraft = client.drafts?.canDraft !== false;
   const labels = useMemo(() => createLabelIndex(definition), [definition]);
   const model = labels.modelById(modelId);
   const schema = useMemo(() => gridSchema(definition), [definition]);
@@ -730,7 +731,11 @@ export function GridUnit({
       draftMark(origins.get(recordId) ?? null, fieldId, markFieldId),
     [origins, markFieldId],
   );
-  const rowReadOnly = useCallback((recordId: string) => createdRef.current.has(recordId), []);
+  // Keep range selection and browsing available when the host disallows edits.
+  const rowReadOnly = useCallback(
+    (recordId: string) => !canDraft || createdRef.current.has(recordId),
+    [canDraft],
+  );
 
   // Edits the kernel did not stage, by cell, until that cell stages or reverts.
   const [rejected, setRejected] = useState<ReadonlyMap<string, string>>(new Map());
@@ -881,13 +886,16 @@ export function GridUnit({
   // currency and period it takes show in the record panel and its editor.
   const notes = new Map<string, CellNote>();
   const restorable = new Map<string, WorkChange>();
+  const restoreAction = canDraft
+    ? { label: "Restore", ariaLabel: "Restore yours", onSelect: () => {} }
+    : undefined;
   for (const entry of entries)
     if (replacedYours(entry)) {
       restorable.set(cellKey(entry.record_id, entry.field_id), entry);
       notes.set(cellKey(entry.record_id, entry.field_id), {
         // The cell's agent marker says who: the note keeps to one short line.
         text: "Replaced your edit",
-        action: { label: "Restore", ariaLabel: "Restore yours", onSelect: () => {} },
+        action: restoreAction,
       });
     }
   // A stale value says what the record holds now, as one quiet line under
@@ -902,7 +910,7 @@ export function GridUnit({
         restorable.has(key)
           ? {
               text: `${changed} · Replaced your edit`,
-              action: { label: "Restore", ariaLabel: "Restore yours", onSelect: () => {} },
+              action: restoreAction,
             }
           : { text: changed },
       );
@@ -912,9 +920,7 @@ export function GridUnit({
     notes.set(key, {
       text: message,
       tone: "danger",
-      ...(restorable.has(key)
-        ? { action: { label: "Restore", ariaLabel: "Restore yours", onSelect: () => {} } }
-        : {}),
+      action: restorable.has(key) ? restoreAction : undefined,
     });
   const notesKey = JSON.stringify([...notes]);
   const restoreRef = useRef({ restorable, onRestore });
@@ -1006,7 +1012,9 @@ export function GridUnit({
     hostStaging: {
       pending,
       onStage,
-      onRevert: (cell) => void onRevert(cell),
+      onRevert: (cell) => {
+        if (canDraft) void onRevert(cell);
+      },
     },
     cellNote,
     cellPin,
@@ -1303,6 +1311,7 @@ export function GridUnit({
         // Each row's open control shows the same way: on hover, focus or a focused cell.
         "[&_[data-open-record]]:opacity-0 [&_.ag-row-hover_[data-open-record]]:opacity-100 [&_.ag-cell-focus_[data-open-record]]:opacity-100 [&_[data-open-record]:focus-visible]:opacity-100",
         "[&_.ag-selection-checkbox]:opacity-0 [&_.ag-header-select-all]:opacity-0 hover:[&_.ag-selection-checkbox]:opacity-100 hover:[&_.ag-header-select-all]:opacity-100 [&_.ag-row-selected_.ag-selection-checkbox]:opacity-100 [&_.ag-selection-checkbox:focus-within]:opacity-100",
+        !canDraft && "[&_.ag-cell-revert]:hidden!",
       )}
       data-grid-unit={unitId}
     >

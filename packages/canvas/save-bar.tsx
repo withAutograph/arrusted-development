@@ -97,7 +97,7 @@ export function SaveBar(props: {
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   /** Only an approver may publish, so only they get Save and approve; the host decides. */
-  const canApprove = client.drafts?.canApprove === true;
+  const canApprove = !draftsUnsupported && client.drafts?.canApprove === true;
   /** The revision, count and entries to check, as shown when the confirmation opened. */
   const [confirming, setConfirming] = useState<{
     revision: number;

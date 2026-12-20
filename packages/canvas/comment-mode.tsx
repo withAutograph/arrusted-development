@@ -1,4 +1,13 @@
-import { createContext, use, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { Button, Tag, cx, focusRing } from "@autograph/components";
 import { Comment } from "@autograph/icons";
@@ -21,6 +30,7 @@ export type ThreadAnchor = {
 };
 
 type CommentModeValue = {
+  canDraft: boolean;
   on: boolean;
   setOn: (on: boolean) => void;
   /**
@@ -41,6 +51,7 @@ type CommentModeValue = {
 };
 
 const CommentModeContext = createContext<CommentModeValue>({
+  canDraft: true,
   on: false,
   setOn: () => {},
   anchor: () => false,
@@ -60,29 +71,38 @@ export function useCommentMode(): CommentModeValue {
  */
 export function CommentModeProvider({
   threadOpen,
+  canDraft = true,
   onOpened,
   onFailed,
   initiallyOn = false,
   children,
 }: {
   threadOpen: CanvasSession["threadOpen"];
+  canDraft?: boolean;
   onOpened: (threadId: string, anchor: ThreadAnchor) => void;
   onFailed?: (outcome: Extract<CanvasOutcome, { ok: false }>) => void;
   /** For stories: start with comment mode on. */
   initiallyOn?: boolean;
   children: ReactNode;
 }) {
-  const [on, setOnState] = useState(initiallyOn);
+  const [on, setOnState] = useState(canDraft && initiallyOn);
   // A click reaches the claiming target before the frame's fallback within
   // one event, so the claim is read synchronously, not from state.
-  const live = useRef(initiallyOn);
-  const setOn = useCallback((next: boolean) => {
-    live.current = next;
-    setOnState(next);
-  }, []);
+  const live = useRef(canDraft && initiallyOn);
+  if (!canDraft && on) setOnState(false);
+  useLayoutEffect(() => {
+    if (!canDraft) live.current = false;
+  }, [canDraft]);
+  const setOn = useCallback(
+    (next: boolean) => {
+      live.current = canDraft && next;
+      setOnState(live.current);
+    },
+    [canDraft],
+  );
   const anchor = useCallback(
     (target: ThreadAnchor) => {
-      if (!live.current) return false;
+      if (!canDraft || !live.current) return false;
       setOn(false);
       const threadId = crypto.randomUUID();
       void threadOpen(threadId, target).then((outcome) => {
@@ -91,7 +111,7 @@ export function CommentModeProvider({
       });
       return true;
     },
-    [threadOpen, onOpened, onFailed, setOn],
+    [canDraft, threadOpen, onOpened, onFailed, setOn],
   );
   const fallback = useCallback(
     (target: ThreadAnchor) => {
@@ -100,13 +120,17 @@ export function CommentModeProvider({
     },
     [anchor],
   );
-  const value = useMemo(() => ({ on, setOn, anchor, fallback }), [on, setOn, anchor, fallback]);
+  const value = useMemo(
+    () => ({ canDraft, on, setOn, anchor, fallback }),
+    [canDraft, on, setOn, anchor, fallback],
+  );
   return <CommentModeContext value={value}>{children}</CommentModeContext>;
 }
 
 /** The top bar's speech-bubble toggle for comment mode. */
 export function CommentModeToggle({ className }: { className?: string }) {
-  const { on, setOn } = useCommentMode();
+  const { canDraft, on, setOn } = useCommentMode();
+  if (!canDraft) return null;
   return (
     <Button
       aria-pressed={on}

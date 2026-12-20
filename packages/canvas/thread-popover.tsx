@@ -61,6 +61,8 @@ export type ThreadPopoverProps = {
    * anchored to, or a centred placeholder when that is not on screen.
    */
   anchorRef: RefObject<HTMLElement | null>;
+  /** Whether the reader can change the thread or its proposal. Defaults to true. */
+  canDraft?: boolean;
   definition: DataDefinition;
   session: Pick<CanvasSession, "revision" | "threadReply" | "threadResolve" | "pull" | "dismiss">;
   recordName: RecordName;
@@ -119,6 +121,7 @@ export function threadPlace(
 export function ThreadPopover({
   thread,
   anchorRef,
+  canDraft,
   definition,
   session,
   recordName,
@@ -137,6 +140,7 @@ export function ThreadPopover({
       {thread === null ? null : (
         <ThreadBody
           // A different thread starts with no busy action, failure or notice.
+          canDraft={canDraft}
           definition={definition}
           key={thread.id}
           recordName={recordName}
@@ -153,6 +157,7 @@ export function ThreadPopover({
 
 function ThreadBody({
   thread,
+  canDraft = true,
   definition,
   session,
   recordName,
@@ -240,7 +245,7 @@ function ThreadBody({
             </span>
           )}
         </div>
-        {thread.resolved ? null : (
+        {!canDraft || thread.resolved ? null : (
           <Button
             disabled={busy !== null}
             intent="ghost"
@@ -264,8 +269,8 @@ function ThreadBody({
         </button>
       </header>
       <div className="flex min-h-[var(--space-0)] flex-1 flex-col gap-[var(--space-3)] overflow-y-auto px-[var(--space-3)] py-[var(--space-3)]">
-        <ThreadMessages thread={thread} />
-        {changed !== null ? (
+        <ThreadMessages canReply={canDraft} thread={thread} />
+        {canDraft && changed !== null ? (
           <p
             className="m-[var(--space-0)] rounded-[var(--radius-control)] bg-[var(--color-status-warning-bg)] px-[var(--space-2-5)] py-[var(--space-1-5)] text-[length:var(--text-caption)] text-[var(--color-status-warning-ink)]"
             data-proposal-changed
@@ -322,8 +327,16 @@ function ThreadBody({
                 targets: [],
               }}
               staging={busy === "pull"}
-              onDiscard={() => void run("dismiss", () => session.dismiss(thread.id, rendered))}
-              onStage={() => void run("pull", () => session.pull(thread.id, rendered))}
+              onDiscard={
+                canDraft
+                  ? () => void run("dismiss", () => session.dismiss(thread.id, rendered))
+                  : undefined
+              }
+              onStage={
+                canDraft
+                  ? () => void run("pull", () => session.pull(thread.id, rendered))
+                  : undefined
+              }
             />
           </div>
         )}
@@ -336,12 +349,14 @@ function ThreadBody({
           </p>
         )}
       </div>
-      <div className="border-t border-[var(--color-border-subtle)] p-[var(--space-2)]">
-        <ThreadReply
-          busy={busy === "reply"}
-          onSend={(text) => void run("reply", () => session.threadReply(thread.id, text))}
-        />
-      </div>
+      {canDraft ? (
+        <div className="border-t border-[var(--color-border-subtle)] p-[var(--space-2)]">
+          <ThreadReply
+            busy={busy === "reply"}
+            onSend={(text) => void run("reply", () => session.threadReply(thread.id, text))}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

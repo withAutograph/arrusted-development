@@ -297,6 +297,8 @@ function ParameterInput({
 export type RuleCardProps = {
   rule: CanvasRule;
   definition: DataDefinition;
+  /** Whether the reader can edit or remove the rule. Defaults to true. */
+  canDraft?: boolean;
   /** The session's rule operations; each re-reads the session, so staged values follow. */
   session: Pick<CanvasSession, "ruleParameters" | "ruleRemove">;
   /** Hears every outcome, e.g. for a toast. */
@@ -320,7 +322,14 @@ export function ruleTitle(definition: DataDefinition, rule: CanvasRule): string 
  * by column header. Parameters are editable in place and re-stage live;
  * Remove asks once more, then removes the rule and the values it staged.
  */
-export function RuleCard({ rule, definition, session, onOutcome, inUnit = false }: RuleCardProps) {
+export function RuleCard({
+  rule,
+  definition,
+  session,
+  onOutcome,
+  canDraft = true,
+  inUnit = false,
+}: RuleCardProps) {
   const labels = useMemo(() => createLabelIndex(definition), [definition]);
   const model = labels.modelById(rule.model_id);
   const target = labels.fieldById(model, rule.field_id);
@@ -345,6 +354,7 @@ export function RuleCard({ rule, definition, session, onOutcome, inUnit = false 
         return (
           <span className="text-[var(--color-status-danger)]">{parameterName(name)} (missing)</span>
         );
+      if (!canDraft) return formatAs(value, target);
       return (
         <ParameterInput
           context={target}
@@ -388,15 +398,17 @@ export function RuleCard({ rule, definition, session, onOutcome, inUnit = false 
           )}
         >
           <Tag label={byAgent ? "By the agent" : "By you"} tone={byAgent ? "blue" : "gray"} />
-          <ConfirmButton
-            confirmLabel="Remove rule and its changes?"
-            disabled={busy !== null}
-            idleLabel="Remove"
-            intent="ghost"
-            loading={busy === "remove"}
-            size="xs"
-            onConfirm={() => void run("remove", () => session.ruleRemove(rule.id))}
-          />
+          {canDraft ? (
+            <ConfirmButton
+              confirmLabel="Remove rule and its changes?"
+              disabled={busy !== null}
+              idleLabel="Remove"
+              intent="ghost"
+              loading={busy === "remove"}
+              size="xs"
+              onConfirm={() => void run("remove", () => session.ruleRemove(rule.id))}
+            />
+          ) : null}
         </div>
       </header>
       <p

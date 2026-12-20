@@ -45,8 +45,10 @@ export type StageConfirmationProps = {
    * own action. The host owns its content; the card only places it.
    */
   details?: ReactNode;
-  onStage: () => void;
-  onDiscard: () => void;
+  /** If omitted, this action is hidden. */
+  onStage?: () => void;
+  /** If omitted, this action is hidden. */
+  onDiscard?: () => void;
   /** True once staged; the banner settles into a done state and hides actions. */
   staged?: boolean;
   /** True while the stage action is in flight. */
@@ -184,20 +186,24 @@ export function StageConfirmation(props: StageConfirmationProps) {
           ) : null}
         </div>
       </div>
-      {staged ? null : (
+      {staged || (onDiscard === undefined && onStage === undefined) ? null : (
         <div className="flex items-center justify-end gap-[var(--space-2)] border-t border-[var(--color-border-subtle)] pt-[var(--space-3)]">
-          <Button
-            intent="ghost"
-            size="sm"
-            onClick={onDiscard}
-            disabled={staging}
-            leading={<Trash aria-hidden="true" className="size-[var(--size-icon-sm)]" />}
-          >
-            {labels?.discard ?? "Discard"}
-          </Button>
-          <Button intent="primary" size="sm" onClick={onStage} loading={staging}>
-            {stageLabel}
-          </Button>
+          {onDiscard === undefined ? null : (
+            <Button
+              intent="ghost"
+              size="sm"
+              onClick={onDiscard}
+              disabled={staging}
+              leading={<Trash aria-hidden="true" className="size-[var(--size-icon-sm)]" />}
+            >
+              {labels?.discard ?? "Discard"}
+            </Button>
+          )}
+          {onStage === undefined ? null : (
+            <Button intent="primary" size="sm" onClick={onStage} loading={staging}>
+              {stageLabel}
+            </Button>
+          )}
         </div>
       )}
     </div>

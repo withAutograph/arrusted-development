@@ -153,6 +153,58 @@ it("names the staged, original, replaced and current owner in the panel", async 
   for (const n of [1, 2, 3, 4]) expect(panel).not.toHaveTextContent(personId(n));
 });
 
+it.each([false, true])(
+  "shows linked records and respects canDraft=%s for changing them",
+  async (canDraft) => {
+    const reviewers = {
+      id: "f_reviewers",
+      name: "reviewers",
+      label: "Reviewers",
+      type: "relation_list",
+      target_model: person.id,
+      required: false,
+      readOnly: false,
+    } as const;
+    const rows = gridRows(1);
+    const firstProject = rows[project.id]![0]!;
+    const { client } = createMemoryCanvasClient({
+      definition: {
+        ...gridDefinition,
+        models: [{ ...project, fields: [...project.fields, reviewers] }, person],
+      },
+      rows: {
+        ...rows,
+        [project.id]: [
+          {
+            ...firstProject,
+            values: {
+              ...firstProject.values,
+              [reviewers.id]: { type: "relation_list", value: [key(personId(3))] },
+            },
+          },
+        ],
+      },
+      session: { id: sessionId, title: "Q4 planning", as_of: asOf },
+      drafts: { canApprove: false },
+    });
+    client.drafts = { ...client.drafts!, canDraft };
+    const drawer = within(await mount(client, "drawer"));
+    expect(await drawer.findByText("Priya Natarajan")).toBeInTheDocument();
+    const remove = drawer.queryByRole("button", { name: "Remove Priya Natarajan" });
+    expect(Boolean(remove)).toBe(canDraft);
+    if (remove !== null) {
+      fireEvent.click(remove);
+      await waitFor(() =>
+        expect(
+          drawer.queryByRole("button", { name: "Remove Priya Natarajan" }),
+        ).not.toBeInTheDocument(),
+      );
+    } else {
+      expect(drawer.queryByRole("combobox", { name: "Add Person" })).not.toBeInTheDocument();
+    }
+  },
+);
+
 it("restores a replaced link even while its title read is pending", async () => {
   const scenario = gridMemory(1);
   const { client } = scenario;

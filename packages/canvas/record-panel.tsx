@@ -419,6 +419,7 @@ type RecordView = {
 
 function useRecordView({ client, session, modelId, recordId }: RecordSource): RecordView | null {
   const definition = client.definition;
+  const canDraft = client.drafts?.canDraft !== false;
   const labels = useMemo(() => createLabelIndex(definition), [definition]);
   const model = labels.modelById(modelId);
   const fields = useMemo(
@@ -633,24 +634,26 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
               ? "Agent replaced your edit"
               : `Agent replaced your ${format(entry.field_id, entry.replaced?.value) ?? "empty value"}`}
           </span>
-          <Button
-            disabled={restoring}
-            intent="ghost"
-            size="xs"
-            onClick={() => {
-              setRestoring(true);
-              setNotRestored(null);
-              void session
-                .restore(entry)
-                .then((outcome) => {
-                  if (!outcome.ok)
-                    setNotRestored({ fieldId: entry.field_id, message: outcome.message });
-                })
-                .finally(() => setRestoring(false));
-            }}
-          >
-            Restore yours
-          </Button>
+          {canDraft ? (
+            <Button
+              disabled={restoring}
+              intent="ghost"
+              size="xs"
+              onClick={() => {
+                setRestoring(true);
+                setNotRestored(null);
+                void session
+                  .restore(entry)
+                  .then((outcome) => {
+                    if (!outcome.ok)
+                      setNotRestored({ fieldId: entry.field_id, message: outcome.message });
+                  })
+                  .finally(() => setRestoring(false));
+              }}
+            >
+              Restore yours
+            </Button>
+          ) : null}
           {notRestored?.fieldId === entry.field_id ? (
             <span className="text-[var(--color-status-danger)]" role="alert">
               Not restored. {notRestored.message}
@@ -710,6 +713,7 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
               : []
             : currentKeys;
         const editable =
+          canDraft &&
           !source.readOnly &&
           !("expression" in source) &&
           origin?.created == null &&
