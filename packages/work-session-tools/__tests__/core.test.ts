@@ -8,7 +8,16 @@ import {
   workSessionRequestId,
   workSessionToolSpecs,
 } from "../index";
-import { definition, entry, fakeContext, header, recordId, sessionId, type Call } from "./fixture";
+import {
+  definition,
+  entry,
+  fakeContext,
+  header,
+  otherRecordId,
+  recordId,
+  sessionId,
+  type Call,
+} from "./fixture";
 
 const core = createWorkSessionToolCore(definition);
 const touched = { revision: 4, entries: [], removed: [] };
@@ -327,6 +336,96 @@ describe("mappings", () => {
       work: { session_id: sessionId },
       include_pending_drafts: true,
     });
+  });
+
+  test("describe_workspace batches the first 50 distinct selections by model", async () => {
+    const workspaceCore = createWorkSessionToolCore({
+      ...definition,
+      models: [
+        ...definition.models,
+        {
+          id: "device",
+          name: "device",
+          label: "Device",
+          fields: [{ ...definition.models[0].fields[0], id: "name", name: "name" }],
+          relations: [],
+        },
+      ],
+    });
+    const missingIds = Array.from(
+      { length: 48 },
+      (_, i) => `00000000-0000-4000-8000-0000000001${i.toString(16).padStart(2, "0")}`,
+    );
+    const h = fakeContext(({ operation, input }) => {
+      if (operation === "kernel_data_query") {
+        return input.model_id === "item"
+          ? [
+              { record_id: recordId, values: { owner: { type: "text", value: "Ada" } } },
+              { record_id: otherRecordId, values: { owner: { type: "text", value: "Grace" } } },
+            ]
+          : [{ record_id: recordId, values: { name: { type: "text", value: "Meter" } } }];
+      }
+      return {
+        ...header,
+        presence: {
+          selection: [
+            { model_id: "item", record_id: otherRecordId, field_id: "score" },
+            { model_id: "device", record_id: recordId },
+            { model_id: "item", record_id: recordId },
+            { model_id: "item", record_id: otherRecordId, field_id: "score" },
+            ...missingIds.map((record_id) => ({ model_id: "item", record_id })),
+            { model_id: "item", record_id: otherRecordId, field_id: "stage" },
+          ],
+        },
+      };
+    });
+    const result = await workspaceCore.call(
+      "describe_workspace",
+      { session_id: sessionId, include_pending_drafts: false },
+      call(h.context),
+    );
+    expect(result.ok && (result.data as { selection: unknown }).selection).toEqual({
+      records: [
+        {
+          model: "Item",
+          record_id: otherRecordId,
+          record: "Grace",
+          columns: ["Score", "Stage"],
+        },
+        { model: "Device", record_id: recordId, record: "Meter" },
+        { model: "Item", record_id: recordId, record: "Ada" },
+      ],
+      more_records: 1,
+    });
+    const scope = {
+      kind: "list",
+      as_of: header.as_of,
+      work: { session_id: sessionId },
+      include_pending_drafts: false,
+    };
+    expect(
+      h.calls
+        .filter(({ operation }) => operation === "kernel_data_query")
+        .map(({ input }) => input),
+    ).toMatchObject([
+      {
+        ...scope,
+        model_id: "item",
+        where: [
+          { field: "$id", op: "in", value: [otherRecordId, recordId, ...missingIds.slice(0, 47)] },
+        ],
+        select: ["$id", "owner"],
+        limit: 49,
+      },
+      {
+        ...scope,
+        model_id: "device",
+        where: [{ field: "$id", op: "in", value: [recordId] }],
+        select: ["$id", "name"],
+        limit: 1,
+      },
+    ]);
+    expect(h.transactions()).toBe(1);
   });
 
   test("request_save asks the person to Save with a bounded reason", async () => {

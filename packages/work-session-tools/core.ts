@@ -894,38 +894,51 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
         records.set(key, entry);
       }
       const named = [...records.values()].slice(0, 50);
-      const shown = await Promise.all(
-        named.map(async ({ model, record_id, fields }) => {
-          const title = titleFieldOf(model);
-          const [row] = await modelOps(model).list({
-            asOf: session.as_of,
-            work: { sessionId: session.id },
-            includePendingDrafts,
-            where: [{ field: "id", op: "eq", value: record_id }],
-            select: ["id", ...(title === undefined ? [] : [title.name])],
-            limit: 1,
-          });
-          if (row === undefined) return [];
+      const idsByModel = new Map<DataModel, string[]>();
+      for (const { model, record_id } of named) {
+        const ids = idsByModel.get(model);
+        if (ids === undefined) idsByModel.set(model, [record_id]);
+        else ids.push(record_id);
+      }
+      const names = new Map<string, string>();
+      // Presence stores canonical record IDs. Read each model in turn on the session transaction.
+      for (const [model, ids] of idsByModel) {
+        const title = titleFieldOf(model);
+        const rows = await modelOps(model).list({
+          asOf: session.as_of,
+          work: { sessionId: session.id },
+          includePendingDrafts,
+          where: [{ field: "id", op: "in", value: ids }],
+          select: ["id", ...(title === undefined ? [] : [title.name])],
+          limit: ids.length,
+        });
+        for (const row of rows) {
           const name = title === undefined ? undefined : row[title.name];
+          names.set(
+            `${model.id}:${row.id}`,
+            typeof name === "string" && name.trim() !== ""
+              ? name
+              : typeof name === "number"
+                ? String(name)
+                : `Untitled ${modelLabel(model)}`,
+          );
+        }
+      }
+      return {
+        records: named.flatMap(({ model, record_id, fields }) => {
+          const record = names.get(`${model.id}:${record_id}`);
+          if (record === undefined) return [];
           return [
             {
               model: modelLabel(model),
               record_id,
-              record:
-                typeof name === "string" && name.trim() !== ""
-                  ? name
-                  : typeof name === "number"
-                    ? String(name)
-                    : `Untitled ${modelLabel(model)}`,
+              record,
               ...(fields.length === 0
                 ? {}
                 : { columns: fields.map((fieldId) => labels.header(model.id, fieldId)) }),
             },
           ];
         }),
-      );
-      return {
-        records: shown.flat(),
         ...(records.size > named.length ? { more_records: records.size - named.length } : {}),
       };
     };

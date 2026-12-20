@@ -724,6 +724,12 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
           {
             model_id: "item",
             record_id: ada!.id,
+            field_id: "owner",
+            value: { type: "text", value: "Ada from session" },
+          },
+          {
+            model_id: "item",
+            record_id: ada!.id,
             field_id: "score",
             value: { type: "number", value: "15" },
           },
@@ -732,7 +738,12 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       await data.workSessions.request({
         operation: "presence",
         session_id: sessionId,
-        selection: [{ model_id: "item", record_id: grace!.id, field_id: "score" }],
+        selection: [
+          { model_id: "item", record_id: grace!.id, field_id: "score" },
+          { model_id: "item", record_id: randomUUID() },
+          { model_id: "item", record_id: ada!.id },
+          { model_id: "item", record_id: grace!.id, field_id: "owner" },
+        ],
       });
 
       const handle = await agent(app);
@@ -798,8 +809,9 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
               model: "Item",
               record_id: grace!.id,
               record: include ? "Grace from draft" : "Grace",
-              columns: ["Score"],
+              columns: ["Score", "Owner"],
             },
+            { model: "Item", record_id: ada!.id, record: "Ada from session" },
           ]);
         }
       } finally {
