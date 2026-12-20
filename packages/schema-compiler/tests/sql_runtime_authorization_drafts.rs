@@ -144,8 +144,29 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     // 4. Human approves and can idempotently replay approve; `other` cannot replay approve or revert.
     f.actor("human");
     let approve_req = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human"});
-    assert_ok(&f.call("kernel_approve_draft_change_set", approve_req.clone()));
-    assert_ok(&f.call("kernel_approve_draft_change_set", approve_req));
+    let approved = f.call("kernel_approve_draft_change_set", approve_req.clone());
+    assert_ok(&approved);
+    assert_eq!(
+        f.call("kernel_approve_draft_change_set", approve_req),
+        approved
+    );
+
+    let activity = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER}),
+    );
+    assert_ok(&activity);
+    let approved_entry = activity["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["change_set_id"].as_i64() == Some(draft_id))
+        .expect("approved change set in recent activity");
+    assert_eq!(approved_entry["actor_id"], Value::Null);
+    assert_eq!(approved_entry["notes"], Value::Null);
+    for column in ["decided_by_actor_id", "decision_outcome", "decided_at"] {
+        assert!(approved_entry.get(column).is_none(), "{approved_entry}");
+    }
 
     f.actor("other");
     assert_error(
@@ -177,6 +198,23 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     let revert_req = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "actor_id": "human", "idempotency_key": "human-revert"});
     assert_ok(&f.call("kernel_revert_change_set", revert_req.clone()));
     assert_ok(&f.call("kernel_revert_change_set", revert_req));
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let approved_storage: Value = f
+        .client
+        .query_one(
+            "select jsonb_build_array(actor_id, decided_by_actor_id, decision_outcome, decided_at is not null) from change_set where id = $1",
+            &[&draft_id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        approved_storage,
+        json!(["human", "human", "approved", true])
+    );
+    f.actor("human");
 
     // 6. Replace & discard flow: authorized human can replace and discard a pending draft;
     // revoked author cannot manage their own draft.

@@ -2404,18 +2404,26 @@ begin
       );
     end if;
   end loop;
-  if not exists (
-    select 1
-    from pg_attribute as attribute
-    where attribute.attrelid = to_regclass(format('%I.%I', current_schema(), 'change_set'))
-      and attribute.attname = 'replay_subjects'
-      and attribute.attnum > 0
-      and not attribute.attisdropped
-      and attribute.atttypid = 'pg_catalog.jsonb'::regtype
-      and not attribute.attnotnull
-  ) then
-    return kernel_installer_schema_drift('change_set.replay_subjects', 'expected a nullable jsonb column');
-  end if;
+  for metadata_column, normalized_expected in
+    values ('replay_subjects', 'jsonb'), ('decided_by_actor_id', 'text'),
+           ('decision_outcome', 'text'), ('decided_at', 'timestamptz')
+  loop
+    if not exists (
+      select 1
+      from pg_attribute as attribute
+      where attribute.attrelid = to_regclass(format('%I.%I', current_schema(), 'change_set'))
+        and attribute.attname = metadata_column
+        and attribute.attnum > 0
+        and not attribute.attisdropped
+        and attribute.atttypid = normalized_expected::regtype
+        and not attribute.attnotnull
+        and (metadata_column = 'replay_subjects' or not attribute.atthasdef)
+    ) then
+      return kernel_installer_schema_drift('change_set.' || metadata_column,
+        'expected a nullable ' || normalized_expected || ' column' ||
+        case when metadata_column = 'replay_subjects' then '' else ' without a default' end);
+    end if;
+  end loop;
   foreach metadata_column in array array[
     'schema_hash', 'materialization_source', 'materialization_git_sha',
     'materialization_vercel_deployment_id', 'materialization_vercel_environment',

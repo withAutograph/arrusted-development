@@ -846,6 +846,9 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
   change_type_id text,
   notes text,
   discard_reason text,
+  decided_by_actor_id text,
+  decision_outcome text,
+  decided_at timestamptz,
   replaced_by_change_set_id bigint,
   threads jsonb not null default '{}',
   thread_receipts jsonb not null default '{}',
@@ -911,6 +914,19 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
         "change_set.replaced_by_change_set_id",
         "alter table change_set add column if not exists replaced_by_change_set_id bigint",
     );
+    // Existing decisions have no reliable reviewer or decision time. Leave them unknown.
+    for (column, ty) in [
+        ("decided_by_actor_id", "text"),
+        ("decision_outcome", "text"),
+        ("decided_at", "timestamptz"),
+    ] {
+        push_artifact(
+            artifacts,
+            SqlArtifactKind::Column,
+            format!("change_set.{column}"),
+            format!("alter table change_set add column if not exists {column} {ty}"),
+        );
+    }
     // A draft's review threads, copied from its work session on draft Save,
     // and the request receipts of thread replies and resolutions.
     push_artifact(
