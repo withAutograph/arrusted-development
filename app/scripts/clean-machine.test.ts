@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import {
   detectHostCliTarget,
   packArrustedPackage,
@@ -188,7 +188,109 @@ function installFirstRunTarballs(
   runClean("bun", ["install"], { cwd: directory });
 }
 
-async function verifyFirstRun(origin: string, email: string, password: string): Promise<void> {
+// Run inside the external consumer so the fixture exercises the installed runtime.
+const reviewFixture = `
+import { randomUUID } from "node:crypto";
+import { createGeneratedAppRuntime } from "arrusted/server";
+
+const runtime = createGeneratedAppRuntime({
+  databaseUrl: process.env.APP_DATABASE_URL,
+  releaseDirectory: ".generated/release",
+  appId: "notebook",
+  customerId: "notebook",
+});
+try {
+  const actorId = process.env.REVIEW_OWNER_ID;
+  const context = runtime.dataContext({ actorId, sourceKind: "user" });
+  const call = (operation, input) => context.transaction((db) => db.call(operation, input));
+  const active = await call("kernel_read_active_schema_revision", {});
+  const apply = (mode, writes) => call("kernel_apply_change_set", {
+    mode, writes, schema_revision_id: active.schema_revision_id,
+    idempotency_key: randomUUID(), actor_id: actorId, source_kind: "user",
+  });
+  const text = (value) => ({ type: "text", value });
+  const create = (id, title, body) => ({
+    model_id: "note", new_record_id: id, effective_start: "2026-10-01",
+    values: { title: text(title), body: text(body) },
+  });
+  const write = (id, effective_start, fields) => ({
+    model_id: "note", record_key: { type: "record_id", value: id }, effective_start, ...fields,
+  });
+  const dated = randomUUID();
+  const restored = randomUUID();
+  await apply("mainline", [
+    create(dated, "Dated review note", "Clear this body"),
+    create(restored, "Restoration note", "Original body"),
+  ]);
+  await apply("mainline", [
+    write(restored, "2026-10-10", { values: { body: text("Previous body") } }),
+  ]);
+  const deletion = await apply("mainline", [
+    write(restored, "2026-11-11", { tombstones_record: true }),
+  ]);
+  await call("kernel_revert_change_set", { change_set_id: deletion.id });
+  await apply("draft", [
+    write(dated, "2026-11-01", { clear_fields: ["body"] }),
+    write(dated, "2026-12-01", { tombstones_record: true }),
+    write(restored, "2026-12-01", { tombstones_record: true }),
+  ]);
+} finally {
+  await runtime.close();
+}
+`;
+
+async function verifyReviewLifecycle(
+  page: Page,
+  email: string,
+  seedReview: (actorId: string) => void,
+): Promise<void> {
+  const response = await page.request.get(new URL("/api/auth/get-session", page.url()).href);
+  expect(response.ok()).toBe(true);
+  const { user } = (await response.json()) as { user?: { id: string; email: string } };
+  if (!user?.id || user.email !== email) throw new Error("Expected the signed-in Notebook owner.");
+  seedReview(user.id);
+
+  await page.reload();
+  await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+  const review = page.locator("[data-review-surface]");
+  const row = (text: string, date: string) =>
+    review.getByRole("row").filter({ hasText: text }).filter({ hasText: date });
+
+  const clear = row("Clear this body", "Nov 1, 2026");
+  await clear.getByText("(cleared)", { exact: true }).waitFor();
+  await clear.getByText("→", { exact: true }).waitFor();
+  const datedDeletion = row("Dated review note", "Dec 1, 2026");
+  await datedDeletion.getByText("Delete record", { exact: true }).waitFor();
+  expect(await datedDeletion.getByText("Clear this body", { exact: true }).count()).toBe(0);
+  const recordId = await clear.locator("[data-record-cell]").getAttribute("data-record-cell");
+  expect(recordId).toBeTruthy();
+  expect(await datedDeletion.locator("[data-record-cell]").getAttribute("data-record-cell")).toBe(
+    recordId,
+  );
+
+  const populatedDeletion = row("Restoration note", "Dec 1, 2026");
+  await populatedDeletion.getByText("Delete record", { exact: true }).waitFor();
+  await populatedDeletion.getByRole("cell", { name: "Restoration note", exact: true }).waitFor();
+  await populatedDeletion.getByRole("cell", { name: "Previous body", exact: true }).waitFor();
+  expect(await populatedDeletion.getByText("(cleared)", { exact: true }).count()).toBe(0);
+  expect(await populatedDeletion.getByText("→", { exact: true }).count()).toBe(0);
+  expect(await populatedDeletion.locator("s").count()).toBe(0);
+
+  await review.getByRole("radio", { name: /^Published/ }).click();
+  await row("Restoration note", "Nov 11, 2026")
+    .getByText("Restore record", { exact: true })
+    .waitFor();
+  await row("Restoration note", "Oct 1, 2026")
+    .getByText("Through Oct 9, 2026", { exact: true })
+    .waitFor();
+}
+
+async function verifyFirstRun(
+  origin: string,
+  email: string,
+  password: string,
+  seedReview: (actorId: string) => void,
+): Promise<void> {
   const browser = await chromium.launch({ channel: firstRunBrowser });
   try {
     const page = await browser.newPage({ viewport: { width: 1450, height: 940 } });
@@ -243,6 +345,7 @@ async function verifyFirstRun(origin: string, email: string, password: string): 
     await page.reload();
     await titleCell(updated).waitFor();
     expect(await titleCell(original).count()).toBe(0);
+    await verifyReviewLifecycle(page, email, seedReview);
     expect(failures).toEqual([]);
   } finally {
     await browser.close();
@@ -1238,7 +1341,12 @@ browserSuite(
           }),
         });
         expect(await signUp.json()).toMatchObject({ code: "EMAIL_PASSWORD_SIGN_UP_DISABLED" });
-        await verifyFirstRun(origin, email, password);
+        await verifyFirstRun(origin, email, password, (actorId) => {
+          runClean("bun", ["-e", reviewFixture], {
+            cwd: notebook,
+            env: { ...runtimeEnv, REVIEW_OWNER_ID: actorId },
+          });
+        });
       } finally {
         if (server.exitCode === null && server.signalCode === null) {
           const stopped = once(server, "exit");
