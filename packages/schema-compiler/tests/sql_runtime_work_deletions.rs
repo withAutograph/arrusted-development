@@ -254,9 +254,13 @@ fn deletion_save_carries_only_discussion_about_the_saved_record_under_policy() {
             "thread_id":id,"request_id":id,"anchor":{"model_id":"item","record_id":record}}),
         ));
     }
-    assert_ok(&f.work(deletion("stage_delete", 3, "delete")));
+    assert_ok(&f.work(json!({"operation":"thread_open","expected_revision":3,
+        "thread_id":"score","request_id":"score","anchor":{"model_id":"item","record_id":RECORD,"field_id":"score"}})));
+    let mut staged = deletion("stage_delete", 4, "delete");
+    staged["note"] = json!("Superseded row");
+    assert_ok(&f.work(staged));
     let saved = f.work(json!({"operation":"save","include_deletions":true,
-        "expected_revision":4,"request_id":"save"}));
+        "expected_revision":5,"request_id":"save"}));
     assert_ok(&saved);
     let read = f.call(
         "kernel_draft_threads",
@@ -266,7 +270,13 @@ fn deletion_save_carries_only_discussion_about_the_saved_record_under_policy() {
     assert_ok(&read);
     let threads = &read["data"]["threads"];
     assert_eq!(threads["saved"]["anchor"]["record_id"], RECORD, "{read}");
+    assert_eq!(threads["score"]["anchor"]["field_id"], "score", "{read}");
     assert!(threads.get("other").is_none());
+    assert_eq!(
+        read["data"]["entry_notes"],
+        json!({}),
+        "no history note grant"
+    );
 }
 
 fn check_delete_grant(all_fields: bool) {

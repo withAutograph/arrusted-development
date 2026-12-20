@@ -5,7 +5,7 @@ use support::*;
 
 fn stage_delete(f: &mut Fixture, revision: i64, request_id: &str) {
     assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item",
-        "record_id":OTHER_RECORD,"expected_revision":revision,"request_id":request_id})));
+        "record_id":OTHER_RECORD,"note":"Superseded row","expected_revision":revision,"request_id":request_id})));
 }
 
 fn stage_score(f: &mut Fixture, score: &str) {
@@ -45,6 +45,16 @@ fn save_can_create_a_draft_containing_only_a_deletion() {
     assert_eq!(saved["data"]["revision"], 3);
     assert_eq!(saved["data"]["cleared"], true);
     assert_cleared(&mut f, 3);
+    let read = f.call(
+        "kernel_draft_threads",
+        json!({"app_id":APP,"customer_id":CUSTOMER,
+        "operation":"get","change_set_id":saved["data"]["change_set"]["id"]}),
+    );
+    assert_ok(&read);
+    assert_eq!(
+        read["data"]["entry_notes"][format!("item:{OTHER_RECORD}")],
+        "Superseded row"
+    );
     assert_eq!(f.query(json!({"kind":"list"})), mainline);
     let pending = f.query(json!({"kind":"list","include_pending_drafts":true}));
     assert_ok(&pending);

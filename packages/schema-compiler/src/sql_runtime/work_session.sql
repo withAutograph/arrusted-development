@@ -637,7 +637,8 @@ begin
         -- session's thread shape, so the workspace reads its discussion while
         -- it waits for review and once it is approved. Proposals stay
         -- session working state. The session keeps its threads.
-        -- Rule notes on saved entries go with them, keyed model:record:field.
+        -- A deletion covers the whole record, including discussion of its
+        -- fields. Record notes use model:record, field notes model:record:field.
         update change_set c set threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
           where not coalesce((t.value->>'resolved')::boolean, false)
@@ -649,12 +650,14 @@ begin
                 select 1 from jsonb_array_elements(live || deletions) e
                 where e->>'model_id' = t.value->'anchor'->>'model_id'
                   and (not (t.value->'anchor' ? 'record_id') or e->>'record_id' = t.value->'anchor'->>'record_id')
-                  and (not (t.value->'anchor' ? 'field_id') or e->>'field_id' = t.value->'anchor'->>'field_id')
+                  and (not (t.value->'anchor' ? 'field_id')
+                    or e->>'field_id' = t.value->'anchor'->>'field_id'
+                    or (not (e ? 'field_id') and t.value->'anchor' ? 'record_id'))
               )
             )), '{}'::jsonb),
           entry_notes = (
-          select jsonb_object_agg((e->>'model_id') || ':' || (e->>'record_id') || ':' || (e->>'field_id'), e->'note')
-          from jsonb_array_elements(live) e where jsonb_typeof(e->'note') = 'string')
+          select jsonb_object_agg(concat_ws(':', e->>'model_id', e->>'record_id', e->>'field_id'), e->'note')
+          from jsonb_array_elements(live || deletions) e where jsonb_typeof(e->'note') = 'string')
         where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
           and c.id = (change_set->>'id')::bigint;
       end if;
