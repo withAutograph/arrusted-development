@@ -3,6 +3,7 @@ export default defineConfig({
   test: {
     include: [
       "app/app/data/pool.test.ts",
+      "app/features/records/actions.test.ts",
       "app/scripts/migrate.test.ts",
       "app/scripts/core-upgrade.test.ts",
       "app/scripts/schema-changes.test.ts",
