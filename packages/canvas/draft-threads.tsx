@@ -189,7 +189,7 @@ function useLiveReload(
  * A draft card's threads in Review mode: read when the card shows, re-read
  * after each reply or resolve and when anyone's reply reaches the events
  * stream. Writers may reply. Resolve also requires the host's per-draft
- * permission. Nothing shows for a draft with no threads.
+ * permission. Notes remain visible even without a discussion.
  */
 export function DraftCardThreads({
   client,
@@ -223,8 +223,10 @@ export function DraftCardThreads({
   }, [load]);
   useLiveReload(client, session.session?.id, load);
   const ruleNotes = Object.entries(found?.ruleNotes ?? {}).flatMap(([key, note]) => {
-    const [model_id, record_id, field_id] = key.split(":");
-    return model_id && record_id && field_id ? [{ model_id, record_id, field_id, note }] : [];
+    const [model_id, record_id, field_id, extra] = key.split(":");
+    return model_id && record_id && field_id !== "" && extra === undefined
+      ? [{ model_id, record_id, field_id, note }]
+      : [];
   });
   const recordName = useRecordNames(client, session, [
     ...threadRefs(client.definition, threads ?? []),
@@ -240,17 +242,20 @@ export function DraftCardThreads({
       </p>
     );
   const labels = createLabelIndex(client.definition);
-  // The rule behind an agent's value, as the staged list showed it.
+  // Deletion reasons use a record key. Field rules also name the field.
   const rules =
     ruleNotes.length === 0 ? null : (
       <ul
-        aria-label="Rules behind these changes"
+        aria-label="Notes behind these changes"
         className="m-[var(--space-0)] flex max-w-[var(--size-modal-md)] list-none flex-col gap-[var(--space-1)] p-[var(--space-0)] text-[length:var(--text-caption)] text-[var(--color-text-secondary)]"
       >
         {ruleNotes.map((item) => (
-          <li key={`${item.model_id}:${item.record_id}:${item.field_id}`} data-rule-note>
+          <li key={`${item.model_id}:${item.record_id}:${item.field_id ?? ""}`} data-rule-note>
             {recordName(item.model_id, item.record_id) ?? labels.modelLabel(item.model_id)} ·{" "}
-            {labels.header(item.model_id, item.field_id)}: By rule: {item.note}
+            {item.field_id === undefined
+              ? "Delete record"
+              : `${labels.header(item.model_id, item.field_id)}: By rule`}
+            : {item.note}
           </li>
         ))}
       </ul>

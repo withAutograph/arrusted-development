@@ -81,6 +81,33 @@ describe("Review mode", () => {
     expect(screen.queryByRole("radiogroup", { name: "Canvas mode" })).toBeNull();
   });
 
+  it("shows deletion reasons alongside field notes even without a discussion", async () => {
+    const memory = approveMemory(false);
+    const { ravi } = seedDrafts(memory);
+    memory.client.drafts!.threads.list = async (id) => ({
+      threads: [],
+      canResolve: false,
+      ruleNotes:
+        id === ravi
+          ? {
+              [`m_project:${projectId(4)}`]: "Duplicate project",
+              [`m_project:${projectId(2)}:f_budget`]: "Match revised estimate",
+            }
+          : {},
+    });
+    mount(memory);
+    fireEvent.click(await review());
+    const notes = await screen.findByRole("list", { name: "Notes behind these changes" });
+    await waitFor(() => {
+      const items = within(notes).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(items[0]).toHaveTextContent("Mobile onboarding · Delete record: Duplicate project");
+      expect(items[1]).toHaveTextContent(
+        "Customer portal · Budget: By rule: Match revised estimate",
+      );
+    });
+  });
+
   it("shows a member the same cards, authors and threads, read-only but for replies", async () => {
     const memory = approveMemory(false);
     const ids = seedDrafts(memory);
