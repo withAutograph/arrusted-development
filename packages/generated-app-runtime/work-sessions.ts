@@ -13,7 +13,7 @@ export type WorkJson =
   | readonly WorkJson[]
   | { readonly [key: string]: WorkJson };
 export type WorkTarget = { model_id: string; record_id: string; field_id: string };
-export type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
+type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
 /** One staged entry per target field, with its provenance. */
 export type WorkChange = WorkTarget & {
   value: FieldValue | null;
@@ -46,7 +46,7 @@ export type WorkChange = WorkTarget & {
 /** A staged record deletion, annotated against the current canonical version. */
 export type WorkDeletion = z.infer<typeof deletionSchema>;
 /** A deletion in the narrow work-session read. */
-export type WorkDeletionSummary = z.infer<typeof deletionSummarySchema>;
+type WorkDeletionSummary = z.infer<typeof deletionSummarySchema>;
 /** Rule parameters are typed values, referenced by `{ type: "parameter" }` nodes. */
 export type WorkRuleParameter = Extract<
   FieldValue,

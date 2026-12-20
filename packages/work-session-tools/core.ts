@@ -450,7 +450,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Staging a record deletion",
     capability: proposal,
     description:
-      "Stage removal of one whole record as of the session date. It leaves working views and totals immediately. Published data stays unchanged. Use the revision from read_deletions. Ask the person to inspect Unsaved changes before saving. The optional note explains the removal in Review. The result reports whether deletion is currently pending.",
+      "Stage removal of one whole record as of the session date. It leaves working views and totals immediately. Published data stays unchanged. Use the latest observed session revision. The optional note explains the removal in Review. The result reports whether deletion is currently pending.",
     inputSchema: guarded(
       { model: schema.model, record_id: schema.recordId, note: { type: "string", maxLength: 200 } },
       ["model", "record_id"],
@@ -461,7 +461,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Undoing a pending deletion",
     capability: proposal,
     description:
-      "Undo one deletion you staged. Use the revision from read_deletions. A person's deletion is theirs to undo. The result reports whether deletion is still pending.",
+      "Undo one deletion you staged. Use the latest observed session revision. A person's deletion is theirs to undo. The result reports whether deletion is still pending.",
     inputSchema: guarded({ model: schema.model, record_id: schema.recordId }, [
       "model",
       "record_id",
@@ -1389,6 +1389,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           return { revision: result.revision, pending_deletion: result.deletion !== null };
         }
         const result = await work.request({ operation: id, ...target });
+        // An absent target fails. Only a replay after restaging returns an empty removal list.
         return { revision: result.revision, pending_deletion: result.removed.length === 0 };
       }
       case "unstage":
