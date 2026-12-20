@@ -465,7 +465,12 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           change_set_id,
         });
       } catch (e) {
-        toast.error(`${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`);
+        const verb = compactActions ? "approve" : "publish";
+        toast.error(
+          isStaleDraft(e)
+            ? `A record changed after this draft was saved. The draft is still pending. Compare it with the latest data before you ${verb} a revision.`
+            : `${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`,
+        );
         return false;
       }
       try {
@@ -745,6 +750,13 @@ function useDecisionActions(
     ),
     onRevert: useCallback((id: number) => run(id, "revert", () => onRevert(id)), [run, onRevert]),
   };
+}
+
+// Only a structured kernel refusal (`envelope.code`) confirms a stale draft.
+// A message or transport failure never does, so its outcome stays as reported.
+function isStaleDraft(err: unknown): boolean {
+  if (err === null || typeof err !== "object" || !("envelope" in err)) return false;
+  return (err as { envelope?: { code?: unknown } }).envelope?.code === "stale_draft";
 }
 
 function describeError(err: unknown): string {
