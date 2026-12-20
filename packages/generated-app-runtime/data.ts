@@ -65,9 +65,11 @@ export type DataModel = {
   id: string;
   name: string;
   aliases?: readonly string[];
-  /** The title column a lookup's records are named by; null for other models. */
+  /** The field used to name records, or null when no display field was declared. */
   display_field_id?: string | null;
   fields: readonly DataField[];
+  /** Authored display groups in order. Fields are stable schema IDs. */
+  field_groups?: readonly { id: string; label: string; fields: readonly string[] }[];
   /** Field sets whose combined values are unique; present only when declared. */
   unique_together?: readonly (readonly string[])[];
   relations: readonly {

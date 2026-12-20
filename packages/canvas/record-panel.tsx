@@ -12,6 +12,7 @@ import {
   modelLabel,
   type LabelIndex,
 } from "@autograph/work-session-tools/labels";
+import type { DataModel } from "@autograph/generated-app-runtime/data";
 import type { FieldValue } from "@contracts";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
@@ -88,6 +89,43 @@ async function readLinkNames(
     );
   }
   return names;
+}
+
+type FieldSection = {
+  id: string;
+  title: string;
+  fields: readonly { id: string; label: string }[];
+};
+
+/**
+ * The record's shown fields in the model's authored groups, in their order,
+ * then any shown field no group names under "Other fields". A group with no
+ * shown field is skipped. Without authored groups, or when none has a shown
+ * field, the fields stay one flat "Details" section.
+ */
+export function fieldSections(
+  fields: readonly { id: string; label: string }[],
+  groups: DataModel["field_groups"],
+): { grouped: boolean; sections: FieldSection[] } {
+  const flat = { grouped: false, sections: [{ id: "details", title: "Details", fields }] };
+  if (groups === undefined || groups.length === 0) return flat;
+  const byId = new Map(fields.map((field) => [field.id, field]));
+  const placed = new Set<string>();
+  const sections: FieldSection[] = [];
+  for (const group of groups) {
+    const members = group.fields.flatMap((fieldId) => {
+      const field = byId.get(fieldId);
+      if (field === undefined || placed.has(fieldId)) return [];
+      placed.add(fieldId);
+      return [field];
+    });
+    if (members.length > 0)
+      sections.push({ id: `group:${group.id}`, title: group.label, fields: members });
+  }
+  if (sections.length === 0) return flat;
+  const rest = fields.filter((field) => !placed.has(field.id));
+  if (rest.length > 0) sections.push({ id: "other", title: "Other fields", fields: rest });
+  return { grouped: true, sections };
 }
 
 type TargetOption = { id: string; label: string };
@@ -350,7 +388,8 @@ export function RecordPanel({ onClose, className, ...source }: RecordPanelProps)
 /**
  * The record panel as a drawer flush with the right edge, below the host's
  * header: the record's name is its one heading, with the model as a small
- * line above it, and its fields follow without a card or headings of their own.
+ * line above it, and its fields follow without a card. Only the model's
+ * authored field groups add headings of their own.
  */
 export function RecordDrawer({ top, onClose, ...source }: RecordDrawerProps) {
   const view = useRecordView(source);
@@ -377,11 +416,15 @@ export function RecordDrawer({ top, onClose, ...source }: RecordDrawerProps) {
         <RecordDetailPanel
           {...view.detail}
           embedded
-          sections={view.detail.sections.map((section) => ({
-            ...section,
-            hideTitle: true,
-            items: section.items.filter((item) => !(item.type === "field" && namesOnly(item.id))),
-          }))}
+          sections={view.detail.sections.flatMap((section) => {
+            const items = section.items.filter(
+              (item) => !(item.type === "field" && namesOnly(item.id)),
+            );
+            // Authored groups keep their headings; a group left with only
+            // the name row goes with it.
+            if (view.grouped && items.length === 0) return [];
+            return [{ ...section, hideTitle: !view.grouped, items }];
+          })}
           title={view.title}
         />
       )}
@@ -397,6 +440,8 @@ type RecordView = {
   modelName: string;
   /** The column the record is named by. */
   titleFieldId: string | undefined;
+  /** Whether the fields show in the model's authored groups. */
+  grouped: boolean;
   detail: Omit<
     Extract<RecordDetailPanelProps, { sections: RecordDetailPanelSectionSpec[] }>,
     "title" | "subtitle" | "onClose" | "className"
@@ -660,11 +705,14 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
 
   const gone = loaded.status === "ready" && record === null;
   const named = loaded.status === "ready" && record !== null;
+  const layout = fieldSections(fields, model.field_groups);
+  const grouped = layout.grouped && loaded.status !== "error" && !gone;
   return {
     title: named ? recordTitle(model, record) : modelLabel(model),
     named,
     modelName: modelLabel(model),
     titleFieldId: titleField(model)?.id,
+    grouped,
     detail: {
       emptyValueLabel: "Empty",
       // While the record is read, its fields show as skeletons; then only links still being named.
@@ -774,18 +822,16 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
                   ],
                 },
               ]
-            : [
-                {
-                  id: "details",
-                  title: "Details",
-                  collapsible: false,
-                  items: fields.map((field) => ({
-                    type: "field" as const,
-                    id: field.id,
-                    label: field.label,
-                  })),
-                },
-              ],
+            : layout.sections.map((section) => ({
+                id: section.id,
+                title: section.title,
+                collapsible: false,
+                items: section.fields.map((field) => ({
+                  type: "field" as const,
+                  id: field.id,
+                  label: field.label,
+                })),
+              })),
     },
   };
 }
