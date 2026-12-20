@@ -645,7 +645,7 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     url.password = "local-test-only";
     const undoAs = (role: string) => {
       url.username = role;
-      return undo({ databaseUrl: url.href });
+      return undo({ databaseUrl: url.href, acceptDataLoss: true });
     };
     await admin.connect();
     try {
@@ -664,7 +664,9 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
         "protected_installer_identity_mismatch: The connected migration login must own the database or inherit the database owner's privileges. Superusers must own the database directly.";
       await expect(undoAs(noInherit)).rejects.toThrow(ownershipError);
       await expect(undoAs(unrelated)).rejects.toThrow(ownershipError);
-      await expect(undo({ databaseUrl: adminUrl.href })).rejects.toThrow(ownershipError);
+      await expect(undo({ databaseUrl: adminUrl.href, acceptDataLoss: true })).rejects.toThrow(
+        ownershipError,
+      );
 
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET search_path TO pg_catalog`,
@@ -862,7 +864,7 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
         ).rows[0].id,
       ).toBe(current.id);
       warnings.mockClear();
-      await undo(input);
+      await undo({ ...input, acceptDataLoss: true });
       expect(warnings.mock.calls).toHaveLength(2);
       expect(warnings.mock.calls.flat().join("\n")).toContain(JSON.stringify(cloudAdmin));
       expect(warnings.mock.calls.flat().join("\n")).toContain("Skipped public DEFAULT ACL");

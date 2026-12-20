@@ -1331,6 +1331,7 @@ suite(
           databaseUrl: ownerConnectionString,
           releaseDirectory: crmV2Out,
           restorePoints,
+          acceptDataLoss: true,
         }),
       ).rejects.toThrow(/multiple app auth schemas.*--force/iu);
 
@@ -1338,6 +1339,7 @@ suite(
         databaseUrl: ownerConnectionString,
         releaseDirectory: crmV2Out,
         restorePoints,
+        acceptDataLoss: true,
         force: true,
       });
       expect(undone.sourceCommit).toBe("commit-v1");

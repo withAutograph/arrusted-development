@@ -67,3 +67,6 @@ actionable error. Never silently discard or reinterpret existing records.
 4. If verification fails, stop further writes and assess changes since the
    recovery point. Reverting a business change and restoring a database are
    different operations. A database restore can discard intervening work.
+   Prefer a forward migration to keep that work. If you choose a snapshot
+   restore, drain writers, verify a recoverable current copy and matching
+   code, and pass `--accept-data-loss`. Verify reads before resuming writes.

@@ -1225,7 +1225,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     });
     const undoOut = runClean(
       path.join(consumerDir, "node_modules/.bin/arrusted"),
-      ["migrate:undo"],
+      ["migrate:undo", "--accept-data-loss"],
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(undoOut).toContain("Database and applied-schema record restored");

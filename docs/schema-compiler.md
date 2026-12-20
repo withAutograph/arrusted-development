@@ -116,9 +116,12 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   live database unless `--allow-retire` (`allowRetire: true`) is explicitly
   passed, preventing stale checkouts or older sibling builds from accidentally
   retiring live schema elements.
-- `migrate:undo` restores `public` from the pre-migration restore point while
-  preserving all marked `auth_*` schemas and re-syncing post-backup sign-ups and
-  membership revocations into `public.kernel_actor_membership`.
+- `migrate:undo --accept-data-loss` restores `public` from the pre-migration
+  restore point by default while preserving marked `auth_*` schemas and
+  re-syncing post-backup sign-ups and membership revocations into
+  `public.kernel_actor_membership`. It can discard writes made since the
+  snapshot. See the [operator guidance](../packages/arrusted/arrusted/README.md#cli)
+  before restoring.
 - Standalone external Next.js consumers install `arrusted` (MIT): `arrusted compile`
   rewrites generated `data-operations.ts` imports to `arrusted/*` and stamps
   `build-<buildHash>` schema versions (computed from normalized CUE/SQL/TypeScript

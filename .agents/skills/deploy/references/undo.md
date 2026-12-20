@@ -1,6 +1,9 @@
 # Undo the last schema change
 
-Explain what undo rolls back and confirm the builder's intent before running:
+Prefer a forward migration to preserve writes since the last migration. Before
+a snapshot restore, explain its scope and confirm the builder's intent. Pause
+and drain writers, verify a recoverable copy of the current database, and have
+the matching code for the restored release ready.
 
 - **Default (`pg_dump`, local `libpq` installed):** restores the entire `public`
   schema (app records and schema, including any sibling apps sharing the
@@ -19,14 +22,15 @@ Explain what undo rolls back and confirm the builder's intent before running:
 From the app directory, run:
 
 ```sh
-bun --env-file=.env.local --env-file=.env.migrate run migrate:undo
+bun --env-file=.env.local --env-file=.env.migrate run migrate:undo --accept-data-loss
 ```
 
-Pass `-- --force` only after confirming shared-database / multi-auth-schema
-impact with the builder.
+Add `--force` only after confirming the impact on a shared database or Neon
+branch. `--accept-data-loss` records the operator's choice. The operator is
+responsible for the writer, recovery copy, and read checks.
 
 Use the matching source commit printed by the command, including saved dirty
 source files if it reports them. Redeploy that source with
 `vercel deploy --prod`; do not apply an old schema as a forward migration. Check
-restored records in the app. For code-only changes with no migration, redeploy
+restored records in the app before resuming writes. For code-only changes with no migration, redeploy
 the matching earlier commit without undoing a database migration.

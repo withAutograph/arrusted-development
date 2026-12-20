@@ -15,7 +15,7 @@ description = "Back up, plan, and transactionally migrate MIGRATION_DATABASE_URL
 run = "bun run migrate"
 
 [tasks."migrate:undo"]
-description = "Restore rows and the applied-schema record together"
+description = "Restore the pre-migration snapshot (requires --accept-data-loss)"
 run = "bun run migrate:undo"
 
 [tasks."migrate:rehearse"]

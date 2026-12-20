@@ -243,7 +243,9 @@ suite(
       });
     });
     expect((await migrate(input(1))).applied).toBe(false);
-    expect(await undo(input(1))).toMatchObject({ sourceCommit: "package-1" });
+    expect(await undo({ ...input(1), acceptDataLoss: true })).toMatchObject({
+      sourceCommit: "package-1",
+    });
     expect(
       (await pool.query("select kernel_fixture_package_version() as version")).rows[0].version,
     ).toBe(1);

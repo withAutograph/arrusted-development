@@ -187,7 +187,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 arrusted create [dir] [--name <name>] [--brief <text>] [--agent <claude|codex|cursor>] [--github <owner/repo>] [--deploy <yes|no>] [--no-git]
 arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]
 arrusted migrate [apply] [--release <dir>] [--allow-retire]
-arrusted migrate:undo [--force]
+arrusted migrate:undo --accept-data-loss [--force]
 arrusted migrate:rehearse [--release <dir>] [--allow-retire]
 arrusted auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]
 arrusted auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]
@@ -196,6 +196,19 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ```
 
 `arrusted compile` warns on stderr when the manifest has no authorization policy. Tenant isolation still applies. Add an `authorization` block to enforce model, field, and record permissions within each tenant.
+
+`arrusted migrate:undo` (also `arrusted migrate undo`) restores the
+pre-migration snapshot. With the default restore this can discard later writes
+to app records in `public`. With Neon branch restore it can discard later
+writes across the whole branch, including Better Auth changes. Prefer a forward
+migration when you need to keep those writes.
+
+Before confirming, pause and drain writers, verify that the current database
+has a recoverable copy, and have the code that matches the restored release
+ready. Check reads with that code before resuming writes. The flag confirms
+your choice. These preparations and read checks are operator steps. Use
+`acceptDataLoss: true` with the exported `undo` API. Where required,
+`--force` (API `force: true`) is a separate override for shared targets.
 
 ## Upgrading from `0.1.0-alpha.4` (`@arrusted/{core,auth,ui}`)
 
@@ -276,11 +289,14 @@ const draft = await agentOps.apply({
   from `autograph_member_kernel` to `arrusted_member_sync`, the function from
   `autograph_sync_member()` to `arrusted_sync_member()` and the index from
   `autograph_member_identity` to `arrusted_member_identity`. Retrying the same
-  build adds no migration. Use the 0.3 CLI to undo this migration, then use
-  the CLI matching the restored release.
+  build adds no migration. If you choose to restore the snapshot, use
+  `arrusted migrate:undo --accept-data-loss` with the 0.3 CLI, then use the
+  CLI matching the restored release.
   If you already undid the very first migration with 0.2.1 and kept the Auth
   tables, reapply that release with 0.2.1 first. This restores the history
   that identifies those tables during upgrade.
+- Update undo automation to pass `--accept-data-loss` (or `acceptDataLoss: true`
+  to `undo`) only after an operator confirms the snapshot restore and its impact.
 - Replace `installGeneratedAppProduction({ customerId, ...options })` from
   `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
   Pass every tenant in the installation's scope when they share an app and

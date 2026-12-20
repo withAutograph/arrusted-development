@@ -840,18 +840,25 @@ describe("createAppRoutes & gridSchema", () => {
     }
   });
 
-  test("runCoreCli migrate:undo rejects explicit --release, allows --force on undo, and rejects --force on apply", async () => {
+  test("runCoreCli requires confirmation for both undo spellings", async () => {
     const prevDbUrl = process.env.MIGRATION_DATABASE_URL;
     process.env.MIGRATION_DATABASE_URL = "not-a-postgres-url";
     try {
       await expect(runCoreCli(["migrate:undo", "--release", "./other"])).rejects.toThrow(
         "--release is not valid with undo.",
       );
-      await expect(runCoreCli(["migrate:undo"])).rejects.not.toThrow(
-        "--release is not valid with undo.",
+      for (const command of [["migrate:undo"], ["migrate", "undo"]]) {
+        await expect(runCoreCli(command)).rejects.toThrow("--accept-data-loss");
+        await expect(runCoreCli([...command, "--force"])).rejects.toThrow("--accept-data-loss");
+        await expect(runCoreCli([...command, "--accept-data-loss", "--force"])).rejects.toThrow(
+          "MIGRATION_DATABASE_URL is not a valid PostgreSQL URL.",
+        );
+      }
+      await expect(runCoreCli(["migrate", "--accept-data-loss"])).rejects.toThrow(
+        "--accept-data-loss is only valid with undo.",
       );
-      await expect(runCoreCli(["migrate:undo", "--force"])).rejects.not.toThrow(
-        "Unknown migration option",
+      await expect(runCoreCli(["migrate:rehearse", "--accept-data-loss"])).rejects.toThrow(
+        "--accept-data-loss is only valid with undo.",
       );
       await expect(runCoreCli(["migrate", "--force"])).rejects.toThrow(
         "--force is only valid with undo.",

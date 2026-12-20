@@ -220,7 +220,23 @@ suite(
         writes: [ops.note!.writes.create({ title: "After backup" })],
       });
     });
-    const result = await undo(input("retire"));
+    const beforeUndo = await record();
+    const readCurrent = () => operations("retire", (ops) => ops.note!.list({ asOf: "2026-01-02" }));
+    const currentRows = await readCurrent();
+    expect(currentRows).toContainEqual(expect.objectContaining({ title: "After backup" }));
+    await expect(undo(input("retire"))).rejects.toThrow(/--accept-data-loss/);
+    await expect(undo({ ...input("retire"), force: true })).rejects.toThrow(/--accept-data-loss/);
+    const unconfirmed = spawnSync("bun", ["run", "migrate:undo", "--force"], {
+      cwd: path.join(repositoryRoot, "app"),
+      env: { ...process.env, MIGRATION_DATABASE_URL: connectionString },
+      encoding: "utf8",
+    });
+    expect(unconfirmed.status).toBe(1);
+    expect(unconfirmed.stderr).toContain("--accept-data-loss");
+    expect(await record()).toEqual(beforeUndo);
+    expect(await readCurrent()).toEqual(currentRows);
+
+    const result = await undo({ ...input("retire"), acceptDataLoss: true });
     expect(result.sourceCommit).toBe("source-rename");
     expect((await record()).source_commit).toBe("source-rename");
     const restored = await operations("rename", (ops) => ops.note!.list({ asOf: "2026-01-02" }));
@@ -407,7 +423,7 @@ suite(
       await runtimePool.query(`delete from member where id='membership-proof';
         insert into "user" (id,name,email,"emailVerified") values ('new-member','New','new@example.test',false);
         insert into member (id,"organizationId","userId",role,"createdAt") values ('new-membership','starter','new-member','member',now())`);
-      await undo(input("membership-next"));
+      await undo({ ...input("membership-next"), acceptDataLoss: true });
       expect(
         (await pool.query("select active from kernel_actor_membership where actor_id='new-member'"))
           .rows[0].active,
@@ -457,10 +473,10 @@ suite("Auth checksum and users survive undoing the first app migration", async (
     await firstClient.query(
       `insert into "user" (id,name,email,"emailVerified") values ('retained','Retained','retained@example.test',false)`,
     );
-    await undo(firstInput);
+    await undo({ ...firstInput, acceptDataLoss: true });
     expect((await firstClient.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
     expect((await migrate(firstInput)).applied).toBe(true);
-    await undo(firstInput);
+    await undo({ ...firstInput, acceptDataLoss: true });
     await firstClient.query(`comment on table "user" is 'arrusted:auth-schema:changed'`);
     await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
     await firstClient.query(`comment on table "user" is null`);
@@ -722,9 +738,9 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
     await expect(migrate({ ...current, identity: undefined })).rejects.toThrow(
       /Identity mode differs/,
     );
-    await expect(undo({ databaseUrl: target.href, force: true })).rejects.toThrow(
-      /app-managed identity/,
-    );
+    await expect(
+      undo({ databaseUrl: target.href, acceptDataLoss: true, force: true }),
+    ).rejects.toThrow(/app-managed identity/);
     const authObjects = await owner.query(`select
       to_regclass('public."oauthConsent"') as consent,
       to_regclass('public."user"') as users,
