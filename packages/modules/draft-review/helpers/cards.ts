@@ -18,8 +18,8 @@
 //   Unnamed by type   = single-material-row entries grouped by change_type_id,
 //                       with per-row actions.
 //
-// Declared change type columns come first, even when a row has no diff for
-// them. The default multi-row card also includes every changed field.
+// Declared change type columns come first, followed by additional fields
+// supplied in the diff.
 
 // Relative import (not `@engines/format`): the `mise run test:app`
 // runner uses Bun without a tsconfig path resolver, so the alias fails to
@@ -176,10 +176,7 @@ export function isMaterialDiff(record: RecordDiff): boolean {
   return false;
 }
 
-// Build the column spec list for a change_type — these are the columns the
-// CARD displays, regardless of what any individual row touches. Falls back
-// to the union of touched fields across the diff if `change_type.touches`
-// is empty (catch-all types).
+// Build the column spec list from the change type and the fields in the diff.
 export function columnsForCard(args: {
   changeType: ChangeType | null;
   fieldsById: ReadonlyMap<string, Field>;
@@ -194,7 +191,6 @@ export function columnsForCard(args: {
 function columnModels(
   changeType: ChangeType | null,
   diffs: ReadonlyArray<RecordDiff>,
-  includeAllFields = false,
 ): Map<string, Set<ModelId>> {
   const columns = new Map<string, Set<ModelId>>();
   const add = (fieldId: string, modelId: ModelId) => {
@@ -207,11 +203,7 @@ function columnModels(
     for (const id of changeType.touches) add(id, changeType.target_model);
   }
   for (const record of diffs) {
-    for (const field of record.fields) {
-      if (includeAllFields || !changeType?.touches.length || columns.has(field.field_id)) {
-        add(field.field_id, record.model_id);
-      }
-    }
+    for (const field of record.fields) add(field.field_id, record.model_id);
   }
   // Tenant custom fields are never in a change type's touches; show every
   // one the diffs change, after the declared columns.
@@ -265,10 +257,9 @@ export function buildDraftCards(args: {
   const columnsFor = (
     changeType: ChangeType | null,
     records: ReadonlyArray<RecordDiff>,
-    includeAllFields = false,
   ): ColumnSpec[] => {
     const columns: ColumnSpec[] = [];
-    for (const [id, modelIds] of columnModels(changeType, records, includeAllFields)) {
+    for (const [id, modelIds] of columnModels(changeType, records)) {
       for (const modelId of modelIds) {
         const column = columnSpec(id, fieldsByModel.get(modelId)?.get(id));
         columns.push(
@@ -312,7 +303,7 @@ export function buildDraftCards(args: {
         change_type_label: ct ? ct.label : "",
         title: modelsTitle(records, models),
         status: cardStatus,
-        columns: columnsFor(ct, records, !args.cardPerDraft),
+        columns: columnsFor(ct, records),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),

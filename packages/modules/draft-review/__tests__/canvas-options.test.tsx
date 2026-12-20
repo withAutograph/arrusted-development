@@ -475,15 +475,17 @@ describe("draft-review canvas options", () => {
 
   it.each([
     { mode: "default", config: {}, grouped: false },
+    { mode: "named", config: {}, grouped: false, notes: "Release readiness" },
     { mode: "scoped", config: { models: ["m_project"] }, grouped: false },
     { mode: "Canvas", config: { cardPerDraft: true }, grouped: false },
     { mode: "grouped", config: {}, grouped: true },
   ])(
-    "keeps colliding field metadata on the right model in $mode Review",
-    async ({ config, grouped }) => {
+    "renders all changed fields and preserves proposal actions in $mode Review",
+    async ({ config, grouped, notes }) => {
       const project = diff(1, "m_project", "f_role", "Ready");
       const projectStatus = { ...project.records[0]!.fields[0]!, field_id: "f_status" };
-      project.records[0]!.fields = [projectStatus];
+      const budget = diff(1, "m_project", "f_budget", "120000").records[0]!.fields[0]!;
+      project.records[0]!.fields = [budget, projectStatus];
       const person = diff(grouped ? 2 : 1, "m_person", "f_status", "42");
       const score = {
         field_id: "f_status",
@@ -498,7 +500,7 @@ describe("draft-review canvas options", () => {
 
       const client = fakeClient({ 1: project, 2: person });
       const projectSummary = {
-        ...summary(1, "ravi"),
+        ...summary(1, "ravi", notes),
         entry_notes: { "m_project:r-1:f_status": "Milestone reached" },
       };
       client.getJson.mockResolvedValue(
@@ -557,6 +559,19 @@ describe("draft-review canvas options", () => {
       expect(screen.getByRole("columnheader", { name: "Score (Person)" })).toBeTruthy();
       const projectRow = screen.getByRole("row", { name: /m_project:r-1/ });
       const personRow = screen.getByRole("row", { name: /m_person:r-/ });
+      expect(
+        within(cards()[0]!)
+          .getAllByRole("columnheader")
+          .map((header) => header.textContent),
+      ).toEqual([
+        "Record",
+        "Effective",
+        "Status (Project)",
+        "Score (Person)",
+        "Budget",
+        ...(grouped ? ["Actions"] : []),
+      ]);
+      expect(within(projectRow).getByText("number: 120000")).toBeTruthy();
       expect(within(projectRow).getByText("text: Ready")).toBeTruthy();
       expect(within(projectRow).getByText("By rule: Milestone reached")).toBeTruthy();
       expect(within(projectRow).queryByText("number: Ready")).toBeNull();
@@ -570,8 +585,35 @@ describe("draft-review canvas options", () => {
         expect.objectContaining({ field_id: "f_status", model_id: "m_project", type: "text" }),
         projectStatus,
       );
-      for (const [column, field] of renderDiffCell.mock.calls) {
+      const statusCells = renderDiffCell.mock.calls.filter(
+        ([column]) => column.field_id === "f_status",
+      );
+      for (const [column, field] of statusCells) {
         expect(field).toEqual(column.model_id === "m_person" ? score : projectStatus);
+      }
+
+      const targets = grouped
+        ? [
+            { element: projectRow, id: 1 },
+            { element: personRow, id: 2 },
+          ]
+        : [{ element: cards()[0]!, id: 1 }];
+      for (const { action, confirm, endpoint } of [
+        { action: "Publish", confirm: /^Confirm publish/, endpoint: "/api/draft/approve" },
+        { action: "Discard", confirm: /^Confirm discard/, endpoint: "/api/draft/discard" },
+      ]) {
+        for (const { element } of targets) {
+          const scope = within(element);
+          const button = scope.getByRole("button", { name: action });
+          expect(button.closest("tr")).toBe(grouped ? element : null);
+          fireEvent.click(button);
+          fireEvent.click(scope.getByRole("button", { name: confirm }));
+        }
+        await waitFor(() =>
+          expect(client.postJson.mock.calls.filter(([path]) => path === endpoint)).toEqual(
+            targets.map(({ id }) => [endpoint, { change_set_id: id }]),
+          ),
+        );
       }
     },
   );
