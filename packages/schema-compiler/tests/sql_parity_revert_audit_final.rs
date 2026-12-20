@@ -114,6 +114,7 @@ impl Fixture {
                 customer_id: CustomerId::from(CUSTOMER_ID),
                 change_set_id,
                 project: vec![],
+                include_decision: false,
             },
         )
         .expect("read generated SQL diff")

@@ -1,8 +1,8 @@
 mod support;
 use kernel::{
-    AppId, ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId,
-    CustomFieldType, CustomerId, EnumOption, EnumOptionId, Field, FieldId, FieldType, Model,
-    ModelId, ModelKind, Schema, SchemaVersion,
+    AppId, ChangeSetDiff, ChangeSetDiffRequest, ChangeType, ChangeTypeId, CustomFieldDefinition,
+    CustomFieldDefinitionId, CustomFieldType, CustomerId, EnumOption, EnumOptionId, Field, FieldId,
+    FieldType, Model, ModelId, ModelKind, Schema, SchemaVersion,
 };
 use schema_compiler::{
     compile_sql_artifact_manifest, render_sql_artifact_bundle, CompiledManifest,
@@ -135,6 +135,73 @@ fn stored_decision(
             &[&id],
         )
         .map(|row| (row.get(0), row.get(1), row.get(2)))
+}
+
+fn diff_request(id: i64) -> Value {
+    json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":id})
+}
+
+fn opted_in_diff(client: &mut postgres::Client, id: i64) -> Result<Value, postgres::Error> {
+    let mut request = diff_request(id);
+    request["include_decision"] = json!(true);
+    let result = call_sql!(client, "kernel_change_set_diff", request)?;
+    assert_eq!(result["ok"], true, "{result}");
+    Ok(result["data"].clone())
+}
+
+fn assert_diff_decision(diff: &Value, stored: &DraftDecision) {
+    let decoded: ChangeSetDiff = serde_json::from_value(diff.clone()).expect("strict diff shape");
+    let decision = decoded.decision.expect("recorded decision");
+    assert_eq!(&decision.actor_id, &stored.0);
+    assert_eq!(Some(decision.decided_at), stored.2);
+    assert_eq!(
+        serde_json::to_value(decision.outcome).unwrap(),
+        json!(stored.1)
+    );
+}
+
+#[test]
+fn decision_diff_contract_requires_a_boolean_request_and_a_complete_decision() {
+    let mut request = diff_request(1);
+    let legacy: ChangeSetDiffRequest = serde_json::from_value(request.clone()).unwrap();
+    assert!(!legacy.include_decision);
+    assert!(serde_json::to_value(legacy)
+        .unwrap()
+        .get("include_decision")
+        .is_none());
+    for invalid in [json!(null), json!("true"), json!(1)] {
+        request["include_decision"] = invalid;
+        assert!(serde_json::from_value::<ChangeSetDiffRequest>(request.clone()).is_err());
+    }
+
+    let mut response = json!({"change_set_id":1,"source_change_set_id":1,"records":[]});
+    let legacy: ChangeSetDiff = serde_json::from_value(response.clone()).unwrap();
+    assert!(legacy.decision.is_none());
+    assert_eq!(serde_json::to_value(legacy).unwrap(), response);
+    let decision =
+        json!({"outcome":"approved","decided_at":"2026-02-03T04:05:06Z","actor_id":null});
+    response["decision"] = decision.clone();
+    let decoded: ChangeSetDiff = serde_json::from_value(response.clone()).unwrap();
+    assert!(decoded.decision.unwrap().actor_id.is_none());
+
+    for field in ["actor_id", "decided_at", "outcome"] {
+        let mut incomplete = decision.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        response["decision"] = incomplete;
+        assert!(serde_json::from_value::<ChangeSetDiff>(response.clone()).is_err());
+    }
+    for (field, invalid) in [
+        ("extra", json!("value")),
+        ("outcome", json!("pending")),
+        ("decided_at", json!("yesterday")),
+        ("actor_id", json!(123)),
+    ] {
+        response["decision"] = decision.clone();
+        response["decision"][field] = invalid;
+        assert!(serde_json::from_value::<ChangeSetDiff>(response.clone()).is_err());
+    }
+    response["decision"] = Value::Null;
+    assert!(serde_json::from_value::<ChangeSetDiff>(response).is_err());
 }
 
 fn compiled_schema() -> CompiledManifest {
@@ -585,6 +652,29 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
         );
         client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
         assert_eq!(stored_decision(&mut client, draft)?, first_decision);
+        let mut opted_in = opted_in_diff(&mut client, draft)?;
+        assert_diff_decision(&opted_in, &first_decision);
+
+        let legacy_request = diff_request(draft);
+        let legacy = call_sql!(client, "kernel_change_set_diff", legacy_request.clone())?;
+        assert_eq!(legacy["ok"], true, "{legacy}");
+        assert!(!legacy["data"].as_object().unwrap().contains_key("decision"));
+        opted_in.as_object_mut().unwrap().remove("decision");
+        assert_eq!(opted_in, legacy["data"]);
+        let mut explicit = legacy_request;
+        explicit["include_decision"] = json!(false);
+        assert_eq!(
+            call_sql!(client, "kernel_change_set_diff", explicit.clone())?,
+            legacy
+        );
+        for invalid in [json!(null), json!("true"), json!(1)] {
+            explicit["include_decision"] = invalid;
+            let rejected = call_sql!(client, "kernel_change_set_diff", explicit.clone())?;
+            assert_eq!(
+                rejected["error"]["code"], "contract_validation_failed",
+                "{rejected}"
+            );
+        }
         let original_metadata: Value = client
             .query_one(
                 "select jsonb_build_array(actor_id, source_kind, source_ref, notes) from change_set where id = $1",
@@ -631,6 +721,10 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
             (None, None, None)
         );
         assert_eq!(stored_decision(&mut client, draft)?, first_decision);
+        assert_diff_decision(&opted_in_diff(&mut client, draft)?, &first_decision);
+        let reversal = opted_in_diff(&mut client, reverted["data"]["id"].as_i64().unwrap())?;
+        assert_eq!(reversal["source_change_set_id"], draft);
+        assert!(reversal.get("decision").is_none(), "{reversal}");
         assert!(audit.get::<_, bool>("same_order"));
         let fingerprint_input = json!({
             "app_id":"draft_app","customer_id":"tenant_a","schema_revision_id":revision_id,
@@ -702,6 +796,10 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
         assert_eq!(unbound_decision.0, None);
         assert_eq!(unbound_decision.1.as_deref(), Some("approved"));
         assert!(unbound_decision.2.is_some());
+        assert_diff_decision(
+            &opted_in_diff(&mut client, relation_draft)?,
+            &unbound_decision,
+        );
 
         let duplicate_left = Uuid::new_v4();
         let duplicate_right = Uuid::new_v4();
@@ -1518,11 +1616,11 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             })
         )?;
         assert_eq!(seed["ok"], true, "{seed:#}");
-
-        assert_eq!(
-            stored_decision(&mut client, seed["data"]["id"].as_i64().unwrap())?,
-            (None, None, None)
-        );
+        let direct_id = seed["data"]["id"].as_i64().unwrap();
+        assert_eq!(stored_decision(&mut client, direct_id)?, (None, None, None));
+        assert!(opted_in_diff(&mut client, direct_id)?
+            .get("decision")
+            .is_none());
 
         let principal: String = client.query_one("select session_user::text", &[])?.get(0);
         let binding = call_sql!(
@@ -1580,6 +1678,9 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(draft_to_discard["ok"], true, "{draft_to_discard:#}");
         let discard_id = draft_to_discard["data"]["id"].as_i64().unwrap();
+        assert!(opted_in_diff(&mut client, discard_id)?
+            .get("decision")
+            .is_none());
         client.batch_execute("set kernel.actor_id='second-reviewer'")?;
         let discarded = call_sql!(
             client,
@@ -1609,6 +1710,10 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             stored_decision(&mut client, discard_id)?,
             discarded_decision
         );
+        assert_diff_decision(
+            &opted_in_diff(&mut client, discard_id)?,
+            &discarded_decision,
+        );
         let listed_discarded = call_sql!(
             client,
             "kernel_list_draft_change_sets",
@@ -1627,6 +1732,15 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         assert_eq!(entry["notes"], "Agent reasoning stays intact");
         assert_eq!(entry["discard_reason"], "Wrong target company");
         assert!(entry["replaced_by_change_set_id"].is_null());
+
+        // Older archived drafts have no stored decision to return.
+        client.execute(
+            "update change_set set decided_by_actor_id = null, decision_outcome = null, decided_at = null where id = $1",
+            &[&discard_id],
+        )?;
+        assert!(opted_in_diff(&mut client, discard_id)?
+            .get("decision")
+            .is_none());
 
         // 2. Replace draft: failing replacement rolls back the discard atomically.
         let draft_to_replace = call_sql!(
@@ -1761,6 +1875,10 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         assert_eq!(conflict["ok"], false, "{conflict:#}");
         assert_eq!(conflict["error"]["code"], "draft_status_conflict");
         assert_eq!(stored_decision(&mut client, orig_id)?, replaced_decision);
+        assert_diff_decision(&opted_in_diff(&mut client, orig_id)?, &replaced_decision);
+        assert!(opted_in_diff(&mut client, replacement_id)?
+            .get("decision")
+            .is_none());
 
         let original_metadata: Value = client
             .query_one(

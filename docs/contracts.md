@@ -1209,6 +1209,13 @@ an empty list.
 
 `change_set_diff` returns one entry per touched version row, not one entry per record id, because a single change_set may contain multiple effective-start entries for the same record. Each record diff reports declared-field changes in `fields` and custom-field changes in `custom_fields`; request projection filters both lists by `field_id`. A revert change_set is audit-only; diffing it resolves `source_ref` to the target change_set and returns the reverse effect without creating revert-owned version rows.
 
+The kernel accepts `include_decision: true` on a diff request. If the requested
+proposal has a recorded decision, the result includes `decision` with `outcome`,
+`decided_at` and a nullable `actor_id`. The actor is null when unknown or when
+the reader lacks the required `$historyActorId` grants. The object is absent
+by default and for pending proposals, older decisions without attribution data,
+direct writes and reversals. A reversal never inherits the original approval.
+
 Canvas Review retains one row per version and shows its effective start and
 inclusive end, when present. The review labels a record deletion or restoration
 from the diff lifecycle flags, including changes with no field values. A deletion

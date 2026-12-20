@@ -626,7 +626,7 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
           },
           {
             "role": "combined_read_history", "model": "work_item", "operations": ["read", "history"],
-            "read_fields": ["$id", "summary", "$historyActorId", "$historyNotes"],
+            "read_fields": ["$id", "owner", "summary", "$metadata", "$historyActorId", "$historyNotes"],
             "record": {"kind": "all"}
           }
         ]
@@ -680,6 +680,10 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
                    'original_author_2', 'import', 'batch-2.csv', 'whole changeset note 2', 2, 2, now()),
                   ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
                    'original_author_3', 'ui', 'batch-3', 'reverted original note', 3, 3, now());
+                update change_set
+                set created_with_mode = 'draft', decision_outcome = 'approved', decided_at = '2026-02-01T00:00:00Z',
+                    decided_by_actor_id = 'bound_reviewer'
+                where app_id = '{app_id}' and applied_order = 2;
                 insert into change_set (
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
                   actor_id, source_kind, source_ref, notes, created_order, applied_order, applied_at
@@ -711,6 +715,13 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
                 &[&app_id],
             )
             .map_err(|error| format!("read revert change set id: {error}"))?
+            .get(0);
+        let approved_id: i64 = client
+            .query_one(
+                "select id from change_set where app_id = $1 and applied_order = 2",
+                &[&app_id],
+            )
+            .map_err(|error| format!("read approved change set id: {error}"))?
             .get(0);
         assert_ok(&call(
             &mut client,
@@ -930,6 +941,18 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
         // 6. Combined read+history grant keeps data queries working and rejects metadata tokens as selectable fields.
         bind_role(&mut client, "actor_combined", "combined_read_history", true)?;
         assume_actor(&mut client, "actor_combined")?;
+        let diff = call(
+            &mut client,
+            "kernel_change_set_diff",
+            json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true}),
+        )?;
+        assert_ok(&diff);
+        let decision = serde_json::from_value::<kernel::ChangeSetDiff>(diff["data"].clone())
+            .expect("strict diff shape")
+            .decision
+            .expect("recorded decision");
+        assert_eq!(decision.outcome, kernel::ChangeSetDecisionOutcome::Approved);
+        assert_eq!(decision.actor_id.as_deref(), Some("bound_reviewer"));
         let data_query_ok = call(
             &mut client,
             "kernel_data_query",

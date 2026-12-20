@@ -1,13 +1,14 @@
 use kernel::{
     ActiveSchemaRevision, AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, Aggregate,
     App, AppId, AppIdentity, AppliedChangeSet, ApplyChangeSet, ApplyMode, AtomicApplyDryRunRequest,
-    ChangeSetDiff, ChangeSetDiffRequest, ChangeSetStatus, ChangeType, ChangeTypeId, Comparison,
-    ConstraintExpr, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldDiff,
-    CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId, DerivedExpr, DraftRecord,
-    DraftSummary, EntityExtensionCapabilities, EnumAuditHydratedValue, EnumOption, ErrorDetail,
-    ErrorEnvelope, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType,
-    FieldValue, InstallerPrincipalScopeBindingRequest, InstallerPrincipalScopeBindingResult,
-    KernelErrorDto, LookupAliasTransferRequest, LookupHydrateRequest, LookupHydratedReference,
+    ChangeSetDecision, ChangeSetDecisionOutcome, ChangeSetDiff, ChangeSetDiffRequest,
+    ChangeSetStatus, ChangeType, ChangeTypeId, Comparison, ConstraintExpr, CustomFieldDefinition,
+    CustomFieldDefinitionId, CustomFieldDiff, CustomFieldEntry, CustomFieldType, CustomFieldValue,
+    CustomerId, DerivedExpr, DraftRecord, DraftSummary, EntityExtensionCapabilities,
+    EnumAuditHydratedValue, EnumOption, ErrorDetail, ErrorEnvelope, Field, FieldDiff,
+    FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, FieldValue,
+    InstallerPrincipalScopeBindingRequest, InstallerPrincipalScopeBindingResult, KernelErrorDto,
+    LookupAliasTransferRequest, LookupHydrateRequest, LookupHydratedReference,
     LookupHydrationReference, LookupLabelSnapshot, LookupListRequest, LookupPageCursor,
     LookupRecordView, LookupReferenceCount, LookupReferenceCountRequest, LookupResolveBatchRequest,
     LookupResolvedRecord, LookupSetAvailabilityRequest, LookupSetAvailabilityResult,
@@ -193,6 +194,7 @@ fn render_contract_wire_types(output: &mut String) {
             field("customer_id", "CustomerId"),
             field("change_set_id", "number"),
             optional_field("project", "FieldId[]"),
+            optional_field("include_decision", "boolean"),
         ],
     );
     render_change_set_diff_types(output, "ModelId", "RecordId", "FieldId");
@@ -683,6 +685,20 @@ fn render_change_set_diff_types(
     record_id_type: &str,
     field_id_type: &str,
 ) {
+    render_inline_string_union(
+        output,
+        "ChangeSetDecisionOutcome",
+        &["approved", "discarded", "replaced"],
+    );
+    render_object_type(
+        output,
+        "ChangeSetDecision",
+        &[
+            field("outcome", "ChangeSetDecisionOutcome"),
+            field("decided_at", "string"),
+            field("actor_id", "string | null"),
+        ],
+    );
     render_object_type(
         output,
         "ChangeSetDiff",
@@ -690,6 +706,7 @@ fn render_change_set_diff_types(
             field("change_set_id", "number"),
             field("source_change_set_id", "number"),
             field("records", "RecordDiff[]"),
+            optional_field("decision", "ChangeSetDecision"),
         ],
     );
     render_object_type(
@@ -1755,6 +1772,7 @@ fn assert_contract_shapes() {
             customer_id: _,
             change_set_id: _,
             project: _,
+            include_decision: _,
         } = value;
     }
     fn change_set_diff(value: &ChangeSetDiff) {
@@ -1762,7 +1780,22 @@ fn assert_contract_shapes() {
             change_set_id: _,
             source_change_set_id: _,
             records: _,
+            decision: _,
         } = value;
+    }
+    fn change_set_decision(value: &ChangeSetDecision) {
+        let ChangeSetDecision {
+            outcome: _,
+            decided_at: _,
+            actor_id: _,
+        } = value;
+    }
+    fn change_set_decision_outcome(value: &ChangeSetDecisionOutcome) {
+        match value {
+            ChangeSetDecisionOutcome::Approved
+            | ChangeSetDecisionOutcome::Discarded
+            | ChangeSetDecisionOutcome::Replaced => {}
+        }
     }
     fn record_diff(value: &RecordDiff) {
         let RecordDiff {
@@ -2482,6 +2515,8 @@ fn assert_contract_shapes() {
     let _ = change_set_status as fn(&ChangeSetStatus);
     let _ = change_set_diff_request as fn(&ChangeSetDiffRequest);
     let _ = change_set_diff as fn(&ChangeSetDiff);
+    let _ = change_set_decision as fn(&ChangeSetDecision);
+    let _ = change_set_decision_outcome as fn(&ChangeSetDecisionOutcome);
     let _ = record_diff as fn(&RecordDiff);
     let _ = field_diff as fn(&FieldDiff);
     let _ = custom_field_diff as fn(&CustomFieldDiff);

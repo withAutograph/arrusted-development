@@ -401,12 +401,22 @@ export type ChangeSetDiffRequest = {
   customer_id: CustomerId;
   change_set_id: number;
   project?: FieldId[];
+  include_decision?: boolean;
+};
+
+export type ChangeSetDecisionOutcome = "approved" | "discarded" | "replaced";
+
+export type ChangeSetDecision = {
+  outcome: ChangeSetDecisionOutcome;
+  decided_at: string;
+  actor_id: string | null;
 };
 
 export type ChangeSetDiff = {
   change_set_id: number;
   source_change_set_id: number;
   records: RecordDiff[];
+  decision?: ChangeSetDecision;
 };
 
 export type RecordDiff = {
