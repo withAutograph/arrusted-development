@@ -289,6 +289,10 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ```
 
 `arrusted compile` warns on stderr when the manifest has no authorization policy. Tenant isolation still applies. Add an `authorization` block to enforce model, field, and record permissions within each tenant.
+For a declared policy, it also warns about fields required for an ordinary write
+that no read grant covers on that model. Read grants can come from different
+roles and record predicates. Actual access still depends on the trusted actor
+and the record.
 
 `arrusted migrate:undo` (also `arrusted migrate undo`) restores the
 pre-migration snapshot. With the default restore this can discard later writes
