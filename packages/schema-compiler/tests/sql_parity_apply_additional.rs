@@ -150,7 +150,7 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             "Idempotency key was reused for a different request",
             "idempotency_key",
             "idempotency_conflict",
-            "Key `company-idempotent` was reused; use a new idempotency key or replay the exact equivalent request",
+            "Key `company-idempotent` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
         ))
         .into_envelope()
     );
@@ -167,7 +167,7 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             "Idempotency key was reused for a different request",
             "idempotency_key",
             "idempotency_conflict",
-            "Key `company-idempotent` was reused; use a new idempotency key or replay the exact equivalent request",
+            "Key `company-idempotent` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
         ))
         .into_envelope()
     );
