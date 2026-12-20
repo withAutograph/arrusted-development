@@ -33,6 +33,22 @@ Also set `BETTER_AUTH_URL` to the app's public origin and generate a
 `BETTER_AUTH_SECRET` of at least 32 characters directly into `.env.local` and
 Vercel. Use `.env.example` for remaining runtime settings.
 
+For a custom default, set `APP_KERNEL_ROLE` in the migration environment
+on every run, including repeat migrations. Setting it only on the web
+server has no effect on the installed default. Omitting it selects `member`.
+If the policy lists roles, migration rejects a default outside that list.
+An empty role list skips this check and grants no access.
+
+Before changing an existing default, check who inherits it.
+
+- For people, look for this organization's `member` rows with null
+  `arrusted_roles` in the auth database. If the column is missing, first
+  migrate with the old default. Use `people set-role` to assign explicit
+  roles to people who should keep their access.
+- Agents and connectors without a declared `role` also inherit the default.
+  To keep their access unchanged, set their `role` in the schema before
+  compiling. Migrate only the freshly compiled release.
+
 Compile and check the app, run `migrate` as the owner, and set
 `APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
 never open on a reachable URL.
@@ -51,20 +67,6 @@ generated starter policy, provision people offline before deployment.
 
 If the schema has no authorization policy, omit `--role` for everyone and
 skip role assignment. For a custom policy, use the role IDs it declares.
-
-For a custom default, set `APP_KERNEL_ROLE` in the migration environment
-on every run, including repeat migrations. Setting it only on the web
-server has no effect on the installed default. Omitting it selects `member`.
-If the policy lists roles, migration rejects a default outside that list.
-An empty role list skips this check and grants no access.
-
-Changing the default also changes access for existing teammates who inherit
-it. In the auth database, check this organization's `member` rows where
-`arrusted_roles` is null. If the column is missing, first migrate with the
-old default. Assign explicit roles with `people set-role` to anyone who
-should keep their access before migrating with the new default. Agents and
-connectors without a declared `role` inherit the default too. Set their
-`role` explicitly in the schema to preserve their current access.
 
 The add command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
