@@ -1,24 +1,15 @@
 // @vitest-environment node
-// Owned-PostgreSQL round trips through the canvas host in both modes of the
-// generated data foundation, with test adapters that build the contexts as
-// `app/data/context.ts` does:
-// - legacy Auth mode: the session's roles from the app assignment and a
-//   plain runtime context (no actor binding);
-// - protected Gateway mode (`actor_binding_required`): the session from the
-//   verified principal, and verified contexts binding the signed role and
-//   fence, every mutation bound to its signed request and normalized DTO.
+// Owned-PostgreSQL round trips through the canvas host with app-managed
+// authentication. Test adapters supply roles from app assignments.
 // A member creates a session, stages and Saves it as a draft; every member
 // reads the drafts, diffs, activity and authors and replies on its threads,
 // only its author resolves and no member acts on it; an approver lists,
 // reads, notes, threads and approves it, and reads a discarded one on the
 // Rejected tab; the events route streams the session's revision and closes its
-// listener on abort. Protected mode also refuses a replayed request with
-// another payload and a revoked fence. Both modes serve the MCP tools to an
-// agent grant only (protected: the Gateway's signed agent principal; legacy:
-// the app's bearer verification) with the agent limits and one turn per call,
-// refuse a browser session there, and cut the agent off on a revoked fence
-// (protected) or a removed assignment (legacy). Reuses the work-session acceptance fixture's
-// private cluster and test-owned app.
+// listener on abort. MCP tools use the app's bearer verification with agent
+// limits and one turn per call. They refuse browser sessions and cut off
+// agents when an assignment is removed. Reuses the work-session acceptance
+// fixture's private cluster and test-owned app.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, test, vi } from "vitest";
@@ -39,8 +30,8 @@ import {
 } from "../../work-session-tools/__tests__/postgres-fixture";
 import {
   createCanvasHost,
-  createLegacyAgentSession,
-  createLegacyCanvasPerson,
+  createCanvasAgentSession,
+  createCanvasPerson,
   runtimeFromDatabaseUrl,
   type CanvasActionResult,
   type CanvasDataOptions,
@@ -94,28 +85,27 @@ async function bind(app: InstalledApp, request: Record<string, unknown>, operati
   assert.equal(result.ok, true, `${operation}: ${JSON.stringify(result)}`);
 }
 
-/** What the test sets for the next request: Gateway headers and, in legacy mode, the signed-in user. */
+/** Headers and signed-in user for the next test request. */
 type RequestState = { headers: Headers; who: Who | null; ended: number };
 
-/** Auth's current app assignments in legacy mode. */
+/** Current app assignments. */
 const assignments: Record<string, string[]> = {
   "tenant:person": ["editor"],
   "tenant:colleague": ["editor"],
   "tenant:boss": ["approver"],
   "elsewhere:outsider": ["editor"],
 };
-/** Legacy mode's issued agent tokens: the grant and the user it acts for. */
+/** Issued agent tokens: the grant and the user it acts for. */
 const agentTokens: Record<string, { grantId: string; actorId: string; customerId: string }> = {
   "legacy-agent-token": { grantId: "grant-legacy", actorId: "person", customerId: "tenant" },
 };
 const denied = (code: string, status: number) => Object.assign(new Error(code), { code, status });
 
 /**
- * The legacy Auth foundation, as `createLegacyDataContext` builds it: the
- * session's scope and current roles, and a runtime context with no actor
- * binding that re-checks the session before each transaction.
+ * The app's session scope and roles, and a runtime context that rechecks
+ * the session before each transaction.
  */
-function legacyData(
+function appData(
   app: InstalledApp,
   state: RequestState,
   issuedTokens = agentTokens,
@@ -157,9 +147,8 @@ function legacyData(
     events: () => ({ runtime: runtimeFromDatabaseUrl(runtimeOf(app).databaseUrl) }),
     // The app's own bearer verification (the real one is Auth's
     // requireAgentGrantContext): a known grant whose user still holds an
-    // assignment opens a legacy agent session, re-checked per transaction.
+    // assignment opens an agent session, re-checked per transaction.
     agent: () => ({
-      kind: "legacy",
       open: async (request) => {
         const grant = issuedTokens[(request.headers.get("authorization") ?? "").slice(7)];
         const challenge =
@@ -168,7 +157,7 @@ function legacyData(
           return new Response(null, { status: 401, headers: { "www-authenticate": challenge } });
         const held = () => (assignments[`${grant.customerId}:${grant.actorId}`] ?? []).length > 0;
         if (!held()) return new Response(null, { status: 403 });
-        return createLegacyAgentSession({
+        return createCanvasAgentSession({
           pool: app.runtime,
           appId: app.app,
           definition: app.definition,
@@ -193,7 +182,7 @@ function legacyData(
 
 async function roundTrip(app: InstalledApp) {
   const state: RequestState = { headers: new Headers(), who: null, ended: 0 };
-  const foundation = legacyData(app, state);
+  const foundation = appData(app, state);
   const host = createCanvasHost({
     appId: app.app,
     definition: app.definition,
@@ -354,9 +343,7 @@ async function roundTrip(app: InstalledApp) {
     ],
   });
 
-  // A replayed server action answers from its receipt with no second effect
-  // (protected: the same signed request and body; legacy: the same request
-  // id). Protected mode refuses the same signed request with another payload.
+  // Replaying the same request ID returns its receipt with no second effect.
   as(author);
   const staged = { operation: "pin", ...(await guard()), pinned: true };
   as(author);
@@ -763,8 +750,7 @@ async function roundTrip(app: InstalledApp) {
   await reader.closed;
   assert.equal(state.ended, endedBefore + 1);
 
-  // The MCP route uses a signed agent principal in protected mode and the
-  // app's own bearer verification in legacy mode. A browser session is refused.
+  // The MCP route requires the app's agent bearer. A browser session is refused.
   const mcpPath = `/${app.app}/api/mcp`;
   const agentAuthor: Who = author;
   let mcpSession: string | null = null;
@@ -997,9 +983,9 @@ async function roundTrip(app: InstalledApp) {
   );
   assert.equal(approved.find((row) => row.id === rows[1]!.id)?.score, "25");
 
-  // The legacy agent context refuses Save and canonical writes before any
+  // The agent context refuses Save and canonical writes before any
   // kernel call, whatever the tool surface.
-  const agentSession = createLegacyAgentSession({
+  const agentSession = createCanvasAgentSession({
     pool: app.runtime,
     appId: app.app,
     definition: app.definition,
@@ -1025,7 +1011,7 @@ async function roundTrip(app: InstalledApp) {
   assignments["tenant:person"] = ["editor"];
 }
 
-/** Legacy mode's issued canvas tokens: the person each acts as (the real verifier is Auth's). */
+/** Issued canvas tokens: the person each acts as (the real verifier is Auth's). */
 const canvasTokens: Record<string, { actorId: string; customerId: string }> = {
   "canvas-person": { actorId: "person", customerId: "tenant" },
   "canvas-boss": { actorId: "boss", customerId: "tenant" },
@@ -1033,13 +1019,13 @@ const canvasTokens: Record<string, { actorId: string; customerId: string }> = {
 };
 
 /**
- * The canvas API in legacy mode (the canvas in a chat): the person comes
- * from the canvas bearer only, through `createLegacyCanvasPerson`, and every
+ * The canvas API (the canvas in a chat): the person comes
+ * from the canvas bearer only, through `createCanvasPerson`, and every
  * operation goes through the web canvas's own calls and checks.
  */
 async function canvasApi(app: InstalledApp) {
   const state: RequestState = { headers: new Headers(), who: null, ended: 0 };
-  const foundation = legacyData(app, state);
+  const foundation = appData(app, state);
   const host = createCanvasHost({
     appId: app.app,
     definition: app.definition,
@@ -1055,7 +1041,7 @@ async function canvasApi(app: InstalledApp) {
             { status: 401 },
           );
         const roles = () => assignments[`${grant.customerId}:${grant.actorId}`] ?? [];
-        return createLegacyCanvasPerson({
+        return createCanvasPerson({
           pool: app.runtime,
           appId: app.app,
           grant: { actorId: grant.actorId, organizationId: grant.customerId },
@@ -1324,7 +1310,7 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
       definition: app.definition,
       roles: { member, approver: "approver" },
       data: {
-        ...legacyData(app, { headers: new Headers(), who: null, ended: 0 }),
+        ...appData(app, { headers: new Headers(), who: null, ended: 0 }),
         person: async (request) => {
           const whoKey = request.headers.get("x-test-who") as keyof typeof people | null;
           if (!whoKey || !people[whoKey]) return new Response(null, { status: 401 });
@@ -1735,7 +1721,7 @@ async function retrySessionCreation(app: InstalledApp) {
     appId: app.app,
     definition: app.definition,
     roles: { member: "editor", approver: "approver" },
-    data: legacyData(app, { headers: new Headers(), who: null, ended: 0 }, tokens),
+    data: appData(app, { headers: new Headers(), who: null, ended: 0 }, tokens),
   });
   const sessions = createDataClient(app.definition, human(app)).workSessions;
   const currentSessions = () => sessions.request({ operation: "list" });
@@ -1866,7 +1852,7 @@ describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over Post
   afterAll(async () => {
     await stopPostgres();
   }, 120_000);
-  test("legacy Auth mode: session, draft Save, threads, review, approve, reject, replay, revoke, events; MCP", async () => {
+  test("app-managed authentication: session, draft Save, threads, review, approve, reject, replay, revoke, events; MCP", async () => {
     await roundTrip(await install("canvas-host-legacy", false));
   }, 600_000);
   test.each([
@@ -1879,7 +1865,7 @@ describe.skipIf(process.env.CANVAS_HOST_POSTGRES !== "1")("canvas host over Post
     },
     600_000,
   );
-  test("legacy canvas API: the bearer's person, the web canvas's checks, Save names its mode, the stream", async () => {
+  test("canvas API: the bearer's person, the web canvas's checks, Save names its mode, the stream", async () => {
     await canvasApi(await install("canvas-host-chat", false));
   }, 600_000);
   test("policy-enabled schema: Canvas Save, policy threads, write subset read, agent draft to human approve, and metadata redaction", async () => {

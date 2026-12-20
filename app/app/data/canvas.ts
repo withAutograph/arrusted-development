@@ -4,9 +4,9 @@ import { ResilientPool } from "./pool";
 import { headers } from "next/headers";
 import { readCanvasMcpAppHtml } from "arrusted/canvas/mcp-app";
 import {
+  createCanvasAgentSession,
   createCanvasHost,
-  createLegacyAgentSession,
-  createLegacyCanvasPerson,
+  createCanvasPerson,
   runtimeFromDatabaseUrl,
   type CanvasDataOptions,
 } from "arrusted/canvas/server";
@@ -114,11 +114,10 @@ export const canvas = createCanvasHost({
     },
     events: () => ({ runtime: runtimeFromDatabaseUrl(requiredEnv("APP_DATABASE_URL")) }),
     agent: () => ({
-      kind: "legacy",
       open: async (request) => {
         const result = await tokenGrant(request, "work_session");
         if (result instanceof Response) return result;
-        return createLegacyAgentSession({
+        return createCanvasAgentSession({
           pool: dataPool(),
           appId,
           definition,
@@ -137,7 +136,7 @@ export const canvas = createCanvasHost({
     person: async (request) => {
       const result = await tokenGrant(request, "canvas");
       if (result instanceof Response) return result;
-      return createLegacyCanvasPerson({
+      return createCanvasPerson({
         pool: dataPool(),
         appId,
         verifyRelease,

@@ -2142,7 +2142,7 @@ concurrent consent deletion before returning credentials.
 
 The app's MCP route is bearer-only. It verifies the bearer in the app with
 `requireGrantContext` (kind `work_session`), answers the `WWW-Authenticate`
-challenge itself, and runs `createLegacyAgentSession` on its own pool with the
+challenge itself, and runs `createCanvasAgentSession` on its own pool with the
 same capability list, re-reading the grant before each transaction. When the
 realm origin is not configured, the MCP route answers 503 (no challenge). The
 conversation identity is the grant id plus the MCP session; each tool call is
@@ -2216,9 +2216,9 @@ resolves the person once per request from the bearer and carries that
 identity explicitly through access, read and write: never a cookie, and an
 agent token is refused (as a canvas token is on the MCP route). The route
 verifies the bearer in the app (`requireGrantContext`, kind `canvas`) and
-opens a human context on its own pool, re-reading the grant before every
-transaction. `createCanvasHttpClient` is the canvas's client in
-the frame: the same `CanvasClient` over the canvas API, with a `fetch`
+opens a human context on its own pool with `createCanvasPerson`, re-reading
+the grant before every transaction. In the frame, `createCanvasHttpClient`
+provides the same `CanvasClient` over the canvas API, with a `fetch`
 Server-Sent Events reader; the frame keeps its refresh token in
 `localStorage` per canvas resource, person and organization (the resource's
 own key names only the identity the origin last paired as, which a new frame
