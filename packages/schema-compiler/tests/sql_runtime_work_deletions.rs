@@ -9,6 +9,138 @@ fn deletion(operation: &str, revision: i64, request: &str) -> Value {
 }
 
 #[test]
+fn pending_deletion_is_excluded_before_working_pagination_and_totals_until_undo() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let work = f.work_ref();
+    let session_id = std::mem::replace(&mut f.session_id, uuid::Uuid::new_v4().to_string());
+    assert_ok(&f.create());
+    let other_work = f.work_ref();
+    f.session_id = session_id;
+
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":OTHER_RECORD,"field_id":"score",
+        "value":{"type":"number","value":"901"}
+    }]})));
+
+    let ordered = json!([{"field":"score","direction":"asc"}]);
+    let match_record = json!([{"field":"$id","op":"eq","value":RECORD}]);
+    let metrics = json!([{"fn":"count"},{"fn":"sum","field":"score"}]);
+    let working_page =
+        |f: &mut Fixture| f.query(json!({"kind":"list","work":work,"order_by":ordered,"limit":1}));
+    let working_lookup = |f: &mut Fixture| {
+        f.query(json!({"kind":"list","work":work,"where":match_record,"limit":1}))
+    };
+    let working_totals = |f: &mut Fixture| {
+        f.call(
+            "kernel_data_query",
+            json!({"app_id":APP,"customer_id":CUSTOMER,"schema_version":VERSION,
+                "model_id":"item","as_of":"2026-01-01","kind":"aggregate","work":work,
+                "metrics":metrics}),
+        )
+    };
+
+    let published = f.query(json!({"kind":"list","order_by":ordered}));
+    assert_ok(&published);
+    assert_eq!(published["data"][0]["record_id"], RECORD);
+    assert_eq!(published["data"][1]["record_id"], OTHER_RECORD);
+    assert_eq!(published["data"][1]["values"]["score"]["value"], "900");
+    let before_page = working_page(&mut f);
+    assert_ok(&before_page);
+    assert_eq!(before_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(before_page["data"][0]["record_id"], RECORD);
+    let before_lookup = working_lookup(&mut f);
+    assert_ok(&before_lookup);
+    assert_eq!(before_lookup["data"][0]["record_id"], RECORD);
+    let before_totals = working_totals(&mut f);
+    assert_ok(&before_totals);
+    assert_eq!(
+        before_totals["data"]["total"]["metrics"],
+        json!(["2", "911"])
+    );
+
+    assert_ok(&f.work(deletion("stage_delete", 2, "hide-from-working-reads")));
+    let staged_page = working_page(&mut f);
+    assert_ok(&staged_page);
+    // If exclusion runs after LIMIT, the page is empty instead of pulling in
+    // the next record.
+    assert_eq!(staged_page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(staged_page["data"][0]["record_id"], OTHER_RECORD);
+    assert_eq!(staged_page["data"][0]["values"]["score"]["value"], "901");
+    let staged_lookup = working_lookup(&mut f);
+    assert_ok(&staged_lookup);
+    assert_eq!(staged_lookup["data"], json!([]));
+    let staged_totals = working_totals(&mut f);
+    assert_ok(&staged_totals);
+    assert_eq!(
+        staged_totals["data"]["total"]["metrics"],
+        json!(["1", "901"])
+    );
+
+    assert_eq!(
+        f.query(json!({"kind":"list","order_by":ordered})),
+        published
+    );
+    assert_eq!(
+        f.query(json!({"kind":"list","order_by":ordered,"work":other_work})),
+        published
+    );
+
+    assert_ok(&f.work(deletion("unstage_delete", 3, "restore-working-reads")));
+    assert_eq!(working_page(&mut f), before_page);
+    assert_eq!(working_lookup(&mut f), before_lookup);
+    assert_eq!(working_totals(&mut f), before_totals);
+    let state = f.work(json!({"operation":"get"}));
+    assert_ok(&state);
+    assert_eq!(state["data"]["overlay"][0]["record_id"], OTHER_RECORD);
+    assert_eq!(state["data"]["overlay"][0]["value"]["value"], "901");
+    assert!(state["data"]
+        .get("deletions")
+        .is_none_or(|deletions| deletions == &json!([])));
+}
+
+#[test]
+fn showing_pending_drafts_does_not_restore_a_privately_deleted_record_until_undo() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"actor_id":"human",
+        "source_kind":"fixture","mode":"draft","writes":[{
+            "model_id":"item","record_key":{"type":"record_id","value":RECORD},
+            "effective_start":"2026-01-01","values":{"score":{"type":"number","value":"50"}}
+        }]}),
+    ));
+    let work = f.work_ref();
+    let read = |f: &mut Fixture| {
+        f.query(
+            json!({"kind":"list","include_pending_drafts":true,"work":work,
+            "where":[{"field":"$id","op":"eq","value":RECORD}],"limit":1}),
+        )
+    };
+    let before = read(&mut f);
+    assert_ok(&before);
+    assert_eq!(before["data"][0]["record_id"], RECORD);
+    assert_eq!(before["data"][0]["values"]["score"]["value"], "50");
+
+    assert_ok(&f.work(deletion("stage_delete", 1, "hide-with-drafts-visible")));
+    let hidden = read(&mut f);
+    assert_ok(&hidden);
+    assert_eq!(hidden["data"], json!([]));
+    let published = f
+        .query(json!({"kind":"list","where":[{"field":"$id","op":"eq","value":RECORD}],"limit":1}));
+    assert_ok(&published);
+    assert_eq!(published["data"][0]["values"]["score"]["value"], "10");
+
+    assert_ok(&f.work(deletion("unstage_delete", 2, "restore-with-drafts-visible")));
+    assert_eq!(read(&mut f), before);
+}
+
+#[test]
 fn pending_deletion_keeps_its_observed_version_and_undo_preserves_an_unrelated_edit() {
     let Some(mut f) = Fixture::without_policy() else {
         return;

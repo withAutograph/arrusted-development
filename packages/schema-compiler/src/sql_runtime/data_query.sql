@@ -675,7 +675,11 @@ begin
     source_navigation_sql := source_navigation_sql || $navigation$
       select exists (
         select 1 from source_image
-        where exists (
+        where not exists (
+          select 1 from work_session_deletion d
+          where $13::jsonb is not null and d.app_id=$1 and d.customer_id=$2
+            and d.session_id=($13->>'session_id')::uuid and d.model_id=$3 and d.record_id=$10::uuid
+        ) and exists (
           select 1
           from kernel_actor_membership membership
           join jsonb_array_elements(coalesce($8->'grants','[]'::jsonb)) grant_value(value)
@@ -967,7 +971,12 @@ begin
               where not (item->>'field_id'=any(o.custom_keys))),'[]'::jsonb)||o.custom_set end)%s) end as r,
         %s as overlaid
       from %s c left join overlay_records o on o.record_id=c.record_id
-      where %s
+      -- Hide staged removals before paging, grouping and derived relation scans.
+      where (%s) and not exists (
+        select 1 from work_session_deletion d
+        where $13::jsonb is not null and d.app_id=$1 and d.customer_id=$2
+          and d.session_id=($13->>'session_id')::uuid and d.model_id=$3 and d.record_id=c.record_id
+      )
     ),
     -- Record grants apply to the canonical image above and, when staged or
     -- draft values change a record-predicate field, to the overlaid image too.
