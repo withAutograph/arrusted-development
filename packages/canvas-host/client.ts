@@ -95,6 +95,11 @@ export type CanvasClientOptions = {
    */
   canApprove: boolean;
   /**
+   * Whether this viewer may draft changes, decided by the host. Controls
+   * draft discussion actions in the UI and defaults to true when omitted.
+   */
+  canDraft?: boolean;
+  /**
    * Whether the host has a source of author names in this mode (the server
    * decided it with `canApprove`); without one the client never asks.
    * Defaults to true.
@@ -739,6 +744,7 @@ function canvasClientOver(
   const drafts: CanvasDrafts = {
     kernel,
     canApprove: options.canApprove,
+    canDraft: options.canDraft ?? true,
     authorName: (actorId) => authorNames.get(actorId),
     historyDecisions: options.authors === false ? {} : { loadAuthorNames: learnAuthors },
     threads: {

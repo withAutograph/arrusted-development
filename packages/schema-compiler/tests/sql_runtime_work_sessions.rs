@@ -2493,3 +2493,43 @@ fn an_all_cleared_save_with_a_hidden_target_is_refused_without_reading_it() {
     let saved = f.work(json!({"operation":"save","expected_revision":3,"request_id":"save"}));
     assert_error(&saved, "contract_validation_failed");
 }
+
+#[test]
+fn paged_header_can_request_deletions_without_loading_field_edits() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    stage(&mut f, 1, "edit", "12");
+    assert_ok(&f.work(
+        json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,
+        "expected_revision":2,"request_id":"delete"}),
+    ));
+    let header = f.work(json!({"operation":"get","overlay":false}));
+    assert_ok(&header);
+    assert!(header["data"].get("deletions").is_none());
+    let request = json!({"operation":"get","overlay":false,"include_deletions":true});
+    let full = f.work(json!({"operation":"get"}));
+    assert_ok(&full);
+    let paged = f.work(request.clone());
+    assert_ok(&paged);
+    assert!(paged["data"].get("overlay").is_none());
+    assert_eq!(paged["data"]["revision"], full["data"]["revision"]);
+    assert_eq!(paged["data"]["deletions"], full["data"]["deletions"]);
+    assert_eq!(paged["data"]["deletions"][0]["record_id"], OTHER_RECORD);
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,
+        "actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{
+        "model_id":"item","record_key":{"type":"record_id","value":OTHER_RECORD},
+        "effective_start":"2026-01-01","values":{"score":{"type":"number","value":"902"}}}]}),
+    ));
+    let changed = f.work(request.clone());
+    assert_eq!(changed["data"]["deletions"][0]["stale"], true, "{changed}");
+    assert_error(
+        &f.work(json!({"operation":"get","overlay":false,"include_deletions":"true"})),
+        "contract_validation_failed",
+    );
+    f.actor("other");
+    assert_error(&f.work(request), "authorization_denied");
+}

@@ -9,10 +9,12 @@ export function CanvasWorkspace({
   definition,
   sessionId,
   canApprove,
+  canDraft,
 }: {
   definition: DataDefinition;
   sessionId: string;
   canApprove: boolean;
+  canDraft: boolean;
 }) {
   const router = useRouter();
   const client = useMemo(
@@ -22,6 +24,7 @@ export function CanvasWorkspace({
         definition,
         {
           canApprove,
+          canDraft,
           authors: false,
           sessions: {
             home: "/",
@@ -30,7 +33,7 @@ export function CanvasWorkspace({
           },
         },
       ),
-    [definition, canApprove, router],
+    [definition, canApprove, canDraft, router],
   );
   return (
     <Canvas

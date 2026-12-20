@@ -42,6 +42,7 @@ const definition = {
 
 const sessionId = "11111111-1111-4111-8111-111111111111";
 const requestId = "22222222-2222-4222-8222-222222222222";
+const deletionTarget = { model_id: "item", record_id: "33333333-3333-4333-8333-333333333333" };
 const runtime = runtimeFromDatabaseUrl(
   "postgresql://runtime:secret@127.0.0.1:1/canvas_host?sslmode=disable",
 );
@@ -87,6 +88,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
       unknown
     > | null,
     sessionOwner: "person",
+    sessionMutationRevision: undefined as number | undefined,
     listenersEnded: 0,
   };
   const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {
@@ -132,7 +134,9 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
             if (operation === "kernel_work_session" && input.operation === "get") {
               if (actorId !== state.sessionOwner)
                 throw new Error("authorization_denied: the session is its owner's");
-              return { ...header(actorId), overlay: [] };
+              return input.overlay === false
+                ? header(actorId)
+                : { ...header(actorId), overlay: [] };
             }
             if (operation === "kernel_data_query") return [];
             if (operation === "kernel_read_active_schema_revision") {
@@ -148,8 +152,20 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
             if (operation === "kernel_work_session" && input.operation === "list") return [];
             if (operation === "kernel_work_session" && input.operation === "create")
               return { revision: 1, session_id: input.session_id };
-            if (operation === "kernel_work_session" && input.operation === "save")
-              return { revision: 2, change_set: null, cleared: true };
+            if (
+              operation === "kernel_work_session" &&
+              (input.operation === "save" || input.operation === "unstage_delete")
+            ) {
+              if (
+                state.sessionMutationRevision !== undefined &&
+                input.expected_revision !== state.sessionMutationRevision
+              )
+                throw new Error("revision_conflict: session changed");
+              const revision = (state.sessionMutationRevision ?? 1) + 1;
+              return input.operation === "save"
+                ? { revision, change_set: null, cleared: true }
+                : { revision, removed: [{ model_id: input.model_id, record_id: input.record_id }] };
+            }
             if (operation === "kernel_work_session" && input.operation === "update")
               return { revision: 3 };
             if (operation === "kernel_work_session" && input.operation === "stage")
@@ -330,6 +346,7 @@ describe("refusals", () => {
   test("a configured viewer reads and arranges an owned session without changing its working data", async () => {
     const { host, state } = harness({ viewer: "viewer" });
     state.roles.set("person", ["viewer"]);
+    await expect(host.viewer()).resolves.toMatchObject({ canApprove: false, canDraft: false });
     await expect(host.sessions.get(sessionId)).resolves.toMatchObject({ id: sessionId });
     await expect(reads(host).list("item", { asOf: "2026-01-01" })).resolves.toMatchObject({
       ok: true,
@@ -354,6 +371,12 @@ describe("refusals", () => {
     state.kernel = [];
     for (const input of [
       { operation: "stage", changes: [] },
+      {
+        operation: "unstage_delete",
+        ...deletionTarget,
+        expected_revision: 3,
+        request_id: requestId,
+      },
       { operation: "save", expected_revision: 3, request_id: requestId },
       { operation: "thread_reply", thread_id: "t", message: "Hi" },
       { operation: "update", patch: { layout: { units: [] }, as_of: "2026-01-01" } },
@@ -407,7 +430,11 @@ describe("refusals", () => {
     expect(new Set(state.calls.map((call) => call.options.requiredRole))).toEqual(
       new Set(["member"]),
     );
-    await expect(host.viewer()).resolves.toEqual({ canApprove: false, authors: true });
+    await expect(host.viewer()).resolves.toEqual({
+      canApprove: false,
+      canDraft: true,
+      authors: true,
+    });
     state.calls = [];
     for (const [path, body] of [
       ["/api/draft/approve", { change_set_id: 1 }],
@@ -474,6 +501,7 @@ describe("reads and mutations keep to their own surfaces", () => {
     state.actorId = "boss";
     for (const body of [
       { read: "session", input: stage },
+      { read: "session", input: { operation: "unstage_delete", session_id: sessionId } },
       { read: "session", input: { operation: "save", session_id: sessionId } },
       { read: "drafts", path: "/api/draft/approve", body: { change_set_id: 1 } },
       { read: "drafts", path: "/api/draft/discard", body: { change_set_id: 1 } },
@@ -667,7 +695,11 @@ describe("roles and binding", () => {
         change_set_id: 7,
       }),
     ).resolves.toEqual({ ok: true, value: { ok: true, change_set: { ok: true } } });
-    await expect(host.viewer()).resolves.toEqual({ canApprove: true, authors: true });
+    await expect(host.viewer()).resolves.toEqual({
+      canApprove: true,
+      canDraft: true,
+      authors: true,
+    });
     expect(state.calls).toEqual([
       { kind: "read", options: { requiredRole: "member" } },
       { kind: "read", options: { requiredRole: "approver" } },
@@ -1106,6 +1138,46 @@ describe("Save and as-of are the kernel's", () => {
       update,
     ]);
   });
+});
+
+test("the human action forwards guarded deletion Undo and Save requests to the kernel", async () => {
+  const { host, state } = harness();
+  state.sessionMutationRevision = 3;
+  const session = { session_id: sessionId, request_id: requestId };
+  const undo = { operation: "unstage_delete", ...session, ...deletionTarget };
+  const save = { operation: "save", ...session, include_deletions: true };
+
+  for (const input of [undo, save])
+    await expect(host.mutations.session(input)).resolves.toEqual(
+      refusal("contract_validation_failed"),
+    );
+  for (const operation of ["stage_delete", "discard_deletions"])
+    await expect(
+      host.mutations.session({ ...undo, operation, expected_revision: 3 }),
+    ).resolves.toEqual(refusal("contract_validation_failed"));
+  expect(state.kernel).toEqual([]);
+
+  const staleUndo = { ...undo, expected_revision: 2 };
+  const staleSave = { ...save, expected_revision: 2 };
+  for (const input of [staleUndo, staleSave])
+    await expect(host.mutations.session(input)).resolves.toEqual(refusal("revision_conflict"));
+
+  const currentUndo = { ...undo, expected_revision: 3 };
+  const currentSave = { ...save, expected_revision: 3 };
+  await expect(host.mutations.session(currentUndo)).resolves.toEqual({
+    ok: true,
+    value: { revision: 4, removed: [deletionTarget] },
+  });
+  await expect(host.mutations.session(currentSave)).resolves.toEqual({
+    ok: true,
+    value: { revision: 4, change_set: null, cleared: true },
+  });
+  expect(state.kernel).toEqual(
+    [staleUndo, staleSave, currentUndo, currentSave].map((input) => ({
+      operation: "kernel_work_session",
+      input: { ...input, schema_version: definition.schemaVersion },
+    })),
+  );
 });
 
 describe("batched reads", () => {

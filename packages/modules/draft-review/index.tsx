@@ -407,6 +407,33 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     await refetchAfterAction().catch(() => {});
   }, [refetchAfterAction]);
 
+  const reportDecisionError = useCallback(
+    async (error: unknown, action: string): Promise<false> => {
+      if (!sameDecisionScope(loaders.current.requestScope, requestScope)) return false;
+      // Report the decision immediately. Keep the card guarded during recovery
+      // without claiming that this read will be the latest one to render.
+      const code = decisionErrorCode(error);
+      if (!code || code === "outcome_unknown" || code === "http_error") {
+        toast.warning("Could not confirm the result. Check Review before trying again.");
+      } else if (code === "stale_draft" && (action === "Approve" || action === "Publish")) {
+        toast.error(
+          `A record changed after this draft was saved. Compare it with the latest data before you ${action.toLowerCase()} a revision.`,
+        );
+      } else {
+        toast.error(`${action} failed: ${describeError(error)}`);
+      }
+      try {
+        await refetchAfterAction();
+      } catch {
+        if (sameDecisionScope(loaders.current.requestScope, requestScope)) {
+          toast.warning("Refresh failed. Reload before acting again.");
+        }
+      }
+      return false;
+    },
+    [refetchAfterAction, requestScope, toast],
+  );
+
   const onRevert = useCallback(
     async (change_set_id: number): Promise<boolean> => {
       try {
@@ -416,8 +443,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           change_set_id,
         });
       } catch (e) {
-        toast.error(`Revert failed: ${describeError(e)}`);
-        return false;
+        return reportDecisionError(e, "Revert");
       }
       // Action landed; await the reload before firing the confident
       // success toast so the user doesn't see a green confirmation over
@@ -434,7 +460,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       }
       return true;
     },
-    [client, scope.appId, scope.customerId, refetchAfterAction, toast],
+    [client, scope.appId, scope.customerId, refetchAfterAction, reportDecisionError, toast],
   );
 
   const onDiscard = useCallback(
@@ -448,8 +474,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           reason === "" ? { change_set_id } : { change_set_id, reason },
         );
       } catch (e) {
-        toast.error(`${compactActions ? "Reject" : "Discard"} failed: ${describeError(e)}`);
-        return false;
+        return reportDecisionError(e, compactActions ? "Reject" : "Discard");
       }
       try {
         await refetchAfterAction();
@@ -462,7 +487,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       }
       return true;
     },
-    [client, compactActions, refetchAfterAction, toast],
+    [client, compactActions, refetchAfterAction, reportDecisionError, toast],
   );
 
   const onPublish = useCallback(
@@ -472,13 +497,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           change_set_id,
         });
       } catch (e) {
-        const verb = compactActions ? "approve" : "publish";
-        toast.error(
-          isStaleDraft(e)
-            ? `A record changed after this draft was saved. The draft is still pending. Compare it with the latest data before you ${verb} a revision.`
-            : `${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`,
-        );
-        return false;
+        return reportDecisionError(e, compactActions ? "Approve" : "Publish");
       }
       try {
         await refetchAfterAction();
@@ -494,7 +513,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       }
       return true;
     },
-    [client, compactActions, refetchAfterAction, toast],
+    [client, compactActions, refetchAfterAction, reportDecisionError, toast],
   );
 
   // Canvas keeps the controller mounted while Review itself is hidden.
@@ -760,15 +779,20 @@ function useDecisionActions(
 }
 
 // Canvas wraps the failure. The fetch client throws the envelope itself.
-function isStaleDraft(err: unknown): boolean {
-  if (err === null || typeof err !== "object") return false;
+function decisionErrorCode(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
   const failure = "envelope" in err ? err.envelope : err;
-  return (
-    failure !== null &&
+  if (
+    failure &&
     typeof failure === "object" &&
+    !(failure instanceof Error) &&
     "code" in failure &&
-    failure.code === "stale_draft"
-  );
+    typeof failure.code === "string" &&
+    "message" in failure &&
+    typeof failure.message === "string"
+  )
+    return failure.code;
+  return undefined;
 }
 
 function describeError(err: unknown): string {

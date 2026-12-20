@@ -74,7 +74,7 @@ function fakeServer() {
       if (state.viewer === "offline") throw new TypeError("fetch failed");
       return state.viewer === 401
         ? json({ ok: false, error: { code: "auth_required", message: "Sign in again." } }, 401)
-        : json({ ok: true, value: { canApprove: false, authors: true } });
+        : json({ ok: true, value: { canApprove: false, canDraft: false, authors: true } });
     }
     const form = new URLSearchParams(String(init.body));
     if (url === config.deviceEndpoint) {
@@ -248,7 +248,7 @@ describe("loading the viewer", () => {
     server.state.offline = false;
     expect(await loadViewer(config, frame, server.send)).toMatchObject({
       kind: "viewer",
-      viewer: { canApprove: false, authors: true },
+      viewer: { canApprove: false, canDraft: false, authors: true },
     });
   });
 

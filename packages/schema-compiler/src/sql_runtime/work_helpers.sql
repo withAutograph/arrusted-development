@@ -411,6 +411,9 @@ begin
   if request ? 'overlay' and jsonb_typeof(request->'overlay') is distinct from 'boolean' then
     raise exception 'contract_validation_failed: overlay must be boolean';
   end if;
+  if request ? 'include_deletions' and jsonb_typeof(request->'include_deletions') is distinct from 'boolean' then
+    raise exception 'contract_validation_failed: include_deletions must be boolean';
+  end if;
   -- The owner's selection (presence), as the canvas last wrote it.
   state := state || jsonb_build_object('presence', coalesce((
     select jsonb_build_object('selection', p.selection, 'updated_at', p.updated_at) from work_session_presence p
@@ -426,6 +429,10 @@ begin
         else overlay || kernel_work_capture(request, state, subject.model_id, null) end;
     end loop;
     state := state || jsonb_build_object('overlay', overlay);
+  end if;
+  -- A paged client can read record deletions with the header, without
+  -- capturing every field edit or changing the header-only recovery path.
+  if state ? 'overlay' or request->'include_deletions' = 'true'::jsonb then
     select coalesce(jsonb_agg(kernel_work_entry(to_jsonb(d)) order by d.model_id, d.record_id), '[]'::jsonb)
     into deletions
     from work_session_deletion d

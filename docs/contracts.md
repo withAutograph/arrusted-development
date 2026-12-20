@@ -1373,7 +1373,15 @@ data it touched and authorized. Targets the server discovers (discard, rule
 removal, rule outputs that left the match set, pull) are deleted regardless but
 reported in `removed` only where a fresh authorized read would show them. Get authorizes every target under current
 grants; `get` with `overlay: false` returns the header, rules and threads and
-skips the entry capture. The `entries` read returns one page of staged entries
+skips the entry capture. Full reads also return `deletions` when a record is
+staged for removal. A client paging through field edits can request the same
+list with `overlay: false, include_deletions: true`. This requires full
+`work_session.get` access. Each deletion names the record, effective date
+(`as_of`), staged version and author, and indicates whether the current
+version has changed or the record is gone. Use only pages matching this
+header's revision. A plain header read still omits deletion targets.
+
+The `entries` read returns one page of staged entries
 in `(model_id, record_id, field_id)` key order, filtered by `model_id`, `source`
 and `turn_id`, after an `after` key (default 200, at most 1,000 per page). It
 omits entries a fresh authorized read would not show, without naming them,
@@ -1632,9 +1640,15 @@ authorization policy, Save routes through canonical draft apply, which enforces
 current CRUD and read grants (`write ⊆ read`) on every staged write before
 clearing the overlay (any unauthorized write rolls back without changing
 overlay or revision), and copies only open threads that are unanchored or
-anchored to saved entries. Save copies the rule notes of the
-entries it writes onto the change set's `entry_notes` (a map from
-`model:record:field` to note). Save requires an active trusted human-kind membership. Actor kind belongs to
+anchored to saved entries. A saved deletion carries open discussion of
+that record and its fields. The change set's `entry_notes` maps
+`model:record:field` to a field note and `model:record` to a deletion note.
+
+A session with staged deletions requires `include_deletions: true` on Save.
+Send it only after presenting the deletions for that revision. Omitting it
+refuses the entire Save. If a deletion target changed or is gone, undo the
+deletion and review the current record before staging it again. Edits and
+deletions are submitted as one draft. Save requires an active trusted human-kind membership. Actor kind belongs to
 the principal/actor membership, not a claimed request source. Distinct human and
 agent principals may bind the same owner actor while retaining their own kind.
 Save acts on the overlay identified by the expected revision, requires explicit
@@ -1671,14 +1685,18 @@ owner may list them (as work-session `get`). `reply`
 payload fails `idempotency_conflict`; reply and resolve receipts count toward
 the threads' 8 MiB cap. Anyone who may read the tenant's drafts
 (`kernel_draft_require_scope`) may `get`, reply and resolve by id; the kernel
-has no approver role. A work session's changes are private to its owner; once
-Saved they belong to the workspace. So the canvas host lets every app member
-read every draft (pending, published or rejected), its diff, threads and
-author, and reply on any thread. Only the draft's author (the owner of its
-source session, `source_ref`) or a current approver may resolve, checked in
-the same transaction; the host's `get` answers `can_resolve` for the viewer
+has no approver role. A work session's changes are private to its owner. Once
+saved, they belong to the workspace. The Canvas host lets Viewers, Drafters
+(host members) and Approvers read drafts (pending, published or rejected),
+their diffs, threads and authors. A Drafter or Approver may reply on any
+thread. Resolution requires write access and either draft authorship
+(ownership of its source session, `source_ref`) or current approval permission.
+The host checks this in the same transaction. Its `get` answers `can_resolve`
 in place of `source_kind` and `source_ref`, and its drafts list and activity
-feed leave out a work session's `source_ref`. Only an approver publishes,
+feed leave out a work session's `source_ref`. In Review and the session's
+saved-draft discussion, `createCanvasClient` with `canDraft: false` hides
+Reply and Resolve while leaving the discussion readable. Existing clients
+that omit `canDraft` keep their previous controls. Only an approver publishes,
 discards, reverts or edits notes. An agent, by membership or
 context mark, may reply and resolve. Replies and resolutions work at every
 status, so threads stay with an approved or discarded change set. Review cards,
@@ -1750,7 +1768,7 @@ Apps install CSV and recurring integration imports through the public
 `arrusted/import`, `arrusted/import/server`, and `arrusted/import/ui` exports
 (backed by `packages/work-session-tools/import/` and `packages/canvas/data-importer.tsx`),
 plus the MCP App `open_importer` door over `/api/canvas`. Legacy
-`@autograph/csv-workspace` was removed in `#115`; see `docs/import-principles.md`
+`@autograph/csv-workspace` was removed in `#125`; see `docs/import-principles.md`
 for the current contract.
 
 In scopes that declare an authorization policy, canonical writes and receipt

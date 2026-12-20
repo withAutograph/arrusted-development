@@ -13,6 +13,7 @@ export type WorkJson =
   | readonly WorkJson[]
   | { readonly [key: string]: WorkJson };
 export type WorkTarget = { model_id: string; record_id: string; field_id: string };
+type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
 /** One staged entry per target field, with its provenance. */
 export type WorkChange = WorkTarget & {
   value: FieldValue | null;
@@ -42,6 +43,8 @@ export type WorkChange = WorkTarget & {
   current_version?: string | null;
   current_value?: FieldValue | null;
 };
+/** A staged record deletion, annotated against the current canonical version. */
+export type WorkDeletion = z.infer<typeof deletionSchema>;
 /** Rule parameters are typed values, referenced by `{ type: "parameter" }` nodes. */
 export type WorkRuleParameter = Extract<
   FieldValue,
@@ -73,6 +76,8 @@ export type WorkSession = {
   revision: number;
   updated_at?: string;
   overlay: WorkChange[];
+  /** Omitted when there are no staged deletions. */
+  deletions?: WorkDeletion[];
   rules: Record<string, WorkRule & { author_principal: string; author_kind: "human" | "agent" }>;
   threads: Record<string, WorkJson>;
   /** On `get`: the owner's selection in the canvas (presence), or null before any. */
@@ -115,8 +120,8 @@ export type WorkSessionRequest =
       source_session_id: string;
       title: string;
     }
-  /** `overlay: false` returns the header, rules and threads; page entries with `entries`. */
-  | { operation: "get"; session_id: string; overlay?: boolean }
+  /** `overlay: false` skips field edits. Request deletions separately with `include_deletions`. */
+  | { operation: "get"; session_id: string; overlay?: boolean; include_deletions?: boolean }
   | { operation: "list"; status?: "active" | "archived" }
   /** Key-ordered pages of staged entries; unreadable entries are omitted. */
   | {
@@ -143,6 +148,8 @@ export type WorkSessionRequest =
       note?: string;
     })
   | (Edit & { operation: "unstage" } & WorkTarget)
+  /** Undo one pending record deletion at the inspected session revision. */
+  | (Guard & { operation: "unstage_delete" } & WorkRecordTarget)
   | (Edit & { operation: "discard_source"; source: "user" | "agent" })
   /** Removes one agent turn's entries; an agent removes only its own. */
   | (Edit & { operation: "discard_turn"; turn_id: string })
@@ -176,6 +183,8 @@ export type WorkSessionRequest =
   | (Guard & {
       /** `expected_revision` identifies the overlay the caller saw; Save always writes one draft. */
       operation: "save";
+      /** Set to true only after reviewing the pending deletions at `expected_revision`. */
+      include_deletions?: boolean;
       confirmed_stale?: readonly (WorkTarget & {
         current_version: string;
         gone?: "record_gone" | "field_archived";
@@ -196,21 +205,24 @@ export type WorkEntriesPage = {
   next: WorkTarget | null;
 };
 export type WorkSessionResult<R extends WorkSessionRequest> = R extends { operation: "list" }
-  ? Omit<WorkSession, "overlay" | "rules" | "threads">[]
+  ? Omit<WorkSession, "overlay" | "deletions" | "rules" | "threads">[]
   : R extends { operation: "get" }
     ? WorkGetResult<R>
     : R extends { operation: "entries" }
       ? WorkEntriesPage
       : WorkMutationResult<R>;
-/**
- * `overlay: false` omits the overlay; a request whose `overlay` may be false
- * (a non-literal boolean) gets either shape.
- */
+type WorkHeader = Omit<WorkSession, "overlay" | "deletions">;
+type WorkWithoutOverlay<R> = "include_deletions" extends keyof R
+  ? true extends R["include_deletions" & keyof R]
+    ? Omit<WorkSession, "overlay">
+    : WorkHeader
+  : WorkHeader;
+/** A request whose `overlay` may be false gets the corresponding union. */
 type WorkGetResult<R> = R extends { overlay: false }
-  ? Omit<WorkSession, "overlay">
+  ? WorkWithoutOverlay<R>
   : "overlay" extends keyof R
     ? false extends R["overlay" & keyof R]
-      ? WorkSession | Omit<WorkSession, "overlay">
+      ? WorkSession | WorkWithoutOverlay<R>
       : WorkSession
     : WorkSession;
 type WorkMutationResult<R extends WorkSessionRequest> = R extends {
@@ -242,7 +254,9 @@ type WorkMutationResult<R extends WorkSessionRequest> = R extends {
                     change_set: AppliedChangeSet | null;
                     cleared: true;
                   }
-                : { revision: number };
+                : R extends { operation: "unstage_delete" }
+                  ? { revision: number; removed: WorkRecordTarget[] }
+                  : { revision: number };
 export interface WorkSessionClient {
   request<const R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>>;
 }
@@ -285,9 +299,25 @@ const changeSchema = z
     gone: z.enum(["record_gone", "field_archived"]).nullable().optional(),
   })
   .passthrough();
-const targetSchema = z
-  .object({ model_id: z.string().min(1), record_id: workUuidSchema, field_id: z.string().min(1) })
-  .passthrough();
+const deletionSchema = z.object({
+  model_id: z.string().min(1),
+  record_id: workUuidSchema,
+  base_version: workUuidSchema,
+  as_of: z.iso.date(),
+  source: z.enum(["user", "agent"]),
+  actor_id: z.string().min(1),
+  author_principal: z.string().min(1),
+  author_kind: z.enum(["human", "agent"]),
+  turn_id: workUuidSchema.optional(),
+  note: z.string().optional(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  stale: z.boolean(),
+  current_version: workUuidSchema.nullable(),
+  gone: z.literal("record_gone").optional(),
+});
+const recordTargetSchema = z.object({ model_id: z.string().min(1), record_id: workUuidSchema });
+const targetSchema = recordTargetSchema.extend({ field_id: z.string().min(1) }).passthrough();
 const revisionSchema = z.number().int().nonnegative();
 const touchedSchema = z
   .object({
@@ -308,10 +338,13 @@ const sessionSchema = z
     status: z.string(),
     revision: z.number().int().nonnegative(),
     overlay: z.array(changeSchema),
+    deletions: z.array(deletionSchema).optional(),
     rules: z.record(z.string(), z.unknown()),
     threads: z.record(z.string(), z.unknown()),
   })
   .passthrough();
+const sessionWithoutOverlaySchema = sessionSchema.extend({ overlay: z.never().optional() });
+const sessionHeaderSchema = sessionWithoutOverlaySchema.extend({ deletions: z.never().optional() });
 
 /** Whether a request is a last-write-wins edit (no revision, no request id). */
 export function isWorkEdit(
@@ -320,11 +353,17 @@ export function isWorkEdit(
   return (workEditOperations as readonly string[]).includes(input.operation);
 }
 
-/** Capability the host authorizes for one request; get without the overlay is its own read. */
+/** Only a header read can use the recovery capability. */
 export function workSessionCapability(input: WorkSessionRequest): string {
-  return input.operation === "get" && input.overlay === false
-    ? "work_session.get_without_overlay"
-    : `work_session.${input.operation}`;
+  if (input.operation === "get") {
+    for (const key of ["overlay", "include_deletions"] as const) {
+      if (input[key] !== undefined && typeof input[key] !== "boolean")
+        throw new Error(`contract_validation_failed: ${key} must be boolean`);
+    }
+    if (input.overlay === false && input.include_deletions !== true)
+      return "work_session.get_without_overlay";
+  }
+  return `work_session.${input.operation}`;
 }
 
 /** Context binds tenant and actor. Request JSON cannot replace either authority. */
@@ -333,14 +372,24 @@ export function createWorkSessionClient(
   schemaVersion: string,
 ): WorkSessionClient {
   return {
-    async request<const R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>> {
+    async request<const R extends WorkSessionRequest>(request: R): Promise<WorkSessionResult<R>> {
       if (
-        Object.hasOwn(input, "actor_id") ||
-        Object.hasOwn(input, "app_id") ||
-        Object.hasOwn(input, "customer_id") ||
-        Object.hasOwn(input, "schema_version")
+        Object.hasOwn(request, "actor_id") ||
+        Object.hasOwn(request, "app_id") ||
+        Object.hasOwn(request, "customer_id") ||
+        Object.hasOwn(request, "schema_version")
       )
         throw new Error("contract_validation_failed: work session scope is context-owned");
+      let input: WorkSessionRequest = request;
+      if (request.operation === "get") {
+        const { operation, session_id, overlay, include_deletions } = request;
+        input = {
+          operation,
+          session_id,
+          ...(overlay === undefined ? {} : { overlay }),
+          ...(include_deletions === undefined ? {} : { include_deletions }),
+        };
+      }
       if (isWorkEdit(input)) {
         if (Object.hasOwn(input, "expected_revision") || Object.hasOwn(input, "request_id"))
           throw new Error(
@@ -358,6 +407,12 @@ export function createWorkSessionClient(
         throw new Error(
           "contract_validation_failed: work session revision and request identity required",
         );
+      if (
+        input.operation === "save" &&
+        input.include_deletions !== undefined &&
+        typeof input.include_deletions !== "boolean"
+      )
+        throw new Error("contract_validation_failed: include_deletions must be boolean");
       await context.authorize(workSessionCapability(input));
       return context.transaction(async (db) => {
         const result = await db.call("kernel_work_session", {
@@ -375,11 +430,15 @@ export function createWorkSessionClient(
 export function decodeWorkResult(input: WorkSessionRequest, result: unknown): unknown {
   const operation = input.operation;
   if (operation === "list")
-    return z.array(sessionSchema.omit({ overlay: true, rules: true, threads: true })).parse(result);
-  if (operation === "get")
-    return input.overlay === false
-      ? sessionSchema.omit({ overlay: true }).parse(result)
-      : sessionSchema.parse(result);
+    return z
+      .array(sessionSchema.omit({ overlay: true, deletions: true, rules: true, threads: true }))
+      .parse(result);
+  if (operation === "get") {
+    if (input.overlay !== false) return sessionSchema.parse(result);
+    return input.include_deletions === true
+      ? sessionWithoutOverlaySchema.parse(result)
+      : sessionHeaderSchema.parse(result);
+  }
   if (operation === "entries")
     return z
       .object({
@@ -403,6 +462,10 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
       .parse(result);
   if (operation === "create" || operation === "duplicate")
     return z.object({ revision: revisionSchema, session_id: workUuidSchema }).parse(result);
+  if (operation === "unstage_delete")
+    return z
+      .object({ revision: revisionSchema, removed: z.array(recordTargetSchema) })
+      .parse(result);
   if (operation === "rule_create" || operation === "rule_parameters")
     return touchedSchema
       .extend({

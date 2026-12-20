@@ -1,6 +1,6 @@
 ---
 name: add-integration
-description: Add recurring saved CSV mappings or external tool syncs (webhooks, MCP-pull crons, scheduled scripts) to an Arrusted app. Uses opt-in `import_mapping`, `connection`, and `sync_log` CUE templates, `importRecords()` from `arrusted/import/server`, and `<DataImporter />` from `arrusted/import/ui` for both saved mappings and the "needs mapping" drift queue. Use when a builder asks to save recurring CSV mappings, connect an external tool (Stripe, HubSpot, Rippling, webhooks, etc.), or set up scheduled syncs.
+description: Add recurring saved CSV mappings or external tool syncs (webhooks, MCP-pull crons, scheduled scripts) to an Arrusted app. Uses opt-in `import_mapping`, `connection`, and `sync_log` CUE templates, server operations from `arrusted/import/server`, and `<DataImporter />` from `arrusted/import/ui` for both saved mappings and the "needs mapping" drift queue. Use when a builder asks to save recurring CSV mappings, connect an external tool (Stripe, HubSpot, Rippling, webhooks, etc.), or set up scheduled syncs.
 ---
 
 # Add Integration & Saved Mappings
@@ -48,9 +48,8 @@ When `import_mapping` exists in the schema, load saved mappings for the active t
 
 ## 3. Choose the delivery path
 
-For webhooks and scheduled jobs that retry, follow the [prepared delivery example](../../../docs/import-principles.md#retry-a-scheduled-delivery).
+For webhooks and scheduled jobs that retry, follow the [prepared delivery example](references/retry.md).
 Persist the resolved input, schema revision, mode, change type and run ID on the host's job record before sending. Use `applyRecordImport` on that same submission for every attempt. Never re-preview after an uncertain reply.
-
 
 For a one-off send, use `importRecords()` from `arrusted/import/server`. It previews again on each call, so passing a request ID alone cannot guarantee replay.
 
@@ -74,7 +73,7 @@ const result = await importRecords(definition, context, {
   operations. Keep the run ID and change type stable across retries.
 - **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
 
-If the app uses `sync_log`, include `run_key`, `source`, `target_model`, `ran_at` and `status` in every entry.
+When logging the one-off result in `sync_log`, include `run_key`, `source`, `target_model`, `ran_at` and `status` in every entry.
 
 - **Imported** — Set `status: "imported"`, `record_count: result.count` and `change_set_id: String(result.changeSetId)`. Check `result.mode` for the original destination. A `draft` was submitted for review. If `connection.last_synced_at` tracks published data, advance it only for `mainline` or confirmed approval.
 - **Needs mapping** — Pause the batch. Set `status: "needs_mapping"` and write only the returned diagnostics to `drift_json`. Keep the original data in the host's access-controlled source or delivery store. Before acknowledging a non-replayable webhook, persist the full batch there, including `records`, `asOf`, `mode`, `requestId` and any change type and run ID. Diagnostics alone cannot resume the batch.
@@ -91,6 +90,6 @@ When `sync_log` is present, add a small section page (e.g. `app/(sections)/integ
 
 ## 5. Verify before finishing
 
-- Verify webhook signature checks reject unsigned/forged requests before calling `importRecords()`.
+- Verify webhook signature checks reject unsigned/forged requests before preparing or sending any records.
 - Test both the happy path (`status: "imported"`) and a simulated drift payload (unknown enum value or new column → `status: "needs_mapping"` logged to `sync_log` and resolvable in `<DataImporter />`).
 - Run `bun run check` from the app root (`app/` inside the monorepo) and confirm `compile` + `migrate` succeed cleanly.

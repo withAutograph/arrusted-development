@@ -304,8 +304,8 @@ fn a_delete_grant_cannot_stage_the_removal_of_hidden_values() {
     check_delete_grant(false);
 }
 
-fn check_delete_grant(all_fields: bool) {
-    let Some(mut f) = Fixture::new() else { return };
+fn delete_fixture(all_fields: bool) -> Option<Fixture> {
+    let mut f = Fixture::new()?;
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
@@ -372,6 +372,49 @@ fn check_delete_grant(all_fields: bool) {
     ));
     f.actor("draft-deleter");
     assert_ok(&f.create());
+    Some(f)
+}
+
+#[test]
+fn deletion_save_carries_only_discussion_about_the_saved_record_under_policy() {
+    let Some(mut f) = delete_fixture(true) else {
+        return;
+    };
+    for (revision, id, record) in [(1, "saved", RECORD), (2, "other", OTHER_RECORD)] {
+        assert_ok(&f.work(
+            json!({"operation":"thread_open","expected_revision":revision,
+            "thread_id":id,"request_id":id,"anchor":{"model_id":"item","record_id":record}}),
+        ));
+    }
+    assert_ok(&f.work(json!({"operation":"thread_open","expected_revision":3,
+        "thread_id":"score","request_id":"score","anchor":{"model_id":"item","record_id":RECORD,"field_id":"score"}})));
+    let mut staged = deletion("stage_delete", 4, "delete");
+    staged["note"] = json!("Superseded row");
+    assert_ok(&f.work(staged));
+    let saved = f.work(json!({"operation":"save","include_deletions":true,
+        "expected_revision":5,"request_id":"save"}));
+    assert_ok(&saved);
+    let read = f.call(
+        "kernel_draft_threads",
+        json!({"app_id":APP,"customer_id":CUSTOMER,
+        "operation":"get","change_set_id":saved["data"]["change_set"]["id"]}),
+    );
+    assert_ok(&read);
+    let threads = &read["data"]["threads"];
+    assert_eq!(threads["saved"]["anchor"]["record_id"], RECORD, "{read}");
+    assert_eq!(threads["score"]["anchor"]["field_id"], "score", "{read}");
+    assert!(threads.get("other").is_none());
+    assert_eq!(
+        read["data"]["entry_notes"],
+        json!({}),
+        "no history note grant"
+    );
+}
+
+fn check_delete_grant(all_fields: bool) {
+    let Some(mut f) = delete_fixture(all_fields) else {
+        return;
+    };
     let before = f.query(json!({"kind":"list"}));
     assert_ok(&before);
     assert_error(
@@ -413,6 +456,13 @@ fn check_delete_grant(all_fields: bool) {
     assert_error(&f.work(json!({"operation":"get"})), "authorization_denied");
     let header = f.work(json!({"operation":"get","overlay":false}));
     assert_ok(&header);
+    assert_error(
+        &f.work(
+            json!({"operation":"save","include_deletions":true,"request_id":"denied",
+            "expected_revision":header["data"]["revision"]}),
+        ),
+        "authorization_denied",
+    );
     let discard = f.work(
         json!({"operation":"discard_deletions","request_id":"recover",
         "expected_revision":header["data"]["revision"]}),

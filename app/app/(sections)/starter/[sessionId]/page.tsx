@@ -23,6 +23,7 @@ async function Workspace({ params }: { params: Promise<{ sessionId: string }> })
           definition={definition}
           sessionId={sessionId}
           canApprove={viewer.canApprove}
+          canDraft={viewer.canDraft}
         />
       </div>
     </>

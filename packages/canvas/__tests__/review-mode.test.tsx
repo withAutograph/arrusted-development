@@ -426,12 +426,17 @@ describe("Review mode", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Drafts (2)" }));
     const beforeFailure = counts();
-    post.mockRejectedValueOnce(new Error("approval refused"));
+    post.mockRejectedValueOnce({ code: "authorization_denied", message: "approval refused" });
     fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Approve draft" }));
     fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Confirm approve" }));
     await screen.findByText(/Approve failed:.*approval refused/);
     expect(memory.changeSetStatus(mei)).toBe("draft");
-    expect(counts()).toEqual(beforeFailure);
+    const afterFailure = {
+      drafts: beforeFailure.drafts + 1,
+      published: beforeFailure.published + 1,
+      rejected: beforeFailure.rejected + 1,
+    };
+    expect(counts()).toEqual(afterFailure);
 
     // A successful action still refreshes both visited histories. If one
     // refresh fails, the toast reports the write as completed with a warning.
@@ -446,9 +451,9 @@ describe("Review mode", () => {
     expect(screen.queryByRole("button", { name: "Confirm approve" })).toBeNull();
     expect(screen.getByRole("radio", { name: "Drafts (1)" })).toBeTruthy();
     const afterAction = {
-      drafts: beforeFailure.drafts + 1,
-      published: beforeFailure.published + 1,
-      rejected: beforeFailure.rejected + 1,
+      drafts: afterFailure.drafts + 1,
+      published: afterFailure.published + 1,
+      rejected: afterFailure.rejected + 1,
     };
     expect(counts()).toEqual(afterAction);
     post.mockImplementation(postJson);
@@ -879,6 +884,46 @@ describe("Review mode", () => {
     expect(within(thread).queryByText("Sent while you were away.")).toBeNull();
     act(() => memory.reconnect(sessionId));
     await within(thread).findByText("Sent while you were away.");
+  });
+});
+
+describe("Draft discussion permissions", () => {
+  it.each([false, true])("preserves discussion with canDraft=%s", async (canDraft) => {
+    const memory = approveMemory(false);
+    memory.seedDraft({
+      actorId: authors.hana,
+      sessionId,
+      changes: [change(2, "f_status", { type: "enum", value: "done" })],
+      threads: [
+        {
+          id: ownThreadId,
+          anchor: { unit_id: unitIds.grid, model_id: "m_project", record_id: projectId(2) },
+          messages: [{ actor_id: authors.ravi, message: "Where is the sign-off?" }],
+        },
+      ],
+    });
+    mount({
+      ...memory,
+      client: { ...memory.client, drafts: { ...memory.client.drafts!, canDraft } },
+    });
+    fireEvent.click(await review());
+    const reviewThread = within(
+      await screen.findByRole("region", { name: "Comments on this draft" }),
+    );
+    await reviewThread.findByText("Where is the sign-off?");
+    expect(Boolean(reviewThread.queryByRole("textbox", { name: "Reply" }))).toBe(canDraft);
+    expect(Boolean(reviewThread.queryByRole("button", { name: "Resolve" }))).toBe(canDraft);
+
+    fireEvent.click(modeRadio("Work"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+    const sessionThreads = within(await screen.findByRole("region", { name: "On your drafts" }));
+    await sessionThreads.findByText("Where is the sign-off?");
+    expect(Boolean(sessionThreads.queryByRole("button", { name: "Reply" }))).toBe(canDraft);
+    expect(Boolean(sessionThreads.queryByRole("button", { name: "Resolve" }))).toBe(canDraft);
+    if (canDraft) {
+      fireEvent.click(sessionThreads.getByRole("button", { name: "Reply" }));
+      expect(sessionThreads.getByRole("textbox", { name: "Reply" })).toBeInTheDocument();
+    }
   });
 });
 

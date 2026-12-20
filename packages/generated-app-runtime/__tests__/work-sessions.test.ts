@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, test, vi } from "vitest";
 import {
   createWorkSessionClient,
+  type WorkDeletion,
   type WorkSession,
   type WorkSessionRequest,
   type WorkSessionResult,
@@ -285,6 +286,27 @@ test("Save validates the complete canonical change set receipt", async () => {
   }
 });
 
+test("Save requires a boolean deletion opt-in at the inspected revision", async () => {
+  const h = harness({ revision: 2, change_set: null, cleared: true });
+  const save = {
+    operation: "save",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "save-reviewed",
+    include_deletions: true,
+  } as const;
+  await expect(
+    h.client.request({ ...save, include_deletions: "true" } as unknown as WorkSessionRequest),
+  ).rejects.toThrow("include_deletions must be boolean");
+  expect(h.capabilities).toEqual([]);
+  expect(h.calls).toEqual([]);
+  await h.client.request(save);
+  expect(h.capabilities).toEqual(["work_session.save"]);
+  expect(h.calls).toEqual([
+    { operation: "kernel_work_session", input: { ...save, schema_version: "test-v1" } },
+  ]);
+});
+
 test("Save accepts an all-gone result without a canonical change set", async () => {
   const response = { revision: 2, change_set: null, cleared: true };
   const h = harness({ ...response, mode: null });
@@ -556,9 +578,138 @@ test("get without the overlay is its own capability and decodes no entries", asy
   });
   expect(result).toEqual(header);
   expect(h.capabilities).toEqual(["work_session.get_without_overlay"]);
+  await h.client.request({
+    operation: "get",
+    session_id: sessionId,
+    overlay: false,
+    include_deletions: false,
+  });
+  expect(h.capabilities[1]).toBe("work_session.get_without_overlay");
   await expect(
     harness(header).client.request({ operation: "get", session_id: sessionId }),
   ).rejects.toThrow();
+});
+
+const deletion = {
+  model_id: entry.model_id,
+  record_id: entry.record_id,
+  base_version: entry.base_version,
+  as_of: state.as_of,
+  source: "agent",
+  actor_id: "person",
+  author_principal: "agent",
+  author_kind: "agent",
+  turn_id: turnId,
+  note: "Obsolete asset",
+  created_at: entry.created_at,
+  updated_at: entry.updated_at,
+  stale: true,
+  current_version: null,
+  gone: "record_gone",
+} satisfies WorkDeletion;
+
+const getPendingDeletions = {
+  operation: "get",
+  session_id: sessionId,
+  overlay: false,
+  include_deletions: true,
+} as const;
+
+test("a deletion projection shares the header revision and requires full get authorization", async () => {
+  const { overlay: _overlay, ...header } = state;
+  const response = { ...header, deletions: [deletion] };
+  const h = harness(response);
+  const result = await h.client.request(getPendingDeletions);
+  expect(result).toEqual(response);
+  expectTypeOf(result.deletions).toEqualTypeOf<WorkDeletion[] | undefined>();
+  expect(h.capabilities).toEqual(["work_session.get"]);
+  expect(h.calls[0]?.input).toEqual({ ...getPendingDeletions, schema_version: "test-v1" });
+  expect(await harness(header).client.request(getPendingDeletions)).toEqual(header);
+
+  const denied = createWorkSessionClient(
+    {
+      ...h.context,
+      authorize: async (capability) => {
+        if (capability !== "work_session.get_without_overlay") throw new Error("denied");
+      },
+    },
+    "test-v1",
+  );
+  await expect(denied.request(getPendingDeletions)).rejects.toThrow("denied");
+  expect(h.calls).toHaveLength(1);
+});
+
+test("malformed projection flags cannot use the header capability", async () => {
+  const h = harness();
+  for (const flags of [
+    { overlay: "false" },
+    { overlay: false, include_deletions: "true" },
+    { overlay: false, include_deletions: null },
+  ])
+    await expect(
+      h.client.request({
+        operation: "get",
+        session_id: sessionId,
+        ...flags,
+      } as unknown as WorkSessionRequest),
+    ).rejects.toThrow("must be boolean");
+
+  expect(h.capabilities).toEqual([]);
+  expect(h.calls).toEqual([]);
+});
+
+test("full reads and deletion projections validate deletions separately from field edits", async () => {
+  const { overlay: _overlay, ...header } = state;
+  const fullRequest = { operation: "get", session_id: sessionId } as const;
+  const full = { ...state, overlay: [entry], deletions: [deletion] };
+  expect(await harness(full).client.request(fullRequest)).toEqual(full);
+  for (const bad of [
+    entry,
+    { ...deletion, stale: "yes" },
+    { ...deletion, current_version: "bad" },
+    { ...deletion, gone: "field_archived" },
+  ]) {
+    await expect(
+      harness({ ...full, deletions: [bad] }).client.request(fullRequest),
+    ).rejects.toThrow();
+    await expect(
+      harness({ ...header, deletions: [bad] }).client.request(getPendingDeletions),
+    ).rejects.toThrow();
+  }
+  await expect(harness(full).client.request(getPendingDeletions)).rejects.toThrow();
+  await expect(
+    harness({ ...header, deletions: [deletion] }).client.request({
+      ...getPendingDeletions,
+      include_deletions: false,
+    }),
+  ).rejects.toThrow();
+});
+
+test("undo sends one deletion target with its revision and decodes record targets", async () => {
+  const target = { model_id: deletion.model_id, record_id: deletion.record_id };
+  const undo = {
+    operation: "unstage_delete",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "undo-deletion",
+    ...target,
+  } as const;
+  const response = { revision: 2, removed: [target] };
+  const h = harness(response);
+  const result = await h.client.request(undo);
+  expect(result).toEqual(response);
+  expectTypeOf(result.removed).toEqualTypeOf<{ model_id: string; record_id: string }[]>();
+  expect(h.capabilities).toEqual(["work_session.unstage_delete"]);
+  expect(h.calls).toEqual([
+    { operation: "kernel_work_session", input: { ...undo, schema_version: "test-v1" } },
+  ]);
+
+  // A replay can return no removed target if that deletion has since been staged again.
+  const replay = { revision: 3, removed: [] };
+  await expect(harness(replay).client.request(undo)).resolves.toEqual(replay);
+  await expect(
+    harness({ revision: 2, removed: [{ ...target, record_id: "invalid" }] }).client.request(undo),
+  ).rejects.toThrow("UUID");
 });
 
 test("discard_turn is a last-write-wins edit answering with touched targets", async () => {
@@ -611,8 +762,18 @@ test("get results are a union whenever the request's overlay may be false", () =
   type Header = WorkSessionResult<{ operation: "get"; session_id: string; overlay: false }>;
   type Either = WorkSessionResult<{ operation: "get"; session_id: string; overlay: boolean }>;
   type Optional = WorkSessionResult<{ operation: "get"; session_id: string; overlay?: boolean }>;
+  type WithDeletions = WorkSessionResult<typeof getPendingDeletions>;
+  type OptionalDeletions = WorkSessionResult<{
+    operation: "get";
+    session_id: string;
+    overlay: false;
+    include_deletions?: boolean;
+  }>;
+  type WithoutEdits = Omit<WorkSession, "overlay" | "deletions">;
   expectTypeOf<Full>().toEqualTypeOf<WorkSession>();
-  expectTypeOf<Header>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
-  expectTypeOf<Either>().toEqualTypeOf<WorkSession | Omit<WorkSession, "overlay">>();
-  expectTypeOf<Optional>().toEqualTypeOf<WorkSession | Omit<WorkSession, "overlay">>();
+  expectTypeOf<Header>().toEqualTypeOf<WithoutEdits>();
+  expectTypeOf<Either>().toEqualTypeOf<WorkSession | WithoutEdits>();
+  expectTypeOf<Optional>().toEqualTypeOf<WorkSession | WithoutEdits>();
+  expectTypeOf<WithDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
+  expectTypeOf<OptionalDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
 });
