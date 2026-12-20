@@ -1211,7 +1211,7 @@ History APIs derive from version rows and change_set metadata:
 
 - `change_set_diff(change_set_id)`
 - `field_history(model_id, record_id, field_id?, as_of?, limit?)`
-- `recent_activity(scope, limit?, model_id?)`
+- `recent_activity(scope, limit?, model_id?, model_ids?)`
 
 `recent_activity` accepts either a single `model_id` or a list of `model_ids`.
 A change that touches any selected model appears once in publication order.
