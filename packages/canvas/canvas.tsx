@@ -177,7 +177,30 @@ function CanvasBody({
       <div className="flex h-full min-h-[var(--space-0)] flex-1 items-center justify-center bg-[var(--color-bg-page)] p-[var(--space-6)] font-[family-name:var(--font-ui)] text-[length:var(--text-body)] text-[var(--color-text-muted)]">
         {session.status === "error" ? (
           <div className="flex flex-col items-center gap-[var(--space-3)]" role="alert">
-            <span>This session could not be loaded.</span>
+            {session.undoAllDeletions === null ? (
+              <span>This session could not be loaded.</span>
+            ) : (
+              <>
+                <span>Some pending deletions can’t be shown with your current access.</span>
+                <span>
+                  Undoing all pending deletions keeps your field edits and leaves published records
+                  unchanged.
+                </span>
+                <Button
+                  intent="secondary"
+                  size="sm"
+                  onClick={async () => {
+                    const result = await session.undoAllDeletions?.();
+                    if (result && !result.ok)
+                      toast.warning(
+                        "Couldn’t confirm Undo. Check the session before trying again.",
+                      );
+                  }}
+                >
+                  Undo all pending deletions
+                </Button>
+              </>
+            )}
             <Button intent="secondary" size="sm" onClick={() => void session.reload()}>
               Try again
             </Button>

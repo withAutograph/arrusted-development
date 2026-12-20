@@ -73,6 +73,16 @@ const proposalId = (header: Header | null, threadId: string) => {
   return thread?.proposal?.id;
 };
 
+/** Only the plain header is readable. Never retain the denied target or note. */
+class DeletionsUnavailable extends Error {
+  constructor(readonly revision: number) {
+    super("Pending deletions could not be read.");
+  }
+}
+
+const deniedRead = (error: unknown) =>
+  error instanceof DeletionsUnavailable || kernelErrorCode(error) === "authorization_denied";
+
 type Shown = { header: Header; entries: WorkChange[] };
 const sameTarget = (a: WorkTarget, b: WorkTarget) =>
   a.model_id === b.model_id && a.record_id === b.record_id && a.field_id === b.field_id;
@@ -192,12 +202,17 @@ export function useCanvasSession(
   const readState = useCallback(async () => {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
-      const header = await client.session.request({
-        operation: "get",
-        session_id: sessionId,
-        overlay: false,
-        include_deletions: true,
-      });
+      const request = { operation: "get", session_id: sessionId, overlay: false } as const;
+      const header = await client.session
+        .request({ ...request, include_deletions: true })
+        .catch(async (failure: unknown) => {
+          if (kernelErrorCode(failure) !== "authorization_denied") throw failure;
+          const plain = await client.session.request(request).catch(() => {
+            // A second failure cannot make the first denial safe to ignore.
+            throw failure;
+          });
+          throw new DeletionsUnavailable(plain.revision);
+        });
       const entries: WorkChange[] = [];
       let consistent = true;
       let after: WorkTarget | null = null;
@@ -219,7 +234,7 @@ export function useCanvasSession(
 
   /**
    * Re-reads the session; reads asked for while one runs coalesce into one
-   * more. A failed read keeps the last coherent snapshot and shows the error;
+   * more. Only transient failures keep the last coherent snapshot;
    * the next push or mutation reads again.
    */
   const reload = useCallback(
@@ -243,6 +258,10 @@ export function useCanvasSession(
             }
             next = { shown: read, error: null };
           } catch (failure) {
+            if (live.current === sessionId && deniedRead(failure)) {
+              headerRef.current = null;
+              entriesRef.current = [];
+            }
             next = { shown: null, error: failure };
           }
           if (live.current !== sessionId) {
@@ -262,7 +281,11 @@ export function useCanvasSession(
                 ? before
                 : {
                     sessionId,
-                    shown: update.shown ?? (before.sessionId === sessionId ? before.shown : null),
+                    shown:
+                      update.shown ??
+                      (before.sessionId === sessionId && !deniedRead(update.error)
+                        ? before.shown
+                        : null),
                     error: update.error,
                     generation:
                       (before.sessionId === sessionId ? before.generation : 0) +
@@ -516,7 +539,24 @@ export function useCanvasSession(
         : error !== null
           ? ("error" as const)
           : ("loading" as const),
-    /** The last read failure; the session shown stays as it was. */
+    /** Only the human owner can remove blocked deletions without inspecting their targets. */
+    undoAllDeletions:
+      error instanceof DeletionsUnavailable && client.drafts?.canDraft !== false
+        ? async (): Promise<CanvasOutcome> => {
+            try {
+              const { revision } = await client.session.request({
+                operation: "discard_deletions",
+                session_id: sessionId,
+                expected_revision: error.revision,
+                request_id: crypto.randomUUID(),
+              });
+              await reload();
+              return { ok: true, revision };
+            } catch (failure) {
+              return failed(failure);
+            }
+          }
+        : null,
     error,
     session: shown?.header ?? null,
     revision: shown?.header.revision ?? null,

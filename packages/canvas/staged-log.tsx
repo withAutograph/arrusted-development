@@ -480,7 +480,11 @@ export function StagedLog(props: {
                       key={JSON.stringify([model_id, record_id])}
                       model={names.labels.modelLabel(model_id)}
                       record={record}
-                      showId={record === undefined || nameCounts.get(record) !== 1}
+                      showId={
+                        record === undefined ||
+                        record === `Untitled ${names.labels.modelLabel(model_id)}` ||
+                        nameCounts.get(record) !== 1
+                      }
                       settled={deletionNames.settled(model_id, record_id)}
                       onUndo={
                         canDraft
