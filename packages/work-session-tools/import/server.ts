@@ -147,7 +147,7 @@ export async function previewMappedImport(
     asOf: string;
     mode?: "mainline" | "draft";
     changeTypeId?: string;
-    /** Optional caller-supplied UUID for idempotent retries (defaults to a fresh server UUID). */
+    /** Optional delivery UUID. Retry the returned input, without previewing again. */
     requestId?: string;
   },
 ): Promise<

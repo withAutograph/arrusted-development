@@ -3,6 +3,7 @@ import { mapImportCsv, readImportCsv } from "../import/csv";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
 
+const version = "00000000-0000-4000-8000-000000000123";
 const input = {
   model: "Item",
   asOf: "2026-11-19",
@@ -31,6 +32,28 @@ const uniqueDefinition = {
 };
 
 describe("record entry and mapped CSV use the ordinary write contract", () => {
+  test("updates require a reviewed version and creates cannot carry one", async () => {
+    const fake = fakeContext(() => {
+      throw new Error("must not query at save");
+    });
+    const row = input.rows[0]!;
+    await expect(
+      applyRecordImport(definition, fake.context, {
+        ...input,
+        rows: [{ ...row, recordId: input.requestId }],
+      }),
+    ).rejects.toThrow(/ifVersion/);
+    expect(() =>
+      prepareRecordImport(definition, { ...input, rows: [{ ...row, ifVersion: version }] }),
+    ).toThrow(/ifVersion/);
+    expect(() =>
+      prepareRecordImport(definition, {
+        ...input,
+        rows: [{ ...row, recordId: input.requestId, ifVersion: "bad" }],
+      }),
+    ).toThrow(/ifVersion/);
+  });
+
   test("typed fields, aliases and stable record IDs", () => {
     const first = prepareRecordImport(definition, input);
     expect(first.writes).toEqual(prepareRecordImport(definition, input).writes);
@@ -63,6 +86,14 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     const fake = fakeContext(({ operation, input: callInput }) => {
       if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
       if (operation === "kernel_data_query") {
+        if ((callInput.select as string[]).includes("$version"))
+          return [
+            {
+              record_id: existingId,
+              version_id: version,
+              values: { code: { type: "text", value: "row-1" } },
+            },
+          ];
         expect(callInput.where).toEqual([{ field: "code", op: "in", value: ["row-1", "row-2"] }]);
         return [{ record_id: existingId, values: { code: { type: "text", value: "row-1" } } }];
       }
@@ -100,8 +131,37 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     }[];
     expect(writes[0]?.record_key).toEqual({ type: "record_id", value: existingId });
     expect(writes[0]?.new_record_id).toBeUndefined();
+    expect(preview.input.rows[0]?.ifVersion).toBe(version);
+    expect(writes[0]).toMatchObject({ expected_version_id: version });
+    expect(writes[1]).not.toHaveProperty("expected_version_id");
     expect(writes[1]?.record_key).toBeUndefined();
     expect(writes[1]?.new_record_id).toBeTruthy();
+  });
+  test("does not pair a stale match key with a newer version during preview", async () => {
+    const fake = fakeContext(({ operation, input: request }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation !== "kernel_data_query") throw new Error("unexpected write");
+      const versionRead = (request.select as string[]).includes("$version");
+      return [
+        {
+          record_id: input.requestId,
+          version_id: version,
+          values: { code: { type: "text", value: versionRead ? "E18" : "E17" } },
+        },
+      ];
+    });
+    await expect(
+      applyRecordImport(
+        uniqueDefinition,
+        fake.context,
+        {
+          ...input,
+          matchBy: "code",
+          rows: [{ values: { code: "E17", owner: "Ada" } }],
+        },
+        { preview: true },
+      ),
+    ).rejects.toThrow(/match key changed/);
   });
   test.each(["truncated", "unusable projection"])(
     "uses row lookups for a %s text key batch and excludes explicit IDs",
@@ -113,6 +173,15 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
         if (operation !== "kernel_data_query") return { id: 42 };
         const [filter] = callInput.where as { op: string; value: unknown }[];
+        if ((callInput.select as string[]).includes("$version"))
+          return [
+            { record_id: explicitId, version_id: version },
+            {
+              record_id: existingId,
+              version_id: version,
+              values: { code: { type: "text", value: "existing" } },
+            },
+          ];
         if (filter?.op === "in") {
           return failure === "truncated" ? [fallback, fallback, fallback] : [fallback];
         }
@@ -140,6 +209,8 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         [{ field: "code", op: "in", value: ["existing", "new"] }],
         [{ field: "code", op: "eq", value: "existing" }],
         [{ field: "code", op: "eq", value: "new" }],
+        [{ field: "$id", op: "in", value: [explicitId] }],
+        [{ field: "$id", op: "in", value: [existingId] }],
       ]);
       expect(preview.input.rows.map((row) => row.recordId)).toEqual([
         existingId,
@@ -167,6 +238,19 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
       if (operation !== "kernel_data_query") return { id: 42 };
       const [filter] = callInput.where as { op: string; value: unknown }[];
+      if ((callInput.select as string[]).includes("$version")) {
+        expect(callInput.where).toEqual([
+          { field: "$id", op: "in", value: [existingId] },
+          { field: "score", op: "eq", value: "12" },
+        ]);
+        return [
+          {
+            record_id: existingId,
+            version_id: version,
+            values: { score: { type: "number", value: "12" } },
+          },
+        ];
+      }
       expect(filter?.op).toBe("eq");
       return filter?.value === "12" ? [{ record_id: existingId }] : [];
     });
@@ -180,7 +264,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       },
       { preview: true },
     );
-    expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(2);
+    expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(3);
     expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined]);
   });
 

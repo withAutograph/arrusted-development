@@ -46,3 +46,11 @@ test("Save lets unexpected transport failures reach the caller", async () => {
 
   await expect(saveRecords(proposal, "draft", "12")).rejects.toBe(error);
 });
+
+test.each(["draft", "mainline"] as const)("a stale %s save is a known refusal", async (mode) => {
+  failApply(new KernelFailure({ code: "version_conflict", message: "This record has changed." }));
+  await expect(saveRecords(proposal, mode, "12")).resolves.toEqual({
+    stale: true,
+    error: "A record changed or was deleted after preview. Preview the rows again before saving.",
+  });
+});

@@ -802,7 +802,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       const app = await install("tools-view", true);
       const context = human(app);
       const data = createDataClient(app.definition, context) as unknown as {
-        item: { list(input: unknown): Promise<{ id: string }[]> };
+        item: { list(input: unknown): Promise<{ id: string; $version: string }[]> };
         workSessions: ReturnType<typeof createDataClient>["workSessions"];
       };
       const asOf = "2026-01-02";
@@ -818,7 +818,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       });
       const [ada, grace] = await data.item.list({
         asOf,
-        select: ["id"],
+        select: ["id", "$version"],
         orderBy: [{ field: "score", direction: "asc" }],
       });
       await applyRecordImport(
@@ -829,8 +829,12 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
           asOf,
           requestId: randomUUID(),
           rows: [
-            { recordId: ada!.id, values: { Score: "100" } },
-            { recordId: grace!.id, values: { Owner: "Grace from draft", Score: "25" } },
+            { recordId: ada!.id, ifVersion: ada!.$version, values: { Score: "100" } },
+            {
+              recordId: grace!.id,
+              ifVersion: grace!.$version,
+              values: { Owner: "Grace from draft", Score: "25" },
+            },
             { values: { Owner: "Linus", Score: "5" } },
           ],
         },

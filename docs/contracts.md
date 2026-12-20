@@ -1723,18 +1723,20 @@ The kernel flips the target's version rows to `stage = 'reverted'` (clearing the
 
 Dry runs use the same preparation, canonical locks, predecessor/overlay, relation, unique-field, lifecycle, interval, draft, and mainline paths as committed apply. After locks, they use transaction-local synthetic orders and roll back all record reservations, change sets, versions, idempotency results, and sequence effects. Multi-change-set dry runs increment only the local synthetic order.
 
-The durable import lifecycle stores raw source artifacts, mapping state,
-preview output, and the compiled accepted row-version plan outside canonical
-model tables until commit. Preview validates and compiles mapping for a
-specific mode. The import id identifies the exact preview result and accepted
-plan, not just the uploaded bytes and mapping, because app-owned validation may
-depend on current relation visibility. Commit references the stored import id,
-rechecks that the stored preview still matches current validation state,
-rejects stale uncommitted previews, reuses the stored accepted plan rather than
-applying a newly compiled plan, calls kernel apply once, and may be mainline or
-draft. Import commit idempotency is deterministic from `(import_id, mode)`;
-replay of an already committed import returns the original change_set even if
-current validation state has since changed.
+Import preview is a dry run. The caller retains the resolved input (including
+the request ID, effective date and related record IDs), schema revision and
+chosen mode. Arrusted does not persist the upload, mapping or preview under an
+import ID. Hosts that need to resume after a restart must retain this request.
+
+Both direct and draft import updates carry the subject's reviewed version as
+`ifVersion`. Preview resolves it at the effective date for matched and explicit
+IDs. A programmatic caller can supply the version directly. Creates have no
+version guard. If any subject version differs at Save, the whole change set
+is refused. Preview again after a confirmed conflict. If the reply was lost,
+retry the exact prepared request without matching or refreshing versions.
+The kernel checks current authority and returns the existing receipt for an
+exact committed replay. Changing a committed request under its existing key
+is a conflict.
 
 Apps install CSV and recurring integration imports through the public
 `arrusted/import`, `arrusted/import/server`, and `arrusted/import/ui` exports

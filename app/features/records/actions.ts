@@ -10,7 +10,7 @@ import {
 import type { DataImporterPreviewPayload, DataImporterPreviewResult } from "arrusted/import/ui";
 import { definition, withActionData } from "../../app/data/canvas";
 
-function validationFailure(error: unknown): { error: string } {
+function validationFailure(error: unknown): { error: string; stale?: true } {
   if (error instanceof WorkSessionToolInputError) {
     return { error: error.message };
   }
@@ -20,6 +20,19 @@ function validationFailure(error: unknown): { error: string } {
       message?: string;
       details?: { message?: string }[];
     };
+    if (envelope.code === "version_conflict" || envelope.code === "tombstoned_record") {
+      return {
+        stale: true,
+        error:
+          "A record changed or was deleted after preview. Preview the rows again before saving.",
+      };
+    }
+    if (envelope.code === "authorization_denied") {
+      return {
+        error:
+          "You do not have permission to complete this import. Check your access before trying again.",
+      };
+    }
     if (envelope.code === "idempotency_conflict") {
       return { error: "This request ID has already been used for a different save." };
     }

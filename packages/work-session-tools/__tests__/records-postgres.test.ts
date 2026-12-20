@@ -98,13 +98,19 @@ test("member create, CSV preview, apply, dedup/replay, drafts and agent canonica
   expect((await list()).find((row) => row.owner === "Alex")?.score).toBe("5");
   // Rename the matched unique field after apply, then retry the exact resolved payload:
   // idempotency recovery must succeed without re-querying the mutated match field.
-  await applyRecordImport(app.definition, context, {
-    ...input,
-    requestId: randomUUID(),
-    rows: [
-      { recordId: updatePreview.input.rows[0]!.recordId, values: { code: "import-1-renamed" } },
-    ],
-  });
+  const rename = await applyRecordImport(
+    app.definition,
+    context,
+    {
+      ...input,
+      requestId: randomUUID(),
+      rows: [
+        { recordId: updatePreview.input.rows[0]!.recordId, values: { code: "import-1-renamed" } },
+      ],
+    },
+    { preview: true },
+  );
+  await applyRecordImport(app.definition, context, rename.input);
   expect(await applyRecordImport(app.definition, context, updatePreview.input)).toEqual(
     updateSaved,
   );
@@ -158,7 +164,7 @@ test("batches unique text matches with the same temporal and policy results as s
  authorization: {
   roles:[{id:"editor",label:"Editor"}]
   grants:[
-    {role:"editor",model:"item",operations:["read"],read_fields:["$id","code","owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
+    {role:"editor",model:"item",operations:["read"],read_fields:["$id","$version","code","owner","score"],record:{kind:"actor_equals_field",field:"owner"}},
     {role:"editor",model:"item",operations:["create","update"],write_fields:["owner","code","score"],record:{kind:"all"}},
   ]
  }`,
@@ -209,7 +215,18 @@ test("batches unique text matches with the same temporal and policy results as s
   const expectedIds = prepareRecordImport(scopedApp.definition, seed).writes.map(
     (write) => write.new_record_id,
   );
-  await save([{ recordId: expectedIds[0]!, values: { code: "renamed" } }], later);
+  const rename = await applyRecordImport(
+    scopedApp.definition,
+    context,
+    {
+      ...seed,
+      requestId: randomUUID(),
+      asOf: later,
+      rows: [{ recordId: expectedIds[0]!, values: { code: "renamed" } }],
+    },
+    { preview: true },
+  );
+  await applyRecordImport(scopedApp.definition, context, rename.input);
   const otherActor = "somebody-else";
   const binding = await scopedApp.owner.query(
     "select kernel_bind_actor_membership($1::jsonb) result",
@@ -272,6 +289,7 @@ test("batches unique text matches with the same temporal and policy results as s
   expect(queries.splice(0)).toEqual([
     { field: "code", op: "in", value: keys.slice(0, 50) },
     { field: "code", op: "in", value: keys.slice(50) },
+    { field: "$id", op: "in", value: expectedIds },
   ]);
 
   const mixedRows = [
@@ -285,7 +303,7 @@ test("batches unique text matches with the same temporal and policy results as s
     ...expectedIds.slice(0, 75),
     ...Array(25).fill(undefined),
   ]);
-  expect(queries.splice(0)).toHaveLength(2);
+  expect(queries.splice(0)).toHaveLength(3);
 
   const replayOptions = { schemaRevisionId: mixed.schemaRevisionId };
   const applied = await applyRecordImport(
@@ -298,12 +316,11 @@ test("batches unique text matches with the same temporal and policy results as s
     await applyRecordImport(scopedApp.definition, observed, mixed.input, replayOptions),
   ).toEqual(applied);
   expect(queries).toHaveLength(0);
-  const originalInput = { ...mixed.input, matchBy: "code", rows: mixedRows };
-  expect(
-    (await applyRecordImport(scopedApp.definition, observed, originalInput, { preview: true }))
-      .input,
-  ).toEqual(mixed.input);
-  expect(queries.splice(0)).toHaveLength(2);
+  // A new preview sees the versions just written. Only the original input is an exact retry.
+  const fresh = await preview(mixedRows);
+  expect(fresh.input.rows[0]?.recordId).toBe(mixed.input.rows[0]?.recordId);
+  expect(fresh.input.rows[0]?.ifVersion).not.toBe(mixed.input.rows[0]?.ifVersion);
+  expect(queries.splice(0)).toHaveLength(3);
 
   await expect(
     preview([{ values: { code: keys[0]! } }, { values: { code: "hidden" } }]),
@@ -322,3 +339,131 @@ test("batches unique text matches with the same temporal and policy results as s
   ).rejects.toThrow(/Row 2: multiple records match Code/);
   expect(queries.splice(0)).toHaveLength(1);
 }, 90_000);
+
+test.each(["mainline", "draft"] as const)(
+  "%s refuses the whole import if a matched or explicit update changed since preview",
+  async (mode) => {
+    const context = human(app);
+    const asOf = "2026-12-01";
+    const code = randomUUID();
+    const seed = {
+      model: "item",
+      asOf,
+      requestId: randomUUID(),
+      rows: [{ values: { code, owner: "Original", score: "1" } }],
+    };
+    await applyRecordImport(app.definition, context, seed);
+    const recordId = prepareRecordImport(app.definition, seed).writes[0]!.new_record_id!;
+    const preview = (match: boolean) =>
+      applyRecordImport(
+        app.definition,
+        context,
+        {
+          ...seed,
+          requestId: randomUUID(),
+          ...(match ? { matchBy: "code" } : {}),
+          rows: [
+            { values: { code: randomUUID(), owner: "Would be created" } },
+            match ? { values: { code, score: "2" } } : { recordId, values: { score: "2" } },
+          ],
+        },
+        { preview: true, mode },
+      );
+    const matched = await preview(true);
+    const explicit = await preview(false);
+    const correction = await applyRecordImport(
+      app.definition,
+      context,
+      {
+        ...seed,
+        requestId: randomUUID(),
+        rows: [{ recordId, values: { owner: "Corrected" } }],
+      },
+      { preview: true },
+    );
+    await applyRecordImport(app.definition, context, correction.input);
+    for (const frozen of [matched, explicit]) {
+      await expect(
+        applyRecordImport(app.definition, context, frozen.input, {
+          mode,
+          schemaRevisionId: frozen.schemaRevisionId,
+        }),
+      ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+    }
+    const beforeRename = await preview(true);
+    const replacement = randomUUID();
+    await applyRecordImport(app.definition, context, {
+      ...seed,
+      requestId: randomUUID(),
+      rows: [
+        {
+          recordId,
+          ifVersion: beforeRename.input.rows[1]!.ifVersion,
+          values: { code: replacement },
+        },
+      ],
+    });
+    await expect(
+      applyRecordImport(app.definition, context, beforeRename.input, { mode }),
+    ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+    // Deleting the same subject invalidates a fresh preview too.
+    const doomed = await preview(false);
+    const data = createDataClient(app.definition, context) as unknown as {
+      item: { delete(id: string, options: unknown): Promise<unknown> };
+    };
+    await data.item.delete(recordId, {
+      effectiveStart: asOf,
+      idempotencyKey: randomUUID(),
+      ifVersion: doomed.input.rows[1]!.ifVersion,
+    });
+    await expect(
+      applyRecordImport(app.definition, context, doomed.input, { mode }),
+    ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+    const refused = [matched, explicit, beforeRename, doomed].map(({ input }) => input.requestId);
+    const receipts = await app.owner.query(
+      "select id from change_set where idempotency_key = any($1::text[])",
+      [refused],
+    );
+    expect(receipts.rows).toEqual([]);
+  },
+  60_000,
+);
+
+test("a readable match with a hidden version is never reclassified as a create", async () => {
+  const scoped = await install(
+    "restricted-import",
+    `
+ authorization: {
+  roles:[{id:"editor",label:"Editor"}]
+  grants:[
+    {role:"editor",model:"item",operations:["read"],read_fields:["$id","code","owner"],record:{kind:"all"}},
+    {role:"editor",model:"item",operations:["read"],read_fields:["$id","$version"],record:{kind:"actor_equals_field",field:"owner"}},
+    {role:"editor",model:"item",operations:["create","update"],write_fields:["owner","code"],record:{kind:"all"}},
+  ]
+ }`,
+  );
+  const context = human(scoped);
+  const input = {
+    model: "item",
+    asOf: "2026-12-01",
+    requestId: randomUUID(),
+    rows: [{ values: { owner: "a colleague", code: "unique" } }],
+  };
+  await applyRecordImport(scoped.definition, context, input);
+  const recordId = prepareRecordImport(scoped.definition, input).writes[0]!.new_record_id!;
+  for (const match of [true, false]) {
+    await expect(
+      applyRecordImport(
+        scoped.definition,
+        context,
+        {
+          ...input,
+          requestId: randomUUID(),
+          ...(match ? { matchBy: "code" } : {}),
+          rows: [{ ...(!match ? { recordId } : {}), values: { owner: "person", code: "unique" } }],
+        },
+        { preview: true },
+      ),
+    ).rejects.toThrow(/Check access/);
+  }
+}, 60_000);

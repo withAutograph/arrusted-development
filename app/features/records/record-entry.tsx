@@ -102,6 +102,7 @@ export function RecordEntry({
         return;
       }
       if ("error" in result) {
+        if (result.stale) setReview({ ...review, saveUncertain: undefined });
         setError(result.error);
         return;
       }
@@ -251,7 +252,7 @@ export function RecordEntry({
           onPreview={previewMappedCsvRecords}
           onSave={async ({ input, mode: saveMode, schemaRevisionId }) => {
             const result = await saveRecords(input as RecordImport, saveMode, schemaRevisionId);
-            if ("error" in result) return { ok: false, error: result.error };
+            if ("error" in result) return { ok: false, ...result };
             return { ok: true, count: result.count, changeSetId: result.changeSetId };
           }}
         />
