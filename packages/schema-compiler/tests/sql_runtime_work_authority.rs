@@ -29,6 +29,26 @@ fn approve(f: &mut Fixture, id: i64, actor: Option<&str>) -> Value {
 }
 
 #[test]
+fn drafter_can_stage_and_save_but_cannot_publish() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='drafter' where actor_id='human'").unwrap();
+    f.actor("human");
+    assert_ok(&f.create());
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":RECORD,"field_id":"score",
+        "value":{"type":"number","value":"21"}
+    }]})));
+    let saved = f.work(json!({"operation":"save","expected_revision":2,"request_id":"save"}));
+    assert_ok(&saved);
+    let id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    assert_error(&approve(&mut f, id, Some("human")), "authorization_denied");
+    assert_error(
+        &apply(&mut f, "mainline", "fixture", "human"),
+        "authorization_denied",
+    );
+}
+
+#[test]
 fn declared_policy_apply_uses_trusted_membership_independently_of_source() {
     // A scope that declares an authorization policy takes canonical authority
     // from the trusted principal/tenant/actor binding.

@@ -662,7 +662,7 @@ begin
           select coalesce(jsonb_agg(g#>>'{record,field}'), '[]'::jsonb) from jsonb_array_elements(captured->'grants') g
           where g#>>'{record,kind}' = 'actor_equals_field')) captured
       from (
-        select model_id, kernel_policy_capture_grants(policy, model_id, 'update') captured
+        select model_id, kernel_policy_capture_grants(policy || '{"draft_context":true}'::jsonb, model_id, 'update') captured
         from (select distinct p#>>'{change,model_id}' model_id from jsonb_array_elements(prepared) p) models
       ) captured_models
     ) models;

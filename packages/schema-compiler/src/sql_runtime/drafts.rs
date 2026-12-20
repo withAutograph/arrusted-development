@@ -285,6 +285,9 @@ begin
     return denied;
   end if;
 
+  if mode = 'manage' and cs.actor_id = request_actor then
+    policy := policy || '{"draft_context":true}'::jsonb;
+  end if;
   if mode in ('approve', 'revert') and kernel_request_is_agent(requested_app_id, requested_customer_id, request_actor) then
     return denied;
   end if;

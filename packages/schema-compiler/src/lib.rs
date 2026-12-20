@@ -85,6 +85,8 @@ pub struct AuthorizationGrantManifest {
     pub role: String,
     pub model: String,
     pub operations: Vec<AuthorizationOperation>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft_only: bool,
     #[serde(default)]
     pub read_fields: Vec<String>,
     #[serde(default)]
@@ -1159,6 +1161,16 @@ fn validate_authorization(
             || grant.operations.contains(&AuthorizationOperation::History);
         let writes = grant.operations.contains(&AuthorizationOperation::Create)
             || grant.operations.contains(&AuthorizationOperation::Update);
+        if grant.draft_only
+            && !writes
+            && !grant.operations.contains(&AuthorizationOperation::Delete)
+        {
+            return Err(CompileError::new(
+                "inapplicable_authorization_draft_only",
+                format!("{path}.draft_only"),
+                "draft_only requires create, update or delete permission",
+            ));
+        }
         if !grant.read_fields.is_empty() && !reads {
             return Err(CompileError::new(
                 "inapplicable_authorization_read_fields",

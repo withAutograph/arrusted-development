@@ -2539,6 +2539,9 @@ begin
       perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'scope', 'policy_activation_drift', 'policy classification changed while acquiring activation authority');
     end if;
     policy := policy_snapshot->'policy';
+    if request_mode = 'draft' then
+      policy := policy || '{"draft_context":true}'::jsonb;
+    end if;
     select id, schema into active_revision, active_schema
     from schema_revision where schema_revision.app_id = apply_runtime.app_id
       and schema_revision.customer_id = apply_runtime.customer_id

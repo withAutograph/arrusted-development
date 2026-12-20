@@ -71,6 +71,36 @@ fn compile(
 }
 
 #[test]
+fn draft_only_is_opt_in_and_requires_a_write_operation() {
+    let mut manifest = policy_manifest();
+    let original = compile(&manifest).unwrap().extras.authorization_policy;
+    manifest["authorization"]["grants"][0]["draft_only"] = json!(false);
+    let explicit = compile(&manifest).unwrap().extras.authorization_policy;
+    assert_eq!(
+        serde_json::to_value(&original).unwrap(),
+        serde_json::to_value(&explicit).unwrap()
+    );
+    assert!(!serde_json::to_string(&original)
+        .unwrap()
+        .contains("draft_only"));
+    manifest["authorization"]["grants"][0]["draft_only"] = json!(true);
+    let policy = compile(&manifest)
+        .unwrap()
+        .extras
+        .authorization_policy
+        .unwrap();
+    assert!(policy
+        .grants
+        .iter()
+        .any(|grant| grant.role == "writer" && grant.draft_only));
+    manifest["authorization"]["grants"][1]["draft_only"] = json!(true);
+    assert_eq!(
+        compile(&manifest).unwrap_err().code,
+        "inapplicable_authorization_draft_only"
+    );
+}
+
+#[test]
 fn normalizes_policy_for_all_supported_field_categories_and_declares_immutable_catalog() {
     let compiled = compile(&policy_manifest()).expect("policy manifest compiles");
     let policy = compiled
