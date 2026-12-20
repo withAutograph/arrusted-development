@@ -355,6 +355,33 @@ describe("draft-review canvas options", () => {
     }
   });
 
+  it("allows a custom renderer to format unchanged cells on single-model cards", async () => {
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    draft.records.push({
+      ...diff(1, "m_project", "f_budget", "90000").records[0]!,
+      record_id: "r-unchanged",
+      version_id: "v-unchanged",
+      fields: [],
+      after_tombstones_record: true,
+    });
+    const renderDiffCell = vi.fn<RenderDiffCell>((column, field) =>
+      field ? null : `No ${column.label} change`,
+    );
+    mount(fakeClient({ 1: draft }), {
+      config: { cardPerDraft: true },
+      surface: { renderDiffCell },
+    });
+
+    const row = await screen.findByRole("row", { name: /m_project:r-unchanged.*Delete record/ });
+    expect(within(row).getByText("No Budget change")).toBeTruthy();
+    expect(renderDiffCell).toHaveBeenCalledWith(
+      expect.objectContaining({ field_id: "f_budget" }),
+      null,
+      { operation: "delete" },
+    );
+    expect(renderDiffCell.mock.calls.every(([column]) => column.model_id === undefined)).toBe(true);
+  });
+
   it("lets a custom renderer mask a deletion's previous value", async () => {
     const draft = diff(1, "m_project", "f_budget", "120000");
     const ordinary = draft.records[0]!;
@@ -507,7 +534,7 @@ describe("draft-review canvas options", () => {
         grouped ? [projectSummary, summary(2, "mei")] : [projectSummary],
       );
       const renderDiffCell = vi.fn<RenderDiffCell>((column, field) =>
-        field?.after ? `${column.type}: ${field.after.value}` : null,
+        field?.after ? `${column.type}: ${field.after.value}` : `No ${column.label} change`,
       );
       mount(client, {
         config: {
@@ -572,6 +599,11 @@ describe("draft-review canvas options", () => {
         ...(grouped ? ["Actions"] : []),
       ]);
       expect(within(projectRow).getByText("number: 120000")).toBeTruthy();
+      expect(within(personRow).queryByText("No Budget change")).toBeNull();
+      expect(renderDiffCell).toHaveBeenCalledWith(
+        expect.objectContaining({ field_id: "f_budget", model_id: "m_project" }),
+        budget,
+      );
       expect(within(projectRow).getByText("text: Ready")).toBeTruthy();
       expect(within(projectRow).getByText("By rule: Milestone reached")).toBeTruthy();
       expect(within(projectRow).queryByText("number: Ready")).toBeNull();

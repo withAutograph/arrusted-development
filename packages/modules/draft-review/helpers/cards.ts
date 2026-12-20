@@ -129,8 +129,9 @@ export type CardStatus = "draft" | "published" | "rejected";
 
 export type ColumnSpec = {
   field_id: string;
-  // Present when this field ID has a separate column for each affected model.
+  // Limits this column's cells to the model on a mixed-model card.
   model_id?: ModelId;
+  // Disambiguates headers when several models share this field ID.
   model_label?: string;
   // Pulled from `field.label` in the schema — NEVER snake_case.
   label: string;
@@ -258,19 +259,16 @@ export function buildDraftCards(args: {
     changeType: ChangeType | null,
     records: ReadonlyArray<RecordDiff>,
   ): ColumnSpec[] => {
+    const firstModelId = records[0]?.model_id;
+    const mixedModels = records.some((record) => record.model_id !== firstModelId);
     const columns: ColumnSpec[] = [];
     for (const [id, modelIds] of columnModels(changeType, records)) {
+      const sharedFieldId = modelIds.size > 1;
       for (const modelId of modelIds) {
         const column = columnSpec(id, fieldsByModel.get(modelId)?.get(id));
-        columns.push(
-          modelIds.size > 1
-            ? {
-                ...column,
-                model_id: modelId,
-                model_label: modelsById.get(modelId)?.label ?? modelId,
-              }
-            : column,
-        );
+        if (mixedModels || sharedFieldId) column.model_id = modelId;
+        if (sharedFieldId) column.model_label = modelsById.get(modelId)?.label ?? modelId;
+        columns.push(column);
       }
     }
     return columns;
