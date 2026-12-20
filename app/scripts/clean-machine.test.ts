@@ -455,6 +455,21 @@ async function verifyFirstRun(
     await directPreview.getByRole("button", { name: "Apply records", exact: true }).click();
     await teammatePage.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
 
+    const tableUrl = teammatePage.url();
+    await teammatePage.getByRole("button", { name: "Open canvas", exact: true }).click();
+    await teammatePage.getByRole("gridcell", { name: directTitle, exact: true }).dblclick();
+    const beforeDemotion = teammatePage
+      .getByLabel("Title", { exact: true })
+      .filter({ visible: true })
+      .first();
+    const unsavedTitle = "Pending before role change";
+    await beforeDemotion.fill(unsavedTitle);
+    await beforeDemotion.press("Enter");
+    const dirtyCell = teammatePage.locator(".ag-cell-dirty").filter({ hasText: unsavedTitle });
+    await dirtyCell.hover();
+    await dirtyCell.getByRole("button", { name: "Revert", exact: true }).waitFor();
+    const stagedSessionUrl = teammatePage.url();
+    await teammatePage.goto(tableUrl);
     teammate.setRole("viewer");
     await teammatePage.reload();
     await teammatePage.getByRole("button", { name: "Open canvas", exact: true }).waitFor();
@@ -463,7 +478,17 @@ async function verifyFirstRun(
     );
 
     await teammatePage.getByRole("button", { name: "Open canvas", exact: true }).click();
-    await teammatePage.getByRole("gridcell", { name: directTitle, exact: true }).waitFor();
+    const viewerCell = teammatePage.getByRole("gridcell", { name: directTitle, exact: true });
+    await viewerCell.dblclick();
+    // The same gesture above opens the title editor for a writer.
+    const viewerEditor = teammatePage
+      .getByLabel("Title", { exact: true })
+      .filter({ visible: true });
+    expect(await viewerEditor.count()).toBe(0);
+    await viewerCell.waitFor();
+    await teammatePage.goto(stagedSessionUrl);
+    await dirtyCell.hover();
+    expect(await dirtyCell.getByRole("button", { name: "Revert", exact: true }).count()).toBe(0);
 
     await verifyReviewLifecycle(page, email, seedReview);
     expect(failures).toEqual([]);

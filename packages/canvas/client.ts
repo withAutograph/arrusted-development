@@ -172,7 +172,7 @@ export type CanvasDrafts = {
    * mode show Publish, Discard and Revert.
    */
   canApprove: boolean;
-  /** Whether to show draft discussion actions. Defaults to true when omitted. */
+  /** Whether to offer draft discussion and Canvas field edits. Defaults to true when omitted. */
   canDraft?: boolean;
   /** A draft author's display name from their actor id, when the host knows it. */
   authorName?: (actorId: string) => string | undefined;

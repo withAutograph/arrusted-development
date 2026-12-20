@@ -61,7 +61,7 @@ export function StagedEntry(props: {
   names: RecordNames;
   session: CanvasSession;
   busy: boolean;
-  onRevert: () => void;
+  onRevert?: () => void;
   /** Stages the user's replaced value again (shown when the agent replaced it). */
   onRestore?: () => void;
   /** Shows the entry's cell on the canvas. */
@@ -154,16 +154,18 @@ export function StagedEntry(props: {
           </div>
         )}
       </div>
-      <Button
-        aria-label={`Revert ${header} for ${record}`}
-        disabled={busy}
-        intent="ghost"
-        leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
-        size="xs"
-        onClick={onRevert}
-      >
-        Revert
-      </Button>
+      {onRevert && (
+        <Button
+          aria-label={`Revert ${header} for ${record}`}
+          disabled={busy}
+          intent="ghost"
+          leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
+          size="xs"
+          onClick={onRevert}
+        >
+          Revert
+        </Button>
+      )}
     </li>
   );
 }
@@ -187,6 +189,7 @@ export function StagedLog(props: {
   impact?: boolean;
 }) {
   const { client, session, onShow, focus, hidden = 0, impact = false } = props;
+  const canDraft = client.drafts?.canDraft !== false;
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -313,7 +316,7 @@ export function StagedLog(props: {
                     {agent ? `${formatTime(group.at)} · ` : ""}
                     {plural(group.entries.length, "change")}
                   </span>
-                  {agent ? (
+                  {agent && canDraft ? (
                     <Button
                       className="ml-auto shrink-0 whitespace-nowrap"
                       disabled={busy}
@@ -334,10 +337,14 @@ export function StagedLog(props: {
                       key={entryKey(entry)}
                       names={names}
                       session={session}
-                      onRestore={() =>
-                        void run(() => session.restore(entry), "Restored your value")
+                      onRestore={
+                        !canDraft
+                          ? undefined
+                          : () => void run(() => session.restore(entry), "Restored your value")
                       }
-                      onRevert={() => void run(() => session.unstage(entry, entry))}
+                      onRevert={
+                        !canDraft ? undefined : () => void run(() => session.unstage(entry, entry))
+                      }
                       onShow={onShow === undefined ? undefined : () => onShow(entry)}
                     />
                   ))}
@@ -347,7 +354,7 @@ export function StagedLog(props: {
           })}
         </div>
       )}
-      {agentCount > 0 ? (
+      {canDraft && agentCount > 0 ? (
         <div className="flex justify-end border-t border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-2)]">
           <Button
             disabled={busy}
@@ -370,7 +377,7 @@ export function StagedLog(props: {
             </Button>
           </div>
         }
-        open={confirming !== null}
+        open={canDraft && confirming !== null}
         size="sm"
         title={
           confirming?.kind === "turn"

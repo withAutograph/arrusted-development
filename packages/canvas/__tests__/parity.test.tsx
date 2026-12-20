@@ -656,6 +656,26 @@ describe("top bar", () => {
     });
     expect(document.querySelector("[data-as-of]")).toHaveAttribute("data-as-of", "2026-10-15");
   });
+
+  it("keeps prior changes visible to a Viewer without offering to save, restore or revert", async () => {
+    const memory = await parityMemory(parityLayout, undefined, { canApprove: false });
+    await agentReplacesYourEdit(memory);
+    mount({ ...memory.client, drafts: { ...memory.client.drafts!, canDraft: false } });
+    fireEvent.click(await screen.findByRole("button", { name: /Unsaved changes, [1-9]/ }));
+    expect(await screen.findByText(/Agent replaced your edit \(/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Save |Restore yours|Revert |Discard all)/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the session date to a Viewer without a picker", async () => {
+    const { client } = await parityMemory(parityLayout, undefined, { canApprove: false });
+    mount({ ...client, drafts: { ...client.drafts!, canDraft: false } });
+    const date = await screen.findByText("2026-10-01", { selector: "time" });
+    expect(date).toHaveAttribute("datetime", "2026-10-01");
+    expect(date.parentElement).toHaveTextContent("As of 2026-10-01");
+    expect(screen.queryByRole("button", { name: /As of:/ })).not.toBeInTheDocument();
+  });
 });
 
 describe("review fix batch", () => {

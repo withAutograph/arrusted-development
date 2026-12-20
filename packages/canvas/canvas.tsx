@@ -294,6 +294,8 @@ function CanvasView({
   review: { drafts: CanvasDrafts; controller: DraftReviewController } | null;
 }) {
   const header = session.session!;
+  const canDraft = client.drafts?.canDraft !== false;
+  const asOf = header.as_of.slice(0, 10);
   const handoff = useMemo(
     () => ({ sessionId: header.id, asOf: header.as_of, includePendingDrafts: showDrafts }),
     [header.id, header.as_of, showDrafts],
@@ -801,7 +803,7 @@ function CanvasView({
       />
     </PaneButton>
   );
-  const saveBar = (
+  const saveBar = !canDraft ? null : (
     <SaveBar
       beforeSave={beforeSave}
       draftsUnsupported={draftsUnsupported}
@@ -849,17 +851,23 @@ function CanvasView({
             )}
           </span>
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
-            <AsOfDatePill
-              size="sm"
-              value={header.as_of.slice(0, 10)}
-              onValueChange={(next) => {
-                if (next === header.as_of.slice(0, 10)) return;
-                void session.setAsOf(next).then((outcome) => {
-                  if (!outcome.ok)
-                    toast.warning(`The date was not changed. ${failureText(outcome)}`);
-                });
-              }}
-            />
+            {canDraft ? (
+              <AsOfDatePill
+                size="sm"
+                value={asOf}
+                onValueChange={(next) => {
+                  if (next === asOf) return;
+                  void session.setAsOf(next).then((outcome) => {
+                    if (!outcome.ok)
+                      toast.warning(`The date was not changed. ${failureText(outcome)}`);
+                  });
+                }}
+              />
+            ) : (
+              <span className="whitespace-nowrap text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
+                As of <time dateTime={asOf}>{asOf}</time>
+              </span>
+            )}
           </span>
           {compact || draftsUnsupported ? null : (
             <span

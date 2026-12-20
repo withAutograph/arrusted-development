@@ -1,7 +1,15 @@
 // The grid unit and record panel over the in-memory canvas client: rows over
 // the session, the staged layer, staging and reverting through the session,
 // the selection filter, paging, and opening a record.
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useMemo, useState } from "react";
 import type { WorkChange } from "@autograph/generated-app-runtime/data";
@@ -102,6 +110,51 @@ const entries = async (memory: Memory) =>
   (await memory.client.session.request({ operation: "entries", session_id: sessionId })).entries;
 
 describe("grid unit", () => {
+  it.each([false, true])(
+    "respects canDraft=%s for editing and pasting while browsing",
+    async (canDraft) => {
+      const memory = createMemoryCanvasClient({
+        definition: gridDefinition,
+        rows: gridRows(2),
+        session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+        drafts: { canApprove: false },
+      });
+      memory.client.drafts = { ...memory.client.drafts!, canDraft };
+      const user = userEvent.setup();
+      mount(memory);
+      await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent("Northwind"));
+
+      // AG Grid listens for touchstart in jsdom to set its internal cell focus.
+      cell(1, "f_client")!.focus();
+      fireEvent.touchStart(cell(1, "f_client")!);
+      const readClipboard = vi.spyOn(navigator.clipboard, "readText").mockResolvedValue("Acme");
+      await user.keyboard("{Control>}v{/Control}");
+      expect(readClipboard).toHaveBeenCalled();
+      if (canDraft) await waitFor(() => expect(cell(1, "f_client")).toHaveTextContent("Acme"));
+      else {
+        expect(await entries(memory)).toEqual([]);
+        expect(cell(1, "f_client")).toHaveTextContent("Northwind");
+      }
+      readClipboard.mockRestore();
+
+      await user.dblClick(cell(1, "f_client")!);
+      const editor = within(cell(1, "f_client")!).queryByRole("textbox");
+      expect(Boolean(editor)).toBe(canDraft);
+      if (editor !== null) await user.keyboard("{Escape}");
+
+      screen.getByRole("columnheader", { name: "Client" }).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() =>
+        expect(screen.getByRole("columnheader", { name: "Client" })).toHaveAttribute(
+          "aria-sort",
+          "ascending",
+        ),
+      );
+      await user.click(openOf(1)!);
+      expect(await screen.findByRole("heading", { name: "Billing migration" })).toBeInTheDocument();
+    },
+  );
+
   it("selects the rows another unit picked, again after its rows reload, loading the page that has them", async () => {
     // Pages of 5: project 12 is on the third page.
     const memory = gridMemory();
