@@ -59,7 +59,7 @@ describe("e2e-acceptance CLI & fixtures", () => {
     });
     expect(buildLiveAgentCommand("codex", "build it")).toEqual({
       command: "codex",
-      args: ["exec", "--full-auto", "build it"],
+      args: ["exec", "--sandbox", "workspace-write", "--ignore-user-config", "build it"],
     });
     expect(buildLiveAgentCommand("cursor", "build it")).toEqual({
       command: "cursor-agent",
