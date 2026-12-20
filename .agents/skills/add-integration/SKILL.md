@@ -63,6 +63,11 @@ const result = await importRecords(definition, context, {
 });
 ```
 
+- For a registered background agent, record the run and set the data context's
+  `sourceRef` to that run ID. Choose `mode: "draft"` unless the app allows
+  direct publication. For direct writes pass the configured `changeTypeId`
+  to `importRecords()`. Check that `agent_writes.allow_mainline` covers its
+  operations. Keep the run ID and change type stable across retries.
 - **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
 - **`result.status === "imported"`**: records committed cleanly. Write a `sync_log` entry including all required fields (`run_key`, `source`, `target_model`, `status: "imported"`, `ran_at`, `record_count: result.count`, `change_set_id: String(result.changeSetId)`) and update `connection.last_synced_at`.
 - **`result.status === "needs_mapping"`**: the upstream API added an unmapped column, dropped/blanked a required or `matchBy` column, introduced a new enum value, or failed relation lookup. **Never swallow or silently drop the batch.** Write a `sync_log` entry with all required fields (`run_key`, `source`, `target_model`, `status: "needs_mapping"`, `ran_at`, `drift_json: result`). Note that `drift_json` holds at most 10 `sampleRows` (which may contain PII from the source payload — treat `sync_log` accordingly) for mapping review; for non-replayable webhooks, durably store the complete paused batch (`records`, `asOf`, `mode`, `requestId`) before acknowledging the webhook so it can be replayed in full once the mapping is fixed.

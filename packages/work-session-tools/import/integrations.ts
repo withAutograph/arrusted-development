@@ -23,6 +23,8 @@ export type ImportRecordsInput = {
   asOf?: string;
   /** Commit mode. Defaults to `"mainline"` for automated syncs. */
   mode?: "mainline" | "draft";
+  /** App-configured change type for the kernel's agent_writes.allow_mainline policy. */
+  changeTypeId?: string;
   /** Optional deterministic UUID for idempotent webhook/cron retries. */
   requestId?: string;
   /**
@@ -293,9 +295,14 @@ export async function importRecords(
   if (mode !== "mainline" && mode !== "draft") {
     throw new WorkSessionToolInputError("Choose how to save the records.");
   }
+  const changeTypeId = input.changeTypeId;
+  if (changeTypeId !== undefined && (typeof changeTypeId !== "string" || !changeTypeId.trim())) {
+    throw new WorkSessionToolInputError("changeTypeId must be a non-empty string.");
+  }
   const previewPayload = {
     mapping: input.mapping,
     rows: input.records,
+    ...(changeTypeId === undefined ? {} : { changeTypeId }),
     asOf,
     mode,
     ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
@@ -346,13 +353,7 @@ export async function importRecords(
 
   let previewResult: Awaited<ReturnType<typeof previewMappedImport>>;
   try {
-    previewResult = await previewMappedImport(definition, context, {
-      mapping: input.mapping,
-      rows: input.records,
-      asOf,
-      mode,
-      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
-    });
+    previewResult = await previewMappedImport(definition, context, previewPayload);
   } catch (error) {
     // Caller/shape errors were validated above, so any WorkSessionToolInputError from
     // previewMappedImport represents row/mapping drift (e.g. blank required cell on create).
@@ -405,6 +406,7 @@ export async function importRecords(
   const receipt = await applyRecordImport(definition, context, previewResult.preview.input, {
     mode,
     schemaRevisionId: previewResult.preview.schemaRevisionId,
+    ...(changeTypeId === undefined ? {} : { changeTypeId }),
   });
 
   return {

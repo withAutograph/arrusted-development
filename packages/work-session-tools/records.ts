@@ -245,7 +245,12 @@ export async function applyRecordImport(
   definition: DataDefinition,
   context: DataContext,
   input: RecordImport,
-  options: { preview?: boolean; mode?: "mainline" | "draft"; schemaRevisionId?: string } = {},
+  options: {
+    preview?: boolean;
+    mode?: "mainline" | "draft";
+    schemaRevisionId?: string;
+    changeTypeId?: string;
+  } = {},
 ) {
   const {
     model,
@@ -326,7 +331,9 @@ export async function applyRecordImport(
       schema_revision_id: schemaRevisionId,
       actor_id: db.actorId,
       source_kind: db.sourceKind,
+      ...(db.sourceRef === undefined ? {} : { source_ref: db.sourceRef }),
       mode: options.mode ?? "mainline",
+      ...(options.changeTypeId === undefined ? {} : { change_type_id: options.changeTypeId }),
       idempotency_key: input.requestId,
       writes,
     };

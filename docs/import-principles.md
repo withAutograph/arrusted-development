@@ -42,6 +42,13 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
     required or `matchBy` columns, unknown enum values, or relation lookup drift
     return `{ status: "needs_mapping", ... }` with `sampleRows` ready to open in
     `<DataImporter />`.
+  - For a registered background agent, pass the recorded run ID as `sourceRef`
+    on the trusted data context. Preview and Save use that reference for
+    attribution. The integration's `source` names the feed and cannot identify
+    the agent run. Use `mode: "draft"` for review. To publish directly, supply
+    the app's `changeTypeId` to `importRecords()`. The schema must allow that
+    change type and operation in `agent_writes.allow_mainline`. Reuse the
+    same run, change type, request ID, date and records for an exact retry.
   - Opt-in CUE schema templates and optional `savedMappings` / `onSaveMapping`
     props on `<DataImporter />` keep starter `app/schema/app.cue` domain-only
     until an app opts in (guided by `.agents/skills/add-integration/SKILL.md`).
