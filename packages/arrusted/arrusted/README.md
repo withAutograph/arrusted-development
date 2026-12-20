@@ -185,6 +185,76 @@ The generic `/api/apply` route accepts mainline writes only. The starter's sign-
 
 **Recovery in app mode.** Migration still creates restore points. Automatic `migrate:undo` is unavailable. Stop and drain writers, preserve a recoverable copy of the current database, restore into an isolated target with matching code, and synchronize current memberships, including revocations. Verify access and data before switching traffic. Later writes require separate recovery.
 
+#### Mount Review in an existing React app
+
+Pass the active schema and the current viewer's review permission from your app. Supply record and relation names from reads authorized for that viewer. For a relation, resolve the target model using the source model and field. Use a neutral label when a name is unavailable.
+
+```tsx
+import { createFetchKernelClient, type Schema } from "arrusted/client";
+import {
+  DraftReviewSurface,
+  ToastProvider,
+  useDraftReview,
+  type RelationLabelLookup,
+} from "arrusted/ui";
+
+const client = createFetchKernelClient("/review");
+
+type ReviewProps = {
+  schema: Schema;
+  primaryModel: string;
+  canReview: boolean;
+  recordName: (modelId: string, recordId: string) => string | undefined;
+  relationName: RelationLabelLookup;
+};
+
+export function ExistingAppReview(props: ReviewProps) {
+  return (
+    <ToastProvider>
+      <Review {...props} />
+    </ToastProvider>
+  );
+}
+
+function Review({ schema, primaryModel, canReview, recordName, relationName }: ReviewProps) {
+  const controller = useDraftReview({
+    client,
+    scope: { appId: schema.app_id, customerId: schema.customer_id },
+    schema,
+    primaryModel,
+    defaultChangeTypeId: "",
+    cardPerDraft: true,
+    compactActions: true,
+  });
+
+  return (
+    <DraftReviewSurface
+      controller={controller}
+      readOnly={!canReview}
+      renderPrimaryCell={(row) => recordName(row.model_id, row.record_id) ?? "Record"}
+      relationLabel={(fieldId, key, modelId) => relationName(fieldId, key, modelId) ?? "Related record"}
+    />
+  );
+}
+```
+
+With Tailwind CSS v4, import `arrusted/ui/styles.css` before `tailwindcss` in your global stylesheet. Without Tailwind, import `arrusted/ui/styles.css` directly. For the optional Preflight reset, import `arrusted/ui/base.css` first.
+
+Implement these same-origin routes using `operationsFor` with the current verified session. Return the generated read results directly as JSON and return `{ ok: true }` after a successful decision. Return a non-success HTTP status with a safe `code` and `message` when a request fails.
+
+| Method and path | Generated operation |
+| --- | --- |
+| `GET /review/api/drafts` | `operations.drafts.list()` |
+| `POST /review/api/diff` | `operations.drafts.diff(id)` |
+| `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds: ["user", "agent", "revert"] })` |
+| `POST /review/api/draft/approve` | `operations.drafts.approve(id)` |
+| `POST /review/api/draft/discard` | `operations.drafts.discard(id, { reason })` |
+| `POST /review/api/revert` | `operations.drafts.revert(id, { idempotencyKey })` |
+
+Validate `change_set_id` as a positive safe integer for `id` and validate any optional discard `reason` as text. Derive the revert key on the server from the verified actor and proposal ID, and reuse it for retries. Scope every operation to the app and customer selected by the server. Apply your usual request protections.
+
+The `readOnly` prop hides controls. In the runtime's `authorize` callback, check the viewer's access to draft reads (`drafts.list`, `drafts.diff`) and Published history (`drafts.recentActivity`). Extend the walkthrough's approval check to authorize `drafts.approve`, `drafts.discard`, and `drafts.revert` individually.
+
 This completes the existing-app recipe. The next step applies to the starter path.
 
 ### 3. Wire Next.js Config, CSS, and Routes
