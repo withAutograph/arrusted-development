@@ -38,7 +38,8 @@ export type AcceptanceScenario = {
   v2AddedModel: string;
   v2AddedField: { model: string; field: string };
   liveDomainKeywords: string[];
-  customSectionPath: string;
+  customSectionRoute: string;
+  customSectionLabel: string;
   customSectionPageTsx: string;
   csvImport: AcceptanceCsvImportSpec;
 };
@@ -149,7 +150,8 @@ manifest: #AppManifest & {
 \t]
 }
 `,
-    customSectionPath: "app/(sections)/pipeline/page.tsx",
+    customSectionRoute: "pipeline",
+    customSectionLabel: "Pipeline",
     customSectionPageTsx: `import { Suspense } from "react";
 import Link from "next/link";
 import { createOperations } from "../../../.generated/release/data-operations";
@@ -320,7 +322,8 @@ manifest: #AppManifest & {
 \t]
 }
 `,
-    customSectionPath: "app/(sections)/production/page.tsx",
+    customSectionRoute: "production",
+    customSectionLabel: "Production",
     customSectionPageTsx: `import { Suspense } from "react";
 import Link from "next/link";
 import { createOperations } from "../../../.generated/release/data-operations";

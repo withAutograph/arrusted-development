@@ -533,6 +533,31 @@ function queryRuntimeModelState(
   return JSON.parse(lastLine) as RuntimeModelState;
 }
 
+export function installAcceptanceCustomSection(appDir: string, scenario: AcceptanceScenario): void {
+  const sectionsDir = path.join(appDir, "app/(sections)");
+  const layoutPath = path.join(sectionsDir, "layout.tsx");
+  const layout = readFileSync(layoutPath, "utf8");
+  const { customSectionRoute, customSectionLabel, customSectionPageTsx } = scenario;
+  const link = `<Link href="/${customSectionRoute}">${customSectionLabel}</Link>`;
+  const updatedLayout = layout.replace(
+    /(<nav aria-label="Main">[\s\S]*?)(\n([ \t]*)<\/nav>)/u,
+    (_match, nav, closing, indent) => `${nav}\n${indent}  ${link}${closing}`,
+  );
+  if (updatedLayout === layout) {
+    throw new Error(
+      `Could not add the ${customSectionLabel} link: main navigation missing in ${layoutPath}`,
+    );
+  }
+
+  const sectionDir = path.join(sectionsDir, customSectionRoute);
+  mkdirSync(sectionDir, { recursive: true });
+  writeFileSync(path.join(sectionDir, "page.tsx"), customSectionPageTsx, {
+    encoding: "utf8",
+    flag: "wx",
+  });
+  writeFileSync(layoutPath, updatedLayout, "utf8");
+}
+
 export async function runAcceptanceScenario(
   scenario: AcceptanceScenario,
   options: {
@@ -670,9 +695,8 @@ export async function runAcceptanceScenario(
       runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
       checks.push("schema-only replacement compile + typecheck");
 
-      const sectionAbsPath = path.join(appDir, scenario.customSectionPath);
-      mkdirSync(path.dirname(sectionAbsPath), { recursive: true });
-      writeFileSync(sectionAbsPath, scenario.customSectionPageTsx, "utf8");
+      installAcceptanceCustomSection(appDir, scenario);
+      checks.push("custom section page + navigation");
 
       runCommand("git", ["add", "."], { cwd: appDir });
       runCommand("git", ["commit", "-m", "feat: v1 domain schema and section"], { cwd: appDir });
