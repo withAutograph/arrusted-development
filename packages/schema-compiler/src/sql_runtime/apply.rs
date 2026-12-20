@@ -78,6 +78,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         function("kernel_apply_snapshot(jsonb,jsonb)", SNAPSHOT_SQL),
         function(
+            "kernel_apply_read_baseline(text,text,text,uuid,date,boolean)",
+            READ_BASELINE_SQL,
+        ),
+        function(
             "kernel_apply_validate_lookup_alias_reservations(text,text,text,uuid,jsonb,jsonb,jsonb)",
             VALIDATE_LOOKUP_ALIAS_RESERVATIONS_SQL,
         ),
@@ -1930,6 +1934,50 @@ end;
 $kernel_apply$;
 "#;
 
+const READ_BASELINE_SQL: &str = r#"
+create or replace function kernel_apply_read_baseline(
+  scoped_app_id text,
+  scoped_customer_id text,
+  subject_model_id text,
+  subject_record_id uuid,
+  as_of date,
+  is_lookup boolean
+)
+returns jsonb language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare
+  baseline jsonb;
+begin
+  if is_lookup then
+    select to_jsonb(v) || jsonb_build_object('__applied_order', cs.applied_order) into baseline
+    from lookup_version v join change_set cs
+      on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+     and cs.status='mainline' and cs.applied_order is not null
+    where v.record_id=subject_record_id and v.app_id=scoped_app_id
+      and v.customer_id=scoped_customer_id and v.model_id=subject_model_id
+      and v.stage='mainline' and v.effective_start <= as_of
+      and (v.effective_end is null or v.effective_end >= as_of)
+    order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,
+      cs.applied_order desc,v.id desc limit 1;
+  else
+    execute format(
+      'select to_jsonb(v) || jsonb_build_object(''__applied_order'', cs.applied_order)
+       from %I v join change_set cs
+         on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
+        and cs.status=''mainline'' and cs.applied_order is not null
+       where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3
+         and v.stage=''mainline'' and v.effective_start <= $4
+         and (v.effective_end is null or v.effective_end >= $4)
+       order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,
+         cs.applied_order desc,v.id desc limit 1',
+      kernel_apply_identifier(kernel_apply_identifier(subject_model_id) || '_version')
+    ) into baseline using subject_record_id, scoped_app_id, scoped_customer_id, as_of;
+  end if;
+  return baseline;
+end
+$kernel$;
+"#;
+
 const VALIDATE_LOOKUP_ALIAS_RESERVATIONS_SQL: &str = r#"
 create or replace function kernel_apply_validate_lookup_alias_reservations(
   requested_app_id text,
@@ -3014,24 +3062,9 @@ begin
     lock_map := lock_map || jsonb_build_object(model_id || ':' || record_id, jsonb_build_object('model_id', model_id, 'record_id', record_id));
 
     -- Capture the predecessor before locking; it is re-read after the canonical lock set.
-    if is_lookup then
-      select to_jsonb(v) || jsonb_build_object('__applied_order',cs.applied_order) into row_json
-      from lookup_version v join change_set cs
-        on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
-       and cs.status='mainline' and cs.applied_order is not null
-      where v.record_id=apply_runtime.record_id and v.app_id=apply_runtime.app_id
-        and v.customer_id=apply_runtime.customer_id and v.model_id=apply_runtime.model_id
-        and v.stage='mainline' and v.effective_start <= apply_runtime.effective_start
-        and (v.effective_end is null or v.effective_end >= apply_runtime.effective_start)
-      order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,
-        cs.applied_order desc,v.id desc limit 1;
-    else
-      query_sql := format(
-        'select to_jsonb(v) || jsonb_build_object(''__applied_order'',cs.applied_order) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id and cs.status=''mainline'' and cs.applied_order is not null where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1',
-        version_table
-      );
-      execute query_sql using record_id, app_id, customer_id, effective_start into row_json;
-    end if;
+    row_json := kernel_apply_read_baseline(
+      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+    );
     baseline_map := baseline_map || jsonb_build_object(write_index::text, coalesce(row_json, 'null'::jsonb));
 
     -- Check source identity visibility before resolving relations. The write
@@ -3264,29 +3297,11 @@ begin
     select value into model from jsonb_array_elements(active_schema->'models') item(value)
     where value->>'id'=model_id;
     is_lookup := model->>'kind'='lookup';
-    if is_lookup then
-      version_table := 'lookup_version';
-    else
-      model_identifier := kernel_apply_identifier(model_id);
-      version_table := quote_ident(kernel_apply_identifier(model_identifier || '_version'));
-    end if;
     record_id := (subject_map->>write_index::text)::uuid;
     effective_start := (write->>'effective_start')::date;
-    if is_lookup then
-      select to_jsonb(v) || jsonb_build_object('__applied_order',cs.applied_order) into rechecked_json
-      from lookup_version v join change_set cs
-        on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id
-       and cs.status='mainline' and cs.applied_order is not null
-      where v.record_id=apply_runtime.record_id and v.app_id=apply_runtime.app_id
-        and v.customer_id=apply_runtime.customer_id and v.model_id=apply_runtime.model_id
-        and v.stage='mainline' and v.effective_start <= apply_runtime.effective_start
-        and (v.effective_end is null or v.effective_end >= apply_runtime.effective_start)
-      order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,
-        cs.applied_order desc,v.id desc limit 1;
-    else
-      execute format('select to_jsonb(v) || jsonb_build_object(''__applied_order'',cs.applied_order) from %s v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id and cs.status=''mainline'' and cs.applied_order is not null where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.stage=''mainline'' and v.effective_start <= $4 and (v.effective_end is null or v.effective_end >= $4) order by v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc limit 1', version_table)
-        using record_id, app_id, customer_id, effective_start into rechecked_json;
-    end if;
+    rechecked_json := kernel_apply_read_baseline(
+      app_id, customer_id, model_id, record_id, effective_start, is_lookup
+    );
     if (not policy_declared or installer_seed) and write->>'expected_version_id' is not null then
       expected_version_id := (write->>'expected_version_id')::uuid;
       if (rechecked_json->>'id')::uuid is distinct from expected_version_id
