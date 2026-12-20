@@ -127,10 +127,11 @@ function CanvasBody({
   // (under the staged values) unless the person turns them off or drafts are unsupported.
   const [showDrafts, setShowDrafts] = useState(true);
   const effectiveShowDrafts = !draftsUnsupported && showDrafts;
-  const reads = useMemo(() => {
-    const base = withPendingDrafts(client, effectiveShowDrafts);
-    return draftsUnsupported ? { ...base, drafts: undefined } : base;
-  }, [client, effectiveShowDrafts, draftsUnsupported]);
+  // Keep viewer permissions available to every unit even when Review is unavailable.
+  const reads = useMemo(
+    () => withPendingDrafts(client, effectiveShowDrafts),
+    [client, effectiveShowDrafts],
+  );
 
   // The person's selection, as presence the agent reads: debounced, at most
   // 200 targets, and only what names records (a chart bar names none).
@@ -394,7 +395,7 @@ function CanvasView({
     }
     setMode(next);
   };
-  const sessionDrafts = useSessionDrafts(client, client.drafts, header.id);
+  const sessionDrafts = useSessionDrafts(client, review?.drafts, header.id);
   const recordName = useRecordNames(
     client,
     session,
@@ -981,10 +982,10 @@ function CanvasView({
                       }))}
                       label="Open comments"
                     />
-                    {client.drafts === undefined ? null : (
+                    {review === null ? null : (
                       <SessionDraftThreads
                         client={client}
-                        drafts={client.drafts}
+                        drafts={review.drafts}
                         saved={sessionDrafts.saved}
                         session={session}
                         unitTitle={titleOf}
