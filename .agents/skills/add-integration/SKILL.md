@@ -81,8 +81,9 @@ If the app uses `sync_log`, include `run_key`, `source`, `target_model`, `ran_at
 When `sync_log` is present, add a small section page (e.g. `app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
 
 - Show the column names, one-based row numbers and reasons. A batch-level issue can have no row numbers.
-- For an authorized operator, load the saved mapping and build `initialSource` for `<DataImporter />` from a copy of the host’s batch. Supply a file name, the source headers and string cells. Use `""` for missing or null values, `JSON.stringify` for objects and arrays, and `String` for other values.
-- Save the corrected mapping via `onSaveMapping` and process the original, unmodified batch once.
+- Let an authorized operator correct the saved mapping. For a paused job, only the host job may write records. If you reuse `<DataImporter />`, save the mapping via `onSaveMapping`. Keep the ordinary record Save disconnected here. Its required `onSave` callback should return `{ ok: false, error: "Save the mapping and resume the job." }` without writing.
+- Build `initialSource` from a display copy with a file name, source headers and string cells. Use `""` for missing or null values and `String(value)` for enum and relation lookups, matching the job. For other cells, serialize objects and arrays with `JSON.stringify` and use `String(value)` for scalars.
+- Resume the paused job once with the corrected mapping, the original batch and its saved delivery options.
 
 ## 5. Verify before finishing
 
