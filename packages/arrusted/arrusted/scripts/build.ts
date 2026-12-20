@@ -69,6 +69,7 @@ for (const file of [
 }
 cpSync(path.join(repoRoot, ".agents/skills"), path.join(starterAssetsDir, ".agents/skills"), {
   recursive: true,
+  filter: (src) => path.basename(src) !== "storybook-visual-qa",
 });
 
 // Build the MIT community-only Canvas MCP App HTML bundle and copy into assets/.

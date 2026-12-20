@@ -2,7 +2,7 @@
 
 The shapes below follow `schema/app.cue` and `#AppManifest` /
 `#ModelManifest` / `#FieldManifest` in
-`packages/schema-compiler/cue/app-manifest.cue`. When in doubt, read that file;
+`node_modules/arrusted/assets/app-manifest.cue`. When in doubt, read that file;
 compiler errors are the final word.
 
 ## The file

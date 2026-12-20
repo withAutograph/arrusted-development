@@ -1750,7 +1750,7 @@ Apps install CSV and recurring integration imports through the public
 `arrusted/import`, `arrusted/import/server`, and `arrusted/import/ui` exports
 (backed by `packages/work-session-tools/import/` and `packages/canvas/data-importer.tsx`),
 plus the MCP App `open_importer` door over `/api/canvas`. Legacy
-`@autograph/csv-workspace` was removed in `#115`; see `docs/import-principles.md`
+`@autograph/csv-workspace` was removed in `#125`; see `docs/import-principles.md`
 for the current contract.
 
 In scopes that declare an authorization policy, canonical writes and receipt
