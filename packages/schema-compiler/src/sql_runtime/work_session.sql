@@ -37,7 +37,10 @@ declare
   removed jsonb := '[]';
   extra jsonb := '{}';
   policy jsonb;
-  grants jsonb;
+  delete_model jsonb;
+  predecessor jsonb;
+  policy_values jsonb;
+  read_fields jsonb;
   -- Staging and canvas edits (stage, unstage, discard_source, discard_turn,
   -- update) are last-write-wins: no request id, revision or receipt, so a
   -- human and an agent editing at once both land. Every other mutation keeps
@@ -298,8 +301,20 @@ begin
       end if;
       policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
       if policy is not null and policy <> 'null'::jsonb then
-        grants := kernel_policy_capture_grants(policy || '{"draft_context":true}'::jsonb, request->>'model_id', 'delete');
-        if not kernel_policy_grants_record_allowed(grants, '[]'::jsonb, canonical->'policy_values') then
+        -- Delete covers every populated field. The working overlay reads only selected fields.
+        select value into delete_model from jsonb_array_elements(schema_json->'models')
+          where value->>'id' = request->>'model_id';
+        predecessor := kernel_apply_read_baseline(request->>'app_id', request->>'customer_id',
+          request->>'model_id', (request->>'record_id')::uuid, (session->>'as_of')::date, delete_model->>'kind' = 'lookup');
+        if predecessor->>'id' is distinct from canonical->>'version_id' then
+          raise exception 'revision_conflict: deletion target changed';
+        end if;
+        policy_values := kernel_apply_policy_record_values(kernel_apply_snapshot(predecessor, delete_model),
+          predecessor->'custom_fields', predecessor->'metadata', predecessor->'many_relations');
+        read_fields := kernel_policy_required_read_fields('delete', '[]', policy_values, predecessor->'metadata');
+        if not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
+            request->>'model_id', 'delete', '[]', policy_values)
+          or not kernel_policy_record_allowed(policy, request->>'model_id', 'read', read_fields, policy_values) then
           raise exception 'authorization_denied: staged deletion is not authorized';
         end if;
       end if;
@@ -711,9 +726,9 @@ begin
       select kernel_work_entry(to_jsonb(d)) into entry from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
         and d.model_id = request->>'model_id' and d.record_id = kernel_work_uuid(request->>'record_id');
-      extra := case when entry is null and op = 'unstage_delete'
-        then jsonb_build_object('removed', jsonb_build_array(jsonb_build_object(
-          'model_id', request->>'model_id', 'record_id', request->>'record_id')))
+      extra := case when op = 'unstage_delete'
+        then jsonb_build_object('removed', case when entry is not null then '[]'::jsonb else jsonb_build_array(jsonb_build_object(
+          'model_id', request->>'model_id', 'record_id', request->>'record_id')) end)
         else jsonb_build_object('deletion', entry) end;
     end if;
     -- A replay returns only what a fresh authorized read would: every target

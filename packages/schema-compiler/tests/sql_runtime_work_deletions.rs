@@ -116,7 +116,10 @@ fn private_deletion_preserves_live_data_and_cannot_be_saved_by_an_older_client()
     assert_eq!(f.work(deletion("unstage_delete", 2, "undo")), undone);
     let restaged = f.work(deletion("stage_delete", 3, "restage"));
     assert_ok(&restaged);
-    assert_eq!(f.work(deletion("unstage_delete", 2, "undo")), restaged);
+    let retry = f.work(deletion("unstage_delete", 2, "undo"));
+    assert_ok(&retry);
+    assert_eq!(retry["data"], json!({"revision":4,"removed":[]}));
+    assert_eq!(f.work(deletion("stage_delete", 3, "restage")), restaged);
     assert_eq!(f.query(json!({"kind":"list"})), before);
 }
 
@@ -161,6 +164,15 @@ fn editing_a_field_does_not_confer_permission_to_delete_the_record() {
 
 #[test]
 fn a_draft_only_delete_grant_can_stage_but_cannot_delete_live_data() {
+    check_delete_grant(true);
+}
+
+#[test]
+fn a_delete_grant_cannot_stage_the_removal_of_hidden_values() {
+    check_delete_grant(false);
+}
+
+fn check_delete_grant(all_fields: bool) {
     let Some(mut f) = Fixture::new() else { return };
     f.client
         .batch_execute("reset session authorization")
@@ -180,6 +192,18 @@ fn a_draft_only_delete_grant_can_stage_but_cannot_delete_live_data() {
         .as_array_mut()
         .unwrap()
         .push(json!("delete"));
+    if all_fields {
+        grant["read_fields"] = json!([
+            "$id",
+            "$version",
+            "owner",
+            "score",
+            "secret",
+            "rate",
+            "parent",
+            "custom_score"
+        ]);
+    }
     // Keep the isolated fixture's policy artifacts consistent when extending its grant.
     let hash: String = f
         .client
@@ -229,7 +253,13 @@ fn a_draft_only_delete_grant_can_stage_but_cannot_delete_live_data() {
         ),
         "authorization_denied",
     );
-    assert_ok(&f.work(deletion("stage_delete", 1, "draft-only-delete")));
+    let staged = f.work(deletion("stage_delete", 1, "draft-only-delete"));
+    if !all_fields {
+        assert_error(&staged, "authorization_denied");
+        assert_eq!(f.work(json!({"operation":"get"}))["data"]["revision"], 1);
+        return;
+    }
+    assert_ok(&staged);
     let state = f.work(json!({"operation":"get"}));
     assert_ok(&state);
     assert_eq!(state["data"]["deletions"][0]["record_id"], RECORD);
