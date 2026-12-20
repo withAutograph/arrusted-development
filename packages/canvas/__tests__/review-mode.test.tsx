@@ -426,12 +426,17 @@ describe("Review mode", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Drafts (2)" }));
     const beforeFailure = counts();
-    post.mockRejectedValueOnce(new Error("approval refused"));
+    post.mockRejectedValueOnce({ code: "authorization_denied", message: "approval refused" });
     fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Approve draft" }));
     fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Confirm approve" }));
     await screen.findByText(/Approve failed:.*approval refused/);
     expect(memory.changeSetStatus(mei)).toBe("draft");
-    expect(counts()).toEqual(beforeFailure);
+    const afterFailure = {
+      drafts: beforeFailure.drafts + 1,
+      published: beforeFailure.published + 1,
+      rejected: beforeFailure.rejected + 1,
+    };
+    expect(counts()).toEqual(afterFailure);
 
     // A successful action still refreshes both visited histories. If one
     // refresh fails, the toast reports the write as completed with a warning.
@@ -446,9 +451,9 @@ describe("Review mode", () => {
     expect(screen.queryByRole("button", { name: "Confirm approve" })).toBeNull();
     expect(screen.getByRole("radio", { name: "Drafts (1)" })).toBeTruthy();
     const afterAction = {
-      drafts: beforeFailure.drafts + 1,
-      published: beforeFailure.published + 1,
-      rejected: beforeFailure.rejected + 1,
+      drafts: afterFailure.drafts + 1,
+      published: afterFailure.published + 1,
+      rejected: afterFailure.rejected + 1,
     };
     expect(counts()).toEqual(afterAction);
     post.mockImplementation(postJson);

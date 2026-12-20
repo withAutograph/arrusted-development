@@ -84,7 +84,7 @@ bunx arrusted migrate
 
 #### Use your existing sign-in to submit and review a draft
 
-Keep your existing login and tables. Reserve an empty, dedicated PostgreSQL database for Arrusted on the same server or another server. Set `MIGRATION_DATABASE_URL` to its owner login and `APP_DATABASE_URL` to a separate restricted login named `acme_runtime` for this example. Give the app process only the restricted Arrusted URL. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset. Have `pg_dump` on your migration runner's PATH for local restore points.
+Keep your existing login and tables. For app-managed identity, reserve an empty PostgreSQL database for this one Arrusted app. Apps sharing an Arrusted database use the default Better Auth setup with a separate `AUTH_SCHEMA` per app. Set `MIGRATION_DATABASE_URL` to its owner login and `APP_DATABASE_URL` to a separate restricted login named `acme_runtime` for this example. Give the app process only the restricted Arrusted URL. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset. Have `pg_dump` on your migration runner's PATH for local restore points.
 
 For a hosted database, set `sslmode=verify-full` explicitly on `APP_DATABASE_URL`. The generated runtime below passes that URL to the PostgreSQL driver unchanged. Migration normalizes its own connection settings only.
 

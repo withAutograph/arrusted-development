@@ -80,47 +80,105 @@ describe("useDraftReview: approval refusals", () => {
   const refusal = (code: string, message: string) =>
     Object.assign(new Error(message), { envelope: { code, message, details: [] } });
 
+  it.each([
+    ["onDiscard", "/api/draft/discard", "replaced", false],
+    ["onPublish", "/api/draft/approve", "lost", false],
+    ["onRevert", "/api/revert", "lost", true],
+  ] as const)(
+    "%s refreshes once after a %s decision response",
+    async (action, endpoint, outcome, reloadFails) => {
+      const client = makeFakeClient();
+      let pending = [42];
+      let attempts = 0;
+      client.getJson.mockImplementation(async () => {
+        if (attempts && reloadFails) throw new Error("offline");
+        return pending.map((id) => ({ id, schema_revision_id: 1 }));
+      });
+      client.postJson.mockImplementation(async (path: string) => {
+        if (path === "/api/diff") return { records: [] };
+        if (path !== endpoint) return [];
+        attempts++;
+        if (outcome === "replaced") {
+          throw refusal("draft_status_conflict", "This draft was replaced.");
+        }
+        pending = [];
+        throw new TypeError("connection lost after commit");
+      });
+      const schema = makeStubSchema();
+      const { result } = renderHook(
+        () =>
+          useDraftReview({
+            client,
+            scope: { appId: "hc", customerId: "demo" },
+            schema,
+            primaryModel: "position",
+            defaultChangeTypeId: "position_update",
+            compactActions: true,
+          }),
+        { wrapper: ToastProvider },
+      );
+      const ids = () => result.current.drafts.data.map(({ draft }) => draft.id);
+      await waitFor(() => expect(ids()).toEqual([42]));
+      // Another reviewer replaced the draft after the list loaded.
+      if (outcome === "replaced") pending = [43];
+      const before = countCalls(client);
+      await act(async () => {
+        expect(await result.current[action](42)).toBe(false);
+      });
+      expect(attempts).toBe(1);
+      expect(countCalls(client).draftsReloads).toBe(before.draftsReloads + 1);
+      if (!reloadFails) expect(ids()).toEqual(pending);
+      expect(document.body.textContent).toContain(
+        outcome === "replaced" ? "This draft was replaced." : "Could not confirm",
+      );
+      if (reloadFails) expect(document.body.textContent).toContain("Reload");
+      expect(document.body.textContent).not.toContain("Approved draft.");
+    },
+  );
+
   const stale = refusal("stale_draft", detail);
   it.each([
     {
       via: "Canvas",
       compactActions: true,
       error: stale,
-      pending: true,
       expected: "before you approve a revision",
     },
     {
       via: "Canvas",
       compactActions: false,
       error: stale,
-      pending: true,
       expected: "before you publish a revision",
     },
     {
       via: "fetch",
       compactActions: true,
       error: stale.envelope,
-      pending: true,
       expected: "before you approve a revision",
     },
     {
       via: "fetch",
       compactActions: false,
       error: stale.envelope,
-      pending: true,
       expected: "before you publish a revision",
     },
     {
       via: "message only",
       compactActions: true,
       error: new Error("stale_draft"),
-      expected: "Approve failed: stale_draft",
+      expected: "Could not confirm",
+    },
+    {
+      via: "gateway error",
+      compactActions: true,
+      error: { code: "http_error", message: "Bad gateway", details: [] },
+      expected: "Could not confirm",
     },
     {
       via: "unknown outcome",
       compactActions: false,
       error: refusal("outcome_unknown", "No response"),
-      expected: "Publish failed: No response",
+      expected: "Could not confirm",
     },
     {
       via: "access refusal",
@@ -128,7 +186,7 @@ describe("useDraftReview: approval refusals", () => {
       error: refusal("authorization_denied", "Not allowed"),
       expected: "Approve failed: Not allowed",
     },
-  ])("$via shows $expected", async ({ compactActions, error, expected, pending = false }) => {
+  ])("$via shows $expected", async ({ compactActions, error, expected }) => {
     const client = makeFakeClient();
     client.postJson.mockImplementation(async (path: string) => {
       if (path === "/api/draft/approve") throw error;
@@ -152,7 +210,7 @@ describe("useDraftReview: approval refusals", () => {
     });
     await waitFor(() => expect(document.body.textContent).toContain(expected));
     expect(document.body.textContent).not.toContain(detail);
-    expect(document.body.textContent?.includes("still pending")).toBe(pending);
+    expect(document.body.textContent).not.toContain("still pending");
     expect(
       client.postJson.mock.calls.filter(([path]) => path === "/api/draft/approve"),
     ).toHaveLength(1);
