@@ -454,6 +454,12 @@ const draft = await agentOps.apply({
   to `$version` on updated records. Discard older unsent previews and preview
   again. Resolve any uncertain saves before upgrading. Creates take no version.
   Ordinary generated update and delete operations still accept optional guards.
+- **Scheduled jobs that retry.** `importRecords()` is for one-off sends.
+  Repeating it can return `idempotency_conflict` even with the same request ID,
+  because the first save changed the record version. Use `previewMappedImport`
+  once. Persist the resolved input, schema revision, mode, change type and run
+  ID on your job record before dispatch. Use `applyRecordImport` with that exact
+  request and the same actor and run on every attempt.
 
 - Rebuild with the 0.3 CLI and run `arrusted migrate` once, even if the model
   definitions are unchanged. Migrate before using the updated importer so the

@@ -4,7 +4,6 @@ import type {
   DataDefinition,
   DataField,
   DataModel,
-  DataSession,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { maxImportRows } from "./import/csv";
@@ -33,6 +32,9 @@ function buildWorkspaceWrites(draft: WorkspaceDraft): RowVersionWrite[] {
     clear_fields: [...row.clearFields],
   }));
 }
+
+/** Version visibility is independent of whether the source columns are mapped. */
+export class ImportVersionUnavailable extends WorkSessionToolInputError {}
 
 export type RecordImportRow = {
   values: Record<string, unknown>;
@@ -258,57 +260,6 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
   };
 }
 
-// Resolve identity before asking for $version. A narrower read grant can hide a
-// matched row in the version query. Such a row must never become a create.
-async function previewVersions(
-  db: DataSession,
-  query: Record<string, unknown>,
-  rows: RecordImportRow[],
-  writes: RowVersionWrite[],
-  original: RecordImportRow[],
-  matchField?: DataField,
-) {
-  const pending = rows.flatMap((row, index) =>
-    row.recordId && !row.ifVersion ? [{ id: row.recordId, index }] : [],
-  );
-  const explicit = pending.filter(({ index }) => original[index]!.recordId);
-  const matched = pending.filter(({ index }) => !original[index]!.recordId);
-  const read = async (batch: typeof pending, field?: DataField) => {
-    if (!batch.length) return;
-    const where: { field: string; op: string; value: unknown }[] = [
-      { field: "$id", op: "in", value: batch.map(({ id }) => id) },
-    ];
-    // Check the key in the same read as its version. Let PostgreSQL compare
-    // scalar keys (e.g. equivalent numeric spellings) just as it did at match.
-    const textKey = field?.type === "text" && !field.aliasOf;
-    const key = (index: number) => matchFilterValue(field!, writes[index]!.values?.[field!.id]);
-    if (field && !textKey) where.push({ field: field.id, op: "eq", value: key(batch[0]!.index) });
-    const result = (await db.call("kernel_data_query", {
-      ...query,
-      where,
-      select: ["$id", "$version", ...(textKey ? [field.id] : [])],
-      limit: batch.length,
-    })) as { record_id: string; version_id?: string; values?: Record<string, FieldValue> }[];
-    const byId = new Map(result.map((row) => [row.record_id, row]));
-    for (const { id, index } of batch) {
-      const row = byId.get(id);
-      if (
-        !row?.version_id ||
-        !uuidPattern.test(row.version_id) ||
-        (textKey && row.values?.[field.id]?.value !== key(index))
-      )
-        throw new WorkSessionToolInputError(
-          `Row ${index + 1}: cannot confirm the matched record and version. Check read access and preview again.`,
-        );
-      rows[index]!.ifVersion = row.version_id;
-      writes[index]!.expected_version_id = row.version_id;
-    }
-  };
-  await read(explicit);
-  if (matchField?.type === "text" && !matchField.aliasOf) await read(matched, matchField);
-  else for (const match of matched) await read([match], matchField);
-}
-
 /** Member write composition. The host supplies authority; the kernel enforces the actor boundary. */
 export async function applyRecordImport(
   definition: DataDefinition,
@@ -401,8 +352,53 @@ export async function applyRecordImport(
       }
       writes = resolved;
     }
-    if (options.preview)
-      await previewVersions(db, query, resolvedRows, writes, preparedInput.rows, matchField);
+    // Match first. A narrower $version grant must not hide an update and
+    // turn it into a create. Read the key with its version so a rename during
+    // preview cannot pair an old key with a new version.
+    if (options.preview) {
+      const pending = resolvedRows.flatMap((row, index) =>
+        row.recordId && !row.ifVersion ? [{ id: row.recordId, index }] : [],
+      );
+      const readVersions = async (batch: typeof pending, field?: DataField) => {
+        if (!batch.length) return;
+        // Scalar lookups keep the kernel's equality rules (e.g. 12 and 12.0).
+        const textKey = field?.type === "text" && !field.aliasOf;
+        const where: { field: string; op: string; value: unknown }[] = [
+          { field: "$id", op: "in", value: batch.map(({ id }) => id) },
+        ];
+        if (field && !textKey)
+          where.push({
+            field: field.id,
+            op: "eq",
+            value: matchFilterValue(field, writes[batch[0]!.index]!.values?.[field.id]),
+          });
+        const versions = (await db.call("kernel_data_query", {
+          ...query,
+          where,
+          select: ["$id", "$version", ...(textKey ? [field.id] : [])],
+          limit: batch.length,
+        })) as { record_id: string; version_id?: string; values?: Record<string, FieldValue> }[];
+        const byId = new Map(versions.map((row) => [row.record_id, row]));
+        for (const { id, index } of batch) {
+          const row = byId.get(id);
+          if (!row?.version_id || !uuidPattern.test(row.version_id))
+            throw new ImportVersionUnavailable(
+              `Row ${index + 1}: cannot read the record version on this date. Check access and preview again.`,
+            );
+          if (textKey && row.values?.[field.id]?.value !== writes[index]!.values?.[field.id]?.value)
+            throw new ImportVersionUnavailable(
+              `Row ${index + 1}: the match key changed. Preview the rows again.`,
+            );
+          resolvedRows[index]!.ifVersion = row.version_id;
+          writes[index]!.expected_version_id = row.version_id;
+        }
+      };
+      await readVersions(pending.filter(({ index }) => preparedInput.rows[index]!.recordId));
+      const matched = pending.filter(({ index }) => !preparedInput.rows[index]!.recordId);
+      if (matchField?.type === "text" && !matchField.aliasOf)
+        await readVersions(matched, matchField);
+      else for (const row of matched) await readVersions([row], matchField);
+    }
     const request = {
       schema_revision_id: schemaRevisionId,
       actor_id: db.actorId,

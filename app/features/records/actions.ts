@@ -28,7 +28,8 @@ function validationFailure(error: unknown): { error: string } {
     }
     if (envelope.code === "authorization_denied") {
       return {
-        error: "Check that you can read the records and their versions and save these changes.",
+        error:
+          "You do not have permission to complete this import. Check your access before trying again.",
       };
     }
     if (envelope.code === "idempotency_conflict") {

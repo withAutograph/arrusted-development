@@ -451,7 +451,7 @@ function FrameImporter(props: {
             return {
               ok: false,
               error: stale
-                ? "A record changed or was deleted after preview. Edit the mapping and preview the rows again."
+                ? "A record changed or was deleted after preview. Preview the rows again before saving."
                 : res.error.message,
             };
           }

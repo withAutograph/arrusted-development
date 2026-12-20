@@ -46,9 +46,13 @@ When `import_mapping` exists in the schema, load saved mappings for the active t
 - `onSaveMapping` upserts `{ name, source, target_model: mapping.model, mapping_json: mapping, last_used_at }` into `import_mapping` via the generated data client and returns `{ ok: true, saved }` or `{ ok: false, error }`.
 - Leave `savedMappings` / `onSaveMapping` omitted when `import_mapping` is not in the schema — `<DataImporter />` automatically hides the saved-mapping controls.
 
-## 3. Sync external records with `importRecords()`
+## 3. Choose the delivery path
 
-Use `importRecords()` from `arrusted/import/server` in webhook routes (`app/api/integrations/<provider>/route.ts`) and scheduled pull scripts (`scripts/sync-<provider>.ts`):
+For webhooks and scheduled jobs that retry, follow the [prepared delivery example](../../../docs/import-principles.md#retry-a-scheduled-delivery).
+Persist the resolved input, schema revision, mode, change type and run ID on the host's job record before sending. Use `applyRecordImport` on that same submission for every attempt. Never re-preview after an uncertain reply.
+
+
+For a one-off send, use `importRecords()` from `arrusted/import/server`. It previews again on each call, so passing a request ID alone cannot guarantee replay.
 
 ```ts
 import { importRecords } from "arrusted/import/server";
@@ -57,7 +61,7 @@ const result = await importRecords(definition, context, {
   table: "contact",
   source: "stripe_customers",
   records: batch, // 1..100 raw source objects per batch
-  mapping: savedMapping.mapping, // should set `matchBy` to an `is_unique` field for idempotent upserts
+  mapping: savedMapping.mapping, // use a stable unique match field for updates
   requestId: deterministicBatchUuid, // optional UUID derived per batch (e.g. UUIDv5 of runId + batchIndex), never shared across batches
   mode: "mainline", // or "draft" if a human must approve every sync batch
 });

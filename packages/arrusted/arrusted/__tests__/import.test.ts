@@ -652,9 +652,17 @@ describe("arrusted/import/server previewMappedImport", () => {
 
     // 6. Existing-record partial update via matchBy succeeds when a mapped required column is absent.
     const existingRecordId = "11111111-1111-4111-8111-111111111111";
+    let version: string | undefined = "11111111-1111-4111-8111-111111111112";
     const partialDbCall = vi.fn(async (op: string) => {
       if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "11" };
-      if (op === "kernel_data_query") return [{ record_id: existingRecordId }];
+      if (op === "kernel_data_query")
+        return [
+          {
+            record_id: existingRecordId,
+            version_id: version,
+            values: { email: { type: "text", value: "ada@acme.io" } },
+          },
+        ];
       if (op === "kernel_validate_change_set_dry_run") return { id: 101 };
       if (op === "kernel_apply_writes" || op === "kernel_apply_change_set") return { id: 103 };
       return [];
@@ -669,21 +677,25 @@ describe("arrusted/import/server previewMappedImport", () => {
           call: partialDbCall,
         }),
     };
-    const partialUpdate = await importRecords(testDefinition, partialContext, {
-      table: "contact",
-      source: "stripe_customers",
-      records: [{ Email: "ada@acme.io" }],
-      mapping: {
-        model: "contact",
-        columns: { Name: "full_name", Email: "email" },
-        matchBy: "email",
-      },
-      asOf: "2026-12-17",
-    });
-    expect(partialUpdate).toMatchObject({
+    const sendPartial = () =>
+      importRecords(testDefinition, partialContext, {
+        table: "contact",
+        source: "stripe_customers",
+        records: [{ Email: "ada@acme.io" }],
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name", Email: "email" },
+          matchBy: "email",
+        },
+        asOf: "2026-12-17",
+      });
+    expect(await sendPartial()).toMatchObject({
       status: "imported",
       count: 1,
     });
+
+    version = undefined;
+    await expect(sendPartial()).rejects.toThrow(/cannot read the record version/);
 
     // 7. Caller/programming errors (including non-serializable BigInt / circular rows) still throw upfront.
     await expect(

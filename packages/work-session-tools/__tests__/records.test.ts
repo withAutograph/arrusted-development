@@ -137,6 +137,32 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(writes[1]?.record_key).toBeUndefined();
     expect(writes[1]?.new_record_id).toBeTruthy();
   });
+  test("does not pair a stale match key with a newer version during preview", async () => {
+    const fake = fakeContext(({ operation, input: request }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation !== "kernel_data_query") throw new Error("unexpected write");
+      const versionRead = (request.select as string[]).includes("$version");
+      return [
+        {
+          record_id: input.requestId,
+          version_id: version,
+          values: { code: { type: "text", value: versionRead ? "E18" : "E17" } },
+        },
+      ];
+    });
+    await expect(
+      applyRecordImport(
+        uniqueDefinition,
+        fake.context,
+        {
+          ...input,
+          matchBy: "code",
+          rows: [{ values: { code: "E17", owner: "Ada" } }],
+        },
+        { preview: true },
+      ),
+    ).rejects.toThrow(/match key changed/);
+  });
   test.each(["truncated", "unusable projection"])(
     "uses row lookups for a %s text key batch and excludes explicit IDs",
     async (failure) => {
@@ -213,8 +239,17 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       if (operation !== "kernel_data_query") return { id: 42 };
       const [filter] = callInput.where as { op: string; value: unknown }[];
       if ((callInput.select as string[]).includes("$version")) {
-        expect(callInput.where).toContainEqual({ field: "score", op: "eq", value: "12" });
-        return [{ record_id: existingId, version_id: version }];
+        expect(callInput.where).toEqual([
+          { field: "$id", op: "in", value: [existingId] },
+          { field: "score", op: "eq", value: "12" },
+        ]);
+        return [
+          {
+            record_id: existingId,
+            version_id: version,
+            values: { score: { type: "number", value: "12" } },
+          },
+        ];
       }
       expect(filter?.op).toBe("eq");
       return filter?.value === "12" ? [{ record_id: existingId }] : [];

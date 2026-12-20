@@ -1,6 +1,6 @@
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
 import { WorkSessionToolInputError } from "../labels";
-import { applyRecordImport } from "../records";
+import { applyRecordImport, ImportVersionUnavailable } from "../records";
 import { maxImportRows } from "./csv";
 import {
   editableImportFields,
@@ -25,7 +25,7 @@ export type ImportRecordsInput = {
   mode?: "mainline" | "draft";
   /** App-configured change type for the kernel's agent_writes.allow_mainline policy. */
   changeTypeId?: string;
-  /** Optional deterministic UUID for idempotent webhook/cron retries. */
+  /** Optional delivery UUID. Retrying this helper repeats preview and can change the request. */
   requestId?: string;
   /**
    * When `true` (default), incoming non-empty keys absent from `mapping.columns`
@@ -230,10 +230,11 @@ function findMissingColumnAndMatchDrift(
 }
 
 /**
- * Provider-neutral server helper for recurring syncs, webhooks, and cron jobs.
+ * One-shot import. For retryable jobs, persist previewMappedImport's resolved
+ * input, revision and save options before dispatch and replay with applyRecordImport.
  *
  * Reuses the exact same `ImportMapping` and `previewMappedImport` pipeline as CSV uploads:
- * - Valid mappings commit automatically via `applyRecordImport` (idempotent on `requestId`).
+ * - Valid mappings commit automatically via `applyRecordImport`.
  * - Unmapped new fields, unknown enum values, missing/ambiguous relations, or schema drift
  *   return `{ status: "needs_mapping", ... }` with `sampleRows` ready to open in `<DataImporter />`
  *   instead of failing silently.
@@ -355,8 +356,7 @@ export async function importRecords(
   try {
     previewResult = await previewMappedImport(definition, context, previewPayload);
   } catch (error) {
-    // Caller/shape errors were validated above, so any WorkSessionToolInputError from
-    // previewMappedImport represents row/mapping drift (e.g. blank required cell on create).
+    if (error instanceof ImportVersionUnavailable) throw error;
     if (error instanceof WorkSessionToolInputError) {
       const priorityIndices = new Set<number>();
       for (const match of error.message.matchAll(/\b[Rr]ow\s+(\d+)\b/gu)) {

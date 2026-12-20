@@ -394,14 +394,35 @@ test.each(["mainline", "draft"] as const)(
       ]);
       expect(receipt.rows).toEqual([]);
     }
-    const refreshed = await preview(true);
-    const save = () =>
-      applyRecordImport(app.definition, context, refreshed.input, {
-        mode,
-        schemaRevisionId: refreshed.schemaRevisionId,
-      });
-    const saved = await save();
-    expect(await save()).toEqual(saved);
+    const beforeRename = await preview(true);
+    const replacement = randomUUID();
+    await applyRecordImport(app.definition, context, {
+      ...seed,
+      requestId: randomUUID(),
+      rows: [
+        {
+          recordId,
+          ifVersion: beforeRename.input.rows[1]!.ifVersion,
+          values: { code: replacement },
+        },
+      ],
+    });
+    await expect(
+      applyRecordImport(app.definition, context, beforeRename.input, { mode }),
+    ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+    // Deleting the same subject invalidates a fresh preview too.
+    const doomed = await preview(false);
+    const data = createDataClient(app.definition, context) as unknown as {
+      item: { delete(id: string, options: unknown): Promise<unknown> };
+    };
+    await data.item.delete(recordId, {
+      effectiveStart: asOf,
+      idempotencyKey: randomUUID(),
+      ifVersion: doomed.input.rows[1]!.ifVersion,
+    });
+    await expect(
+      applyRecordImport(app.definition, context, doomed.input, { mode }),
+    ).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
   },
   60_000,
 );
@@ -441,6 +462,6 @@ test("a readable match with a hidden version is never reclassified as a create",
         },
         { preview: true },
       ),
-    ).rejects.toThrow(/Check read access/);
+    ).rejects.toThrow(/Check access/);
   }
 }, 60_000);
