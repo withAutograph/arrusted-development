@@ -42,12 +42,7 @@ generated starter policy, provision people offline before deployment.
 
 - For a new owner, run `bun run people add <email> --org <appId> --role approver`.
 - For a new teammate, run `bun run people add <email> --org <appId>` to
-  inherit the default installed by `bun run migrate`. It defaults to Drafter.
-  To change it, set `APP_KERNEL_ROLE` in the environment running the migration.
-  Setting it only on the deployed web server leaves the installed default
-  unchanged. Changing the default also affects existing teammates who
-  inherit it. Before migrating, check the auth database for members of this organization with a null `arrusted_roles` column
-  and assign explicit roles to anyone who should keep their current access.
+  inherit the installed default (Drafter unless configured otherwise).
   To assign Drafter explicitly, add `--role member`.
 - If the owner already belongs to the organization, skip creation. To change
   their access, use `bun run people set-role <email> --org <appId> --role approver`
@@ -56,6 +51,17 @@ generated starter policy, provision people offline before deployment.
 
 If the schema has no authorization policy, omit `--role` for everyone and
 skip role assignment. For a custom policy, use the role IDs it declares.
+
+For a custom default, set `APP_KERNEL_ROLE` in the migration environment
+on every run, including repeat migrations. Setting it only on the web
+server has no effect on the installed default. Omitting it selects `member`.
+Migration fails if a custom policy does not declare that role.
+
+Changing the default also changes access for existing teammates who inherit
+it. In the auth database, check this organization's `member` rows where
+`arrusted_roles` is null. If the column is missing, first migrate with the
+old default. Assign explicit roles with `people set-role` to anyone who
+should keep their access before migrating with the new default.
 
 The add command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
