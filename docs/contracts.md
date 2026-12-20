@@ -1743,7 +1743,8 @@ defaults to Better Auth and retains existing schema digests. With
 restricted runtime principal and reconciles declared non-human actors.
 The application owns authentication and human membership updates. The
 coordinator installs no Better Auth tables, grants or membership trigger.
-Declared non-human actors cannot take over an active or inactive human ID.
+Apps allocate distinct IDs for humans and declared actors. Migration
+rejects a declared actor ID already held by an active or inactive human.
 A stable app-managed marker occupies the ledger's existing `auth_hash`
 field. An apply or retry with a different identity source must stop before
 changing the database. A missing provider package never selects the mode.

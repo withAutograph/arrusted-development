@@ -206,10 +206,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   if (mode === "undo") {
     if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
     if (explicitRelease) throw new Error("--release is not valid with undo.");
-    const result = await undo({
-      databaseUrl,
-      ...(force ? { force: true } : {}),
-    });
+    const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
     console.log(
       `Database and applied-schema record restored (source commit ${result.sourceCommit}).`,
     );

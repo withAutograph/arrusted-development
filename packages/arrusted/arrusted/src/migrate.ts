@@ -878,6 +878,12 @@ export async function migrate(
         throw new Error(
           "Identity mode differs from the installed database. Use the original ARRUSTED_IDENTITY setting. Switching identity sources requires an explicit migration.",
         );
+      if (
+        previous &&
+        (previous.schema.app_id !== artifact.schema.app_id ||
+          previous.schema.customer_id !== artifact.schema.customer_id)
+      )
+        throw new Error("A deployment cannot change its application or organization identity.");
       if (appManaged) {
         if (!input.runtimeRole?.trim())
           throw new Error("App-managed identity requires runtimeRole. Set APP_DATABASE_URL.");
@@ -950,12 +956,6 @@ export async function migrate(
         }
         return { applied: false, schemaHash: previous.schema_hash };
       }
-      if (
-        previous &&
-        (previous.schema.app_id !== artifact.schema.app_id ||
-          previous.schema.customer_id !== artifact.schema.customer_id)
-      )
-        throw new Error("A deployment cannot change its application or organization identity.");
       if (previous && previous.auth_hash !== authHash)
         throw new Error(
           "The Auth package schema changed. An Auth upgrade plan is required; this migration has not changed the database.",
@@ -977,11 +977,7 @@ export async function migrate(
       const id = randomUUID();
       const restores =
         input.restorePoints ?? restorePointsFromEnvironment(defaultRestorePointsDirectory());
-      const restorePoint = await restores.create({
-        databaseUrl: url,
-        id,
-        ...(appManaged ? { identity: "app" } : {}),
-      });
+      const restorePoint = await restores.create({ databaseUrl: url, id });
       await client.query("begin");
       try {
         await installGeneratedAppRuntime({
@@ -1163,9 +1159,8 @@ async function reconcileNonHumanActors(
   }
 
   if (currentIds.size > 0) {
-    // Membership keys omit actor kind. Serialize the collision check with
-    // membership sync, including concurrent inserts for previously unused IDs.
-    await client.query("lock table public.kernel_actor_membership in share row exclusive mode");
+    // A membership key omits actor kind. Catch existing human IDs before
+    // reconciling declarations. Apps must allocate distinct IDs at source.
     const collision = await client.query(
       `select 1 from public.kernel_actor_membership
        where principal_name=$1::name and app_id=$2 and customer_id=$3
@@ -1662,10 +1657,7 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
     if (!databaseUrl) throw new Error("MIGRATION_DATABASE_URL is required.");
     if (command === "undo") {
       if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
-      const result = await undo({
-        databaseUrl,
-        ...(force ? { force: true } : {}),
-      });
+      const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
       console.log(
         `Database and applied-schema record restored. Revert the schema source to ${result.sourceCommit}.${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""}`,
       );
