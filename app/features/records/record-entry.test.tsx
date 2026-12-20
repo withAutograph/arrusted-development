@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 function open() {
-  render(<RecordEntry models={definition.models} initialDate="2026-11-19" />);
+  render(<RecordEntry canApplyDirectly models={definition.models} initialDate="2026-11-19" />);
   fireEvent.click(screen.getByText("Add records or import CSV"));
   mocks.preview.mockImplementation(async (input) => ({ input, schemaRevisionId: "12" }));
 }
@@ -70,7 +70,7 @@ test("CSV column mapping previews mapped fields and optional is_unique matchBy w
       ],
     },
   ];
-  render(<RecordEntry models={modelsWithUnique} initialDate="2026-11-19" />);
+  render(<RecordEntry canApplyDirectly models={modelsWithUnique} initialDate="2026-11-19" />);
   fireEvent.click(screen.getByText("Add records or import CSV"));
   mocks.previewMapped.mockImplementation(async (input) => {
     const rows = [{ values: { owner: "Jane", code: "person-1" } }];

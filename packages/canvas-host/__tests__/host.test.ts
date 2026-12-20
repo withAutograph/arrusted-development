@@ -9,6 +9,7 @@ import type { DataDefinition } from "@autograph/generated-app-runtime/data";
 import type { PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import type { WorkSessionListener } from "../work-session-events";
 import {
+  createCanvasAgentSession,
   createCanvasHost,
   runtimeFromDatabaseUrl,
   type CanvasAgentBinding,
@@ -66,7 +67,7 @@ const header = (owner: string) => ({
 type Call = { kind: "read" | "action"; options: CanvasDataOptions; payload?: unknown };
 
 /** A host over fake adapters whose viewer, roles and kernel answers the test sets. */
-function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}) {
+function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewer?: string } = {}) {
   const state = {
     actorId: "person" as string | null,
     roles: new Map<string, string[]>([
@@ -76,6 +77,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
     ]),
     /** Session reads that answer before the approver role is revoked. */
     revokeApproverAfter: Number.POSITIVE_INFINITY,
+    rolesAfterFirstRead: undefined as string[] | undefined,
     sessionReads: 0,
     calls: [] as Call[],
     kernel: [] as { operation: string; input: Record<string, unknown> }[],
@@ -91,6 +93,8 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
     state.sessionReads += 1;
     if (state.actorId === null) throw boundary("auth_required", 401);
     let roles = state.roles.get(state.actorId) ?? [];
+    if (state.sessionReads === 1 && state.rolesAfterFirstRead !== undefined)
+      state.roles.set(state.actorId, state.rolesAfterFirstRead);
     if (state.sessionReads > state.revokeApproverAfter)
       roles = roles.filter((role) => role !== "approver");
     if (roles.length === 0) throw boundary("app_access_required", 403);
@@ -128,8 +132,11 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
             if (operation === "kernel_work_session" && input.operation === "get") {
               if (actorId !== state.sessionOwner)
                 throw new Error("authorization_denied: the session is its owner's");
-              return header(actorId);
+              return input.overlay === false
+                ? header(actorId)
+                : { ...header(actorId), overlay: [] };
             }
+            if (operation === "kernel_data_query") return [];
             if (operation === "kernel_read_active_schema_revision") {
               return { schema_revision_id: "5" };
             }
@@ -147,6 +154,10 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
               return { revision: 2, change_set: null, cleared: true };
             if (operation === "kernel_work_session" && input.operation === "update")
               return { revision: 3 };
+            if (operation === "kernel_work_session" && input.operation === "stage")
+              return { revision: 4, entries: [], removed: [] };
+            if (operation === "kernel_work_session" && input.operation === "presence")
+              return { targets: 0 };
             return { ok: true };
           },
         }),
@@ -156,7 +167,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat } = {}
   const host = createCanvasHost({
     appId: "canvas-host",
     definition,
-    roles: { member: "member", approver: "approver" },
+    roles: { member: "member", approver: "approver", viewer: options.viewer },
     data: {
       session,
       read: async (options, run) => {
@@ -316,6 +327,68 @@ describe("refusals", () => {
       refusal("app_access_required"),
     );
     expect(state.calls).toEqual([]);
+  });
+
+  test("a configured viewer reads and arranges an owned session without changing its working data", async () => {
+    const { host, state } = harness({ viewer: "viewer" });
+    state.roles.set("person", ["viewer"]);
+    await expect(host.sessions.get(sessionId)).resolves.toMatchObject({ id: sessionId });
+    await expect(reads(host).list("item", { asOf: "2026-01-01" })).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(reads(host).threads("get", { change_set_id: 1 })).resolves.toMatchObject({
+      ok: true,
+      value: { can_resolve: false },
+    });
+    await expect(host.mutations.createSession(newSession())).resolves.toMatchObject({ ok: true });
+    for (const input of [
+      { operation: "update", patch: { layout: { units: [] } } },
+      { operation: "presence", selection: [] },
+    ])
+      await expect(
+        host.mutations.session({ ...input, session_id: sessionId }),
+      ).resolves.toMatchObject({
+        ok: true,
+      });
+    expect(state.calls.every((call) => call.options.requiredRole === "viewer")).toBe(true);
+
+    state.calls = [];
+    state.kernel = [];
+    for (const input of [
+      { operation: "stage", changes: [] },
+      { operation: "save", expected_revision: 3, request_id: requestId },
+      { operation: "thread_reply", thread_id: "t", message: "Hi" },
+      { operation: "update", patch: { layout: { units: [] }, as_of: "2026-01-01" } },
+    ])
+      await expect(host.mutations.session({ ...input, session_id: sessionId })).resolves.toEqual(
+        refusal("authorization_denied"),
+      );
+    const thread = { change_set_id: 1, thread_id: "t", request_id: requestId };
+    await expect(host.mutations.threads("reply", { ...thread, message: "Hi" })).resolves.toEqual(
+      refusal("authorization_denied"),
+    );
+    await expect(host.mutations.threads("resolve", thread)).resolves.toEqual(
+      refusal("authorization_denied"),
+    );
+    await expect(
+      host.mutations.drafts("/api/draft/approve", { change_set_id: 1 }),
+    ).resolves.toEqual(refusal("authorization_denied"));
+    expect(state.calls).toEqual([]);
+    expect(state.kernel).toEqual([]);
+  });
+
+  test("a member downgraded after initial authorization cannot finish the write or retry it as viewer", async () => {
+    const { host, state } = harness({ viewer: "viewer" });
+    state.rolesAfterFirstRead = ["viewer"];
+    const stage = { operation: "stage", session_id: sessionId, changes: [] };
+    await expect(host.mutations.session(stage)).resolves.toEqual(refusal("app_access_required"));
+    await expect(host.mutations.session(stage)).resolves.toEqual(refusal("authorization_denied"));
+    expect(state.kernel).toEqual([]);
+    await expect(host.sessions.get(sessionId)).resolves.toMatchObject({ id: sessionId });
+
+    state.roles.set("person", ["viewer", "member"]);
+    await expect(host.mutations.session(stage)).resolves.toMatchObject({ ok: true });
+    expect(state.calls.at(-1)?.options.requiredRole).toBe("member");
   });
 
   test("a member reads every draft, diff, activity and author, but may not act on drafts", async () => {
@@ -874,6 +947,22 @@ describe("routes", () => {
     expect(await response.json()).toMatchObject({ error: { code: "unavailable" } });
   });
 
+  test("an MCP binding without role checks is refused on a viewer-configured host", async () => {
+    const close = vi.fn(async () => {});
+    const contextForTurn = vi.fn(() => {
+      throw new Error("unexpected context");
+    });
+    const { host } = harness({
+      viewer: "viewer",
+      agent: { open: async () => ({ grantId: "g", contextForTurn, close }) },
+    });
+    const response = await mcp(host);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "app_access_required" } });
+    expect(close).toHaveBeenCalledOnce();
+    expect(contextForTurn).not.toHaveBeenCalled();
+  });
+
   test("the app's bearer verification answers refusals and opens the grant", async () => {
     const opened: string[] = [];
     let refusal: Response | null = new Response(null, {
@@ -1047,6 +1136,45 @@ describe("batched reads", () => {
 });
 
 describe("/api/canvas import_preview and import_save", () => {
+  test("the connected Canvas applies viewer restrictions to its imports and session calls", async () => {
+    const { host, state } = harness({ viewer: "viewer" });
+    state.roles.set("person", ["viewer"]);
+    const post = async (call: string, input: unknown) =>
+      await host.routes.canvas(
+        new Request("https://app.test/api/canvas", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ call, input }),
+        }),
+      );
+    expect((await post("session", { operation: "get", session_id: sessionId })).status).toBe(200);
+    expect((await post("create_session", newSession())).status).toBe(200);
+    state.calls = [];
+    state.kernel = [];
+    const preview = {
+      mapping: { model: "item", columns: { Owner: "owner" } },
+      rows: [{ Owner: "Ada" }],
+      asOf: "2026-12-17",
+      mode: "draft",
+    };
+    const save = {
+      input: { model: "item", asOf: "2026-12-17", requestId, rows: [{ values: { owner: "Ada" } }] },
+      mode: "draft",
+      schemaRevisionId: "5",
+    };
+    for (const [call, input] of [
+      ["import_preview", preview],
+      ["import_save", save],
+      ["session", { operation: "stage", session_id: sessionId, changes: [] }],
+    ] as const) {
+      const response = await post(call, input);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual(refusal("authorization_denied"));
+    }
+    expect(state.calls).toEqual([]);
+    expect(state.kernel).toEqual([]);
+  });
+
   test("member can preview and save drafts, mainline import_save requires approver", async () => {
     const { host, state } = harness();
     const postApi = async (call: string, input: unknown) => {
@@ -1119,4 +1247,37 @@ describe("/api/canvas import_preview and import_save", () => {
     expect(mainlineSaved.status).toBe(200);
     expect(mainlineSaved.body).toMatchObject({ ok: true, value: { count: 1, changeSetId: 77 } });
   });
+});
+
+test("the MCP agent rechecks current roles for every operation on an opted-in host", async () => {
+  let assigned: readonly string[] | undefined = ["member"];
+  const agent = createCanvasAgentSession({
+    pool: {} as Parameters<typeof createCanvasAgentSession>[0]["pool"],
+    appId: "canvas-host",
+    definition,
+    grant: { grantId: "g", actorId: "person", organizationId: "tenant" },
+    recheck: async () => assigned,
+    verifyRelease: () => {},
+  });
+  const context = agent.contextForTurn(requestId, {
+    member: "member",
+    approver: "approver",
+    viewer: "viewer",
+  });
+  await expect(context.authorize("work_session.stage")).resolves.toBeUndefined();
+  assigned = ["viewer"];
+  for (const capability of ["item.list", "work_session.list", "work_session.create"])
+    await expect(context.authorize(capability)).resolves.toBeUndefined();
+  for (const capability of [
+    "work_session.stage",
+    "work_session.update",
+    "work_session.thread_reply",
+    "work_session.save_request",
+  ])
+    await expect(context.authorize(capability)).rejects.toThrow("authorization_denied");
+  assigned = undefined;
+  await expect(context.authorize("item.list")).rejects.toThrow("authorization_denied");
+  await expect(
+    agent.contextForTurn(requestId).authorize("work_session.stage"),
+  ).resolves.toBeUndefined();
 });

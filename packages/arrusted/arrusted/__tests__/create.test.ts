@@ -105,6 +105,9 @@ describe("arrusted create", () => {
     expect(appCue).toContain('app_id: "two_shop_bakery_tracker"');
     expect(appCue).toContain('label: "Two-Shop \\"Bakery\\" Tracker"');
 
+    expect(appCue).toContain('id: "member", label: "Drafter"');
+    expect(appCue).toContain('draft_only: level == "member"');
+
     // Personalized runtime auth/canvas identity and renamed route directories (no leftover /starter).
     expect(existsSync(path.join(targetDir, "app/starter"))).toBe(false);
     expect(existsSync(path.join(targetDir, "app/(sections)/starter"))).toBe(false);
@@ -150,7 +153,7 @@ describe("arrusted create", () => {
     expect(readlinkSync(claudeLink)).toBe("../.agents/skills");
     expect(existsSync(path.join(targetDir, "README.md"))).toBe(true);
     expect(readFileSync(path.join(targetDir, "README.md"), "utf8")).toContain(
-      "bun run people add <email> --org two_shop_bakery_tracker",
+      "bun run people add <owner-email> --org two_shop_bakery_tracker --role approver",
     );
     expect(existsSync(path.join(targetDir, "AGENTS.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, "CLAUDE.md"))).toBe(true);
