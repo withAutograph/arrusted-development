@@ -613,3 +613,69 @@ test("MCP: continue_session prompt and list_sessions updated_at distinguish newe
     await handler.close();
   }
 });
+
+test("chat history keeps event labels and restoration facts without exposing withheld details", async () => {
+  const row = {
+    version_id: recordId,
+    change_set_id: 11,
+    stage: "mainline",
+    effective_start: "2026-01-01",
+    source_kind: "user",
+    field_id: "stage",
+    withheld: false,
+    tombstones_record: false,
+    untombstones_record: false,
+    notes: "private change note",
+    source_ref: "private source reference",
+    value: { type: "enum", value: "draft" },
+    enum_value: {
+      option_id: "draft",
+      event_schema_revision_id: "1",
+      event_label: "Planned",
+      current_label: "Draft",
+    },
+  };
+  const h = fakeContext(() => [
+    row,
+    { ...row, field_id: "retired", enum_value: { ...row.enum_value, current_label: null } },
+    { ...row, field_id: "hidden", withheld: true },
+    { ...row, field_id: "owner", value: null, enum_value: null, untombstones_record: true },
+  ]);
+  const tool = createWorkSessionChatTools({
+    definition,
+    conversationId: "chat-history",
+    context: h.context,
+  }).find((item) => item.definition.id === "record_history")!;
+  const result = await tool.execute(
+    { model: "Item", record_id: recordId, limit: 1 },
+    { toolCallId: "history-1" },
+  );
+  const event = {
+    version_id: recordId,
+    change_set_id: 11,
+    stage: "mainline",
+    effective_start: "2026-01-01",
+    source_kind: "user",
+  };
+  expect(result).toEqual({
+    ok: true,
+    data: [
+      {
+        ...event,
+        column: "Stage",
+        value: "Planned",
+        enum_value: { option_id: "draft", event_label: "Planned", current_label: "Draft" },
+      },
+      {
+        ...event,
+        column: "retired",
+        value: "Planned",
+        enum_value: { option_id: "draft", event_label: "Planned", current_label: null },
+      },
+      { ...event, column: "hidden", withheld: true, value: null },
+      { ...event, column: "Owner", untombstones_record: true, value: null },
+    ],
+  });
+  expect(h.calls).toHaveLength(1);
+  expect(h.capabilities).toEqual(["item.history"]);
+});

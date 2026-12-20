@@ -1290,6 +1290,23 @@ reverting its tombstone, which history shows as a reverted tombstone entry.
 
 `field_history.as_of`, when supplied, excludes logical snapshots whose `effective_start` is later than that date before limiting. `field_history.limit` is clamped to `1..=100`; omission defaults to `100`. It selects the latest logical snapshots by descending effective date, lifecycle, and mainline `applied_order` (or non-causal `created_order` for explicitly requested draft/discarded rows) before applying the limit. Snapshots are keyed by `(change_set_id, effective_start)` and then expanded into their physical version rows. All rows belonging to a selected logical snapshot are returned in chronological semantic order. Record details requests 21 snapshots: one comparison-only predecessor plus 20 candidate snapshots. The predecessor is never emitted as a change; after snapshot deltas are flattened, displayed output is capped separately at 20 field-change entries. `truncated` is true whenever either the snapshot window or flattened-entry cap omits history.
 
+The work-session `record_history` tool formats the generated data client's
+decoded `field_history` entries without issuing extra queries or widening
+disclosure. Each entry keeps the per-field array shape and column header,
+resolves non-withheld enum values from `enum_value.event_label` (falling back
+to `current_label` and then the current definition) so renamed or retired
+options retain their recorded label. When hydrated metadata is available on a
+readable enum entry, the tool returns `enum_value` with the stable `option_id`,
+the recorded `event_label`, and the `current_label` (explicitly null when
+unavailable). A retired option can still have a current label. Check the
+active schema before using an option in a new write. Other entries omit
+`enum_value`, and withheld entries keep
+`value: null` with `withheld: true`. The tool preserves `version_id`,
+`applied_at` (when present), `reverted_by` (when present), `tombstones_record`
+(when true), and `untombstones_record` (when true). It preserves `actor_id`
+only as returned by the kernel, omits `notes` and `source_ref`, and never
+infers record creation from the first visible entry.
+
 Do not make a second field-change store the canonical truth. A denormalized cache or materialized read projection can be added later only if profiling proves it is needed; user-side SQL projection (`SELECT cols`) on the read surface is a different concept and is first-class.
 
 ## Working sessions

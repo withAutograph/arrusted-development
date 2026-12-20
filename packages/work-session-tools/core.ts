@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { FieldHistoryEntry } from "@contracts";
 import {
   createDataClient,
   type DataContext,
@@ -363,7 +364,8 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     id: "record_history",
     label: "Reading record history",
     capability: read,
-    description: "Read a record's canonical field history (saved changes only).",
+    description:
+      'Read a record\'s canonical field history (saved changes only). When available, enum history uses the recorded label as value and includes enum_value with option_id, event_label, and current_label (null when unavailable). Check active options before writing, since retired options can still have labels. Withheld entries have null value and omit enum_value. Entries preserve version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), and reversal (stage "reverted" and reverted_by). Do not treat the first visible row as record creation.',
     inputSchema: schema.object(
       {
         model: schema.model,
@@ -760,7 +762,7 @@ type ModelOperations = {
     total: { metrics: unknown[] };
     other_units?: string;
   }>;
-  history(input: unknown): Promise<Record<string, unknown>[]>;
+  history(input: unknown): Promise<FieldHistoryEntry[]>;
 };
 
 /** A calendar date as YYYY-MM-DD, or why it is not one. */
@@ -1798,18 +1800,36 @@ function createViews(labels: LabelIndex) {
           ]),
       ),
     }),
-    history: (model: DataModel, value: Record<string, unknown>) => {
-      const owner = labels.fieldById(model, String(value.field_id));
+    history: (model: DataModel, value: FieldHistoryEntry) => {
+      const owner = labels.fieldById(model, value.field_id);
+      const enumValue = value.withheld ? undefined : value.enum_value;
+      const enumLabel = enumValue?.event_label ?? enumValue?.current_label;
       return {
         column: owner === undefined ? value.field_id : fieldHeader(owner),
-        value: displayWire(labels, owner, value.value ?? null),
+        value: value.withheld
+          ? null
+          : (enumLabel ?? displayWire(labels, owner, value.value ?? null)),
+        ...(enumValue
+          ? {
+              enum_value: {
+                option_id: enumValue.option_id,
+                event_label: enumValue.event_label,
+                current_label: enumValue.current_label ?? null,
+              },
+            }
+          : {}),
         effective_start: value.effective_start,
         ...(value.effective_end === undefined ? {} : { effective_end: value.effective_end }),
         stage: value.stage,
         change_set_id: value.change_set_id,
+        version_id: value.version_id,
+        ...(typeof value.reverted_by === "number" ? { reverted_by: value.reverted_by } : {}),
+        ...(value.tombstones_record === true ? { tombstones_record: true } : {}),
+        ...(value.untombstones_record === true ? { untombstones_record: true } : {}),
         ...(value.actor_id === undefined ? {} : { actor_id: value.actor_id }),
         source_kind: value.source_kind,
-        ...(value.withheld === true ? { withheld: true } : {}),
+        ...(value.applied_at == null ? {} : { applied_at: value.applied_at }),
+        ...(value.withheld ? { withheld: true } : {}),
       };
     },
     unit,
