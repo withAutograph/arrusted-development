@@ -5,7 +5,14 @@ import { fileURLToPath } from "node:url";
 import { compileSchema } from "../../../generated-app-runtime/compile-schema";
 import { runCreateCli } from "./create";
 import type { DataDefinition } from "./data";
-import { migrate, rehearse, runtimeRoles, undo, type MigrationInput } from "./migrate";
+import {
+  identityMode,
+  migrate,
+  migrationSettings,
+  rehearse,
+  undo,
+  type MigrationInput,
+} from "./migrate";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +63,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "  arrusted create [dir] [--name <name>] [--brief <text>] [--agent <claude|codex|cursor>] [--github <owner/repo>] [--deploy <yes|no>] [--no-git]",
         "  arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]",
         "  arrusted migrate [apply] [--release <dir>] [--allow-retire]",
+        "    ARRUSTED_IDENTITY=app uses app-managed identity (default: better-auth)",
         "  arrusted migrate:undo [--force]",
         "  arrusted migrate:rehearse [--release <dir>] [--allow-retire]",
         "  arrusted auth people <add|reset-password|reset-link|remove> <email> [options]",
@@ -82,6 +90,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
       );
       return;
     }
+    if (identityMode(process.env.ARRUSTED_IDENTITY?.trim()) === "app")
+      throw new Error("Manage people in your own identity service when ARRUSTED_IDENTITY=app.");
     let runAuthCli: (argv: string[]) => Promise<void>;
     try {
       ({ runAuthCli } = await import("./auth/cli"));
@@ -206,10 +216,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
     throw new Error("--force is only valid with undo.");
   }
 
-  const authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;
-  const kernelRole = process.env.APP_KERNEL_ROLE?.trim() || undefined;
   const appDatabaseUrl = process.env.APP_DATABASE_URL?.trim() || undefined;
-  const authDatabaseUrl = process.env.AUTH_DATABASE_URL?.trim() || undefined;
   if (!appDatabaseUrl) {
     throw new Error("APP_DATABASE_URL is required.");
   }
@@ -217,9 +224,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   const baseInput: MigrationInput = {
     databaseUrl,
     releaseDirectory,
-    ...runtimeRoles(databaseUrl, appDatabaseUrl, authDatabaseUrl),
-    ...(authSchema ? { authSchema } : {}),
-    ...(kernelRole ? { kernelRole } : {}),
+    ...migrationSettings(databaseUrl, appDatabaseUrl),
     ...(allowRetire ? { allowRetire: true } : {}),
   };
 

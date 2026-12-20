@@ -75,6 +75,25 @@ bunx arrusted migrate
 
 Hosted PostgreSQL URLs (including Neon's default `?sslmode=require&channel_binding=require`) are automatically upgraded to `sslmode=verify-full` by both `arrusted migrate` and `runtimeFromDatabaseUrl()`. Runtime login passwords provisioned by `migrate` must be at least 32 characters.
 
+#### Use your existing sign-in
+
+Keep the starter defaults if you want Better Auth. If your application already authenticates users, choose app-managed identity **on the first migration**. Use a dedicated PostgreSQL database for Arrusted. Keep your existing identity and business tables in their own database. Set the owner and restricted app URLs as above. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset.
+
+```bash
+export ARRUSTED_IDENTITY=app
+bunx arrusted migrate
+```
+
+Use the same setting on every apply and rehearsal. The migration ledger rejects a switch in either direction. Use the same restricted runtime login on every migration. For the programmatic API, pass `identity: "app"` to `migrate` or `rehearse` and supply `runtimeRole` when calling `migrate` directly. If deriving login settings from URLs, use `runtimeRoles(ownerUrl, appUrl, undefined, "app")`.
+
+1. Give people and agents distinct IDs. Keep membership changes in a trusted job outside the web server. Call `kernel_bind_actor_membership` as a schema administrator. Supply the runtime principal, app, customer, actor, role, human actor kind, active state and a monotonically increasing fence generation. Process removals as deactivations. The runtime login cannot manage these bindings.
+2. Verify the session in your server and use the verified actor with `runtime.dataContext` and the generated operations. Enforce application access on every request. Declare a CUE authorization policy for kernel checks on records and fields. Migration continues to reconcile declared agents and connectors. Use identities distinct from all human accounts, including inactive accounts. Migration never assigns human roles in app mode.
+3. Use your own people management and sign-in routes. The starter's auth UI and `arrusted auth people` commands belong to the Better Auth integration. For a non-Next server, use the generated `data-operations.ts` or call `compileSchema` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
+
+The installer manages privileges throughout `public`. Reserve an empty database for Arrusted. It can share a PostgreSQL server with your application. The first migration checks for existing relations and functions. Do not add unrelated tables later.
+
+**Recovery in app mode.** Migration still creates restore points. Automatic `migrate:undo` cannot reconcile app-owned memberships and stops even with `--force`. Stop and drain writers, preserve a recoverable copy of the current database, restore into an isolated target with matching code, and synchronize memberships from your live identity service, including revocations. Verify access and data before switching traffic. A snapshot does not replay later writes.
+
 ### 3. Wire Next.js Config, CSS, and Routes
 
 Wrap `next.config.ts` with `nextAppConfig` from `arrusted/next` so `.generated/release/**/*` and `assets/mcp-app.html` are included in serverless builds:
@@ -197,9 +216,10 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 | --- | --- | --- |
 | `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | PostgreSQL login that owns the database or, for a non-superuser, inherits the owner role's privileges. Used to install or upgrade kernel and auth tables. |
 | `APP_DATABASE_URL` | Runtime + `migrate` | Least-privilege runtime PostgreSQL connection used by the web app (password ≥ 32 chars). |
+| `ARRUSTED_IDENTITY` | Migration and rehearsal | `better-auth` by default. Set `app` for app-managed human memberships. |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
-| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE `authorization.roles` identifier granted to human members of this app (for example `crm_user`). |
+| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE role for rehearsal and the fallback for declared agents and connectors. The Better Auth integration also assigns it to human members. Defaults to `member`. |
 | `BETTER_AUTH_SECRET` | Runtime auth | Random secret (≥ 32 characters) used to sign Better Auth sessions and tokens. |
 | `BETTER_AUTH_URL` | Behind a reverse proxy / `reset-link` | Canonical public app origin (e.g. `https://crm.example.com`). |
 | `CANVAS_FRAME_ORIGINS` | Embedded MCP Canvas | Optional comma-separated additional trusted origins allowed to frame the Canvas MCP App. |
