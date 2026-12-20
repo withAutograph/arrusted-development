@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -25,6 +25,17 @@ import { bindPoolToSearchPath } from "../../generated-app-runtime/pool";
 
 const ORIGIN = "http://127.0.0.1:4555";
 const SECRET = "single-organization-test-secret-000000";
+
+// The migrator identifies installed Auth schemas by this SHA-256. The fixture
+// still matches arrusted@0.2.1/assets/schema.sql, so one run covers both.
+async function releasedAuthSchema() {
+  const sql = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
+  expect(
+    createHash("sha256").update(sql).digest("hex"),
+    "Auth SQL changed. Exercise the 0.2.1 upgrade before testing grant revocation on the new schema.",
+  ).toBe("27d2759b92c7159238c40bb9a5b9186e9679687b28dd188d20619c60890927e9");
+  return sql;
+}
 
 async function seedGrants(
   pool: Pool,
@@ -230,7 +241,7 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     await admin.query(`create database ${dbName}`);
     baseUrl.pathname = `/${dbName}`;
     pool = ignoreAdminTermination(new Pool({ connectionString: baseUrl.toString() }));
-    await pool.query(await readFile(new URL("../schema.sql", import.meta.url), "utf8"));
+    await pool.query(await releasedAuthSchema());
     identity = createSingleOrganizationAuth({
       database: pool,
       origin: ORIGIN,
@@ -565,7 +576,7 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
   });
 
   test("people reset and removal revoke only scoped grants and roll back together", async () => {
-    const schema = await readFile(new URL("../schema.sql", import.meta.url), "utf8");
+    const schema = await releasedAuthSchema();
     for (const name of ["auth_cli", "auth_cli_sibling"]) {
       await pool.query(`create schema "${name}"`);
       await bindPoolToSearchPath(pool, name).query(schema);
@@ -634,7 +645,7 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     const authSchema = `auth_lifecycle_${randomUUID().replaceAll("-", "")}`;
     await pool.query(`create schema "${authSchema}"`);
     const scoped = bindPoolToSearchPath(pool, authSchema);
-    await scoped.query(await readFile(new URL("../schema.sql", import.meta.url), "utf8"));
+    await scoped.query(await releasedAuthSchema());
     let resetToken = "";
     const app = createSingleOrganizationAuth({
       database: pool,
