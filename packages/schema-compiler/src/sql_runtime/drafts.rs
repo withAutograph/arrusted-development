@@ -1748,6 +1748,7 @@ declare
   predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
   unique_set jsonb; set_values jsonb;
+  peer_model_id text; peer_groups_by_version jsonb; peer_groups text[];
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
   active_revision_id bigint; written_fields_by_record jsonb;
   current_active_schema jsonb; active_model jsonb; immutable_baseline_row jsonb; immutable_violation_field text;
@@ -1908,11 +1909,57 @@ begin
       )) then
       if not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and ((later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(row_data->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean))) then
         perform kernel_draft_validate_unique(model, row_data, version_table, app_id, customer_id, (row_data->>'record_id')::uuid);
-        for other in select candidate from jsonb_array_elements(draft_rows) as candidates(candidate)
+        -- Rows arrive grouped by model. Build key groups once per model and
+        -- leave timeline eligibility and conflict reporting to the checks below.
+        if peer_model_id is distinct from model->>'id' then
+          peer_model_id := model->>'id';
+          with versions as (
+            select value->'row' as data
+            from jsonb_array_elements(draft_rows)
+            where value->'model'->>'id'=peer_model_id and not (value->'row'->>'tombstones_record')::boolean
+          ), single_keys as (
+            select data, jsonb_build_array(def->>'id') as members,
+              nullif(case when model->>'kind'='lookup' then data->'values'->(def->>'id')
+                else data->kernel_physical_identifier(def->>'id') end, 'null'::jsonb) as key_value
+            from versions cross join jsonb_array_elements(model->'fields') fields(def)
+            where coalesce((def->>'is_unique')::boolean,false)
+          ), composite_keys as (
+            select data, members, (
+              select jsonb_agg(
+                case when member_field->>'type'='number' then to_jsonb(member_value::numeric)
+                  else to_jsonb(member_value) end order by ordinal
+              )
+              from jsonb_array_elements_text(kernel_draft_unique_set_values(model, data, members))
+                with ordinality extracted(member_value, ordinal)
+              join jsonb_array_elements(model->'fields') fields(member_field)
+                on member_field->>'id' = members->>(ordinal::integer - 1)
+            ) as key_value
+            from versions cross join jsonb_array_elements(coalesce(model->'unique_together','[]'::jsonb)) sets(members)
+          ), key_groups as (
+            select data->>'id' as version_id,
+              dense_rank() over (order by members, key_value)::text as key_group,
+              min(data->>'record_id') over same_key <> max(data->>'record_id') over same_key as shared
+            from (select * from single_keys union all select * from composite_keys) keys
+            where key_value is not null
+            window same_key as (partition by members, key_value)
+          )
+          select jsonb_object_agg(version_id, key_groups) into peer_groups_by_version
+          from (
+            select version_id, jsonb_agg(key_group) as key_groups
+            from key_groups where shared group by version_id
+          ) grouped_versions;
+        end if;
+        if peer_groups_by_version->(row_data->>'id') is null then continue; end if;
+        select array_agg(value) into peer_groups
+        from jsonb_array_elements_text(peer_groups_by_version->(row_data->>'id'));
+        for other in select candidate
+          from jsonb_array_elements(draft_rows) with ordinality as candidates(candidate, ordinal)
           where candidate->'model'->>'id'=model->>'id'
             and candidate->'row'->>'record_id'<>row_data->>'record_id'
             and not (candidate->'row'->>'tombstones_record')::boolean
+            and (peer_groups_by_version->(candidate->'row'->>'id')) ?| peer_groups
             and not exists(select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=candidate->'row'->>'record_id' and ((later->'row'->>'effective_start')::date>(candidate->'row'->>'effective_start')::date or ((later->'row'->>'effective_start')::date=(candidate->'row'->>'effective_start')::date and (later->'row'->>'tombstones_record')::boolean)))
+          order by ordinal
         loop
           execute format('select effective_start from %I v where record_id=$1 and app_id=$2 and customer_id=$3%s and stage=''mainline'' and effective_start>$4 order by effective_start limit 1',version_table,version_filter)
             into other_next_start using (other->'row'->>'record_id')::uuid,app_id,customer_id,(other->'row'->>'effective_start')::date;
