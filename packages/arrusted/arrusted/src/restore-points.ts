@@ -273,7 +273,7 @@ END $$;`;
 
 type RestorePredecessor = Pick<RestoreInput, "expectedRestoredId" | "expectedRestoredHash">;
 
-function checkExpectedMigrationIdentity({
+function checkedMigrationIdentity({
   expectedAppliedId,
   expectedRestoredId,
   expectedRestoredHash,
@@ -285,6 +285,12 @@ function checkExpectedMigrationIdentity({
   ) {
     throw new Error("Invalid expected migration identity.");
   }
+  // PostgreSQL renders UUIDs in lowercase. Keep null distinct from an omitted check.
+  return {
+    expectedAppliedId: expectedAppliedId?.toLowerCase(),
+    expectedRestoredId: expectedRestoredId?.toLowerCase() ?? expectedRestoredId,
+    expectedRestoredHash,
+  };
 }
 
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -814,18 +820,13 @@ export class PgDumpRestorePoints implements RestorePoints {
     }
   }
 
-  async restore({
-    databaseUrl,
-    point,
-    expectedAppliedId,
-    expectedRestoredId,
-    expectedRestoredHash,
-    beforeRestore,
-  }: RestoreInput): Promise<void> {
+  async restore(input: RestoreInput): Promise<void> {
+    const { databaseUrl, point, beforeRestore } = input;
     if (point.kind !== "pg_dump" || point.target !== restoreTarget(databaseUrl)) {
       throw new Error("Restore point does not belong to this database target.");
     }
-    checkExpectedMigrationIdentity({ expectedAppliedId, expectedRestoredId, expectedRestoredHash });
+    const { expectedAppliedId, expectedRestoredId, expectedRestoredHash } =
+      checkedMigrationIdentity(input);
     checkId(point.id);
     const expected = join(await realpath(this.directory), point.id, "public.dump");
     if (
@@ -1255,15 +1256,8 @@ export class NeonRestorePoints implements RestorePoints {
     return typeof parent.name === "string" && parent.name.startsWith(`pre-undo-${targetBranchId}-`);
   }
 
-  async restore({
-    databaseUrl,
-    point,
-    expectedAppliedId,
-    expectedRestoredId,
-    expectedRestoredHash,
-    force,
-    beforeRestore,
-  }: RestoreInput): Promise<void> {
+  async restore(input: RestoreInput): Promise<void> {
+    const { databaseUrl, point, force, beforeRestore } = input;
     if (
       point.kind !== "neon" ||
       point.target !== restoreTarget(databaseUrl) ||
@@ -1272,7 +1266,8 @@ export class NeonRestorePoints implements RestorePoints {
     ) {
       throw new Error("Restore point does not belong to this Neon database target.");
     }
-    checkExpectedMigrationIdentity({ expectedAppliedId, expectedRestoredId, expectedRestoredHash });
+    const { expectedAppliedId, expectedRestoredId, expectedRestoredHash } =
+      checkedMigrationIdentity(input);
     checkId(point.id);
     const useBranchRestore = this.mode === "branch_restore";
     if (!useBranchRestore && !this.options.dumps && !this.checkLibpq()) {

@@ -1156,8 +1156,8 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     const client = new pg.Client({ connectionString: url.href });
     const adapter = new PgDumpRestorePoints({ directory });
     const hash = "a".repeat(64);
-    const legacyId = randomUUID();
-    const currentId = randomUUID();
+    const legacyId = "abcdefab-1111-4222-8333-abcdefabcdef";
+    const currentId = "abcdefab-4444-4555-8666-abcdefabcdef";
     const dedicated = schema !== "public";
     await admin.connect();
     try {
@@ -1225,8 +1225,8 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
         await adapter.restore({
           databaseUrl: url.href,
           point,
-          expectedAppliedId,
-          expectedRestoredId,
+          expectedAppliedId: expectedAppliedId.toUpperCase(),
+          expectedRestoredId: expectedRestoredId.toUpperCase(),
           expectedRestoredHash: hash,
         });
         const { rows } = await client.query(`
@@ -1275,8 +1275,8 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     const url = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
     url.pathname = `/${database}`;
     const client = new pg.Client({ connectionString: url.href });
-    const currentId = randomUUID();
-    const legacyId = randomUUID();
+    const currentId = "abcdefab-4444-4555-8666-abcdefabcdef";
+    const legacyId = "abcdefab-1111-4222-8333-abcdefabcdef";
     let restoreCalls = 0;
     let restoreWithConflict = false;
     const adapter = new NeonRestorePoints({
@@ -1309,8 +1309,8 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     const hash = "a".repeat(64);
     const input = {
       databaseUrl: url.href,
-      expectedAppliedId: currentId,
-      expectedRestoredId: legacyId,
+      expectedAppliedId: currentId.toUpperCase(),
+      expectedRestoredId: legacyId.toUpperCase(),
       expectedRestoredHash: hash,
       point: {
         kind: "neon" as const,
