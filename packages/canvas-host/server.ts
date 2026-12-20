@@ -1230,9 +1230,13 @@ export function createCanvasHost(config: CanvasHostConfig) {
      * approve) and whether draft authors can be named in this mode (for every
      * member). Refuses a viewer without access.
      */
-    async viewer(): Promise<{ canApprove: boolean; authors: boolean }> {
+    async viewer(): Promise<{ canApprove: boolean; canDraft: boolean; authors: boolean }> {
       const now = await access();
-      return { canApprove: now.approver, authors: data.actorNames?.() !== undefined };
+      return {
+        canApprove: now.approver,
+        canDraft: now.writable,
+        authors: data.actorNames?.() !== undefined,
+      };
     },
     sessions: {
       /** Page read: the viewer's active sessions, most recently updated first. */
@@ -1340,7 +1344,11 @@ export function createCanvasHost(config: CanvasHostConfig) {
               case "viewer":
                 return await answer(async () => {
                   const now = await ops.access();
-                  return { canApprove: now.approver, authors: data.actorNames?.() !== undefined };
+                  return {
+                    canApprove: now.approver,
+                    canDraft: now.writable,
+                    authors: data.actorNames?.() !== undefined,
+                  };
                 });
             }
           })();

@@ -6,7 +6,7 @@ import type { CanvasActionResult } from "../protocol";
 import type { FrameSession } from "./client";
 import type { CanvasFrameConfig } from "./config";
 
-export type Viewer = { canApprove: boolean; authors: boolean };
+export type Viewer = { canApprove: boolean; canDraft?: boolean; authors: boolean };
 
 /**
  * The viewer's permissions over the canvas API. `signed-out` has already

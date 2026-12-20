@@ -121,6 +121,7 @@ function FrameCanvas(props: {
           config.definition,
           {
             canApprove: viewer?.canApprove ?? false,
+            canDraft: viewer?.canDraft ?? true,
             authors: viewer?.authors ?? false,
             ...(config.moneyDefaults === undefined ? {} : { moneyDefaults: config.moneyDefaults }),
           },

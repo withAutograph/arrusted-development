@@ -330,6 +330,7 @@ describe("refusals", () => {
   test("a configured viewer reads and arranges an owned session without changing its working data", async () => {
     const { host, state } = harness({ viewer: "viewer" });
     state.roles.set("person", ["viewer"]);
+    await expect(host.viewer()).resolves.toMatchObject({ canApprove: false, canDraft: false });
     await expect(host.sessions.get(sessionId)).resolves.toMatchObject({ id: sessionId });
     await expect(reads(host).list("item", { asOf: "2026-01-01" })).resolves.toMatchObject({
       ok: true,
@@ -407,7 +408,11 @@ describe("refusals", () => {
     expect(new Set(state.calls.map((call) => call.options.requiredRole))).toEqual(
       new Set(["member"]),
     );
-    await expect(host.viewer()).resolves.toEqual({ canApprove: false, authors: true });
+    await expect(host.viewer()).resolves.toEqual({
+      canApprove: false,
+      canDraft: true,
+      authors: true,
+    });
     state.calls = [];
     for (const [path, body] of [
       ["/api/draft/approve", { change_set_id: 1 }],
@@ -667,7 +672,11 @@ describe("roles and binding", () => {
         change_set_id: 7,
       }),
     ).resolves.toEqual({ ok: true, value: { ok: true, change_set: { ok: true } } });
-    await expect(host.viewer()).resolves.toEqual({ canApprove: true, authors: true });
+    await expect(host.viewer()).resolves.toEqual({
+      canApprove: true,
+      canDraft: true,
+      authors: true,
+    });
     expect(state.calls).toEqual([
       { kind: "read", options: { requiredRole: "member" } },
       { kind: "read", options: { requiredRole: "approver" } },
