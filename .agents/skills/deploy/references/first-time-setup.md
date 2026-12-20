@@ -33,10 +33,12 @@ Also set `BETTER_AUTH_URL` to the app's public origin and generate a
 `BETTER_AUTH_SECRET` of at least 32 characters directly into `.env.local` and
 Vercel. Use `.env.example` for remaining runtime settings.
 
-Follow the deploy skill: compile/check, owner `migrate`, set
+Compile and check the app, run `migrate` as the owner, and set
 `APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
-never open on a reachable URL, create the first builder account (and teammates)
-offline with `bun run people add <email> --org <appId>` (where `<appId>` matches
-`organizationId` in `app/data/auth.ts`; this writes generated credentials to an
-ignored `.local/` file rather than printing passwords), and then run
+never open on a reachable URL. For the generated starter policy, provision the owner offline with
+`bun run people add <email> --org <appId> --role approver`. Omit `--role approver`
+for teammates who should submit drafts. If the schema has no authorization
+policy, omit `--role` for everyone, including the owner. For custom policies,
+use roles declared in your schema. Replace `<appId>` with `organizationId` from `app/data/auth.ts`.
+The command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.

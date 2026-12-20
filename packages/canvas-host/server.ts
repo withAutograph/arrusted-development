@@ -45,8 +45,17 @@ import {
 export type * from "./protocol";
 export type { CanvasChat } from "./mcp-app/resource";
 
-/** The app's two roles: who works in sessions, and who also approves drafts. */
-export type CanvasRoles = { member: string; approver: string };
+/** The app's roles for viewing, working in sessions and approving drafts. */
+export type CanvasRoles = { member: string; approver: string; viewer?: string };
+
+function canvasAccess(roles: CanvasRoles, assigned: readonly string[]) {
+  const approver = assigned.includes(roles.approver);
+  if (approver) return { role: roles.approver, approver, writable: true };
+  if (assigned.includes(roles.member)) return { role: roles.member, approver, writable: true };
+  if (roles.viewer !== undefined && assigned.includes(roles.viewer))
+    return { role: roles.viewer, approver, writable: false };
+  return undefined;
+}
 
 /** The current viewer, as the app's data foundation authenticated them. */
 export type CanvasViewer = {
@@ -124,7 +133,9 @@ export type CanvasActorNames = (input: {
 export type CanvasAgentSession = {
   /** The OAuth grant (consent) id: the conversation identity. */
   grantId: string;
-  contextForTurn: (turnId: string) => DataContext;
+  contextForTurn: (turnId: string, roles?: CanvasRoles) => DataContext;
+  /** This binding enforces the supplied roles for every operation. */
+  supportsViewer?: true;
   close: () => Promise<void>;
 };
 
@@ -148,27 +159,38 @@ export function createCanvasAgentSession(input: {
   appId: string;
   definition: Pick<DataDefinition, "models">;
   grant: { grantId: string; actorId: string; organizationId: string };
-  recheck: () => Promise<void>;
+  /** Return the current roles when the host configures a viewer role. */
+  recheck: () => Promise<void | readonly string[]>;
   verifyRelease: () => void;
 }): CanvasAgentSession {
-  const authorize: DataContext["authorize"] = async (capability) => {
-    if (!agentCapabilityAllowed(input.definition, capability))
-      throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
-    await input.recheck();
-  };
+  const contextForTurn = (turnId: string, roles?: CanvasRoles) =>
+    createPostgresDataContext({
+      pool: input.pool,
+      appId: input.appId,
+      customerId: input.grant.organizationId,
+      actorId: input.grant.actorId,
+      sourceKind: "agent",
+      agent: { turnId },
+      authorize: async (capability) => {
+        if (!agentCapabilityAllowed(input.definition, capability))
+          throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
+        const assigned = await input.recheck();
+        if (roles === undefined) return;
+        const access = assigned === undefined ? undefined : canvasAccess(roles, assigned);
+        // An agent update can change the date and rerun rules, staging edits.
+        const workWrite =
+          capability.startsWith("work_session.") && !viewerAgentWorkOperations.has(capability);
+        if (access === undefined || (workWrite && !access.writable))
+          throw new Error(
+            "authorization_denied: the current Canvas role does not allow this action",
+          );
+      },
+      verifyRelease: input.verifyRelease,
+    });
   return {
     grantId: input.grant.grantId,
-    contextForTurn: (turnId) =>
-      createPostgresDataContext({
-        pool: input.pool,
-        appId: input.appId,
-        customerId: input.grant.organizationId,
-        actorId: input.grant.actorId,
-        sourceKind: "agent",
-        agent: { turnId },
-        authorize,
-        verifyRelease: input.verifyRelease,
-      }),
+    contextForTurn,
+    supportsViewer: true,
     close: async () => {},
   };
 }
@@ -291,6 +313,12 @@ const approverRequired = () =>
   new CanvasHostDenied(
     "authorization_denied",
     "Only an approver may publish, discard or revert drafts.",
+    403,
+  );
+const memberRequired = () =>
+  new CanvasHostDenied(
+    "authorization_denied",
+    "This Canvas action requires a role that can edit.",
     403,
   );
 const resolveRefused = () =>
@@ -434,6 +462,12 @@ const threadInputs = {
 const actorIds = z.array(z.string().min(1).max(200)).max(authorLookupLimit);
 /** Session operations that only read; every other one is a protected mutation. */
 const sessionReads = new Set<string>(sessionReadOperations);
+const viewerAgentWorkOperations = new Set([
+  "work_session.create",
+  "work_session.list",
+  "work_session.get_without_overlay",
+  "work_session.entries",
+]);
 const threadReads = new Set<string>(threadReadOperations);
 const threadWrites = new Set<string>(threadWriteOperations);
 const draftReadGets = new Set<unknown>(draftPaths.read.get);
@@ -641,12 +675,9 @@ export type CanvasHost = ReturnType<typeof createCanvasHost>;
 /**
  * The canvas host for one app. The app's data foundation authenticates each
  * page read, action and route and supplies its data context. The host
- * validates browser input, keeps scope server-owned, checks the member and
- * approver roles and who may resolve a draft's threads, and maps each call
- * to the kernel. App, customer and actor
- * come only from the foundation. Every member reads the workspace's drafts,
- * their diffs, threads and authors, and replies on any thread; only an
- * approver publishes, discards, reverts or edits notes.
+ * validates browser input, keeps scope server-owned, and maps each call to
+ * the kernel. Viewers can read and arrange their own sessions. Members can
+ * stage changes and reply on threads, and approvers can decide drafts.
  */
 export function createCanvasHost(config: CanvasHostConfig) {
   // Server entry: credentials and verified scope never reach a browser bundle.
@@ -663,7 +694,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
    */
   const bind = (binding: CanvasPersonData) => {
     /** The viewer now, with the role their data context binds. */
-    type Access = { viewer: CanvasViewer; approver: boolean; role: string };
+    type Access = { viewer: CanvasViewer; approver: boolean; writable: boolean; role: string };
 
     const viewerNow = async (options?: CanvasDataOptions): Promise<CanvasViewer> => {
       try {
@@ -674,15 +705,15 @@ export function createCanvasHost(config: CanvasHostConfig) {
     };
 
     /**
-     * The viewer's access: approver while they hold it now, else member, else
-     * refused. The bound role is re-checked before every transaction.
+     * The viewer's strongest current role. The foundation rechecks that role
+     * before each operation in the bound context.
      */
     const access = async (needsApprover = false): Promise<Access> => {
       const viewer = await viewerNow();
-      const approver = viewer.roles.includes(roles.approver);
-      if (!approver && !viewer.roles.includes(roles.member)) throw accessRequired();
-      if (needsApprover && !approver) throw approverRequired();
-      return { viewer, approver, role: approver ? roles.approver : roles.member };
+      const allowed = canvasAccess(roles, viewer.roles);
+      if (allowed === undefined) throw accessRequired();
+      if (needsApprover && !allowed.approver) throw approverRequired();
+      return { viewer, ...allowed };
     };
 
     /** A read as `role`; the foundation's denials become the host's. */
@@ -693,7 +724,11 @@ export function createCanvasHost(config: CanvasHostConfig) {
       now: Access,
       payload: ProtectedDataPayload,
       run: (context: PostgresDataContext) => Promise<T>,
-    ) => binding.action(payload, { requiredRole: now.role }, ({ context }) => run(context));
+      viewerAllowed = false,
+    ) => {
+      if (!viewerAllowed && !now.writable) throw memberRequired();
+      return binding.action(payload, { requiredRole: now.role }, ({ context }) => run(context));
+    };
 
     const sessionClient = (context: PostgresDataContext) =>
       createWorkSessionClient(context, definition.schemaVersion);
@@ -893,7 +928,13 @@ export function createCanvasHost(config: CanvasHostConfig) {
           );
         const now = await access();
         const client = (context: PostgresDataContext) => sessionClient(context).request(request);
-        return reads ? await read(now, client) : await write(now, dto(request), client);
+        if (reads) return await read(now, client);
+        // The kernel reruns rules on date changes. Layout and title alone do
+        // not affect the working data.
+        const personal =
+          request.operation === "presence" ||
+          (request.operation === "update" && !Object.hasOwn(request.patch, "as_of"));
+        return await write(now, dto(request), client, personal);
       });
 
     /** A drafts call the surface serves: reads on the read route, writes as actions. */
@@ -967,7 +1008,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
               operation: "get",
               change_set_id: parsed.change_set_id,
             })) as Record<string, unknown>;
-            const canResolve = now.approver || (await ownsDraft(context, draft));
+            const canResolve = now.writable && (now.approver || (await ownsDraft(context, draft)));
             if (op === "get") {
               // Where a draft came from (a private session) stays server-side.
               const shown = Object.entries(draft).filter(
@@ -1081,7 +1122,12 @@ export function createCanvasHost(config: CanvasHostConfig) {
             layout,
           });
           const now = await access();
-          await write(now, dto(request), (context) => sessionClient(context).request(request));
+          await write(
+            now,
+            dto(request),
+            (context) => sessionClient(context).request(request),
+            true,
+          );
           return { sessionId: request.session_id };
         }),
     };
@@ -1338,6 +1384,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
           const session = opened;
           const forwarded: Request = request;
           try {
+            if (roles.viewer !== undefined && !session.supportsViewer) throw accessRequired();
             const chat = await data.chat?.();
             // Without the built document the route offers no view: text only.
             const document = chat === undefined ? null : await chat.html();
@@ -1364,7 +1411,8 @@ export function createCanvasHost(config: CanvasHostConfig) {
                 request.headers.get("mcp-session-id") ?? randomUUID(),
               ]),
               createSessionRetryScope: session.grantId,
-              contextForTurn: session.contextForTurn,
+              contextForTurn: (turnId) =>
+                session.contextForTurn(turnId, roles.viewer === undefined ? undefined : roles),
             });
             return closeAfter(await handler.fetch(forwarded), session.close);
           } catch (error) {

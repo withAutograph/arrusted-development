@@ -1,19 +1,23 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { canvas, definition } from "../../../data/canvas";
+import { canvas, definition, starterAccess } from "../../../data/canvas";
 import { RecordEntry } from "../../../../features/records/record-entry";
 import { CanvasWorkspace } from "../../../workspace/canvas";
 async function Workspace({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await params;
-  const [session, viewer] = await Promise.all([canvas.sessions.get(sessionId), canvas.viewer()]);
+  const [session, viewer] = await Promise.all([canvas.sessions.get(sessionId), starterAccess()]);
   if (!session) notFound();
   return (
     <>
-      <RecordEntry
-        models={definition.models.filter((model) => session.models.includes(model.id))}
-        schemaModels={definition.models}
-        initialDate={session.asOf}
-      />
+      {viewer.canDraft && (
+        <RecordEntry
+          key={String(viewer.canApprove)}
+          canApplyDirectly={viewer.canApprove}
+          models={definition.models.filter((model) => session.models.includes(model.id))}
+          schemaModels={definition.models}
+          initialDate={session.asOf}
+        />
+      )}
       <div className="canvas-shell">
         <CanvasWorkspace
           definition={definition}
