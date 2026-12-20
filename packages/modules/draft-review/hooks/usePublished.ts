@@ -105,5 +105,7 @@ export function usePublished(args: {
     }));
   }, [client, scope.appId, scope.customerId, limit, sourceKindsStable]);
 
-  return useReviewLoad(read, enabled);
+  // Keep rows during a filter refresh, but never carry them across workspaces.
+  const source = useMemo(() => ({}), [client, scope.appId, scope.customerId]);
+  return useReviewLoad(read, enabled, source);
 }

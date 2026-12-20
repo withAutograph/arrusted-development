@@ -9,14 +9,15 @@ const EMPTY: Pick<DraftsLoadState, "data" | "error"> & { loaded: boolean } = {
   loaded: false,
 };
 
-/** Read only while enabled, and keep all renderable state bound to the current reader. */
+/** Read only while enabled, and keep all renderable state bound to the current data source. */
 export function useReviewLoad(
   read: () => Promise<ReadonlyArray<DraftWithDiff>>,
   enabled: boolean,
+  source: object = read,
 ): DraftsLoadState {
   const active = useRef<{ read: typeof read; latest: number } | null>(null);
   const [state, setState] = useState<{
-    read: typeof read;
+    source: object;
     data: ReadonlyArray<DraftWithDiff>;
     loading: boolean;
     error: unknown;
@@ -38,21 +39,21 @@ export function useReviewLoad(
     if (request?.read !== read) return;
     const attempt = ++request.latest;
     setState((previous) => ({
-      ...(previous?.read === read ? previous : EMPTY),
-      read,
+      ...(previous?.source === source ? previous : EMPTY),
+      source,
       loading: true,
       error: null,
     }));
     try {
       const data = await read();
       if (active.current === request && request.latest === attempt) {
-        setState({ read, data, loading: false, error: null, loaded: true });
+        setState({ source, data, loading: false, error: null, loaded: true });
       }
     } catch (error) {
       if (active.current === request && request.latest === attempt) {
         setState((previous) => ({
-          ...(previous?.read === read ? previous : EMPTY),
-          read,
+          ...(previous?.source === source ? previous : EMPTY),
+          source,
           loading: false,
           error,
         }));
@@ -60,13 +61,13 @@ export function useReviewLoad(
       // Action handlers distinguish a completed write from a failed refresh.
       throw error;
     }
-  }, [read]);
+  }, [read, source]);
 
   useEffect(() => {
     if (enabled) reload().catch(() => {});
   }, [reload, enabled]);
 
-  const current = enabled && state?.read === read ? state : null;
+  const current = enabled && state?.source === source ? state : null;
   if (state !== current) setState(current);
   return {
     data: current?.data ?? EMPTY.data,

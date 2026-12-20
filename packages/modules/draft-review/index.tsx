@@ -171,8 +171,8 @@ export type DraftReviewController = {
   draftsCount: number;
   publishedCount: number;
   rejectedCount: number;
-  // Absent for the default eager tab labels.
-  historyCountsKnown?: { published: boolean; rejected: boolean };
+  // Hide unknown history counts only for opt-in consumers.
+  deferHistory?: boolean;
   // Pending drafts in scope (one per change set), e.g. for a badge.
   pendingDrafts: number;
   // Who saved each pending draft in scope (its actor id, when known), by
@@ -226,19 +226,21 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     () => ({ client, appId: scope.appId, customerId: scope.customerId }),
     [client, scope.appId, scope.customerId],
   );
-  const [view, setView] = useState<{
-    scope: typeof requestScope;
-    tab: ReviewTab;
-    published: boolean;
-    rejected: boolean;
-  }>({ scope: requestScope, tab: initialTab, published: false, rejected: false });
-  // The next app starts at its initial tab, with a fresh set of opened history tabs.
-  const current =
-    deferHistory && view.scope !== requestScope
-      ? { scope: requestScope, tab: initialTab, published: false, rejected: false }
-      : view;
+  const initialView = {
+    scope: requestScope,
+    tab: initialTab as ReviewTab,
+    published: initialTab === "published",
+    rejected: false,
+  };
+  const [view, setView] = useState(initialView);
+  const current = deferHistory && view.scope !== requestScope ? initialView : view;
   const setTab = useCallback((tab: ReviewTab) => {
-    setView((previous) => ({ ...previous, tab }));
+    setView((previous) => ({
+      ...previous,
+      tab,
+      published: previous.published || tab === "published",
+      rejected: previous.rejected || tab === "rejected",
+    }));
   }, []);
   const [typeFilter, setTypeFilter] = useState<string>(ALL_TYPES);
   // Toast surface is fired from inside the module so apps don't have to
@@ -254,8 +256,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     path: "/api/drafts/rejected",
     enabled:
       config.rejected === "when-any" ||
-      (config.rejected === true &&
-        (!deferHistory || current.rejected || current.tab === "rejected")),
+      (config.rejected === true && (!deferHistory || current.rejected)),
   });
   // A "when-any" tab shows while it has drafts; a hidden tab is never active.
   const draftsTab = config.pending === "when-any" ? drafts.data.length > 0 : loadsDrafts;
@@ -265,13 +266,10 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     (current.tab === "drafts" && !draftsTab) || (current.tab === "rejected" && !rejectedTab)
       ? "published"
       : current.tab;
+  // A conditional tab can disappear without a click and open Published.
   const publishedVisited = current.published || tab === "published";
-  const rejectedVisited = current.rejected || tab === "rejected";
-  if (
-    deferHistory &&
-    (current !== view || publishedVisited !== view.published || rejectedVisited !== view.rejected)
-  ) {
-    setView({ ...current, published: publishedVisited, rejected: rejectedVisited });
+  if (deferHistory && (current !== view || publishedVisited !== current.published)) {
+    setView({ ...current, published: publishedVisited });
   }
   const published = usePublished({
     client,
@@ -487,9 +485,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     draftsCount,
     publishedCount,
     rejectedCount,
-    historyCountsKnown: deferHistory
-      ? { published: published.loaded === true, rejected: rejected.loaded === true }
-      : undefined,
+    deferHistory,
     pendingDrafts,
     pendingAuthors,
     reload,
@@ -591,11 +587,13 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           onTabChange={controller.setTab}
           draftsCount={controller.draftsTab ? controller.draftsCount : null}
           publishedCount={
-            controller.historyCountsKnown?.published === false ? null : controller.publishedCount
+            controller.deferHistory && !controller.published.loaded
+              ? null
+              : controller.publishedCount
           }
           rejectedTab={controller.rejectedTab}
           rejectedCount={
-            controller.historyCountsKnown?.rejected === false ? null : controller.rejectedCount
+            controller.deferHistory && !controller.rejected.loaded ? null : controller.rejectedCount
           }
           typeFilter={controller.typeFilter}
           onTypeFilterChange={controller.setTypeFilter}

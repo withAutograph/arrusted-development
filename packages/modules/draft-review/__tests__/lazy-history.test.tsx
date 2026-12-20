@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { ToastProvider } from "@autograph/components";
 import type { KernelClient } from "@contracts";
 
-import { useDraftReview } from "../index";
+import { useDraftReview, usePublished } from "../index";
 
 function reviewClient(id: number) {
   const getJson = vi.fn(async () => []);
@@ -72,7 +72,7 @@ describe("deferred Review history", () => {
         change_set_id: 11,
       }),
     );
-    expect(result.current.historyCountsKnown?.published).toBe(false);
+    expect(result.current.published.loaded).toBe(false);
 
     rerender({ client: first.client, customerId: "new-scope" });
     expect(result.current.tab).toBe("drafts");
@@ -85,11 +85,11 @@ describe("deferred Review history", () => {
       expect(result.current.published.data.map(({ draft }) => draft.id)).toEqual([11]);
     });
     expect(readPublished(first)).toBe(2);
-    expect(result.current.historyCountsKnown?.published).toBe(true);
+    expect(result.current.published.loaded).toBe(true);
 
     rerender({ client: next.client, customerId: "new-scope" });
     expect(result.current.tab).toBe("drafts");
-    expect(result.current.historyCountsKnown?.published).toBe(false);
+    expect(result.current.published.loaded).toBe(false);
     expect(historyOnNewClientRender).not.toHaveLength(0);
     expect(historyOnNewClientRender.every((ids) => ids.length === 0)).toBe(true);
     expect(readPublished(next)).toBe(0);
@@ -99,5 +99,27 @@ describe("deferred Review history", () => {
       expect(result.current.published.data.map(({ draft }) => draft.id)).toEqual([22]);
     });
     expect(readPublished(next)).toBe(1);
+  });
+
+  it("keeps published rows during a same-workspace filter refresh", async () => {
+    const { client, postJson } = reviewClient(11);
+    const { result, rerender } = renderHook(
+      (limit: number) =>
+        usePublished({ client, scope: { appId: "app", customerId: "customer" }, limit }),
+      { initialProps: 10 },
+    );
+    await waitFor(() => expect(result.current.data).toHaveLength(1));
+    let finish!: (value: []) => void;
+    postJson.mockImplementationOnce(
+      () =>
+        new Promise<[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    rerender(20);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.data[0]?.draft.id).toBe(11);
+    await act(async () => finish([]));
+    expect(result.current.data).toEqual([]);
   });
 });
