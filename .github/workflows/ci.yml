@@ -136,11 +136,21 @@ jobs:
       - run: mise run check:package-manifests
       - run: mise exec -- vp test --run .config/mise/scripts/repository/pack-arrusted-packages.test.ts
       - run: mise exec -- vp test --run .config/mise/scripts/repository/e2e-acceptance.test.ts
-      - run: KERNEL_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres mise exec -- vp test --config packages/arrusted/arrusted/vite.config.ts --run
       - run: mise run test:e2e-acceptance
         env:
           KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
           ARRUSTED_ACCEPTANCE_TARBALL_DIR: ${{ runner.temp }}/acceptance-tarballs
+      - name: Test the package built by acceptance
+        env:
+          KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          # Source-only runs skip these checks when the entry points are absent.
+          for entry in canvas/server.js canvas/index.js ui/index.js canvas/mcp-app.js; do
+            test -s "packages/arrusted/arrusted/dist/$entry" || { echo "Missing built entry $entry"; exit 1; }
+          done
+          mise exec -- vp test --config packages/arrusted/arrusted/vite.config.ts --run --reporter=verbose
+      - name: Test the starter UI against the built package
+        run: mise exec -- vp test --config app/vite.ui.config.ts --run --reporter=verbose
       - name: Install Chromium for first-run verification
         run: mise exec -- node node_modules/playwright/cli.js install --with-deps chromium
       - run: mise exec -- vp test --config app/vite.config.ts --run
