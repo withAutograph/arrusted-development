@@ -1,8 +1,8 @@
 // DiffCell · renders `<s>before</s> → after` for one cell in a card table.
 //
 // Apps may override the per-cell rendering via the surface's
-// `renderDiffCell` slot. The default keeps money rates exact and delegates
-// other values to the generic formatter and the app's relation-label callback.
+// `renderDiffCell` slot. The default keeps money rates exact and text list
+// items distinct. Other values use the generic formatter and relation labels.
 
 import type { ReactNode } from "react";
 
@@ -19,6 +19,9 @@ const DIFF_WRAP_STYLE: React.CSSProperties = {
   // expand rather than breaking the diff across lines mid-arrow.
   whiteSpace: "nowrap",
 };
+
+const LIST_VALUE_STYLE: React.CSSProperties = { whiteSpace: "pre" };
+const LIST_DIFF_STYLE: React.CSSProperties = { ...DIFF_WRAP_STYLE, ...LIST_VALUE_STYLE };
 
 const EMPTY_DIFF_STYLE: React.CSSProperties = {
   color: "var(--color-text-disabled)",
@@ -55,6 +58,18 @@ function formatReviewValue(
     const { amount, currency, period } = value.value;
     return `${amount} ${currency} ${period}`;
   }
+  if (value?.type === "text_list") {
+    // JSON quoting preserves the item boundary. Spell out whitespace that
+    // JSON leaves literal (for example, a nonbreaking space).
+    return value.value
+      .map((item) =>
+        JSON.stringify(item).replace(
+          /[^\S ]/gu,
+          (space) => `\\u${space.charCodeAt(0).toString(16).padStart(4, "0")}`,
+        ),
+      )
+      .join(", ");
+  }
   return formatFieldValue(value, column.type, column.field_id, relationLabel, column.option_set);
 }
 
@@ -73,7 +88,12 @@ export function DiffCell(props: {
     props.diff.before_enum?.event_label ??
     formatReviewValue(props.diff.before, props.column, props.relationLabel);
   if (props.previousOnly) {
-    return before || <span style={EMPTY_VALUE_STYLE}>·</span>;
+    if (!before) return <span style={EMPTY_VALUE_STYLE}>·</span>;
+    return props.diff.before?.type === "text_list" ? (
+      <span style={LIST_VALUE_STYLE}>{before}</span>
+    ) : (
+      before
+    );
   }
   const after =
     props.diff.after_enum?.event_label ??
@@ -88,8 +108,10 @@ export function DiffCell(props: {
   // set values, render the middle-dot glyph that matches the grid's
   // empty-cell convention (same · used in the `before` branch above).
   const afterIsCleared = props.diff.after == null;
+  const isTextList =
+    props.diff.before?.type === "text_list" || props.diff.after?.type === "text_list";
   return (
-    <span style={DIFF_WRAP_STYLE}>
+    <span style={isTextList ? LIST_DIFF_STYLE : DIFF_WRAP_STYLE}>
       {before ? (
         <span style={BEFORE_STYLE}>
           <s style={BEFORE_STRIKE_STYLE}>{before}</s>
