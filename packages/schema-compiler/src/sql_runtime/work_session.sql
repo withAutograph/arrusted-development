@@ -36,6 +36,8 @@ declare
   entries jsonb;
   removed jsonb := '[]';
   extra jsonb := '{}';
+  policy jsonb;
+  grants jsonb;
   -- Staging and canvas edits (stage, unstage, discard_source, discard_turn,
   -- update) are last-write-wins: no request id, revision or receipt, so a
   -- human and an agent editing at once both land. Every other mutation keeps
@@ -160,6 +162,13 @@ begin
       where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id'
         and s.id = (request->>'source_session_id')::uuid and s.owner_id = actor;
       if not found then raise exception 'authorization_denied: source session is unavailable'; end if;
+      if exists (
+        select 1 from work_session_deletion d
+        where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id'
+          and d.session_id = (request->>'source_session_id')::uuid
+      ) then
+        raise exception 'revision_conflict: cannot duplicate a session with staged deletions';
+      end if;
       -- Copied entries belong to no thread and no agent turn of the copy.
       insert into work_session_record(app_id, customer_id, session_id, model_id, record_id, field_id, value, baseline, base_version,
         source, actor_id, author_principal, author_kind, rule_id, thread_id, turn_id, replaced, note, created_at, updated_at)
@@ -171,6 +180,16 @@ begin
     end if;
     revision := 1;
   else
+    -- Older clients cannot account for pending record removals in these actions.
+    if (op in ('archive','discard_source','discard_turn','rule_create','rule_parameters','save_request','save')
+        or (op = 'update' and request->'patch' ? 'as_of'
+            and request#>>'{patch,as_of}' is distinct from stored.as_of::text))
+      and exists (
+      select 1 from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+    ) then
+      raise exception 'revision_conflict: undo staged deletions before %', op;
+    end if;
     case op
     when 'update' then
       patch := request->'patch';
@@ -206,7 +225,8 @@ begin
     when 'pin' then
       if jsonb_typeof(request->'pinned') is distinct from 'boolean' then raise exception 'contract_validation_failed: pinned must be boolean'; end if;
       session := session || jsonb_build_object('pinned', request->'pinned');
-    when 'archive' then session := session || jsonb_build_object('status', 'archived');
+    when 'archive' then
+      session := session || jsonb_build_object('status', 'archived');
     when 'unarchive' then session := session || jsonb_build_object('status', 'active');
     when 'stage', 'unstage' then
       if op = 'unstage' then
@@ -253,6 +273,82 @@ begin
           'turn_id', case when agent then kernel_request_turn_id() end,
           'note', nullif(btrim(coalesce(request->>'note', '')), '')), true);
       end if;
+    when 'stage_delete' then
+      if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
+        or kernel_work_uuid(request->>'record_id') is null then
+        raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
+      end if;
+      if request ? 'as_of' and request->>'as_of' is distinct from session->>'as_of' then
+        raise exception 'contract_validation_failed: deletion date must match session as_of';
+      end if;
+      if request ? 'note' and request->'note' <> 'null'::jsonb and (jsonb_typeof(request->'note') is distinct from 'string'
+          or char_length(request->>'note') > 200) then
+        raise exception 'contract_validation_failed: note must be text of at most 200 characters';
+      end if;
+      images := kernel_work_canonical_map(request, session, jsonb_build_array(jsonb_build_object(
+        'model_id', request->>'model_id', 'record_id', request->>'record_id')));
+      canonical := images->(jsonb_build_array(request->>'model_id', request->>'record_id')::text);
+      if canonical ? 'gone' then
+        raise exception 'record_target_missing: staged target is gone';
+      end if;
+      policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+      if policy is not null and policy <> 'null'::jsonb then
+        grants := kernel_policy_capture_grants(policy || '{"draft_context":true}'::jsonb, request->>'model_id', 'delete');
+        if not kernel_policy_grants_record_allowed(grants, '[]'::jsonb, canonical->'policy_values') then
+          raise exception 'authorization_denied: staged deletion is not authorized';
+        end if;
+      end if;
+      if exists (
+        select 1 from work_session_deletion d
+        where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+          and d.model_id = request->>'model_id' and d.record_id = (request->>'record_id')::uuid
+      ) then
+        raise exception 'revision_conflict: record deletion is already staged';
+      end if;
+      if exists (
+        select 1 from work_session_record w
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and w.model_id = request->>'model_id' and w.record_id = (request->>'record_id')::uuid
+      ) then
+        raise exception 'revision_conflict: record has staged field edits';
+      end if;
+      insert into work_session_deletion as d (
+        app_id, customer_id, session_id, model_id, record_id, base_version, as_of,
+        source, actor_id, author_principal, author_kind, turn_id, note, created_at, updated_at
+      )
+      values (
+        request->>'app_id', request->>'customer_id', work_id,
+        request->>'model_id', (request->>'record_id')::uuid, (canonical->>'version_id')::uuid, (session->>'as_of')::date,
+        case when agent then 'agent' else 'user' end, actor, session_user::text,
+        case when agent then 'agent' else 'human' end,
+        (case when agent then kernel_request_turn_id() end)::uuid,
+        nullif(btrim(coalesce(request->>'note', '')), ''),
+        clock_timestamp(), clock_timestamp()
+      )
+      returning kernel_work_entry(to_jsonb(d)) into entry;
+      extra := jsonb_build_object('deletion', entry);
+    when 'unstage_delete' then
+      if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
+        or kernel_work_uuid(request->>'record_id') is null then
+        raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
+      end if;
+      -- Deliberate undo reads no canonical data so a staged deletion can
+      -- still be removed if canonical access was lost.
+      select to_jsonb(d) into entry
+      from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+        and d.model_id = request->>'model_id' and d.record_id = (request->>'record_id')::uuid;
+      if entry is null then
+        raise exception 'record_target_missing: staged deletion is unavailable';
+      end if;
+      if agent and (entry->>'author_kind' <> 'agent' or entry->>'author_principal' <> session_user::text) then
+        raise exception 'authorization_denied: agents may unstage only their own deletions';
+      end if;
+      delete from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+        and d.model_id = request->>'model_id' and d.record_id = (request->>'record_id')::uuid;
+      extra := jsonb_build_object('removed', jsonb_build_array(jsonb_build_object(
+        'model_id', request->>'model_id', 'record_id', request->>'record_id')));
     when 'discard_source' then
       if request->>'source' is null or request->>'source' not in ('user', 'agent') then
         raise exception 'contract_validation_failed: invalid source';
@@ -605,6 +701,15 @@ begin
         when session#>>array['threads', request->>'thread_id', 'proposal', 'id'] = request->>'request_id'
         then session#>array['threads', request->>'thread_id', 'proposal'] end)
       else extra end;
+    if op in ('stage_delete', 'unstage_delete') then
+      select kernel_work_entry(to_jsonb(d)) into entry from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+        and d.model_id = request->>'model_id' and d.record_id = kernel_work_uuid(request->>'record_id');
+      extra := case when entry is null and op = 'unstage_delete'
+        then jsonb_build_object('removed', jsonb_build_array(jsonb_build_object(
+          'model_id', request->>'model_id', 'record_id', request->>'record_id')))
+        else jsonb_build_object('deletion', entry) end;
+    end if;
     -- A replay returns only what a fresh authorized read would: every target
     -- it returns (entries, proposal changes, thread proposal and anchor) is
     -- authorized under current grants.
@@ -612,7 +717,10 @@ begin
       || coalesce(extra#>'{proposal,changes}', '[]'::jsonb)
       || coalesce(extra#>'{thread,proposal,changes}', '[]'::jsonb)
       || case when extra#>'{thread,anchor}' ?& array['model_id', 'record_id']
-        then jsonb_build_array(extra#>'{thread,anchor}') else '[]'::jsonb end);
+        then jsonb_build_array(extra#>'{thread,anchor}') else '[]'::jsonb end
+      || case when jsonb_typeof(extra->'deletion') = 'object'
+        then jsonb_build_array(jsonb_build_object('model_id', extra#>>'{deletion,model_id}', 'record_id', extra#>>'{deletion,record_id}'))
+        else '[]'::jsonb end);
   end if;
   -- Targets the server discovered (bulk deletions, rule outputs that left the
   -- match set, pulled targets) are reported only where a fresh authorized read

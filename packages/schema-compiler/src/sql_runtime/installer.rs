@@ -310,6 +310,19 @@ end
 $work_record_checks$;
 -- Rule re-evaluation and removal touch one rule's outputs.
 create index if not exists work_session_record_rule on work_session_record(app_id,customer_id,session_id,rule_id) where rule_id is not null;
+-- One staged record deletion per (session, model, record), with its observed
+-- version, session date and provenance.
+create table if not exists work_session_deletion (
+ app_id text not null, customer_id text not null, session_id uuid not null,
+ model_id text not null, record_id uuid not null,
+ base_version uuid not null, as_of date not null,
+ source text not null check(source in ('user','agent')), actor_id text not null,
+ author_principal text not null, author_kind text not null check(author_kind in ('human','agent')),
+ turn_id uuid, note text check(note is null or char_length(note)<=200),
+ created_at timestamptz not null, updated_at timestamptz not null,
+ primary key(app_id,customer_id,session_id,model_id,record_id),
+ foreign key(app_id,customer_id,session_id) references work_session(app_id,customer_id,id) on delete cascade
+);
 -- The selection of the session owner in the canvas (presence): no revision, no
 -- receipt; at most 200 targets, owner-private like the session.
 create table if not exists work_session_presence (
@@ -4665,6 +4678,14 @@ begin
     exists(select 1 from work_session s where s.app_id=work_session_record.app_id and s.customer_id=work_session_record.customer_id and s.id=work_session_record.session_id)
   ) with check (
     exists(select 1 from work_session s where s.app_id=work_session_record.app_id and s.customer_id=work_session_record.customer_id and s.id=work_session_record.session_id)
+  );
+  alter table work_session_deletion enable row level security;
+  alter table work_session_deletion force row level security;
+  drop policy if exists kernel_work_owner on work_session_deletion;
+  create policy kernel_work_owner on work_session_deletion using (
+    exists(select 1 from work_session s where s.app_id=work_session_deletion.app_id and s.customer_id=work_session_deletion.customer_id and s.id=work_session_deletion.session_id)
+  ) with check (
+    exists(select 1 from work_session s where s.app_id=work_session_deletion.app_id and s.customer_id=work_session_deletion.customer_id and s.id=work_session_deletion.session_id)
   );
   alter table work_session_presence enable row level security;
   alter table work_session_presence force row level security;

@@ -392,6 +392,7 @@ declare
   actor text := kernel_work_actor(request);
   state jsonb;
   overlay jsonb := '[]'::jsonb;
+  deletions jsonb;
   subject record;
   images jsonb;
   thread record;
@@ -425,6 +426,26 @@ begin
         else overlay || kernel_work_capture(request, state, subject.model_id, null) end;
     end loop;
     state := state || jsonb_build_object('overlay', overlay);
+    select coalesce(jsonb_agg(kernel_work_entry(to_jsonb(d)) order by d.model_id, d.record_id), '[]'::jsonb)
+    into deletions
+    from work_session_deletion d
+    where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id'
+      and d.session_id = (state->>'id')::uuid;
+    if deletions <> '[]'::jsonb then
+      images := kernel_work_canonical_map(request, state, deletions);
+      select coalesce(jsonb_agg(entry
+          || jsonb_build_object(
+            'stale', canonical ? 'gone' or canonical->'version_id' is distinct from entry->'base_version',
+            'current_version', canonical->'version_id')
+          || case when canonical ? 'gone' then jsonb_build_object('gone', canonical->'gone') else '{}'::jsonb end
+          order by ordinal), '[]'::jsonb)
+      into deletions
+      from (
+        select entry, ordinal, images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text) canonical
+        from jsonb_array_elements(deletions) with ordinality e(entry, ordinal)
+      ) annotated;
+      state := state || jsonb_build_object('deletions', deletions);
+    end if;
   end if;
   -- Proposals and anchors are few; they use the same capture by target.
   images := kernel_work_canonical_map(request, state, (
@@ -681,6 +702,14 @@ begin
     ) then
       raise exception 'authorization_denied: staged write is not authorized';
     end if;
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(prepared) p
+    join work_session_deletion d
+      on d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+      and d.model_id = p#>>'{change,model_id}' and d.record_id = (p#>>'{change,record_id}')::uuid
+  ) then
+    raise exception 'revision_conflict: record is staged for deletion';
   end if;
   if not apply then return; end if;
   -- A change back to the saved value unstages, whoever staged the entry
