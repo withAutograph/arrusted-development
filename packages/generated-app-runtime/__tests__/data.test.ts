@@ -1538,6 +1538,90 @@ test("typed activity filters change sets and revert preserves the original recei
   ]);
 });
 
+test("drafts.diff validates options and forwards the explicit decision flag", async () => {
+  const legacy = { change_set_id: 1, source_change_set_id: 1, records: [] };
+  const decision = {
+    outcome: "approved",
+    decided_at: "2026-09-15T14:23:31.456123+02:00",
+    actor_id: null,
+  };
+  const call = vi.fn(async (_operation: string, input: Record<string, unknown>) =>
+    input.include_decision === true ? { ...legacy, decision } : legacy,
+  );
+  const authorize = vi.fn(async () => {});
+  const { drafts } = createOperations({
+    scope: { appId: "asset-register", customerId: "local-demo" },
+    authorize,
+    transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
+  });
+  expect(await drafts.diff(1)).toEqual(legacy);
+  expect(await drafts.diff(1, {})).toEqual(legacy);
+  expect(await drafts.diff(1, { includeDecision: false })).toEqual(legacy);
+  expect(await drafts.diff(1, { includeDecision: true })).toEqual({ ...legacy, decision });
+  expect(call.mock.calls).toEqual([
+    ["kernel_change_set_diff", { change_set_id: 1 }],
+    ["kernel_change_set_diff", { change_set_id: 1 }],
+    ["kernel_change_set_diff", { change_set_id: 1, include_decision: false }],
+    ["kernel_change_set_diff", { change_set_id: 1, include_decision: true }],
+  ]);
+  expect(authorize.mock.calls).toEqual(Array.from({ length: 4 }, () => ["drafts.diff"]));
+  call.mockClear();
+  authorize.mockClear();
+
+  for (const options of [
+    null,
+    [],
+    { includeDecision: "true" },
+    { includeDecision: null },
+    { includeDecision: 1 },
+    { project: ["title"] },
+    { include_decision: true },
+  ]) {
+    await expect(drafts.diff(1, options as Parameters<typeof drafts.diff>[1])).rejects.toThrow();
+  }
+  expect(authorize).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+});
+
+test("drafts.diff strictly validates the optional decision in a successful response", async () => {
+  const decision = {
+    outcome: "discarded",
+    decided_at: "2026-09-15T14:23:31.456123Z",
+    actor_id: "test-reviewer",
+  };
+  const response = { change_set_id: 1, source_change_set_id: 1, records: [] };
+  const call = vi.fn();
+  const { drafts } = createOperations({
+    scope: { appId: "asset-register", customerId: "local-demo" },
+    authorize: async () => {},
+    transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
+  });
+  for (const outcome of ["approved", "discarded", "replaced"]) {
+    const reported = { ...decision, outcome };
+    call.mockResolvedValueOnce({ ...response, decision: reported });
+    expect((await drafts.diff(1, { includeDecision: true })).decision).toEqual(reported);
+  }
+  for (const [path, badDecision] of [
+    ["decision", null],
+    ["decision", []],
+    ["decision", { ...decision, unexpected: true }],
+    ["decision.outcome", { ...decision, outcome: "pending" }],
+    ["decision.outcome", { decided_at: decision.decided_at, actor_id: decision.actor_id }],
+    ["decision.decided_at", { ...decision, decided_at: "2026-02-30T10:00:00Z" }],
+    ["decision.decided_at", { ...decision, decided_at: "2026-09-15T14:23:31" }],
+    ["decision.decided_at", { outcome: decision.outcome, actor_id: decision.actor_id }],
+    ["decision.actor_id", { ...decision, actor_id: 10 }],
+    ["decision.actor_id", { outcome: decision.outcome, decided_at: decision.decided_at }],
+  ]) {
+    call.mockResolvedValueOnce({ ...response, decision: badDecision });
+    await expect(drafts.diff(1, { includeDecision: true })).rejects.toMatchObject({
+      name: "DataResponseError",
+      operation: "kernel_change_set_diff",
+      path: `response.${path}`,
+    });
+  }
+});
+
 test("drafts.diff returns typed and labeled changes and drafts.replace atomically replaces or rolls back", async () => {
   const runId = randomUUID();
   const agentOps = createOperations(
@@ -1671,6 +1755,17 @@ test("drafts.diff returns typed and labeled changes and drafts.replace atomicall
 
   // Approve replacement and verify mainline reflects the corrected values.
   await reviewerOps.drafts.approve(replaced.id);
+  const publishedDiff = await reviewerOps.drafts.diff(replaced.id);
+  expect(publishedDiff).not.toHaveProperty("decision");
+  const { decision, ...diffWithDecision } = await reviewerOps.drafts.diff(replaced.id, {
+    includeDecision: true,
+  });
+  expect(decision).toEqual({
+    outcome: "approved",
+    decided_at: expect.any(String),
+    actor_id: "reviewer",
+  });
+  expect(diffWithDecision).toEqual(publishedDiff);
   const finalAsset = await reviewerOps.asset.get({ key: assetKey, asOf });
   expect(finalAsset?.title).toBe("Corrected Laptop");
   expect(finalAsset?.status).toBe("assigned");

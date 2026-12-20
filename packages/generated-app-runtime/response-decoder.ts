@@ -1,5 +1,6 @@
 import type {
   AppliedChangeSet,
+  ChangeSetDecision,
   ChangeSetDiff,
   CustomFieldDiff,
   CustomFieldValue,
@@ -926,10 +927,37 @@ function responseEnumAudit(
   };
 }
 
+function responseChangeSetDecision(
+  operation: string,
+  path: string,
+  value: unknown,
+): ChangeSetDecision {
+  const row = responseObject(operation, path, value);
+  const fields = ["outcome", "decided_at", "actor_id"];
+  responseKeys(operation, path, row, fields);
+  for (const field of fields) {
+    if (!responseHas(row, field))
+      responseFailure(operation, `${path}.${field}`, "present property");
+  }
+  const { outcome, actor_id } = row;
+  if (outcome !== "approved" && outcome !== "discarded" && outcome !== "replaced")
+    responseFailure(operation, `${path}.outcome`, "change set decision outcome");
+  return {
+    outcome,
+    decided_at: responseDateTime(operation, `${path}.decided_at`, row.decided_at),
+    actor_id: actor_id === null ? null : responseString(operation, `${path}.actor_id`, actor_id),
+  };
+}
+
 export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
   const operation = "kernel_change_set_diff";
   const row = responseObject(operation, "response", value);
-  responseKeys(operation, "response", row, ["change_set_id", "source_change_set_id", "records"]);
+  responseKeys(operation, "response", row, [
+    "change_set_id",
+    "source_change_set_id",
+    "records",
+    "decision",
+  ]);
   for (const property of ["change_set_id", "source_change_set_id", "records"]) {
     if (!responseHas(row, property))
       responseFailure(operation, `response.${property}`, "present property");
@@ -1049,6 +1077,9 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       row.source_change_set_id,
     ),
     records,
+    ...(responseHas(row, "decision")
+      ? { decision: responseChangeSetDecision(operation, "response.decision", row.decision) }
+      : {}),
   };
 }
 

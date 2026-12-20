@@ -392,6 +392,7 @@ const draftBodies = {
     ...ignoredScope,
     change_set_id: changeSetId,
     project: z.array(z.string().min(1)).optional(),
+    include_decision: z.boolean().optional(),
   }),
   "/api/activity": z.strictObject({
     ...ignoredScope,
@@ -788,10 +789,14 @@ export function createCanvasHost(config: CanvasHostConfig) {
       if (method !== "POST") throw invalid("unknown drafts method");
       switch (path) {
         case "/api/diff": {
-          const { change_set_id, project } = draftBodies[path].parse(body);
+          const { change_set_id, project, include_decision } = draftBodies[path].parse(body);
           return {
             operation: "kernel_change_set_diff",
-            payload: { change_set_id, ...(project === undefined ? {} : { project }) },
+            payload: {
+              change_set_id,
+              ...(project === undefined ? {} : { project }),
+              ...(include_decision === undefined ? {} : { include_decision }),
+            },
             write: false,
             wrap: false,
           };
