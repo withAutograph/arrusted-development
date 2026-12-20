@@ -421,7 +421,7 @@ manifest: #AppManifest & {
   ]
   authorization: {
     roles: [
-      {id: "crm_user", label: "CRM User"}
+      {id: "crm_user", label: "CRM User"}, {id: "observer", label: "Observer"}
     ]
     grants: [
       {
@@ -1009,6 +1009,22 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       env: { NODE_ENV: "production" },
     });
 
+    async function activeRoles(email: string) {
+      const db = new Pool({ connectionString: ownerDatabaseUrl });
+      try {
+        const result = await db.query<{ role: string }>(
+          `select k.role from public.kernel_actor_membership k
+           join auth_crm."user" u on u.id=k.actor_id
+           where k.principal_name=$1 and k.customer_id='acme' and k.active and u.email=$2
+           order by k.role`,
+          [crmRole, email],
+        );
+        return result.rows.map(({ role }) => role);
+      } finally {
+        await db.end();
+      }
+    }
+
     // 6. Boot the built Next.js server and exercise closed sign-up, people add/remove,
     //    /api/schema/active, /api/apply, /api/records, and Server Component /companies!
     const port = await allocateFreePort();
@@ -1042,6 +1058,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         }),
       });
       expect(openSignUpRes.ok).toBe(false);
+
+      const setRoles = (email: string, ...roles: string[]) =>
+        runClean(
+          path.join(consumerDir, "node_modules/.bin/arrusted"),
+          [
+            "auth",
+            "people",
+            "set-role",
+            email,
+            "--org",
+            "acme",
+            "--schema",
+            "auth_crm",
+            ...roles.flatMap((role) => ["--role", role]),
+          ],
+          { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
+        );
 
       // Provision Alice via `arrusted auth people add` (secret written to 0600 auth_crm--alice@acme.test.txt)
       const addOut = runClean(
@@ -1083,6 +1116,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           "bob@acme.test",
           "--name",
           "Bob Acme",
+          "--role",
+          "observer",
           "--org",
           "acme",
           "--schema",
@@ -1108,6 +1143,35 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         }),
       });
       expect(bobSignInRes.status).toBe(200);
+
+      expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+      expect(() =>
+        runClean(
+          path.join(consumerDir, "node_modules/.bin/arrusted"),
+          [
+            "auth",
+            "people",
+            "add",
+            "other@acme.test",
+            "--org",
+            "other",
+            "--schema",
+            "auth_crm",
+            "--role",
+            "observer",
+          ],
+          { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
+        ),
+      ).toThrow(/outside the configured organization/);
+      expect(() => setRoles("bob@acme.test", "unknown")).toThrow(/declared in the active/);
+      expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+      setRoles("bob@acme.test", "observer", "crm_user");
+      expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
+      runClean(path.join(consumerDir, "node_modules/.bin/arrusted"), ["migrate"], {
+        cwd: consumerDir,
+        env: migrationEnv,
+      });
+      expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
       // Verify .local/.gitignore excludes restore-points & credentials from git status
       const gitPorcelain = runClean(path.join(isolatedBinDir, "git"), ["status", "--porcelain"], {
@@ -1198,6 +1262,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       const canvasSsrHtml = await canvasSsrRes.text();
       expect(canvasSsrHtml).not.toContain("document is not defined");
 
+      setRoles("alice@acme.test", "observer");
+      expect(await activeRoles("alice@acme.test")).toEqual(["observer"]);
       // `arrusted auth people remove` revokes session & kernel membership immediately
       const removeOut = runClean(
         path.join(consumerDir, "node_modules/.bin/arrusted"),
@@ -1208,6 +1274,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         },
       );
       expect(removeOut).toContain("Removed alice@acme.test");
+      expect(await activeRoles("alice@acme.test")).toEqual([]);
 
       const afterRemoveRes = await fetch(
         `${origin}/api/records?model_id=company&as_of=2026-11-27`,
@@ -1243,6 +1310,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(migrateV2Out).toContain("Migration applied.");
+    expect(await activeRoles("alice@acme.test")).toEqual(["crm_user"]);
+    expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
     // Revert CUE schema back to v1 commit & run `arrusted migrate:undo`
     runClean(path.join(isolatedBinDir, "git"), ["checkout", "HEAD~1", "--", "schema/app.cue"], {
@@ -1260,6 +1329,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(undoOut).toContain("Database and applied-schema record restored");
+    expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
     // 8. Prove `analytics="advanced"` tier:
     //    - Install ag-grid-enterprise into consumer app

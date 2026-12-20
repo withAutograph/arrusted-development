@@ -1479,6 +1479,11 @@ async function bindRuntime(
       customer_id: artifact.schema.customer_id,
     });
     if (authSchema !== undefined) {
+      // Data roles belong to this membership, independently of the provider's
+      // organization role. Null keeps the configured default on existing apps.
+      await client.query(
+        `alter table ${quote(authSchema)}.member add column if not exists arrusted_roles text[]`,
+      );
       await client.query(membership);
       await client.query(
         `create unique index if not exists arrusted_member_identity on ${quote(authSchema)}.member ("organizationId", "userId")`,

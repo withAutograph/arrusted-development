@@ -12,7 +12,13 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { ResilientPool } from "../pool";
-import { addPerson, createPasswordResetLink, removePerson, resetPersonPassword } from "./server";
+import {
+  addPerson,
+  createPasswordResetLink,
+  removePerson,
+  resetPersonPassword,
+  setPersonRoles,
+} from "./server";
 
 const validAuthSchema = /^(?:public|auth_[a-z0-9_]{1,57})$/u;
 
@@ -161,6 +167,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     group === "-h" ||
     group !== "people" ||
     (action !== "add" &&
+      action !== "set-role" &&
       action !== "remove" &&
       action !== "reset-password" &&
       action !== "reset-link") ||
@@ -169,7 +176,8 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
   ) {
     const usage = [
       "Usage:",
-      "  arrusted auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]",
+      "  arrusted auth people add <email> [--name <name>] [--role <role>]... [--org <orgId>] [--schema <auth_schema>]",
+      "  arrusted auth people set-role <email> --role <role> [--role <role>]... [--org <orgId>] [--schema <auth_schema>]",
       "  arrusted auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]",
       "  arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>] [--origin <url>] [--reset-path <path>] [--expires <seconds>]",
       "  arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]",
@@ -187,6 +195,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     process.env.CUSTOMER_ID?.trim() ||
     process.env.APP_CUSTOMER_ID?.trim();
   let authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;
+  const roles: string[] = [];
   let originArg: string | undefined;
   let resetPath: string | undefined;
   let expiresInSeconds: number | undefined;
@@ -206,6 +215,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     if (flag === "--name") name = value;
     else if (flag === "--org") organizationId = value;
     else if (flag === "--schema") authSchema = value;
+    else if (flag === "--role") roles.push(value);
     else if (flag === "--origin") originArg = value;
     else if (flag === "--reset-path") resetPath = value;
     else if (flag === "--expires") {
@@ -218,6 +228,12 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
 
   if (action !== "add" && name !== undefined) {
     throw new Error("--name is only valid with 'people add'.");
+  }
+  if (roles.length > 0 && action !== "add" && action !== "set-role") {
+    throw new Error("--role is only valid with 'people add' and 'people set-role'.");
+  }
+  if (action === "set-role" && roles.length === 0) {
+    throw new Error("'people set-role' requires at least one --role.");
   }
   if (
     action !== "reset-link" &&
@@ -253,6 +269,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
         organizationId,
         email: emailArg,
         ...(name ? { name } : {}),
+        ...(roles.length > 0 ? { roles } : {}),
         onGeneratedPassword: (generatedPassword, resolvedEmail) => {
           writtenPath = writeGeneratedPasswordFile(
             resolvedEmail,
@@ -272,6 +289,19 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
           `Already a member: ${added.email} (${added.userId}) in ${added.organizationId} (password unchanged).`,
         );
       }
+      return;
+    }
+    if (action === "set-role") {
+      const updated = await setPersonRoles({
+        database: pool,
+        ...(authSchema ? { authSchema } : {}),
+        organizationId,
+        email: emailArg,
+        roles,
+      });
+      console.log(
+        `Set data roles for ${updated.email} in ${updated.organizationId} to ${updated.roles.join(", ")}.`,
+      );
       return;
     }
     if (action === "reset-password") {

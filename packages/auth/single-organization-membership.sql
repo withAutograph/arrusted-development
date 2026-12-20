@@ -16,25 +16,51 @@ as $membership$
 declare
   actor text;
   role_name text;
-  is_active boolean;
+  selected_roles text[];
+  declared_roles jsonb;
 begin
   if (tg_table_schema <> 'public' and tg_table_schema not like 'auth\_%' escape '\')
     or tg_table_name <> 'member'
     or tg_nargs not in (3, 4) then
     raise exception 'Invalid membership trigger binding';
   end if;
+  if tg_op <> 'DELETE' and new."organizationId" is distinct from tg_argv[2]
+    and to_jsonb(new)->>'arrusted_roles' is not null then
+    raise exception 'Cannot assign data roles outside the configured organization';
+  end if;
   role_name := case when tg_nargs = 4 then tg_argv[3] else 'member' end;
   for actor in select distinct value from unnest(array[
     case when tg_op <> 'INSERT' and old."organizationId" = tg_argv[2] then old."userId" end,
     case when tg_op <> 'DELETE' and new."organizationId" = tg_argv[2] then new."userId" end
   ]) value where value is not null loop
-    execute format(
-      'select exists(select 1 from %I.member where "userId" = $1 and "organizationId" = $2)',
-      tg_table_schema
-    ) into is_active using actor, tg_argv[2];
+    -- Each actor has at most one membership here. An update may move the
+    -- membership, so revoke the old actor as well as projecting the new one.
+    selected_roles := '{}';
+    if tg_op <> 'DELETE' and new."organizationId" = tg_argv[2] and new."userId" = actor then
+      if to_jsonb(new)->>'arrusted_roles' is null then
+        selected_roles := array[role_name];
+      else
+        selected_roles := array(select jsonb_array_elements_text(to_jsonb(new)->'arrusted_roles'));
+        declared_roles := public.kernel_policy_active_snapshot(tg_argv[1], tg_argv[2])#>'{policy,roles}';
+        if cardinality(selected_roles) = 0 or exists (
+          select from unnest(selected_roles) requested(id)
+          where not exists (
+            select from jsonb_array_elements(declared_roles) declared
+            where declared->>'id' = requested.id
+          )
+        ) then
+          raise exception 'Choose data roles declared in the active application schema';
+        end if;
+      end if;
+    end if;
+    update public.kernel_actor_membership k set active = false, bound_at = now()
+      where k.principal_name = tg_argv[0]::name and k.app_id = tg_argv[1] and k.customer_id = tg_argv[2]
+        and k.actor_id = actor and k.actor_kind = 'human' and k.fence_generation = 0
+        and k.active and k.role <> all(selected_roles);
     insert into public.kernel_actor_membership
       (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
-    values (tg_argv[0]::name, tg_argv[1], tg_argv[2], actor, role_name, 'human', is_active, 0)
+    select distinct tg_argv[0]::name, tg_argv[1], tg_argv[2], actor, requested, 'human', true, 0
+      from unnest(selected_roles) requested
     on conflict (principal_name, app_id, customer_id, actor_id, role) do update
       set active = excluded.active, actor_kind = excluded.actor_kind, bound_at = now()
       where public.kernel_actor_membership.fence_generation = 0;

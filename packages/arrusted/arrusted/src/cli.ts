@@ -125,7 +125,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "  arrusted migrate:undo --accept-data-loss [--force]",
         "  arrusted migrate undo --accept-data-loss [--force]",
         "  arrusted migrate:rehearse [--release <dir>] [--allow-retire]",
-        "  arrusted auth people <add|reset-password|reset-link|remove> <email> [options]",
+        "  arrusted auth people <add|set-role|reset-password|reset-link|remove> <email> [options]",
       ].join("\n"),
     );
     return;
@@ -141,7 +141,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
       console.log(
         [
           "Usage:",
-          "  arrusted auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]",
+          "  arrusted auth people add <email> [--name <name>] [--role <role>]... [--org <orgId>] [--schema <auth_schema>]",
+          "  arrusted auth people set-role <email> --role <role> [--role <role>]... [--org <orgId>] [--schema <auth_schema>]",
           "  arrusted auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]",
           "  arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>] [--origin <url>] [--reset-path <path>] [--expires <seconds>]",
           "  arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]",
