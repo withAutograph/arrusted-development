@@ -80,33 +80,55 @@ describe("useDraftReview: approval refusals", () => {
   const refusal = (code: string, message: string) =>
     Object.assign(new Error(message), { envelope: { code, message, details: [] } });
 
+  const stale = refusal("stale_draft", detail);
   it.each([
     {
+      via: "Canvas",
       compactActions: true,
-      error: refusal("stale_draft", detail),
+      error: stale,
+      pending: true,
       expected: "before you approve a revision",
     },
     {
+      via: "Canvas",
       compactActions: false,
-      error: refusal("stale_draft", detail),
+      error: stale,
+      pending: true,
       expected: "before you publish a revision",
     },
     {
+      via: "fetch",
+      compactActions: true,
+      error: stale.envelope,
+      pending: true,
+      expected: "before you approve a revision",
+    },
+    {
+      via: "fetch",
+      compactActions: false,
+      error: stale.envelope,
+      pending: true,
+      expected: "before you publish a revision",
+    },
+    {
+      via: "message only",
       compactActions: true,
       error: new Error("stale_draft"),
       expected: "Approve failed: stale_draft",
     },
     {
+      via: "unknown outcome",
       compactActions: false,
       error: refusal("outcome_unknown", "No response"),
       expected: "Publish failed: No response",
     },
     {
+      via: "access refusal",
       compactActions: true,
       error: refusal("authorization_denied", "Not allowed"),
       expected: "Approve failed: Not allowed",
     },
-  ])("shows $expected", async ({ compactActions, error, expected }) => {
+  ])("$via shows $expected", async ({ compactActions, error, expected, pending = false }) => {
     const client = makeFakeClient();
     client.postJson.mockImplementation(async (path: string) => {
       if (path === "/api/draft/approve") throw error;
@@ -130,7 +152,7 @@ describe("useDraftReview: approval refusals", () => {
     });
     await waitFor(() => expect(document.body.textContent).toContain(expected));
     expect(document.body.textContent).not.toContain(detail);
-    expect(document.body.textContent?.includes("still pending")).toBe(error.message === detail);
+    expect(document.body.textContent?.includes("still pending")).toBe(pending);
     expect(
       client.postJson.mock.calls.filter(([path]) => path === "/api/draft/approve"),
     ).toHaveLength(1);

@@ -752,11 +752,16 @@ function useDecisionActions(
   };
 }
 
-// Only a structured kernel refusal (`envelope.code`) confirms a stale draft.
-// A message or transport failure never does, so its outcome stays as reported.
+// Canvas wraps the failure. The fetch client throws the envelope itself.
 function isStaleDraft(err: unknown): boolean {
-  if (err === null || typeof err !== "object" || !("envelope" in err)) return false;
-  return (err as { envelope?: { code?: unknown } }).envelope?.code === "stale_draft";
+  if (err === null || typeof err !== "object") return false;
+  const failure = "envelope" in err ? err.envelope : err;
+  return (
+    failure !== null &&
+    typeof failure === "object" &&
+    "code" in failure &&
+    failure.code === "stale_draft"
+  );
 }
 
 function describeError(err: unknown): string {
