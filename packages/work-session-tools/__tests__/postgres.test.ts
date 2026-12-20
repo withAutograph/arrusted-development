@@ -870,5 +870,186 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         assert.deepEqual(drifted.unmappedColumns, ["UnexpectedCol"]);
       }
     }, 600_000);
+    test("record_history preserves same-day identity, deletion, restoration, reversals and withheld values over PostgreSQL", async () => {
+      const policy = ` authorization: {
+        roles:[{id:"editor",label:"Editor"}]
+        grants:[
+          {role:"editor",model:"item",operations:["read","create","update","delete"],read_fields:["$id","$version","owner","score","phase"],write_fields:["owner","score","phase"],record:{kind:"all"}},
+          {role:"editor",model:"item",operations:["history"],read_fields:["owner","phase"],record:{kind:"all"}},
+          {role:"editor",model:"item",operations:["history"],read_fields:["score"],record:{kind:"actor_equals_field",field:"owner"}}
+        ]
+      }`;
+      const app = await install("tools-history", policy);
+      const data = createDataClient(app.definition, human(app)) as unknown as {
+        item: {
+          create(values: unknown, options: Record<string, unknown>): Promise<{ id: number }>;
+          update(
+            target: unknown,
+            values: unknown,
+            options: Record<string, unknown>,
+          ): Promise<{ id: number }>;
+          delete(target: unknown, options: Record<string, unknown>): Promise<{ id: number }>;
+        };
+        drafts: ReturnType<typeof createDataClient>["drafts"];
+      };
+      const itemId = randomUUID();
+      const cs1 = await data.item.create(
+        { owner: "person", score: "10", phase: "draft" },
+        {
+          id: itemId,
+          effectiveStart: "2026-01-01",
+          idempotencyKey: "history-create",
+          notes: "private author note",
+          sourceRef: "private-source-ref",
+        },
+      );
+      const cs2 = await data.item.update(
+        itemId,
+        { owner: "other", score: "20", phase: "done" },
+        { effectiveStart: "2026-01-01", idempotencyKey: "history-same-day-update" },
+      );
+      const cs3 = await data.item.delete(itemId, {
+        effectiveStart: "2026-01-02",
+        idempotencyKey: "history-delete-restored",
+      });
+      const cs4 = await data.drafts.revert(cs3.id, { idempotencyKey: "history-revert-delete" });
+      const cs5 = await data.item.update(
+        itemId,
+        { score: "30" },
+        { effectiveStart: "2026-01-03", idempotencyKey: "history-update-reverted" },
+      );
+      const cs6 = await data.drafts.revert(cs5.id, { idempotencyKey: "history-revert-update" });
+      const cs7 = await data.item.delete(itemId, {
+        effectiveStart: "2026-01-04",
+        idempotencyKey: "history-delete-active",
+      });
+
+      const handle = await agent(app);
+      const mcp = createWorkSessionMcpHandler({
+        definition: app.definition,
+        conversationId: "mcp-history",
+        contextForTurn: handle.contextForTurn,
+      });
+      const client = new Client({ name: "acceptance", version: "1.0.0" });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+          fetch: (target, init) => mcp.fetch(new Request(target, init)),
+        }),
+      );
+      try {
+        type HistoryRow = {
+          column: string;
+          value: unknown;
+          effective_start: string;
+          effective_end?: string | null;
+          stage: string;
+          change_set_id: number;
+          version_id?: string;
+          reverted_by?: number;
+          tombstones_record?: boolean;
+          untombstones_record?: boolean;
+          actor_id?: string | null;
+          source_kind: string;
+          applied_at?: string;
+          withheld?: boolean;
+        };
+        const core = createWorkSessionToolCore(app.definition);
+        const coreResult = await core.call(
+          "record_history",
+          { model: "Item", record_id: itemId },
+          {
+            context: handle.contextForTurn(randomUUID()),
+            conversationId: "history-core",
+            callId: "history-all",
+          },
+        );
+        assert.equal(coreResult.ok, true, JSON.stringify(coreResult));
+        const rows = (coreResult as { ok: true; data: HistoryRow[] }).data;
+
+        const mcpResult = await client.callTool({
+          name: "record_history",
+          arguments: { model: "Item", record_id: itemId },
+        });
+        assert.notEqual(mcpResult.isError, true, JSON.stringify(mcpResult.content));
+        const mcpText = (mcpResult.content as { text: string }[])[0]!.text;
+        assert.deepEqual(JSON.parse(mcpText), rows);
+        assert.equal(mcpText.includes("private author note"), false);
+        assert.equal(mcpText.includes("private-source-ref"), false);
+
+        const rowFor = (changeSetId: number, column: string) =>
+          rows.find((row) => row.change_set_id === changeSetId && row.column === column);
+
+        // Policy omits unreadable columns (Code) and withholds actor_id and notes.
+        assert.equal(
+          rows.some((row) => row.column === "Code"),
+          false,
+        );
+        for (const row of rows) {
+          assert.equal(row.actor_id, null);
+          assert.equal("notes" in row, false);
+          assert.equal("source_ref" in row, false);
+          assert.equal(typeof row.version_id, "string");
+          assert.equal(typeof row.applied_at, "string");
+        }
+
+        // Same-day snapshots keep distinct version_id and change_set_id, plus enum labels.
+        const cs1Phase = rowFor(cs1.id, "Phase")!;
+        const cs2Phase = rowFor(cs2.id, "Phase")!;
+        assert.equal(cs1Phase.effective_start, "2026-01-01");
+        assert.equal(cs2Phase.effective_start, "2026-01-01");
+        assert.notEqual(cs1Phase.version_id, cs2Phase.version_id);
+        assert.equal(cs1Phase.value, "Draft");
+        assert.equal(cs2Phase.value, "Done");
+
+        // Owner-conditioned grant reads Score on cs1 (owner="person") and withholds it on cs2 (owner="other").
+        const cs1Score = rowFor(cs1.id, "Score")!;
+        const cs2Score = rowFor(cs2.id, "Score")!;
+        assert.equal(cs1Score.value, "10");
+        assert.equal(cs1Score.withheld, undefined);
+        assert.equal(cs2Score.value, null);
+        assert.equal(cs2Score.withheld, true);
+
+        // Deletion restored by reverting the tombstone carries tombstones_record, stage="reverted", reverted_by.
+        const restoredDelete = rowFor(cs3.id, "Owner")!;
+        assert.equal(restoredDelete.tombstones_record, true);
+        assert.equal(restoredDelete.stage, "reverted");
+        assert.equal(restoredDelete.reverted_by, cs4.id);
+        assert.equal(restoredDelete.value, null);
+
+        // Ordinary reverted edit carries stage="reverted" and reverted_by without tombstone flags.
+        const revertedEdit = rowFor(cs5.id, "Owner")!;
+        assert.equal(revertedEdit.stage, "reverted");
+        assert.equal(revertedEdit.reverted_by, cs6.id);
+        assert.equal(revertedEdit.tombstones_record, undefined);
+        assert.equal(revertedEdit.untombstones_record, undefined);
+
+        // Active deletion carries tombstones_record and stage="mainline" without reverted_by.
+        const activeDelete = rowFor(cs7.id, "Owner")!;
+        assert.equal(activeDelete.tombstones_record, true);
+        assert.equal(activeDelete.stage, "mainline");
+        assert.equal(activeDelete.reverted_by, undefined);
+
+        // A limited window returns the latest snapshots without inferring creation on its first visible row.
+        const windowed = await core.call(
+          "record_history",
+          { model: "Item", record_id: itemId, limit: 2 },
+          {
+            context: handle.contextForTurn(randomUUID()),
+            conversationId: "history-core",
+            callId: "history-window",
+          },
+        );
+        assert.equal(windowed.ok, true, JSON.stringify(windowed));
+        const windowedRows = (windowed as { ok: true; data: HistoryRow[] }).data;
+        assert.deepEqual(
+          [...new Set(windowedRows.map((row) => row.change_set_id))],
+          [cs5.id, cs7.id],
+        );
+      } finally {
+        await client.close();
+        await mcp.close();
+        await handle.close();
+      }
+    }, 600_000);
   },
 );

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { FieldHistoryEntry } from "@contracts";
 import {
   createDataClient,
   type DataContext,
@@ -363,7 +364,8 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     id: "record_history",
     label: "Reading record history",
     capability: read,
-    description: "Read a record's canonical field history (saved changes only).",
+    description:
+      'Read a record\'s canonical field history (saved changes only). Entries preserve recorded enum labels, version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), reversal (stage "reverted" and reverted_by), and withheld values. Do not treat the first visible row as record creation.',
     inputSchema: schema.object(
       {
         model: schema.model,
@@ -760,7 +762,7 @@ type ModelOperations = {
     total: { metrics: unknown[] };
     other_units?: string;
   }>;
-  history(input: unknown): Promise<Record<string, unknown>[]>;
+  history(input: unknown): Promise<FieldHistoryEntry[]>;
 };
 
 /** A calendar date as YYYY-MM-DD, or why it is not one. */
@@ -1785,18 +1787,26 @@ function createViews(labels: LabelIndex) {
           ]),
       ),
     }),
-    history: (model: DataModel, value: Record<string, unknown>) => {
-      const owner = labels.fieldById(model, String(value.field_id));
+    history: (model: DataModel, value: FieldHistoryEntry) => {
+      const owner = labels.fieldById(model, value.field_id);
+      const enumLabel = value.enum_value?.event_label ?? value.enum_value?.current_label;
       return {
         column: owner === undefined ? value.field_id : fieldHeader(owner),
-        value: displayWire(labels, owner, value.value ?? null),
+        value: value.withheld
+          ? null
+          : (enumLabel ?? displayWire(labels, owner, value.value ?? null)),
         effective_start: value.effective_start,
         ...(value.effective_end === undefined ? {} : { effective_end: value.effective_end }),
         stage: value.stage,
         change_set_id: value.change_set_id,
+        version_id: value.version_id,
+        ...(typeof value.reverted_by === "number" ? { reverted_by: value.reverted_by } : {}),
+        ...(value.tombstones_record === true ? { tombstones_record: true } : {}),
+        ...(value.untombstones_record === true ? { untombstones_record: true } : {}),
         ...(value.actor_id === undefined ? {} : { actor_id: value.actor_id }),
         source_kind: value.source_kind,
-        ...(value.withheld === true ? { withheld: true } : {}),
+        ...(value.applied_at == null ? {} : { applied_at: value.applied_at }),
+        ...(value.withheld ? { withheld: true } : {}),
       };
     },
     unit,
