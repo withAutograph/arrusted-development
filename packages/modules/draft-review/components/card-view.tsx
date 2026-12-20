@@ -63,6 +63,8 @@ const META_STYLE: React.CSSProperties = {
   color: "var(--color-text-muted)",
 };
 
+const IMPACT_META_STYLE: React.CSSProperties = { ...META_STYLE, flexWrap: "wrap" };
+
 const META_PILL_STYLE: React.CSSProperties = {
   padding: "var(--space-0-5) var(--space-2)",
   background: "var(--color-bg-subtle)",
@@ -226,13 +228,14 @@ export function CardView(
   const title = author ? `${isPublished ? "Change" : "Draft"} by ${author}` : card.title;
   const subject = author ? card.title : null;
   const footer = props.renderFooter?.(card) ?? null;
+  const lifecycle = pendingLifecycleLabel(card);
 
   return (
     <div data-card={card.kind} data-card-status={card.status} style={CARD_STYLE}>
       <div style={HEADER_STYLE}>
         <div style={TITLE_BLOCK_STYLE}>
           <span style={TITLE_STYLE}>{title}</span>
-          <div style={META_STYLE}>
+          <div style={lifecycle ? IMPACT_META_STYLE : META_STYLE}>
             {subject ? (
               <>
                 <span>{subject}</span>
@@ -246,6 +249,12 @@ export function CardView(
               </>
             ) : null}
             <span>{recordsCountLabel(card)}</span>
+            {lifecycle ? (
+              <>
+                <span>·</span>
+                <span>{lifecycle}</span>
+              </>
+            ) : null}
             {savedAt ? (
               <>
                 <span>·</span>
@@ -573,6 +582,20 @@ function DiscardDialog(props: {
       </div>
     </Modal>
   );
+}
+
+function pendingLifecycleLabel(card: ApprovalCard): string {
+  if (card.kind !== "named" || card.status !== "draft") return "";
+  let deletions = 0;
+  let restorations = 0;
+  for (const row of card.rows) {
+    if (row.operation === "delete") deletions++;
+    if (row.operation === "restore") restorations++;
+  }
+  const labels: string[] = [];
+  if (deletions) labels.push(`${deletions} deletion${deletions === 1 ? "" : "s"}`);
+  if (restorations) labels.push(`${restorations} restoration${restorations === 1 ? "" : "s"}`);
+  return labels.join(" · ");
 }
 
 function recordsCountLabel(card: ApprovalCard): string {

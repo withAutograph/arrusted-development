@@ -847,6 +847,67 @@ describe("draft-review canvas options", () => {
     expect(deleted.queryByText("→")).toBeNull();
   });
 
+  it("reports dated deletion and restoration operations beside one whole-proposal decision", async () => {
+    const proposal = diff(1, "m_project", "f_budget", "120000");
+    const base = proposal.records[0]!;
+    const prior = { type: "number" as const, value: "120000" };
+    const remove = {
+      ...base,
+      after_tombstones_record: true,
+      fields: [{ field_id: "f_budget", before: prior, after: null }],
+    };
+    const restore = {
+      ...base,
+      before_tombstones_record: true,
+      after_untombstones_record: true,
+    };
+    proposal.records = [
+      ...Array.from({ length: 97 }, (_, index) => ({
+        ...base,
+        record_id: `r-${String(index + 1).padStart(3, "0")}`,
+        version_id: `v-${index + 1}`,
+        fields: index === 0 ? remove.fields : index === 1 ? [] : base.fields,
+      })),
+      { ...remove, record_id: "r-098", version_id: "v-98" },
+      { ...restore, record_id: "r-098", version_id: "v-99", effective_start: "2026-11-01" },
+      { ...remove, record_id: "r-098", version_id: "v-100", effective_start: "2026-12-01" },
+    ];
+
+    const single = diff(2, "m_project", "f_budget", "90000");
+    single.records[0]!.after_tombstones_record = true;
+    const rejected = diff(4, "m_project", "f_budget", "500000");
+    rejected.records[0]!.after_tombstones_record = true;
+    const published = diff(5, "m_project", "f_budget", "600000");
+    published.records.push({
+      ...published.records[0]!,
+      version_id: "v-published-delete",
+      after_tombstones_record: true,
+    });
+    const client = fakeClient({ 1: proposal, 2: single, 4: rejected, 5: published });
+    mount(client, { config: { rejected: true } });
+
+    const summary = await screen.findByText("2 deletions · 1 restoration");
+    const whole = within(summary.closest<HTMLElement>("[data-card]")!);
+    expect(whole.getByText("100 changes")).toBeTruthy();
+    expect(whole.getAllByRole("row")).toHaveLength(101);
+    expect(whole.getAllByText("Delete record")).toHaveLength(2);
+    expect(whole.getByRole("row", { name: /r-098.*Delete record.*Dec 1, 2026/ })).toBeTruthy();
+    expect(whole.getByRole("row", { name: /r-098.*Restore record.*Nov 1, 2026/ })).toBeTruthy();
+    expect(whole.getByRole("row", { name: /r-001.*cleared/ })).toBeTruthy();
+    expect(whole.getByRole("row", { name: /r-002.*No visible field differences/ })).toBeTruthy();
+    expect(whole.getByRole("button", { name: "Publish" }).closest("tr")).toBeNull();
+    const grouped = within(document.querySelector<HTMLElement>('[data-card="unnamed-by-type"]')!);
+    expect(grouped.getByText("Delete record")).toBeTruthy();
+    expect(grouped.queryByText(/^[0-9]+ deletion/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+    expect(await screen.findByText("Delete record")).toBeTruthy();
+    expect(screen.queryByText(/^[0-9]+ deletion/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^Rejected/ }));
+    expect(await screen.findByText("Delete record")).toBeTruthy();
+    expect(screen.queryByText(/^[0-9]+ deletion/)).toBeNull();
+  });
+
   it("shows dated versions, field clears, deletions and restorations separately", async () => {
     const draft = diff(1, "m_project", "f_budget", "120000");
     const clear = draft.records[0]!;
