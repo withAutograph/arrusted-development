@@ -2634,7 +2634,7 @@ begin
         perform kernel_apply_fail(
           'idempotency_conflict', 'Idempotency key was reused for a different request',
           'idempotency_key', 'idempotency_conflict',
-          'Key `' || idempotency_key || '` was reused; use a new idempotency key or replay the exact equivalent request'
+          'Key `' || idempotency_key || '` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
         );
       end if;
       fingerprint := kernel_canonical_json(jsonb_build_object(
@@ -2649,7 +2649,7 @@ begin
         perform kernel_apply_fail(
           'idempotency_conflict', 'Idempotency key was reused for a different request',
           'idempotency_key', 'idempotency_conflict',
-          'Key `' || idempotency_key || '` was reused; use a new idempotency key or replay the exact equivalent request'
+          'Key `' || idempotency_key || '` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
         );
       end if;
       if policy_declared and not installer_seed then

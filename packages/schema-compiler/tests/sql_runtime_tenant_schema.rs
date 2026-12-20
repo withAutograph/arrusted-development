@@ -408,13 +408,22 @@ fn tenant_schema_runtime_enforces_admin_cas_replay_lifecycle_and_isolation_on_pg
         );
         let mut conflicting_replay = create_request.clone();
         conflicting_replay["reason"] = json!("different payload");
+        let conflict = call(
+            &mut client,
+            "kernel_commit_tenant_schema_revision",
+            &conflicting_replay,
+        )?;
         assert_eq!(
-            error_code(&call(
-                &mut client,
-                "kernel_commit_tenant_schema_revision",
-                &conflicting_replay,
-            )?),
-            "idempotency_conflict"
+            conflict["error"],
+            json!({
+                "code": "idempotency_conflict",
+                "message": "Idempotency key was reused for a different request",
+                "details": [{
+                    "path": "idempotency_key",
+                    "code": "idempotency_conflict",
+                    "message": "To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation."
+                }]
+            })
         );
 
         let stale = request_for(

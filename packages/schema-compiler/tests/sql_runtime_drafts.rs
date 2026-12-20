@@ -699,6 +699,21 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
         });
         let reverted = call_sql!(client, "kernel_revert_change_set", request.clone())?;
         assert_eq!(reverted["ok"], true, "{reverted}");
+        let mut changed_request = request.clone();
+        changed_request["notes"] = json!("different notes");
+        let conflict = call_sql!(client, "kernel_revert_change_set", changed_request)?;
+        assert_eq!(
+            conflict["error"],
+            json!({
+                "code": "idempotency_conflict",
+                "message": "Idempotency key was reused for a different request",
+                "details": [{
+                    "path": "idempotency_key",
+                    "code": "idempotency_conflict",
+                    "message": "Key `revert-three` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation."
+                }]
+            })
+        );
         assert_eq!(
             call_sql!(client, "kernel_revert_change_set", request)?,
             reverted

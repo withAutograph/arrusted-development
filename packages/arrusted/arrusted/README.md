@@ -19,7 +19,7 @@ Optional peer dependencies (install only what your app uses):
 - `ag-grid-enterprise` (`33.3.0`) — optional, required only when using `arrusted/ui/grid-advanced` (MIT `ag-grid-community` via `arrusted/ui/grid-basic` works out of the box)
 - `ag-charts-enterprise` (`14.1.0`) — optional, required only when using `arrusted/canvas/charts-advanced` (community charts `breakdown`, `donut`, `stacked_timeline`, `combined`, and `scatter` work out of the box via MIT `ag-charts-community`)
 
-## Quickstart (`0.2.0`)
+## Quickstart
 
 ### 1. Define `schema/app.cue`
 
@@ -63,36 +63,129 @@ manifest: #AppManifest & {
 
 > **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on `$id` plus every written or changed field — and on all non-null predecessor fields for `delete` — in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* ensure every write-capable role includes `$id` and all written fields in `read_fields` (plus all readable fields needed for `delete`) before running `arrusted compile && arrusted migrate`.
 
-### 2. Compile & Migrate
+### 2. Compile and migrate
+
+Choose your sign-in path before the first migration.
+
+- **Existing login.** Follow [the existing-app recipe](#use-your-existing-sign-in-to-submit-and-review-a-draft). It covers the migration and how to submit and review a draft from your own routes.
+- **Starter with Better Auth.** Set `MIGRATION_DATABASE_URL` to the database-owner login and `APP_DATABASE_URL` to the restricted runtime login. Run the commands below, then [wire Next.js, CSS, and routes](#3-wire-nextjs-config-css-and-routes).
+
+Hosted PostgreSQL URLs (including Neon's default `?sslmode=require&channel_binding=require`) are automatically upgraded to `sslmode=verify-full` by both `arrusted migrate` and `runtimeFromDatabaseUrl()`. Runtime login passwords provisioned by `migrate` must be at least 32 characters.
 
 ```bash
 # Compile schema/app.cue into .generated/release/ (auto-detects schema/catalog.json if present, or pass --catalog)
 bunx arrusted compile
 
-# Install/upgrade kernel + Better Auth tables (pass owner MIGRATION_DATABASE_URL and runtime APP_DATABASE_URL)
+# Install or upgrade Arrusted with Better Auth
 bunx arrusted migrate
 ```
 
-Hosted PostgreSQL URLs (including Neon's default `?sslmode=require&channel_binding=require`) are automatically upgraded to `sslmode=verify-full` by both `arrusted migrate` and `runtimeFromDatabaseUrl()`. Runtime login passwords provisioned by `migrate` must be at least 32 characters.
+#### Use your existing sign-in to submit and review a draft
 
-#### Use your existing sign-in
+Keep your existing login and tables. Reserve an empty, dedicated PostgreSQL database for Arrusted on the same server or another server. Set `MIGRATION_DATABASE_URL` to its owner login and `APP_DATABASE_URL` to a separate restricted login named `acme_runtime` for this example. Give the app process only the restricted Arrusted URL. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset. Have `pg_dump` on your migration runner's PATH for local restore points.
 
-Keep the starter defaults if you want Better Auth. If your application already authenticates users, choose app-managed identity **on the first migration**. Use a dedicated PostgreSQL database for Arrusted. Keep your existing identity and business tables in their own database. Set the owner and restricted app URLs as above. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset.
+For a hosted database, set `sslmode=verify-full` explicitly on `APP_DATABASE_URL`. The generated runtime below passes that URL to the PostgreSQL driver unchanged. Migration normalizes its own connection settings only.
 
-```bash
-export ARRUSTED_IDENTITY=app
-bunx arrusted migrate
+Use the Company model and `acme` app and customer IDs from the schema above. Add this block inside its `manifest`. Both roles need permission to apply what the draft changes. Your app separately decides who may approve.
+
+```cue
+authorization: {
+  roles: [{id: "editor", label: "Editor"}, {id: "reviewer", label: "Reviewer"}]
+  grants: [
+    for roleId in ["editor", "reviewer"] {
+      role: roleId
+      model: "company"
+      operations: ["read", "create"]
+      read_fields: ["$id", "name"]
+      write_fields: ["name"]
+      record: {kind: "all"}
+    },
+  ]
+}
 ```
 
-Use the same setting on every apply and rehearsal. The migration ledger rejects a switch in either direction. Use the same restricted runtime login on every migration. For the programmatic API, pass `identity: "app"` to `migrate` or `rehearse` and supply `runtimeRole` when calling `migrate` directly. If deriving login settings from URLs, use `runtimeRoles(ownerUrl, appUrl, undefined, "app")`.
+```sh
+bunx arrusted compile
+ARRUSTED_IDENTITY=app APP_KERNEL_ROLE=editor bunx arrusted migrate
+```
 
-1. Give people and agents distinct IDs. Keep membership changes in a trusted job outside the web server. Call `kernel_bind_actor_membership` as a schema administrator. Supply the runtime principal, app, customer, actor, role, human actor kind, active state and a monotonically increasing fence generation. Process removals as deactivations. The runtime login cannot manage these bindings.
-2. Verify the session in your server and use the verified actor with `runtime.dataContext` and the generated operations. Enforce application access on every request. Declare a CUE authorization policy for kernel checks on records and fields. Migration continues to reconcile declared agents and connectors. Use identities distinct from all human accounts, including inactive accounts. Migration never assigns human roles in app mode.
-3. Use your own people management and sign-in routes. The starter's auth UI and `arrusted auth people` commands belong to the Better Auth integration. For a non-Next server, use the generated `data-operations.ts` or call `compileSchema` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
+Choose app-managed identity on the first migration. Keep the same mode and restricted login on every apply and rehearsal. For programmatic setup, pass `identity: "app"` to `migrate` or `rehearse` and supply `runtimeRole` when calling `migrate` directly. You can derive the roles with `runtimeRoles(ownerUrl, appUrl, undefined, "app")`.
 
-The installer manages privileges throughout `public`. Reserve an empty database for Arrusted. It can share a PostgreSQL server with your application. The first migration checks for existing relations and functions. Do not add unrelated tables later.
+**Project memberships from your app.** Sign-in establishes identity. Explicit memberships grant Arrusted access. In your administration job, use a connected PostgreSQL schema-admin client to call this function for two different existing users, one with each role. Reserve distinct IDs for people, agents and connectors. Keep inactive IDs reserved.
 
-**Recovery in app mode.** Migration still creates restore points. Automatic `migrate:undo` cannot reconcile app-owned memberships and stops even with `--force`. Stop and drain writers, preserve a recoverable copy of the current database, restore into an isolated target with matching code, and synchronize memberships from your live identity service, including revocations. Verify access and data before switching traffic. A snapshot does not replay later writes.
+```ts
+import type { Client } from "pg";
+
+export async function syncMembership(admin: Client, change: {
+  actorId: string; role: "editor" | "reviewer"; active: boolean; generation: number;
+}) {
+  const { rows: [row] } = await admin.query(
+    "select public.kernel_bind_actor_membership($1::jsonb) as result",
+    [JSON.stringify({
+      principal_name: "acme_runtime", app_id: "acme", customer_id: "acme",
+      actor_id: change.actorId, role: change.role, actor_kind: "human",
+      active: change.active, fence_generation: change.generation,
+    })],
+  );
+  if (!row.result.ok) throw new Error(row.result.error.message);
+}
+```
+
+Store an increasing generation for each actor and role in your membership source. Reuse the generation for an exact retry and check the returned result even when the SQL query succeeds. To offboard a user, project `active: false` with a newer generation for each assigned role. The binding rejects stale activation. With this policy, access is denied on the next data operation even if the user's login remains valid.
+
+**Use the verified actor for each operation.** Place this TypeScript in a server-side file at the app root. Supply a callback that checks your current app session, tenant access and review permission. Use your app's usual protections for session-authenticated requests and mutations.
+
+```ts
+import { createGeneratedAppRuntime } from "arrusted/server";
+import { createOperations } from "./.generated/release/data-operations";
+
+const databaseUrl = process.env.APP_DATABASE_URL;
+if (!databaseUrl) throw new Error("APP_DATABASE_URL is required");
+const runtime = createGeneratedAppRuntime({
+  databaseUrl, appId: "acme", customerId: "acme", releaseDirectory: ".generated/release",
+});
+
+type VerifySession = () => Promise<{
+  actorId: string; customerId: string; canReview: boolean;
+} | null>;
+
+export async function operationsFor(verifySession: VerifySession) {
+  const session = await verifySession();
+  if (!session || session.customerId !== runtime.customerId) throw new Error("Access denied");
+  const operations = createOperations(runtime.dataContext({
+    actorId: session.actorId,
+    sourceKind: "user",
+    authorize: async (capability) => {
+      const current = await verifySession();
+      if (!current || current.actorId !== session.actorId ||
+          current.customerId !== runtime.customerId ||
+          (capability === "drafts.approve" && !current.canReview)) throw new Error("Access denied");
+    },
+  }));
+  return { operations, actorId: session.actorId };
+}
+
+export async function submitCompany(verifySession: VerifySession, draft: {
+  name: string; recordId: string; effectiveStart: string; requestKey: string;
+}) {
+  const { operations, actorId } = await operationsFor(verifySession);
+  return operations.apply({
+    writes: [operations.company.writes.create({ name: draft.name }, { id: draft.recordId })],
+    mode: "draft", effectiveStart: draft.effectiveStart,
+    idempotencyKey: JSON.stringify([actorId, draft.requestKey]),
+  });
+}
+```
+
+Submit as the signed-in editor. Allocate a UUID for the record and a unique request key before submitting, and preserve both with the input and effective date across retries. Return the receipt's `id` so a second signed-in user can open that proposal. Use `operationsFor` with the reviewer's session and call `operations.drafts.diff(id)`. Show the proposed values and effective dates. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
+
+Keep your existing routes, UI and people management. For a server outside Next.js, use the generated `data-operations.ts` as above. To generate the server bridge without a Next.js dependency, call `compileSchema` from `arrusted` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
+
+The generic `/api/apply` route accepts mainline writes only. The starter's sign-in and `arrusted auth people` commands use Better Auth.
+
+**Recovery in app mode.** Migration still creates restore points. Automatic `migrate:undo` is unavailable. Stop and drain writers, preserve a recoverable copy of the current database, restore into an isolated target with matching code, and synchronize current memberships, including revocations. Verify access and data before switching traffic. Later writes require separate recovery.
+
+This completes the existing-app recipe. The next step applies to the starter path.
 
 ### 3. Wire Next.js Config, CSS, and Routes
 

@@ -1007,7 +1007,7 @@ Rules:
 - `(app_id, customer_id, idempotency_key)` is unique when `idempotency_key` is not null.
 - Replays with the same idempotency key return the existing equivalent change_set. The kernel persists a request fingerprint to compare replay equivalence.
 - Authorized replays use the receipt's canonical relation targets and current grants. For writes that allocate an anonymous record or synthesize a lookup create, the kernel keeps the UUID binding and the field names supplied by synthesized writes. Legacy receipts whose original subjects cannot be identified still fail closed under a declared policy.
-- Reuse of the same idempotency key for a different request is an error.
+- Reuse of the same idempotency key for a different request is an error. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.
 - `status` is the final lifecycle state of the envelope's model writes.
 - `created_with_mode` is immutable. It records whether the envelope was originally created through a direct-mainline lifecycle path or draft save; approval/discard APIs use it to reject ordinary mainline change_sets. Revert audit change_sets are direct-mainline envelopes distinguished by `source_kind = 'revert'`, not ordinary apply writes.
 - The original draft keeps its proposer (`actor_id`) and source. On the first successful decision the kernel stores `decision_outcome` (`approved`, `discarded` or `replaced`), the transaction time (`decided_at`) and the actor bound by the application (`decided_by_actor_id`). A name in a request alone cannot identify the reviewer. A tenant-only decision can have an unknown reviewer.
@@ -1055,7 +1055,16 @@ Rules:
 - The persisted `schema_revision_id` is always the active schema revision for `(app_id, customer_id)` when the run is recorded. Supplying a stale revision is an error.
 - `(app_id, customer_id, run_id)` is unique. Re-recording the same run id is idempotent only when the recorded envelope matches; conflicting identity, profile, evidence, or output fields are rejected.
 - Every agent-produced client data write must use `change_set.source_kind = 'agent'` and `change_set.source_ref = <run_id>`. Staged agent work in a canvas work session is not an agent write: a human disposes of it, and the human's Save writes it with `source_kind = 'work_session'` and no agent run id.
-- Under a declared authorization policy, canonical mainline apply requires an active human-kind trusted membership (or an administrator-provisioned service actor separately authorized by the reserved source-identity gate) for the authenticated principal, tenant, and trusted actor. Missing membership fails closed, and request `actor_id` must match the trusted actor. Scopes without a declared policy do not bind the actor yet (follow-up ad.51.5). Agent-kind memberships may only submit draft client data changes with agent-run provenance. Membership kind is independent of request `source_kind`; human principals may submit agent-produced writes.
+- Under a declared authorization policy, canonical apply requires an active trusted
+  actor membership for the authenticated principal, app and tenant. The request
+  actor must match that membership. A registered background agent submits drafts
+  by default. Its mainline writes require a change type and operation allowed by
+  `agent_writes.allow_mainline`, any applicable `change_type.touches` restriction,
+  and the current model, record and field grants. Administrator-provisioned
+  service actors use the separate source-identity gate. Even without a declared
+  policy, a bound agent still needs an explicit mainline allowance.
+  Membership kind determines authority independently of `source_kind`. A human may submit an
+  agent-produced write with agent-run provenance.
 - Agent client data writes fail closed unless `source_ref` points at an existing `agent_run` row for the same `(app_id, customer_id)` and active schema revision.
 - The JSONB fields are evidence envelopes. Omitted fields use the table defaults shown above; explicit JSON `null` is rejected. V0 validates scope, identity/profile ids, schema binding, and the array/object evidence containers shown above, but does not yet impose narrower typed schemas on `source_artifacts`, `model_calls`, `tool_calls`, or final outputs.
 - `update_agent_run_status` is the only terminal transition path. It takes a row lock, moves `recorded` to exactly one terminal status, and may merge terminal evidence at that transition: array fields append, object fields fill missing keys without overwriting recorded values. Replaying `record_agent_run` after a terminal update still compares only the original record envelope, not the later terminal evidence merge.
@@ -1227,7 +1236,9 @@ inclusive end, when present. The review labels a record deletion or restoration
 from the diff lifecycle flags, including changes with no field values. A deletion
 shows the previous values supplied by the diff. A field clear retains its field
 diff. Review cards order the change type's declared fields first and include
-every additional field supplied in the diff.
+every additional field supplied in the diff. Stock Review cells show money
+rates with the exact decimal amount, currency code and period, including the
+previous rate on a deletion.
 
 `field_history` without a `field_id` returns, per selected snapshot, an entry
 for every declared field, many relation, and active (not retired or archived) custom field
@@ -1603,6 +1614,11 @@ does not keep its pending drafts in its overlay; a read with
 
 ## Drafts, Reverts, Imports, Agents
 
+A confirmed Review decision keeps
+that change set’s controls busy until its request and any post-action reload
+settle. Other change sets remain actionable. A request failure leaves the
+decision available to retry.
+
 ### Draft threads
 
 A Save copies the session's open threads onto
@@ -1698,19 +1714,19 @@ plus the MCP App `open_importer` door over `/api/canvas`. Legacy
 `@autograph/csv-workspace` was removed in `#115`; see `docs/import-principles.md`
 for the current contract.
 
-In scopes that declare an authorization policy, every canonical runtime writer
-requires an active trusted actor membership, and mainline apply requires human
-authority before replay as well as on first execution. Administrator-provisioned
-service actors may instead pass the reserved source-identity gate; current
-membership, scope, fence and field/record permissions still apply. Agent actors
-cannot use that exception. Scopes without a declared
-policy apply canonical writes, approve drafts and revert without an actor
-binding, as before. Binding HC and Vendor writers so the rule can apply to every
-app is tracked as follow-up ad.51.5. Work-session operations are unchanged: Save
-and the other human-only session operations always require a trusted human.
-Trusted human provisioning must explicitly bind `actor_kind = human`; omission
-remains fail-closed as agent. Protected installer plans and approved access
-inspection require an explicit human/agent classification.
+In scopes that declare an authorization policy, canonical writes and receipt
+replays require a current trusted actor binding and authorization. New mainline
+writes require human authority, an administrator-provisioned service actor
+passing the reserved source-identity gate, or a registered background agent
+satisfying `agent_writes.allow_mainline`. Membership, scope, fence and field
+and record permissions still apply. Draft approval and revert require human
+authority. Without a declared policy, the app supplies the trusted actor and
+the kernel does not generally require a membership for canonical writes,
+approval or revert. Existing agent bindings still constrain those operations.
+Work-session Save and other human-only session operations require a
+trusted human. Human provisioning must explicitly bind `actor_kind = human`.
+Omission defaults to agent. Protected installer plans and approved access
+inspection require an explicit human or agent classification.
 
 Installer seed defaults during release activation have a separate installer-only exemption: they
 preserve each seed template's `source_kind` provenance and write through the
@@ -1720,7 +1736,15 @@ through request fields, session settings or runtime role grants; direct runtime
 `system` provenance is rejected. Seed writes retain normal validation,
 constraints, idempotency and atomic rollback.
 
-A context marked as agent (canvas work-session tools) never writes canonical data on any app; its staged work reaches canonical data only through a human's Save, as human-disposed work without an agent run id. Agents may submit client data drafts with agent-run provenance; under a declared authorization policy, canonical mainline apply requires an active human-kind trusted membership (or an administrator-provisioned service actor separately authorized by the reserved source-identity gate) for the authenticated principal, tenant, and actor; request `actor_id` must match that trusted actor, and missing membership fails closed. Revisions without a declared policy do not bind the actor yet (follow-up ad.51.5). Request `source_kind` describes provenance, not authority: a human may submit an agent-produced write, while an agent cannot claim a human source to publish. Before an agent draft is applied, the runtime records an `agent_run` ledger entry; the resulting `change_set` links back to that entry with `source_kind = 'agent'` and `source_ref = <run_id>`.
+A turn-marked Canvas agent stages work in its session. Only a human's Save
+can produce a canonical draft from that work. A turn-marked agent cannot
+write canonically or record an agent run. A registered background agent uses
+the [Agent Run Ledger](#agent-run-ledger) and the
+[generated background-job operations](generated-data-operations.md#background-jobs-that-submit-drafts-or-publish).
+Its applied writes link the original agent run through `source_kind = 'agent'`
+and `source_ref = <run_id>`. Direct publication creates its own change set
+without a draft decision. Approval acts on the exact existing draft and
+records a separate human actor.
 
 ## App And Library Contracts
 

@@ -2210,7 +2210,7 @@ begin
     if found then
       fingerprint:=kernel_draft_revert_fingerprint(request, existing.schema_revision_id);
       if existing.request_fingerprint is distinct from fingerprint then
-        perform kernel_draft_fail('idempotency_conflict','Idempotency key was reused for a different request',jsonb_build_array(jsonb_build_object('path','idempotency_key','code','idempotency_conflict','message',format('Key `%s` was reused; use a new idempotency key or replay the exact equivalent request',idempotency_key_value))));
+        perform kernel_draft_fail('idempotency_conflict','Idempotency key was reused for a different request',jsonb_build_array(jsonb_build_object('path','idempotency_key','code','idempotency_conflict','message',format('Key `%s` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.',idempotency_key_value))));
       end if;
       if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, target_id, 'revert')->>'allowed')::boolean, false) then
         perform kernel_draft_fail('authorization_denied', 'Revert is not authorized by the current policy');
