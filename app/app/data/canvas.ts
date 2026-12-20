@@ -1,5 +1,6 @@
 import "server-only";
-import type { DataModel } from "arrusted/data";
+import { readPostgresAppActorBinding } from "arrusted/actor-binding";
+import type { DataDefinition, DataModel } from "arrusted/data";
 import path from "node:path";
 import { ResilientPool } from "./pool";
 import { headers } from "next/headers";
@@ -47,21 +48,59 @@ async function currentScope() {
   const requestHeaders = await headers();
   return getIdentity().session(requestHeaders);
 }
-async function viewer(_options?: CanvasDataOptions) {
-  return { scope: await currentScope(), roles: ["member"] };
+// These role IDs correspond to the generated Note policy. The kernel checks each write.
+// A role check can run inside a data transaction that already holds a connection.
+let rolePool: ResilientPool | undefined;
+async function activeRole(actorId: string, organizationId: string, role: string) {
+  const schema: DataDefinition = definition;
+  if (!schema.capabilities?.authorization) return true;
+  const pool = (rolePool ??= new ResilientPool({
+    connectionString: requiredEnv("APP_DATABASE_URL"),
+    max: 2,
+  }));
+  return (
+    (await readPostgresAppActorBinding({ pool, appId, actorId, organizationId, role }))?.active ===
+    true
+  );
 }
-async function context(readOnly: boolean) {
-  const viewer = await currentScope();
+async function canvasRoles(actorId: string, organizationId: string) {
+  const has = (role: string) => activeRole(actorId, organizationId, role);
+  if (await has("approver")) return ["viewer", "member", "approver"];
+  if (await has("member")) return ["viewer", "member"];
+  // A custom default role can work in Canvas without acquiring approval rights.
+  const configured = process.env.APP_KERNEL_ROLE?.trim();
+  if (
+    configured &&
+    !["viewer", "member", "approver"].includes(configured) &&
+    (await has(configured))
+  )
+    return ["viewer", "member"];
+  return (await has("viewer")) ? ["viewer"] : [];
+}
+export async function starterAccess() {
+  const scope = await currentScope();
+  const roles = await canvasRoles(scope.actorId, scope.customerId);
+  return { canApprove: roles.includes("approver"), canDraft: roles.includes("member") };
+}
+async function viewer(options?: CanvasDataOptions) {
+  const scope = await currentScope();
+  const roles = await canvasRoles(scope.actorId, scope.customerId);
+  if (options?.requiredRole && !roles.includes(options.requiredRole))
+    throw new Error("authorization_denied: role changed");
+  return { scope, roles };
+}
+async function context(readOnly: boolean, options?: CanvasDataOptions) {
+  const initial = await currentScope();
   return createPostgresDataContext({
     pool: dataPool(),
     appId,
-    ...viewer,
+    ...initial,
     readOnly,
     sourceKind: "human",
     verifyRelease,
     authorize: async () => {
-      const current = await currentScope();
-      if (current.actorId !== viewer.actorId)
+      const { scope } = await viewer(options);
+      if (scope.actorId !== initial.actorId)
         throw new Error("authorization_denied: session changed");
     },
   });
@@ -110,12 +149,12 @@ function denied(status: number) {
 export const canvas = createCanvasHost({
   appId,
   definition,
-  roles: { member: "member", approver: "member" },
+  roles: { viewer: "viewer", member: "member", approver: "approver" },
   data: {
     session: viewer,
-    read: async (_options, run) => run({ context: await context(true) }),
-    action: async (_payload, _options, run) => {
-      const data = await context(false);
+    read: async (options, run) => run({ context: await context(true, options) }),
+    action: async (_payload, options, run) => {
+      const data = await context(false, options);
       return data.requestTransaction(() => run({ context: data }));
     },
     events: () => ({ runtime: runtimeFromDatabaseUrl(requiredEnv("APP_DATABASE_URL")) }),
@@ -134,7 +173,8 @@ export const canvas = createCanvasHost({
             organizationId: result.grant.organizationId,
           },
           recheck: async () => {
-            await getIdentity().grant(result.token, "work_session");
+            const grant = await getIdentity().grant(result.token, "work_session");
+            return canvasRoles(grant.actor.actorId, grant.organizationId);
           },
         });
       },
@@ -148,8 +188,8 @@ export const canvas = createCanvasHost({
         verifyRelease,
         grant: { actorId: result.grant.actor.actorId, organizationId: result.grant.organizationId },
         recheck: async () => {
-          await getIdentity().grant(result.token, "canvas");
-          return ["member"];
+          const grant = await getIdentity().grant(result.token, "canvas");
+          return canvasRoles(grant.actor.actorId, grant.organizationId);
         },
       });
     },

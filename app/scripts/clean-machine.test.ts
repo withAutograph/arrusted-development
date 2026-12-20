@@ -315,48 +315,73 @@ async function verifyAgentHandoff(page: Page) {
   }
 }
 
+async function signInToNotebook(page: Page, origin: string, email: string, password: string) {
+  await page.goto(origin);
+  await page.waitForURL(`${origin}/auth/sign-in`);
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("heading", { name: "Your tables" }).waitFor();
+}
+
+async function openNoteTable(page: Page) {
+  await page.getByRole("link", { name: "Overview", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Tables for record entry" })
+    .getByRole("link", { name: "Note", exact: true })
+    .click();
+}
+
+async function openNoteEntry(page: Page) {
+  await page
+    .getByText("Add records or import CSV", { exact: true })
+    .filter({ visible: true })
+    .click();
+}
+
+async function previewNote(page: Page, title: string) {
+  await page.getByLabel("Title (required for new records)", { exact: true }).fill(title);
+  await page.getByLabel("Body", { exact: true }).fill("Synthetic first-run content");
+  await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+  const preview = page.getByRole("region", { name: "Import preview" });
+  await preview.getByText(title, { exact: true }).waitFor();
+  return preview;
+}
+
 async function verifyFirstRun(
   origin: string,
   email: string,
   password: string,
+  teammate: { email: string; password: string; setRole: (role: "approver" | "viewer") => void },
   seedReview: (actorId: string) => void,
 ): Promise<void> {
   const browser = await chromium.launch({ channel: firstRunBrowser });
   try {
-    const page = await browser.newPage({ viewport: { width: 1450, height: 940 } });
-    page.setDefaultTimeout(15_000);
     const failures: string[] = [];
-    page.on("pageerror", (error) => failures.push(error.message));
-    page.on("response", (response) => {
-      const url = new URL(response.url());
-      if (url.origin === origin && response.status() >= 400) {
-        failures.push(`${response.status()} ${url.pathname}`);
-      }
-    });
+    const newPage = async () => {
+      const page = await browser.newPage({ viewport: { width: 1450, height: 940 } });
+      page.setDefaultTimeout(15_000);
+      page.on("pageerror", (error) => failures.push(error.message));
+      page.on("response", (response) => {
+        const url = new URL(response.url());
+        if (url.origin === origin && response.status() >= 400) {
+          failures.push(`${response.status()} ${url.pathname}`);
+        }
+      });
+      return page;
+    };
+    const page = await newPage();
     const button = (name: string) => page.getByRole("button", { name, exact: true });
-    const link = (name: string) => page.getByRole("link", { name, exact: true });
     const visibleText = (text: string) =>
       page.getByText(text, { exact: true }).filter({ visible: true });
 
-    await page.goto(origin);
-    await page.waitForURL(`${origin}/auth/sign-in`);
-    await page.getByLabel("Email", { exact: true }).fill(email);
-    await page.getByLabel("Password", { exact: true }).fill(password);
-    await button("Sign in").click();
-    await page.getByRole("heading", { name: "Your tables" }).waitFor();
+    await signInToNotebook(page, origin, email, password);
 
     const original = "First-run note";
     const updated = "First-run note approved";
-    await link("Overview").click();
-    await page
-      .getByRole("navigation", { name: "Tables for record entry" })
-      .getByRole("link", { name: "Note", exact: true })
-      .click();
-    await visibleText("Add records or import CSV").click();
-    await page.getByLabel("Title (required for new records)", { exact: true }).fill(original);
-    await page.getByLabel("Body", { exact: true }).fill("Synthetic first-run content");
-    await button("Preview changes").click();
-    await page.getByRole("region", { name: "Import preview" }).getByText(original).waitFor();
+    await openNoteTable(page);
+    await openNoteEntry(page);
+    await previewNote(page, original);
     await button("Apply records").click();
     await page.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
     await button("Open canvas").click();
@@ -383,6 +408,56 @@ async function verifyFirstRun(
     await page.reload();
     await titleCell(updated).waitFor();
     expect(await titleCell(original).count()).toBe(0);
+
+    const teammatePage = await newPage();
+    await signInToNotebook(teammatePage, origin, teammate.email, teammate.password);
+    await openNoteTable(teammatePage);
+    await openNoteEntry(teammatePage);
+    await teammatePage
+      .getByText("Save a draft for an approver to review.", { exact: true })
+      .waitFor();
+    expect(await teammatePage.getByRole("option", { name: "Apply directly" }).count()).toBe(0);
+    const draftTitle = "Teammate's note for review";
+    const draftPreview = await previewNote(teammatePage, draftTitle);
+    expect(await draftPreview.getByRole("button", { name: "Apply records" }).count()).toBe(0);
+    await draftPreview.getByRole("button", { name: "Save drafts", exact: true }).click();
+    await teammatePage
+      .getByRole("status")
+      .filter({ hasText: "1 row saved as drafts for review." })
+      .waitFor();
+
+    await page.reload();
+    await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+    await page
+      .locator("[data-review-surface]")
+      .getByText(draftTitle, { exact: true })
+      .first()
+      .waitFor();
+    await button("Approve draft").click();
+    await button("Confirm approve").click();
+    await visibleText("Drafts (0)").waitFor();
+    await page.getByRole("radio", { name: "Work", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Show drafts" }).uncheck();
+    await titleCell(draftTitle).waitFor();
+
+    teammate.setRole("approver");
+    await teammatePage.reload();
+    await openNoteEntry(teammatePage);
+    const directTitle = "Teammate's directly applied note";
+    const directPreview = await previewNote(teammatePage, directTitle);
+    await directPreview.getByRole("button", { name: "Apply records", exact: true }).click();
+    await teammatePage.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
+
+    teammate.setRole("viewer");
+    await teammatePage.reload();
+    await teammatePage.getByRole("button", { name: "Open canvas", exact: true }).waitFor();
+    expect(await teammatePage.getByText("Add records or import CSV", { exact: true }).count()).toBe(
+      0,
+    );
+
+    await teammatePage.getByRole("button", { name: "Open canvas", exact: true }).click();
+    await teammatePage.getByRole("gridcell", { name: directTitle, exact: true }).waitFor();
+
     await verifyReviewLifecycle(page, email, seedReview);
     expect(failures).toEqual([]);
   } finally {
@@ -1452,7 +1527,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 );
 
 browserSuite(
-  "first-run browser: installed CLI creates a Notebook and its owner approves a grid edit",
+  "first-run browser: the installed Notebook supports drafts, approval, and teammate promotion",
   async () => {
     const launcher = path.join(scratchRoot, "launcher");
     const notebook = path.join(scratchRoot, "notebook");
@@ -1504,14 +1579,29 @@ browserSuite(
         env: { ...runtimeEnv, MIGRATION_DATABASE_URL: migrationUrl.toString() },
       });
       const email = "owner@notebook.test";
-      runClean("bun", ["run", "people", "add", email, "--org", "notebook"], {
-        cwd: notebook,
-        env: runtimeEnv,
-      });
-      const password = readFileSync(
-        path.join(notebook, `.local/credentials/public--${email}.txt`),
-        "utf8",
-      ).trim();
+      const teammateEmail = "teammate@notebook.test";
+      const provision = (personEmail: string, roleFlags: string[] = []) => {
+        runClean("bun", ["run", "people", "add", personEmail, "--org", "notebook", ...roleFlags], {
+          cwd: notebook,
+          env: runtimeEnv,
+        });
+        return readFileSync(
+          path.join(notebook, `.local/credentials/public--${personEmail}.txt`),
+          "utf8",
+        ).trim();
+      };
+      const password = provision(email, ["--role", "approver"]);
+      const teammate = {
+        email: teammateEmail,
+        password: provision(teammateEmail),
+        setRole(role: "approver" | "viewer") {
+          runClean(
+            "bun",
+            ["run", "people", "set-role", teammateEmail, "--org", "notebook", "--role", role],
+            { cwd: notebook, env: runtimeEnv },
+          );
+        },
+      };
       runClean("bun", ["run", "build"], { cwd: notebook, env: runtimeEnv });
 
       const server = spawn(
@@ -1535,7 +1625,7 @@ browserSuite(
           }),
         });
         expect(await signUp.json()).toMatchObject({ code: "EMAIL_PASSWORD_SIGN_UP_DISABLED" });
-        await verifyFirstRun(origin, email, password, (actorId) => {
+        await verifyFirstRun(origin, email, password, teammate, (actorId) => {
           runClean("bun", ["-e", reviewFixture], {
             cwd: notebook,
             env: { ...runtimeEnv, REVIEW_OWNER_ID: actorId },

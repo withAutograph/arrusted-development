@@ -16,11 +16,13 @@ export function RecordEntry({
   models,
   schemaModels,
   initialDate,
+  canApplyDirectly,
 }: {
   models: readonly DataModel[];
   /** Full schema model list for cross-table relation text lookups when `models` is filtered. */
   schemaModels?: readonly DataModel[];
   initialDate: string;
+  canApplyDirectly: boolean;
 }) {
   const router = useRouter();
   const [modelId, setModelId] = useState(models[0]?.id ?? "");
@@ -38,7 +40,7 @@ export function RecordEntry({
   const [importerLocked, setImporterLocked] = useState(false);
   const [proposal, setProposal] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
-  const [mode, setMode] = useState<"mainline" | "draft">("mainline");
+  const [mode, setMode] = useState<"mainline" | "draft">(canApplyDirectly ? "mainline" : "draft");
   const [review, setReview] = useState<{
     input: RecordImport;
     revision: string;
@@ -225,16 +227,20 @@ export function RecordEntry({
             />
           </label>
         ) : null}
-        <label>
-          Save as
-          <select
-            value={mode}
-            onChange={(event) => setMode(event.target.value as "mainline" | "draft")}
-          >
-            <option value="mainline">Apply directly</option>
-            <option value="draft">Drafts for review</option>
-          </select>
-        </label>
+        {canApplyDirectly ? (
+          <label>
+            Save as
+            <select
+              value={mode}
+              onChange={(event) => setMode(event.target.value as "mainline" | "draft")}
+            >
+              <option value="mainline">Apply directly</option>
+              <option value="draft">Drafts for review</option>
+            </select>
+          </label>
+        ) : (
+          <p>Save a draft for an approver to review.</p>
+        )}
         {entry !== "csv" ? (
           <button type="button" onClick={preview}>
             Preview changes
