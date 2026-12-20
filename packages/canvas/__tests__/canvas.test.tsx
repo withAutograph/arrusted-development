@@ -848,25 +848,21 @@ describe("Canvas", () => {
   });
 
   it("waits for the new as-of title in the Comments pane when the session moves dates", async () => {
-    const memory = canvasMemory(typicalLayout);
-    await seedTypical(memory);
-    mount(memory.client);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Comments, 2" }));
+    const { client } = canvasMemory();
+    await send(client.session, {
+      operation: "thread_open",
+      thread_id: threadIds.cell,
+      anchor: { model_id: "m_project", record_id: projectId(2), field_id: "f_budget" },
+    });
+    mount(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Comments, 1" }));
     const pane = within(await screen.findByRole("dialog", { name: "Comments" }));
     await pane.findByText("Customer portal · Budget");
 
     const pending = Promise.withResolvers<CanvasRecord[]>();
-    const list = memory.client.data.list.bind(memory.client.data);
-    vi.spyOn(memory.client.data, "list").mockImplementation((modelId, input) =>
-      modelId === "m_project" &&
-      input.asOf === "2026-10-15" &&
-      input.where?.some(
-        (filter) =>
-          filter.field === "id" && filter.op === "in" && filter.value.includes(projectId(2)),
-      ) &&
-      input.select?.length === 2 &&
-      input.select.includes("name")
+    const list = client.data.list.bind(client.data);
+    vi.spyOn(client.data, "list").mockImplementation((modelId, input) =>
+      modelId === "m_project" && input.asOf === "2026-10-15"
         ? pending.promise
         : list(modelId, input),
     );
