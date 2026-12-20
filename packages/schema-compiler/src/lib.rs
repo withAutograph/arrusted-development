@@ -1270,10 +1270,18 @@ fn validate_authorization_fields(
             ));
         }
         if model.derived_fields.iter().any(|field| field.id == *value) {
+            let message = if writing {
+                format!("derived field `{value}` is read-only. Remove it from `write_fields`.")
+            } else {
+                format!(
+                    "remove derived field `{value}` from `read_fields`. Read access depends on the stored fields used by `models.{}.derived_fields.{value}.expression`.",
+                    model.id
+                )
+            };
             return Err(CompileError::new(
                 "unsupported_authorization_field_projection",
                 format!("{path}.{value}"),
-                "derived fields are unsupported by generated authorization projections",
+                message,
             ));
         }
         if let Some(relation) = model

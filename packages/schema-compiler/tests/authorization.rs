@@ -331,6 +331,83 @@ fn authorization_rejects_invalid_references_operations_and_owner_predicates() {
 }
 
 #[test]
+fn derived_field_grants_explain_how_to_read_them_and_why_they_cannot_be_written() {
+    let mut manifest = policy_manifest();
+    manifest["models"][1]["derived_fields"] = json!([
+        {
+            "id":"name_copy", "label":"Name copy", "type":"text",
+            "expression":{"type":"field","field":"name"}
+        },
+        {
+            "id":"Display Name", "label":"Display name", "type":"text",
+            "expression":{"type":"field","field":"name_copy"}
+        }
+    ]);
+    manifest["models"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"old_name","label":"Old name","type":"text","lifecycle":"retired"}));
+
+    for (operation, field_list) in [
+        ("read", "read_fields"),
+        ("history", "read_fields"),
+        ("create", "write_fields"),
+        ("update", "write_fields"),
+    ] {
+        manifest["authorization"]["grants"] = json!([{
+            "role":"Reviewer", "model":"child", "operations":[operation],
+            "record":{"kind":"all"}
+        }]);
+        let grant = &mut manifest["authorization"]["grants"][0];
+        grant[field_list] = json!(["display-name"]);
+
+        let error = compile(&manifest).unwrap_err();
+        assert_eq!(error.code, "unsupported_authorization_field_projection");
+        assert_eq!(
+            error.path,
+            format!("authorization.grants[0].{field_list}.Display Name")
+        );
+        if field_list == "read_fields" {
+            assert!(error
+                .message
+                .contains("Read access depends on the stored fields"));
+            assert!(error
+                .message
+                .contains("models.child.derived_fields.Display Name.expression"));
+        } else {
+            assert!(error.message.contains("read-only"));
+            assert!(error.message.contains("Remove it from `write_fields`"));
+        }
+
+        manifest["authorization"]["grants"][0][field_list] = json!(["name"]);
+        let policy = compile(&manifest)
+            .expect("stored input remains grantable")
+            .extras
+            .authorization_policy
+            .unwrap();
+        let granted_fields = if field_list == "read_fields" {
+            &policy.grants[0].read_fields
+        } else {
+            &policy.grants[0].write_fields
+        };
+        assert_eq!(granted_fields, &["name"]);
+    }
+
+    for (field, code) in [
+        ("old_name", "inactive_authorization_field"),
+        ("missing", "unknown_authorization_field"),
+    ] {
+        manifest["authorization"]["grants"][0]["write_fields"] = json!([field]);
+        let error = compile(&manifest).unwrap_err();
+        assert_eq!(error.code, code);
+        assert_eq!(
+            error.path,
+            format!("authorization.grants[0].write_fields.{field}")
+        );
+    }
+}
+
+#[test]
 fn history_metadata_capabilities_validate_and_canonicalize_independently() {
     let mut actor_only = policy_manifest();
     actor_only["authorization"]["grants"][1]["operations"] = json!(["history"]);
