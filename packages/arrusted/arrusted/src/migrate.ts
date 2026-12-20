@@ -540,6 +540,18 @@ export function migrationSettings(
   };
 }
 
+// The installer uses pg_has_role(..., 'SET') and activity reads use pg_input_is_valid.
+export function assertSupportedPostgres(versionNum: number): void {
+  if (!Number.isInteger(versionNum))
+    throw new Error("Could not determine the PostgreSQL server version.");
+  const major = Math.floor(versionNum / 10000);
+  if (major < 16) {
+    throw new Error(
+      `PostgreSQL 16 or newer is required (connected to PostgreSQL ${major}). Upgrade PostgreSQL before running arrusted migrate.`,
+    );
+  }
+}
+
 async function locked<T>(
   input: MigrationInput,
   run: (client: PoolClient, url: string) => Promise<T>,
@@ -556,13 +568,7 @@ async function locked<T>(
     const versionRow = (
       await client.query<{ server_version_num: string }>("show server_version_num")
     ).rows[0];
-    const versionNum = Number(versionRow?.server_version_num);
-    if (Number.isFinite(versionNum) && versionNum < 150000) {
-      const major = Math.floor(versionNum / 10000);
-      throw new Error(
-        `PostgreSQL 15 or newer is required (connected to PostgreSQL ${major}). Upgrade PostgreSQL before running arrusted migrate.`,
-      );
-    }
+    assertSupportedPostgres(Number(versionRow?.server_version_num));
     await verifyDatabaseConnection(client, resource, "migrator");
     if (!(await client.query(lockSQL, [migrationLock])).rows[0]?.acquired)
       throw new Error("Another migration or undo is running. Wait for it to finish, then retry.");

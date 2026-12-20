@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
 import { assertProtectedConnection, type DatabaseTarget } from "../src/database-target";
-import { declaredAuthTableNames, migrationSettings } from "../src/migrate";
+import { assertSupportedPostgres, declaredAuthTableNames, migrationSettings } from "../src/migrate";
 
 test("finds the table declarations in the shipped Auth schema", () => {
   const schema = readFileSync(new URL("../../../auth/schema.sql", import.meta.url), "utf8");
@@ -91,4 +91,14 @@ test("connection target errors explain the mismatch without printing supplied se
     expect(check).toThrow(hint);
     expect(check).not.toThrow(/private-|postgres:\/\//);
   }
+});
+
+test("migration requires PostgreSQL 16 before installing runtime privileges", () => {
+  expect(() => assertSupportedPostgres(150020)).toThrow(
+    "PostgreSQL 16 or newer is required (connected to PostgreSQL 15)",
+  );
+  expect(() => assertSupportedPostgres(160000)).not.toThrow();
+  expect(() => assertSupportedPostgres(Number.NaN)).toThrow(
+    /determine the PostgreSQL server version/,
+  );
 });

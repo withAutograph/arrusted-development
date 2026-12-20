@@ -4,6 +4,8 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
+Use PostgreSQL 16 or newer. The installer checks the server version before applying changes.
+
 ```bash
 bun add arrusted
 ```
@@ -462,6 +464,10 @@ const draft = await agentOps.apply({
   If you already undid the very first migration with 0.2.1 and kept the Auth
   tables, reapply that release with 0.2.1 first. This restores the history
   that identifies those tables during upgrade.
+- Upgrade servers running PostgreSQL 15 or earlier before migrating to 0.3.
+  The role checks used during installation and the activity queries require
+  PostgreSQL 16 or newer. Keep the previous CLI available for recovery on an
+  older server.
 - Update undo automation to pass `--accept-data-loss` (or `acceptDataLoss: true`
   to `undo`) only after an operator confirms the snapshot restore and its impact.
 - **Outstanding direct creates with automatic IDs.** Before replacing an older
