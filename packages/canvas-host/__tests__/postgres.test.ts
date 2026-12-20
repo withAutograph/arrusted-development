@@ -377,6 +377,25 @@ async function roundTrip(app: InstalledApp) {
   );
   assert.equal(stagedTwice.revision, stagedOnce.revision + 1);
 
+  // The host forwards a full page of requested IDs and the work-session overlay.
+  const boundedIds = {
+    where: [
+      {
+        field: "id",
+        op: "in",
+        value: [rows[0]!.id, ...Array.from({ length: 99 }, () => randomUUID())],
+      },
+    ],
+    limit: 100,
+  };
+  const named = await ok<{ id: string; score: string }[]>(
+    reads.list("item", { ...boundedIds, asOf: listed[0]!.asOf, work: { sessionId } }),
+  );
+  assert.deepEqual(
+    named.map(({ id, score }) => ({ id, score })),
+    [{ id: rows[0]!.id, score: "15" }],
+  );
+
   // Each surface refuses the other's: a mutation sent to the read route and
   // a read sent to an action, with no effect.
   as(author);
@@ -419,6 +438,7 @@ async function roundTrip(app: InstalledApp) {
         reads.list("item", {
           asOf: listed[0]!.asOf,
           orderBy: [{ field: "score", direction: "asc" }],
+          where: [{ field: "id", op: "in", value: rows.map(({ id }) => id) }],
           select: ["id", "score"],
           ...(includePendingDrafts === undefined ? {} : { includePendingDrafts }),
         }),

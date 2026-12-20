@@ -3,9 +3,11 @@ import { useEffect, useMemo, useState } from "react";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
 import { createLabelIndex } from "@autograph/work-session-tools/labels";
 
-import type { CanvasClient } from "./client";
+import type { CanvasClient, CanvasListInput } from "./client";
 import { threadAnchor } from "./comment-mode";
 import {
+  isCanonicalRecordId,
+  RECORD_ID_FILTER_LIMIT,
   recordTitle,
   relationKey,
   relationKeyFilter,
@@ -70,27 +72,50 @@ export function useRecordNames(
     if (parsed.length === 0) return;
     let live = true;
     const labels = createLabelIndex(client.definition);
-    void Promise.all(
-      parsed.map(async ([modelId, key]): Promise<[string, string] | null> => {
-        const model = labels.modelById(modelId);
-        if (model === undefined) return null;
+    const byModel = new Map<string, RelationKey[]>();
+    for (const [modelId, key] of parsed) {
+      const keys = byModel.get(modelId);
+      if (keys === undefined) byModel.set(modelId, [key]);
+      else keys.push(key);
+    }
+    const reads = Array.from(byModel, async ([modelId, keys]) => {
+      const model = labels.modelById(modelId);
+      if (model === undefined) return [];
+      const read = async (filter: NonNullable<CanvasListInput["where"]>[number], limit: number) => {
         try {
-          const [found] = await client.data.list(modelId, {
+          const records = await client.data.list(modelId, {
             asOf,
             ...(overlay ? { work: { sessionId } } : {}),
-            where: [relationKeyFilter(key)],
-            limit: 1,
+            where: [filter],
+            limit,
           });
-          return found === undefined
-            ? null
-            : [`${modelId}:${relationKeyId(key)}`, recordTitle(model, found)];
+          return records.map(
+            (record) =>
+              [
+                `${modelId}:${relationKeyId({ type: "record_id", value: record.id })}`,
+                recordTitle(model, record),
+              ] as const,
+          );
         } catch {
-          return null;
+          return [];
         }
-      }),
-    ).then((found) => {
+      };
+      const ids: string[] = [];
+      const batches: ReturnType<typeof read>[] = [];
+      for (const key of keys) {
+        if (isCanonicalRecordId(key.value)) ids.push(key.value);
+        // A noncanonical ID must not make the kernel reject the rest of the batch.
+        else batches.push(read(relationKeyFilter(key), 1));
+      }
+      for (let i = 0; i < ids.length; i += RECORD_ID_FILTER_LIMIT) {
+        const page = ids.slice(i, i + RECORD_ID_FILTER_LIMIT);
+        batches.push(read({ field: "id", op: "in", value: page }, page.length));
+      }
+      return (await Promise.all(batches)).flat();
+    });
+    void Promise.all(reads).then((found) => {
       if (!live) return;
-      setNames(new Map(found.filter((item) => item !== null)));
+      setNames(new Map(found.flat()));
       setSettled(new Set(parsed.map(([modelId, key]) => `${modelId}:${relationKeyId(key)}`)));
     });
     return () => {

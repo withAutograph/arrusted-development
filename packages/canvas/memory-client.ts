@@ -26,6 +26,7 @@ import {
   type CanvasRecord,
   type CanvasSessions,
 } from "./client";
+import { isCanonicalRecordId, RECORD_ID_FILTER_LIMIT } from "./record-values";
 import { parseThreads } from "./threads";
 
 type FieldValue = NonNullable<WorkChange["value"]>;
@@ -1168,8 +1169,25 @@ export function createMemoryCanvasClient(options: {
     // As the runtime: a search names a non-blank query.
     if (input.search !== undefined && input.search.query.trim() === "")
       throw new Error("contract_validation_failed: search");
+    const filters = input.where ?? [];
+    const scalarFilters = filters.filter((filter) => filter.op !== "in");
+    const idFilters = filters
+      .filter((filter) => filter.op === "in")
+      .map((filter) => {
+        const ids = filter.value;
+        if (
+          filter.field !== "id" ||
+          !Array.isArray(ids) ||
+          ids.length < 1 ||
+          ids.length > RECORD_ID_FILTER_LIMIT ||
+          !ids.every((id) => typeof id === "string" && isCanonicalRecordId(id))
+        )
+          fail("contract_validation_failed", "expected 1 to 100 canonical record IDs");
+        return new Set(ids);
+      });
     return list.filter((row) => {
-      for (const filter of input.where ?? []) {
+      if (idFilters.some((ids) => !ids.has(row.id))) return false;
+      for (const filter of scalarFilters) {
         const field = filter.field === "id" ? undefined : byName(owner, filter.field);
         const left = field === undefined ? row.id : scalar(row.values[field.id]);
         const numeric = field?.type === "number";

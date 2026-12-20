@@ -274,6 +274,9 @@ type ParsedForm<
       values: FormResult<M, F, Mode>;
       clear: readonly Extract<F[number], Clearable<M>>[];
     };
+/** Membership of one to 100 canonical record UUIDs. */
+type RecordIdFilter = { field: "id"; op: "in"; value: readonly string[] };
+
 export type QueryInput<F extends string = string> = {
   work?: WorkReference;
   asOf: string;
@@ -287,11 +290,14 @@ export type QueryInput<F extends string = string> = {
    */
   includePendingDrafts?: boolean | { changeTypes: readonly string[] };
   search?: { query: string; fields: readonly F[] };
-  where?: readonly {
-    field: F | "id";
-    op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull";
-    value?: string | boolean;
-  }[];
+  where?: readonly (
+    | RecordIdFilter
+    | {
+        field: F | "id";
+        op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull";
+        value?: string | boolean;
+      }
+  )[];
   orderBy?: readonly {
     field: F | "id";
     direction: "asc" | "desc";
@@ -416,6 +422,7 @@ type ModelQueryInput<M extends DataModel> = Omit<
     >["name"][];
   };
   where?: readonly (
+    | RecordIdFilter
     | FieldFilter<M["fields"][number]>
     | FieldFilter<{
         id: "identity";

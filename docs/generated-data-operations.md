@@ -417,6 +417,10 @@ target model's `get` operation.
 - `eq`, `ne`, comparisons, `contains` for text, and `isNull` have field-type
   checks. Structured JSON, lists, and money-rate composite query operands are
   rejected; they are not coerced to misleading scalar comparisons.
+- `where: [{ field: "id", op: "in", value: ids }]` limits the query to
+  1–100 lowercase record UUIDs. The normal authorization, effective date and
+  overlay rules still apply. Set `limit` to the number of supplied IDs when
+  requesting all matching records in one page.
 - An optional `search: { query, fields }` (1–10 declared text, list-of-text or
   alias fields) keeps records matching the shared search rule and sorts them
   best match first, ahead of `order_by`. The query must be a JSON string of at
