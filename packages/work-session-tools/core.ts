@@ -350,7 +350,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Preparing new records",
     capability: proposal,
     description:
-      "Prepare new records for human review. Returns a JSON proposal; it does not persist records or session drafts. Give the person the proposal to paste into Add records or import CSV → Claude proposal in the web Canvas, preview, then apply or save drafts. Existing-record copy/fill can use stage_changes instead. Optional match_by (an is_unique field) updates matching records when the human applies.",
+      "Prepare new records for human review. Returns a JSON proposal; it does not persist records or session drafts. For manual transfer, the person can preview and save via Add records or import CSV → Claude proposal in the web Canvas. Existing-record copy/fill can use stage_changes instead. Optional match_by (an is_unique field) updates matching records when the human applies.",
     inputSchema: editing(
       {
         model: schema.model,
@@ -375,7 +375,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Preparing a CSV import",
     capability: proposal,
     description:
-      "Map CSV headings to model column headers/ids, optionally passing match_by (an is_unique field) for repeat-import matching. Empty cells leave existing values unchanged; duplicate match_by values within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. The person pastes it into Add records or import CSV → Claude proposal, previews and applies or saves drafts. Up to 100 rows and 512 KiB.",
+      "Map CSV headings to model column headers/ids, optionally passing match_by (an is_unique field) for repeat-import matching. Empty cells leave existing values unchanged; duplicate match_by values within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. For manual transfer, the person can preview and save via Add records or import CSV → Claude proposal. Up to 100 rows and 512 KiB.",
     inputSchema: editing(
       {
         model: schema.model,

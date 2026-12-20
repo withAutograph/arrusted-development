@@ -29,6 +29,8 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     }),
   );
   try {
+    expect(client.getInstructions()).not.toMatch(/open_canvas|open_importer/);
+    expect(client.getInstructions()).toContain("web Canvas");
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(workSessionToolSpecs.map((spec) => spec.id));
     expect(tools.find((tool) => tool.name === "list_sessions")?.annotations?.readOnlyHint).toBe(
@@ -382,9 +384,23 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
   );
   try {
     expect(client.getInstructions()).toContain("Call open_canvas");
+    expect(client.getInstructions()).toContain("prefer open_importer");
+    expect(client.getInstructions()).not.toContain("paste");
     const { tools } = await client.listTools();
     const open = tools.find((tool) => tool.name === "open_canvas");
     expect(open?._meta).toMatchObject({ ui: { resourceUri: CANVAS_RESOURCE_URI } });
+    const importer = tools.find((tool) => tool.name === "open_importer");
+    expect(importer?._meta).toMatchObject({ ui: { resourceUri: CANVAS_RESOURCE_URI } });
+    const preview = await client.callTool({
+      name: "open_importer",
+      arguments: { model: "item", rows: [{ Owner: "Ada" }] },
+    });
+    expect(preview.isError).toBeFalsy();
+    expect(preview.structuredContent).toMatchObject({
+      mode: "import",
+      rows: [{ Owner: "Ada" }],
+      save_mode: "draft",
+    });
     const { resources } = await client.listResources();
     expect(resources.map((resource) => resource.uri)).toEqual([CANVAS_RESOURCE_URI]);
     const contents = (await client.readResource({ uri: CANVAS_RESOURCE_URI })).contents[0]!;
@@ -476,6 +492,9 @@ test("MCP: without a built view, open_canvas answers in text and no resource is 
     const openImporter = tools.find((tool) => tool.name === "open_importer");
     expect(openImporter).toBeDefined();
     expect(openImporter?._meta).toBeUndefined();
+    expect(client.getInstructions()).not.toContain("open_importer");
+    expect(client.getInstructions()).toContain("web link");
+    expect(openImporter?.description).toContain("no interactive importer");
     const imported = await client.callTool({
       name: "open_importer",
       arguments: {
@@ -486,6 +505,9 @@ test("MCP: without a built view, open_canvas answers in text and no resource is 
       },
     });
     expect(imported.isError).toBeFalsy();
+    expect(imported.content).toEqual([
+      expect.objectContaining({ text: expect.stringContaining("unavailable") }),
+    ]);
     expect(imported.structuredContent).toEqual({
       mode: "import",
       model: "item",
