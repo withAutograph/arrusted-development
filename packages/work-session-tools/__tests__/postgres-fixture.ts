@@ -144,7 +144,7 @@ export async function stopPostgres() {
   await rm(releases, { recursive: true, force: true });
 }
 
-const cue = (app: string, policy: boolean | string) => `package schema
+const cue = (app: string, policy: boolean | string, additionalModels: string) => `package schema
 manifest: #AppManifest & {
  app_id: "${app}", customer_id: "tenant", version: "${app}-v1"
  models: [{id:"item",label:"Item",kind:"entity",fields:[
@@ -152,7 +152,7 @@ manifest: #AppManifest & {
   {id:"code",label:"Code",type:"text",is_unique:true},
   {id:"score",label:"Score",type:"number"},
   {id:"phase",label:"Phase",type:"enum",option_set:[{id:"draft",label:"Draft"},{id:"done",label:"Done"}]},
- ]}]
+ ]}${additionalModels ? `, ${additionalModels}` : ""}]
 ${
   typeof policy === "string"
     ? policy
@@ -168,10 +168,10 @@ ${
 `;
 
 /** Compiles a test-owned app and returns its release directory and generated definition. */
-async function compile(app: string, policy: boolean | string) {
+async function compile(app: string, policy: boolean | string, additionalModels: string) {
   const source = path.join(releases, `${app}.cue`);
   await mkdir(releases, { recursive: true });
-  await writeFile(source, cue(app, policy));
+  await writeFile(source, cue(app, policy, additionalModels));
   const directory = buildGeneratedRelease(app, path.join(releases, app), [
     "packages/schema-compiler/cue/app-manifest.cue",
     path.relative(root, source),
@@ -190,8 +190,8 @@ async function compile(app: string, policy: boolean | string) {
 }
 
 /** Installs a test-owned app (Item: owner, score, phase) in its own database. */
-export async function install(app: string, policy: boolean | string) {
-  const { directory, definition } = await compile(app, policy);
+export async function install(app: string, policy: boolean | string, additionalModels = "") {
+  const { directory, definition } = await compile(app, policy, additionalModels);
   const database = `${app.replaceAll("-", "_")}_${randomUUID().slice(0, 8)}`;
   const admin = ignoreAdminTermination(new Pool({ connectionString: url("postgres", "postgres") }));
   try {

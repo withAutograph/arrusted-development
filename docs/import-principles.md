@@ -15,13 +15,13 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   `INTEGRATION_MODELS_CUE_TEMPLATE`).
 - **`arrusted/import/server`** (Node): `prepareRecordImport`, `applyRecordImport`,
   `WorkSessionToolInputError`, `previewMappedImport` (validates request bounds
-  before querying, resolves non-UUID scalar relation `text` lookups via targeted
-  `where: eq` (`limit: 2`) queries against the caller's authorized visible records,
-  generates or validates `requestId`, and runs canonical dry-run validation), and
-  `importRecords()` for recurring webhook/cron syncs. Preview batches ordinary
-  unique text keys in bounded reads of the caller's authorized records at the
-  import effective date. Where a batch cannot establish all its matches, preview
-  uses the per-row lookup. Save uses the IDs resolved during preview.
+  before querying, resolves non-UUID scalar relation text lookups, generates or
+  validates `requestId`, and runs canonical dry-run validation), and
+  `importRecords()` for recurring webhook/cron syncs. Preview batches unique text
+  keys for import targets and related records in bounded reads of the caller's
+  authorized records at the import effective date. Preview uses exact lookups
+  capped at two matches for nonunique relation fields and keys whose batches
+  cannot establish all matches. Save uses the IDs resolved during preview.
 - **`arrusted/import/ui`** (`"use client"`): `<DataImporter />` (host-controlled
   `model`, `asOf`, `mode`, `onLockChange` with internal upload → map → preview →
   explicit Save workflow, optional preloaded `initialSource` / `initialMapping`,

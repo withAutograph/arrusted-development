@@ -8,6 +8,7 @@ import {
 } from "../records";
 import { WorkSessionToolInputError } from "../labels";
 import { maxImportRows } from "./csv";
+import { readExactMatches, readTextMatches } from "./matches";
 import {
   applyImportMapping,
   editableImportFields,
@@ -41,12 +42,6 @@ function isValidIsoDate(value: unknown): value is string {
   );
 }
 
-/**
- * Targeted exact-`eq` relation resolution: queries ONLY the distinct non-UUID
- * trimmed values actually present in mapped scalar relation columns (deduplicated
- * by `(targetModelId, lookupFieldId, value)`), using `limit: 2` to detect
- * missing (`0`) and ambiguous (`>= 2`) visible records without scanning full tables.
- */
 async function resolveRelationValues(
   definition: DataDefinition,
   context: DataContext,
@@ -101,25 +96,29 @@ async function resolveRelationValues(
   const resolved = new Map<string, Map<string, Map<string, string | "missing" | "ambiguous">>>();
 
   await context.transaction(async (db) => {
-    for (const [targetModelId, byField] of queriesByTarget.entries()) {
+    for (const [targetModelId, byField] of queriesByTarget) {
+      const target = definition.models.find((model) => model.id === targetModelId);
+      const query = {
+        kind: "list",
+        schema_version: definition.schemaVersion,
+        model_id: targetModelId,
+        as_of: input.asOf,
+      };
       const resolvedByField = new Map<string, Map<string, string | "missing" | "ambiguous">>();
-      for (const [lookupFieldId, values] of byField.entries()) {
+      for (const [lookupFieldId, values] of byField) {
+        const lookupField = target?.fields.find((field) => field.id === lookupFieldId);
+        const textMatches =
+          lookupField?.is_unique === true
+            ? await readTextMatches(db, query, lookupFieldId, [...values])
+            : undefined;
         const valueMap = new Map<string, string | "missing" | "ambiguous">();
         for (const value of values) {
-          const matches = (await db.call("kernel_data_query", {
-            kind: "list",
-            schema_version: definition.schemaVersion,
-            model_id: targetModelId,
-            as_of: input.asOf,
-            where: [{ field: lookupFieldId, op: "eq", value }],
-            select: ["$id"],
-            limit: 2,
-          })) as { record_id: string }[];
-
+          const matches =
+            textMatches?.get(value) ?? (await readExactMatches(db, query, lookupFieldId, value));
           if (matches.length === 0) {
             valueMap.set(value, "missing");
           } else if (matches.length === 1) {
-            valueMap.set(value, matches[0]!.record_id);
+            valueMap.set(value, matches[0]!);
           } else {
             valueMap.set(value, "ambiguous");
           }
@@ -135,7 +134,7 @@ async function resolveRelationValues(
 
 /**
  * End-to-end server preview helper: validates request bounds before any DB query,
- * resolves non-UUID `text` relation lookups via targeted `eq` (`limit: 2`) queries,
+ * resolves distinct non-UUID text relation keys for each target model and field,
  * transforms rows deterministically, generates the server-owned `requestId`, and
  * runs canonical dry-run validation (`applyRecordImport(..., { preview: true })`).
  */
