@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { Button, ConfirmButton, Modal, TextArea } from "@autograph/components";
 import { Check, Close } from "@autograph/icons";
-import type { FieldDiff } from "@contracts";
+import type { ChangeSetDecision, FieldDiff } from "@contracts";
 
 import {
   formatEffectiveDate,
@@ -130,12 +130,42 @@ const NOTE_STYLE: React.CSSProperties = {
   lineHeight: "var(--leading-prose)",
 };
 
-const savedAtFormat = new Intl.DateTimeFormat("en-US", {
+const decisionOutcome = {
+  approved: "Approved",
+  discarded: "Rejected",
+  replaced: "Replaced",
+} as const;
+const DECISION_STYLE: React.CSSProperties = { ...META_STYLE, flexBasis: "100%", flexWrap: "wrap" };
+const historyTimeFormat = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
   month: "short",
   day: "numeric",
   hour: "numeric",
   minute: "2-digit",
+  timeZoneName: "short",
 });
+
+function RecordedDecision({
+  decision,
+  authorLabel,
+}: {
+  decision: ChangeSetDecision;
+  authorLabel?: AuthorLabel;
+}) {
+  const actorId = decision.actor_id;
+  const name = actorId ? authorLabel?.(actorId)?.trim() : null;
+  const displayName = name && name !== actorId ? name : null;
+  const time = Date.parse(decision.decided_at);
+  const outcome = decisionOutcome[decision.outcome];
+  if (!outcome || !Number.isFinite(time)) return null;
+  return (
+    <div data-recorded-decision style={DECISION_STYLE}>
+      <span>{displayName ? `${outcome} by ${displayName}` : outcome}</span>
+      <span aria-hidden="true">·</span>
+      <time dateTime={decision.decided_at}>{historyTimeFormat.format(time)}</time>
+    </div>
+  );
+}
 
 type DecisionControls = Pick<DraftReviewController, "onDiscard" | "onPublish" | "onRevert"> & {
   pendingDecisions: ReadonlyMap<number, ReviewDecision>;
@@ -185,9 +215,10 @@ export function CardView(
   };
   const author =
     card.kind === "named" && card.author_id ? (props.authorLabel?.(card.author_id) ?? null) : null;
+  const decision = card.kind === "named" && card.status !== "draft" ? card.decision : undefined;
   const savedAt =
     card.kind === "named" && card.created_at !== undefined
-      ? savedAtFormat.format(new Date(card.created_at))
+      ? historyTimeFormat.format(new Date(card.created_at))
       : null;
   const note = card.kind === "named" ? (card.note ?? null) : null;
   // A per-draft card names its author in the title and its models in the meta
@@ -228,6 +259,9 @@ export function CardView(
               </>
             ) : null}
           </div>
+          {decision ? (
+            <RecordedDecision decision={decision} authorLabel={props.authorLabel} />
+          ) : null}
         </div>
         {card.kind === "named" ? (
           // Destructive header actions go through ConfirmButton so a

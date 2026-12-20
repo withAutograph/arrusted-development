@@ -63,6 +63,7 @@ export function useReview(
     pending: true,
     rejected: true,
     deferHistory: true,
+    historyDecisions: drafts.historyDecisions,
     compactActions: true,
   });
   const reload = useRef(controller.reload);

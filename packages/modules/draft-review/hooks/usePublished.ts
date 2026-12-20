@@ -10,14 +10,13 @@
 //
 import { useCallback, useMemo } from "react";
 
-import type {
-  AppId,
-  ChangeSetDiff,
-  CustomerId,
-  KernelClient,
-  RecentActivityEntry,
-} from "@contracts";
+import type { AppId, CustomerId, KernelClient, RecentActivityEntry } from "@contracts";
 
+import {
+  readReviewDiffs,
+  useReviewAuthorLoader,
+  type ReviewHistoryDecisions,
+} from "./review-diffs";
 import type { DraftsLoadState } from "./useDrafts";
 import { useReviewLoad } from "./useReviewLoad";
 
@@ -49,8 +48,19 @@ export function usePublished(args: {
   // parent component re-renders for unrelated reasons.
   sourceKinds?: ReadonlyArray<string>;
   enabled?: boolean;
+  /** Opt in to recorded decisions on the published history diffs. */
+  historyDecisions?: ReviewHistoryDecisions;
 }): DraftsLoadState {
-  const { client, scope, limit = 25, sourceKinds = DEFAULT_SOURCE_KINDS, enabled = true } = args;
+  const {
+    client,
+    limit = 25,
+    sourceKinds = DEFAULT_SOURCE_KINDS,
+    enabled = true,
+    historyDecisions,
+  } = args;
+  const { appId, customerId } = args.scope;
+  const includeDecision = historyDecisions !== undefined;
+  const authorLoader = useReviewAuthorLoader(historyDecisions?.loadAuthorNames);
   // Stabilize `sourceKinds` against caller-supplied reference churn —
   // see the prop-doc above for the rationale. The dep is the JSON
   // stringification of a SORTED copy so callers swapping element order
@@ -73,22 +83,21 @@ export function usePublished(args: {
     [sourceKindsKey],
   );
   const read = useCallback(async () => {
+    const loadAuthorNames = authorLoader.current;
     const entries = await client.postJson<RecentActivityEntry[]>("/api/activity", {
-      app_id: scope.appId,
-      customer_id: scope.customerId,
+      app_id: appId,
+      customer_id: customerId,
       limit,
       statuses: ["mainline"],
       source_kinds: sourceKindsStable,
     });
-    const diffs = await Promise.all(
-      entries.map((entry) =>
-        client.postJson<ChangeSetDiff>("/api/diff", {
-          app_id: scope.appId,
-          customer_id: scope.customerId,
-          change_set_id: entry.change_set_id,
-        }),
-      ),
-    );
+    const diffs = await readReviewDiffs({
+      client,
+      scope: { appId, customerId },
+      ids: entries.map((entry) => entry.change_set_id),
+      includeDecision,
+      loadAuthorNames,
+    });
     return entries.map((entry, idx) => ({
       // Activity does not carry a schema revision id. The card builder accepts
       // the shared draft shape with that field omitted for published entries.
@@ -101,11 +110,11 @@ export function usePublished(args: {
         notes: entry.notes,
         created_at: entry.created_at,
       },
-      records: diffs[idx]!.records,
+      ...diffs[idx]!,
     }));
-  }, [client, scope.appId, scope.customerId, limit, sourceKindsStable]);
+  }, [client, appId, customerId, limit, sourceKindsStable, includeDecision, authorLoader]);
 
   // Keep rows during a filter refresh, but never carry them across workspaces.
-  const source = useMemo(() => ({}), [client, scope.appId, scope.customerId]);
+  const source = useMemo(() => ({}), [client, appId, customerId, includeDecision]);
   return useReviewLoad(read, enabled, source);
 }

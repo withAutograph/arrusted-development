@@ -26,6 +26,7 @@
 // load at module-eval time.
 import { formatField, formatIsoDateLong } from "../../../engines/format/index";
 import type {
+  ChangeSetDecision,
   ChangeType,
   ChangeTypeId,
   DraftSummary,
@@ -64,6 +65,7 @@ export type DraftWithDiff = {
     entry_notes?: Readonly<Record<string, string>> | null;
   };
   records: ReadonlyArray<RecordDiff>;
+  decision?: ChangeSetDecision;
 };
 
 // One row in a card.
@@ -111,6 +113,7 @@ export type ApprovalCard =
       author_id?: string | null;
       created_at?: string;
       note?: string | null;
+      decision?: ChangeSetDecision;
     }
   | {
       kind: "unnamed-by-type";
@@ -284,8 +287,14 @@ export function buildDraftCards(args: {
         ? (entry.draft.discard_reason ?? "").trim()
         : null;
     const authorNotes = isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null;
-    const unnamedMultiRow = authorNotes === null && rejectionReason === null && records.length > 1;
-    if (args.cardPerDraft || unnamedMultiRow) {
+    const hasNoNote = authorNotes === null && rejectionReason === null;
+    const decision = cardStatus === "draft" ? undefined : entry.decision;
+    const proposal = {
+      author_id: entry.draft.actor_id ?? null,
+      created_at: entry.draft.created_at,
+      ...(decision ? { decision } : {}),
+    };
+    if (args.cardPerDraft || (hasNoNote && (records.length > 1 || decision))) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",
@@ -300,11 +309,10 @@ export function buildDraftCards(args: {
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
-        author_id: entry.draft.actor_id ?? null,
-        created_at: entry.draft.created_at,
+        ...proposal,
         note: rejectionReason ?? authorNotes,
       });
-    } else if (authorNotes !== null || rejectionReason !== null) {
+    } else if (!hasNoNote) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",
@@ -318,6 +326,7 @@ export function buildDraftCards(args: {
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
+        ...(decision ? proposal : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {

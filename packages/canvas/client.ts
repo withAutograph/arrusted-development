@@ -5,6 +5,7 @@ import type {
   WorkSessionClient,
 } from "@autograph/generated-app-runtime/data";
 import type { KernelClient } from "@contracts";
+import type { ReviewHistoryDecisions } from "@modules/draft-review";
 
 import type { CanvasThread } from "./threads";
 
@@ -174,6 +175,8 @@ export type CanvasDrafts = {
   canApprove: boolean;
   /** A draft author's display name from their actor id, when the host knows it. */
   authorName?: (actorId: string) => string | undefined;
+  /** The host supports decision metadata on published and rejected diffs. */
+  historyDecisions?: ReviewHistoryDecisions;
   threads: {
     /** Threads on one draft (any status), and whether this user may resolve them. */
     list(changeSetId: number): Promise<CanvasDraftThreads>;

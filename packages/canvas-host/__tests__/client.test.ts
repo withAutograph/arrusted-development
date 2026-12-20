@@ -270,6 +270,39 @@ describe("createCanvasClient", () => {
     expect(client.drafts!.authorName?.("u3")).toBe("Sam Ortiz");
   });
 
+  test("historical reviewers share one batched name read and the existing author cache", async () => {
+    const {
+      transport: t,
+      calls,
+      options,
+    } = transport({
+      reads: {
+        drafts: () => ({ ok: true, value: [{ id: 1, actor_id: "author" }] }),
+        authors: () => ({ ok: true, value: { author: "Pat Lee", "reviewer-1": "Sam Ortiz" } }),
+      },
+    });
+    const client = createCanvasClient(t, definition, { canApprove: false, ...options });
+    const drafts = client.drafts!;
+    await drafts.kernel.getJson("/api/drafts");
+    await drafts.historyDecisions!.loadAuthorNames!([
+      "author",
+      "reviewer-1",
+      "reviewer-2",
+      "reviewer-1",
+    ]);
+    await drafts.historyDecisions!.loadAuthorNames!(["reviewer-2", "reviewer-1"]);
+    expect(
+      calls
+        .map((call) => call[3])
+        .filter((request) => (request as CanvasReadRequest).read === "authors"),
+    ).toEqual([
+      { read: "authors", actor_ids: ["author"] },
+      { read: "authors", actor_ids: ["reviewer-1", "reviewer-2"] },
+    ]);
+    expect(drafts.authorName?.("reviewer-1")).toBe("Sam Ortiz");
+    expect(drafts.authorName?.("reviewer-2")).toBeUndefined();
+  });
+
   test("a host with no name source in this mode is never asked", async () => {
     const {
       transport: t,
@@ -287,6 +320,7 @@ describe("createCanvasClient", () => {
     await client.drafts!.kernel.getJson("/api/drafts");
     expect(calls.some((call) => (call[3] as CanvasReadRequest).read === "authors")).toBe(false);
     expect(client.drafts!.authorName?.("u1")).toBeUndefined();
+    expect(client.drafts!.historyDecisions).toEqual({});
   });
 
   test("a draft's threads parse with the canvas's thread schema", async () => {

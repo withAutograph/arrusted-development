@@ -11,9 +11,14 @@
 
 import { useCallback } from "react";
 
-import type { AppId, ChangeSetDiff, CustomerId, DraftSummary, KernelClient } from "@contracts";
+import type { AppId, CustomerId, DraftSummary, KernelClient } from "@contracts";
 
 import type { DraftWithDiff } from "../helpers/cards";
+import {
+  readReviewDiffs,
+  useReviewAuthorLoader,
+  type ReviewHistoryDecisions,
+} from "./review-diffs";
 import { useReviewLoad } from "./useReviewLoad";
 
 export type DraftsLoadState = {
@@ -33,21 +38,25 @@ export function useDrafts(args: {
   path?: string;
   // When false nothing loads (an app that does not serve `path`).
   enabled?: boolean;
+  /** Opt in for the historical list read by the Rejected tab. */
+  historyDecisions?: ReviewHistoryDecisions;
 }): DraftsLoadState {
-  const { client, scope, path = "/api/drafts", enabled = true } = args;
+  const { client, path = "/api/drafts", enabled = true, historyDecisions } = args;
+  const { appId, customerId } = args.scope;
+  const includeDecision = historyDecisions !== undefined;
+  const authorLoader = useReviewAuthorLoader(historyDecisions?.loadAuthorNames);
   const read = useCallback(async () => {
+    const loadAuthorNames = authorLoader.current;
     const summaries = await client.getJson<DraftSummary[]>(path);
-    const diffs = await Promise.all(
-      summaries.map((summary) =>
-        client.postJson<ChangeSetDiff>("/api/diff", {
-          app_id: scope.appId,
-          customer_id: scope.customerId,
-          change_set_id: summary.id,
-        }),
-      ),
-    );
-    return summaries.map((draft, idx) => ({ draft, records: diffs[idx]!.records }));
-  }, [client, scope.appId, scope.customerId, path]);
+    const diffs = await readReviewDiffs({
+      client,
+      scope: { appId, customerId },
+      ids: summaries.map((summary) => summary.id),
+      includeDecision,
+      loadAuthorNames,
+    });
+    return summaries.map((draft, idx) => ({ draft, ...diffs[idx]! }));
+  }, [client, appId, customerId, path, includeDecision, authorLoader]);
 
   return useReviewLoad(read, enabled);
 }

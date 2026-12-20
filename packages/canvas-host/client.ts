@@ -22,6 +22,7 @@ type CanvasDrafts = NonNullable<CanvasClient["drafts"]>;
 type CanvasSessions = NonNullable<CanvasClient["sessions"]>;
 
 import {
+  authorLookupLimit,
   draftPaths,
   sessionReadOperations,
   type CanvasActionResult,
@@ -684,35 +685,46 @@ function canvasClientOver(
           : mutations.session(input),
       ),
   };
-  // Draft authors' names, learned with each drafts list before it renders.
-  // An id is asked for once per page, named or not; a host with no name
-  // source in this mode is never asked.
+  // Draft and decision authors share the host's name cache.
   const authorNames = new Map<string, string>();
   const asked = new Set<string>();
-  const learnAuthors = async (rows: unknown) => {
-    if (options.authors === false || !Array.isArray(rows)) return;
+  const learnAuthors = async (actorIds: readonly unknown[]) => {
+    if (options.authors === false) return;
     const unknown = [
       ...new Set(
-        rows
-          .map((row) => (row as { actor_id?: unknown } | null)?.actor_id)
-          .filter((id): id is string => typeof id === "string" && !asked.has(id)),
+        actorIds.filter(
+          (id): id is string => typeof id === "string" && id !== "" && !asked.has(id),
+        ),
       ),
     ];
-    if (unknown.length === 0) return;
-    const named = await readResult({ read: "authors", actor_ids: unknown }).catch(() => null);
-    // A failed lookup is asked again with the next list.
-    if (!named?.ok) return;
-    for (const id of unknown) asked.add(id);
-    // A card without a name shows no author; never the raw id.
-    const names = named.value;
-    if (names === null || typeof names !== "object") return;
-    for (const [id, name] of Object.entries(names))
-      if (typeof name === "string") authorNames.set(id, name);
+    const lookups: Promise<void>[] = [];
+    for (let start = 0; start < unknown.length; start += authorLookupLimit) {
+      const ids = unknown.slice(start, start + authorLookupLimit);
+      lookups.push(
+        readResult({ read: "authors", actor_ids: ids }).then(
+          (named) => {
+            if (!named.ok) return;
+            for (const id of ids) asked.add(id);
+            const names = named.value;
+            if (names === null || typeof names !== "object") return;
+            for (const [id, name] of Object.entries(names))
+              if (typeof name === "string") authorNames.set(id, name);
+          },
+          // A failed lookup can be tried again with the next read.
+          () => {},
+        ),
+      );
+    }
+    await Promise.all(lookups);
   };
+  const learnListAuthors = (rows: unknown) =>
+    Array.isArray(rows)
+      ? learnAuthors(rows.map((row) => (row as { actor_id?: unknown } | null)?.actor_id))
+      : undefined;
   const kernel: KernelClient = {
     getJson: async <T>(path: string) => {
       const rows = await read<T>({ read: "drafts", path: path as DraftReadPath, body: null });
-      await learnAuthors(rows);
+      await learnListAuthors(rows);
       return rows;
     },
     // Diff and activity read; the review writes are actions.
@@ -720,7 +732,7 @@ function canvasClientOver(
       if (!draftReadPosts.has(path)) return await unwrap<T>(mutations.drafts(path, body));
       const rows = await read<T>({ read: "drafts", path: path as DraftReadPath, body });
       // Published activity names its authors too, not only the draft lists.
-      if (path === "/api/activity") await learnAuthors(rows);
+      if (path === "/api/activity") await learnListAuthors(rows);
       return rows;
     },
   };
@@ -728,6 +740,7 @@ function canvasClientOver(
     kernel,
     canApprove: options.canApprove,
     authorName: (actorId) => authorNames.get(actorId),
+    historyDecisions: options.authors === false ? {} : { loadAuthorNames: learnAuthors },
     threads: {
       list: async (changeSetId) => {
         const draft = await read<ThreadedDraft>({
