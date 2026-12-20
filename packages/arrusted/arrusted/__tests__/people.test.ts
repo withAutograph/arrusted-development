@@ -25,7 +25,7 @@ import {
   removePerson,
   resetPersonPassword,
   setPersonRoles,
-} from "../src/auth/server";
+} from "../src/auth/index";
 
 function createFakePool(options?: {
   existingAccountId?: string;

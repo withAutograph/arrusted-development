@@ -1163,7 +1163,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
         ),
       ).toThrow(/outside the configured organization/);
-      expect(() => setRoles("bob@acme.test", "unknown")).toThrow(/declared in the active/);
+      expect(() => setRoles("bob@acme.test", "unknown")).toThrow(
+        /declared in the active.*Member .*unknown.*people set-role/,
+      );
       expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
       setRoles("bob@acme.test", "observer", "crm_user");
       expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);

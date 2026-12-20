@@ -49,7 +49,7 @@ begin
             where declared->>'id' = requested.id
           )
         ) then
-          raise exception 'Choose data roles declared in the active application schema';
+          raise exception 'Choose data roles declared in the active application schema. Member % has roles %. Before retiring a role, declare both roles and reassign members with people set-role.', actor, selected_roles;
         end if;
       end if;
     end if;
