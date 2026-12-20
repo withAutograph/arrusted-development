@@ -1373,7 +1373,15 @@ data it touched and authorized. Targets the server discovers (discard, rule
 removal, rule outputs that left the match set, pull) are deleted regardless but
 reported in `removed` only where a fresh authorized read would show them. Get authorizes every target under current
 grants; `get` with `overlay: false` returns the header, rules and threads and
-skips the entry capture. The `entries` read returns one page of staged entries
+skips the entry capture. Full reads also return `deletions` when a record is
+staged for removal. A client paging through field edits can request the same
+list with `overlay: false, include_deletions: true`. This requires full
+`work_session.get` access. Each deletion names the record, effective date
+(`as_of`), staged version and author, and indicates whether the current
+version has changed or the record is gone. Use only pages matching this
+header's revision. A plain header read still omits deletion targets.
+
+The `entries` read returns one page of staged entries
 in `(model_id, record_id, field_id)` key order, filtered by `model_id`, `source`
 and `turn_id`, after an `after` key (default 200, at most 1,000 per page). It
 omits entries a fresh authorized read would not show, without naming them,

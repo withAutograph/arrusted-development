@@ -132,7 +132,9 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
             if (operation === "kernel_work_session" && input.operation === "get") {
               if (actorId !== state.sessionOwner)
                 throw new Error("authorization_denied: the session is its owner's");
-              return { ...header(actorId), overlay: [] };
+              return input.overlay === false
+                ? header(actorId)
+                : { ...header(actorId), overlay: [] };
             }
             if (operation === "kernel_data_query") return [];
             if (operation === "kernel_read_active_schema_revision") {
