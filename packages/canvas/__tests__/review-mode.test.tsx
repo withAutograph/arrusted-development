@@ -152,6 +152,52 @@ describe("Review mode", () => {
     ).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
   });
 
+  it("limits Published to the session models before loading diffs", async () => {
+    const memory = approveMemory();
+    const visible = await seedPublished(memory);
+    for (let i = 0; i < 26; i++) {
+      const id = memory.seedDraft({
+        actorId: authors.mei,
+        sessionId: "other",
+        changes: [
+          {
+            model_id: "m_person",
+            record_id: personId(1),
+            field_id: "f_person_name",
+            value: { type: "text", value: "Other " + i },
+          },
+        ],
+      });
+      memory.seedApproval(id);
+    }
+    const post = vi.spyOn(memory.client.drafts!.kernel, "postJson");
+    mount(memory);
+    fireEvent.click(await review());
+    fireEvent.click(await screen.findByRole("radio", { name: /^Published/ }));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    expect(screen.getByText("Change by Ravi Patel")).toBeTruthy();
+    const diffs = post.mock.calls.filter(([path]) => path === "/api/diff");
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]![1]).toMatchObject({ change_set_id: visible });
+  });
+
+  it("labels a full Published page without claiming it is the complete history", async () => {
+    const memory = approveMemory();
+    for (let i = 0; i < 26; i++) {
+      const id = memory.seedDraft({
+        actorId: authors.ravi,
+        sessionId: "published",
+        changes: [change(1, "f_estimate", { type: "number", value: String(200 + i) })],
+      });
+      memory.seedApproval(id);
+    }
+    mount(memory);
+    fireEvent.click(await review());
+    fireEvent.click(await screen.findByRole("radio", { name: /^Published/ }));
+    expect(await screen.findByText("Latest 25 changes")).toBeTruthy();
+    expect(cards()).toHaveLength(25);
+  });
+
   it("lists published changes in Review; only an approver reverts", async () => {
     for (const canApprove of [true, false]) {
       const memory = approveMemory(canApprove);

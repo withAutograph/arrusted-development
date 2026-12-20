@@ -401,6 +401,7 @@ const draftBodies = {
     limit: z.number().int().positive().max(500).nullable().optional(),
     statuses: z.array(z.enum(["draft", "mainline", "discarded", "reverted"])).optional(),
     source_kinds: z.array(z.string().min(1)).optional(),
+    model_ids: z.array(z.string().min(1)).min(1).optional(),
   }),
   "/api/revert": draftAction,
   // A rejection may carry a `reason`, stored in `change_set.discard_reason`
@@ -803,13 +804,14 @@ export function createCanvasHost(config: CanvasHostConfig) {
           };
         }
         case "/api/activity": {
-          const { limit, statuses, source_kinds } = draftBodies[path].parse(body);
+          const { limit, statuses, source_kinds, model_ids } = draftBodies[path].parse(body);
           return {
             operation: "kernel_recent_activity",
             payload: {
               ...(limit === undefined ? {} : { limit }),
               ...(statuses === undefined ? {} : { statuses }),
               ...(source_kinds === undefined ? {} : { source_kinds }),
+              ...(model_ids === undefined ? {} : { model_ids }),
             },
             write: false,
             wrap: false,

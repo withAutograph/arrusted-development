@@ -1784,6 +1784,7 @@ as $kernel$
 declare
   app_id text;
   customer_id text;
+  requested_models text[];
   requested_model_id text;
   requested_limit bigint;
   statuses text[];
@@ -1806,7 +1807,13 @@ begin
   end if;
   app_id := request->>'app_id';
   customer_id := request->>'customer_id';
-  requested_model_id := request->>'model_id';
+  requested_models := array(select distinct jsonb_array_elements_text(request->'model_ids'));
+  if request->>'model_id' is not null then
+    if cardinality(requested_models) > 0 then
+      raise exception 'contract_validation_failed: choose model_id or model_ids';
+    end if;
+    requested_models := array[request->>'model_id'];
+  end if;
   requested_limit := least(greatest(coalesce((request->>'limit')::bigint, 50), 1), 100);
   select coalesce(array_agg(status.value order by status.ordinal), array[]::text[])
   into statuses
@@ -1836,7 +1843,11 @@ begin
         and (cardinality($4) = 0 or source_kind = any($4))
     ) activity
   $query$;
-  if requested_model_id is not null then
+  -- Match any selected model once, before authorization and the shared limit.
+  if cardinality(requested_models) > 0 then
+    candidates_sql := candidates_sql || ' where activity.version_change_set_id is null';
+  end if;
+  foreach requested_model_id in array requested_models loop
     select model.value into requested_model
     from jsonb_array_elements(schema_json->'models') model(value)
     where model.value->>'id' = requested_model_id;
@@ -1845,14 +1856,14 @@ begin
     end if;
     -- Keep invalid revert references in the candidate set so authorized drift still surfaces.
     candidates_sql := candidates_sql || format($query$
-      where activity.version_change_set_id is null or exists (
+      or exists (
         select 1 from %I v
         where v.app_id = $1 and v.customer_id = $2
           and v.change_set_id = activity.version_change_set_id
           and (activity.source_kind <> 'revert' or v.stage = 'reverted')%s
       )
     $query$, kernel_draft_version_table(requested_model), kernel_draft_model_filter(requested_model, 'v'));
-  end if;
+  end loop;
   candidates_sql := candidates_sql || $query$
     order by case when status = 'mainline' then applied_order else created_order end desc, id desc
     limit $5

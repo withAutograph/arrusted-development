@@ -26,7 +26,7 @@
 // custom chrome (e.g. an asOf-pill in the toolbar) and call the action
 // handlers from their own affordances if they choose.
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button, EmptyState, Surface, Typography, useToast } from "@autograph/components";
 import { customFieldDefinitionAsField } from "../../engines/custom-field-projection/index";
@@ -117,10 +117,7 @@ export type UseDraftReviewConfig = {
   // Fallback change_type id for drafts whose wire `change_type_id` is null.
   // Apps thread their catch-all type id here (e.g. HC's `position_update`).
   defaultChangeTypeId: ChangeTypeId;
-  // Provenance INCLUDE filter for the Published tab. Apps thread the
-  // `source_kind` values they want surfaced (default
-  // `["user", "agent", "revert"]` covers user-driven writes,
-  // agent-staged writes, and intentional reverts).
+  // Override the default business sources for a narrower Published feed.
   publishedSourceKinds?: ReadonlyArray<string>;
   // Cap on the recent_activity response for the Published tab. Defaults to 25.
   publishedLimit?: number;
@@ -287,6 +284,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     client,
     scope,
     sourceKinds: publishedSourceKinds,
+    models,
     limit: publishedLimit,
     historyDecisions: config.historyDecisions,
     enabled: !deferHistory || publishedVisited,
@@ -376,11 +374,20 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
 
   // Refresh enabled tabs in parallel so counts stay accurate across actions.
   // Await each attempt before the action handler reports a refresh failure.
-  const { reload: reloadDrafts } = drafts;
-  const { reload: reloadPublished } = published;
-  const { reload: reloadRejected } = rejected;
+  // A decision may finish after the model filter changes. Refresh the current
+  // page, but never carry an old workspace's action into another workspace.
+  const loaders = useRef({ requestScope, drafts, published, rejected });
+  useLayoutEffect(() => {
+    loaders.current = { requestScope, drafts, published, rejected };
+  });
   const refetchAfterAction = useCallback(async () => {
-    const settled = await Promise.allSettled([reloadDrafts(), reloadPublished(), reloadRejected()]);
+    const active = loaders.current;
+    if (!sameDecisionScope(active.requestScope, requestScope)) return;
+    const settled = await Promise.allSettled([
+      active.drafts.reload(),
+      active.published.reload(),
+      active.rejected.reload(),
+    ]);
     const failed = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed.length === 0) return;
     // Compose into one Error so the caller's `catch` sees a single
@@ -394,7 +401,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     throw new Error(
       reasons.length > 0 ? `refetch failed: ${reasons.join("; ")}` : "refetch failed",
     );
-  }, [reloadDrafts, reloadPublished, reloadRejected]);
+  }, [requestScope]);
 
   const reload = useCallback(async () => {
     await refetchAfterAction().catch(() => {});

@@ -1568,11 +1568,13 @@ export function createMemoryCanvasClient(options: {
         case "/api/activity": {
           const statuses = (input.statuses as string[] | undefined) ?? ["mainline"];
           const kinds = input.source_kinds as string[] | undefined;
+          const models = input.model_ids as string[] | undefined;
           return [...changeSets.values()]
             .filter(
               (set) =>
                 statuses.includes(set.status) &&
-                (kinds === undefined || kinds.includes(set.source_kind)),
+                (kinds === undefined || kinds.includes(set.source_kind)) &&
+                (!models?.length || touched(set).some((row) => models.includes(row.model_id))),
             )
             .toSorted(newest)
             .slice(0, typeof input.limit === "number" ? input.limit : undefined)

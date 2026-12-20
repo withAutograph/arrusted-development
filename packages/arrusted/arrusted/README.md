@@ -248,10 +248,12 @@ Implement these same-origin routes using `operationsFor` with the current verifi
 | --- | --- |
 | `GET /review/api/drafts` | `operations.drafts.list()` |
 | `POST /review/api/diff` | `operations.drafts.diff(id)` |
-| `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds: ["user", "agent", "revert"] })` |
+| `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds })` |
 | `POST /review/api/draft/approve` | `operations.drafts.approve(id)` |
 | `POST /review/api/draft/discard` | `operations.drafts.discard(id, { reason })` |
 | `POST /review/api/revert` | `operations.drafts.revert(id, { idempotencyKey })` |
+
+For activity, validate the request’s `source_kinds` as an array of non-empty strings and pass it as `sourceKinds`. The default includes starter writes (`human`), sessions, integrations and reversals. Set `publishedSourceKinds` for a narrower feed. Enforce access on the server independently of this display filter.
 
 Validate `change_set_id` as a positive safe integer for `id` and validate any optional discard `reason` as text. Derive the revert key on the server from the verified actor and proposal ID, and reuse it for retries. Scope every operation to the app and customer selected by the server. Apply your usual request protections.
 

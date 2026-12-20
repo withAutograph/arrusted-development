@@ -486,6 +486,7 @@ export type RecentActivityRequest = {
   app_id: AppId;
   customer_id: CustomerId;
   model_id?: ModelId | null;
+  model_ids?: ModelId[];
   limit?: number | null;
   statuses?: ChangeSetStatus[];
   source_kinds?: string[];
