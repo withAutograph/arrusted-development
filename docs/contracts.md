@@ -1216,6 +1216,12 @@ the reader lacks the required `$historyActorId` grants. The object is absent
 by default and for pending proposals, older decisions without attribution data,
 direct writes and reversals. A reversal never inherits the original approval.
 
+Canvas opts into recorded decisions when it loads Published and Rejected
+history. When a proposal has a recorded decision, its card shows the outcome
+and time separately from its original author and creation time. The host
+resolves visible reviewer IDs in batches when its display name source is
+configured. Independent Review clients can enable this with `historyDecisions`.
+
 Canvas Review retains one row per version and shows its effective start and
 inclusive end, when present. The review labels a record deletion or restoration
 from the diff lifecycle flags, including changes with no field values. A deletion
@@ -1653,6 +1659,7 @@ mismatched statuses fail with `draft_status_conflict`, and reusing an
 `idempotency_conflict`.
 
 Drafts are a per-write mode, not an app-level capability toggle. Under a declared authorization policy, the runtime enforces a monotonic permission hierarchy (`approve ⊂ write ⊆ read`):
+
 - **Write & replay authority:** Every mainline or draft write (`apply` and idempotent replay), draft management operation (`update_notes`, `discard`, `replace`), approval (`approve`), and revert (`revert`) derives authority from existing `create`, `update`, and `delete` model+field+record grants (no separate draft CUE verbs) **and** requires `read` grants on written/changed fields (plus `$id`, or all non-null predecessor fields on `delete`) against before- and after-images.
 - **Draft management:** `update_notes`, `discard`, and `replace` require current write+read grants on every write in the draft **and** either original draft authorship (`cs.actor_id = request_actor`) or human authority (no revoked-author bypass; non-author agents are refused).
 - **Read visibility, projection & uniform metadata disclosure:** `list_drafts`, `read_draft`, `draft_threads`, `change_set_diff`, and `recent_activity` authorize on touched fields (`written_fields` for drafts; before/after diff for mainline), project `read_draft` and `change_set_diff` per field by caller `read` grants (tombstone rows return empty payloads), and uniformly withhold `actor_id` and free-text notes (`notes`, `discard_reason`, `entry_notes`, thread messages/authors) unless matching `$historyActorId` / `$historyNotes` grants allow them across all statuses.

@@ -19,6 +19,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
+import type { ChangeSetDecision, ChangeSetDiff, RecentActivityEntry } from "@contracts";
 
 import { Canvas } from "../canvas";
 import { useSessionDrafts } from "../draft-threads";
@@ -161,6 +162,129 @@ describe("Review mode", () => {
       );
       view.unmount();
     }
+  });
+
+  it("shows recorded history decisions independently and looks up only visible reviewer IDs", async () => {
+    const memory = approveMemory(false);
+    const pending = seedDrafts(memory);
+    const knownApproval = await seedPublished(memory);
+    const seedHistory = (index: number, status: "published" | "rejected") => {
+      const id = memory.seedDraft({
+        actorId: authors.ravi,
+        sessionId: `historical-${index}`,
+        changes: [change(index, "f_estimate", { type: "number", value: String(200 + index) })],
+      });
+      if (status === "published") memory.seedApproval(id);
+      return id;
+    };
+    const secondApproval = seedHistory(2, "published");
+    const hiddenApproval = seedHistory(3, "published");
+    const legacy = seedHistory(4, "published");
+    const direct = seedHistory(5, "published");
+    const reversal = seedHistory(6, "published");
+    const rejected = await seedRejected(memory);
+    const replaced = seedHistory(7, "rejected");
+    await memory.client.drafts!.kernel.postJson("/api/draft/discard", { change_set_id: replaced });
+
+    const approver = "id-of-reviewer";
+    const unresolved = "id-without-a-name";
+    const decidedAt = "2026-10-02T10:31:00Z";
+    const decisions = new Map<number, ChangeSetDecision>([
+      [knownApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
+      [secondApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
+      [hiddenApproval, { actor_id: null, outcome: "approved", decided_at: decidedAt }],
+      [rejected, { actor_id: null, outcome: "discarded", decided_at: decidedAt }],
+      [replaced, { actor_id: unresolved, outcome: "replaced", decided_at: decidedAt }],
+    ]);
+    const names = new Map<string, string>();
+    const loadAuthorNames = vi.fn(async (ids: readonly string[]) => {
+      for (const id of ids) names.set(id, id === approver ? "Jamie Lee" : id);
+    });
+    const drafts = memory.client.drafts!;
+    drafts.historyDecisions = { loadAuthorNames };
+    const originalAuthorName = drafts.authorName;
+    drafts.authorName = (id) => names.get(id) ?? originalAuthorName?.(id);
+    const originalPost = drafts.kernel.postJson.bind(drafts.kernel);
+    const post = vi
+      .spyOn(drafts.kernel, "postJson")
+      .mockImplementation(async <T,>(path: string, body: unknown) => {
+        const result = await originalPost<T>(path, body);
+        if (path === "/api/activity") {
+          return (result as RecentActivityEntry[]).map((entry) =>
+            entry.change_set_id === direct
+              ? { ...entry, source_kind: "user" }
+              : entry.change_set_id === reversal
+                ? { ...entry, source_kind: "revert" }
+                : entry,
+          ) as T;
+        }
+        if (path !== "/api/diff") return result;
+        const input = body as { change_set_id: number; include_decision?: boolean };
+        const decision = input.include_decision ? decisions.get(input.change_set_id) : undefined;
+        return decision ? ({ ...(result as ChangeSetDiff), decision } as T) : result;
+      });
+    const requestsFor = (id: number) =>
+      post.mock.calls
+        .filter(
+          ([path, body]) =>
+            path === "/api/diff" && (body as { change_set_id: number }).change_set_id === id,
+        )
+        .map(([, body]) => body);
+    const outcomes = () => document.querySelectorAll("[data-recorded-decision]");
+
+    mount(memory);
+    fireEvent.click(await review());
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    expect(loadAuthorNames).not.toHaveBeenCalled();
+    expect(outcomes()).toHaveLength(0);
+    const pendingRequests = requestsFor(pending.ravi);
+    expect(pendingRequests.length).toBeGreaterThan(0);
+    for (const request of pendingRequests) {
+      expect(request).toEqual({
+        app_id: "canvas",
+        customer_id: "canvas",
+        change_set_id: pending.ravi,
+      });
+    }
+    const publishedIds = [knownApproval, secondApproval, hiddenApproval, legacy, direct, reversal];
+    for (const id of [...publishedIds, rejected, replaced]) expect(requestsFor(id)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Published" }));
+    const namesShown = await screen.findAllByText("Approved by Jamie Lee");
+    expect(namesShown).toHaveLength(2);
+    const namedCard = namesShown[0]!.closest<HTMLElement>("[data-card]")!;
+    expect(within(namedCard).getByText("Change by Ravi Patel")).toBeTruthy();
+    expect(namedCard.querySelector("[data-recorded-decision] time")?.getAttribute("datetime")).toBe(
+      decidedAt,
+    );
+    expect(screen.getByText("Approved", { exact: true })).toBeTruthy();
+    expect(cards()).toHaveLength(6);
+    expect(outcomes()).toHaveLength(3);
+    expect(loadAuthorNames.mock.calls).toEqual([[[approver]]]);
+    for (const id of publishedIds) {
+      expect(requestsFor(id)).toEqual([
+        { app_id: "canvas", customer_id: "canvas", change_set_id: id, include_decision: true },
+      ]);
+    }
+    expect(requestsFor(rejected)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Rejected" }));
+    const replacedLabel = await screen.findByText("Replaced", { exact: true });
+    expect(replacedLabel.parentElement?.querySelector("time")?.getAttribute("datetime")).toBe(
+      decidedAt,
+    );
+    expect(Array.from(outcomes(), (row) => row.firstElementChild?.textContent)).toEqual(
+      expect.arrayContaining(["Rejected", "Replaced"]),
+    );
+    expect(outcomes()).toHaveLength(2);
+    expect(loadAuthorNames.mock.calls).toEqual([[[approver]], [[unresolved]]]);
+    for (const id of [rejected, replaced]) {
+      expect(requestsFor(id)).toEqual([
+        { app_id: "canvas", customer_id: "canvas", change_set_id: id, include_decision: true },
+      ]);
+    }
+    expect(screen.queryByText(new RegExp(`${approver}|${unresolved}`))).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve draft|Reject draft|Revert/ })).toBeNull();
   });
 
   it("loads Canvas history on demand and refreshes only opened tabs", async () => {

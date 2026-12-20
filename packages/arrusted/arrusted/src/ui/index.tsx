@@ -35,6 +35,7 @@ export {
   type RenderPrimaryCell,
   type ReviewTab,
   type UseDraftReviewConfig,
+  type ReviewHistoryDecisions,
 } from "../../../../modules/draft-review/index";
 export { bootstrapBasicGrid } from "./grid-basic";
 export {

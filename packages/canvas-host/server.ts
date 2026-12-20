@@ -31,6 +31,7 @@ import { createWorkSessionMcpHandler } from "@autograph/work-session-tools/mcp";
 
 import { canvasResourceContents, type CanvasChat } from "./mcp-app/resource";
 import {
+  authorLookupLimit,
   draftPaths,
   sessionReadOperations,
   threadReadOperations,
@@ -429,7 +430,7 @@ const threadInputs = {
   }),
   resolve: z.strictObject({ change_set_id: changeSetId, thread_id: threadId, request_id: uuid }),
 } as const;
-const actorIds = z.array(z.string().min(1).max(200)).max(500);
+const actorIds = z.array(z.string().min(1).max(200)).max(authorLookupLimit);
 /** Session operations that only read; every other one is a protected mutation. */
 const sessionReads = new Set<string>(sessionReadOperations);
 const threadReads = new Set<string>(threadReadOperations);

@@ -41,6 +41,7 @@ import type {
   Schema,
 } from "@contracts";
 
+import type { ReviewHistoryDecisions } from "./hooks/review-diffs";
 import { useDrafts, type DraftsLoadState } from "./hooks/useDrafts";
 import { usePublished } from "./hooks/usePublished";
 import {
@@ -80,6 +81,7 @@ export type {
   DraftWithDiff,
   RelationLabelLookup,
 } from "./helpers/cards";
+export type { ReviewHistoryDecisions } from "./hooks/review-diffs";
 export { useDrafts } from "./hooks/useDrafts";
 export type { DraftsLoadState } from "./hooks/useDrafts";
 export { usePublished } from "./hooks/usePublished";
@@ -143,6 +145,8 @@ export type UseDraftReviewConfig = {
   // Read history only when its tab first opens. A "when-any" Rejected tab
   // still reads eagerly so the controller can determine its visibility.
   deferHistory?: boolean;
+  // Opt in to recorded decisions for Published and Rejected.
+  historyDecisions?: ReviewHistoryDecisions;
   // Use Approve/Reject toast copy matching `DraftReviewSurface` `compactActions`.
   compactActions?: boolean;
 };
@@ -254,6 +258,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     client,
     scope,
     path: "/api/drafts/rejected",
+    historyDecisions: config.historyDecisions,
     enabled:
       config.rejected === "when-any" ||
       (config.rejected === true && (!deferHistory || current.rejected)),
@@ -276,6 +281,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     scope,
     sourceKinds: publishedSourceKinds,
     limit: publishedLimit,
+    historyDecisions: config.historyDecisions,
     enabled: !deferHistory || publishedVisited,
   });
 

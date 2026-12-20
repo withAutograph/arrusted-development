@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { Button, ConfirmButton, Modal, TextArea } from "@autograph/components";
 import { Check, Close } from "@autograph/icons";
-import type { FieldDiff } from "@contracts";
+import type { ChangeSetDecision, FieldDiff } from "@contracts";
 
 import {
   formatEffectiveDate,
@@ -136,6 +136,44 @@ const savedAtFormat = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
+const decisionOutcome = {
+  approved: "Approved",
+  discarded: "Rejected",
+  replaced: "Replaced",
+} as const;
+const DECISION_STYLE: React.CSSProperties = { ...META_STYLE, flexBasis: "100%", flexWrap: "wrap" };
+const decidedAtFormat = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+
+function RecordedDecision({
+  decision,
+  authorLabel,
+}: {
+  decision: ChangeSetDecision;
+  authorLabel?: AuthorLabel;
+}) {
+  const actorId = decision.actor_id;
+  const name = actorId ? authorLabel?.(actorId)?.trim() : null;
+  const displayName = name && name !== actorId ? name : null;
+  const time = Date.parse(decision.decided_at);
+  const outcome = decisionOutcome[decision.outcome];
+  if (!outcome || !Number.isFinite(time)) return null;
+  return (
+    <div data-recorded-decision style={DECISION_STYLE}>
+      <span>{displayName ? `${outcome} by ${displayName}` : outcome}</span>
+      <span aria-hidden="true">·</span>
+      <time dateTime={decision.decided_at}>{decidedAtFormat.format(time)}</time>
+    </div>
+  );
+}
+
 export function CardView(props: {
   card: ApprovalCard;
   renderPrimaryCell: RenderPrimaryCell;
@@ -227,6 +265,9 @@ export function CardView(props: {
               </>
             ) : null}
           </div>
+          {card.kind === "named" && card.status !== "draft" && card.decision ? (
+            <RecordedDecision decision={card.decision} authorLabel={props.authorLabel} />
+          ) : null}
         </div>
         {card.kind === "named" ? (
           // Destructive header actions go through ConfirmButton so a

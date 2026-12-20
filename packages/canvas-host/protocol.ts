@@ -33,6 +33,9 @@ export type DraftReadPath =
   | (typeof draftPaths.read.post)[number];
 export type DraftWritePath = (typeof draftPaths.write)[number];
 
+/** Maximum actor IDs accepted in one authors read. */
+export const authorLookupLimit = 500;
+
 /** Work-session operations that only read; every other one is a mutation. */
 export const sessionReadOperations = ["get", "list", "entries"] as const;
 /** Draft-thread operations that only read; `reply` and `resolve` are mutations. */

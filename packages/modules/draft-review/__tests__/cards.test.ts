@@ -10,6 +10,7 @@ import {
   pluralizeChangeTypeLabel,
 } from "../helpers/cards";
 import type { FieldValue } from "../../../contracts/index";
+import type { DraftWithDiff } from "../helpers/cards";
 
 import nodeAssert from "node:assert/strict";
 import { describe, it } from "vite-plus/test";
@@ -465,4 +466,53 @@ describe("draft review cards", () => {
   it("builds draft review card helpers", () => {
     testDraftReviewHelpers();
   });
+});
+
+it("keeps an unnamed historical decision on its own proposal card", () => {
+  const entry: DraftWithDiff = {
+    draft: {
+      id: 1,
+      actor_id: "author",
+      source_kind: "user",
+      source_ref: null,
+      change_type_id: null,
+      notes: null,
+      created_at: "2026-10-01T09:00:00Z",
+    },
+    records: [
+      {
+        model_id: "record",
+        record_id: "record-1",
+        version_id: "version-1",
+        change_set_id: 1,
+        stage: "mainline",
+        effective_start: "2026-10-01",
+        before_tombstones_record: false,
+        after_tombstones_record: false,
+        before_untombstones_record: false,
+        after_untombstones_record: false,
+        custom_fields: [],
+        fields: [{ field_id: "title", before: null, after: { type: "text", value: "Review" } }],
+      },
+    ],
+  };
+  const legacy: DraftWithDiff = { ...entry, draft: { ...entry.draft, id: 2 } };
+  for (const [status, outcome] of [
+    ["published", "approved"],
+    ["rejected", "discarded"],
+  ] as const) {
+    const decision = { outcome, actor_id: "reviewer", decided_at: "2026-10-02T12:00:00Z" };
+    const cards = buildPublishedCards({
+      status,
+      entries: [{ ...entry, decision }, legacy],
+      primaryModel: null,
+      changeTypes: [],
+      defaultChangeTypeId: "record_update",
+    });
+    assertEqual(cards.length, 2, "keep the decision separate from grouped history");
+    assert(cards[0]?.kind === "named", "render the decision on its own card");
+    nodeAssert.deepEqual(cards[0].decision, decision);
+    assertEqual(cards[0].author_id, "author", "keep the proposal author separate");
+    assert(cards[1]?.kind === "unnamed-by-type", "keep legacy history grouped");
+  }
 });
