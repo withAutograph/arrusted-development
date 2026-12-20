@@ -49,7 +49,8 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   [information composition guidance](../../design-app/references/information-composition.md)
   and [interaction guidance](../../design-app/references/interactions.md).
   When turning a prototype into a real page, keep its reviewed layout and
-  interactions as you connect the generated operations.
+  interactions as you connect the generated operations. Use labeled inputs,
+  native buttons and the existing styles in `app/styles.css`.
 - Follow the record entry panel's status feedback with `role="status"` for
   success and `role="alert"` for errors. Use words the builder would use.
 

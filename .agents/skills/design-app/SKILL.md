@@ -87,6 +87,7 @@ Hard limits while prototyping:
   `app/styles.css`. Start with the [UI composition examples](references/ui-composition.md).
   Use semantic HTML for surrounding content and layout. Add a class only when
   nothing fits, reusing existing tokens. Keep the existing visual system.
+  Do not import a component library that `package.json` does not already list.
 - Desktop first: plan for resizable windows and panels, not phone layouts.
 
 Read `references/information-composition.md` while composing any page and
