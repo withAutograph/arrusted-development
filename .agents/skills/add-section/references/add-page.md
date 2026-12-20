@@ -1,9 +1,8 @@
 # Add a page
 
 Use when the builder says "I want a page that stores this, shows that, and lets
-me do X" and Canvas alone is not enough: a board, a dashboard, a guided form,
-adding new records (Canvas cannot create records or import CSV yet), or a view
-across tables.
+me do X" and needs a board, a dashboard, a guided form, or a view across
+tables. Table pages already support ordinary record creation and CSV import.
 
 > Components & styles: import shared UI primitives, compositions, and grids from
 > `arrusted/ui` (with `@import "arrusted/ui/styles.css";` in `app/styles.css`).
@@ -25,25 +24,20 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   Canvas or surface pending drafts cleanly rather than inventing a parallel
   staging mechanism.
 
-## Follow the Note example
+## Starter examples
 
-- **Page:** `app/(sections)/overview/page.tsx`. A server component under
-  `app/(sections)/`, so the data layer must authenticate and authorize every read and mutation; the layout only provides navigation gating. Add a
-  `<Link>` for it in `app/(sections)/layout.tsx`.
-- **Writes:** `features/notes/actions.ts`. A `"use server"` action that
-  calls `withActionData` from `app/data/canvas.ts`, then
-  `createOperations(context).<table>` from
-  `.generated/release/data-operations`. It uses `parseForm(form, { fields,
-  mode: "create" })` to read an allowlist of fields, `create(values, {
-  effectiveStart, idempotencyKey })` with a request id from a hidden input so
-  retries do not duplicate, `toFormError` for field-level errors, then
-  `revalidatePath` and `redirect` back with a status.
-- **Reads:** use the same generated operations (`list`, `get`, `count`,
-  `countBy`, `aggregate`; see `.generated/release/data-operations.md`).
-  `app/data/canvas.ts` exports only a write helper today; if a page needs
-  reads, add a read-only helper there next to `withActionData` that builds the
-  same data context with `readOnly: true`.
-- Put the section's server actions and helpers in `features/<section>/`.
+- `app/(sections)/overview/page.tsx` is a signed-in custom page. It reads a
+  session summary and links to table pages using the compiled schema. Add a
+  `<Link>` in `app/(sections)/layout.tsx` when you add your own page. The data
+  layer must authenticate and authorize every read and mutation.
+- `features/records/record-entry.tsx` and `features/records/actions.ts` show
+  schema-driven entry with preview and a choice of where to save. Link to the
+  appropriate table if your workflow can use that entry panel.
+- For domain-specific reads and writes, compile your schema and consult
+  `.generated/release/data-operations.md` for your models' typed operations.
+  Call those operations inside `app/data/` using the authenticated context.
+  Keep a request ID stable across retries of the same write. Put the section's
+  server actions and UI helpers in `features/<section>/`.
 
 ## Rules
 
@@ -58,8 +52,8 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   `../../design-app/references/interactions.md`. Use semantic HTML (labeled
   inputs, real buttons, tables for tabular data) and the existing classes in
   `app/styles.css`; add a class only when nothing fits.
-- Status and errors as the Note page does: `role="status"` for success,
-  `role="alert"` for failure, in words the builder would use.
+- Follow the record entry panel's status feedback with `role="status"` for
+  success and `role="alert"` for errors. Use words the builder would use.
 
 ## Pipeline board example
 

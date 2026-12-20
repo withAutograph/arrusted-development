@@ -38,7 +38,6 @@ export type AcceptanceScenario = {
   v2AddedModel: string;
   v2AddedField: { model: string; field: string };
   liveDomainKeywords: string[];
-  overviewPageTsx: string;
   customSectionPath: string;
   customSectionPageTsx: string;
   csvImport: AcceptanceCsvImportSpec;
@@ -148,34 +147,6 @@ manifest: #AppManifest & {
 \t\t\t]
 \t\t},
 \t]
-}
-`,
-    overviewPageTsx: `import { Suspense } from "react";
-import Link from "next/link";
-import { canvas } from "../../data/canvas";
-
-async function Overview() {
-  const sessions = await canvas.sessions.list();
-  return (
-    <main className="page">
-      <h1>Sales CRM Overview</h1>
-      <p>Active working sessions: {sessions.length}</p>
-      <nav>
-        <Link href="/tables/company">Companies</Link>
-        <Link href="/tables/contact">Contacts</Link>
-        <Link href="/tables/deal">Deals</Link>
-        <Link href="/pipeline">Pipeline</Link>
-      </nav>
-    </main>
-  );
-}
-
-export default function Page() {
-  return (
-    <Suspense fallback={<p>Loading Sales CRM…</p>}>
-      <Overview />
-    </Suspense>
-  );
 }
 `,
     customSectionPath: "app/(sections)/pipeline/page.tsx",
@@ -347,34 +318,6 @@ manifest: #AppManifest & {
 \t\t\t]
 \t\t},
 \t]
-}
-`,
-    overviewPageTsx: `import { Suspense } from "react";
-import Link from "next/link";
-import { canvas } from "../../data/canvas";
-
-async function Overview() {
-  const sessions = await canvas.sessions.list();
-  return (
-    <main className="page">
-      <h1>Two-Shop Bakery Overview</h1>
-      <p>Active working sessions: {sessions.length}</p>
-      <nav>
-        <Link href="/tables/shop">Shops</Link>
-        <Link href="/tables/product">Products</Link>
-        <Link href="/tables/daily_order">Daily Orders</Link>
-        <Link href="/production">Production</Link>
-      </nav>
-    </main>
-  );
-}
-
-export default function Page() {
-  return (
-    <Suspense fallback={<p>Loading Two-Shop Bakery…</p>}>
-      <Overview />
-    </Suspense>
-  );
 }
 `,
     customSectionPath: "app/(sections)/production/page.tsx",

@@ -607,7 +607,7 @@ export async function runAcceptanceScenario(
     if (options.agent) {
       const prompt = [
         "Read BRIEF.md, AGENTS.md, and .agents/skills/design-app/SKILL.md.",
-        "Build the full app locally: author schema/app.cue, remove the unused starter note feature if replaced, update app/(sections)/overview/page.tsx and add a domain section page.",
+        "Build the app locally: author schema/app.cue and add a custom domain section where the brief calls for one. The starter Overview and table pages already work with the replacement schema.",
         "Run `bun run compile` and `bun run check` until both pass with zero errors.",
         "Do NOT push to GitHub, do NOT run vercel or neon deploy commands, and do NOT print secrets.",
       ].join(" ");
@@ -661,14 +661,15 @@ export async function runAcceptanceScenario(
       runCommand("bun", ["run", "build"], { cwd: appDir, env: appEnv });
       checks.push("typecheck + migrate + people add + next build");
     } else {
-      // Deterministic acceptance mode (zero LLM spend)
+      runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
+      runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
+      checks.push("included starter schema compile + typecheck");
+
       writeFileSync(path.join(appDir, "schema/app.cue"), scenario.v1Schema, "utf8");
-      writeFileSync(
-        path.join(appDir, "app/(sections)/overview/page.tsx"),
-        scenario.overviewPageTsx,
-        "utf8",
-      );
-      rmSync(path.join(appDir, "features/notes"), { recursive: true, force: true });
+      runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
+      runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
+      checks.push("schema-only replacement compile + typecheck");
+
       const sectionAbsPath = path.join(appDir, scenario.customSectionPath);
       mkdirSync(path.dirname(sectionAbsPath), { recursive: true });
       writeFileSync(sectionAbsPath, scenario.customSectionPageTsx, "utf8");
@@ -676,6 +677,7 @@ export async function runAcceptanceScenario(
       runCommand("git", ["add", "."], { cwd: appDir });
       runCommand("git", ["commit", "-m", "feat: v1 domain schema and section"], { cwd: appDir });
 
+      // Bind the release used for migration and undo to the committed source.
       runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "migrate"], { cwd: appDir, env: appEnv });
