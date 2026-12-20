@@ -574,7 +574,7 @@ describe("arrusted/import/server previewMappedImport", () => {
     });
     expect(JSON.stringify(badFlag)).not.toContain("private-flag");
 
-    expect(dbCall).not.toHaveBeenCalledWith("kernel_apply_writes", expect.anything());
+    expect(dbCall).not.toHaveBeenCalledWith("kernel_apply_change_set", expect.anything());
     expect(IMPORT_MAPPING_CUE_MODEL).toContain('id: "import_mapping"');
     expect(INTEGRATION_MODELS_CUE_TEMPLATE).toContain('id: "sync_log"');
   });

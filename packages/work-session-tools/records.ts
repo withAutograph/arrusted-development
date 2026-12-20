@@ -7,8 +7,9 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { maxImportRows } from "./import/csv";
+import { ImportRowError } from "./import/mapping";
 import { readExactMatches, readTextMatches } from "./import/matches";
-import { createLabelIndex, encodeCell, ImportRowError, WorkSessionToolInputError } from "./labels";
+import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
 type WorkspaceRow = {
   rowId: string;
@@ -135,19 +136,20 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     revision: 0,
     rows: input.rows.map((row, index) => {
       if (!row || !row.values || typeof row.values !== "object" || Array.isArray(row.values))
-        throw new ImportRowError(index + 1, `expected field values.`);
+        throw new WorkSessionToolInputError(`Row ${index + 1}: expected field values.`);
       if ("externalKey" in row || "external_key" in row)
-        throw new ImportRowError(
-          index + 1,
-          `externalKey has been retired; use matchBy with an is_unique field instead.`,
+        throw new WorkSessionToolInputError(
+          `Row ${index + 1}: externalKey has been retired; use matchBy with an is_unique field instead.`,
         );
       let resolvedRecordId: string | undefined;
       if (row.recordId !== undefined) {
         if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
-          throw new ImportRowError(index + 1, `invalid recordId.`);
+          throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
         const lower = row.recordId.toLowerCase();
         if (seenRecordIds.has(lower))
-          throw new ImportRowError(index + 1, `duplicate recordId in this import.`);
+          throw new WorkSessionToolInputError(
+            `Row ${index + 1}: duplicate recordId in this import.`,
+          );
         seenRecordIds.add(lower);
         resolvedRecordId = lower;
       }

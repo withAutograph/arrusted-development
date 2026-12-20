@@ -1,9 +1,10 @@
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
-import { ImportRowError, WorkSessionToolInputError } from "../labels";
+import { WorkSessionToolInputError } from "../labels";
 import { applyRecordImport } from "../records";
 import { maxImportRows } from "./csv";
 import {
   editableImportFields,
+  ImportRowError,
   uuidPattern,
   type ImportMapping,
   type ImportMappingIssue,
@@ -107,9 +108,9 @@ function findMissingColumnAndMatchDrift(
   model: DataDefinition["models"][number],
   records: readonly Record<string, unknown>[],
   mapping: ImportMapping,
-): { reasons: string[]; rowNumbers: Set<number> } {
+): { reasons: string[]; rowNumbers: number[] } {
   const reasons: string[] = [];
-  const rowNumbers = new Set<number>();
+  const rowNumbers: number[] = [];
   const fieldsById = new Map(editableImportFields(model).map((field) => [field.id, field]));
   const presentHeaders = new Set<string>();
   for (const record of records) {
@@ -138,18 +139,16 @@ function findMissingColumnAndMatchDrift(
           `Mapped match column "${matchColumn}" (${matchField.name}) is missing from the incoming batch.`,
         );
       } else {
-        const blankRows: number[] = [];
         for (let idx = 0; idx < records.length; idx++) {
           const record = records[idx]!;
           const raw = Object.hasOwn(record, matchColumn) ? record[matchColumn] : undefined;
           if (cellToTrimmedString(raw) === "") {
-            rowNumbers.add(idx + 1);
-            blankRows.push(idx + 1);
+            rowNumbers.push(idx + 1);
           }
         }
-        if (blankRows.length > 0) {
-          const previewList = blankRows.slice(0, 5).join(", ");
-          const suffix = blankRows.length > 5 ? ` (+${blankRows.length - 5} more)` : "";
+        if (rowNumbers.length > 0) {
+          const previewList = rowNumbers.slice(0, 5).join(", ");
+          const suffix = rowNumbers.length > 5 ? ` (+${rowNumbers.length - 5} more)` : "";
           reasons.push(
             `Mapped match column "${matchColumn}" (${matchField.name}) is blank on row(s) ${previewList}${suffix}.`,
           );
