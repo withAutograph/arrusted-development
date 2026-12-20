@@ -234,4 +234,31 @@ fn a_draft_only_delete_grant_can_stage_but_cannot_delete_live_data() {
     assert_ok(&state);
     assert_eq!(state["data"]["deletions"][0]["record_id"], RECORD);
     assert_eq!(f.query(json!({"kind":"list"})), before);
+
+    // Narrow read access to the other item while this session is closed.
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":OTHER_RECORD,"field_id":"score",
+        "value":{"type":"number","value":"901"}
+    }]})));
+    f.client
+        .batch_execute(&format!(
+            "reset session authorization;
+      update item_version set owner='draft-deleter' where record_id='{OTHER_RECORD}';
+      update kernel_actor_membership set role='editor' where actor_id='draft-deleter'"
+        ))
+        .unwrap();
+    f.actor("draft-deleter");
+    assert_error(&f.work(json!({"operation":"get"})), "authorization_denied");
+    let header = f.work(json!({"operation":"get","overlay":false}));
+    assert_ok(&header);
+    let discard = f.work(
+        json!({"operation":"discard_deletions","request_id":"recover",
+        "expected_revision":header["data"]["revision"]}),
+    );
+    assert_ok(&discard);
+    assert_eq!(discard["data"], json!({"revision":4}));
+    let recovered = f.work(json!({"operation":"get"}));
+    assert_ok(&recovered);
+    assert_eq!(recovered["data"]["overlay"][0]["record_id"], OTHER_RECORD);
+    assert!(recovered["data"].get("deletions").is_none());
 }

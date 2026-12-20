@@ -56,7 +56,7 @@ begin
   -- An agent may start a session for the person it acts for (owned by that
   -- person, like `git checkout -b`), arrange the canvas and move its as-of
   -- date (an update of layout and as_of only), never retitle or rescope it.
-  if agent and (op in ('duplicate', 'save', 'archive', 'unarchive', 'pin', 'pull', 'presence')
+  if agent and (op in ('duplicate', 'save', 'discard_deletions', 'archive', 'unarchive', 'pin', 'pull', 'presence')
       or (op = 'update' and (jsonb_typeof(request->'patch') is distinct from 'object'
         or (request->'patch') = '{}'::jsonb or (request->'patch') - array['layout', 'as_of'] <> '{}'::jsonb))) then
     raise exception 'authorization_denied: operation requires a human';
@@ -180,13 +180,22 @@ begin
     end if;
     revision := 1;
   else
-    -- Older clients cannot account for pending record removals in these actions.
-    if (op in ('archive','discard_source','discard_turn','rule_create','rule_parameters','save_request','save')
-        or (op = 'update' and request->'patch' ? 'as_of'
-            and request#>>'{patch,as_of}' is distinct from stored.as_of::text))
-      and exists (
+    if op in ('stage_delete','unstage_delete') then
+      if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
+        or kernel_work_uuid(request->>'record_id') is null then
+        raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
+      end if;
+    end if;
+    -- An older client cannot account for a deletion in a Save or bulk discard.
+    if exists (
       select 1 from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+        and (op in ('save_request','save')
+          or (op = 'update' and request->'patch' ? 'as_of'
+              and request#>>'{patch,as_of}' is distinct from stored.as_of::text)
+          or ((not agent or d.author_principal = session_user::text) and (
+            (op = 'discard_source' and d.source = request->>'source')
+            or (op = 'discard_turn' and d.turn_id = kernel_work_uuid(request->>'turn_id')))))
     ) then
       raise exception 'revision_conflict: undo staged deletions before %', op;
     end if;
@@ -274,10 +283,6 @@ begin
           'note', nullif(btrim(coalesce(request->>'note', '')), '')), true);
       end if;
     when 'stage_delete' then
-      if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
-        or kernel_work_uuid(request->>'record_id') is null then
-        raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
-      end if;
       if request ? 'as_of' and request->>'as_of' is distinct from session->>'as_of' then
         raise exception 'contract_validation_failed: deletion date must match session as_of';
       end if;
@@ -327,11 +332,12 @@ begin
       )
       returning kernel_work_entry(to_jsonb(d)) into entry;
       extra := jsonb_build_object('deletion', entry);
+    when 'discard_deletions' then
+      -- The owner can recover even if changed permissions prevent reading a target.
+      -- Only the revision is returned. A retry cannot clear newer work.
+      delete from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
     when 'unstage_delete' then
-      if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
-        or kernel_work_uuid(request->>'record_id') is null then
-        raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
-      end if;
       -- Deliberate undo reads no canonical data so a staged deletion can
       -- still be removed if canonical access was lost.
       select to_jsonb(d) into entry

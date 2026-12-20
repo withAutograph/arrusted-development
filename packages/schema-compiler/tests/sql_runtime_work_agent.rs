@@ -650,6 +650,12 @@ fn agent_deletions_preserve_turn_and_cannot_undo_human_work() {
         &f.work(change("unstage_delete", 2, "denied")),
         "authorization_denied",
     );
+    assert_error(
+        &f.work(
+            json!({"operation":"discard_deletions","request_id":"clear","expected_revision":2}),
+        ),
+        "authorization_denied",
+    );
     unmark(&mut f);
     assert_ok(&f.work(change("unstage_delete", 2, "human-undo")));
     mark(&mut f, Some(NEXT_TURN));
