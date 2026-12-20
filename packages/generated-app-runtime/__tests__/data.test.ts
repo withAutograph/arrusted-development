@@ -1000,6 +1000,12 @@ test("query types match supported SQL fields and operators", async () => {
     where: [{ field: "active", op: "eq", value: false }],
     orderBy: [{ field: "cost", direction: "asc" }],
   });
+  const found = await operations.asset.list({
+    asOf,
+    where: [{ field: "id", op: "in", value: [randomUUID(), randomUUID()] }],
+    limit: 2,
+  });
+  expect(found).toEqual([]);
   await operations.asset.countBy({ asOf, groupBy: "status" });
   await expect(
     // @ts-expect-error Lists cannot be scalar filter operands.

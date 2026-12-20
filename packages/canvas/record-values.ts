@@ -95,6 +95,11 @@ export function relationKeys(value: unknown): RelationKey[] {
 /** A relation key as a map key: its type and value. */
 export const relationKeyId = (key: RelationKey) => `${key.type}:${key.value}`;
 
+/** The bounds of the kernel's record ID membership filter. */
+export const RECORD_ID_FILTER_LIMIT = 100;
+export const isCanonicalRecordId = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value);
+
 /** The list filter that reads the record a relation key names. */
 export const relationKeyFilter = (key: RelationKey) => ({
   field: "id",
