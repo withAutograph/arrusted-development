@@ -23,7 +23,7 @@ import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
 import { Canvas } from "../canvas";
 import { useSessionDrafts } from "../draft-threads";
 import type { CanvasSessionDraft } from "../client";
-import type { MemoryCanvas } from "../memory-client";
+import { createMemoryCanvasClient, type MemoryCanvas } from "../memory-client";
 import {
   approveMemory,
   authors,
@@ -32,8 +32,15 @@ import {
   seedPublished,
   seedRejected,
 } from "../stories/fixtures/approve";
-import { canvasMemory, send, sessionId, typicalLayout, unitIds } from "../stories/fixtures/canvas";
-import { change, personId, projectId, stageAs } from "../stories/fixtures/grid";
+import {
+  canvasDefinition,
+  canvasMemory,
+  send,
+  sessionId,
+  typicalLayout,
+  unitIds,
+} from "../stories/fixtures/canvas";
+import { change, gridRows, personId, projectId, stageAs } from "../stories/fixtures/grid";
 
 bootstrapAdvancedGrid({ allowMissingLicense: true });
 
@@ -230,6 +237,83 @@ describe("Review mode", () => {
     expect(card.textContent).toContain("Data warehouse refresh");
     expect(card.textContent).toContain("Priya Natarajan");
     noMachinery();
+  });
+
+  it.each([
+    { proposal: "single-model", mixed: false },
+    { proposal: "mixed-model", mixed: true },
+  ])("uses the source record's relation target in a $proposal proposal", async ({ mixed }) => {
+    const sharedId = personId(5);
+    const missingProjectId = personId(6);
+    const relation = (id: string) => ({
+      type: "relation" as const,
+      value: { type: "record_id" as const, value: id },
+    });
+    const definition = {
+      ...canvasDefinition,
+      models: canvasDefinition.models.map((model) =>
+        model.id === "m_person"
+          ? {
+              ...model,
+              fields: [
+                ...model.fields,
+                {
+                  id: "f_owner",
+                  name: "project",
+                  label: "Project",
+                  type: "relation" as const,
+                  target_model: "m_project",
+                  required: false,
+                  readOnly: false,
+                },
+              ],
+            }
+          : model,
+      ),
+    };
+    const rows = gridRows(3);
+    const [billing, ...projects] = rows.m_project!;
+    const memory = createMemoryCanvasClient({
+      definition,
+      rows: {
+        m_project: [{ ...billing!, id: sharedId }, ...projects],
+        m_person: rows.m_person!.map((row) =>
+          row.id === personId(2)
+            ? { ...row, values: { ...row.values, f_owner: relation(sharedId) } }
+            : row,
+        ),
+      },
+      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+      drafts: { canApprove: true },
+    });
+    memory.seedDraft({
+      actorId: authors.ravi,
+      changes: [
+        {
+          model_id: "m_person",
+          record_id: personId(2),
+          field_id: "f_owner",
+          value: relation(missingProjectId),
+        },
+        ...(mixed ? [change(3, "f_owner", relation(sharedId))] : []),
+      ],
+    });
+
+    mount(memory);
+    fireEvent.click(await review());
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    const [card] = cards();
+    const historical = await within(card!).findByText("Billing migration");
+    expect(historical.tagName).toBe("S");
+    expect(await within(card!).findByText("a Project record")).toBeTruthy();
+    expect(within(card!).queryByText("Kwame Mensah")).toBeNull();
+    if (mixed) {
+      expect(await within(card!).findByText("Hannah Weiss")).toBeTruthy();
+    } else {
+      expect(within(card!).queryByText("Hannah Weiss")).toBeNull();
+    }
+    expect(card!.textContent).not.toContain(sharedId);
+    expect(card!.textContent).not.toContain(missingProjectId);
   });
 
   it("hears drafts saved and discarded elsewhere while it is open", async () => {

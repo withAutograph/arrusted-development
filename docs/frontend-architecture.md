@@ -523,9 +523,10 @@ The app owns:
 - `primaryModel` (the model name whose records anchor each card row) and
   `defaultChangeTypeId` (the catch-all change_type for the type-filter
   "All" option).
-- `relationLabel: (fieldId, key: RecordKey) => string | null` — the module is
-  model-agnostic, so apps thread their own key-aware lookup in for each
-  relation field (record ids and external keys are distinct keys).
+- `relationLabel(fieldId, key, sourceModelId?)` supplies display names for
+  relation values. The default card renderer passes the source row's model
+  ID, so apps can distinguish fields with the same ID across models.
+  Existing two-argument callbacks are accepted.
 - `renderPrimaryCell(row)`: the avatar + title block per primary model.
 - `emptyState*` copy + any extra cross-tab refetch the app needs (HC's
   ApprovalsPage wraps the controller handlers to also reload positions

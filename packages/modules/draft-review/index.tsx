@@ -8,7 +8,7 @@
 //   - `renderPrimaryCell(row)` — how the leftmost cell renders (e.g. an
 //     avatar + title block for a `position`, a code + description block
 //     for a `discount`);
-//   - `relationLabel(fieldId, recordId)` — how the diff renderer resolves
+//   - `relationLabel(fieldId, key, sourceModelId?)` — how the diff renderer resolves
 //     relation cells. Module doesn't name HC-domain relations (e.g.
 //     `department`, `manager`); the app's callback dispatches.
 //
@@ -508,9 +508,8 @@ export type DraftReviewSurfaceProps = {
   renderDiffCell?: RenderDiffCell;
   // Header copy for the leftmost column. Defaults to "Record".
   primaryColumnHeader?: string;
-  // Resolves a relation diff value (`field_id`, `record_id`) → display
-  // label. Required because the module is model-agnostic; apps thread
-  // their lookups in here.
+  // Resolves a relation diff's target key to a display label. The default
+  // renderer passes the source row's model ID as the optional third argument.
   relationLabel: RelationLabelLookup;
   // Empty-state copy. Apps customize the wording + the CTA action.
   // Defaults below describe a generic review surface.
