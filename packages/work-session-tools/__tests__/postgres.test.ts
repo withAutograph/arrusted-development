@@ -671,6 +671,133 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
     test("an agent may not remove a human edit; staging mainline over it keeps it", async () => {
       await agentKeepsHumanEdit(await install("tools-cleared", false));
     }, 600_000);
+    test("an additional data role changes the next human and MCP read", async () => {
+      const app = await install(
+        "tools-live-roles",
+        ` authorization: {
+          roles:[{id:"editor",label:"Editor"},{id:"score_reader",label:"Score reader"}]
+          grants:[
+            {role:"editor",model:"item",operations:["read","create"],read_fields:["$id","owner"],write_fields:["owner","score"],record:{kind:"all"}},
+            {role:"score_reader",model:"item",operations:["read"],read_fields:["score"],record:{kind:"all"}},
+          ]
+        }`,
+      );
+      const bindScoreReader = async (active: boolean, fenceGeneration: number) => {
+        const { rows } = await app.owner.query(
+          "select kernel_bind_actor_membership($1::jsonb) result",
+          [
+            JSON.stringify({
+              principal_name: app.runtimeRole,
+              app_id: app.app,
+              customer_id: "tenant",
+              actor_id: "person",
+              actor_kind: "human",
+              role: "score_reader",
+              active,
+              fence_generation: fenceGeneration,
+            }),
+          ],
+        );
+        return rows[0].result;
+      };
+      const data = createDataClient(app.definition, human(app)) as unknown as {
+        item: {
+          create(values: unknown, options: unknown): Promise<unknown>;
+          list(input: unknown): Promise<unknown[]>;
+        };
+        workSessions: ReturnType<typeof createDataClient>["workSessions"];
+      };
+      const asOf = "2026-01-01";
+      const itemId = randomUUID();
+      const sessionId = randomUUID();
+      // Seed a real score before revoking the extra read permission.
+      assert.equal((await bindScoreReader(true, 1)).ok, true);
+      await data.item.create(
+        { owner: "person", score: "10" },
+        { id: itemId, effectiveStart: asOf, idempotencyKey: "seed-role-test" },
+      );
+      assert.equal((await bindScoreReader(false, 2)).ok, true);
+      await data.workSessions.request({
+        operation: "create",
+        session_id: sessionId,
+        expected_revision: 0,
+        request_id: "create",
+        title: "Role changes",
+        as_of: asOf,
+      });
+
+      const handle = await agent(app);
+      const mcp = createWorkSessionMcpHandler({
+        definition: app.definition,
+        conversationId: "mcp-live-roles",
+        contextForTurn: handle.contextForTurn,
+      });
+      const client = new Client({ name: "acceptance", version: "1.0.0" });
+      const humanRead = (select: string[]) => data.item.list({ asOf, select: ["id", ...select] });
+      const agentRead = async (columns: string[]) => {
+        const result = await client.callTool({
+          name: "find_records",
+          arguments: { model: "Item", session_id: sessionId, columns },
+        });
+        return {
+          isError: result.isError,
+          payload: JSON.parse((result.content as { text: string }[])[0]!.text),
+        };
+      };
+      const assertDenied = async (field: string, column: string) => {
+        await assert.rejects(
+          humanRead(["owner", field]),
+          (error: unknown) =>
+            (error as { envelope?: { code?: string } }).envelope?.code === "authorization_denied",
+        );
+        const result = await agentRead(["Owner", column]);
+        assert.equal(result.isError, true, JSON.stringify(result.payload));
+        assert.equal(result.payload.code, "authorization_denied");
+      };
+      const assertReadable = async (includeScore: boolean) => {
+        const humanFields = includeScore ? ["owner", "score"] : ["owner"];
+        const agentColumns = includeScore ? ["Owner", "Score"] : ["Owner"];
+        assert.deepEqual(await humanRead(humanFields), [
+          { id: itemId, owner: "person", ...(includeScore ? { score: "10" } : {}) },
+        ]);
+        const result = await agentRead(agentColumns);
+        assert.notEqual(result.isError, true, JSON.stringify(result.payload));
+        assert.deepEqual(result.payload.records, [
+          {
+            record_id: itemId,
+            values: { Owner: "person", ...(includeScore ? { Score: "10" } : {}) },
+          },
+        ]);
+      };
+
+      try {
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+            fetch: (target, init) => mcp.fetch(new Request(target, init)),
+          }),
+        );
+        await assertDenied("score", "Score");
+        await assertReadable(false);
+        assert.equal((await bindScoreReader(true, 3)).ok, true);
+        await assertReadable(true);
+        await assertDenied("code", "Code");
+        assert.equal((await bindScoreReader(false, 4)).ok, true);
+        await assertDenied("score", "Score");
+        await assertReadable(false);
+
+        const stale = await bindScoreReader(true, 3);
+        assert.equal(stale.ok, false, JSON.stringify(stale));
+        assert.equal(stale.error.details[0].code, "stale_or_conflicting_generation");
+        await assertDenied("score", "Score");
+        await assertReadable(false);
+        assert.equal((await bindScoreReader(true, 5)).ok, true);
+        await assertReadable(true);
+      } finally {
+        await client.close();
+        await mcp.close();
+        await handle.close();
+      }
+    }, 600_000);
     test("record, aggregate and selection reads agree on pending drafts and persisted edits", async () => {
       const app = await install("tools-view", true);
       const context = human(app);
