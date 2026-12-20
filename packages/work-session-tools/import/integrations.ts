@@ -128,7 +128,9 @@ function findMissingColumnAndMatchDrift(
     const matchField = fieldsById.get(mapping.matchBy);
     if (!matchField || matchField.is_unique !== true) {
       reasons.push(
-        `Match field "${mapping.matchBy}" is no longer a unique editable field on ${model.name}.`,
+        matchField
+          ? `Match field "${matchField.id}" is no longer unique on ${model.name}.`
+          : `Choose a unique editable match field on ${model.name}.`,
       );
     } else {
       const matchColumn = columnsByFieldId.get(mapping.matchBy);
@@ -301,7 +303,10 @@ export async function importRecords(
         status: "needs_mapping",
         table: input.table,
         source: input.source,
-        reasons: [issue?.message ?? "Check the mapped values and required fields."],
+        reasons: [
+          issue?.message ??
+            "Open the original batch in the mapper to check field types, required fields and matching rules.",
+        ],
         issues: [],
         unmappedColumns: [],
         rowNumbers: issue ? [issue.row] : [],
@@ -316,7 +321,8 @@ export async function importRecords(
       code,
       row,
       column,
-      fieldId,
+      // An unknown target is arbitrary mapping input, not a schema identifier.
+      fieldId: code === "unknown_field" ? undefined : fieldId,
     }));
     return {
       status: "needs_mapping",

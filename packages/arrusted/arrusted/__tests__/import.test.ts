@@ -540,6 +540,20 @@ describe("arrusted/import/server previewMappedImport", () => {
       issues: [{ code: "unresolved_enum", row: 1, column: "Stage" }],
     });
     expect(JSON.stringify(invalid)).not.toContain("private-");
+    for (const mapping of [
+      { model: "company", columns: { Name: "private-target" } },
+      { model: "company", columns: { Name: "name" }, matchBy: "private-match" },
+    ]) {
+      const unknown = await importRecords(testDefinition, context, {
+        table: "company",
+        source: "sales",
+        records: [{ Name: "private-person" }],
+        mapping,
+      });
+      expect(unknown.status).toBe("needs_mapping");
+      expect(JSON.stringify(unknown)).not.toContain("private-");
+    }
+
     const boolDefinition = {
       ...testDefinition,
       models: [
