@@ -1138,7 +1138,13 @@ begin
           and candidate.id <> v.id
           %s
           and (
-            (kernel_draft_visible_at_order(candidate.stage, pcs.status, pcs.applied_order, $7, pcs.id, pcs.app_id, pcs.customer_id) and (not $8 or candidate.change_set_id <> v.change_set_id))
+            -- A draft may have been approved since the metadata read. Use the
+            -- order seen with these rows unless the event is a separate reversal.
+            (kernel_draft_visible_at_order(
+              candidate.stage, pcs.status, pcs.applied_order,
+              case when $8 then $7 else vcs.applied_order end,
+              pcs.id, pcs.app_id, pcs.customer_id
+            ) and (not $8 or candidate.change_set_id <> v.change_set_id))
             or (v.stage = 'draft' and candidate.change_set_id = v.change_set_id and candidate.stage = 'draft' and pcs.status = 'draft' and pcs.applied_order is null)
           )
           and (
