@@ -41,7 +41,14 @@ const continuityReceipts = new Map<
   string,
   Awaited<ReturnType<ReturnType<typeof createDataClient>["apply"]>>
 >();
+const createReceipts: typeof continuityReceipts = new Map();
 
+const createValues = { title: "Upgrade persistence proof" };
+const createOptions = {
+  effectiveStart: "2026-09-15",
+  idempotencyKey: "release-upgrade-proof-v1",
+  notes: "v1 persistence proof",
+};
 const continuityWrite = {
   effectiveStart: "2026-09-16",
   idempotencyKey: "release-upgrade-existing-field",
@@ -150,15 +157,7 @@ beforeAll(async () => {
           authorize: async () => {},
         }),
       );
-      const write = operations.item!.writes.create({
-        title: "Upgrade persistence proof",
-      });
-      await operations.apply({
-        effectiveStart: "2026-09-15",
-        idempotencyKey: "release-upgrade-proof-v1",
-        notes: "v1 persistence proof",
-        writes: [write],
-      });
+      createReceipts.set(tenant, await operations.item!.create(createValues, createOptions));
       const records = await operations.item!.list({ asOf: "2026-09-15" });
       expect(records).toHaveLength(1);
       recordIds.set(tenant, records[0]!.id);
@@ -350,6 +349,12 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
           authorize: async () => {},
         }),
       );
+      await expect(operations.item!.create(createValues, createOptions)).resolves.toEqual(
+        createReceipts.get(tenant),
+      );
+      await expect(
+        operations.item!.create({ title: "Changed create retry" }, createOptions),
+      ).rejects.toMatchObject({ envelope: { code: "idempotency_conflict" } });
       const records = await operations.item!.list({ asOf: "2026-09-15" });
       const preserved = records.filter((record) => record.id === recordIds.get(tenant));
       expect(records).toHaveLength(1);
