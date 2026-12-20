@@ -628,6 +628,14 @@ function CardTable(
           {card.rows.map((row, idx) => {
             const pending = props.pendingDecisions.get(row.change_set_id);
             const isLast = idx === card.rows.length - 1;
+            const description =
+              row.operation === "delete"
+                ? "Delete record"
+                : row.operation === "restore"
+                  ? "Restore record"
+                  : row.diffByField.size === 0
+                    ? "No visible field differences"
+                    : null;
             const cellStyle: React.CSSProperties = isLast
               ? { ...TD_STYLE, borderBottom: "none" }
               : TD_STYLE;
@@ -641,9 +649,9 @@ function CardTable(
               >
                 <td style={cellStyle}>
                   {props.renderPrimaryCell(row)}
-                  {row.operation && (
+                  {description && (
                     <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
-                      {row.operation === "delete" ? "Delete record" : "Restore record"}
+                      {description}
                     </div>
                   )}
                 </td>

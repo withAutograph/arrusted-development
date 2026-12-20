@@ -400,10 +400,13 @@ function testDraftReviewHelpers() {
   }
   if (unnamedCard && unnamedCard.kind === "unnamed-by-type") {
     assertEqual(unnamedCard.title, "Rate changes", "unnamed title pluralized");
-    assertEqual(unnamedCard.rows.length, 2, "unnamed-by-type aggregates distinct drafts");
-    assertEqual(unnamedCard.changeSetCount, 2, "changeSetCount counts distinct change_sets");
+    assertEqual(unnamedCard.rows.length, 3, "unnamed-by-type retains versions without field diffs");
+    assertEqual(unnamedCard.changeSetCount, 3, "changeSetCount counts distinct change_sets");
     const ids = new Set(unnamedCard.rows.map((row) => row.change_set_id));
-    assert(ids.has(101) && ids.has(102), "unnamed rows carry their source change_set_id");
+    assert(
+      ids.has(101) && ids.has(102) && ids.has(103),
+      "unnamed rows carry their source change_set_id",
+    );
   }
 
   // Rejected unnamed draft with discard_reason preserves its reason as an individual named card

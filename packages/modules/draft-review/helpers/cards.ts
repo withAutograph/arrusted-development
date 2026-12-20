@@ -13,9 +13,9 @@
 //   published — change_set with status=mainline (USER WORD: "Published")
 //
 // Grouping (same shape both tabs):
-//   Per change set    = named entries and entries with several material rows,
+//   Per change set    = named entries and entries with several version rows,
 //                       with header-level actions.
-//   Unnamed by type   = single-material-row entries grouped by change_type_id,
+//   Unnamed by type   = single-version entries grouped by change_type_id,
 //                       with per-row actions.
 //
 // Declared change type columns come first, followed by additional fields
@@ -160,8 +160,7 @@ export function isNamedDraft(notes: string | null | undefined): boolean {
   return typeof notes === "string" && notes.trim().length > 0;
 }
 
-// Drop records that have no actual field changes (and no tombstone changes).
-// Seeded data and round-trip no-ops can produce these.
+// Reports whether a version diff contains a visible field or lifecycle change.
 export function isMaterialDiff(record: RecordDiff): boolean {
   if (record.fields.length > 0 || (record.custom_fields ?? []).length > 0) return true;
   if (
@@ -277,7 +276,7 @@ export function buildDraftCards(args: {
 
   for (const entry of drafts) {
     const draftId = entry.draft.id;
-    const records = entry.records.filter(isMaterialDiff);
+    const records = entry.records;
     if (records.length === 0) continue;
     const ctId = entry.draft.change_type_id ?? defaultChangeTypeId;
     const rejectionReason =
