@@ -699,9 +699,10 @@ suite(
       const finSelect = ["id", "$version", "company", "arrUsd", "notes"] as const;
 
       // Alice (CRM) creates shared company + private deal
-      await crmOps.apply({
+      const crmReceipt = await crmOps.apply({
         effectiveStart: asOf,
         idempotencyKey: "crm-create-acme-and-deal",
+        notes: "Internal change description",
         writes: [
           crmOps.company!.writes.create(
             { name: "Acme Corp", domain: "acme.example" },
@@ -717,6 +718,22 @@ suite(
           ),
         ],
       });
+
+      const activityFilter = { modelId: "deal", statuses: ["mainline"], limit: 1 } as const;
+      expect(await crmOps.drafts.recentActivity(activityFilter)).toMatchObject([
+        {
+          change_set_id: crmReceipt.id,
+          actor_id: null,
+          notes: null,
+          touched_record_count: 2,
+        },
+      ]);
+      expect(await cdOps.drafts.recentActivity(activityFilter)).toEqual([]);
+      await expect(
+        cdOps.drafts.revert(crmReceipt.id, {
+          idempotencyKey: "cd-revert-crm-create",
+        }),
+      ).rejects.toMatchObject({ envelope: { code: "authorization_denied" } });
 
       // Bob (Company Data) sees Acme Corp, updates it, and writes private company_financials
       const cdCompanies = await cdOps.company!.list({ asOf, select: companySelect });

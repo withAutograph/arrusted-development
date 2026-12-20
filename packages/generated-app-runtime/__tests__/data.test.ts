@@ -1446,6 +1446,92 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
   expect((await reviewerOps.employee.get({ key: recordKey, asOf }))?.name).toBe("Drafted Employee");
 });
 
+test("typed activity filters change sets and revert preserves the original receipt on exact retry", async () => {
+  const sourceKind = `history-${randomUUID()}`;
+  const context = {
+    actorId: "test-reviewer",
+    sourceKind,
+    authorize: async () => {},
+  };
+  const host = runtime.dataContext(context);
+  const ops = createOperations(host);
+  const employee = ops.employee.writes.create({ name: "History employee" });
+  const asset = ops.asset.writes.create({ title: "History asset" });
+  const published = await ops.apply({
+    ...options(randomUUID()),
+    writes: [employee, asset],
+    notes: "Initial history",
+  });
+  const later = await ops.asset.create({ title: "Unrelated activity" }, options(randomUUID()));
+
+  expect(await ops.drafts.recentActivity({ sourceKinds: [sourceKind], limit: 1 })).toMatchObject([
+    { change_set_id: later.id },
+  ]);
+  expect(
+    await ops.drafts.recentActivity({
+      modelId: "employee",
+      statuses: ["mainline"],
+      sourceKinds: [sourceKind],
+      limit: 1,
+    }),
+  ).toMatchObject([
+    {
+      change_set_id: published.id,
+      source_kind: sourceKind,
+      status: "mainline",
+      actor_id: context.actorId,
+      notes: "Initial history",
+      touched_record_count: 2,
+    },
+  ]);
+  expect(
+    await ops.drafts.recentActivity({
+      modelId: "employee",
+      statuses: ["discarded"],
+      sourceKinds: [sourceKind],
+    }),
+  ).toEqual([]);
+
+  const input = { idempotencyKey: randomUUID(), notes: "Undo publication" };
+  const agent = createOperations(
+    runtime.dataContext({ ...context, agent: { turnId: randomUUID() } }),
+  );
+  await expect(agent.drafts.revert(published.id, input)).rejects.toMatchObject({
+    envelope: { code: "authorization_denied" },
+  });
+  const readOnly = createOperations(runtime.dataContext({ ...context, readOnly: true }));
+  expect(
+    await readOnly.drafts.recentActivity({ sourceKinds: [sourceKind], limit: 1 }),
+  ).toMatchObject([{ change_set_id: later.id }]);
+  await expect(readOnly.drafts.revert(published.id, input)).rejects.toThrow(
+    "Read-only data context",
+  );
+
+  const reverted = await ops.drafts.revert(published.id, input);
+  expect(reverted.schema_revision_id).toBe(published.schema_revision_id);
+  expect(reverted.id).not.toBe(published.id);
+  expect(await ops.drafts.revert(published.id, input)).toEqual(reverted);
+  await expect(
+    ops.drafts.revert(published.id, {
+      ...input,
+      notes: "Changed request",
+    }),
+  ).rejects.toMatchObject({ envelope: { code: "idempotency_conflict" } });
+
+  expect(
+    await ops.employee.get({ key: { type: "record_id", value: employee.recordId }, asOf }),
+  ).toBeNull();
+  expect(await ops.drafts.recentActivity({ modelId: "employee", limit: 1 })).toMatchObject([
+    {
+      change_set_id: reverted.id,
+      source_kind: "revert",
+      source_ref: String(published.id),
+      notes: input.notes,
+      touched_record_count: 2,
+    },
+  ]);
+});
+
 test("drafts.diff returns typed and labeled changes and drafts.replace atomically replaces or rolls back", async () => {
   const runId = randomUUID();
   const agentOps = createOperations(

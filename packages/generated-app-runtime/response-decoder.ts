@@ -9,6 +9,7 @@ import type {
   FieldHistoryEntry,
   FieldValue,
   MoneyRatePeriod,
+  RecentActivityEntry,
   RecordDiff,
   RecordKey,
   SchemaRevisionId,
@@ -1049,6 +1050,62 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
     ),
     records,
   };
+}
+
+export function decodeRecentActivity(value: unknown): RecentActivityEntry[] {
+  const operation = "kernel_recent_activity";
+  if (!Array.isArray(value)) responseFailure(operation, "response", "array");
+  return value.map((entry, index) => {
+    const path = `response[${index}]`;
+    const row = responseObject(operation, path, entry);
+    responseKeys(operation, path, row, [
+      "change_set_id",
+      "status",
+      "actor_id",
+      "source_kind",
+      "source_ref",
+      "change_type_id",
+      "notes",
+      "created_at",
+      "applied_at",
+      "touched_record_count",
+    ]);
+    const { status } = row;
+    if (status !== "draft" && status !== "mainline" && status !== "discarded")
+      responseFailure(operation, `${path}.status`, "change set status");
+    const changeSetId = responseSafeInteger(operation, `${path}.change_set_id`, row.change_set_id);
+    if (changeSetId < 1)
+      responseFailure(operation, `${path}.change_set_id`, "positive safe integer");
+    const touchedRecordCount = responseSafeInteger(
+      operation,
+      `${path}.touched_record_count`,
+      row.touched_record_count,
+    );
+    if (touchedRecordCount < 0)
+      responseFailure(operation, `${path}.touched_record_count`, "non-negative safe integer");
+    return {
+      change_set_id: changeSetId,
+      status,
+      ...responseOptionalNullable(row, "actor_id", (v) =>
+        responseString(operation, `${path}.actor_id`, v),
+      ),
+      source_kind: responseString(operation, `${path}.source_kind`, row.source_kind),
+      ...responseOptionalNullable(row, "source_ref", (v) =>
+        responseString(operation, `${path}.source_ref`, v),
+      ),
+      ...responseOptionalNullable(row, "change_type_id", (v) =>
+        responseString(operation, `${path}.change_type_id`, v),
+      ),
+      ...responseOptionalNullable(row, "notes", (v) =>
+        responseString(operation, `${path}.notes`, v),
+      ),
+      created_at: responseDateTime(operation, `${path}.created_at`, row.created_at),
+      ...responseOptionalNullable(row, "applied_at", (v) =>
+        responseDateTime(operation, `${path}.applied_at`, v),
+      ),
+      touched_record_count: touchedRecordCount,
+    };
+  });
 }
 
 export function decodeDraftList(value: unknown): DraftSummary[] {

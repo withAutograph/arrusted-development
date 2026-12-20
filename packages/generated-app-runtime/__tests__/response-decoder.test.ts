@@ -6,7 +6,12 @@ import {
   type DataField,
   type DataModel,
 } from "../data";
-import { createResponseDecoder, DataResponseError, responseFieldValue } from "../response-decoder";
+import {
+  createResponseDecoder,
+  DataResponseError,
+  decodeRecentActivity,
+  responseFieldValue,
+} from "../response-decoder";
 
 const nilUuid = "00000000-0000-0000-0000-000000000000";
 const v7Uuid = "018f4e70-0000-7000-8000-000000000000";
@@ -634,4 +639,80 @@ test("renamed fields read the same storage value through old and new names", asy
     { heading: "Retained text", title: "Retained text" },
   ]);
   expect(requests[0]).toMatchObject({ select: ["title"] });
+});
+
+test("decodes activity and rejects malformed successful history responses", () => {
+  const activity = {
+    change_set_id: 19,
+    status: "mainline",
+    actor_id: null,
+    source_kind: "revert",
+    source_ref: "18",
+    change_type_id: null,
+    notes: null,
+    created_at: "2026-11-18T08:20:15.012345Z",
+    applied_at: "2026-11-18T08:20:15.012345Z",
+    touched_record_count: 9,
+  };
+  expect(decodeRecentActivity([activity])).toEqual([activity]);
+  for (const invalid of [
+    { ...activity, change_set_id: Number.MAX_SAFE_INTEGER + 1 },
+    { ...activity, status: "reverted" },
+    { ...activity, touched_record_count: -1 },
+    { ...activity, applied_at: "2026-11-18" },
+  ]) {
+    responseError(() => decodeRecentActivity([invalid]));
+  }
+});
+
+test("activity and revert leave generated model names and aliases usable", async () => {
+  const definition = {
+    formatVersion: 1,
+    schemaVersion: "test-v1",
+    models: [
+      {
+        id: "revert",
+        name: "revert",
+        aliases: ["recentActivity"],
+        fields: [{ id: "title", name: "title", type: "text", required: true, readOnly: false }],
+        relations: [],
+      },
+    ],
+  } as const satisfies DataDefinition;
+  const permissions: string[] = [];
+  const context: DataContext = {
+    scope: { appId: "test", customerId: "tenant" },
+    authorize: async (permission) => {
+      permissions.push(permission);
+      if (permission === "drafts.revert") throw new Error("revert requires permission");
+    },
+    transaction: async (run) =>
+      run({
+        actorId: "actor",
+        sourceKind: "human",
+        call: async (operation) => {
+          if (operation === "kernel_recent_activity") return [];
+          if (operation === "kernel_data_query")
+            return [{ values: { title: { type: "text", value: "Existing model" } } }];
+          throw new Error(`unexpected operation ${operation}`);
+        },
+      }),
+  };
+  const client = createDataClient(definition, context);
+  const query = { asOf: "2026-11-18", select: ["title"] } as const;
+  expect(await client.revert.list(query)).toEqual([{ title: "Existing model" }]);
+  expect(await client.recentActivity.list(query)).toEqual([{ title: "Existing model" }]);
+  expect(await client.drafts.recentActivity({ modelId: "revert" })).toEqual([]);
+  await expect(client.drafts.revert(1, { idempotencyKey: "" })).rejects.toThrow(
+    "contract_validation_failed",
+  );
+  await expect(client.drafts.revert(1, { idempotencyKey: "retry-key" })).rejects.toThrow(
+    "revert requires permission",
+  );
+  expect(permissions).toEqual([
+    "revert.list",
+    "revert.list",
+    "drafts.recentActivity",
+    "drafts.revert",
+  ]);
 });
