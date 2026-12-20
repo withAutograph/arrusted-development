@@ -146,6 +146,7 @@ export async function previewMappedImport(
     rows: readonly Record<string, unknown>[];
     asOf: string;
     mode?: "mainline" | "draft";
+    changeTypeId?: string;
     /** Optional caller-supplied UUID for idempotent retries (defaults to a fresh server UUID). */
     requestId?: string;
   },
@@ -251,6 +252,7 @@ export async function previewMappedImport(
   const preview = await applyRecordImport(definition, context, recordImport, {
     preview: true,
     mode: input.mode ?? "mainline",
+    ...(input.changeTypeId === undefined ? {} : { changeTypeId: input.changeTypeId }),
   });
 
   // Collect human-readable labels for resolved relation UUIDs from the already-executed lookup map.
