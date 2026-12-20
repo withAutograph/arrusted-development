@@ -208,7 +208,6 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
     if (explicitRelease) throw new Error("--release is not valid with undo.");
     const result = await undo({
       databaseUrl,
-      identity: identityMode(process.env.ARRUSTED_IDENTITY?.trim()),
       ...(force ? { force: true } : {}),
     });
     console.log(

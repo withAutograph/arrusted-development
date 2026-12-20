@@ -84,7 +84,7 @@ export ARRUSTED_IDENTITY=app
 bunx arrusted migrate
 ```
 
-Use the same setting on every apply and rehearsal. The migration ledger rejects a switch in either direction. For the programmatic API, pass `identity: "app"` to `migrate` or `rehearse`. If deriving login settings from URLs, use `runtimeRoles(ownerUrl, appUrl, undefined, "app")`.
+Use the same setting on every apply and rehearsal. The migration ledger rejects a switch in either direction. Use the same restricted runtime login on every migration. For the programmatic API, pass `identity: "app"` to `migrate` or `rehearse` and supply `runtimeRole` when calling `migrate` directly. If deriving login settings from URLs, use `runtimeRoles(ownerUrl, appUrl, undefined, "app")`.
 
 1. In your trusted membership sync, call `kernel_bind_actor_membership` as a schema administrator. Supply the runtime principal, app, customer, actor, role, human actor kind, active state and a monotonically increasing fence generation. Process removals as deactivations. The runtime login cannot manage these bindings.
 2. Verify the session in your server and use the verified actor with `runtime.dataContext` and the generated operations. Enforce application access on every request. Declare a CUE authorization policy for kernel checks on records and fields. Migration continues to reconcile declared agents and connectors. Use identities distinct from all human accounts, including inactive accounts. Migration never assigns human roles in app mode.

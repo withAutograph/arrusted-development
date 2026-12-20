@@ -645,13 +645,21 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
         .ledger,
     ).toBeNull();
     await owner.query('drop table member, "user"');
+    await expect(migrate({ ...current, runtimeRole: undefined })).rejects.toThrow(/runtimeRole/);
     expect((await migrate(current)).applied).toBe(true);
-    await owner.query(
-      `insert into kernel_actor_membership
-         (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
-       values ($1, 'starter', 'starter', 'app-user', 'editor', 'human', true, 0)`,
-      [login],
-    );
+    const binding = await owner.query("select kernel_bind_actor_membership($1::jsonb) as result", [
+      {
+        principal_name: login,
+        app_id: "starter",
+        customer_id: "starter",
+        actor_id: "app-user",
+        role: "editor",
+        actor_kind: "human",
+        active: true,
+        fence_generation: 1,
+      },
+    ]);
+    expect(binding.rows[0].result.ok).toBe(true);
     expect((await migrate(current)).applied).toBe(false);
     const appConnection = new URL(target);
     appConnection.username = login;
@@ -688,6 +696,26 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
     expect(archive.stdout).toContain("TABLE DATA public autograph_applied_schema");
 
     const next = { ...current, releaseDirectory: releases.get("actors-v2")!, allowRetire: true };
+    const alternate = `${login}_alt`;
+    await admin.query(`create role "${alternate}" login password 'local-test-only'`);
+    await expect(migrate({ ...current, runtimeRole: alternate })).rejects.toThrow(
+      /already bound to runtime login/,
+    );
+    await expect(migrate({ ...next, runtimeRole: undefined })).rejects.toThrow(/runtimeRole/);
+    await expect(migrate({ ...next, runtimeRole: alternate })).rejects.toThrow(
+      /already bound to runtime login/,
+    );
+    expect((await owner.query("select count(*) from autograph_applied_schema")).rows[0].count).toBe(
+      "1",
+    );
+    expect(
+      (
+        await owner.query("select 1 from kernel_principal_scope where principal_name=$1", [
+          alternate,
+        ])
+      ).rows,
+    ).toEqual([]);
+    expect(await activeActors()).toEqual(["app-user", "crm-sync", "triage-agent"]);
     await owner.query(
       `insert into kernel_actor_membership
          (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
@@ -706,5 +734,6 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
   } finally {
     await owner.end();
     await admin.query(`drop database "${db}" with (force)`);
+    await admin.query(`drop role if exists "${login}_alt"`);
   }
 });

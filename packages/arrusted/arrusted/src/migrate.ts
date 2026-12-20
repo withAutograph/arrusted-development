@@ -878,6 +878,25 @@ export async function migrate(
         throw new Error(
           "Identity mode differs from the installed database. Use the original ARRUSTED_IDENTITY setting. Switching identity sources requires an explicit migration.",
         );
+      if (appManaged) {
+        if (!input.runtimeRole?.trim())
+          throw new Error("App-managed identity requires runtimeRole. Set APP_DATABASE_URL.");
+        if (previous) {
+          // Without a membership trigger, the kernel scope itself identifies
+          // the login whose declared actors this migration must reconcile.
+          const { rows } = await client.query<{ principal_name: string }>(
+            `select principal_name from public.kernel_principal_scope
+             where capability='runtime' and active and app_id=$1 and customer_id=$2`,
+            [artifact.schema.app_id, artifact.schema.customer_id],
+          );
+          if (rows.length !== 1)
+            throw new Error("Expected one active runtime login for the installed application.");
+          if (rows[0]!.principal_name !== input.runtimeRole)
+            throw new Error(
+              `Application is already bound to runtime login '${rows[0]!.principal_name}'. Use the original APP_DATABASE_URL login.`,
+            );
+        }
+      }
       // The kernel installer manages privileges across its entire schema.
       // A failed first apply can leave the empty migration ledger behind.
       if (appManaged && !previous) {
@@ -1435,7 +1454,7 @@ export async function undo(
     const applied = await records(client);
     const current = applied.at(-1);
     if (!current) throw new Error("There is no migration to undo.");
-    if (current.auth_hash === appIdentityHash || identityMode(input.identity) === "app")
+    if (current.auth_hash === appIdentityHash)
       throw new Error(
         "Automatic undo cannot reconcile app-managed identity. Restore the verified backup separately and synchronize current memberships before reopening access.",
       );
@@ -1645,7 +1664,6 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
       if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
       const result = await undo({
         databaseUrl,
-        identity: identityMode(process.env.ARRUSTED_IDENTITY?.trim()),
         ...(force ? { force: true } : {}),
       });
       console.log(
