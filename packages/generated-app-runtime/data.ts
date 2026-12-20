@@ -577,7 +577,7 @@ export type AgentRunsClient = {
 type MetadataOptions = {
   metadataPatch?: Exclude<RowVersionWrite["metadata_patch"], undefined>;
 };
-type CreateOptions = MetadataOptions & { ifVersion?: never };
+type CreateOptions = MetadataOptions & { id?: string; ifVersion?: never };
 type VersionOption<D extends DataDefinition> = D extends {
   capabilities: { versionPreconditions: true };
 }
@@ -689,10 +689,7 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   ): Promise<AppliedChangeSet>;
   history(input: { id: string; asOf?: string; limit?: number }): Promise<FieldHistoryEntry[]>;
   writes: {
-    create(
-      values: CreateValues<D, M>,
-      options?: CreateOptions & { id?: string },
-    ): CreateWrite<D, M["id"]>;
+    create(values: CreateValues<D, M>, options?: CreateOptions): CreateWrite<D, M["id"]>;
     update(
       target: ExistingTarget<D, M>,
       changes: UpdateValues<D, M>,
@@ -2075,7 +2072,9 @@ export function createDataClient<const D extends DataDefinition>(
         id(input.ifVersion);
       }
       const recordId =
-        kind === "create" ? (input.id ?? context.createRecordId?.() ?? randomUUID()) : input.id;
+        kind === "create" && input.id === undefined
+          ? (context.createRecordId?.() ?? randomUUID())
+          : input.id;
       id(recordId);
       const dependencies: object[] = [];
       const normalized: Record<string, unknown> = { ...input, id: recordId };
@@ -2117,7 +2116,7 @@ export function createDataClient<const D extends DataDefinition>(
     };
     const mutation = (kind: "create" | "update" | "delete", input: Record<string, unknown>) => {
       const { effectiveStart, idempotencyKey, notes, sourceRef, ...payload } = input;
-      if (kind === "create") {
+      if (kind === "create" && payload.id === undefined) {
         const hex = createHash("sha256")
           .update(
             JSON.stringify([
@@ -2432,6 +2431,7 @@ export function createDataClient<const D extends DataDefinition>(
       },
       create: async (values: unknown, options: Record<string, unknown>) => {
         keys(object(options), [
+          "id",
           "effectiveStart",
           "idempotencyKey",
           "notes",

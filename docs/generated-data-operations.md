@@ -370,11 +370,24 @@ distinct from explicit `undefined`. Clearing remains an explicit `clear` entry
 or metadata patch operation, and explicit metadata `null` remains distinct from
 omission on the wire.
 
-Create reserves a new explicit UUID; it never upserts by external key. Direct
-create derives a stable UUID from trusted app/tenant scope, schema version, model, and idempotency key.
-The lower-level create builder also accepts a caller-retained UUID for atomic
-cross-model composition. External-key assignment remains outside this initial
-create projection; existing external keys remain readable.
+Direct `create(values, options)` and `writes.create(values, options)` both accept
+an explicit record UUID in `options.id`. If you omit it on a direct create, the
+SDK derives the UUID from the app, tenant, schema version, model, and idempotency
+key. Create reserves a new record ID. It never assigns or upserts by external
+key. Existing external keys remain readable. Use the builder to link new records
+in one atomic change across models.
+
+If a direct create might need a retry after a client upgrade, allocate the UUID
+before the first submission. Retain it with the effective date, idempotency key,
+values, metadata and provenance. Replay the original request under the same
+actor and app scope. With the built-in PostgreSQL session, an identical canonical
+write can recover the original receipt across a compatible schema change.
+
+Custom sessions without `lockSchemaActivation` include the active schema revision
+in the request. After activation, even the same record ID and payload can then
+return an idempotency conflict. Regenerating a client can also change an
+automatically derived ID. In either case, check whether the original write
+committed before proceeding. A fresh key and ID can create a duplicate.
 
 Update addresses an existing UUID, changes supplied values only, and accepts an
 explicit `clear` list for optional fields. Required or derived fields cannot be
