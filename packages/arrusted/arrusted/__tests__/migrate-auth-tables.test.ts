@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, vi } from "vitest";
+import { assertProtectedConnection, type DatabaseTarget } from "../src/database-target";
 import { declaredAuthTableNames, migrationSettings } from "../src/migrate";
 
 test("finds the table declarations in the shipped Auth schema", () => {
@@ -64,5 +65,30 @@ test("migration settings opt out of the implicit Better Auth login only in app m
     expect(() => migrationSettings(owner, app)).toThrow(/Invalid identity mode/);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+test("connection target errors explain the mismatch without printing supplied settings", () => {
+  const target: DatabaseTarget = {
+    environment: "production",
+    hostname: "db.invalid",
+    port: 5432,
+    database: "app",
+    schema: "public",
+    migratorRole: "owner",
+    runtimeRole: "runtime",
+  };
+  const direct = "postgres://owner:private-password@db.invalid/app?sslmode=verify-full";
+  expect(() => assertProtectedConnection(direct, target, "migrator")).not.toThrow();
+  for (const [url, hint] of [
+    [direct.replace("db.invalid", "private-host.invalid"), "hostname"],
+    [direct.replace("/app", "/private-database"), "database"],
+    [direct.replace("owner", "private-login"), "login"],
+    [direct.replace("verify-full", "disable"), "verify-full"],
+    [direct + "&private-option=private-value", "sslmode"],
+  ] as const) {
+    const check = () => assertProtectedConnection(url, target, "migrator");
+    expect(check).toThrow(hint);
+    expect(check).not.toThrow(/private-|postgres:\/\//);
   }
 });

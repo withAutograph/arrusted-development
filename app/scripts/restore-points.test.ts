@@ -669,12 +669,12 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET search_path TO pg_catalog`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow(/^protected_installer_identity_mismatch$/);
+      await expect(undoAs(inheriting)).rejects.toThrow(/protected_installer_identity_mismatch: .*search_path/);
       await admin.query(`ALTER ROLE "${inheriting}" IN DATABASE "${database}" RESET search_path`);
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET role TO "${owner}"`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow(/^protected_installer_identity_mismatch$/);
+      await expect(undoAs(inheriting)).rejects.toThrow(/protected_installer_identity_mismatch: .*active role.*persistent role default.*reconnect/);
     } finally {
       try {
         await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
