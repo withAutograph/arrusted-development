@@ -1954,6 +1954,13 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         assert!(discarded_decision.2.is_some());
 
         client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
+        let same_reason = call_sql!(
+            client,
+            "kernel_discard_draft_change_set",
+            json!({"app_id": "draft_app", "customer_id": "tenant_a", "change_set_id": discard_id,
+                "reason": "Wrong target company"})
+        )?;
+        assert_eq!(same_reason, discarded);
         let replayed_discard = call_sql!(
             client,
             "kernel_discard_draft_change_set",
@@ -2104,6 +2111,21 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
         let replayed = call_sql!(client, "kernel_replace_draft_change_set", replace_payload)?;
         assert_eq!(replayed, replaced);
+
+        // A stale reviewer cannot reject a proposal superseded by a replacement,
+        // even when the rejection repeats the replacement reason.
+        let late = call_sql!(
+            client,
+            "kernel_discard_draft_change_set",
+            json!({"app_id": "draft_app", "customer_id": "tenant_a", "change_set_id": orig_id,
+                "reason": "Corrected company name"})
+        )?;
+        assert_eq!(late["error"]["code"], "draft_status_conflict", "{late:#}");
+        assert_eq!(stored_decision(&mut client, orig_id)?, replaced_decision);
+        assert_eq!(
+            stored_decision(&mut client, replacement_id)?,
+            (None, None, None)
+        );
 
         // Replacing with a different idempotency key fails with draft_status_conflict.
         let conflict = call_sql!(

@@ -1686,6 +1686,9 @@ lists pending drafts, and `discarded` lists rejected drafts with their original
 
 `kernel_discard_draft_change_set` accepts an optional `reason` string and stores
 it in `change_set.discard_reason` without overwriting `change_set.notes`.
+A repeat discard confirms the draft is rejected. It preserves the original
+reviewer and reason even if the new request supplies a different reason.
+A replaced proposal returns `draft_status_conflict`.
 
 Pending drafts are immutable in their writes: editing a pending draft before
 approval replaces it via `kernel_replace_draft_change_set`, which atomically
