@@ -988,6 +988,9 @@ change_set (
   change_type_id text,
   notes text,
   discard_reason text,
+  decided_by_actor_id text,
+  decision_outcome text,               -- approved | discarded | replaced
+  decided_at timestamptz,
   replaced_by_change_set_id bigint,
   threads jsonb not null default '{}',          -- review threads, keyed by thread id
   thread_receipts jsonb not null default '{}',  -- thread reply/resolve request receipts

@@ -2415,7 +2415,7 @@ begin
         and attribute.attname = metadata_column
         and attribute.attnum > 0
         and not attribute.attisdropped
-        and attribute.atttypid = normalized_expected::regtype
+        and attribute.atttypid = ('pg_catalog.' || normalized_expected)::regtype
         and not attribute.attnotnull
         and (metadata_column = 'replay_subjects' or not attribute.atthasdef)
     ) then
