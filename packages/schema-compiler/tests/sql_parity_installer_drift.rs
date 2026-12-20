@@ -317,6 +317,46 @@ fn schema_revision_validation_rejects_missing_metadata_columns_via_generated_ins
 }
 
 #[test]
+fn draft_decision_storage_must_allow_unknown_history() {
+    let Some(mut harness) = Harness::new("draft_decision_columns") else {
+        return;
+    };
+    let schema = harness.schema_for("tenant_a", "2026-08-04.base");
+    harness.activate(&schema, hash('a'));
+    for (column, ty, change, restore) in [
+        (
+            "decided_by_actor_id",
+            "text",
+            "type uuid using null::uuid",
+            "type text",
+        ),
+        (
+            "decision_outcome",
+            "text",
+            "set default 'approved'",
+            "drop default",
+        ),
+        ("decided_at", "timestamptz", "set not null", "drop not null"),
+    ] {
+        let alter = format!("alter table change_set alter column {column}");
+        harness
+            .client
+            .batch_execute(&format!("{alter} {change}"))
+            .unwrap();
+        assert_schema_drift(
+            &validate(&mut harness.client, &schema),
+            &format!("change_set.{column}"),
+            &format!("expected a nullable {ty} column without a default"),
+        );
+        harness
+            .client
+            .batch_execute(&format!("{alter} {restore}"))
+            .unwrap();
+        assert_ok_true(&validate(&mut harness.client, &schema));
+    }
+}
+
+#[test]
 fn schema_revision_validation_requires_nullable_replay_subjects_via_generated_installer() {
     let Some(mut harness) = Harness::new("replay_subjects_column") else {
         return;

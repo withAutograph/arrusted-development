@@ -119,6 +119,24 @@ macro_rules! insert_version {
     }};
 }
 
+type DraftDecision = (
+    Option<String>,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+
+fn stored_decision(
+    client: &mut postgres::Client,
+    id: i64,
+) -> Result<DraftDecision, postgres::Error> {
+    client
+        .query_one(
+            "select decided_by_actor_id, decision_outcome, decided_at from change_set where id = $1",
+            &[&id],
+        )
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+}
+
 fn compiled_schema() -> CompiledManifest {
     let field = |id: &str, field_type: FieldType| Field {
         id: FieldId::from(id),
@@ -542,12 +560,41 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
             "select setval('change_set_lifecycle_order_seq',100,false)",
             &[],
         )?;
+        client.execute(
+            "update change_set set actor_id='draft-author', source_ref='proposal-3', notes='Author notes' where id=$1",
+            &[&draft],
+        )?;
+        let approve_request =
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":draft});
         let approved = call_sql!(
             client,
             "kernel_approve_draft_change_set",
-            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":draft})
+            approve_request.clone()
         )?;
         assert_eq!(approved["data"]["id"], draft, "{approved}");
+        let first_decision = stored_decision(&mut client, draft)?;
+        assert_eq!(first_decision.0.as_deref(), Some("draft-reviewer"));
+        assert_eq!(first_decision.1.as_deref(), Some("approved"));
+        assert!(first_decision.2.is_some());
+
+        // A payload-only actor can replay without replacing the first decision.
+        client.batch_execute("reset kernel.actor_id")?;
+        assert_eq!(
+            call_sql!(client, "kernel_approve_draft_change_set", approve_request)?,
+            approved
+        );
+        client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
+        assert_eq!(stored_decision(&mut client, draft)?, first_decision);
+        let original_metadata: Value = client
+            .query_one(
+                "select jsonb_build_array(actor_id, source_kind, source_ref, notes) from change_set where id = $1",
+                &[&draft],
+            )?
+            .get(0);
+        assert_eq!(
+            original_metadata,
+            json!(["draft-author", "fixture", "proposal-3", "Author notes"])
+        );
         let prior_end: Option<chrono::NaiveDate> = client
             .query_one(
                 "select effective_end from company_version where change_set_id=$1",
@@ -579,6 +626,11 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
         )?;
         assert_eq!(audit.get::<_, String>("source_kind"), "revert");
         assert_eq!(audit.get::<_, String>("source_ref"), draft.to_string());
+        assert_eq!(
+            stored_decision(&mut client, reverted["data"]["id"].as_i64().unwrap())?,
+            (None, None, None)
+        );
+        assert_eq!(stored_decision(&mut client, draft)?, first_decision);
         assert!(audit.get::<_, bool>("same_order"));
         let fingerprint_input = json!({
             "app_id":"draft_app","customer_id":"tenant_a","schema_revision_id":revision_id,
@@ -634,15 +686,22 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
             "insert into company_version(id,record_id,app_id,customer_id,stage,effective_start,change_set_id,name,parent) values($1,$2,'draft_app','tenant_a','draft','2026-06-01',$3,'Source',$4)",
             &[&Uuid::new_v4(),&relation_source,&relation_draft,&relation_target],
         )?;
+        client.batch_execute("reset kernel.actor_id")?;
         let relation_approved = call_sql!(
             client,
             "kernel_approve_draft_change_set",
-            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":relation_draft})
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":relation_draft,
+                "actor_id":"request-only-reviewer"})
         )?;
+        client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
         assert_eq!(
             relation_approved["data"]["id"], relation_draft,
             "{relation_approved}"
         );
+        let unbound_decision = stored_decision(&mut client, relation_draft)?;
+        assert_eq!(unbound_decision.0, None);
+        assert_eq!(unbound_decision.1.as_deref(), Some("approved"));
+        assert!(unbound_decision.2.is_some());
 
         let duplicate_left = Uuid::new_v4();
         let duplicate_right = Uuid::new_v4();
@@ -1460,6 +1519,20 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(seed["ok"], true, "{seed:#}");
 
+        assert_eq!(
+            stored_decision(&mut client, seed["data"]["id"].as_i64().unwrap())?,
+            (None, None, None)
+        );
+
+        let principal: String = client.query_one("select session_user::text", &[])?.get(0);
+        let binding = call_sql!(
+            client,
+            "kernel_bind_actor_membership",
+            json!({"principal_name": principal, "app_id": "draft_app", "customer_id": "tenant_a",
+                "actor_id": "second-reviewer", "actor_kind": "human", "role": "reviewer"})
+        )?;
+        assert_eq!(binding["ok"], true, "{binding}");
+
         // Record the agent runs referenced by agent-authored drafts in this test.
         for run_id in [
             "run-discard",
@@ -1507,6 +1580,7 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(draft_to_discard["ok"], true, "{draft_to_discard:#}");
         let discard_id = draft_to_discard["data"]["id"].as_i64().unwrap();
+        client.batch_execute("set kernel.actor_id='second-reviewer'")?;
         let discarded = call_sql!(
             client,
             "kernel_discard_draft_change_set",
@@ -1518,6 +1592,23 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             })
         )?;
         assert_eq!(discarded["ok"], true, "{discarded:#}");
+        let discarded_decision = stored_decision(&mut client, discard_id)?;
+        assert_eq!(discarded_decision.0.as_deref(), Some("second-reviewer"));
+        assert_eq!(discarded_decision.1.as_deref(), Some("discarded"));
+        assert!(discarded_decision.2.is_some());
+
+        client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
+        let replayed_discard = call_sql!(
+            client,
+            "kernel_discard_draft_change_set",
+            json!({"app_id": "draft_app", "customer_id": "tenant_a", "change_set_id": discard_id,
+                "reason": "An attempted correction"})
+        )?;
+        assert_eq!(replayed_discard, discarded);
+        assert_eq!(
+            stored_decision(&mut client, discard_id)?,
+            discarded_decision
+        );
         let listed_discarded = call_sql!(
             client,
             "kernel_list_draft_change_sets",
@@ -1530,6 +1621,9 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             .iter()
             .find(|item| item["id"].as_i64() == Some(discard_id))
             .expect("discarded draft listed");
+        assert_eq!(entry["actor_id"], "draft-reviewer");
+        assert_eq!(entry["source_kind"], "agent");
+        assert_eq!(entry["source_ref"], "run-discard");
         assert_eq!(entry["notes"], "Agent reasoning stays intact");
         assert_eq!(entry["discard_reason"], "Wrong target company");
         assert!(entry["replaced_by_change_set_id"].is_null());
@@ -1558,6 +1652,7 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(draft_to_replace["ok"], true, "{draft_to_replace:#}");
         let orig_id = draft_to_replace["data"]["id"].as_i64().unwrap();
+        client.batch_execute("set kernel.actor_id='second-reviewer'")?;
 
         let failed_replace = call_sql!(
             client,
@@ -1593,6 +1688,7 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         assert_eq!(orig_status, "draft");
         assert_eq!(orig_reason, None);
         assert_eq!(orig_replaced_by, None);
+        assert_eq!(stored_decision(&mut client, orig_id)?, (None, None, None));
 
         // 3. Atomic replacement succeeds, links replaced_by_change_set_id, and supports idempotent replay.
         let replace_payload = json!({
@@ -1626,8 +1722,17 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
             Some(orig_id)
         );
         assert!(replacement_id > orig_id);
+        let replaced_decision = stored_decision(&mut client, orig_id)?;
+        assert_eq!(replaced_decision.0.as_deref(), Some("second-reviewer"));
+        assert_eq!(replaced_decision.1.as_deref(), Some("replaced"));
+        assert!(replaced_decision.2.is_some());
+        assert_eq!(
+            stored_decision(&mut client, replacement_id)?,
+            (None, None, None)
+        );
 
-        // Exact idempotent replay returns the same receipt.
+        // Exact idempotent replay returns the same receipt for another authorized actor.
+        client.batch_execute("set kernel.actor_id='draft-reviewer'")?;
         let replayed = call_sql!(client, "kernel_replace_draft_change_set", replace_payload)?;
         assert_eq!(replayed, replaced);
 
@@ -1655,22 +1760,26 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         )?;
         assert_eq!(conflict["ok"], false, "{conflict:#}");
         assert_eq!(conflict["error"]["code"], "draft_status_conflict");
+        assert_eq!(stored_decision(&mut client, orig_id)?, replaced_decision);
 
-        let (orig_status, orig_notes, orig_reason, orig_replaced_by): (
-            String,
-            Option<String>,
-            Option<String>,
-            Option<i64>,
-        ) = client
+        let original_metadata: Value = client
             .query_one(
-                "select status, notes, discard_reason, replaced_by_change_set_id from change_set where id = $1",
+                "select jsonb_build_array(status, actor_id, source_kind, source_ref, notes, discard_reason, replaced_by_change_set_id) from change_set where id = $1",
                 &[&orig_id],
-            )
-            .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)))?;
-        assert_eq!(orig_status, "discarded");
-        assert_eq!(orig_notes.as_deref(), Some("Original proposal"));
-        assert_eq!(orig_reason.as_deref(), Some("Corrected company name"));
-        assert_eq!(orig_replaced_by, Some(replacement_id));
+            )?
+            .get(0);
+        assert_eq!(
+            original_metadata,
+            json!([
+                "discarded",
+                "draft-reviewer",
+                "agent",
+                "run-replace",
+                "Original proposal",
+                "Corrected company name",
+                replacement_id
+            ])
+        );
 
         // 4. Reusing a replacement's idempotency_key on a different pending draft fails with
         //    idempotency_conflict and leaves the competing original draft pending.

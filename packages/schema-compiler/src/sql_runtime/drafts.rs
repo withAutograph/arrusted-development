@@ -1413,7 +1413,11 @@ begin
     version_filter := kernel_draft_model_filter(model,''); record_filter := kernel_draft_model_filter(model,'r');
     execute format('update %I set stage=''discarded'' where change_set_id=$1 and app_id=$2 and customer_id=$3 and stage=''draft''%s', version_table, version_filter) using change_set_id, app_id, customer_id;
   end loop;
-  update change_set set status='discarded', discard_reason=reason where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
+  -- Keep the proposer intact. A tenant-only request can lack a bound reviewer.
+  update change_set set status='discarded', discard_reason=reason,
+    decision_outcome='discarded', decided_at=now(),
+    decided_by_actor_id=nullif(current_setting('kernel.actor_id', true), '')
+  where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
   -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
   perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
@@ -1556,7 +1560,8 @@ begin
   replacement_id := (apply_result->'data'->>'id')::bigint;
   replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
   update change_set
-  set replaced_by_change_set_id = replacement_id
+  -- Discard already captured the reviewer and time in this transaction.
+  set replaced_by_change_set_id = replacement_id, decision_outcome = 'replaced'
   where id = change_set_id
     and change_set.app_id = kernel_draft_api.app_id
     and change_set.customer_id = kernel_draft_api.customer_id;
@@ -2067,7 +2072,9 @@ begin
   end validate_write_once;
 
   applied_order := nextval('change_set_lifecycle_order_seq');
-  update change_set set status='mainline', applied_order=kernel_draft_api.applied_order, applied_at=now()
+  update change_set set status='mainline', applied_order=kernel_draft_api.applied_order, applied_at=now(),
+    decision_outcome='approved', decided_at=now(),
+    decided_by_actor_id=nullif(current_setting('kernel.actor_id', true), '')
   where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
   if not found then perform kernel_draft_fail('draft_status_conflict', format('draft change_set `%s` changed during approval', change_set_id)); end if;
   perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
