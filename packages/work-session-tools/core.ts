@@ -365,7 +365,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Reading record history",
     capability: read,
     description:
-      'Read a record\'s canonical field history (saved changes only). Entries preserve recorded enum labels, version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), reversal (stage "reverted" and reverted_by), and withheld values. Do not treat the first visible row as record creation.',
+      'Read a record\'s canonical field history (saved changes only). When available, enum history uses the recorded label as value and includes enum_value with option_id, event_label, and current_label (null when unavailable). Check active options before writing, since retired options can still have labels. Withheld entries have null value and omit enum_value. Entries preserve version_id, applied_at, deletion (tombstones_record), restoration (untombstones_record, or a reverted tombstone), and reversal (stage "reverted" and reverted_by). Do not treat the first visible row as record creation.',
     inputSchema: schema.object(
       {
         model: schema.model,
@@ -1789,12 +1789,22 @@ function createViews(labels: LabelIndex) {
     }),
     history: (model: DataModel, value: FieldHistoryEntry) => {
       const owner = labels.fieldById(model, value.field_id);
-      const enumLabel = value.enum_value?.event_label ?? value.enum_value?.current_label;
+      const enumValue = value.withheld ? undefined : value.enum_value;
+      const enumLabel = enumValue?.event_label ?? enumValue?.current_label;
       return {
         column: owner === undefined ? value.field_id : fieldHeader(owner),
         value: value.withheld
           ? null
           : (enumLabel ?? displayWire(labels, owner, value.value ?? null)),
+        ...(enumValue
+          ? {
+              enum_value: {
+                option_id: enumValue.option_id,
+                event_label: enumValue.event_label,
+                current_label: enumValue.current_label ?? null,
+              },
+            }
+          : {}),
         effective_start: value.effective_start,
         ...(value.effective_end === undefined ? {} : { effective_end: value.effective_end }),
         stage: value.stage,

@@ -660,8 +660,18 @@ test("chat history keeps event labels and restoration facts without exposing wit
   expect(result).toEqual({
     ok: true,
     data: [
-      { ...event, column: "Stage", value: "Planned" },
-      { ...event, column: "retired", value: "Planned" },
+      {
+        ...event,
+        column: "Stage",
+        value: "Planned",
+        enum_value: { option_id: "draft", event_label: "Planned", current_label: "Draft" },
+      },
+      {
+        ...event,
+        column: "retired",
+        value: "Planned",
+        enum_value: { option_id: "draft", event_label: "Planned", current_label: null },
+      },
       { ...event, column: "hidden", withheld: true, value: null },
       { ...event, column: "Owner", untombstones_record: true, value: null },
     ],

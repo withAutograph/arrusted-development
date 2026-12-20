@@ -940,6 +940,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         type HistoryRow = {
           column: string;
           value: unknown;
+          enum_value?: { option_id: string; event_label: string; current_label: string | null };
           effective_start: string;
           effective_end?: string | null;
           stage: string;
@@ -999,15 +1000,27 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         assert.equal(cs2Phase.effective_start, "2026-01-01");
         assert.notEqual(cs1Phase.version_id, cs2Phase.version_id);
         assert.equal(cs1Phase.value, "Draft");
+        assert.deepEqual(cs1Phase.enum_value, {
+          option_id: "draft",
+          event_label: "Draft",
+          current_label: "Draft",
+        });
         assert.equal(cs2Phase.value, "Done");
+        assert.deepEqual(cs2Phase.enum_value, {
+          option_id: "done",
+          event_label: "Done",
+          current_label: "Done",
+        });
 
         // Owner-conditioned grant reads Score on cs1 (owner="person") and withholds it on cs2 (owner="other").
         const cs1Score = rowFor(cs1.id, "Score")!;
         const cs2Score = rowFor(cs2.id, "Score")!;
         assert.equal(cs1Score.value, "10");
         assert.equal(cs1Score.withheld, undefined);
+        assert.equal("enum_value" in cs1Score, false);
         assert.equal(cs2Score.value, null);
         assert.equal(cs2Score.withheld, true);
+        assert.equal("enum_value" in cs2Score, false);
 
         // Deletion restored by reverting the tombstone carries tombstones_record, stage="reverted", reverted_by.
         const restoredDelete = rowFor(cs3.id, "Owner")!;

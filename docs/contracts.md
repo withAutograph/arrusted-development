@@ -1290,12 +1290,17 @@ decoded `field_history` entries without issuing extra queries or widening
 disclosure. Each entry keeps the per-field array shape and column header,
 resolves non-withheld enum values from `enum_value.event_label` (falling back
 to `current_label` and then the current definition) so renamed or retired
-options retain their recorded label, keeps `value: null` with `withheld: true`
-on withheld entries, and preserves `version_id`, `applied_at` (when present),
-`reverted_by` (when present), `tombstones_record` (when true), and
-`untombstones_record` (when true). It preserves `actor_id` only as returned by
-the kernel, omits `notes` and `source_ref`, and never infers record creation
-from the first visible entry.
+options retain their recorded label. When hydrated metadata is available on a
+readable enum entry, the tool returns `enum_value` with the stable `option_id`,
+the recorded `event_label`, and the `current_label` (explicitly null when
+unavailable). A retired option can still have a current label. Check the
+active schema before using an option in a new write. Other entries omit
+`enum_value`, and withheld entries keep
+`value: null` with `withheld: true`. The tool preserves `version_id`,
+`applied_at` (when present), `reverted_by` (when present), `tombstones_record`
+(when true), and `untombstones_record` (when true). It preserves `actor_id`
+only as returned by the kernel, omits `notes` and `source_ref`, and never
+infers record creation from the first visible entry.
 
 Do not make a second field-change store the canonical truth. A denormalized cache or materialized read projection can be added later only if profiling proves it is needed; user-side SQL projection (`SELECT cols`) on the read surface is a different concept and is first-class.
 
