@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorkChange,
+  WorkDeletion,
   WorkEntriesPage,
   WorkJson,
   WorkRule,
@@ -195,6 +196,7 @@ export function useCanvasSession(
         operation: "get",
         session_id: sessionId,
         overlay: false,
+        include_deletions: true,
       });
       const entries: WorkChange[] = [];
       let consistent = true;
@@ -493,6 +495,7 @@ export function useCanvasSession(
     [shown],
   );
   const pending = useMemo(() => shown?.entries ?? [], [shown]);
+  const deletions = shown?.header.deletions ?? [];
   const groups = useMemo(() => groupByTurn(pending), [pending]);
   // Grid layouts show the placement their order and spans derive.
   const layout = useMemo(
@@ -524,6 +527,7 @@ export function useCanvasSession(
     generation: current.generation,
     /** The staged entries. */
     entries: pending,
+    deletions,
     groups,
     rules,
     threads,
@@ -556,12 +560,14 @@ export function useCanvasSession(
      * Staged targets counted before their stage settles: the entries plus the
      * targets of stages in flight that are not staged yet.
      */
-    stagedCount: new Set([
-      ...pending.map(targetKey),
-      ...inFlight
-        .filter((key) => key.startsWith(`${sessionId}:`))
-        .map((key) => key.slice(sessionId.length + 1)),
-    ]).size,
+    stagedCount:
+      deletions.length +
+      new Set([
+        ...pending.map(targetKey),
+        ...inFlight
+          .filter((key) => key.startsWith(`${sessionId}:`))
+          .map((key) => key.slice(sessionId.length + 1)),
+      ]).size,
     /**
      * "Restore yours": stages again, as the user, the value the agent's
      * entry replaced. Refused when the entry changed since it was shown.
@@ -622,7 +628,10 @@ export function useCanvasSession(
      */
     discardTurn: (turnId: string) =>
       edit({ operation: "discard_turn", turn_id: turnId }, touchedPatch),
-    /** Discard every change the agent staged, as they stand. */
+    /** Undo only the deletion in the session snapshot this control rendered. */
+    undoDeletion: ({ model_id, record_id }: WorkDeletion) =>
+      send({ operation: "unstage_delete", model_id, record_id }, shown?.header.revision),
+    /** Discard the agent’s staged field changes when no agent deletions remain. */
     discardAgent: () => edit({ operation: "discard_source", source: "agent" }, touchedPatch),
     ruleCreate: (ruleId: string, rule: WorkRule) =>
       send({ operation: "rule_create", rule_id: ruleId, rule }),
@@ -708,6 +717,9 @@ export function useCanvasSession(
       const outcome = await send(
         {
           operation: "save",
+          ...(deletions.length > 0 && shown?.header.revision === revision
+            ? { include_deletions: true }
+            : {}),
           ...(confirmed_stale.length === 0 ? {} : { confirmed_stale }),
         },
         at,

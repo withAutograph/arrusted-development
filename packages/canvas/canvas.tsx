@@ -198,6 +198,7 @@ function CanvasBody({
       {client.drafts === undefined || draftsUnsupported ? (
         <CanvasView
           canDraft={canDraft}
+          publishedClient={client}
           client={reads}
           draftsUnsupported={draftsUnsupported}
           openThread={openThread}
@@ -213,6 +214,7 @@ function CanvasBody({
       ) : (
         <ReviewingCanvasView
           canDraft={canDraft}
+          publishedClient={client}
           client={reads}
           drafts={client.drafts}
           showDrafts={showDrafts}
@@ -257,6 +259,7 @@ const sessionModelIds = (units: readonly CanvasUnit[]) => [
 ];
 
 type ViewProps = {
+  publishedClient: CanvasClient;
   canDraft: boolean;
   client: CanvasClient;
   session: CanvasSession;
@@ -284,6 +287,7 @@ function ReviewingCanvasView(props: ViewProps & { drafts: CanvasDrafts }) {
 }
 
 function CanvasView({
+  publishedClient,
   canDraft,
   client,
   session,
@@ -467,7 +471,7 @@ function CanvasView({
   const beforeSave = (revision: number) => {
     if (hidden?.revision === revision) return true;
     const unseen = session.entries.filter((entry) => !shown(entry));
-    if (unseen.length === 0) return true;
+    if (unseen.length === 0 && session.deletions.length === 0) return true;
     setPane("staged");
     setStagedFocus(unseen);
     setHidden({ revision, entries: unseen });
@@ -775,7 +779,10 @@ function CanvasView({
 
   const thread = session.threads.find((item) => item.id === openThread) ?? null;
   const threadAnchorRef = useThreadAnchor(thread, root, centre);
-  const pulse = useArrivalPulse(session.entries.length, pane === "staged");
+  const pulse = useArrivalPulse(
+    session.entries.length + session.deletions.length,
+    pane === "staged",
+  );
   const paneOpen = (id: Pane) => (open: boolean) => openPane(open ? id : null);
   const commentMode = useCommentMode();
   /** What is unsaved, as a pill that opens the log of those changes. */
@@ -795,12 +802,14 @@ function CanvasView({
       onOpenChange={paneOpen("staged")}
     >
       <StagedLog
+        publishedClient={publishedClient}
         client={client}
         focus={stagedFocus}
         impact
         hidden={
           hidden?.revision === session.revision
-            ? session.entries.filter((entry) =>
+            ? session.deletions.length +
+              session.entries.filter((entry) =>
                 hidden.entries.some((item) => entryKey(item) === entryKey(entry)),
               ).length
             : 0
@@ -858,7 +867,7 @@ function CanvasView({
             )}
           </span>
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
-            {canDraft ? (
+            {canDraft && session.deletions.length === 0 ? (
               <AsOfDatePill
                 size="sm"
                 value={asOf}
@@ -873,6 +882,9 @@ function CanvasView({
             ) : (
               <span className="whitespace-nowrap text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
                 As of <time dateTime={asOf}>{asOf}</time>
+                {canDraft && session.deletions.length > 0
+                  ? " · Save or undo deletions to change date"
+                  : null}
               </span>
             )}
           </span>
@@ -1093,7 +1105,7 @@ function CanvasView({
       </div>
       {review === null || !reviewing ? null : (
         <ReviewSurface
-          client={client}
+          client={publishedClient}
           controller={review.controller}
           drafts={review.drafts}
           session={session}

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { WorkChange, WorkTarget } from "@autograph/generated-app-runtime/data";
+import type { WorkChange, WorkDeletion, WorkTarget } from "@autograph/generated-app-runtime/data";
 import { Button, Modal, Tag, cx, focusRing, useToast } from "@autograph/components";
 import { Undo } from "@autograph/icons";
 import type { CanvasClient } from "./client";
 import { ImpactStrip } from "./impact-strip";
 import { Provenance, replacedYours, ruleNote } from "./provenance";
+import { useRecordNames as usePublishedRecordNames } from "./record-names";
 import {
   entryLabel,
   formatTime,
@@ -170,6 +171,80 @@ export function StagedEntry(props: {
   );
 }
 
+const shortRecordId = (id: string) => id.slice(-8);
+
+function StagedDeletion({
+  deletion,
+  model,
+  record,
+  settled,
+  recordRef,
+  focused,
+  busy,
+  onUndo,
+}: {
+  deletion: WorkDeletion;
+  model: string;
+  record: string | undefined;
+  settled: boolean;
+  recordRef: string;
+  focused: boolean;
+  busy: boolean;
+  onUndo?: () => void;
+}) {
+  const problem = deletion.gone
+    ? "Record removed"
+    : deletion.stale
+      ? "Changed since staging"
+      : null;
+  return (
+    <li
+      className={cx(
+        "-mx-[var(--space-2)] flex items-start gap-[var(--space-2)] rounded-[var(--radius-control)] px-[var(--space-2)] py-[var(--space-2)]",
+        focused && "bg-[var(--color-bg-selected)]",
+      )}
+      data-focused={focused ? "" : undefined}
+      data-gone={deletion.gone}
+      data-staged-deletion
+      data-stale={deletion.stale ? "" : undefined}
+    >
+      <div className="flex min-w-[var(--space-0)] flex-1 flex-col gap-[var(--space-0-5)]">
+        <EntryName header={model} record={record ?? (settled ? "Record name unavailable" : "…")} />
+        <div className="flex flex-wrap items-baseline gap-x-[var(--space-2)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
+          <span title={deletion.record_id}>Record ID {recordRef}</span>
+          <span>{deletion.author_kind === "agent" ? "By the agent" : "By you"}</span>
+          <time dateTime={deletion.updated_at}>{formatTime(deletion.updated_at)}</time>
+          <span>
+            As of <time dateTime={deletion.as_of}>{deletion.as_of}</time>
+          </span>
+        </div>
+        {deletion.note ? (
+          <span className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
+            {deletion.note}
+          </span>
+        ) : null}
+        {problem === null ? null : (
+          <div>
+            <Tag label={problem} tone={deletion.gone ? "red" : "amber"} />
+          </div>
+        )}
+      </div>
+      {onUndo === undefined ? null : (
+        <Button
+          aria-label={`Undo deletion for ${record ?? model} (${recordRef})`}
+          disabled={busy}
+          intent="ghost"
+          leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
+          size="xs"
+          onClick={onUndo}
+        >
+          Undo
+        </Button>
+      )}
+    </li>
+  );
+}
+
 /**
  * The staged-change log, as the top bar's Staged changes pane: every staged
  * entry, agent turns by time then "Your edits". Choosing an entry shows its
@@ -178,6 +253,8 @@ export function StagedEntry(props: {
  */
 export function StagedLog(props: {
   client: CanvasClient;
+  /** Reads canonical names when the displayed client also overlays pending drafts. */
+  publishedClient?: CanvasClient;
   session: CanvasSession;
   /** Shows an entry's cell on the canvas; entries are plain text without it. */
   onShow?: (entry: WorkChange) => void;
@@ -188,8 +265,19 @@ export function StagedLog(props: {
   /** Shows the staged changes' impact under the summary, named with the log's own names. */
   impact?: boolean;
 }) {
-  const { client, session, onShow, focus, hidden = 0, impact = false } = props;
+  const {
+    client,
+    publishedClient = client,
+    session,
+    onShow,
+    focus,
+    hidden = 0,
+    impact = false,
+  } = props;
   const canDraft = client.drafts?.canDraft !== false;
+  const { deletions } = session;
+  const count = session.entries.length + deletions.length;
+  const hasBlockedDeletion = deletions.some((deletion) => deletion.stale || deletion.gone);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -199,21 +287,42 @@ export function StagedLog(props: {
     generation: session.generation,
     entries: session.entries,
   });
+  const deletionNames = usePublishedRecordNames(
+    publishedClient,
+    session,
+    deletions.map(({ model_id, record_id }) => [model_id, { type: "record_id", value: record_id }]),
+    { overlay: false },
+  );
+  const shortIds = new Map<string, number>();
+  for (const deletion of deletions) {
+    const id = shortRecordId(deletion.record_id);
+    shortIds.set(id, (shortIds.get(id) ?? 0) + 1);
+  }
   const focused = useMemo(() => new Set((focus ?? []).map(entryKey)), [focus]);
   const list = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (focused.size === 0) return;
+    if (focused.size === 0 && hidden === 0) return;
     list.current
       ?.querySelector<HTMLElement>("[data-focused]")
       ?.scrollIntoView?.({ block: "nearest" });
-  }, [focused]);
+  }, [focused, hidden]);
   /** What discarding the agent's changes removes: everything it staged, pulled proposals included. */
   const agentCount = session.entries.filter((entry) => entry.source === "agent").length;
+  const agentDeletions = deletions.filter((deletion) => deletion.source === "agent").length;
+  const agentTotal = agentCount + agentDeletions;
+  const deletionTurns = new Set(deletions.map((deletion) => deletion.turn_id));
   const pulledCount = session.entries.filter(
     (entry) => entry.source === "agent" && entry.turn_id === undefined,
   ).length;
   /** The user's own staged values; pulled proposals count as the agent's, as Discard treats them. */
-  const yours = session.entries.length - agentCount;
+  const yours = count - agentTotal;
+  const canConfirm =
+    canDraft &&
+    confirming !== null &&
+    (confirming.kind === "turn"
+      ? !deletionTurns.has(confirming.group.turn_id ?? undefined)
+      : agentDeletions === 0);
+  if (confirming !== null && !canConfirm) setConfirming(null);
   const groups = useMemo(() => {
     let turns = 0;
     return session.groups.map((group) => ({
@@ -239,7 +348,7 @@ export function StagedLog(props: {
     }
   };
   const confirm = async () => {
-    if (confirming === null) return;
+    if (confirming === null || !canConfirm) return;
     const outcome =
       confirming.kind === "turn"
         ? await run(
@@ -263,11 +372,11 @@ export function StagedLog(props: {
         <h2 className="m-[var(--space-0)] shrink-0 whitespace-nowrap text-[length:var(--text-control-md)] font-[var(--font-weight-semibold)] text-[var(--color-text-primary)]">
           Unsaved changes
         </h2>
-        <Tag label={session.entries.length} tone={session.entries.length > 0 ? "blue" : "gray"} />
-        {session.entries.length > 0 ? (
+        <Tag label={count} tone={count > 0 ? "blue" : "gray"} />
+        {count > 0 ? (
           <span className="ml-auto min-w-[var(--space-0)] truncate text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
             {[
-              agentCount > 0 ? `${agentCount} by the agent` : null,
+              agentTotal > 0 ? `${agentTotal} by the agent` : null,
               yours > 0 ? `${yours} yours` : null,
             ]
               .filter((part) => part !== null)
@@ -280,21 +389,25 @@ export function StagedLog(props: {
           <ImpactStrip client={client} names={names} session={session} />
         </div>
       ) : null}
-      {hidden > 0 ? (
+      {hidden > 0 || hasBlockedDeletion ? (
         <div
           className="border-b border-[var(--color-border-subtle)] bg-[var(--color-status-warning-bg)] px-[var(--space-4)] py-[var(--space-2-5)] text-[length:var(--text-control-sm)] leading-[var(--leading-body)] text-[var(--color-status-warning-ink)]"
-          data-hidden-warning={hidden}
+          data-hidden-warning={hidden > 0 ? hidden : undefined}
           role="status"
         >
           <span className="font-[var(--font-weight-semibold)]">
-            {plural(hidden, "unsaved change")} not shown on canvas — review
+            {hidden > 0
+              ? `${plural(hidden, "unsaved change")} not shown on canvas — review`
+              : "Pending deletions need attention"}
           </span>
           <span className="block text-[length:var(--text-caption)]">
-            They are marked below. Save again to save every unsaved change.
+            {hasBlockedDeletion
+              ? "Save is blocked until deletions for changed or removed records are undone."
+              : "They are marked below. Save again to save every unsaved change."}
           </span>
         </div>
       ) : null}
-      {session.entries.length === 0 ? (
+      {count === 0 ? (
         <p className="m-[var(--space-0)] px-[var(--space-4)] py-[var(--space-4)] text-[length:var(--text-control-sm)] text-[var(--color-text-muted)]">
           No unsaved changes. Edits you or the agent make show here until you Save.
         </p>
@@ -316,7 +429,7 @@ export function StagedLog(props: {
                     {agent ? `${formatTime(group.at)} · ` : ""}
                     {plural(group.entries.length, "change")}
                   </span>
-                  {agent && canDraft ? (
+                  {agent && canDraft && !deletionTurns.has(group.turn_id ?? undefined) ? (
                     <Button
                       className="ml-auto shrink-0 whitespace-nowrap"
                       disabled={busy}
@@ -352,9 +465,53 @@ export function StagedLog(props: {
               </div>
             );
           })}
+          {deletions.length > 0 ? (
+            <div>
+              <div className="sticky top-[var(--space-0)] z-[1] flex flex-wrap items-center gap-x-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] pb-[var(--space-1-5)] pt-[var(--space-3)]">
+                <span className="text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-secondary)]">
+                  Delete record
+                </span>
+                {canDraft ? (
+                  <span className="text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                    Undo removes the pending deletion.
+                  </span>
+                ) : null}
+              </div>
+              <ul
+                aria-label="Pending deletions"
+                className="m-[var(--space-0)] list-none divide-y divide-[var(--color-border-subtle)] p-[var(--space-0)]"
+              >
+                {deletions.map((deletion) => {
+                  const { model_id, record_id } = deletion;
+                  const shortId = shortRecordId(record_id);
+                  return (
+                    <StagedDeletion
+                      busy={busy}
+                      deletion={deletion}
+                      focused={hidden > 0}
+                      key={JSON.stringify([model_id, record_id])}
+                      model={names.labels.modelLabel(model_id)}
+                      record={deletionNames(model_id, record_id)}
+                      recordRef={shortIds.get(shortId) === 1 ? shortId : record_id}
+                      settled={deletionNames.settled(model_id, record_id)}
+                      onUndo={
+                        canDraft
+                          ? () =>
+                              void run(
+                                () => session.undoDeletion(deletion),
+                                "Undid the pending deletion",
+                              )
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
         </div>
       )}
-      {canDraft && agentCount > 0 ? (
+      {canDraft && agentCount > 0 && agentDeletions === 0 ? (
         <div className="flex justify-end border-t border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-2)]">
           <Button
             disabled={busy}
@@ -377,7 +534,7 @@ export function StagedLog(props: {
             </Button>
           </div>
         }
-        open={canDraft && confirming !== null}
+        open={canConfirm}
         size="sm"
         title={
           confirming?.kind === "turn"

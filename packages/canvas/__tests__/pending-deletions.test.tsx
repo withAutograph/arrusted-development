@@ -1,0 +1,217 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type {
+  WorkDeletion,
+  WorkSessionRequest,
+  WorkSessionResult,
+} from "@autograph/generated-app-runtime/data";
+import { expect, test, vi } from "vite-plus/test";
+
+import { Canvas } from "../canvas";
+import type { CanvasClient } from "../client";
+import { edit, ids, memory, num, text } from "./fixture";
+
+const asOf = "2026-10-01";
+const modelId = "m_person";
+const cyScore = { model_id: modelId, record_id: ids.cy, field_id: "f_score", value: num("42") };
+
+function deletion(recordId: string, note: string, stale = false): WorkDeletion {
+  return {
+    model_id: modelId,
+    record_id: recordId,
+    base_version: ids.turn1,
+    as_of: asOf,
+    source: "agent",
+    actor_id: "agent",
+    author_principal: "agent",
+    author_kind: "agent",
+    turn_id: ids.turn1,
+    note,
+    created_at: "2026-10-02T12:00:00Z",
+    updated_at: "2026-10-02T12:00:00Z",
+    stale,
+    current_version: stale ? ids.turn2 : ids.turn1,
+  };
+}
+
+/** Adds the deletion wire projection around the unchanged memory client. */
+function pendingDeletions(initial: WorkDeletion[]) {
+  const scenario = memory({ drafts: true, canApprove: false });
+  const base = scenario.client;
+  const header = () => base.session.request({ operation: "get", ...edit(), overlay: false });
+  const calls: WorkSessionRequest[] = [];
+  let pending = initial;
+  const client: CanvasClient = {
+    ...base,
+    session: {
+      async request<R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>> {
+        calls.push(input);
+        if (input.operation === "get" && input.overlay === false && input.include_deletions) {
+          const snapshot = await header();
+          return { ...snapshot, deletions: pending } as WorkSessionResult<R>;
+        }
+        if (input.operation === "unstage_delete") {
+          const removed = { model_id: input.model_id, record_id: input.record_id };
+          const previous = pending;
+          pending = pending.filter(
+            (row) => row.model_id !== input.model_id || row.record_id !== input.record_id,
+          );
+          try {
+            // Advance the real session so its guard and paged edits share the projection's revision.
+            const { revision } = await base.session.request({
+              ...input,
+              operation: "pin",
+              pinned: false,
+            });
+            return { revision, removed: [removed] } as WorkSessionResult<R>;
+          } catch (error) {
+            pending = previous;
+            throw error;
+          }
+        }
+        if (input.operation === "save" && pending.length > 0) {
+          expect(input.include_deletions).toBe(true);
+          const previous = pending;
+          pending = [];
+          try {
+            return await base.session.request(input);
+          } catch (error) {
+            pending = previous;
+            throw error;
+          }
+        }
+        return base.session.request(input);
+      },
+    },
+  };
+  return { ...scenario, client, calls, header, base };
+}
+
+const paneName = "Unsaved changes";
+const saveCalls = (calls: readonly WorkSessionRequest[]) =>
+  calls.filter((input) => input.operation === "save");
+
+test("undoes only the stale deletion and saves the reviewed deletion with the unrelated edit", async () => {
+  const { base, client, calls, header, saves } = pendingDeletions([
+    deletion(ids.ada, "Duplicate entry", true),
+    deletion(ids.bo, "Superseded entry"),
+  ]);
+  await base.session.request({ operation: "stage", ...edit(), changes: [cyScore] });
+  const beforeUndo = (await header()).revision;
+  const user = userEvent.setup();
+  render(<Canvas client={client} sessionId={ids.session} />);
+
+  const pill = await screen.findByRole("button", { name: "Unsaved changes, 3" });
+  expect(screen.getByRole("button", { name: "Save 3 changes" })).toBeDisabled();
+  expect(saveCalls(calls)).toEqual([]);
+
+  await user.click(pill);
+  const pane = within(await screen.findByRole("dialog", { name: paneName }));
+  const deletions = within(pane.getByRole("list", { name: "Pending deletions" }));
+  expect(pane.getByText("Delete record")).toBeVisible();
+  expect(deletions.getByText("Changed since staging")).toBeVisible();
+  expect(deletions.getByText("Duplicate entry")).toBeVisible();
+  await user.click(await deletions.findByRole("button", { name: /Undo deletion for Ada/u }));
+
+  expect(calls.filter((input) => input.operation === "unstage_delete")).toEqual([
+    {
+      operation: "unstage_delete",
+      session_id: ids.session,
+      expected_revision: beforeUndo,
+      request_id: expect.any(String),
+      model_id: modelId,
+      record_id: ids.ada,
+    },
+  ]);
+  const remaining = await screen.findByRole("button", { name: "Unsaved changes, 2" });
+  expect(deletions.queryByText("Duplicate entry")).toBeNull();
+  expect(deletions.getByText("Superseded entry")).toBeVisible();
+  const { entries } = await base.session.request({ operation: "entries", ...edit() });
+  expect(entries).toMatchObject([cyScore]);
+
+  await user.click(remaining);
+  expect(screen.queryByRole("dialog", { name: paneName })).toBeNull();
+  const save = screen.getByRole("button", { name: "Save 2 changes" });
+  await user.click(save);
+  expect(await screen.findByRole("dialog", { name: paneName })).toBeVisible();
+  expect(await screen.findByText(/2 unsaved changes not shown on canvas/u)).toBeVisible();
+  expect(saveCalls(calls)).toEqual([]);
+  await user.click(save);
+
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saveCalls(calls)).toMatchObject([
+    { operation: "save", expected_revision: beforeUndo + 1, include_deletions: true },
+  ]);
+  expect(saves[0]?.entries).toMatchObject([cyScore]);
+  await screen.findByRole("button", { name: paneName });
+});
+
+test("an unseen revision between Save clicks needs another inspection", async () => {
+  const { base, client, calls, header, saves } = pendingDeletions([
+    deletion(ids.bo, "Superseded entry"),
+  ]);
+  const user = userEvent.setup();
+  render(<Canvas client={client} sessionId={ids.session} />);
+
+  await screen.findByRole("button", { name: "Unsaved changes, 1" });
+  await user.click(screen.getByRole("button", { name: "Save 1 change" }));
+  const pane = within(await screen.findByRole("dialog", { name: paneName }));
+  expect(await pane.findByText(/1 unsaved change not shown on canvas/u)).toBeVisible();
+  expect(saveCalls(calls)).toEqual([]);
+
+  await act(() => base.session.request({ operation: "stage", ...edit(), changes: [cyScore] }));
+  const save = await screen.findByRole("button", { name: "Save 2 changes" });
+  const reviewed = (await header()).revision;
+  await user.click(save);
+  expect(await screen.findByText(/2 unsaved changes not shown on canvas/u)).toBeVisible();
+  expect(saveCalls(calls)).toEqual([]);
+
+  await user.click(save);
+  await waitFor(() => expect(saves).toHaveLength(1));
+  expect(saveCalls(calls)).toMatchObject([
+    { expected_revision: reviewed, include_deletions: true },
+  ]);
+  await screen.findByRole("button", { name: paneName });
+});
+
+test("a viewer can inspect a deletion-only proposal and its published record name", async () => {
+  const { client, calls, seedDraft } = pendingDeletions([deletion(ids.bo, "Superseded entry")]);
+  seedDraft({
+    actorId: "another-person",
+    changes: [
+      { model_id: modelId, record_id: ids.bo, field_id: "f_name", value: text("Pending Bo") },
+    ],
+  });
+  const list = vi.spyOn(client.data, "list");
+  render(
+    <Canvas
+      client={{ ...client, drafts: { ...client.drafts!, canDraft: false } }}
+      sessionId={ids.session}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Unsaved changes, 1" }));
+
+  const pane = within(await screen.findByRole("dialog", { name: paneName }));
+  const deletions = within(pane.getByRole("list", { name: "Pending deletions" }));
+  expect(await deletions.findByText("Bo")).toBeVisible();
+  expect(deletions.getByText("Person")).toBeVisible();
+  expect(deletions.getByText("By the agent")).toBeVisible();
+  expect(deletions.getByText(asOf)).toBeVisible();
+  expect(deletions.getByText("Superseded entry")).toBeVisible();
+  expect(deletions.queryByText("Pending Bo")).toBeNull();
+  expect(deletions.queryByRole("button", { name: /Undo/u })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Save/u })).toBeNull();
+  expect(list).toHaveBeenCalledWith(modelId, {
+    asOf,
+    select: ["id", "name"],
+    where: [{ field: "id", op: "in", value: [ids.bo] }],
+    limit: 1,
+  });
+  expect(calls).toContainEqual({
+    operation: "get",
+    ...edit(),
+    overlay: false,
+    include_deletions: true,
+  });
+});
