@@ -227,17 +227,18 @@ $kernel$;
 -- A published diff and its read authorization must see the same predecessor.
 -- Null order means a live comparison (draft preview or a write decision).
 create or replace function kernel_draft_visible_at_order(
-  version_stage text, publication change_set, event_order bigint
+  version_stage text, publication_status text, publication_order bigint, event_order bigint,
+  publication_id bigint, publication_app text, publication_customer text
 )
 returns boolean language sql stable security invoker set search_path from current
 as $kernel$
-  select publication.status = 'mainline' and publication.applied_order is not null
-    and (event_order is null or publication.applied_order <= event_order)
+  select publication_status = 'mainline' and publication_order is not null
+    and (event_order is null or publication_order <= event_order)
     and (version_stage = 'mainline' or (
       version_stage = 'reverted' and event_order is not null and exists (
         select 1 from change_set undo
-        where undo.app_id = publication.app_id and undo.customer_id = publication.customer_id
-          and undo.source_kind = 'revert' and undo.source_ref = publication.id::text
+        where undo.app_id = publication_app and undo.customer_id = publication_customer
+          and undo.source_kind = 'revert' and undo.source_ref = publication_id::text
           and undo.status = 'mainline' and undo.applied_order > event_order
       )
     ))
@@ -361,7 +362,7 @@ begin
       execute format(
         'select to_jsonb(v) from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
         'where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.effective_start <= $4%s ' ||
-        'and ((kernel_draft_visible_at_order(v.stage, vcs, $9) and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
+        'and ((kernel_draft_visible_at_order(v.stage, vcs.status, vcs.applied_order, $9, vcs.id, vcs.app_id, vcs.customer_id) and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
         '  or ($8::boolean and v.change_set_id=$6 and %s and (v.effective_start < $4 or (v.effective_start = $4 and $7::boolean and not v.tombstones_record)))) ' ||
         'order by v.effective_start desc, v.tombstones_record desc, v.untombstones_record desc, case when v.change_set_id=$6 then 1 else 0 end desc, coalesce(vcs.applied_order, vcs.created_order) desc, v.id desc limit 1',
         version_table,
