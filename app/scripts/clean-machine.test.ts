@@ -427,6 +427,13 @@ async function verifyFirstRun(
       .waitFor();
 
     await page.reload();
+    const showDrafts = page.getByRole("checkbox", { name: "Show drafts" });
+    await showDrafts.check();
+    const pendingTitle = page.getByRole("gridcell").filter({ hasText: draftTitle });
+    await pendingTitle.waitFor();
+    await showDrafts.uncheck();
+    await pendingTitle.waitFor({ state: "hidden" });
+    await titleCell(updated).waitFor();
     await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
     await page
       .locator("[data-review-surface]")

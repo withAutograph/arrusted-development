@@ -35,9 +35,10 @@ Vercel. Use `.env.example` for remaining runtime settings.
 
 Compile and check the app, run `migrate` as the owner, and set
 `APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
-never open on a reachable URL. Provision the starter owner offline with
+never open on a reachable URL. For the generated starter policy, provision the owner offline with
 `bun run people add <email> --org <appId> --role approver`. Omit `--role approver`
-for teammates who should submit drafts. For custom policies use the roles declared
-in your schema. Replace `<appId>` with `organizationId` from `app/data/auth.ts`.
+for teammates who should submit drafts. If the schema has no authorization
+policy, omit `--role` for everyone, including the owner. For custom policies,
+use roles declared in your schema. Replace `<appId>` with `organizationId` from `app/data/auth.ts`.
 The command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
