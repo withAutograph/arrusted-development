@@ -2,9 +2,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileSchema } from "../../../generated-app-runtime/compile-schema";
+import {
+  compileSchema,
+  type CompiledSchemaResult,
+} from "../../../generated-app-runtime/compile-schema";
 import { runCreateCli } from "./create";
-import type { DataDefinition } from "./data";
 import {
   identityMode,
   migrate,
@@ -52,6 +54,62 @@ function detectGitProvenance(cwd: string): { sourceCommit: string; sourceDirty: 
     // Consumer directory may not have an initialized git commit yet.
   }
   return { sourceCommit: "local-workspace", sourceDirty: explicitDirty };
+}
+
+type CompiledGrant = {
+  model: string;
+  operations: string[];
+  read_fields: string[];
+  write_fields: string[];
+};
+
+function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | undefined {
+  const artifact = JSON.parse(
+    readFileSync(path.join(compiled.directory, "app-artifact.json"), "utf8"),
+  ) as {
+    schema: { app_id: string; customer_id: string; version: string };
+    extras: { authorization_policy?: { grants: CompiledGrant[] } };
+  };
+  const { schema, extras } = artifact;
+  if (
+    schema.app_id !== compiled.app ||
+    schema.customer_id !== compiled.customerId ||
+    schema.version !== compiled.version
+  ) {
+    return;
+  }
+  const policy = extras.authorization_policy;
+  if (!policy) {
+    return "Warning: The manifest has no authorization policy. Tenant isolation still applies. Add an authorization block to enforce model, field, and record permissions within each tenant.";
+  }
+
+  // Count possible read coverage across the whole declared policy. Membership
+  // and record predicates are evaluated by the kernel for each actual write.
+  const models = new Map<string, { read: Set<string>; write: Set<string> }>();
+  for (const grant of policy.grants) {
+    const fields = models.get(grant.model) ?? { read: new Set<string>(), write: new Set<string>() };
+    models.set(grant.model, fields);
+    if (grant.operations.includes("read")) {
+      for (const field of grant.read_fields) fields.read.add(field);
+    }
+    const writesFields = grant.operations.includes("create") || grant.operations.includes("update");
+    if (writesFields || grant.operations.includes("delete")) fields.write.add("$id");
+    if (writesFields) {
+      for (const field of grant.write_fields) fields.write.add(field);
+    }
+  }
+
+  const uncovered: string[] = [];
+  for (const [model, { read, write }] of models) {
+    // An unreadable identity blocks all ordinary writes on this model.
+    const missing =
+      write.has("$id") && !read.has("$id")
+        ? ["$id"]
+        : [...write].filter((field) => !read.has(field)).sort();
+    if (missing.length) uncovered.push(`${model} (${missing.join(", ")})`);
+  }
+  if (!uncovered.length) return undefined;
+  return `Warning: No declared read grant covers ${uncovered.sort().join(", ")}. Ordinary writes that require those fields cannot succeed under this policy.`;
 }
 
 export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promise<void> {
@@ -143,14 +201,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
     });
     console.log(`Compiled ${compiled.app} ${compiled.version} into ${compiled.directory}`);
     try {
-      const manifest = JSON.parse(
-        readFileSync(path.join(compiled.directory, "operation-manifest.json"), "utf8"),
-      ) as Pick<DataDefinition, "schemaVersion" | "capabilities">;
-      if (manifest.schemaVersion === compiled.version && !manifest.capabilities?.authorization) {
-        console.warn(
-          "Warning: The manifest has no authorization policy. Tenant isolation still applies. Add an authorization block to enforce model, field, and record permissions within each tenant.",
-        );
-      }
+      const warning = compileAuthorizationWarning(compiled);
+      if (warning) console.warn(warning);
     } catch {
       // An unavailable diagnostic must not change a successful compile's exit status.
     }
