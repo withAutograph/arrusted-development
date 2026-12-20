@@ -332,7 +332,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
 test("MCP proposals return review input and never invoke a canonical write", async () => {
   const { createWorkSessionToolCore } = await import("../core");
   const { header, sessionId } = await import("./fixture");
-  const fake = fakeContext(() => ({ ...header, as_of: "2026-11-19", overlay: [] }));
+  const fake = fakeContext(() => ({ ...header, as_of: "2026-11-19" }));
   const core = createWorkSessionToolCore(uniqueDefinition);
   for (const [id, args] of [
     ["propose_records", { rows: [{ values: { Owner: "Jane" } }] }],
@@ -360,7 +360,11 @@ test("MCP proposals return review input and never invoke a canonical write", asy
   }
   expect(
     fake.calls.every(
-      (call) => call.operation === "kernel_work_session" && call.input.operation === "get",
+      (call) =>
+        call.operation === "kernel_work_session" &&
+        call.input.operation === "get" &&
+        call.input.overlay === false &&
+        call.input.include_deletions !== true,
     ),
   ).toBe(true);
 });
