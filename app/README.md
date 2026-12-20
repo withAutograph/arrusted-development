@@ -102,7 +102,7 @@ executes every section list query using the restricted runtime login.
 `MIGRATION_DATABASE_URL` is scrubbed before the app server starts.
 
 The migration stores normalized schema, checksum, source commit, timestamp and
-restore-point identity in `autograph_applied_schema`. Undo restores data and that
+restore-point identity in `kernel_applied_schema`. Undo restores data and that
 record together and prints the source commit to revert. It preserves current
 Auth tables (users, accounts/passwords, sessions, memberships and OAuth grants),
 and re-syncs the kernel membership projection using current runtime bindings.

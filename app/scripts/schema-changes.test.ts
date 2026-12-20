@@ -353,7 +353,7 @@ suite(
     ).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Round trip" })]));
     const applied = (
       await pool.query(
-        "select release_hash from autograph_applied_schema order by applied_at desc limit 3",
+        "select release_hash from kernel_applied_schema order by applied_at desc limit 3",
       )
     ).rows;
     expect(applied).toHaveLength(3);

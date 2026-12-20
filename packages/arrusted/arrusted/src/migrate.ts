@@ -28,6 +28,7 @@ import {
   restorePointsFromEnvironment,
 } from "./restore-points";
 
+import { installedLedger } from "./installed-ledger";
 import { migrationLock } from "./migration-lock";
 export { migrationLock } from "./migration-lock";
 
@@ -578,14 +579,13 @@ async function locked<T>(
   }
 }
 
-async function records(client: PoolClient): Promise<AppliedSchema[]> {
-  if (
-    !(await client.query("select to_regclass('public.autograph_applied_schema') as table")).rows[0]
-      ?.table
-  )
-    return [];
+async function records(
+  client: PoolClient,
+  ledger: Awaited<ReturnType<typeof installedLedger>>,
+): Promise<AppliedSchema[]> {
+  if (!ledger) return [];
   const result = await client.query<AppliedSchema>(
-    "select * from autograph_applied_schema order by applied_at, id",
+    `select * from public.${ledger} order by applied_at, id`,
   );
   for (const row of result.rows) {
     if (hash(JSON.stringify(row.schema)) !== row.schema_hash)
@@ -736,8 +736,13 @@ const authSQL = () =>
 
 // Auth outlives the app ledger on undo. Its owned table (and auth_* namespace when isolated)
 // keeps the installed package checksum even when an app migration is undone.
-async function validateAuth(client: PoolClient, authHash: string, authSchema: string) {
-  const expected = `autograph:auth-schema:${authHash}`;
+async function validateAuth(
+  client: PoolClient,
+  authHash: string,
+  authSchema: string,
+  legacy: boolean,
+) {
+  const expected = `${legacy ? "autograph" : "arrusted"}:auth-schema:${authHash}`;
   if (authSchema === "public") {
     const table = (
       await client.query(`select obj_description(to_regclass('public.user'), 'pg_class') as marker,
@@ -792,15 +797,74 @@ async function ensureAndMarkAuth(
       await client.query("select set_config('search_path', $1, true)", [prev]);
     }
   }
+  await markAuth(client, authSchema, authHash);
+}
+
+async function markAuth(client: PoolClient, authSchema: string, authHash: string) {
   // SHA-256 is generated here, never supplied as SQL by the caller.
   if (authSchema !== "public") {
     await client.query(
-      `comment on schema ${quote(authSchema)} is 'autograph:auth-schema:${authHash}'`,
+      `comment on schema ${quote(authSchema)} is 'arrusted:auth-schema:${authHash}'`,
     );
   }
   await client.query(
-    `comment on table ${quote(authSchema)}."user" is 'autograph:auth-schema:${authHash}'`,
+    `comment on table ${quote(authSchema)}."user" is 'arrusted:auth-schema:${authHash}'`,
   );
+}
+
+// The restore point has already captured the previous names. Rename in the
+// installation transaction so a rejected release also rolls back the cutover.
+async function upgradeInstalledNames(client: PoolClient, authHash?: string) {
+  await client.query(`alter table public.autograph_applied_schema rename to kernel_applied_schema;
+    alter index if exists public.autograph_applied_schema_pkey rename to kernel_applied_schema_pkey`);
+  if (!authHash) return;
+
+  // A database can have several marked Auth schemas sharing one projection
+  // function. Retain trigger arguments, object identities and existing grants.
+  const { rows } = await client.query<{ schema_name: string }>(
+    `select n.nspname as schema_name
+       from pg_namespace n left join pg_class u on u.relnamespace=n.oid and u.relname='user'
+      where (n.nspname='public' or n.nspname ~ '^auth_[a-z0-9_]{1,57}$')
+        and (obj_description(u.oid, 'pg_class') ~ '^(autograph|arrusted):auth-schema:'
+          or obj_description(n.oid, 'pg_namespace') ~ '^(autograph|arrusted):auth-schema:'
+          or exists (
+            select 1 from pg_trigger t join pg_class m on m.oid = t.tgrelid
+            where m.relnamespace = n.oid and m.relname = 'member' and not t.tgisinternal
+              and t.tgname in ('autograph_member_kernel','arrusted_member_sync')
+          ))`,
+  );
+  const functions = await client.query(
+    `select to_regprocedure('public.autograph_sync_member()') as legacy,
+            to_regprocedure('public.arrusted_sync_member()') as current`,
+  );
+  if (functions.rows[0].current)
+    throw new Error("Unexpected Arrusted membership function alongside the legacy ledger.");
+  if (functions.rows[0].legacy)
+    await client.query(
+      "alter function public.autograph_sync_member() rename to arrusted_sync_member",
+    );
+  for (const { schema_name: schema } of rows) {
+    if (!(await validateAuth(client, authHash, schema, true)))
+      throw new Error(`Missing Auth user table for membership binding in '${schema}'.`);
+    const identifier = quote(schema);
+    // The trigger and unique index are optional until the runtime is bound.
+    const { rows: triggers } = await client.query(
+      `select t.tgname from pg_trigger t
+       where t.tgrelid=to_regclass(format('%I.member',$1::text))
+         and t.tgname in ('autograph_member_kernel','arrusted_member_sync') and not t.tgisinternal`,
+      [schema],
+    );
+    if (triggers.some((row) => row.tgname === "arrusted_member_sync"))
+      throw new Error(`Unexpected Arrusted membership trigger in Auth schema '${schema}'.`);
+    if (triggers.length)
+      await client.query(
+        `alter trigger autograph_member_kernel on ${identifier}.member rename to arrusted_member_sync`,
+      );
+    await client.query(
+      `alter index if exists ${identifier}.autograph_member_identity rename to arrusted_member_identity`,
+    );
+    await markAuth(client, schema, authHash);
+  }
 }
 
 export async function migrate(
@@ -870,7 +934,9 @@ export async function migrate(
         );
     }
     return await locked(input, async (client, url) => {
-      const applied = await records(client);
+      const ledger = await installedLedger(client);
+      const applied = await records(client, ledger);
+      const legacy = ledger === "autograph_applied_schema";
       const previous = applied.at(-1);
       const previousArtifact = previous ? (JSON.parse(previous.artifact) as Artifact) : undefined;
       await validateApplied(client, previous);
@@ -909,7 +975,7 @@ export async function migrate(
         const occupied = await client.query(`
           select 1 from pg_class
             where relnamespace = 'public'::regnamespace and relkind not in ('i', 'I')
-              and relname <> 'autograph_applied_schema'
+              and relname not in ('kernel_applied_schema', 'autograph_applied_schema')
           union all
           select 1 from pg_proc where pronamespace = 'public'::regnamespace
           limit 1`);
@@ -919,7 +985,7 @@ export async function migrate(
           );
       }
       const authExists =
-        authSchema !== undefined && (await validateAuth(client, authHash, authSchema));
+        authSchema !== undefined && (await validateAuth(client, authHash, authSchema, legacy));
       const bind = async () => {
         if (authSchema !== undefined)
           await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
@@ -942,6 +1008,7 @@ export async function migrate(
         previous.schema.version === artifact.schema.version &&
         previous.artifact === artifactBytes;
       if (
+        !legacy &&
         previous &&
         previous.auth_hash === authHash &&
         (previous.release_hash === releaseHash || samePortableBuild)
@@ -969,17 +1036,20 @@ export async function migrate(
       const contract = transition(release, applied, compiler, input.allowRetire === true);
       // The ledger records applications, including a return to identical source.
       // Only the current release is a retry; its hash need not be unique in history.
-      await client.query(`create table if not exists autograph_applied_schema (
+      if (!ledger) {
+        await client.query(`create table public.kernel_applied_schema (
       id uuid primary key, artifact text not null, schema jsonb not null, schema_hash text not null,
       release_hash text not null, auth_hash text not null, source_commit text not null,
       source_dirty boolean not null, restore_point jsonb not null, applied_at timestamptz not null default clock_timestamp()
-    ); revoke all on autograph_applied_schema from public`);
+    ); revoke all on public.kernel_applied_schema from public`);
+      }
       const id = randomUUID();
       const restores =
         input.restorePoints ?? restorePointsFromEnvironment(defaultRestorePointsDirectory());
       const restorePoint = await restores.create({ databaseUrl: url, id });
       await client.query("begin");
       try {
+        if (legacy) await upgradeInstalledNames(client, appManaged ? undefined : authHash);
         await installGeneratedAppRuntime({
           appId: manifest.app,
           customerIds: [artifact.schema.customer_id],
@@ -996,7 +1066,7 @@ export async function migrate(
         ).rows[0].schema;
         const schemaHash = hash(JSON.stringify(normalized));
         await client.query(
-          `insert into autograph_applied_schema
+          `insert into public.kernel_applied_schema
         (id,artifact,schema,schema_hash,release_hash,auth_hash,source_commit,source_dirty,restore_point)
         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
           [
@@ -1055,14 +1125,14 @@ async function findAuthorizedAuthLogins(
           and c.relacl is not null
           and cardinality(c.relacl) > 0
           and (
-            coalesce(obj_description(ns.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+            coalesce(obj_description(ns.oid, 'pg_namespace'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
             or exists (
               select 1
                 from pg_class u
                where u.relnamespace = c.relnamespace
                  and u.relname = 'user'
                  and u.relkind = 'r'
-                 and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+                 and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
             )
           )
           and acl.grantee <> c.relowner
@@ -1075,7 +1145,7 @@ async function findAuthorizedAuthLogins(
           and n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
           and n.nspacl is not null
           and cardinality(n.nspacl) > 0
-          and coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+          and coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
           and acl.grantee <> n.nspowner
           and acl.privilege_type = 'USAGE'
      )
@@ -1262,7 +1332,7 @@ async function bindRuntime(
                from pg_trigger t
                join pg_class c on c.oid = t.tgrelid
                join pg_namespace ns_rel on ns_rel.oid = c.relnamespace
-              where t.tgname = 'autograph_member_kernel'
+              where t.tgname = 'arrusted_member_sync'
                 and c.relname = 'member'
                 and not t.tgisinternal
                 and ns_rel.nspname = $1`,
@@ -1321,7 +1391,7 @@ async function bindRuntime(
            from pg_trigger t
            join pg_class c on c.oid = t.tgrelid
            join pg_namespace ns_rel on ns_rel.oid = c.relnamespace
-          where t.tgname = 'autograph_member_kernel'
+          where t.tgname = 'arrusted_member_sync'
             and c.relname = 'member'
             and not t.tgisinternal
             and ns_rel.nspname is distinct from $1
@@ -1345,7 +1415,7 @@ async function bindRuntime(
            from pg_namespace n
           where n.nspname is distinct from $1
             and n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
-            and coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+            and coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
             and has_schema_privilege($2, n.oid, 'USAGE')
          union all
          select ns.nspname as conflict_schema
@@ -1356,14 +1426,14 @@ async function bindRuntime(
             and ns.nspname is distinct from $1
             and (ns.nspname = 'public' or ns.nspname ~ '^auth_[a-z0-9_]{1,57}$')
             and (
-              coalesce(obj_description(ns.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+              coalesce(obj_description(ns.oid, 'pg_namespace'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
               or exists (
                 select 1
                   from pg_class u
                  where u.relnamespace = c.relnamespace
                    and u.relname = 'user'
                    and u.relkind = 'r'
-                   and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+                   and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^arrusted:auth-schema:[0-9a-f]{64}$'
               )
             )
             and (
@@ -1403,12 +1473,12 @@ async function bindRuntime(
     if (authSchema !== undefined) {
       await client.query(membership);
       await client.query(
-        `create unique index if not exists autograph_member_identity on ${quote(authSchema)}.member ("organizationId", "userId")`,
+        `create unique index if not exists arrusted_member_identity on ${quote(authSchema)}.member ("organizationId", "userId")`,
       );
       const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
-      await client.query(`create or replace trigger autograph_member_kernel
+      await client.query(`create or replace trigger arrusted_member_sync
       after insert or update or delete on ${quote(authSchema)}.member for each row
-      execute function public.autograph_sync_member(${literal(input.runtimeRole)}, ${literal(artifact.schema.app_id)}, ${literal(artifact.schema.customer_id)}, ${literal(kernelRole)})`);
+      execute function public.arrusted_sync_member(${literal(input.runtimeRole)}, ${literal(artifact.schema.app_id)}, ${literal(artifact.schema.customer_id)}, ${literal(kernelRole)})`);
       await client.query(
         `update public.kernel_actor_membership k set active = false
          where k.actor_kind = 'human'
@@ -1446,7 +1516,7 @@ export async function undo(
   input: MigrationInput,
 ): Promise<{ sourceCommit: string; sourceDirty: boolean }> {
   return locked(input, async (client, url) => {
-    const applied = await records(client);
+    const applied = await records(client, await installedLedger(client));
     const current = applied.at(-1);
     if (!current) throw new Error("There is no migration to undo.");
     if (current.auth_hash === appIdentityHash)
@@ -1465,14 +1535,14 @@ export async function undo(
           where (
             n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
             and (
-              coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+              coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^(arrusted|autograph):auth-schema:[0-9a-f]{64}$'
               or exists (
                 select 1
                   from pg_class u
                  where u.relnamespace = n.oid
                    and u.relname = 'user'
                    and u.relkind = 'r'
-                   and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+                   and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^(arrusted|autograph):auth-schema:[0-9a-f]{64}$'
               )
             )
           )
@@ -1484,7 +1554,7 @@ export async function undo(
                where u.relnamespace = n.oid
                  and u.relname = 'user'
                  and u.relkind = 'r'
-                 and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+                 and coalesce(obj_description(u.oid, 'pg_class'), '') ~ '^(arrusted|autograph):auth-schema:[0-9a-f]{64}$'
             )
           )
          order by n.nspname`,
@@ -1502,6 +1572,8 @@ export async function undo(
       databaseUrl: url,
       point: current.restore_point,
       expectedAppliedId: current.id,
+      // Reapplying an earlier release reuses its hash, but each installation has its own ID.
+      expectedRestoredId: previous?.id ?? null,
       expectedRestoredHash: previous?.release_hash ?? null,
       force: input.force,
       // The restoring SQL session must own the lock, including after SIGKILL of

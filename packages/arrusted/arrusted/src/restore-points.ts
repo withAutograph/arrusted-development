@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { Client as PgClient } from "pg";
+import { conflictingLedgers, installedLedger } from "./installed-ledger";
 import { migrationLock } from "./migration-lock";
 import {
   chmod,
@@ -40,6 +41,8 @@ export type RestoreInput = {
   databaseUrl: string;
   point: RestorePoint;
   expectedAppliedId?: string;
+  /** The predecessor row ID, or null when restoring before the first migration. */
+  expectedRestoredId?: string | null;
   expectedRestoredHash?: string | null;
   /** Allow destructive restore across shared databases/auth schemas when explicitly confirmed. */
   force?: boolean;
@@ -106,6 +109,8 @@ function checkId(id: string) {
 }
 
 const RESTORE_GUARD_MESSAGES = [
+  conflictingLedgers,
+  "Conflicting Auth membership triggers",
   "Restore requires a database dedicated to the public schema",
   "Restore refuses to drop extensions installed in or owning objects in the public schema",
   "Another migration or undo is running",
@@ -210,6 +215,8 @@ async function sync(path: string) {
   }
 }
 
+const authMarkerPattern = "^(autograph|arrusted):auth-schema:[0-9a-f]{64}$";
+
 // Only public and marked Better Auth app schemas (auth_*) are permitted; unmarked schemas fail closed.
 const publicOnly = `DO $$ BEGIN
   IF EXISTS (
@@ -219,7 +226,7 @@ const publicOnly = `DO $$ BEGIN
       AND left(nspname, 3) <> 'pg_'
       AND NOT (
         nspname ~ '^auth_[a-z0-9_]{1,57}$'
-        AND coalesce(obj_description(oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+        AND coalesce(obj_description(oid, 'pg_namespace'), '') ~ '${authMarkerPattern}'
       )
   ) THEN
     RAISE EXCEPTION 'Restore requires a database dedicated to the public schema';
@@ -264,33 +271,74 @@ const noPublicExtensions = `DO $$ BEGIN
   END IF;
 END $$;`;
 
+type RestorePredecessor = Pick<RestoreInput, "expectedRestoredId" | "expectedRestoredHash">;
+
+function checkedMigrationIdentity({
+  expectedAppliedId,
+  expectedRestoredId,
+  expectedRestoredHash,
+}: RestorePredecessor & Pick<RestoreInput, "expectedAppliedId">) {
+  if (
+    (expectedAppliedId !== undefined && !/^[a-f0-9-]{36}$/i.test(expectedAppliedId)) ||
+    (expectedRestoredId != null && !/^[a-f0-9-]{36}$/i.test(expectedRestoredId)) ||
+    (expectedRestoredHash != null && !/^[a-f0-9]{64}$/i.test(expectedRestoredHash))
+  ) {
+    throw new Error("Invalid expected migration identity.");
+  }
+  // PostgreSQL renders UUIDs in lowercase. Keep null distinct from an omitted check.
+  return {
+    expectedAppliedId: expectedAppliedId?.toLowerCase(),
+    expectedRestoredId: expectedRestoredId?.toLowerCase() ?? expectedRestoredId,
+    expectedRestoredHash,
+  };
+}
+
 const literal = (value: string) => `'${value.replaceAll("'", "''")}'`;
 function restoreGuard(expectedAppliedId?: string) {
-  return `DO $$ BEGIN
+  return `CREATE FUNCTION pg_temp.autograph_undo_ledger() RETURNS text LANGUAGE plpgsql AS $$
+  DECLARE
+    current_ledger boolean := to_regclass('public.kernel_applied_schema') IS NOT NULL;
+    legacy_ledger boolean := to_regclass('public.autograph_applied_schema') IS NOT NULL;
+  BEGIN
+    IF current_ledger AND legacy_ledger THEN
+      RAISE EXCEPTION '${conflictingLedgers}';
+    END IF;
+    RETURN CASE WHEN current_ledger THEN 'kernel_applied_schema'
+                WHEN legacy_ledger THEN 'autograph_applied_schema' END;
+  END $$;
+  DO $$ DECLARE ledger text; current_id text; BEGIN
     IF NOT pg_try_advisory_xact_lock(hashtextextended(${literal(migrationLock)}, 0)) THEN
       RAISE EXCEPTION 'Another migration or undo is running';
     END IF;
+    ledger := pg_temp.autograph_undo_ledger();
     ${
       expectedAppliedId === undefined
         ? ""
         : `
-    IF to_regclass('public.autograph_applied_schema') IS NULL THEN
-      RAISE EXCEPTION 'Migration history changed before restore';
+    IF ledger IS NOT NULL THEN
+      EXECUTE format('SELECT id::text FROM public.%I ORDER BY applied_at DESC, id DESC LIMIT 1', ledger)
+        INTO current_id;
     END IF;
-    IF (SELECT id::text FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1)
-      IS DISTINCT FROM ${literal(expectedAppliedId)} THEN
+    IF current_id IS DISTINCT FROM ${literal(expectedAppliedId)} THEN
       RAISE EXCEPTION 'Migration history changed before restore';
     END IF;`
     }
   END $$;`;
 }
 
-function restoredGuard(expectedRestoredHash: string | null) {
-  return `DO $$ DECLARE restored_hash text; BEGIN
-    IF to_regclass('public.autograph_applied_schema') IS NOT NULL THEN
-      SELECT release_hash INTO restored_hash FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1;
+function restoredGuard({ expectedRestoredId, expectedRestoredHash }: RestorePredecessor) {
+  const check = (column: string, expected: string | null | undefined) =>
+    expected === undefined
+      ? "FALSE"
+      : `${column} IS DISTINCT FROM ${expected === null ? "NULL" : literal(expected)}`;
+  return `DO $$
+  DECLARE ledger text := pg_temp.autograph_undo_ledger(); restored_id text; restored_hash text;
+  BEGIN
+    IF ledger IS NOT NULL THEN
+      EXECUTE format('SELECT id::text, release_hash FROM public.%I ORDER BY applied_at DESC, id DESC LIMIT 1', ledger)
+        INTO restored_id, restored_hash;
     END IF;
-    IF restored_hash IS DISTINCT FROM ${expectedRestoredHash === null ? "NULL" : literal(expectedRestoredHash)} THEN
+    IF ${check("restored_id", expectedRestoredId)} OR ${check("restored_hash", expectedRestoredHash)} THEN
       RAISE EXCEPTION 'Restored migration history does not match expected predecessor';
     END IF;
   END $$;`;
@@ -345,25 +393,34 @@ CREATE TEMP TABLE autograph_undo_trigger AS
       THEN (pg_temp.autograph_decode_tgargs(t.tgargs))[4]
       ELSE 'member'
     END AS role_name,
+    t.tgname AS trigger_name, p.proname AS function_name,
+    n.nspname = 'public' AND (ns_rel.nspname = 'public'
+      OR coalesce(obj_description(ns_rel.oid, 'pg_namespace'), '') ~ '${authMarkerPattern}'
+    ) AS recognized_schema,
     pg_get_triggerdef(t.oid) AS ddl, t.tgenabled AS enabled,
     pg_get_functiondef(p.oid) AS function_ddl,
-    format('%I.%I(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) AS function_identity,
     pg_get_userbyid(p.proowner) AS function_owner
   FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace ns_rel ON ns_rel.oid = c.relnamespace
     JOIN pg_proc p ON p.oid = t.tgfoid
     JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE t.tgname = 'autograph_member_kernel'
-    AND c.relname = 'member'
-    AND NOT t.tgisinternal
-    AND (
-      ns_rel.nspname = 'public'
-      OR (
-        ns_rel.nspname ~ '^auth_[a-z0-9_]{1,57}$'
-        AND coalesce(obj_description(ns_rel.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
+  WHERE t.tgname IN ('autograph_member_kernel', 'arrusted_member_sync')
+    AND c.relname = 'member' AND NOT t.tgisinternal
+    AND (ns_rel.nspname = 'public' OR ns_rel.nspname ~ '^auth_[a-z0-9_]{1,57}$');
+-- Never filter out a live binding that the schema swap could drop.
+DO $$ BEGIN
+  IF (SELECT count(DISTINCT function_name) > 1 FROM autograph_undo_trigger)
+    OR EXISTS (
+      SELECT 1 FROM autograph_undo_trigger
+      WHERE NOT recognized_schema OR (trigger_name, function_name) NOT IN (
+        ('autograph_member_kernel', 'autograph_sync_member'),
+        ('arrusted_member_sync', 'arrusted_sync_member')
       )
-    );
+    ) THEN
+    RAISE EXCEPTION 'Conflicting Auth membership triggers';
+  END IF;
+END $$;
 CREATE TEMP TABLE autograph_undo_runtime_scope (request jsonb);
 CREATE TEMP TABLE autograph_undo_scope_catalog AS
   SELECT to_regclass('public.kernel_principal_scope') IS NOT NULL AS present;
@@ -428,10 +485,64 @@ DO $$ DECLARE t text; BEGIN
 END $$;`;
 const recoverAuth = `
 SET LOCAL search_path = pg_catalog, public;
-DO $$ DECLARE t text; binding record; result jsonb; has_principal boolean; has_fence boolean; BEGIN
+DO $$
+DECLARE
+  t text;
+  binding record;
+  auth_object record;
+  result jsonb;
+  has_principal boolean;
+  has_fence boolean;
+  ledger text := pg_temp.autograph_undo_ledger();
+  prefix text;
+  target_trigger text;
+  target_function text;
+  target_index text;
+  source_index text;
+  source_function text;
+BEGIN
   FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'autograph_undo_auth' LOOP
     EXECUTE format('ALTER TABLE autograph_undo_auth.%I SET SCHEMA public', t);
   END LOOP;
+  -- Preserve the live Auth objects, but use the naming era of the restored app.
+  -- An archive from before the first migration has no ledger and keeps live names.
+  IF ledger IS NOT NULL THEN
+    prefix := CASE ledger WHEN 'autograph_applied_schema' THEN 'autograph' ELSE 'arrusted' END;
+    target_trigger := CASE prefix WHEN 'autograph' THEN 'autograph_member_kernel' ELSE 'arrusted_member_sync' END;
+    target_function := prefix || '_sync_member';
+    target_index := prefix || '_member_identity';
+    source_index := CASE prefix WHEN 'autograph' THEN 'arrusted_member_identity' ELSE 'autograph_member_identity' END;
+    FOR auth_object IN
+      SELECT n.nspname,
+        obj_description(n.oid, 'pg_namespace') AS schema_marker,
+        obj_description(to_regclass(format('%I."user"', n.nspname)), 'pg_class') AS user_marker
+      FROM pg_namespace n
+      WHERE n.nspname = 'public' OR (
+        n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
+        AND coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '${authMarkerPattern}'
+      )
+    LOOP
+      IF auth_object.nspname <> 'public' AND split_part(auth_object.schema_marker, ':', 1) <> prefix THEN
+        EXECUTE format('COMMENT ON SCHEMA %I IS %L', auth_object.nspname,
+          prefix || ':auth-schema:' || split_part(auth_object.schema_marker, ':', 3));
+      END IF;
+      IF auth_object.user_marker ~ '${authMarkerPattern}'
+        AND split_part(auth_object.user_marker, ':', 1) <> prefix THEN
+        EXECUTE format('COMMENT ON TABLE %I."user" IS %L', auth_object.nspname,
+          prefix || ':auth-schema:' || split_part(auth_object.user_marker, ':', 3));
+      END IF;
+      IF (auth_object.nspname <> 'public' OR auth_object.user_marker ~ '${authMarkerPattern}'
+        OR EXISTS (SELECT 1 FROM autograph_undo_trigger WHERE member_schema = 'public'))
+        AND EXISTS (
+          SELECT 1 FROM pg_index
+          WHERE indexrelid = to_regclass(format('%I.%I', auth_object.nspname, source_index))
+            AND indrelid = to_regclass(format('%I.member', auth_object.nspname))
+            AND indisunique
+        ) THEN
+        EXECUTE format('ALTER INDEX %I.%I RENAME TO %I', auth_object.nspname, source_index, target_index);
+      END IF;
+    END LOOP;
+  END IF;
   IF to_regclass('public.kernel_actor_membership') IS NOT NULL THEN
     -- Runtime admission belongs to current Auth, not to the archived app schema.
     -- Clear archived admission first so a revoked or removed scope stays revoked.
@@ -445,19 +556,33 @@ DO $$ DECLARE t text; binding record; result jsonb; has_principal boolean; has_f
         END IF;
       END LOOP;
     END IF;
+    SELECT min(function_name) INTO source_function FROM autograph_undo_trigger;
+    IF source_function <> target_function THEN
+      IF to_regprocedure(format('public.%I()', target_function)) IS NOT NULL THEN
+        -- Replace the archive's definition while retaining its identity and dependencies.
+        EXECUTE format('ALTER FUNCTION public.%I() RENAME TO %I', target_function, source_function);
+      END IF;
+    END IF;
     FOR binding IN SELECT * FROM autograph_undo_trigger LOOP
-      -- A snapshot before the first runtime binding has no membership function.
+      -- Replay the live definition verbatim, including trigger arguments. Rename via DDL.
       EXECUTE binding.function_ddl;
-      EXECUTE format('ALTER FUNCTION %s OWNER TO %I', binding.function_identity, binding.function_owner);
-      EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', binding.function_identity);
-      EXECUTE format('DROP TRIGGER IF EXISTS autograph_member_kernel ON %I.member', binding.member_schema);
+      EXECUTE format('ALTER FUNCTION public.%I() OWNER TO %I', source_function, binding.function_owner);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM PUBLIC', source_function);
       EXECUTE binding.ddl;
-      EXECUTE format('ALTER TABLE %I.member %s TRIGGER autograph_member_kernel',
+      IF binding.trigger_name <> target_trigger THEN
+        EXECUTE format('ALTER TRIGGER %I ON %I.member RENAME TO %I',
+          binding.trigger_name, binding.member_schema, target_trigger);
+      END IF;
+      EXECUTE format('ALTER TABLE %I.member %s TRIGGER %I',
         binding.member_schema,
         CASE binding.enabled
           WHEN 'D' THEN 'DISABLE' WHEN 'R' THEN 'ENABLE REPLICA'
-          WHEN 'A' THEN 'ENABLE ALWAYS' ELSE 'ENABLE' END);
+          WHEN 'A' THEN 'ENABLE ALWAYS' ELSE 'ENABLE' END,
+        coalesce(target_trigger, binding.trigger_name));
     END LOOP;
+    IF source_function <> target_function THEN
+      EXECUTE format('ALTER FUNCTION public.%I() RENAME TO %I', source_function, target_function);
+    END IF;
     SELECT EXISTS (
       SELECT 1 FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'kernel_actor_membership' AND column_name = 'principal_name'
@@ -697,24 +822,13 @@ export class PgDumpRestorePoints implements RestorePoints {
     }
   }
 
-  async restore({
-    databaseUrl,
-    point,
-    expectedAppliedId,
-    expectedRestoredHash,
-    beforeRestore,
-  }: RestoreInput): Promise<void> {
+  async restore(input: RestoreInput): Promise<void> {
+    const { databaseUrl, point, beforeRestore } = input;
     if (point.kind !== "pg_dump" || point.target !== restoreTarget(databaseUrl)) {
       throw new Error("Restore point does not belong to this database target.");
     }
-    if (
-      (expectedAppliedId !== undefined && !/^[a-f0-9-]{36}$/i.test(expectedAppliedId)) ||
-      (expectedRestoredHash !== undefined &&
-        expectedRestoredHash !== null &&
-        !/^[a-f0-9]{64}$/i.test(expectedRestoredHash))
-    ) {
-      throw new Error("Invalid expected migration identity.");
-    }
+    const { expectedAppliedId, expectedRestoredId, expectedRestoredHash } =
+      checkedMigrationIdentity(input);
     checkId(point.id);
     const expected = join(await realpath(this.directory), point.id, "public.dump");
     if (
@@ -863,9 +977,9 @@ export class PgDumpRestorePoints implements RestorePoints {
           sql,
           "--command",
           recoverAuth,
-          ...(expectedRestoredHash === undefined
-            ? []
-            : ["--command", restoredGuard(expectedRestoredHash)]),
+          ...(expectedRestoredId !== undefined || expectedRestoredHash !== undefined
+            ? ["--command", restoredGuard({ expectedRestoredId, expectedRestoredHash })]
+            : []),
         ],
         databaseUrl,
       );
@@ -918,6 +1032,7 @@ type NeonOptions = {
   verifyRestoredHash?: (input: {
     databaseUrl: string;
     expectedRestoredHash: string | null;
+    expectedRestoredId?: string | null;
   }) => Promise<void>;
   pollIntervalMs?: number;
 };
@@ -941,14 +1056,10 @@ async function verifyNeonExpectedAppliedId(input: {
   client.on("error", () => {});
   try {
     await client.connect();
-    const tableCheck = await client.query<{ present: string | null }>(
-      "SELECT to_regclass('public.autograph_applied_schema')::text AS present",
-    );
-    if (!tableCheck.rows[0]?.present) {
-      throw new Error("Migration history changed before restore");
-    }
+    const ledger = await installedLedger(client);
+    if (!ledger) throw new Error("Migration history changed before restore");
     const latest = await client.query<{ id: string }>(
-      "SELECT id::text AS id FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1",
+      `SELECT id::text AS id FROM public.${ledger} ORDER BY applied_at DESC, id DESC LIMIT 1`,
     );
     if (latest.rows[0]?.id !== input.expectedAppliedId) {
       throw new Error("Migration history changed before restore");
@@ -958,11 +1069,9 @@ async function verifyNeonExpectedAppliedId(input: {
   }
 }
 
-async function verifyNeonRestoredHash(input: {
-  databaseUrl: string;
-  expectedRestoredHash: string | null;
-  pollIntervalMs?: number;
-}): Promise<void> {
+async function verifyNeonRestoredHistory(
+  input: RestorePredecessor & { databaseUrl: string; pollIntervalMs?: number },
+): Promise<void> {
   const deadline = Date.now() + 30_000;
   let lastError: unknown;
   while (Date.now() < deadline) {
@@ -973,24 +1082,28 @@ async function verifyNeonRestoredHash(input: {
     client.on("error", () => {});
     try {
       await client.connect();
-      const tableCheck = await client.query<{ present: string | null }>(
-        "SELECT to_regclass('public.autograph_applied_schema')::text AS present",
-      );
-      let restoredHash: string | null = null;
-      if (tableCheck.rows[0]?.present) {
-        const latest = await client.query<{ release_hash: string }>(
-          "SELECT release_hash FROM public.autograph_applied_schema ORDER BY applied_at DESC, id DESC LIMIT 1",
+      const ledger = await installedLedger(client);
+      let restored: { id: string; release_hash: string } | undefined;
+      if (ledger) {
+        const latest = await client.query<{ id: string; release_hash: string }>(
+          `SELECT id::text AS id, release_hash FROM public.${ledger} ORDER BY applied_at DESC, id DESC LIMIT 1`,
         );
-        restoredHash = latest.rows[0]?.release_hash ?? null;
+        restored = latest.rows[0];
       }
-      if (restoredHash !== input.expectedRestoredHash) {
+      if (
+        (input.expectedRestoredId !== undefined &&
+          (restored?.id ?? null) !== input.expectedRestoredId) ||
+        (input.expectedRestoredHash !== undefined &&
+          (restored?.release_hash ?? null) !== input.expectedRestoredHash)
+      ) {
         throw new Error("Restored migration history does not match expected predecessor");
       }
       return;
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message === "Restored migration history does not match expected predecessor"
+        (error.message === "Restored migration history does not match expected predecessor" ||
+          error.message === conflictingLedgers)
       ) {
         throw error;
       }
@@ -1029,10 +1142,7 @@ export class NeonRestorePoints implements RestorePoints {
     databaseUrl: string;
     expectedAppliedId: string;
   }) => Promise<void>;
-  private readonly verifyHash: (input: {
-    databaseUrl: string;
-    expectedRestoredHash: string | null;
-  }) => Promise<void>;
+  private readonly verifyHash: NeonOptions["verifyRestoredHash"];
 
   constructor(private readonly options: NeonOptions) {
     if (!options.apiKey || !options.projectId || !options.branchId)
@@ -1044,13 +1154,7 @@ export class NeonRestorePoints implements RestorePoints {
     this.mode = options.mode ?? "pg_dump";
     this.checkLibpq = options.hasLibpq ?? hasLocalLibpq;
     this.verifyAppliedId = options.verifyExpectedAppliedId ?? verifyNeonExpectedAppliedId;
-    this.verifyHash =
-      options.verifyRestoredHash ??
-      ((input) =>
-        verifyNeonRestoredHash({
-          ...input,
-          pollIntervalMs: options.pollIntervalMs,
-        }));
+    this.verifyHash = options.verifyRestoredHash;
   }
 
   private async api<T>(path: string, body?: unknown): Promise<T> {
@@ -1154,14 +1258,8 @@ export class NeonRestorePoints implements RestorePoints {
     return typeof parent.name === "string" && parent.name.startsWith(`pre-undo-${targetBranchId}-`);
   }
 
-  async restore({
-    databaseUrl,
-    point,
-    expectedAppliedId,
-    expectedRestoredHash,
-    force,
-    beforeRestore,
-  }: RestoreInput): Promise<void> {
+  async restore(input: RestoreInput): Promise<void> {
+    const { databaseUrl, point, force, beforeRestore } = input;
     if (
       point.kind !== "neon" ||
       point.target !== restoreTarget(databaseUrl) ||
@@ -1170,14 +1268,8 @@ export class NeonRestorePoints implements RestorePoints {
     ) {
       throw new Error("Restore point does not belong to this Neon database target.");
     }
-    if (
-      (expectedAppliedId !== undefined && !/^[a-f0-9-]{36}$/i.test(expectedAppliedId)) ||
-      (expectedRestoredHash !== undefined &&
-        expectedRestoredHash !== null &&
-        !/^[a-f0-9]{64}$/i.test(expectedRestoredHash))
-    ) {
-      throw new Error("Invalid expected migration identity.");
-    }
+    const { expectedAppliedId, expectedRestoredId, expectedRestoredHash } =
+      checkedMigrationIdentity(input);
     checkId(point.id);
     const useBranchRestore = this.mode === "branch_restore";
     if (!useBranchRestore && !this.options.dumps && !this.checkLibpq()) {
@@ -1237,8 +1329,19 @@ export class NeonRestorePoints implements RestorePoints {
         },
       );
       await this.wait(restored.operations ?? []);
-      if (expectedRestoredHash !== undefined) {
-        await this.verifyHash({ databaseUrl, expectedRestoredHash });
+      if (expectedRestoredHash !== undefined && this.verifyHash) {
+        await this.verifyHash({
+          databaseUrl,
+          expectedRestoredHash,
+          ...(expectedRestoredId === undefined ? {} : { expectedRestoredId }),
+        });
+      } else if (expectedRestoredId !== undefined || expectedRestoredHash !== undefined) {
+        await verifyNeonRestoredHistory({
+          databaseUrl,
+          expectedRestoredId,
+          expectedRestoredHash,
+          pollIntervalMs: this.options.pollIntervalMs,
+        });
       }
       return;
     }
@@ -1269,6 +1372,7 @@ export class NeonRestorePoints implements RestorePoints {
       point: { ...snapshot, target: point.target },
       expectedAppliedId,
       expectedRestoredHash,
+      ...(expectedRestoredId === undefined ? {} : { expectedRestoredId }),
       beforeRestore,
     });
   }

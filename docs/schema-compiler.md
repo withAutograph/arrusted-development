@@ -37,9 +37,20 @@ their manifest paths and source locations with the authored type or operand
 errors when CUE provides them. Compiler errors from kernel validation report
 every issue returned by the validator.
 
+The 0.3 migrator recognizes the 0.2.1 ledger `public.autograph_applied_schema`.
+It takes a restore point before renaming the ledger to `public.kernel_applied_schema`
+and updating the Auth markers and membership objects in the installation transaction.
+Auth uses the `arrusted:auth-schema:` marker, `arrusted_member_sync` trigger,
+`arrusted_sync_member()` function and `arrusted_member_identity` index.
+Custom backup tools that query the ledger directly must recognize both names.
+The first cutover records a migration even if the model definitions are unchanged.
+Retrying the same build adds no entry. If both ledgers exist, migration stops.
+Keep the CLI that matches each backup. After a restore, run the matching application
+and CLI. The original advisory lock remains shared across releases.
+
 At migration time (`app/scripts/migrate.ts`), `ARRUSTED_SCHEMA_COMPILER_BIN` (or
 `compilerBinary`, falling back to the workspace `schema-compiler`) computes the
-transition contract against `public.autograph_applied_schema` after proving the
+transition contract against `public.kernel_applied_schema` after proving the
 resolved compiler emits the exact `release-manifest.json.installer.expected_hash`
 SQL manifest checksum for the candidate release. Workspace migrations also
 honor the configured Cargo target path. Legacy fixtures that set
@@ -59,8 +70,8 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   `MIGRATION_DATABASE_URL` while accepting Neon `-pooler.` endpoints on
   `APP_DATABASE_URL`, `AUTH_DATABASE_URL`, and `PRODUCTION_APP_DATABASE_URL`. It
   marks each Better Auth schema and `"user"` table with
-  `autograph:auth-schema:<sha256>`, grants schema/table DML only to that app's
-  `authRole`, binds `autograph_member_kernel` on `<authSchema>.member` to sync
+  `arrusted:auth-schema:<sha256>`, grants schema/table DML only to that app's
+  `authRole`, binds `arrusted_member_sync` on `<authSchema>.member` to sync
   human memberships for `(runtimeRole, app_id, customer_id, kernelRole)`, and
   enforces bidirectional one-to-one exclusivity between each `AUTH_SCHEMA`
   (`public` or `auth_*`) and its bound `runtimeRole` / `authRole` logins

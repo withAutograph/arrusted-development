@@ -228,10 +228,10 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ## Runtime Login Rotation & Rebind Recovery
 
 - **Rotating the runtime password (same role name):** `arrusted migrate` never resets an existing runtime role's password on rerun. Rotate the password interactively in `psql` with `\password "<runtime_role>"` (or `ALTER ROLE "<runtime_role>" WITH PASSWORD '...';`, which immediately replaces the password for new connections — coordinate a brief maintenance window or swap to a new role via the rebind steps below). Update `APP_DATABASE_URL` in your hosting environment — update `AUTH_DATABASE_URL` **only** when it uses that same rotated login (if `AUTH_DATABASE_URL` uses a separate auth role, leave it unchanged) — then redeploy and verify reads/writes.
-- **Changing the runtime or auth role name (fail-closed `AUTH_SCHEMA` guard):** `arrusted migrate` refuses to rebind an existing `AUTH_SCHEMA` while `<authSchema>.member` still carries an `autograph_member_kernel` trigger bound to the old runtime login, and refuses in both runtime-only and split-auth setups while another login still holds auth-schema or Better Auth table grants (verify any other grants on a retired login yourself). To intentionally rebind an app to a new login during a maintenance window using the owner connection (`MIGRATION_DATABASE_URL`):
-  1. Drop the existing `autograph_member_kernel` trigger on `<authSchema>.member` (`DROP TRIGGER IF EXISTS autograph_member_kernel ON "<authSchema>"."member";`).
+- **Changing the runtime or auth role name (fail-closed `AUTH_SCHEMA` guard):** `arrusted migrate` refuses to rebind an existing `AUTH_SCHEMA` while `<authSchema>.member` still carries an `arrusted_member_sync` trigger bound to the old runtime login, and refuses in both runtime-only and split-auth setups while another login still holds auth-schema or Better Auth table grants (verify any other grants on a retired login yourself). To intentionally rebind an app to a new login during a maintenance window using the owner connection (`MIGRATION_DATABASE_URL`):
+  1. Drop the membership trigger on `<authSchema>.member` using its installed name. Before the 0.3 migration, run `DROP TRIGGER IF EXISTS autograph_member_kernel ON "<authSchema>"."member";`. After migration, run `DROP TRIGGER IF EXISTS arrusted_member_sync ON "<authSchema>"."member";`.
   2. Revoke the old login's privileges on `<authSchema>` and its Better Auth tables (`REVOKE ALL ON ALL TABLES IN SCHEMA "<authSchema>" FROM "<old_role>";` and `REVOKE ALL ON SCHEMA "<authSchema>" FROM "<old_role>";`, plus any `ALTER DEFAULT PRIVILEGES` grants if applicable).
-  3. Update only the connection URL(s) for the role(s) you are changing: if `AUTH_DATABASE_URL` is set to a separate auth login and only the runtime role changed, update `APP_DATABASE_URL` and leave `AUTH_DATABASE_URL` unchanged (if `AUTH_DATABASE_URL` is unset, it falls back to `APP_DATABASE_URL` and moves to the new login as well); if only the auth role changed, update `AUTH_DATABASE_URL` and leave `APP_DATABASE_URL` unchanged; update both to one login only when intentionally switching to a shared login. Then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `autograph_member_kernel` trigger for the new login).
+  3. Update only the connection URL(s) for the role(s) you are changing: if `AUTH_DATABASE_URL` is set to a separate auth login and only the runtime role changed, update `APP_DATABASE_URL` and leave `AUTH_DATABASE_URL` unchanged (if `AUTH_DATABASE_URL` is unset, it falls back to `APP_DATABASE_URL` and moves to the new login as well); if only the auth role changed, update `AUTH_DATABASE_URL` and leave `APP_DATABASE_URL` unchanged; update both to one login only when intentionally switching to a shared login. Then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `arrusted_member_sync` trigger for the new login).
   4. Redeploy the app with the updated URLs, and drop the retired login only once traffic has drained and neither `APP_DATABASE_URL` nor `AUTH_DATABASE_URL` still uses it.
 
 ## Typed Drafts & Agent Runs
@@ -266,6 +266,19 @@ const draft = await agentOps.apply({
 
 ## Upgrading to 0.3
 
+- Rebuild with the 0.3 CLI and run `arrusted migrate` once, even if the model
+  definitions are unchanged. After taking a restore point, the migrator renames
+  `public.autograph_applied_schema` to `public.kernel_applied_schema`. Update
+  custom backup scripts to recognize both names. For Better Auth, the marker
+  changes from `autograph:auth-schema:` to `arrusted:auth-schema:`, the trigger
+  from `autograph_member_kernel` to `arrusted_member_sync`, the function from
+  `autograph_sync_member()` to `arrusted_sync_member()` and the index from
+  `autograph_member_identity` to `arrusted_member_identity`. Retrying the same
+  build adds no migration. Use the 0.3 CLI to undo this migration, then use
+  the CLI matching the restored release.
+  If you already undid the very first migration with 0.2.1 and kept the Auth
+  tables, reapply that release with 0.2.1 first. This restores the history
+  that identifies those tables during upgrade.
 - Replace `installGeneratedAppProduction({ customerId, ...options })` from
   `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
   Pass every tenant in the installation's scope when they share an app and
