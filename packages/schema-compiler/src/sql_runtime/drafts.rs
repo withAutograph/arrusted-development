@@ -750,16 +750,14 @@ declare
 begin
   for field in
     select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb))
-    where value->>'type' = 'relation' and case when model->>'kind'='lookup'
-      then row_data->'values' ? (value->>'id') and row_data#>>array['values',value->>'id','value','value'] is not null
-      else row_data ? (value->>'id') and row_data->>(value->>'id') is not null
-    end
+    where value->>'type' = 'relation'
   loop
+    target_id := (case when model->>'kind' = 'lookup'
+      then row_data#>>array['values', field->>'id', 'value', 'value']
+      else row_data->>kernel_physical_identifier(field->>'id')
+    end)::uuid;
+    if target_id is null then continue; end if;
     target_model := field->>'target_model';
-    target_id := case when model->>'kind' = 'lookup'
-      then (row_data#>>array['values', field->>'id', 'value', 'value'])::uuid
-      else (row_data->>(field->>'id'))::uuid
-    end;
     state := kernel_draft_visible_state(
       schema_json, target_model, app_id, customer_id, target_id, as_of,
       draft_change_set_id
@@ -833,23 +831,22 @@ returns jsonb language plpgsql immutable parallel safe
 as $kernel$
 declare
   field jsonb;
+  target_id text;
   custom_entry jsonb;
   custom_definition jsonb;
   targets jsonb := '[]'::jsonb;
 begin
   for field in
     select value from jsonb_array_elements(coalesce(model->'fields', '[]'::jsonb))
-    where value->>'type'='relation' and case when model->>'kind'='lookup'
-      then row_data->'values' ? (value->>'id') and row_data#>>array['values',value->>'id','value','value'] is not null
-      else row_data ? (value->>'id') and row_data->>(value->>'id') is not null
-    end
+    where value->>'type' = 'relation'
   loop
+    target_id := case when model->>'kind' = 'lookup'
+      then row_data#>>array['values', field->>'id', 'value', 'value']
+      else row_data->>kernel_physical_identifier(field->>'id')
+    end;
+    if target_id is null then continue; end if;
     targets := targets || jsonb_build_array(jsonb_build_object(
-      'model_id', field->>'target_model',
-      'record_id', case when model->>'kind' = 'lookup'
-        then row_data#>>array['values', field->>'id', 'value', 'value']
-        else row_data->>(field->>'id')
-      end
+      'model_id', field->>'target_model', 'record_id', target_id
     ));
   end loop;
   if not coalesce((row_data->>'tombstones_record')::boolean, false) then
