@@ -1632,9 +1632,15 @@ authorization policy, Save routes through canonical draft apply, which enforces
 current CRUD and read grants (`write ⊆ read`) on every staged write before
 clearing the overlay (any unauthorized write rolls back without changing
 overlay or revision), and copies only open threads that are unanchored or
-anchored to saved entries. Save copies the rule notes of the
-entries it writes onto the change set's `entry_notes` (a map from
-`model:record:field` to note). Save requires an active trusted human-kind membership. Actor kind belongs to
+anchored to saved entries. A saved deletion carries open discussion of
+that record and its fields. The change set's `entry_notes` maps
+`model:record:field` to a field note and `model:record` to a deletion note.
+
+A session with staged deletions requires `include_deletions: true` on Save.
+Send it only after presenting the deletions for that revision. Omitting it
+refuses the entire Save. If a deletion target changed or is gone, undo the
+deletion and review the current record before staging it again. Edits and
+deletions are submitted as one draft. Save requires an active trusted human-kind membership. Actor kind belongs to
 the principal/actor membership, not a claimed request source. Distinct human and
 agent principals may bind the same owner actor while retaining their own kind.
 Save acts on the overlay identified by the expected revision, requires explicit

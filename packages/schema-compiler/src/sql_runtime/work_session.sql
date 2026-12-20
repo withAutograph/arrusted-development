@@ -32,6 +32,7 @@ declare
   touched jsonb;
   restored jsonb;
   pending jsonb;
+  deletions jsonb;
   previous jsonb;
   entries jsonb;
   removed jsonb := '[]';
@@ -193,7 +194,8 @@ begin
     if exists (
       select 1 from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
-        and (op in ('save_request','save')
+        and (op = 'save_request'
+          or (op = 'save' and request->'include_deletions' is distinct from 'true'::jsonb)
           or (op = 'update' and request->'patch' ? 'as_of'
               and request#>>'{patch,as_of}' is distinct from stored.as_of::text)
           or ((not agent or d.author_principal = session_user::text) and (
@@ -534,9 +536,20 @@ begin
       -- gone entries still need explicit confirmation of the current version.
       state := kernel_work_state(request);
       pending := state->'overlay';
-      if jsonb_array_length(pending) = 0 then raise exception 'contract_validation_failed: nothing to Save'; end if;
+      select coalesce(jsonb_agg(kernel_work_entry(to_jsonb(d))), '[]') into deletions
+      from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
+      if pending = '[]'::jsonb and deletions = '[]'::jsonb then
+        raise exception 'contract_validation_failed: nothing to Save';
+      end if;
       -- Read and confirm versions without taking canonical locks ahead of apply.
-      images := kernel_work_canonical_map(request, session, pending);
+      images := kernel_work_canonical_map(request, session, pending || deletions);
+      for entry in select value from jsonb_array_elements(deletions) loop
+        canonical := images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text);
+        if canonical ? 'gone' or canonical->'version_id' is distinct from entry->'base_version' then
+          raise exception 'stale_base: undo and restage the deletion after reviewing the changed record';
+        end if;
+      end loop;
       for entry in select value from jsonb_array_elements(pending) loop
         canonical := kernel_work_canonical_image(images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text), entry);
         confirmation := (
@@ -578,6 +591,14 @@ begin
           ) custom
         ) field
         group by e->>'model_id', e->>'record_id'
+        union all
+        -- Staging forbids edits and deletion on the same record. Apply
+        -- rechecks the observed version under its normal write locks.
+        select d->>'model_id', d->>'record_id',
+          jsonb_build_object('model_id', d->>'model_id', 'effective_start', session->'as_of',
+            'record_key', jsonb_build_object('type', 'record_id', 'value', d->>'record_id'),
+            'tombstones_record', true, 'expected_version_id', d->'base_version')
+        from jsonb_array_elements(deletions) d
       ) per_record;
       -- Confirmed gone entries are left out; if nothing remains, Save only
       -- clears the overlay. A gone record restored before the write drops its
@@ -616,7 +637,8 @@ begin
         -- session's thread shape, so the workspace reads its discussion while
         -- it waits for review and once it is approved. Proposals stay
         -- session working state. The session keeps its threads.
-        -- Rule notes on saved entries go with them, keyed model:record:field.
+        -- A deletion covers the whole record, including discussion of its
+        -- fields. Record notes use model:record, field notes model:record:field.
         update change_set c set threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
           where not coalesce((t.value->>'resolved')::boolean, false)
@@ -625,15 +647,17 @@ begin
               not coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false)
               or not (coalesce(t.value->'anchor', '{}'::jsonb) ? 'model_id')
               or exists (
-                select 1 from jsonb_array_elements(live) e
+                select 1 from jsonb_array_elements(live || deletions) e
                 where e->>'model_id' = t.value->'anchor'->>'model_id'
                   and (not (t.value->'anchor' ? 'record_id') or e->>'record_id' = t.value->'anchor'->>'record_id')
-                  and (not (t.value->'anchor' ? 'field_id') or e->>'field_id' = t.value->'anchor'->>'field_id')
+                  and (not (t.value->'anchor' ? 'field_id')
+                    or e->>'field_id' = t.value->'anchor'->>'field_id'
+                    or (not (e ? 'field_id') and t.value->'anchor' ? 'record_id'))
               )
             )), '{}'::jsonb),
           entry_notes = (
-          select jsonb_object_agg((e->>'model_id') || ':' || (e->>'record_id') || ':' || (e->>'field_id'), e->'note')
-          from jsonb_array_elements(live) e where jsonb_typeof(e->'note') = 'string')
+          select jsonb_object_agg(concat_ws(':', e->>'model_id', e->>'record_id', e->>'field_id'), e->'note')
+          from jsonb_array_elements(live || deletions) e where jsonb_typeof(e->'note') = 'string')
         where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
           and c.id = (change_set->>'id')::bigint;
       end if;
@@ -643,6 +667,8 @@ begin
       session := jsonb_set(session, '{threads}', kernel_work_resolve_save_requests(session->'threads'));
       delete from work_session_record w
       where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id;
+      delete from work_session_deletion d
+      where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
     else
       raise exception 'contract_validation_failed: unknown work operation';
     end case;
