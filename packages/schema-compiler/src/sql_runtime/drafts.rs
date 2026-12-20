@@ -224,6 +224,25 @@ begin
 end
 $kernel$;
 
+-- A published diff and its read authorization must see the same predecessor.
+-- Null order means a live comparison (draft preview or a write decision).
+create or replace function kernel_draft_visible_at_order(
+  version_stage text, publication change_set, event_order bigint
+)
+returns boolean language sql stable security invoker set search_path from current
+as $kernel$
+  select publication.status = 'mainline' and publication.applied_order is not null
+    and (event_order is null or publication.applied_order <= event_order)
+    and (version_stage = 'mainline' or (
+      version_stage = 'reverted' and event_order is not null and exists (
+        select 1 from change_set undo
+        where undo.app_id = publication.app_id and undo.customer_id = publication.customer_id
+          and undo.source_kind = 'revert' and undo.source_ref = publication.id::text
+          and undo.status = 'mainline' and undo.applied_order > event_order
+      )
+    ))
+$kernel$;
+
 create or replace function kernel_policy_change_set_authorize(
   requested_app_id text,
   requested_customer_id text,
@@ -342,7 +361,7 @@ begin
       execute format(
         'select to_jsonb(v) from %I v join change_set vcs on vcs.id=v.change_set_id and vcs.app_id=v.app_id and vcs.customer_id=v.customer_id ' ||
         'where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3 and v.effective_start <= $4%s ' ||
-        'and ((v.stage=''mainline'' and vcs.status=''mainline'' and vcs.applied_order is not null and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
+        'and ((kernel_draft_visible_at_order(v.stage, vcs, $9) and v.change_set_id<>$6 and (v.effective_start < $4 or $5::bigint is null or vcs.applied_order < $5 or (vcs.applied_order = $5 and v.change_set_id < $6))) ' ||
         '  or ($8::boolean and v.change_set_id=$6 and %s and (v.effective_start < $4 or (v.effective_start = $4 and $7::boolean and not v.tombstones_record)))) ' ||
         'order by v.effective_start desc, v.tombstones_record desc, v.untombstones_record desc, case when v.change_set_id=$6 then 1 else 0 end desc, coalesce(vcs.applied_order, vcs.created_order) desc, v.id desc limit 1',
         version_table,
@@ -356,7 +375,8 @@ begin
         inspected_cs.applied_order,
         inspected_id,
         coalesce((row_data->>'tombstones_record')::boolean, false),
-        mode <> 'revert' and cs.source_kind <> 'revert'
+        mode <> 'revert' and cs.source_kind <> 'revert',
+        case when mode = 'read' then cs.applied_order end
       into old_row;
 
       old_values := case when old_row is null then null else kernel_apply_policy_record_values(
