@@ -1671,14 +1671,18 @@ owner may list them (as work-session `get`). `reply`
 payload fails `idempotency_conflict`; reply and resolve receipts count toward
 the threads' 8 MiB cap. Anyone who may read the tenant's drafts
 (`kernel_draft_require_scope`) may `get`, reply and resolve by id; the kernel
-has no approver role. A work session's changes are private to its owner; once
-Saved they belong to the workspace. So the canvas host lets every app member
-read every draft (pending, published or rejected), its diff, threads and
-author, and reply on any thread. Only the draft's author (the owner of its
-source session, `source_ref`) or a current approver may resolve, checked in
-the same transaction; the host's `get` answers `can_resolve` for the viewer
+has no approver role. A work session's changes are private to its owner. Once
+saved, they belong to the workspace. The Canvas host lets Viewers, Drafters
+(host members) and Approvers read drafts (pending, published or rejected),
+their diffs, threads and authors. A Drafter or Approver may reply on any
+thread. Resolution requires write access and either draft authorship
+(ownership of its source session, `source_ref`) or current approval permission.
+The host checks this in the same transaction. Its `get` answers `can_resolve`
 in place of `source_kind` and `source_ref`, and its drafts list and activity
-feed leave out a work session's `source_ref`. Only an approver publishes,
+feed leave out a work session's `source_ref`. In Review and the session's
+saved-draft discussion, `createCanvasClient` with `canDraft: false` hides
+Reply and Resolve while leaving the discussion readable. Existing clients
+that omit `canDraft` keep their previous controls. Only an approver publishes,
 discards, reverts or edits notes. An agent, by membership or
 context mark, may reply and resolve. Replies and resolutions work at every
 status, so threads stay with an approved or discarded change set. Review cards,

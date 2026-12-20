@@ -998,7 +998,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
           // The kernel lists a session's drafts for its owner only.
           if (op === "by_session")
             return await context.transaction((db) => db.call("kernel_draft_threads", parsed));
-          // Every member reads and replies on any draft's threads.
+          // The write path requires Drafter (member) or Approver access to reply.
           if (op === "reply")
             return await context.transaction((db) => db.call("kernel_draft_threads", parsed));
           // Only its author or an approver resolves, checked and used in one

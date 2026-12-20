@@ -347,7 +347,13 @@ function ThreadBody({
 }
 
 /** A thread's messages, scrolling in place once long. Shared by session and draft threads. */
-export function ThreadMessages({ thread }: { thread: CanvasThread }) {
+export function ThreadMessages({
+  canReply = true,
+  thread,
+}: {
+  canReply?: boolean;
+  thread: CanvasThread;
+}) {
   const messages: ChatMessageView[] = thread.messages.map((message) => ({
     id: message.id,
     role: message.author_kind === "agent" ? "agent" : "human",
@@ -360,7 +366,7 @@ export function ThreadMessages({ thread }: { thread: CanvasThread }) {
       viewportClassName="min-h-[var(--space-0)]"
       emptyState={
         <p className="m-[var(--space-0)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-          No messages yet. Write the first one below.
+          {canReply ? "No messages yet. Write the first one below." : "No messages yet."}
         </p>
       }
       gap="var(--space-2)"

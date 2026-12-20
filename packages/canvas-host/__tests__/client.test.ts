@@ -208,6 +208,14 @@ describe("createCanvasClient", () => {
     expect(client.drafts!.canApprove).toBe(true);
   });
 
+  test("passes through draft discussion access and preserves existing defaults", () => {
+    const { transport: t } = transport();
+    const member = createCanvasClient(t, definition, { canApprove: false });
+    const viewer = createCanvasClient(t, definition, { canApprove: false, canDraft: false });
+    expect(member.drafts?.canDraft).toBe(true);
+    expect(viewer.drafts?.canDraft).toBe(false);
+  });
+
   test("a read without a coded answer is a transport failure", async () => {
     const { transport: t } = transport();
     const client = createCanvasClient(t, definition, {
