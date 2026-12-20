@@ -4,6 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { withPendingDrafts } from "../client";
 import { createMemoryCanvasClient } from "../memory-client";
 import { useRecordNames, type RecordRef } from "../record-names";
+import { useRecordNames as useStagedNames } from "../review-labels";
 import { definition, edit, ids, memory, text } from "./fixture";
 
 const asOf = "2026-10-01";
@@ -54,11 +55,13 @@ test("names over 100 records in bounded lists by model and settles every referen
   expect(read).toHaveBeenCalledTimes(4);
   expect(read).toHaveBeenCalledWith(person.id, {
     asOf,
+    select: ["id", "name"],
     where: [{ field: "id", op: "in", value: people.slice(0, 100).map(({ id }) => id) }],
     limit: 100,
   });
   expect(read).toHaveBeenCalledWith(person.id, {
     asOf,
+    select: ["id", "name"],
     where: [{ field: "id", op: "in", value: [people[100]!.id, missing] }],
     limit: 2,
   });
@@ -114,4 +117,53 @@ test("uses published titles in Review and effective pending and staged titles in
     expect(result.current.working(person.id, ids.bo)).toBe("Pending Bo");
     expect(result.current.working(person.id, recordId(0))).toBe("New");
   });
+});
+
+test("a private sibling field does not hide a readable title in Review or staged changes", async () => {
+  const { client } = memory();
+  const change = {
+    model_id: person.id,
+    record_id: ids.ada,
+    field_id: "f_name",
+    value: text("Ada II"),
+  };
+  await client.session.request({ operation: "stage", ...edit(), changes: [change] });
+  const session = await client.session.request({ operation: "get", ...edit(), overlay: false });
+  const { entries } = await client.session.request({
+    operation: "entries",
+    session_id: session.id,
+  });
+  const list = client.data.list;
+  const read = vi.spyOn(client.data, "list").mockImplementation((modelId, query) => {
+    if (!query.select || query.select.some((field) => field !== "id" && field !== "name")) {
+      return Promise.reject(new Error("authorization_denied"));
+    }
+    return list(modelId, query);
+  });
+  const refs = [ref(person.id, ids.ada)];
+  const { result } = renderHook(() => ({
+    review: useRecordNames(client, { session, generation: 1 }, refs, { overlay: false }),
+    staged: useStagedNames(client, { sessionId: session.id, asOf, generation: 1, entries }),
+  }));
+  await waitFor(() => {
+    expect(result.current.review(person.id, ids.ada)).toBe("Ada");
+    expect(result.current.staged.recordName(change)).toBe("Ada II");
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  for (const [, query] of read.mock.calls) expect(query.select).toEqual(["id", "name"]);
+});
+
+test("a model with no title checks only for the record ID", async () => {
+  const model = { ...person, fields: person.fields.filter((field) => field.type !== "text") };
+  const { client } = createMemoryCanvasClient({
+    definition: { ...definition, models: [model] },
+    rows: { [model.id]: [{ id: ids.ada, values: {} }] },
+    session: { id: ids.session, title: "Review", as_of: asOf },
+  });
+  const session = await client.session.request({ operation: "get", ...edit(), overlay: false });
+  const read = vi.spyOn(client.data, "list");
+  const refs = [ref(model.id, ids.ada)];
+  const { result } = renderHook(() => useRecordNames(client, { session, generation: 1 }, refs));
+  await waitFor(() => expect(result.current(model.id, ids.ada)).toBe("Untitled Person"));
+  expect(read.mock.calls[0]?.[1].select).toEqual(["id"]);
 });
