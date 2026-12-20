@@ -258,6 +258,7 @@ export function CardView(
                       size="xs"
                       autoFocus
                       loading={approving}
+                      disabled={pending !== undefined}
                       aria-label="Confirm approve"
                       onClick={async () => {
                         try {
@@ -359,6 +360,7 @@ export function CardView(
           className="flex flex-wrap items-center gap-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-[var(--space-4)] py-[var(--space-2)]"
           onSubmit={async (event) => {
             event.preventDefault();
+            if (pending) return;
             setRejectFailed(false);
             let done = false;
             try {
@@ -391,7 +393,13 @@ export function CardView(
             }}
             className="min-w-[12rem] flex-1 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-body)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
           />
-          <Button type="submit" intent="danger" size="xs" loading={rejecting}>
+          <Button
+            type="submit"
+            intent="danger"
+            size="xs"
+            disabled={pending !== undefined}
+            loading={rejecting}
+          >
             Reject
           </Button>
           <Button
@@ -446,6 +454,7 @@ export function CardView(
         <DiscardDialog
           open={discarding}
           busy={rejecting}
+          disabled={pending !== undefined}
           onClose={() => setDiscarding(false)}
           onDiscard={async (text) => {
             // The controller resolves false when the note or the discard
@@ -467,6 +476,7 @@ export function CardView(
 function DiscardDialog(props: {
   open: boolean;
   busy: boolean;
+  disabled: boolean;
   onClose: () => void;
   /** Resolves true once discarded; false (or a throw) keeps the draft. */
   onDiscard: (note: string) => Promise<boolean>;
@@ -492,6 +502,7 @@ function DiscardDialog(props: {
             intent="danger"
             size="sm"
             loading={props.busy}
+            disabled={props.disabled}
             onClick={async () => {
               setFailed(false);
               let done = false;

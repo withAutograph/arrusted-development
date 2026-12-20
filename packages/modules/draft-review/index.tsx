@@ -717,6 +717,8 @@ function useDecisionActions(
       try {
         return await attempt();
       } catch {
+        // A host wrapper may throw after the request committed. Avoid logging its data.
+        console.error(`Review ${action} callback threw. Check the result before retrying.`);
         return false;
       } finally {
         active.current = active.current.filter((entry) => entry !== decision);

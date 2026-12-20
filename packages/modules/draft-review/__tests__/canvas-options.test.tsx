@@ -201,6 +201,68 @@ describe("pending Review decisions", () => {
     },
   );
 
+  it.each(["Confirm approve", "Reject", "Discard draft"])(
+    "disables open %s when a competing decision starts from the host",
+    async (label) => {
+      const client = fakeClient();
+      const hold = Promise.withResolvers<{ ok: true }>();
+      const { post } = client;
+      const approving = label === "Confirm approve";
+      const dialog = label === "Discard draft";
+      client.postJson.mockImplementation((path, body) =>
+        path.startsWith("/api/draft/") ? hold.promise : post(path, body),
+      );
+      let actions!: DraftReviewController;
+      mount(client, {
+        config: { compactActions: !dialog, cardPerDraft: true },
+        surface: { discardNote: dialog },
+        wrapController: (controller) => (actions = controller),
+      });
+      await screen.findByText("m_project:r-1");
+      const card = proposalControls(1, true);
+      const initial = approving ? "Approve draft" : dialog ? "Discard" : "Reject draft";
+      fireEvent.click(card.getByRole("button", { name: initial }));
+      const form = dialog ? within(await screen.findByRole("dialog")) : card;
+      const confirm = form.getByRole("button", { name: label });
+      let result!: Promise<boolean>;
+      act(() => {
+        result = approving ? actions.onDiscard(1) : actions.onPublish(1);
+      });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(form.queryByRole("alert")).toBeNull();
+      expect(decisionCalls(client)).toHaveLength(1);
+      await act(async () => {
+        hold.reject(new Error("Synthetic failure"));
+        await result;
+      });
+      expect(confirm).toBeEnabled();
+    },
+  );
+
+  it("reports a thrown host action without logging record data", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(fakeClient(), {
+      wrapController: (controller) => ({
+        ...controller,
+        onPublish: async () => {
+          throw new Error("private record detail");
+        },
+      }),
+    });
+    await screen.findByText("m_project:r-1");
+    const card = proposalControls(1);
+    fireEvent.click(card.getByRole("button", { name: "Publish" }));
+    fireEvent.click(card.getByRole("button", { name: /^Confirm publish/ }));
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith(
+        "Review publish callback threw. Check the result before retrying.",
+      ),
+    );
+    expect(report.mock.calls.flat().join(" ")).not.toContain("private record detail");
+    expect(card.getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+
   it("also excludes competing decisions through the built-in controller before a rerender", async () => {
     const client = fakeClient();
     let actions!: DraftReviewController;
