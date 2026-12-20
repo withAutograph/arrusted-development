@@ -138,7 +138,13 @@ describe("DataImporter UI", () => {
     expect(onComplete).toHaveBeenCalledWith({ count: 2, changeSetId: 88 });
   });
 
-  it("retains frozen attempt on uncertain Save and does not unlock on a rejected retry", async () => {
+  const modes = ["draft", "mainline"] as const;
+  it.each(modes)("retries %s after uncertain Save", async (mode) => {
+    const saveLabel = mode === "draft" ? "Save drafts" : "Apply records";
+    const destination =
+      mode === "draft"
+        ? "Check Review for the draft"
+        : "Check the target table at the previewed effective date";
     const frozenInput = { model: "deal", requestId: "srv-req-idempotent" };
     const onPreview = vi.fn(async () => ({
       ok: true as const,
@@ -148,6 +154,7 @@ describe("DataImporter UI", () => {
     }));
     const onSave = vi
       .fn()
+      .mockResolvedValueOnce({ ok: false as const, error: "Date is no longer valid" })
       .mockRejectedValueOnce(new Error("Network timeout"))
       .mockResolvedValueOnce({ ok: false as const, error: "Temporary auth check failed" })
       .mockResolvedValueOnce({ ok: true as const, count: 1, changeSetId: 105 });
@@ -155,7 +162,7 @@ describe("DataImporter UI", () => {
     render(
       <DataImporter
         asOf="2026-12-17"
-        mode="mainline"
+        mode={mode}
         model={dealModel}
         models={[dealModel]}
         onPreview={onPreview}
@@ -164,42 +171,60 @@ describe("DataImporter UI", () => {
     );
 
     fireEvent.change(screen.getByLabelText("CSV file"), {
-      target: { files: [makeCsvFile("deals.csv", "Deal Code,Title,Stage\nDL-1,Acme,Closed Won")] },
+      target: {
+        files: [makeCsvFile("deals.csv", "Deal Code,Title,Stage\nDL-1,Acme,Closed Won")],
+      },
     });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Preview changes" })).toBeTruthy();
     });
     fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Apply records" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: saveLabel })).toBeTruthy();
     });
 
-    // 1. Thrown transport error -> enters uncertain state, disables Edit mapping.
-    fireEvent.click(screen.getByRole("button", { name: "Apply records" }));
+    fireEvent.click(screen.getByRole("button", { name: saveLabel }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toBe("Date is no longer valid");
+    });
+    expect(
+      (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: saveLabel }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Retry same save" })).toBeTruthy();
     });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Network timeout");
+    expect(alert.textContent).toContain("The import may already have saved.");
+    expect(alert.textContent).toContain("Retry the same save here");
+    expect(alert.textContent).toContain(destination);
     expect(
       (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
     ).toBe(true);
 
-    // 2. A rejected retry does NOT unlock Edit mapping (earlier Save may have committed).
     fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("Temporary auth check failed");
+      expect(screen.getByRole("alert").textContent).toContain("The import may already have saved.");
+      expect(screen.getByRole("alert").textContent).toContain(destination);
     });
     expect(
       (screen.getByRole("button", { name: "Edit mapping" }) as HTMLButtonElement).disabled,
     ).toBe(true);
 
-    // 3. Successful retry replays the exact frozen payload and unlocks.
     fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
     await waitFor(() => {
       expect(screen.getByRole("status").textContent).toContain("1 row saved");
     });
-    expect(onSave).toHaveBeenCalledTimes(3);
-    expect(onSave.mock.calls[0]?.[0].input).toBe(frozenInput);
-    expect(onSave.mock.calls[2]?.[0].input).toBe(frozenInput);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onSave).toHaveBeenCalledTimes(4);
+    for (const [request] of onSave.mock.calls) {
+      expect(request.input).toBe(frozenInput);
+      expect(request.schemaRevisionId).toBe("9");
+      expect(request.mode).toBe(mode);
+    }
   });
 
   it("discards stale async file.text() completion when host switches target table mid-read", async () => {
