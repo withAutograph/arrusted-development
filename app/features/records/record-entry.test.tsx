@@ -137,7 +137,7 @@ test("a rejected retry keeps the Claude proposal locked until the same draft sav
     .mockResolvedValueOnce({ count: 1, changeSetId: 43 });
   fireEvent.click(screen.getByRole("button", { name: "Save drafts" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Check Canvas for the drafts");
-  fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
   await waitFor(() => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("The schema changed");
@@ -147,7 +147,7 @@ test("a rejected retry keeps the Claude proposal locked until the same draft sav
     (screen.getByRole("button", { name: "Back to editing" }) as HTMLButtonElement).disabled,
   ).toBe(true);
   expect(screen.getByLabelText("Save as").closest("fieldset")?.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
   await screen.findByText("1 row saved as drafts for review. Change 43.");
   expect(mocks.save.mock.calls).toEqual(Array(3).fill([proposal, "draft", "12"]));
   expect(mocks.preview).toHaveBeenCalledOnce();
