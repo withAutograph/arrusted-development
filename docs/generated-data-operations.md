@@ -430,6 +430,105 @@ does not retain write intents across requests: after an uncertain response, relo
 the persisted decision rather than resubmit it as a new operation. Other workflows
 must define their own concurrency and retry rules.
 
+### Background jobs that submit drafts or publish
+
+Declare the job under `agents` in the app's CUE manifest and run
+`arrusted migrate` to install its actor membership. The example below assumes a
+`note` model with a required text field `title`. In CUE, grant `job` and the
+human reviewer read access to `$id` and `title`, and permission to create with
+`title`. Add the applicable `history` grants for `$historyActorId` and
+`$historyNotes` if the reviewer needs to see actor IDs and notes.
+
+Add these fields inside the app manifest.
+
+```cue
+agents: [{id: "garden-job", label: "Garden notebook job", role: "job"}]
+change_types: [
+  {id: "proposal", label: "Proposal", model: "note", touches: ["title"]},
+  {id: "routine_log", label: "Routine log", model: "note", touches: ["title"]},
+]
+agent_writes: {
+  default: "draft"
+  allow_mainline: [{change_type: "routine_log", operations: ["create"]}]
+}
+```
+
+Run the job on your trusted app server with the restricted Arrusted runtime
+connection and app-owned authorization. Supply the registered actor from the
+server's job configuration. In this example the trusted job code chooses the
+destination and change type. Put the TypeScript at the app root after
+compilation.
+
+```ts
+import type { DataContext } from "arrusted/data";
+import type { GeneratedAppRuntime } from "arrusted/server";
+import { createOperations } from "./.generated/release/data-operations";
+
+type NoteRequest = {
+  runId: string;
+  recordId: string;
+  title: string;
+  effectiveStart: string;
+  idempotencyKey: string;
+};
+type Destination =
+  | { mode: "draft"; changeTypeId: "proposal" }
+  | { mode: "mainline"; changeTypeId: "routine_log" };
+
+export async function writeNote(
+  runtime: GeneratedAppRuntime,
+  authorize: DataContext["authorize"],
+  request: NoteRequest,
+  destination: Destination,
+) {
+  const operations = createOperations(
+    runtime.dataContext({
+      actorId: "garden-job",
+      sourceKind: "agent",
+      sourceRef: request.runId,
+      authorize,
+    }),
+  );
+  await operations.agentRuns.record({ runId: request.runId });
+  return operations.apply({
+    ...destination,
+    writes: [operations.note.writes.create({ title: request.title }, { id: request.recordId })],
+    effectiveStart: request.effectiveStart,
+    idempotencyKey: request.idempotencyKey,
+  });
+}
+```
+
+Submit for review with `{ mode: "draft", changeTypeId: "proposal" }`. The receipt
+identifies a durable draft and mainline remains unchanged. Before calling
+`writeNote`, persist the run ID, record UUID, effective date, idempotency key,
+payload, mode and change type. After a lost response or restart, reconnect under
+the same actor and scope and replay the same inputs to recover the original
+receipt. Keep any run-registration metadata and write options identical on
+retry. New writes require a run recorded against the active schema revision.
+Use `agentRuns.updateStatus` to record the terminal job outcome when it is known.
+
+For a separate routine note, use a new request and
+`{ mode: "mainline", changeTypeId: "routine_log" }`. The allowlist applies per
+operation and change type in addition to the role's model, record and field
+grants. A nonempty `touches` list limits the fields the agent can write on
+mainline. This policy allows `routine_log` creation and refuses its update. It
+also refuses a mainline write with change type `proposal`. Use `operations.apply`
+for the explicit change type. The single-record `note.create` shortcut cannot
+supply it.
+
+A separate signed-in reviewer uses their own authorized context to call
+`drafts.list({ sourceKind: "agent" })` and `drafts.diff(id)`. After inspecting the
+changes and effective dates, the reviewer can approve that exact draft with
+`drafts.approve(id)`. Read the recorded decision with
+`drafts.diff(id, { includeDecision: true })`. Activity and field history preserve
+the agent and run IDs, subject to the reader's grants. Direct publication has no
+draft decision. The background agent cannot approve drafts or revert mainline.
+
+Connected Canvas agents use a turn-marked work-session context. They can stage
+changes for a human to Save. That context cannot write a canonical draft,
+publish, or record an agent run.
+
 ### Query limits
 
 Filtering, sorting, counts, aggregates, and grouping execute in PostgreSQL over canonical
