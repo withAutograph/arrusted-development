@@ -124,6 +124,7 @@ const uiEntries = [
   "src/ui/documents.tsx",
   "src/ui/grid-basic.ts",
   "src/ui/grid-advanced.ts",
+  "src/ui/grid-advanced-client.ts",
 ];
 
 const canvasClientEntries = [
@@ -252,7 +253,8 @@ await packBuild({
   outDir: "dist",
   config: false,
   failOnWarn: false,
-  deps: { neverBundle: canvasClientExternals },
+  // Keep the public re-export pointing at the client entry, not its private chunks.
+  deps: { neverBundle: [...canvasClientExternals, "./grid-advanced-client.js"] },
   plugins: [
     {
       name: "esm-use-sync-external-store-shim",
@@ -567,6 +569,7 @@ for (const relPath of [
   "auth/ui.js",
   "ui/index.js",
   "ui/documents.js",
+  "ui/grid-advanced-client.js",
   "canvas/index.js",
   "canvas/client.js",
   "import/ui.js",
