@@ -1061,9 +1061,9 @@ Rules:
   by default. Its mainline writes require a change type and operation allowed by
   `agent_writes.allow_mainline`, any applicable `change_type.touches` restriction,
   and the current model, record and field grants. Administrator-provisioned
-  service actors use the separate source-identity gate. Revisions without a
-  declared policy retain their legacy actor-binding behavior. Membership kind
-  determines authority independently of `source_kind`. A human may submit an
+  service actors use the separate source-identity gate. Even without a declared
+  policy, a bound agent still needs an explicit mainline allowance.
+  Membership kind determines authority independently of `source_kind`. A human may submit an
   agent-produced write with agent-run provenance.
 - Agent client data writes fail closed unless `source_ref` points at an existing `agent_run` row for the same `(app_id, customer_id)` and active schema revision.
 - The JSONB fields are evidence envelopes. Omitted fields use the table defaults shown above; explicit JSON `null` is rejected. V0 validates scope, identity/profile ids, schema binding, and the array/object evidence containers shown above, but does not yet impose narrower typed schemas on `source_artifacts`, `model_calls`, `tool_calls`, or final outputs.
@@ -1706,8 +1706,10 @@ writes require human authority, an administrator-provisioned service actor
 passing the reserved source-identity gate, or a registered background agent
 satisfying `agent_writes.allow_mainline`. Membership, scope, fence and field
 and record permissions still apply. Draft approval and revert require human
-authority. Scopes without a declared policy retain their legacy actor-binding
-behavior. Work-session Save and other human-only session operations require a
+authority. Without a declared policy, the app supplies the trusted actor and
+the kernel does not generally require a membership for canonical writes,
+approval or revert. Existing agent bindings still constrain those operations.
+Work-session Save and other human-only session operations require a
 trusted human. Human provisioning must explicitly bind `actor_kind = human`.
 Omission defaults to agent. Protected installer plans and approved access
 inspection require an explicit human or agent classification.
