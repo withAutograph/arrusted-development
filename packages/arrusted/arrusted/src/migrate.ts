@@ -826,7 +826,12 @@ async function upgradeInstalledNames(client: PoolClient, authHash?: string) {
        from pg_namespace n left join pg_class u on u.relnamespace=n.oid and u.relname='user'
       where (n.nspname='public' or n.nspname ~ '^auth_[a-z0-9_]{1,57}$')
         and (obj_description(u.oid, 'pg_class') ~ '^(autograph|arrusted):auth-schema:'
-          or obj_description(n.oid, 'pg_namespace') ~ '^(autograph|arrusted):auth-schema:')`,
+          or obj_description(n.oid, 'pg_namespace') ~ '^(autograph|arrusted):auth-schema:'
+          or exists (
+            select 1 from pg_trigger t join pg_class m on m.oid = t.tgrelid
+            where m.relnamespace = n.oid and m.relname = 'member' and not t.tgisinternal
+              and t.tgname in ('autograph_member_kernel','arrusted_member_sync')
+          ))`,
   );
   const functions = await client.query(
     `select to_regprocedure('public.autograph_sync_member()') as legacy,
@@ -839,7 +844,8 @@ async function upgradeInstalledNames(client: PoolClient, authHash?: string) {
       "alter function public.autograph_sync_member() rename to arrusted_sync_member",
     );
   for (const { schema_name: schema } of rows) {
-    await validateAuth(client, authHash, schema, true);
+    if (!(await validateAuth(client, authHash, schema, true)))
+      throw new Error(`Missing Auth user table for membership binding in '${schema}'.`);
     const identifier = quote(schema);
     // The trigger and unique index are optional until the runtime is bound.
     const { rows: triggers } = await client.query(
@@ -1566,7 +1572,7 @@ export async function undo(
       databaseUrl: url,
       point: current.restore_point,
       expectedAppliedId: current.id,
-      // The naming transition alone can produce consecutive rows for the same release.
+      // Reapplying an earlier release reuses its hash, but each installation has its own ID.
       expectedRestoredId: previous?.id ?? null,
       expectedRestoredHash: previous?.release_hash ?? null,
       force: input.force,

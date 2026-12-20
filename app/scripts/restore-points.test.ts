@@ -1205,7 +1205,7 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await client.query("DROP TABLE public.autograph_applied_schema");
       await expect(adapter.restore({ databaseUrl: url.href, point: conflict })).rejects.toThrow("Found two migration ledgers");
 
-      // The preceding release may have the same hash as the latest row after the name migration.
+      // A different installation of the same release must not pass as the predecessor.
       await client.query("CREATE TABLE public.restore_probe (value text)");
       await expect(
         adapter.restore({

@@ -578,6 +578,20 @@ suite(
             replace(obj_description('public.user'::regclass, 'pg_class'), 'arrusted:', 'autograph:'));
         end $$`);
       const beforeCutover = await fetchMemberships();
+      // A missing ownership comment cannot hide an active membership binding.
+      const marker = (
+        await actorsPool.query(
+          "select obj_description('public.user'::regclass, 'pg_class') as marker",
+        )
+      ).rows[0].marker;
+      await actorsPool.query('comment on table public."user" is null');
+      await expect(migrate({ ...v1, authSchema: "auth_second" })).rejects.toThrow(
+        /retained Auth schema is unknown/,
+      );
+      expect(
+        (await actorsPool.query("select to_regnamespace('auth_second') as schema")).rows,
+      ).toEqual([{ schema: null }]);
+      await actorsPool.query(`comment on table public."user" is '${marker}'`);
       // Rejecting an unexpected login during binding must roll back all renames.
       await expect(migrate({ ...v1, runtimeRole: "wrong_login" })).rejects.toThrow(
         /already bound to runtime login/,

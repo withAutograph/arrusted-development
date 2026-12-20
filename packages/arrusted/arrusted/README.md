@@ -276,6 +276,9 @@ const draft = await agentOps.apply({
   `autograph_member_identity` to `arrusted_member_identity`. Retrying the same
   build adds no migration. Use the 0.3 CLI to undo this migration, then use
   the CLI matching the restored release.
+  If you already undid the very first migration with 0.2.1 and kept the Auth
+  tables, reapply that release with 0.2.1 first. This restores the history
+  that identifies those tables during upgrade.
 - Replace `installGeneratedAppProduction({ customerId, ...options })` from
   `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
   Pass every tenant in the installation's scope when they share an app and
