@@ -55,13 +55,16 @@ skip role assignment. For a custom policy, use the role IDs it declares.
 For a custom default, set `APP_KERNEL_ROLE` in the migration environment
 on every run, including repeat migrations. Setting it only on the web
 server has no effect on the installed default. Omitting it selects `member`.
-Migration fails if a custom policy does not declare that role.
+If the policy lists roles, migration rejects a default outside that list.
+An empty role list skips this check and grants no access.
 
 Changing the default also changes access for existing teammates who inherit
 it. In the auth database, check this organization's `member` rows where
 `arrusted_roles` is null. If the column is missing, first migrate with the
 old default. Assign explicit roles with `people set-role` to anyone who
-should keep their access before migrating with the new default.
+should keep their access before migrating with the new default. Agents and
+connectors without a declared `role` inherit the default too. Set their
+`role` explicitly in the schema to preserve their current access.
 
 The add command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
