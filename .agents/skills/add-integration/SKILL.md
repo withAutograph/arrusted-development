@@ -81,8 +81,8 @@ If the app uses `sync_log`, include `run_key`, `source`, `target_model`, `ran_at
 When `sync_log` is present, add a small section page (e.g. `app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
 
 - Show the column names, one-based row numbers and reasons. A batch-level issue can have no row numbers.
-- Let an authorized operator correct the saved mapping. For a paused job, only the host job may write records. If you reuse `<DataImporter />`, save the mapping via `onSaveMapping`. Keep the ordinary record Save disconnected here. Its required `onSave` callback should return `{ ok: false, error: "Save the mapping and resume the job." }` without writing.
-- Build `initialSource` from a display copy with a file name, source headers and string cells. Use `""` for missing or null values and `String(value)` for enum and relation lookups, matching the job. For other cells, serialize objects and arrays with `JSON.stringify` and use `String(value)` for scalars.
+- Let an authorized operator correct the saved mapping. For a paused job, only the host job may write records. If you reuse `<DataImporter />`, pass the job’s saved mapping as `initialMapping`. Verify the match field and overrides before saving via `onSaveMapping`. Keep the ordinary record Save disconnected here. Its required `onSave` callback should return `{ ok: false, error: "Save the mapping and resume the job." }` without writing.
+- Build `initialSource` from a display copy with a file name, source headers and string cells. Use `""` for missing or null values and `String(value)` for scalars. Reserve structured values for JSON fields and display them with `JSON.stringify`. Enum and relation keys should be scalars. If the provider sends a nested key, extract it in the connector before mapping and use the same input for the job.
 - Resume the paused job once with the corrected mapping, the original batch and its saved delivery options.
 
 ## 5. Verify before finishing
