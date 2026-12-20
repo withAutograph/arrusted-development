@@ -42,8 +42,10 @@ generated starter policy, provision people offline before deployment.
 
 - For a new owner, run `bun run people add <email> --org <appId> --role approver`.
 - For a new teammate, run `bun run people add <email> --org <appId>` to
-  inherit the app default. This is Drafter unless the operator changed
-  `APP_KERNEL_ROLE`. To assign Drafter explicitly, add `--role member`.
+  inherit the default installed by `bun run migrate`. It defaults to Drafter.
+  To change it, set `APP_KERNEL_ROLE` in the environment running the migration.
+  Setting it only on the deployed web server leaves the installed default
+  unchanged. To assign Drafter explicitly, add `--role member`.
 - If the owner already belongs to the organization, skip creation. To change
   their access, use `bun run people set-role <email> --org <appId> --role approver`
   only after checking the intended roles. This replaces the entire list.
