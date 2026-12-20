@@ -2243,7 +2243,7 @@ begin
     execute format(version_snapshot_query,version_table,version_filter) into model_rows
       using app_id,customer_id,target_id,model,version_table;
     target_rows:=target_rows || model_rows;
-    for row_data in select entry.value->'row' from jsonb_array_elements(model_rows) with ordinality entry(value, ordinal) order by entry.ordinal loop
+    for row_data in select value->'row' from jsonb_array_elements(model_rows) loop
       target_subjects:=target_subjects || jsonb_build_object((model->>'id') || ':' || (row_data->>'record_id'), jsonb_build_object('model',model,'record_id',row_data->'record_id','version_table',version_table));
       lock_set:=lock_set || jsonb_build_array(jsonb_build_object('model_id',model->>'id','record_id',row_data->>'record_id'));
     end loop;
