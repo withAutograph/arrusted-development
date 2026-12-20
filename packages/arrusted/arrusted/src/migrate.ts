@@ -151,6 +151,8 @@ export type AppliedSchema = {
   applied_at: string;
 };
 export type MigrationInput = {
+  /** Defaults to Better Auth. In app mode the operator maintains human memberships. */
+  identity?: "better-auth" | "app";
   databaseUrl: string;
   releaseDirectory?: string;
   restorePoints?: RestorePoints;
@@ -461,11 +463,18 @@ export function validateMatchingRuntimeDatabaseUrl(
   return parsed.url;
 }
 
+export function identityMode(value: string | undefined) {
+  if (value === undefined || value === "better-auth") return "better-auth";
+  if (value === "app") return "app";
+  throw new Error("Invalid identity mode. Set ARRUSTED_IDENTITY to better-auth or app.");
+}
+
 /** Bind configured runtime URLs (including Neon -pooler endpoints) to the same target before selecting their login names. */
 export function runtimeRoles(
   databaseUrl: string,
   appUrl?: string,
   authUrl?: string,
+  identity?: MigrationInput["identity"],
 ): Pick<MigrationInput, "runtimeRole" | "authRole" | "runtimeLogins"> {
   const { resource } = connectionTarget(databaseUrl);
   const migratorEndpointHost = normalizeEndpointHost(resource.hostname);
@@ -486,7 +495,14 @@ export function runtimeRoles(
     return parsed;
   };
   const appParsed = appUrl ? parseMatchingRole(appUrl, "APP_DATABASE_URL") : undefined;
-  const authParsed = authUrl ? parseMatchingRole(authUrl, "AUTH_DATABASE_URL") : appParsed;
+  const appManaged = identityMode(identity) === "app";
+  if (appManaged && authUrl)
+    throw new Error("Remove AUTH_DATABASE_URL when ARRUSTED_IDENTITY=app.");
+  const authParsed = appManaged
+    ? undefined
+    : authUrl
+      ? parseMatchingRole(authUrl, "AUTH_DATABASE_URL")
+      : appParsed;
   const seenLogins = new Map<string, string>();
   for (const candidate of [appParsed, authParsed]) {
     if (!candidate) continue;
@@ -502,6 +518,22 @@ export function runtimeRoles(
     ...(appParsed ? { runtimeRole: appParsed.role } : {}),
     ...(authParsed ? { authRole: authParsed.role } : {}),
     runtimeLogins: [...seenLogins.entries()].map(([role, password]) => ({ role, password })),
+  };
+}
+
+/** Shared by the installed CLI and the repository migration script. */
+export function migrationSettings(
+  databaseUrl: string,
+  appUrl: string,
+): Omit<MigrationInput, "databaseUrl"> {
+  const identity = identityMode(process.env.ARRUSTED_IDENTITY?.trim());
+  const authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;
+  const kernelRole = process.env.APP_KERNEL_ROLE?.trim() || undefined;
+  return {
+    identity,
+    ...runtimeRoles(databaseUrl, appUrl, process.env.AUTH_DATABASE_URL?.trim(), identity),
+    ...(authSchema ? { authSchema } : {}),
+    ...(kernelRole ? { kernelRole } : {}),
   };
 }
 
@@ -696,6 +728,9 @@ function transition(
   }
 }
 
+// Existing rows store the digest of the installed Better Auth schema. A distinct
+// stable marker prevents a retry with different settings from adopting that database.
+const appIdentityHash = hash("arrusted:app-managed-identity:v1");
 const authSQL = () =>
   readFileSync(resolveMigrateAsset("schema.sql", "packages/auth/schema.sql"), "utf8");
 
@@ -771,7 +806,12 @@ async function ensureAndMarkAuth(
 export async function migrate(
   input: MigrationInput,
 ): Promise<{ applied: boolean; schemaHash: string }> {
-  const authSchema = normalizeAuthSchema(input.authSchema);
+  const appManaged = identityMode(input.identity) === "app";
+  if (appManaged && (input.authRole !== undefined || input.authSchema !== undefined))
+    throw new Error(
+      "App-managed identity cannot use authRole or authSchema. Remove AUTH_DATABASE_URL and AUTH_SCHEMA.",
+    );
+  const authSchema = appManaged ? undefined : normalizeAuthSchema(input.authSchema);
   const builtRelease = input.releaseDirectory ?? defaultReleaseDirectory();
   const snapshot = mkdtempSync(path.join(tmpdir(), "autograph-migrate-"));
   const release = path.join(snapshot, "release");
@@ -812,7 +852,7 @@ export async function migrate(
         "The release and its compiler/provenance are from different builds. Rebuild before migrating.",
       );
     const auth = authSQL();
-    const authHash = hash(auth);
+    const authHash = appManaged ? appIdentityHash : hash(auth);
     const membership = readFileSync(
       resolveMigrateAsset(
         "single-organization-membership.sql",
@@ -834,7 +874,41 @@ export async function migrate(
       const previous = applied.at(-1);
       const previousArtifact = previous ? (JSON.parse(previous.artifact) as Artifact) : undefined;
       await validateApplied(client, previous);
-      const authExists = await validateAuth(client, authHash, authSchema);
+      if (previous && (previous.auth_hash === appIdentityHash) !== appManaged)
+        throw new Error(
+          "Identity mode differs from the installed database. Use the original ARRUSTED_IDENTITY setting. Switching identity sources requires an explicit migration.",
+        );
+      // The kernel installer manages privileges across its entire schema.
+      // A failed first apply can leave the empty migration ledger behind.
+      if (appManaged && !previous) {
+        const occupied = await client.query(`
+          select 1 from pg_class
+            where relnamespace = 'public'::regnamespace and relkind not in ('i', 'I')
+              and relname <> 'autograph_applied_schema'
+          union all
+          select 1 from pg_proc where pronamespace = 'public'::regnamespace
+          limit 1`);
+        if (occupied.rows.length)
+          throw new Error(
+            "App-managed identity requires a dedicated Arrusted database. Choose an empty database and keep application tables in their existing database.",
+          );
+      }
+      const authExists =
+        authSchema !== undefined && (await validateAuth(client, authHash, authSchema));
+      const bind = async () => {
+        if (authSchema !== undefined)
+          await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
+        await bindRuntime(
+          client,
+          artifact,
+          input,
+          auth,
+          membership,
+          authSchema,
+          kernelRole,
+          applied,
+        );
+      };
       const samePortableBuild =
         previous !== undefined &&
         typeof build.buildHash === "string" &&
@@ -849,17 +923,7 @@ export async function migrate(
       ) {
         await client.query("begin");
         try {
-          await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
-          await bindRuntime(
-            client,
-            artifact,
-            input,
-            auth,
-            membership,
-            authSchema,
-            kernelRole,
-            applied,
-          );
+          await bind();
           await client.query("commit");
         } catch (error) {
           await client.query("rollback");
@@ -894,7 +958,11 @@ export async function migrate(
       const id = randomUUID();
       const restores =
         input.restorePoints ?? restorePointsFromEnvironment(defaultRestorePointsDirectory());
-      const restorePoint = await restores.create({ databaseUrl: url, id });
+      const restorePoint = await restores.create({
+        databaseUrl: url,
+        id,
+        ...(appManaged ? { identity: "app" } : {}),
+      });
       await client.query("begin");
       try {
         await installGeneratedAppRuntime({
@@ -906,17 +974,7 @@ export async function migrate(
           transitionContract: contract,
         });
         await validateApplied(client, { schema: artifact.schema });
-        await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
-        await bindRuntime(
-          client,
-          artifact,
-          input,
-          auth,
-          membership,
-          authSchema,
-          kernelRole,
-          applied,
-        );
+        await bind();
         // Hash the normalized jsonb readback, so the stored record and later verification use identical bytes.
         const normalized = (
           await client.query("select $1::jsonb as schema", [JSON.stringify(artifact.schema)])
@@ -1085,6 +1143,22 @@ async function reconcileNonHumanActors(
     }
   }
 
+  if (currentIds.size > 0) {
+    // Membership keys omit actor kind. Serialize the collision check with
+    // membership sync, including concurrent inserts for previously unused IDs.
+    await client.query("lock table public.kernel_actor_membership in share row exclusive mode");
+    const collision = await client.query(
+      `select 1 from public.kernel_actor_membership
+       where principal_name=$1::name and app_id=$2 and customer_id=$3
+         and actor_kind='human' and actor_id=any($4::text[]) limit 1`,
+      [runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, [...currentIds]],
+    );
+    if (collision.rows.length)
+      throw new Error(
+        "A declared agent or connector ID belongs to a human membership. Use a distinct actor ID.",
+      );
+  }
+
   const deactivateActor = async (actorId: string, keepRole?: string) => {
     const { rows } = await client.query<{ role: string; actor_kind: "agent" | "service" }>(
       `select role, actor_kind
@@ -1095,7 +1169,7 @@ async function reconcileNonHumanActors(
           and actor_id = $4
           and actor_kind in ('agent', 'service')
           and active = true
-          and fence_generation = 0`,
+          and fence_generation = 0 for update`,
       [runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, actorId],
     );
     for (const row of rows) {
@@ -1145,7 +1219,7 @@ async function bindRuntime(
   input: MigrationInput,
   auth: string,
   membership: string,
-  authSchema: string,
+  authSchema: string | undefined,
   kernelRole: string,
   applied: AppliedSchema[] = [],
 ): Promise<void> {
@@ -1167,7 +1241,7 @@ async function bindRuntime(
     return parts;
   };
   const schemaTriggerEntries =
-    input.runtimeRole || input.authRole
+    authSchema !== undefined && (input.runtimeRole || input.authRole)
       ? (
           await client.query<{ tgargs_hex: string }>(
             `select encode(t.tgargs, 'hex') as tgargs_hex
@@ -1204,7 +1278,7 @@ async function bindRuntime(
     }
   }
   const authTableNames = declaredAuthTableNames(auth);
-  if (input.authRole) {
+  if (input.authRole && authSchema !== undefined) {
     const existingSchemaAuthOwners = await findAuthorizedAuthLogins(
       client,
       authSchema,
@@ -1236,7 +1310,7 @@ async function bindRuntime(
           where t.tgname = 'autograph_member_kernel'
             and c.relname = 'member'
             and not t.tgisinternal
-            and ns_rel.nspname <> $1
+            and ns_rel.nspname is distinct from $1
             and position(decode('00', 'hex') in t.tgargs) > 1
             and convert_from(
                   substring(t.tgargs from 1 for position(decode('00', 'hex') in t.tgargs) - 1),
@@ -1255,7 +1329,7 @@ async function bindRuntime(
       await client.query<{ conflict_schema: string }>(
         `select n.nspname as conflict_schema
            from pg_namespace n
-          where n.nspname <> $1
+          where n.nspname is distinct from $1
             and n.nspname ~ '^auth_[a-z0-9_]{1,57}$'
             and coalesce(obj_description(n.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
             and has_schema_privilege($2, n.oid, 'USAGE')
@@ -1265,7 +1339,7 @@ async function bindRuntime(
            join pg_namespace ns on ns.oid = c.relnamespace
           where c.relname = any($3::text[])
             and c.relkind = 'r'
-            and ns.nspname <> $1
+            and ns.nspname is distinct from $1
             and (ns.nspname = 'public' or ns.nspname ~ '^auth_[a-z0-9_]{1,57}$')
             and (
               coalesce(obj_description(ns.oid, 'pg_namespace'), '') ~ '^autograph:auth-schema:[0-9a-f]{64}$'
@@ -1312,16 +1386,17 @@ async function bindRuntime(
       app_id: artifact.schema.app_id,
       customer_id: artifact.schema.customer_id,
     });
-    await client.query(membership);
-    await client.query(
-      `create unique index if not exists autograph_member_identity on ${quote(authSchema)}.member ("organizationId", "userId")`,
-    );
-    const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
-    await client.query(`create or replace trigger autograph_member_kernel
+    if (authSchema !== undefined) {
+      await client.query(membership);
+      await client.query(
+        `create unique index if not exists autograph_member_identity on ${quote(authSchema)}.member ("organizationId", "userId")`,
+      );
+      const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+      await client.query(`create or replace trigger autograph_member_kernel
       after insert or update or delete on ${quote(authSchema)}.member for each row
       execute function public.autograph_sync_member(${literal(input.runtimeRole)}, ${literal(artifact.schema.app_id)}, ${literal(artifact.schema.customer_id)}, ${literal(kernelRole)})`);
-    await client.query(
-      `update public.kernel_actor_membership k set active = false
+      await client.query(
+        `update public.kernel_actor_membership k set active = false
          where k.actor_kind = 'human'
            and k.active = true
            and k.fence_generation = 0
@@ -1335,15 +1410,16 @@ async function bindRuntime(
                where m."userId" = k.actor_id and m."organizationId" = k.customer_id
              )
            )`,
-      [input.runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, kernelRole],
-    );
-    await client.query(
-      `update ${quote(authSchema)}.member set "userId"="userId" where "organizationId"=$1`,
-      [artifact.schema.customer_id],
-    );
+        [input.runtimeRole, artifact.schema.app_id, artifact.schema.customer_id, kernelRole],
+      );
+      await client.query(
+        `update ${quote(authSchema)}.member set "userId"="userId" where "organizationId"=$1`,
+        [artifact.schema.customer_id],
+      );
+    }
     await reconcileNonHumanActors(client, input.runtimeRole, artifact, kernelRole, applied);
   }
-  if (input.authRole) {
+  if (input.authRole && authSchema !== undefined) {
     // Only Better Auth's owned tables in this app's authSchema; never grant direct writes to generated model tables.
     const tables = authTableNames.map((table) => `${quote(authSchema)}.${quote(table)}`);
     await client.query(
@@ -1359,6 +1435,10 @@ export async function undo(
     const applied = await records(client);
     const current = applied.at(-1);
     if (!current) throw new Error("There is no migration to undo.");
+    if (current.auth_hash === appIdentityHash || identityMode(input.identity) === "app")
+      throw new Error(
+        "Automatic undo cannot reconcile app-managed identity. Restore the verified backup separately and synchronize current memberships before reopening access.",
+      );
     if (current.auth_hash !== hash(authSQL()))
       throw new Error(
         "The Auth package differs from the installed version. Use the matching Auth package before undo so all Auth tables are preserved.",
@@ -1439,7 +1519,12 @@ export async function rehearse(
     throw new Error(
       "MIGRATION_DATABASE_URL must not target the production database during rehearsal.",
     );
-  const roles = runtimeRoles(input.databaseUrl, input.runtimeDatabaseUrl);
+  const roles = runtimeRoles(
+    input.databaseUrl,
+    input.runtimeDatabaseUrl,
+    undefined,
+    input.identity,
+  );
   const validatedRuntimeUrl = parseRuntimeConnection(input.runtimeDatabaseUrl).url;
   const mergedLogins = new Map<string, string>();
   for (const login of [...(input.runtimeLogins ?? []), ...(roles.runtimeLogins ?? [])]) {
@@ -1558,7 +1643,11 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
     if (!databaseUrl) throw new Error("MIGRATION_DATABASE_URL is required.");
     if (command === "undo") {
       if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
-      const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
+      const result = await undo({
+        databaseUrl,
+        identity: identityMode(process.env.ARRUSTED_IDENTITY?.trim()),
+        ...(force ? { force: true } : {}),
+      });
       console.log(
         `Database and applied-schema record restored. Revert the schema source to ${result.sourceCommit}.${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""}`,
       );
@@ -1566,18 +1655,9 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
       if (force) throw new Error("--force is only valid with undo.");
       if (!process.env.APP_DATABASE_URL?.trim())
         throw new Error("APP_DATABASE_URL is required (separate restricted runtime login).");
-      const roles = runtimeRoles(
-        databaseUrl,
-        process.env.APP_DATABASE_URL,
-        process.env.AUTH_DATABASE_URL,
-      );
-      const authSchema = process.env.AUTH_SCHEMA?.trim() || undefined;
-      const kernelRole = process.env.APP_KERNEL_ROLE?.trim() || undefined;
       const input: MigrationInput = {
         databaseUrl,
-        ...roles,
-        ...(authSchema ? { authSchema } : {}),
-        ...(kernelRole ? { kernelRole } : {}),
+        ...migrationSettings(databaseUrl, process.env.APP_DATABASE_URL),
         ...(allowRetire ? { allowRetire: true } : {}),
       };
       if (command === "rehearse") {

@@ -1735,6 +1735,19 @@ and integration recipes; apps own their active schema and workflow decisions
 after adoption. Domain blueprints must not own I/O, derived app values, product
 workflow rules, or kernel invariants.
 
+## Human membership source
+
+Select the membership source at installation. The migration coordinator
+defaults to Better Auth and retains existing schema digests. With
+`ARRUSTED_IDENTITY=app` (programmatic `identity: "app"`), it binds the
+restricted runtime principal and reconciles declared non-human actors.
+The application owns authentication and human membership updates. The
+coordinator installs no Better Auth tables, grants or membership trigger.
+Declared non-human actors cannot take over an active or inactive human ID.
+A stable app-managed marker occupies the ledger's existing `auth_hash`
+field. An apply or retry with a different identity source must stop before
+changing the database. A missing provider package never selects the mode.
+
 ## Protected app actor bindings
 
 The app database owns `kernel_actor_membership` for each runtime principal,

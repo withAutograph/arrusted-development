@@ -49,7 +49,11 @@ export type RestoreInput = {
 
 /** Create runs under the coordinator lock; restore takes its own transaction lock. */
 export interface RestorePoints {
-  create(input: { databaseUrl: string; id: string }): Promise<RestorePoint>;
+  create(input: {
+    databaseUrl: string;
+    id: string;
+    identity?: "app" | "better-auth";
+  }): Promise<RestorePoint>;
   restore(input: RestoreInput): Promise<void>;
 }
 
@@ -612,9 +616,11 @@ export class PgDumpRestorePoints implements RestorePoints {
   async create({
     databaseUrl,
     id,
+    identity,
   }: {
     databaseUrl: string;
     id: string;
+    identity?: "app" | "better-auth";
   }): Promise<PgDumpRestorePoint> {
     checkId(id);
     const target = restoreTarget(databaseUrl);
@@ -679,7 +685,9 @@ export class PgDumpRestorePoints implements RestorePoints {
           "--format=custom",
           "--schema=public",
           "--strict-names",
-          ...getAuthTables().map((name) => `--exclude-table=public."${name}"`),
+          ...(identity === "app" ? [] : getAuthTables()).map(
+            (name) => `--exclude-table=public."${name}"`,
+          ),
           "--file",
           path,
         ],

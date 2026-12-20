@@ -150,6 +150,9 @@ suite(
   "adds tables and optional fields, keeps rename aliases and retired data, refuses historical type changes; undo restores rows and record together",
   async () => {
     expect((await migrate(input("initial"))).applied).toBe(true);
+    await expect(migrate({ ...input("initial"), identity: "app" })).rejects.toThrow(
+      /Identity mode differs/,
+    );
     await operations("initial", async (ops) => {
       await ops.apply({
         effectiveStart: "2026-01-01",
@@ -609,3 +612,99 @@ suite(
   },
   120000,
 );
+
+suite("app-managed identity leaves users and human memberships to the app", async () => {
+  const db = `${database}_owned`;
+  const login = `${db}_runtime`;
+  const target = new URL(connectionString);
+  target.pathname = `/${db}`;
+  await admin.query(`create database "${db}"`);
+  const owner = new Pool({ connectionString: target.href });
+  const current = {
+    ...input("actors-v1"),
+    databaseUrl: target.href,
+    identity: "app" as const,
+    runtimeRole: login,
+  };
+  try {
+    await admin.query(`create role "${login}" login password 'local-test-only'`);
+    await owner.query(`create table member (external_id text primary key);
+      insert into member values ('existing'); create table "user" (external_id text)`);
+    await expect(migrate({ ...current, authSchema: "public" })).rejects.toThrow(/AUTH_SCHEMA/);
+    await expect(migrate({ ...current, authRole: login })).rejects.toThrow(/AUTH_DATABASE_URL/);
+    const before = await owner.query(
+      "select oid, relacl from pg_class where oid='member'::regclass",
+    );
+    await expect(migrate(current)).rejects.toThrow(/dedicated Arrusted database/);
+    expect(
+      (await owner.query("select oid, relacl from pg_class where oid='member'::regclass")).rows,
+    ).toEqual(before.rows);
+    expect((await owner.query("select * from member")).rows).toEqual([{ external_id: "existing" }]);
+    expect(
+      (await owner.query("select to_regclass('public.autograph_applied_schema') as ledger")).rows[0]
+        .ledger,
+    ).toBeNull();
+    await owner.query('drop table member, "user"');
+    expect((await migrate(current)).applied).toBe(true);
+    await owner.query(
+      `insert into kernel_actor_membership
+         (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
+       values ($1, 'starter', 'starter', 'app-user', 'editor', 'human', true, 0)`,
+      [login],
+    );
+    expect((await migrate(current)).applied).toBe(false);
+    const appConnection = new URL(target);
+    appConnection.username = login;
+    appConnection.password = "local-test-only";
+    await rehearse({
+      ...current,
+      runtimeDatabaseUrl: appConnection.href,
+      productionDatabaseUrl: databaseURL!,
+    });
+    await expect(migrate({ ...current, identity: undefined })).rejects.toThrow(
+      /Identity mode differs/,
+    );
+    await expect(undo({ databaseUrl: target.href, force: true })).rejects.toThrow(
+      /app-managed identity/,
+    );
+    const authObjects = await owner.query(`select
+      to_regclass('public."oauthConsent"') as consent,
+      to_regclass('public."user"') as users,
+      to_regclass('public.member') as members,
+      to_regprocedure('public.autograph_sync_member()') as sync`);
+    expect(authObjects.rows).toEqual([{ consent: null, users: null, members: null, sync: null }]);
+    const activeActors = async () => {
+      const result = await owner.query(
+        "select actor_id from kernel_actor_membership where principal_name=$1 and active order by actor_id",
+        [login],
+      );
+      return result.rows.map((row) => row.actor_id);
+    };
+    expect(await activeActors()).toEqual(["app-user", "crm-sync", "triage-agent"]);
+    const { rows } = await owner.query("select restore_point from autograph_applied_schema");
+    const point = rows[0].restore_point;
+    const archive = spawnSync("pg_restore", ["--list", point.path], { encoding: "utf8" });
+    expect(archive.status).toBe(0);
+    expect(archive.stdout).toContain("TABLE DATA public autograph_applied_schema");
+
+    const next = { ...current, releaseDirectory: releases.get("actors-v2")!, allowRetire: true };
+    await owner.query(
+      `insert into kernel_actor_membership
+         (principal_name, app_id, customer_id, actor_id, role, actor_kind, active, fence_generation)
+       values ($1, 'starter', 'starter', 'billing-sync', 'member', 'human', false, 0)`,
+      [login],
+    );
+    await expect(migrate(next)).rejects.toThrow(/human membership/);
+    const collision = await owner.query(
+      "select actor_kind, active from kernel_actor_membership where actor_id='billing-sync'",
+    );
+    expect(collision.rows).toEqual([{ actor_kind: "human", active: false }]);
+    expect(await activeActors()).toEqual(["app-user", "crm-sync", "triage-agent"]);
+    await owner.query("delete from kernel_actor_membership where actor_id='billing-sync'");
+    expect((await migrate(next)).applied).toBe(true);
+    expect(await activeActors()).toEqual(["app-user", "billing-sync", "crm-sync"]);
+  } finally {
+    await owner.end();
+    await admin.query(`drop database "${db}" with (force)`);
+  }
+});
