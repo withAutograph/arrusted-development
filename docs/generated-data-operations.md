@@ -525,6 +525,9 @@ changes and effective dates, the reviewer can approve that exact draft with
 the agent and run IDs, subject to the reader's grants. Direct publication has no
 draft decision. The background agent cannot approve drafts or revert mainline.
 
+If a reviewer corrects a proposal, [follow the replacement](guides/drafts-and-agent-runs.md#follow-a-replacement-after-a-restart)
+from the original receipt. The new proposal may have a different author.
+
 Connected Canvas agents use a turn-marked work-session context. They can stage
 changes for a human to Save. That context cannot write a canonical draft,
 publish, or record an agent run.

@@ -1,6 +1,10 @@
 # Drafts and Agent Runs
 
-Arrusted separates **staging** a proposed change (`mode: "draft"`) from **committing** it to mainline (`drafts.approve`). Agents default to draft-only writes and attach provenance via `sourceRef` (an agent run ID), while people inspect typed diffs, refine or replace pending drafts, and approve or discard them.
+Staging an edit in a Canvas work session keeps it out of the review queue.
+Submitting with `mode: "draft"` creates a durable proposal that authorized
+reviewers can see immediately. A registered background job can submit a draft
+directly and attach its run ID as `sourceRef`. A person can inspect the diff,
+approve the proposal, replace it or discard it.
 
 > **Note:** Draft staging, approval/discard/replace, revert, diffs, recent activity, Canvas Save, and agent-run recording work on both policy-absent and policy-enabled schemas. On policy-enabled schemas, every write, draft management, approve, and revert enforces `write ⊆ read`, approval and revert require human authority, and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata.
 
@@ -16,6 +20,34 @@ Pending drafts are **immutable** in their writes so every proposal remains audit
   3. If the replacement fails validation or conflicts, rolls back the discard completely so the original draft remains pending and untouched.
   4. Exact retries with the same `idempotencyKey` return the original replacement receipt.
 - Discarding a draft with `ops.drafts.discard(changeSetId, { reason })` stores `discard_reason` on `change_set` without overwriting the draft's original `notes`.
+
+## Follow a replacement after a restart
+
+Keep the proposal ID from the original receipt. Replaying the same request
+returns that receipt even when a reviewer has replaced the proposal. A
+filter for pending agent drafts can miss the correction because the person
+who made it is the new author.
+
+With the job's authorized `agentOps` client and the stored `proposalId`,
+follow one replacement at a time. The original diff records the outcome.
+Its discarded summary points to the next proposal.
+
+```ts
+const original = await agentOps.drafts.diff(proposalId, { includeDecision: true });
+if (original.decision?.outcome === "replaced") {
+  const discarded = await agentOps.drafts.list({ status: "discarded" });
+  const nextId = discarded.find((item) => item.id === proposalId)?.replaced_by_change_set_id;
+  if (nextId == null) throw new Error("Replacement unavailable");
+  const next = await agentOps.drafts.diff(nextId, { includeDecision: true });
+  // Inspect next.records and next.decision. If replaced again, follow nextId.
+}
+```
+
+Each read uses current permissions. If the summary is missing or a read
+is denied, report the outcome as unknown to the job. Starting a new write
+with another key could duplicate the work. An absent decision alone does
+not establish that a proposal is pending. Check the current drafts list
+before offering an action.
 
 ## When the schema changes before approval
 
