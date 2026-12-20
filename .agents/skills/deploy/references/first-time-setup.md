@@ -33,12 +33,40 @@ Also set `BETTER_AUTH_URL` to the app's public origin and generate a
 `BETTER_AUTH_SECRET` of at least 32 characters directly into `.env.local` and
 Vercel. Use `.env.example` for remaining runtime settings.
 
+For a custom default, set `APP_KERNEL_ROLE` in the migration environment
+on every run, including repeat migrations. Setting it only on the web
+server has no effect on the installed default. Omitting it selects `member`.
+If the policy lists roles, migration rejects a default outside that list.
+An empty role list skips this check and grants no access.
+
+Before changing an existing default, check who inherits it.
+
+- For people, look for this organization's `member` rows with null
+  `arrusted_roles` in the auth database. If the column is missing, first
+  migrate with the old default. Use `people set-role` to assign explicit
+  roles to people who should keep their access.
+- Agents and connectors without a declared `role` also inherit the default.
+  To keep their access unchanged, set their `role` in the schema before
+  compiling. Migrate only the freshly compiled release.
+
 Compile and check the app, run `migrate` as the owner, and set
 `APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
-never open on a reachable URL. For the generated starter policy, provision the owner offline with
-`bun run people add <email> --org <appId> --role approver`. Omit `--role approver`
-for teammates who should submit drafts. If the schema has no authorization
-policy, omit `--role` for everyone, including the owner. For custom policies,
-use roles declared in your schema. Replace `<appId>` with `organizationId` from `app/data/auth.ts`.
-The command saves credentials in an ignored `.local/` file. Then run
+never open on a reachable URL.
+
+Use the `organizationId` from `app/data/auth.ts` for `<appId>`. For the
+generated starter policy, provision people offline before deployment.
+
+- For a new owner, run `bun run people add <email> --org <appId> --role approver`.
+- For a new teammate, run `bun run people add <email> --org <appId>` to
+  inherit the installed default (Drafter unless configured otherwise).
+  To assign Drafter explicitly, add `--role member`.
+- If the owner already belongs to the organization, skip creation. To change
+  their access, use `bun run people set-role <email> --org <appId> --role approver`
+  only after checking the intended roles. This replaces the entire list.
+  Repeat `--role` for each additional role to keep.
+
+If the schema has no authorization policy, omit `--role` for everyone and
+skip role assignment. For a custom policy, use the role IDs it declares.
+
+The add command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
