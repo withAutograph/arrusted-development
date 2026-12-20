@@ -975,6 +975,135 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
 }
 
 #[test]
+fn generated_revert_preserves_all_models_and_dates_after_a_later_conflict() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let company = Uuid::new_v4();
+        let employee = Uuid::new_v4();
+        let apply = |client: &mut postgres::Client, key: &str, writes: Value| {
+            let receipt = call_sql!(
+                client,
+                "kernel_apply_change_set",
+                json!({
+                    "app_id": "draft_app", "customer_id": "tenant_a", "schema_revision_id": revision_id,
+                    "mode": "mainline", "source_kind": "user", "idempotency_key": key, "writes": writes
+                })
+            )?;
+            assert_eq!(receipt["ok"], true, "{receipt}");
+            Ok::<_, postgres::Error>(receipt["data"]["id"].as_i64().unwrap())
+        };
+        let update = |model: &str, id: Uuid, date: &str, name: &str| {
+            json!({
+                "model_id": model, "record_key": {"type": "record_id", "value": id},
+                "effective_start": date, "values": {"name": {"type": "text", "value": name}}
+            })
+        };
+        let original = apply(
+            &mut client,
+            "revert-mixed-model-original",
+            json!([
+                {"model_id":"company", "new_record_id":company, "effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Original company"}}},
+                {"model_id":"employee", "new_record_id":employee, "effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Original employee"},
+                           "employer":{"type":"relation","value":{"type":"record_id","value":company}}}}
+            ]),
+        )?;
+        let target = apply(
+            &mut client,
+            "revert-mixed-model-target",
+            json!([
+                update("company", company, "2026-07-01", "Company in July"),
+                update("employee", employee, "2026-06-01", "Employee in June"),
+                update("company", company, "2026-06-01", "Company in June"),
+            ]),
+        )?;
+        let later = apply(
+            &mut client,
+            "revert-mixed-model-later",
+            json!([update(
+                "employee",
+                employee,
+                "2026-08-01",
+                "Employee in August"
+            )]),
+        )?;
+        let request = |id: i64, key: &str| {
+            json!({
+                "app_id":"draft_app","customer_id":"tenant_a","change_set_id":id,
+                "idempotency_key":key
+            })
+        };
+        let target_request = request(target, "revert-mixed-model-receipt");
+        let refused = call_sql!(client, "kernel_revert_change_set", target_request.clone())?;
+        assert_error(
+            &refused,
+            "revert_conflict",
+            &format!("record `{employee}` has a later mainline version at 2026-08-01 from change_set `{later}`"),
+        );
+        let target_rows = |client: &mut postgres::Client| {
+            client.query_one(
+                "select jsonb_agg(jsonb_build_array(model, effective_start, stage) order by model, effective_start)
+                 from (
+                   select 'company' model, effective_start, stage from company_version where change_set_id=$1
+                   union all
+                   select 'employee' model, effective_start, stage from employee_version where change_set_id=$1
+                 ) versions",
+                &[&target],
+            ).map(|row| row.get::<_, Value>(0))
+        };
+        let stages = |stage| {
+            json!([
+                ["company", "2026-06-01", stage],
+                ["company", "2026-07-01", stage],
+                ["employee", "2026-06-01", stage],
+            ])
+        };
+        assert_eq!(target_rows(&mut client)?, stages("mainline"));
+        let absent: bool = client
+            .query_one(
+                "select not exists (select 1 from change_set where idempotency_key='revert-mixed-model-receipt')",
+                &[],
+            )?
+            .get(0);
+        assert!(absent);
+
+        let reverted_later = call_sql!(
+            client,
+            "kernel_revert_change_set",
+            request(later, "revert-mixed-model-later-receipt")
+        )?;
+        assert_eq!(reverted_later["ok"], true, "{reverted_later}");
+        let reverted = call_sql!(client, "kernel_revert_change_set", target_request.clone())?;
+        assert_eq!(reverted["ok"], true, "{reverted}");
+        assert_eq!(
+            call_sql!(client, "kernel_revert_change_set", target_request)?,
+            reverted
+        );
+        assert_eq!(target_rows(&mut client)?, stages("reverted"));
+        let restored: Value = client
+            .query_one(
+                "select jsonb_build_array(c.name, c.effective_end, e.name, e.effective_end, e.employer)
+                 from company_version c join employee_version e using (change_set_id)
+                 where c.change_set_id=$1 and c.stage='mainline' and e.stage='mainline'",
+                &[&original],
+            )?
+            .get(0);
+        assert_eq!(
+            restored,
+            json!(["Original company", null, "Original employee", null, company])
+        );
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}
+
+#[test]
 fn generated_revert_restores_same_day_declared_and_custom_relations() {
     let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
         return;
