@@ -30,6 +30,24 @@ const distCanvasEntry = path.resolve(distDir, "canvas/index.js");
 const distCanvasServerEntry = path.resolve(distDir, "canvas/server.js");
 const distCanvasChartsAdvanced = path.resolve(distDir, "canvas/charts-advanced.js");
 
+function* builtChunks(entry: string, stopAtClient = false) {
+  const visited = new Set<string>();
+  const queue = [entry];
+  const relImportRe = /(?:from|import)\s*["'](\.[^"']+\.js)["']/gu;
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const src = readFileSync(file, "utf8");
+    if (stopAtClient && /^["']use client/u.test(src)) continue;
+    yield { file, src };
+    for (const match of src.matchAll(relImportRe)) {
+      const target = path.resolve(path.dirname(file), match[1]!);
+      queue.push(target);
+    }
+  }
+}
+
 afterEach(() => {
   cleanup();
 });
@@ -195,14 +213,7 @@ assert.equal(createLegacyCanvasPerson, createCanvasPerson);`,
       expect(uiIndexSource).not.toContain("ag-charts-enterprise");
       // Walk dist/ui/index.js and all transitive relative chunks to ensure
       // TipTap / ProseMirror stay isolated inside arrusted/ui/documents.
-      const visitedUiFiles = new Set<string>();
-      const uiQueue = [distUiEntry];
-      const relImportRe = /(?:from|import)\s*["'](\.[^"']+\.js)["']/gu;
-      while (uiQueue.length > 0) {
-        const file = uiQueue.pop()!;
-        if (visitedUiFiles.has(file)) continue;
-        visitedUiFiles.add(file);
-        const src = readFileSync(file, "utf8");
+      for (const { file, src } of builtChunks(distUiEntry)) {
         expect(
           src,
           `${path.relative(distDir, file)} must not bundle prosemirror-view`,
@@ -214,10 +225,6 @@ assert.equal(createLegacyCanvasPerson, createCanvasPerson);`,
         expect(src, `${path.relative(distDir, file)} must not bundle @tiptap`).not.toContain(
           "@tiptap",
         );
-        for (const match of src.matchAll(relImportRe)) {
-          const target = path.resolve(path.dirname(file), match[1]!);
-          if (existsSync(target)) uiQueue.push(target);
-        }
       }
 
       // Verify compositions, standalone modules, and JumpPalette are publicly exported from dist/ui,
@@ -450,6 +457,12 @@ for (const entry of entries) {
       expect(gridAdvanced).not.toMatch(/^["']use client/u);
       expect(gridAdvanced).toContain("validateGroupedGridSpec");
       expect(gridAdvanced).toContain("./grid-advanced-client.js");
+      // Server Components follow every static import up to the client boundary.
+      for (const { file, src } of builtChunks(distUiGridAdvanced, true)) {
+        expect(src, path.relative(distDir, file)).not.toMatch(
+          /["'](?:react(?:\/[^"']*)?|ag-grid-[^"']+)["']/u,
+        );
+      }
       const gridClient = readFileSync(path.join(distDir, "ui/grid-advanced-client.js"), "utf8");
       expect(gridClient).toMatch(/^["']use client/u);
       expect(gridClient).toContain('process.env.NODE_ENV === "production"');
