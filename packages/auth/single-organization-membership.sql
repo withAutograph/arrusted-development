@@ -49,6 +49,15 @@ begin
     ) then
       raise exception 'Choose data roles declared in the active application schema. Member % has roles %. Before retiring a role, declare both roles and reassign members with people set-role.', assigned_actor, assigned_roles;
     end if;
+    -- Never claim a replacement succeeded when separately managed access disagrees.
+    if exists (
+      select from public.kernel_actor_membership k
+      where k.principal_name = tg_argv[0]::name and k.app_id = tg_argv[1] and k.customer_id = tg_argv[2]
+        and k.actor_id = assigned_actor and (k.actor_kind <> 'human' or k.fence_generation > 0)
+        and (k.active or k.role = any(assigned_roles))
+    ) then
+      raise exception 'Member % has conflicting externally managed roles. Reconcile them before replacing data roles.', assigned_actor;
+    end if;
   end if;
   -- A moved membership revokes the previous actor and projects the new one.
   for actor in select distinct value from unnest(array[

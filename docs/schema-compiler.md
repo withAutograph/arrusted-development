@@ -160,8 +160,9 @@ provider continue to manage memberships themselves.
 
 Before retiring a role, reassign its members with `people set-role`. To rename a
 role, first migrate with both IDs declared, replace the old ID in each affected
-member's list, then remove it in a second migration. The same check applies on
-restore. Arrusted refuses to drop explicit access silently or substitute a default.
+member's list, then remove it in a later migration. If it is the default role,
+set `APP_KERNEL_ROLE` to the new ID and migrate while both IDs are still declared.
+The same check applies on restore. Arrusted refuses to drop explicit access silently or substitute a default.
 
 Default inputs also include the existing domain catalog and CUE selection
 contracts. Additional schema files can extend the manifest using those catalog

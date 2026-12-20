@@ -1181,6 +1181,31 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         await accounts.query(
           `update auth_crm."user" set email='alice@acme.test' where email='BOB@acme.test'`,
         );
+        // Simulate an independently managed grant. The CLI cannot revoke it.
+        await accounts.query(
+          `insert into public.kernel_actor_membership
+             (principal_name,app_id,customer_id,actor_id,role,actor_kind,active,fence_generation)
+           select principal_name,app_id,customer_id,actor_id,'crm_user','human',true,1
+           from public.kernel_actor_membership where principal_name=$1 and role='observer'
+             and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+          [crmRole],
+        );
+        expect(() => setRoles("bob@acme.test", "observer")).toThrow(/externally managed roles/);
+        expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
+        // Role keys do not include actor kind. A different owner cannot be overwritten.
+        await accounts.query(
+          `update public.kernel_actor_membership set actor_kind='agent', active=false, fence_generation=2
+           where principal_name=$1 and role='crm_user'
+           and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+          [crmRole],
+        );
+        expect(() => setRoles("bob@acme.test", "crm_user")).toThrow(/externally managed roles/);
+        expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+        await accounts.query(
+          `delete from public.kernel_actor_membership where principal_name=$1 and role='crm_user'
+           and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+          [crmRole],
+        );
       } finally {
         await accounts.end();
       }
