@@ -2118,15 +2118,7 @@ export function createDataClient<const D extends DataDefinition>(
       const { effectiveStart, idempotencyKey, notes, sourceRef, ...payload } = input;
       if (kind === "create" && payload.id === undefined) {
         const hex = createHash("sha256")
-          .update(
-            JSON.stringify([
-              scope.appId,
-              scope.customerId,
-              definition.schemaVersion,
-              model.id,
-              idempotencyKey,
-            ]),
-          )
+          .update(JSON.stringify([scope.appId, scope.customerId, model.id, idempotencyKey]))
           .digest("hex");
         payload.id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
       }

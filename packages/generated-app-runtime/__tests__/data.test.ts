@@ -182,7 +182,7 @@ test("round trips all scalar field types without losing decimal precision", asyn
     .catch((error) => {
       throw new Error(`read all fields: ${error}`);
     });
-  expect(asset).toMatchObject({ ...values, id: "1038df4c-476c-51aa-a7a6-bc55064c3429" });
+  expect(asset).toMatchObject({ ...values, id: "3cf353cd-5e34-571b-a2ab-b5ead1433b59" });
   expect(
     await operations.asset.count({
       asOf,

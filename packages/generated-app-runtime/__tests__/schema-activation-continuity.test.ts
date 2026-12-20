@@ -105,6 +105,14 @@ function fixture() {
   return {
     calls,
     authorize,
+    priorOperations: createDataClient(
+      {
+        formatVersion: 1,
+        schemaVersion: priorSchema.version,
+        models: [{ id: "item", name: "item", fields: [oldField], relations: [] }],
+      },
+      context,
+    ),
     operations: createDataClient(definition, context),
     setActive: (observed: Partial<typeof current>) => {
       current = { ...current, ...observed };
@@ -222,6 +230,21 @@ test("preserves old writes and their exact replay across activation, and keeps n
   expect(writes[2]?.input).toMatchObject({
     writes: [{ values: { note: { type: "text", value: "Keep this note" } } }],
   });
+});
+
+test("replays the same automatic-ID direct create after regenerating for the active schema", async () => {
+  const { priorOperations, operations, calls, activate } = fixture();
+  const values = { label: "Socket" };
+  const options = { effectiveStart: asOf, idempotencyKey: "automatic-id-create" };
+
+  const receipt = await priorOperations.item.create(values, options);
+  activate();
+  await expect(operations.item.create(values, options)).resolves.toEqual(receipt);
+
+  const writes = calls.filter(({ operation }) => operation === "kernel_apply_change_set");
+  expect(writes).toHaveLength(2);
+  expect(writes[0]?.input).toMatchObject({ writes: [{ new_record_id: expect.any(String) }] });
+  expect(writes[1]?.input).toEqual(writes[0]?.input);
 });
 
 test("does not use a pending field for filtering or ranking", async () => {
