@@ -182,7 +182,7 @@ test("round trips all scalar field types without losing decimal precision", asyn
     .catch((error) => {
       throw new Error(`read all fields: ${error}`);
     });
-  expect(asset).toMatchObject(values);
+  expect(asset).toMatchObject({ ...values, id: "1038df4c-476c-51aa-a7a6-bc55064c3429" });
   expect(
     await operations.asset.count({
       asOf,
@@ -227,6 +227,46 @@ test("round trips an explicit canonical UUIDv7 record identifier", async () => {
     operations.asset.get({ key: { type: "record_id", value: id }, asOf }),
   ).resolves.toMatchObject({ id, title: "Explicit UUIDv7 asset" });
 });
+
+test("direct create replays the same explicit UUID and refuses conflicting requests", async () => {
+  const id = "018f4e70-0000-7000-8000-000000000001";
+  const values = { title: "Direct create with explicit UUIDv7" };
+  const createOptions = { ...options("direct-explicit-id"), id };
+  const receipt = await operations.asset.create(values, createOptions);
+
+  await expect(operations.asset.create(values, createOptions)).resolves.toEqual(receipt);
+  await expect(
+    operations.asset.create(values, { ...createOptions, id: randomUUID() }),
+  ).rejects.toMatchObject({ envelope: { code: "idempotency_conflict" } });
+  await expect(
+    operations.asset.create({ title: "Changed explicit create" }, createOptions),
+  ).rejects.toMatchObject({ envelope: { code: "idempotency_conflict" } });
+  await expect(
+    operations.asset.create(values, { ...options("new-request-existing-id"), id }),
+  ).rejects.toMatchObject({ envelope: { code: "record_key_conflict" } });
+  await expect(
+    operations.asset.list({
+      asOf,
+      where: [{ field: "title", op: "eq", value: values.title }],
+      select: ["id", "title"],
+    }),
+  ).resolves.toEqual([{ id, ...values }]);
+});
+
+test.each([null, 123, "", "not-a-uuid"])(
+  "direct create refuses invalid explicit ID %j",
+  async (id) => {
+    await expect(
+      operations.asset.create(
+        { title: "Invalid explicit ID" },
+        {
+          ...options("invalid-explicit-id"),
+          id: id as string,
+        },
+      ),
+    ).rejects.toThrow("contract_validation_failed: expected record UUID");
+  },
+);
 
 test("guards update and delete against the visible record version", async () => {
   const title = `Version guard ${randomUUID()}`;

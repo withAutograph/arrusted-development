@@ -370,11 +370,19 @@ distinct from explicit `undefined`. Clearing remains an explicit `clear` entry
 or metadata patch operation, and explicit metadata `null` remains distinct from
 omission on the wire.
 
-Create reserves a new explicit UUID; it never upserts by external key. Direct
-create derives a stable UUID from trusted app/tenant scope, schema version, model, and idempotency key.
-The lower-level create builder also accepts a caller-retained UUID for atomic
-cross-model composition. External-key assignment remains outside this initial
-create projection; existing external keys remain readable.
+Direct `create(values, options)` and `writes.create(values, options)` both accept
+an explicit record UUID in `options.id`. If you omit it on a direct create, the
+SDK derives the UUID from the app, tenant, schema version, model, and idempotency
+key. Creates reserve new record IDs. Existing external keys remain readable.
+
+For a direct create you may need to retry across a client upgrade, allocate
+and retain the UUID before the first submission, along with the effective date,
+idempotency key, values, and any metadata or provenance options. Replay that
+original request under the same actor and app scope. An identical canonical
+write can recover the original receipt. A different ID or payload with the same
+key produces an idempotency conflict. If you omitted the ID and regenerated the
+client, reconcile the original outcome first. A fresh key and ID are a new create
+and may produce a duplicate.
 
 Update addresses an existing UUID, changes supplied values only, and accepts an
 explicit `clear` list for optional fields. Required or derived fields cannot be
