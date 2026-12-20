@@ -150,7 +150,7 @@ export type CanvasSessionDraft = {
 export type CanvasDraftThreads = {
   threads: CanvasThread[];
   canResolve: boolean;
-  /** The rule notes of its entries, keyed `model:record:field` (absent when none). */
+  /** Field rules use `model:record:field`. Deletion reasons use `model:record`. */
   ruleNotes?: Readonly<Record<string, string>>;
 };
 
