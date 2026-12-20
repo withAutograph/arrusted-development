@@ -69,7 +69,7 @@ const result = await importRecords(definition, context, {
   to `importRecords()`. Check that `agent_writes.allow_mainline` covers its
   operations. Keep the run ID and change type stable across retries.
 - **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
-- **Imported** — Save the change number and count. Check `result.mode` for the original destination. A `draft` was submitted for review. If `connection.last_synced_at` tracks published data, advance it only for `mainline` or confirmed approval.
+- **Imported** — If you use `sync_log`, record `run_key`, `source`, `target_model`, `status: "imported"`, `ran_at`, `record_count: result.count` and `change_set_id: String(result.changeSetId)`. Check `result.mode` for the original destination. A `draft` was submitted for review. If `connection.last_synced_at` tracks published data, advance it only for `mainline` or confirmed approval.
 - **Needs mapping** — Pause the batch and record its diagnostics in `sync_log.drift_json`. Keep the original data in the host's access-controlled source or delivery store. Before acknowledging a non-replayable webhook, persist the full batch there, including `records`, `asOf`, `mode`, `requestId` and any change type and run ID. Diagnostics alone cannot resume the batch.
 - **Thrown errors** (DB/transport failures or `idempotency_conflict`): catch and log a `sync_log` entry with `status: "error"` and `error_message` (plus required `run_key`, `source`, `target_model`, `ran_at`) so failed runs are visible.
 
