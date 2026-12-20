@@ -14,6 +14,8 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
+import { starterFilter, starterSkillFilter } from "./starter-files";
+
 export type CreateAgent = "claude" | "codex" | "cursor";
 
 export type CreateAppOptions = {
@@ -452,11 +454,6 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   } else {
     mkdirSync(targetDir, { recursive: true });
   }
-  const starterFilter = (src: string) =>
-    !/\.test\.tsx?$/u.test(src) &&
-    path.basename(src) !== "__tests__" &&
-    !src.includes(`${path.sep}__tests__${path.sep}`);
-
   cpSync(path.join(starterDir, "app"), path.join(targetDir, "app"), {
     recursive: true,
     filter: starterFilter,
@@ -483,7 +480,7 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   // Copy canonical agent-neutral skills into `.agents/skills` and expose `.claude/skills` symlink.
   const targetSkillsDir = path.join(targetDir, ".agents/skills");
   mkdirSync(path.dirname(targetSkillsDir), { recursive: true });
-  cpSync(skillsDir, targetSkillsDir, { recursive: true });
+  cpSync(skillsDir, targetSkillsDir, { recursive: true, filter: starterSkillFilter });
 
   const claudeDir = path.join(targetDir, ".claude");
   mkdirSync(claudeDir, { recursive: true });

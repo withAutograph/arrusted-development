@@ -14,6 +14,8 @@ import tailwindcss from "@tailwindcss/postcss";
 import postcss from "postcss";
 import { build as packBuild } from "vite-plus/pack";
 
+import { starterFilter, starterSkillFilter } from "../src/starter-files";
+
 const pkgRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = path.resolve(pkgRoot, "../../..");
 const distDir = path.join(pkgRoot, "dist");
@@ -44,10 +46,6 @@ cpSync(
 // Bundle the standalone starter app template + agent-neutral skills for `arrusted create`.
 const starterAssetsDir = path.join(assetsDir, "starter");
 mkdirSync(starterAssetsDir, { recursive: true });
-const starterFilter = (src: string) =>
-  !/\.test\.tsx?$/u.test(src) &&
-  path.basename(src) !== "__tests__" &&
-  !src.includes(`${path.sep}__tests__${path.sep}`);
 cpSync(path.join(repoRoot, "app/app"), path.join(starterAssetsDir, "app"), {
   recursive: true,
   filter: starterFilter,
@@ -69,7 +67,7 @@ for (const file of [
 }
 cpSync(path.join(repoRoot, ".agents/skills"), path.join(starterAssetsDir, ".agents/skills"), {
   recursive: true,
-  filter: (src) => path.basename(src) !== "storybook-visual-qa",
+  filter: starterSkillFilter,
 });
 
 // Build the MIT community-only Canvas MCP App HTML bundle and copy into assets/.
