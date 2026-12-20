@@ -1608,6 +1608,11 @@ does not keep its pending drafts in its overlay; a read with
 
 ## Drafts, Reverts, Imports, Agents
 
+A confirmed Review decision keeps
+that change set’s controls busy until its request and any post-action reload
+settle. Other change sets remain actionable. A request failure leaves the
+decision available to retry.
+
 ### Draft threads
 
 A Save copies the session's open threads onto

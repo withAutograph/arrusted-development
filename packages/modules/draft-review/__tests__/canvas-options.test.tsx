@@ -1,5 +1,5 @@
 // The public Review defaults and options the Canvas Review mode uses.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ToastProvider } from "@autograph/components";
@@ -16,6 +16,7 @@ import {
   DraftReviewSurface,
   useDraftReview,
   type UseDraftReviewConfig,
+  type DraftReviewController,
   type DraftReviewSurfaceProps,
   type RenderDiffCell,
 } from "../index";
@@ -94,12 +95,12 @@ function fakeClient(overrides: Record<number, ChangeSetDiff> = {}) {
     4: diff(4, "m_project", "f_budget", "500000"),
     ...overrides,
   };
-  const getJson = vi.fn(async (path: string) => {
+  const get = async (path: string) => {
     if (path === "/api/drafts") return drafts;
     if (path === "/api/drafts/rejected") return rejected;
     throw new Error(`unexpected ${path}`);
-  });
-  const postJson = vi.fn(async (path: string, body: unknown) => {
+  };
+  const post = async (path: string, body: unknown) => {
     const id = (body as { change_set_id: number }).change_set_id;
     if (path === "/api/diff") return diffs[id] ?? diff(id, "m_project", "f_budget", "1");
     if (path === "/api/activity")
@@ -121,8 +122,10 @@ function fakeClient(overrides: Record<number, ChangeSetDiff> = {}) {
         ((body as { source_kinds?: string[] }).source_kinds ?? []).includes(entry.source_kind),
       );
     return { ok: true };
-  });
-  return { getJson, postJson } as KernelClient & {
+  };
+  return { getJson: vi.fn(get), postJson: vi.fn(post), get, post } as KernelClient & {
+    get: typeof get;
+    post: typeof post;
     getJson: ReturnType<typeof vi.fn>;
     postJson: ReturnType<typeof vi.fn>;
   };
@@ -132,6 +135,8 @@ function Harness(props: {
   client: KernelClient;
   config?: Partial<UseDraftReviewConfig>;
   surface?: Partial<DraftReviewSurfaceProps>;
+  showReview?: boolean;
+  wrapController?: (controller: DraftReviewController) => DraftReviewController;
 }) {
   const controller = useDraftReview({
     client: props.client,
@@ -146,12 +151,14 @@ function Harness(props: {
   return (
     <div>
       <span data-pending={controller.pendingDrafts} />
-      <DraftReviewSurface
-        controller={controller}
-        relationLabel={() => null}
-        renderPrimaryCell={(row) => `${row.model_id}:${row.record_id}`}
-        {...props.surface}
-      />
+      {props.showReview !== false ? (
+        <DraftReviewSurface
+          controller={props.wrapController?.(controller) ?? controller}
+          relationLabel={() => null}
+          renderPrimaryCell={(row) => `${row.model_id}:${row.record_id}`}
+          {...props.surface}
+        />
+      ) : null}
     </div>
   );
 }
@@ -163,6 +170,372 @@ const mount = (client: KernelClient, props: Omit<Parameters<typeof Harness>[0], 
     </ToastProvider>,
   );
 const cards = () => [...document.querySelectorAll<HTMLElement>("[data-card]")];
+
+function proposalControls(id: number, wholeProposal = false) {
+  const record = screen.getByText(`m_project:r-${id}`);
+  return within(record.closest<HTMLElement>(wholeProposal ? "[data-card]" : "tr")!);
+}
+
+function decisionCalls(client: ReturnType<typeof fakeClient>) {
+  return client.postJson.mock.calls.filter(
+    ([path]) => path.startsWith("/api/draft/") || path === "/api/revert",
+  );
+}
+
+describe("pending Review decisions", () => {
+  it.each([true, false])(
+    "guards overridden actions with inherited pending state = %s",
+    async (inherit) => {
+      const approval = Promise.withResolvers<boolean>();
+      const publish = vi.fn(() => approval.promise);
+      mount(fakeClient(), {
+        config: { compactActions: true, cardPerDraft: true },
+        wrapController: ({ pendingDecisions, ...controller }) => ({
+          ...controller,
+          ...(inherit ? { pendingDecisions } : {}),
+          onPublish: publish,
+        }),
+      });
+      await screen.findByText("m_project:r-1");
+      const card = proposalControls(1, true);
+      fireEvent.click(card.getByRole("button", { name: "Approve draft" }));
+      const confirm = card.getByRole("button", { name: "Confirm approve" });
+      fireEvent.click(confirm);
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(publish).toHaveBeenCalledTimes(1);
+      await act(async () => approval.resolve(false));
+      expect(confirm).toBeEnabled();
+    },
+  );
+
+  it.each(["Confirm approve", "Reject", "Discard draft"])(
+    "disables open %s when a competing decision starts from the host",
+    async (label) => {
+      const client = fakeClient();
+      const hold = Promise.withResolvers<{ ok: true }>();
+      const { post } = client;
+      const approving = label === "Confirm approve";
+      const dialog = label === "Discard draft";
+      client.postJson.mockImplementation((path, body) =>
+        path.startsWith("/api/draft/") ? hold.promise : post(path, body),
+      );
+      let actions!: DraftReviewController;
+      mount(client, {
+        config: { compactActions: !dialog, cardPerDraft: true },
+        surface: { discardNote: dialog },
+        wrapController: (controller) => (actions = controller),
+      });
+      await screen.findByText("m_project:r-1");
+      const card = proposalControls(1, true);
+      const initial = approving ? "Approve draft" : dialog ? "Discard" : "Reject draft";
+      fireEvent.click(card.getByRole("button", { name: initial }));
+      const form = dialog ? within(await screen.findByRole("dialog")) : card;
+      const confirm = form.getByRole("button", { name: label });
+      let result!: Promise<boolean>;
+      act(() => {
+        result = approving ? actions.onDiscard(1) : actions.onPublish(1);
+      });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(form.queryByRole("alert")).toBeNull();
+      expect(decisionCalls(client)).toHaveLength(1);
+      await act(async () => {
+        hold.reject(new Error("Synthetic failure"));
+        await result;
+      });
+      expect(confirm).toBeEnabled();
+    },
+  );
+
+  it("reports a thrown host action without logging record data", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount(fakeClient(), {
+      wrapController: (controller) => ({
+        ...controller,
+        onPublish: async () => {
+          throw new Error("private record detail");
+        },
+      }),
+    });
+    await screen.findByText("m_project:r-1");
+    const card = proposalControls(1);
+    fireEvent.click(card.getByRole("button", { name: "Publish" }));
+    fireEvent.click(card.getByRole("button", { name: /^Confirm publish/ }));
+    await waitFor(() =>
+      expect(report).toHaveBeenCalledWith(
+        "Review publish callback threw. Check the result before retrying.",
+      ),
+    );
+    expect(report.mock.calls.flat().join(" ")).not.toContain("private record detail");
+    expect(card.getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+
+  it("also excludes competing decisions through the built-in controller before a rerender", async () => {
+    const client = fakeClient();
+    let actions!: DraftReviewController;
+    mount(client, { wrapController: (controller) => (actions = controller) });
+    await screen.findByText("m_project:r-1");
+    await act(async () => {
+      const first = actions.onPublish(1);
+      expect(await actions.onDiscard(1)).toBe(false);
+      expect(await first).toBe(true);
+    });
+    expect(decisionCalls(client)).toEqual([["/api/draft/approve", { change_set_id: 1 }]]);
+  });
+
+  it("keeps a built-in controller's pending decision across Review remounts and isolates workspaces", async () => {
+    const client = fakeClient();
+    const approval = Promise.withResolvers<{ ok: true }>();
+    const { post } = client;
+    client.postJson.mockImplementation((path, body) =>
+      path === "/api/draft/approve" ? approval.promise : post(path, body),
+    );
+    const workspace = (customerId: string, showReview = true) => (
+      <ToastProvider>
+        <Harness
+          client={client}
+          config={{ scope: { appId: "canvas", customerId } }}
+          showReview={showReview}
+        />
+      </ToastProvider>
+    );
+    const view = render(workspace("first"));
+    await screen.findByText("m_project:r-1");
+    fireEvent.click(proposalControls(1).getByRole("button", { name: "Publish" }));
+    fireEvent.click(proposalControls(1).getByRole("button", { name: /^Confirm publish/ }));
+    expect(proposalControls(1).getByRole("button", { name: "Publish" })).toBeDisabled();
+
+    view.rerender(workspace("first", false));
+    view.rerender(workspace("first"));
+    expect(proposalControls(1).getByRole("button", { name: "Publish" })).toBeDisabled();
+
+    view.rerender(workspace("other"));
+    await screen.findByText("m_project:r-1");
+    expect(proposalControls(1).getByRole("button", { name: "Publish" })).toBeEnabled();
+
+    view.rerender(workspace("first"));
+    await screen.findByText("m_project:r-1");
+    expect(proposalControls(1).getByRole("button", { name: "Publish" })).toBeDisabled();
+    await act(async () => approval.resolve({ ok: true }));
+    expect(proposalControls(1).getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+
+  it.each(["grouped row", "whole proposal"])(
+    "holds both actions for a %s through reload",
+    async (layout) => {
+      const whole = layout === "whole proposal";
+      const client = fakeClient(
+        whole
+          ? {
+              1: {
+                ...diff(1, "m_project", "f_budget", "120000"),
+                records: [
+                  ...diff(1, "m_project", "f_budget", "120000").records,
+                  ...diff(1, "m_person", "f_role", "Lead").records,
+                ],
+              },
+            }
+          : {},
+      );
+      const approval = Promise.withResolvers<{ ok: true }>();
+      const reload = Promise.withResolvers<void>();
+      const { get, post } = client;
+      client.postJson.mockImplementation((path, body) =>
+        path === "/api/draft/approve" && body.change_set_id === 1
+          ? approval.promise
+          : post(path, body),
+      );
+      mount(client);
+      await screen.findByText("m_project:r-1");
+      const target = proposalControls(1, whole);
+      const other = proposalControls(2);
+      fireEvent.click(target.getByRole("button", { name: "Publish" }));
+      expect(decisionCalls(client)).toHaveLength(0);
+      fireEvent.click(target.getByRole("button", { name: /^Confirm publish/ }));
+
+      const publish = target.getByRole("button", { name: "Publish" });
+      const discard = target.getByRole("button", { name: "Discard" });
+      expect(publish).toBeDisabled();
+      expect(publish).toHaveAttribute("aria-busy", "true");
+      expect(discard).toBeDisabled();
+      fireEvent.click(publish);
+      fireEvent.click(discard);
+      expect(decisionCalls(client)).toEqual([["/api/draft/approve", { change_set_id: 1 }]]);
+
+      fireEvent.click(other.getByRole("button", { name: "Discard" }));
+      fireEvent.click(other.getByRole("button", { name: /^Confirm discard/ }));
+      await waitFor(() => expect(other.getByRole("button", { name: "Discard" })).toBeEnabled());
+      expect(decisionCalls(client)).toEqual([
+        ["/api/draft/approve", { change_set_id: 1 }],
+        ["/api/draft/discard", { change_set_id: 2 }],
+      ]);
+
+      let reloadStarted = false;
+      client.getJson.mockImplementation(async (path) => {
+        reloadStarted = true;
+        await reload.promise;
+        return get(path);
+      });
+      await act(async () => approval.resolve({ ok: true }));
+      expect(reloadStarted).toBe(true);
+      expect(publish).toBeDisabled();
+      expect(discard).toBeDisabled();
+      await act(async () => reload.resolve());
+      expect(target.getByRole("button", { name: "Publish" })).toBeEnabled();
+      expect(target.getByRole("button", { name: "Discard" })).toBeEnabled();
+    },
+  );
+
+  it.each(["grouped row", "whole proposal"])(
+    "disables Revert for a %s published by an overlapping refresh",
+    async (layout) => {
+      const whole = layout === "whole proposal";
+      const client = fakeClient();
+      const approval = Promise.withResolvers<{ ok: true }>();
+      const { get, post } = client;
+      let committed = false;
+      client.getJson.mockImplementation(async (path) => {
+        const drafts = await get(path);
+        return path === "/api/drafts" && committed
+          ? drafts.filter((draft: DraftSummary) => draft.id !== 1)
+          : drafts;
+      });
+      client.postJson.mockImplementation(async (path, body) => {
+        if (path === "/api/draft/approve" && body.change_set_id === 1) {
+          committed = true;
+          return approval.promise;
+        }
+        const response = await post(path, body);
+        if (path !== "/api/activity" || !committed || !Array.isArray(response)) return response;
+        return [
+          ...response,
+          {
+            ...summary(1, "ravi"),
+            change_set_id: 1,
+            status: "mainline",
+            applied_at: "2026-10-29T14:06:00Z",
+            touched_record_count: 1,
+          },
+        ];
+      });
+      mount(client, { config: { cardPerDraft: whole } });
+      const published = await screen.findByRole("radio", { name: "Published (1)" });
+      await screen.findByText("m_project:r-1");
+      const target = proposalControls(1, whole);
+      const other = proposalControls(2, whole);
+      fireEvent.click(target.getByRole("button", { name: "Publish" }));
+      fireEvent.click(target.getByRole("button", { name: /^Confirm publish/ }));
+      fireEvent.click(other.getByRole("button", { name: "Discard" }));
+      fireEvent.click(other.getByRole("button", { name: /^Confirm discard/ }));
+      await screen.findByRole("radio", { name: "Published (2)" });
+
+      fireEvent.click(published);
+      await screen.findByText("m_project:r-1");
+      const revert = proposalControls(1, whole).getByRole("button", { name: "Revert" });
+      expect(revert).toBeDisabled();
+      expect(proposalControls(5, whole).getByRole("button", { name: "Revert" })).toBeEnabled();
+      fireEvent.click(revert);
+      expect(
+        proposalControls(1, whole).queryByRole("button", { name: /^Confirm revert/ }),
+      ).toBeNull();
+      expect(decisionCalls(client)).toHaveLength(2);
+
+      await act(async () => approval.resolve({ ok: true }));
+      expect(revert).toBeEnabled();
+      fireEvent.click(revert);
+      fireEvent.click(proposalControls(1, whole).getByRole("button", { name: /^Confirm revert/ }));
+      expect(decisionCalls(client)).toEqual([
+        ["/api/draft/approve", { change_set_id: 1 }],
+        ["/api/draft/discard", { change_set_id: 2 }],
+        ["/api/revert", { app_id: "canvas", customer_id: "canvas", change_set_id: 1 }],
+      ]);
+      await waitFor(() => expect(revert).toBeEnabled());
+    },
+  );
+
+  it("keeps a published Revert pending across tab changes and allows a retry", async () => {
+    const client = fakeClient();
+    const reversal = Promise.withResolvers<{ ok: true }>();
+    const { post } = client;
+    client.postJson.mockImplementation((path, body) =>
+      path === "/api/revert" ? reversal.promise : post(path, body),
+    );
+    mount(client);
+    const published = await screen.findByRole("radio", { name: "Published (1)" });
+    fireEvent.click(published);
+    fireEvent.click(await screen.findByRole("button", { name: "Revert" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm revert/ }));
+    expect(screen.getByRole("button", { name: "Revert" })).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.click(screen.getByRole("radio", { name: /^Drafts/ }));
+    fireEvent.click(published);
+    const revert = await screen.findByRole("button", { name: "Revert" });
+    expect(revert).toBeDisabled();
+    fireEvent.click(revert);
+    expect(decisionCalls(client)).toHaveLength(1);
+
+    await act(async () => reversal.reject(new Error("Temporary failure")));
+    expect(revert).toBeEnabled();
+    client.postJson.mockImplementation(post);
+    fireEvent.click(revert);
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm revert/ }));
+    const expected = ["/api/revert", { app_id: "canvas", customer_id: "canvas", change_set_id: 5 }];
+    expect(decisionCalls(client)).toEqual([expected, expected]);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled());
+  });
+
+  it.each(["dialog", "compact"])(
+    "keeps a rejection note during an unresolved %s submission and allows retry",
+    async (mode) => {
+      const compact = mode === "compact";
+      const client = fakeClient();
+      const rejection = Promise.withResolvers<{ ok: true }>();
+      const { post } = client;
+      client.postJson.mockImplementation((path, body) =>
+        path === "/api/draft/discard" ? rejection.promise : post(path, body),
+      );
+      mount(client, {
+        config: { cardPerDraft: true, compactActions: compact },
+        surface: { discardNote: !compact },
+      });
+      await screen.findByText("m_project:r-1");
+      const card = proposalControls(1, true);
+      const otherAction = compact ? "Approve draft" : "Publish";
+      fireEvent.click(card.getByRole("button", { name: compact ? "Reject draft" : "Discard" }));
+      const form = compact ? card : within(await screen.findByRole("dialog"));
+      const textbox = form.getByRole("textbox");
+      fireEvent.change(textbox, { target: { value: "Still needs review" } });
+      expect(decisionCalls(client)).toHaveLength(0);
+      const submit = form.getByRole("button", { name: compact ? "Reject" : "Discard draft" });
+      fireEvent.click(submit);
+      expect(submit).toHaveAttribute("aria-busy", "true");
+      expect(textbox).toBeDisabled();
+      if (compact) expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      expect(card.getByRole("button", { name: otherAction, hidden: true })).toBeDisabled();
+      fireEvent.click(submit);
+      expect(decisionCalls(client)).toHaveLength(1);
+
+      if (!compact) {
+        fireEvent.click(form.getByRole("button", { name: "Hide dialog" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(card.getByRole("button", { name: "Publish" })).toBeDisabled();
+        expect(proposalControls(2, true).getByRole("button", { name: "Publish" })).toBeEnabled();
+      }
+      await act(async () => rejection.reject(new Error("Temporary failure")));
+      if (!compact) fireEvent.click(card.getByRole("button", { name: "Discard" }));
+      const retry = compact ? card : within(await screen.findByRole("dialog"));
+      expect(retry.getByRole("textbox")).toHaveValue("Still needs review");
+      const retryButton = retry.getByRole("button", { name: compact ? "Reject" : "Discard draft" });
+      expect(retryButton).toBeEnabled();
+      client.postJson.mockImplementation(post);
+      fireEvent.click(retryButton);
+      const expected = ["/api/draft/discard", { change_set_id: 1, reason: "Still needs review" }];
+      expect(decisionCalls(client)).toEqual([expected, expected]);
+      await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    },
+  );
+});
 
 describe("draft-review canvas options", () => {
   it("has no Rejected tab and never reads rejected drafts unless asked", async () => {

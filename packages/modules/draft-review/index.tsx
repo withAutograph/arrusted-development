@@ -26,7 +26,7 @@
 // custom chrome (e.g. an asOf-pill in the toolbar) and call the action
 // handlers from their own affordances if they choose.
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button, EmptyState, Surface, Typography, useToast } from "@autograph/components";
 import { customFieldDefinitionAsField } from "../../engines/custom-field-projection/index";
@@ -147,6 +147,14 @@ export type UseDraftReviewConfig = {
   compactActions?: boolean;
 };
 
+export type ReviewDecision = "publish" | "discard" | "revert";
+type ReviewDecisionScope = { client: KernelClient; appId: AppId; customerId: CustomerId };
+type PendingDecision = {
+  scope: ReviewDecisionScope | undefined;
+  id: number;
+  action: ReviewDecision;
+};
+
 export type DraftReviewController = {
   tab: ReviewTab;
   setTab: (next: ReviewTab) => void;
@@ -195,14 +203,13 @@ export type DraftReviewController = {
   // reload failure narrates softer but the data DID change), and `false`
   // when the action itself failed (the toast already fired; callers
   // should NOT trigger app-specific follow-ups like data refetches).
-  // Card / CardTable callsites ignore the return; app wrappers (e.g.
-  // HC's ApprovalsPage) branch on it so they don't fire redundant
-  // refetches on failure.
-  // `note`, when non-empty, is saved on the draft first (`POST
-  // /api/draft/notes`); the draft is not discarded if that fails.
+  // If given, the non-empty discard note travels with the discard request.
   onDiscard: (change_set_id: number, note?: string) => Promise<boolean>;
   onPublish: (change_set_id: number) => Promise<boolean>;
   onRevert: (change_set_id: number) => Promise<boolean>;
+  // Optional for custom controllers that predate pending decision support.
+  pendingDecisions?: ReadonlyMap<number, ReviewDecision>;
+  decisionScope?: ReviewDecisionScope;
 };
 
 export function useDraftReview(config: UseDraftReviewConfig): DraftReviewController {
@@ -472,6 +479,8 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     [client, compactActions, refetchAfterAction, toast],
   );
 
+  // Canvas keeps the controller mounted while Review itself is hidden.
+  const decisions = useDecisionActions({ onPublish, onDiscard, onRevert }, requestScope);
   return {
     tab,
     setTab,
@@ -493,9 +502,8 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     setTypeFilter,
     primaryChangeTypes,
     primaryModelDef,
-    onDiscard,
-    onPublish,
-    onRevert,
+    decisionScope: requestScope,
+    ...decisions,
   };
 }
 
@@ -560,6 +568,11 @@ const DEFAULT_EMPTY_REJECTED: EmptyStateProps = {
 
 export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
   const { controller } = props;
+  // A host may spread the controller and wrap or replace any action. Guard
+  // the whole callback, including work before or after the built-in request.
+  const actions = useDecisionActions(controller, controller.decisionScope);
+  const pendingDecisions = new Map(controller.pendingDecisions);
+  for (const [id, action] of actions.pendingDecisions) pendingDecisions.set(id, action);
   const active =
     controller.tab === "drafts"
       ? controller.drafts
@@ -650,9 +663,10 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderDiffCell={props.renderDiffCell}
                 primaryColumnHeader={props.primaryColumnHeader}
                 relationLabel={props.relationLabel}
-                onDiscard={controller.onDiscard}
-                onPublish={controller.onPublish}
-                onRevert={controller.onRevert}
+                pendingDecisions={pendingDecisions}
+                onDiscard={actions.onDiscard}
+                onPublish={actions.onPublish}
+                onRevert={actions.onRevert}
                 renderFooter={props.renderCardFooter}
                 authorLabel={props.authorLabel}
                 discardNote={props.discardNote}
@@ -670,6 +684,62 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function sameDecisionScope(a: ReviewDecisionScope | undefined, b: ReviewDecisionScope | undefined) {
+  return a?.client === b?.client && a?.appId === b?.appId && a?.customerId === b?.customerId;
+}
+
+function useDecisionActions(
+  {
+    onPublish,
+    onDiscard,
+    onRevert,
+  }: Pick<DraftReviewController, "onPublish" | "onDiscard" | "onRevert">,
+  scope?: ReviewDecisionScope,
+) {
+  // The ref excludes a second call before React renders the disabled controls.
+  const active = useRef<PendingDecision[]>([]);
+  const [pending, setPending] = useState<PendingDecision[]>([]);
+  const pendingDecisions = new Map<number, ReviewDecision>();
+  for (const entry of pending) {
+    if (sameDecisionScope(entry.scope, scope)) pendingDecisions.set(entry.id, entry.action);
+  }
+  const run = useCallback(
+    async (id: number, action: ReviewDecision, attempt: () => Promise<boolean>) => {
+      if (
+        active.current.some((entry) => entry.id === id && sameDecisionScope(entry.scope, scope))
+      ) {
+        return false;
+      }
+      const decision = { scope, id, action };
+      active.current = [...active.current, decision];
+      setPending(active.current);
+      try {
+        return await attempt();
+      } catch {
+        // A host wrapper may throw after the request committed. Avoid logging its data.
+        console.error(`Review ${action} callback threw. Check the result before retrying.`);
+        return false;
+      } finally {
+        active.current = active.current.filter((entry) => entry !== decision);
+        setPending(active.current);
+      }
+    },
+    [scope],
+  );
+  return {
+    pendingDecisions,
+    onPublish: useCallback(
+      (id: number) => run(id, "publish", () => onPublish(id)),
+      [run, onPublish],
+    ),
+    onDiscard: useCallback(
+      (id: number, note?: string) => run(id, "discard", () => onDiscard(id, note)),
+      [run, onDiscard],
+    ),
+    onRevert: useCallback((id: number) => run(id, "revert", () => onRevert(id)), [run, onRevert]),
+  };
+}
 
 function describeError(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) {

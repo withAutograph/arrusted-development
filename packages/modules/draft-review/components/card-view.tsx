@@ -21,6 +21,7 @@ import {
   type ColumnSpec,
   type RelationLabelLookup,
 } from "../helpers/cards";
+import type { DraftReviewController, ReviewDecision } from "../index";
 import { DiffCell } from "./diff-cell";
 
 const CARD_STYLE: React.CSSProperties = {
@@ -136,41 +137,41 @@ const savedAtFormat = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
-export function CardView(props: {
-  card: ApprovalCard;
-  renderPrimaryCell: RenderPrimaryCell;
-  renderDiffCell?: RenderDiffCell;
-  // Header copy for the leftmost column. Module default is "Record"; apps
-  // pass their primary-model's display word (e.g. "Position", "Discount").
-  primaryColumnHeader?: string;
-  relationLabel: RelationLabelLookup;
-  // Return type intentionally `unknown`: the action handlers from
-  // `useDraftReview` now resolve to `Promise<boolean>` (true on
-  // action-succeeded), but the ConfirmButton callsites discard the
-  // return. Widening to `unknown` lets either signature flow through
-  // without forcing the cards to know the controller contract.
-  onDiscard: (change_set_id: number, note?: string) => unknown;
-  onPublish: (change_set_id: number) => unknown;
-  onRevert: (change_set_id: number) => unknown;
-  renderFooter?: RenderCardFooter;
-  authorLabel?: AuthorLabel;
-  // Discard opens a dialog with an optional note instead of a second click.
-  discardNote?: boolean;
-  // Compact ✓/✕ icon buttons with inline confirm and inline one-line reason.
-  compactActions?: boolean;
-  // No Publish, Discard or Revert: the viewer reads but does not act.
-  readOnly?: boolean;
-}): ReactNode {
+type DecisionControls = Pick<DraftReviewController, "onDiscard" | "onPublish" | "onRevert"> & {
+  pendingDecisions: ReadonlyMap<number, ReviewDecision>;
+};
+
+export function CardView(
+  props: DecisionControls & {
+    card: ApprovalCard;
+    renderPrimaryCell: RenderPrimaryCell;
+    renderDiffCell?: RenderDiffCell;
+    // Header copy for the leftmost column. Module default is "Record"; apps
+    // pass their primary-model's display word (e.g. "Position", "Discount").
+    primaryColumnHeader?: string;
+    relationLabel: RelationLabelLookup;
+    renderFooter?: RenderCardFooter;
+    authorLabel?: AuthorLabel;
+    // Discard opens a dialog with an optional note instead of a second click.
+    discardNote?: boolean;
+    // Compact ✓/✕ icon buttons with inline confirm and inline one-line reason.
+    compactActions?: boolean;
+    // No Publish, Discard or Revert: the viewer reads but does not act.
+    readOnly?: boolean;
+  },
+): ReactNode {
   const { card } = props;
   const isPublished = card.status === "published";
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
   const [discarding, setDiscarding] = useState(false);
   const [approveConfirm, setApproveConfirm] = useState(false);
-  const [approving, setApproving] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
-  const [rejecting, setRejecting] = useState(false);
   const [rejectFailed, setRejectFailed] = useState(false);
+  const pending =
+    card.kind === "named" ? props.pendingDecisions.get(card.change_set_id) : undefined;
+  const approving = pending === "publish";
+  const rejecting = pending === "discard";
 
   useEffect(() => {
     if (!approveConfirm || approving) return;
@@ -242,6 +243,8 @@ export function CardView(props: {
                   size="sm"
                   idleLabel="Revert"
                   confirmLabel="Confirm revert?"
+                  disabled={pending !== undefined}
+                  loading={pending === "revert"}
                   onConfirm={() => props.onRevert(card.change_set_id)}
                 />
               ) : props.compactActions ? (
@@ -255,16 +258,14 @@ export function CardView(props: {
                       size="xs"
                       autoFocus
                       loading={approving}
+                      disabled={pending !== undefined}
                       aria-label="Confirm approve"
                       onClick={async () => {
-                        setApproving(true);
                         try {
                           const done = await props.onPublish(card.change_set_id);
                           if (done !== false) setApproveConfirm(false);
                         } catch {
                           // Controller reports the failure; keep confirm row open for retry.
-                        } finally {
-                          setApproving(false);
                         }
                       }}
                     >
@@ -285,7 +286,7 @@ export function CardView(props: {
                     <Button
                       intent="ghost"
                       size="xs"
-                      disabled={rejecting || approving}
+                      disabled={pending !== undefined}
                       aria-label="Reject draft"
                       title="Reject draft"
                       onClick={() => {
@@ -299,7 +300,7 @@ export function CardView(props: {
                     <Button
                       intent="primary"
                       size="xs"
-                      disabled={rejecting || approving}
+                      disabled={pending !== undefined}
                       aria-label="Approve draft"
                       title="Approve draft"
                       onClick={() => {
@@ -314,7 +315,12 @@ export function CardView(props: {
               ) : (
                 <>
                   {props.discardNote ? (
-                    <Button intent="danger" size="sm" onClick={() => setDiscarding(true)}>
+                    <Button
+                      intent="danger"
+                      size="sm"
+                      disabled={pending !== undefined}
+                      onClick={() => setDiscarding(true)}
+                    >
                       Discard
                     </Button>
                   ) : (
@@ -323,6 +329,8 @@ export function CardView(props: {
                       size="sm"
                       idleLabel="Discard"
                       confirmLabel="Confirm discard?"
+                      disabled={pending !== undefined}
+                      loading={pending === "discard"}
                       onConfirm={() => props.onDiscard(card.change_set_id)}
                     />
                   )}
@@ -331,6 +339,8 @@ export function CardView(props: {
                     size="sm"
                     idleLabel="Publish"
                     confirmLabel="Confirm publish?"
+                    disabled={pending !== undefined}
+                    loading={pending === "publish"}
                     onConfirm={() => props.onPublish(card.change_set_id)}
                   />
                 </>
@@ -350,7 +360,7 @@ export function CardView(props: {
           className="flex flex-wrap items-center gap-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] px-[var(--space-4)] py-[var(--space-2)]"
           onSubmit={async (event) => {
             event.preventDefault();
-            setRejecting(true);
+            if (pending) return;
             setRejectFailed(false);
             let done = false;
             try {
@@ -358,8 +368,6 @@ export function CardView(props: {
               done = result !== false;
             } catch {
               done = false;
-            } finally {
-              setRejecting(false);
             }
             if (done) {
               setRejectReason("");
@@ -385,7 +393,13 @@ export function CardView(props: {
             }}
             className="min-w-[12rem] flex-1 rounded-[var(--radius-control)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--text-body)] text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
           />
-          <Button type="submit" intent="danger" size="xs" loading={rejecting}>
+          <Button
+            type="submit"
+            intent="danger"
+            size="xs"
+            disabled={pending !== undefined}
+            loading={rejecting}
+          >
             Reject
           </Button>
           <Button
@@ -421,6 +435,7 @@ export function CardView(props: {
         renderDiffCell={props.renderDiffCell}
         primaryColumnHeader={props.primaryColumnHeader}
         relationLabel={props.relationLabel}
+        pendingDecisions={props.pendingDecisions}
         onDiscard={props.onDiscard}
         onPublish={props.onPublish}
         onRevert={props.onRevert}
@@ -438,6 +453,8 @@ export function CardView(props: {
       {card.kind === "named" && props.discardNote && !props.compactActions && !props.readOnly ? (
         <DiscardDialog
           open={discarding}
+          busy={rejecting}
+          disabled={pending !== undefined}
           onClose={() => setDiscarding(false)}
           onDiscard={async (text) => {
             // The controller resolves false when the note or the discard
@@ -458,12 +475,13 @@ export function CardView(props: {
 // the note and an error in view so the approver can retry.
 function DiscardDialog(props: {
   open: boolean;
+  busy: boolean;
+  disabled: boolean;
   onClose: () => void;
   /** Resolves true once discarded; false (or a throw) keeps the draft. */
   onDiscard: (note: string) => Promise<boolean>;
 }): ReactNode {
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const close = () => {
     setFailed(false);
@@ -478,22 +496,20 @@ function DiscardDialog(props: {
       actions={
         <div className="flex justify-end gap-[var(--space-2)]">
           <Button intent="secondary" size="sm" onClick={close}>
-            Cancel
+            {props.busy ? "Hide dialog" : "Cancel"}
           </Button>
           <Button
             intent="danger"
             size="sm"
-            loading={busy}
+            loading={props.busy}
+            disabled={props.disabled}
             onClick={async () => {
-              setBusy(true);
               setFailed(false);
               let done = false;
               try {
                 done = await props.onDiscard(note);
               } catch {
                 done = false;
-              } finally {
-                setBusy(false);
               }
               if (done) setNote("");
               else setFailed(true);
@@ -510,7 +526,7 @@ function DiscardDialog(props: {
         </p>
         <label className="flex flex-col gap-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
           Note for the author (optional)
-          <TextArea rows={3} value={note} onValueChange={setNote} />
+          <TextArea rows={3} value={note} disabled={props.busy} onValueChange={setNote} />
         </label>
         {failed ? (
           <p
@@ -575,19 +591,16 @@ function StatusPillToken(props: { status: CardStatus }): ReactNode {
 // ---------------------------------------------------------------------------
 // Card table — Primary | Effective | Changed fields | Actions?
 // ---------------------------------------------------------------------------
-function CardTable(props: {
-  card: ApprovalCard;
-  renderPrimaryCell: RenderPrimaryCell;
-  renderDiffCell?: RenderDiffCell;
-  primaryColumnHeader?: string;
-  relationLabel: RelationLabelLookup;
-  // See `CardView` props comment: action handlers may return anything;
-  // ConfirmButton callsites discard the return.
-  onDiscard: (change_set_id: number, note?: string) => unknown;
-  onPublish: (change_set_id: number) => unknown;
-  onRevert: (change_set_id: number) => unknown;
-  readOnly?: boolean;
-}): ReactNode {
+function CardTable(
+  props: DecisionControls & {
+    card: ApprovalCard;
+    renderPrimaryCell: RenderPrimaryCell;
+    renderDiffCell?: RenderDiffCell;
+    primaryColumnHeader?: string;
+    relationLabel: RelationLabelLookup;
+    readOnly?: boolean;
+  },
+): ReactNode {
   const { card } = props;
   // Per-row actions ride on type-group cards; named-bulk cards have no row
   // actions (the per-row "drop" mock action has no kernel API).
@@ -613,6 +626,7 @@ function CardTable(props: {
         </thead>
         <tbody>
           {card.rows.map((row, idx) => {
+            const pending = props.pendingDecisions.get(row.change_set_id);
             const isLast = idx === card.rows.length - 1;
             const cellStyle: React.CSSProperties = isLast
               ? { ...TD_STYLE, borderBottom: "none" }
@@ -668,6 +682,8 @@ function CardTable(props: {
                           size="xs"
                           idleLabel="Revert"
                           confirmLabel="Confirm revert?"
+                          disabled={pending !== undefined}
+                          loading={pending === "revert"}
                           onConfirm={() => props.onRevert(row.change_set_id)}
                         />
                       ) : (
@@ -677,6 +693,8 @@ function CardTable(props: {
                             size="xs"
                             idleLabel="Discard"
                             confirmLabel="Confirm discard?"
+                            disabled={pending !== undefined}
+                            loading={pending === "discard"}
                             onConfirm={() => props.onDiscard(row.change_set_id)}
                           />
                           <ConfirmButton
@@ -684,6 +702,8 @@ function CardTable(props: {
                             size="xs"
                             idleLabel="Publish"
                             confirmLabel="Confirm publish?"
+                            disabled={pending !== undefined}
+                            loading={pending === "publish"}
                             onConfirm={() => props.onPublish(row.change_set_id)}
                           />
                         </>
