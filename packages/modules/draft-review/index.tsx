@@ -249,20 +249,21 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     limit: publishedLimit,
   });
 
-  const primaryModelDef = useMemo<Model | null>(() => {
-    if (!schema) return null;
-    const model = schema.models.find((m) => m.id === primaryModel) ?? null;
-    if (!model) return null;
-    // Tenant custom fields label their diff columns too, retired ones
-    // included: a draft may predate the retirement.
-    const present = new Set(model.fields.map((field) => field.id));
-    const custom = (schema.custom_fields ?? []).flatMap((definition) =>
-      definition.model_id === model.id && !present.has(definition.field_id)
-        ? [customFieldDefinitionAsField(definition)]
-        : [],
-    );
-    return custom.length === 0 ? model : { ...model, fields: [...model.fields, ...custom] };
-  }, [schema, primaryModel]);
+  const reviewModels = useMemo<ReadonlyArray<Model> | undefined>(() => {
+    const definitions = schema?.custom_fields;
+    if (!schema || !definitions?.length) return schema?.models;
+    return schema.models.map((model) => {
+      // An older draft can refer to fields that have since retired.
+      const present = new Set(model.fields.map((field) => field.id));
+      const custom = definitions.flatMap((definition) =>
+        definition.model_id === model.id && !present.has(definition.field_id)
+          ? [customFieldDefinitionAsField(definition)]
+          : [],
+      );
+      return custom.length === 0 ? model : { ...model, fields: [...model.fields, ...custom] };
+    });
+  }, [schema]);
+  const primaryModelDef = reviewModels?.find((model) => model.id === primaryModel) ?? null;
 
   const allChangeTypes = useMemo<ReadonlyArray<ChangeType>>(
     () => schema?.change_types ?? [],
@@ -274,8 +275,6 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     [allChangeTypes, primaryModel],
   );
 
-  // A proposal can span models even in the default Review.
-  const reviewModels = schema?.models;
   const modelsKey = models === undefined ? null : JSON.stringify(models);
   const inScope = useMemo(() => {
     const ids = modelsKey === null ? null : new Set<string>(JSON.parse(modelsKey) as string[]);

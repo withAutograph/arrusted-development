@@ -426,7 +426,7 @@ describe("draft-review canvas options", () => {
                 id: "budget_update",
                 label: "Budget update",
                 target_model: "m_project",
-                touches: ["f_budget"],
+                touches: ["f_budget", "f_status"],
                 required: [],
               },
             ],
@@ -442,7 +442,13 @@ describe("draft-review canvas options", () => {
       const single = within(singleRows!);
       expect(whole.getByRole("row", { name: /m_project:r-1.*120,?000/ })).toBeTruthy();
       expect(whole.getByRole("row", { name: /m_person:r-reviewer.*Reviewer/ })).toBeTruthy();
-      expect(whole.getByRole("columnheader", { name: "Role" })).toBeTruthy();
+      expect(whole.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+        "Record",
+        "Effective",
+        "Budget",
+        "Status",
+        "Role",
+      ]);
       expect(whole.getByRole("button", { name: action }).closest("tr")).toBeNull();
       expect(single.getByRole("row", { name: /m_project:r-2/ })).toBeTruthy();
       expect(single.getAllByRole("button", { name: action })).toHaveLength(2);
@@ -464,6 +470,109 @@ describe("draft-review canvas options", () => {
           [endpoint, { change_set_id: 2 }],
         ]),
       );
+    },
+  );
+
+  it.each([
+    { mode: "default", config: {}, grouped: false },
+    { mode: "scoped", config: { models: ["m_project"] }, grouped: false },
+    { mode: "Canvas", config: { cardPerDraft: true }, grouped: false },
+    { mode: "grouped", config: {}, grouped: true },
+  ])(
+    "keeps colliding field metadata on the right model in $mode Review",
+    async ({ config, grouped }) => {
+      const project = diff(1, "m_project", "f_role", "Ready");
+      const projectStatus = { ...project.records[0]!.fields[0]!, field_id: "f_status" };
+      project.records[0]!.fields = [projectStatus];
+      const person = diff(grouped ? 2 : 1, "m_person", "f_status", "42");
+      const score = {
+        field_id: "f_status",
+        before: null,
+        after: { type: "number" as const, value: "42" },
+      };
+      if (config.cardPerDraft) {
+        person.records[0]!.fields = [];
+        person.records[0]!.custom_fields = [score];
+      }
+      if (!grouped) project.records.push(person.records[0]!);
+
+      const client = fakeClient({ 1: project, 2: person });
+      const projectSummary = {
+        ...summary(1, "ravi"),
+        entry_notes: { "m_project:r-1:f_status": "Milestone reached" },
+      };
+      client.getJson.mockResolvedValue(
+        grouped ? [projectSummary, summary(2, "mei")] : [projectSummary],
+      );
+      const renderDiffCell = vi.fn<RenderDiffCell>((column, field) =>
+        field?.after ? `${column.type}: ${field.after.value}` : null,
+      );
+      mount(client, {
+        config: {
+          ...config,
+          schema: {
+            ...schema,
+            ...(config.cardPerDraft
+              ? {
+                  custom_fields: [
+                    {
+                      id: "d_score",
+                      model_id: "m_person",
+                      field_id: "f_status",
+                      label: "Score",
+                      type: "number",
+                      lifecycle: "retired",
+                    },
+                  ],
+                }
+              : {
+                  models: schema.models.map((model) =>
+                    model.id === "m_person"
+                      ? {
+                          ...model,
+                          fields: [
+                            ...model.fields,
+                            { id: "f_status", label: "Score", type: "number", required: false },
+                          ],
+                        }
+                      : model,
+                  ),
+                }),
+            change_types: [
+              {
+                id: "status_update",
+                label: "Status update",
+                target_model: "m_project",
+                touches: ["f_status"],
+                required: [],
+              },
+            ],
+          },
+          defaultChangeTypeId: "status_update",
+        },
+        surface: { renderDiffCell },
+      });
+
+      expect(await screen.findByRole("columnheader", { name: "Status (Project)" })).toBeTruthy();
+      expect(screen.getByRole("columnheader", { name: "Score (Person)" })).toBeTruthy();
+      const projectRow = screen.getByRole("row", { name: /m_project:r-1/ });
+      const personRow = screen.getByRole("row", { name: /m_person:r-/ });
+      expect(within(projectRow).getByText("text: Ready")).toBeTruthy();
+      expect(within(projectRow).getByText("By rule: Milestone reached")).toBeTruthy();
+      expect(within(projectRow).queryByText("number: Ready")).toBeNull();
+      expect(within(personRow).getByText("number: 42")).toBeTruthy();
+      expect(within(personRow).queryByText("text: 42")).toBeNull();
+      expect(renderDiffCell).toHaveBeenCalledWith(
+        expect.objectContaining({ field_id: "f_status", model_id: "m_person", type: "number" }),
+        score,
+      );
+      expect(renderDiffCell).toHaveBeenCalledWith(
+        expect.objectContaining({ field_id: "f_status", model_id: "m_project", type: "text" }),
+        projectStatus,
+      );
+      for (const [column, field] of renderDiffCell.mock.calls) {
+        expect(field).toEqual(column.model_id === "m_person" ? score : projectStatus);
+      }
     },
   );
 
