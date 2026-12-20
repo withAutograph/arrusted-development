@@ -373,16 +373,21 @@ omission on the wire.
 Direct `create(values, options)` and `writes.create(values, options)` both accept
 an explicit record UUID in `options.id`. If you omit it on a direct create, the
 SDK derives the UUID from the app, tenant, schema version, model, and idempotency
-key. Creates reserve new record IDs. Existing external keys remain readable.
+key. Create reserves a new record ID. It never assigns or upserts by external
+key. Existing external keys remain readable. Use the builder to link new records
+in one atomic change across models.
 
-For a direct create you may need to retry across a client upgrade, allocate
-and retain the UUID before the first submission, along with the effective date,
-idempotency key, values, and any metadata or provenance options. Replay that
-original request under the same actor and app scope. An identical canonical
-write can recover the original receipt. A different ID or payload with the same
-key produces an idempotency conflict. If you omitted the ID and regenerated the
-client, reconcile the original outcome first. A fresh key and ID are a new create
-and may produce a duplicate.
+If a direct create might need a retry after a client upgrade, allocate the UUID
+before the first submission. Retain it with the effective date, idempotency key,
+values, metadata and provenance. Replay the original request under the same
+actor and app scope. With the built-in PostgreSQL session, an identical canonical
+write can recover the original receipt across a compatible schema change.
+
+Custom sessions without `lockSchemaActivation` include the active schema revision
+in the request. After activation, even the same record ID and payload can then
+return an idempotency conflict. Regenerating a client can also change an
+automatically derived ID. In either case, check whether the original write
+committed before proceeding. A fresh key and ID can create a duplicate.
 
 Update addresses an existing UUID, changes supplied values only, and accepts an
 explicit `clear` list for optional fields. Required or derived fields cannot be
