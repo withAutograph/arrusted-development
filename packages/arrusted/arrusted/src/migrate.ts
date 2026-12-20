@@ -759,7 +759,7 @@ async function validateAuth(
     if (!table.exists) return false;
     if (table.marker !== expected)
       throw new Error(
-        "The retained Auth schema is unknown or changed. An Auth upgrade plan is required; this migration has not changed the database.",
+        `The retained Auth schema "${authSchema}" is unknown or changed. An Auth upgrade plan is required. This migration has not changed the database.`,
       );
     return true;
   }
@@ -777,7 +777,7 @@ async function validateAuth(
   if (!state.schema_exists && !state.table_exists) return false;
   if (!state.table_exists || state.schema_marker !== expected || state.table_marker !== expected) {
     throw new Error(
-      "The retained Auth schema is unknown or changed. An Auth upgrade plan is required; this migration has not changed the database.",
+      `The retained Auth schema "${authSchema}" is unknown or changed. An Auth upgrade plan is required. This migration has not changed the database.`,
     );
   }
   return true;

@@ -478,9 +478,9 @@ suite("Auth checksum and users survive undoing the first app migration", async (
     expect((await migrate(firstInput)).applied).toBe(true);
     await undo({ ...firstInput, acceptDataLoss: true });
     await firstClient.query(`comment on table "user" is 'arrusted:auth-schema:changed'`);
-    await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
+    await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema "public".*upgrade plan/);
     await firstClient.query(`comment on table "user" is null`);
-    await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
+    await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema "public".*upgrade plan/);
     expect((await firstClient.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
   } finally {
     await firstClient.end();
@@ -602,7 +602,7 @@ suite(
       ).rows[0].marker;
       await actorsPool.query('comment on table public."user" is null');
       await expect(migrate({ ...v1, authSchema: "auth_second" })).rejects.toThrow(
-        /retained Auth schema is unknown/,
+        /retained Auth schema "public" is unknown/,
       );
       expect(
         (await actorsPool.query("select to_regnamespace('auth_second') as schema")).rows,
