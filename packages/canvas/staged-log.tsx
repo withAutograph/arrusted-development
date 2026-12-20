@@ -171,14 +171,12 @@ export function StagedEntry(props: {
   );
 }
 
-const shortRecordId = (id: string) => id.slice(-8);
-
 function StagedDeletion({
   deletion,
   model,
   record,
+  showId,
   settled,
-  recordRef,
   focused,
   busy,
   onUndo,
@@ -186,8 +184,8 @@ function StagedDeletion({
   deletion: WorkDeletion;
   model: string;
   record: string | undefined;
+  showId: boolean;
   settled: boolean;
-  recordRef: string;
   focused: boolean;
   busy: boolean;
   onUndo?: () => void;
@@ -211,7 +209,7 @@ function StagedDeletion({
       <div className="flex min-w-[var(--space-0)] flex-1 flex-col gap-[var(--space-0-5)]">
         <EntryName header={model} record={record ?? (settled ? "Record name unavailable" : "…")} />
         <div className="flex flex-wrap items-baseline gap-x-[var(--space-2)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
-          <span title={deletion.record_id}>Record ID {recordRef}</span>
+          {showId && <span className="break-all">{deletion.record_id}</span>}
           <span>{deletion.author_kind === "agent" ? "By the agent" : "By you"}</span>
           <time dateTime={deletion.updated_at}>{formatTime(deletion.updated_at)}</time>
           <span>
@@ -231,7 +229,7 @@ function StagedDeletion({
       </div>
       {onUndo === undefined ? null : (
         <Button
-          aria-label={`Undo deletion for ${record ?? model} (${recordRef})`}
+          aria-label={`Undo deletion for ${record ?? model} (${deletion.record_id})`}
           disabled={busy}
           intent="ghost"
           leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
@@ -253,8 +251,6 @@ function StagedDeletion({
  */
 export function StagedLog(props: {
   client: CanvasClient;
-  /** Reads canonical names when the displayed client also overlays pending drafts. */
-  publishedClient?: CanvasClient;
   session: CanvasSession;
   /** Shows an entry's cell on the canvas; entries are plain text without it. */
   onShow?: (entry: WorkChange) => void;
@@ -265,15 +261,7 @@ export function StagedLog(props: {
   /** Shows the staged changes' impact under the summary, named with the log's own names. */
   impact?: boolean;
 }) {
-  const {
-    client,
-    publishedClient = client,
-    session,
-    onShow,
-    focus,
-    hidden = 0,
-    impact = false,
-  } = props;
+  const { client, session, onShow, focus, hidden = 0, impact = false } = props;
   const canDraft = client.drafts?.canDraft !== false;
   const { deletions } = session;
   const count = session.entries.length + deletions.length;
@@ -288,15 +276,15 @@ export function StagedLog(props: {
     entries: session.entries,
   });
   const deletionNames = usePublishedRecordNames(
-    publishedClient,
+    client,
     session,
     deletions.map(({ model_id, record_id }) => [model_id, { type: "record_id", value: record_id }]),
     { overlay: false },
   );
-  const shortIds = new Map<string, number>();
-  for (const deletion of deletions) {
-    const id = shortRecordId(deletion.record_id);
-    shortIds.set(id, (shortIds.get(id) ?? 0) + 1);
+  const nameCounts = new Map<string, number>();
+  for (const { model_id, record_id } of deletions) {
+    const name = deletionNames(model_id, record_id);
+    if (name !== undefined) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   }
   const focused = useMemo(() => new Set((focus ?? []).map(entryKey)), [focus]);
   const list = useRef<HTMLDivElement | null>(null);
@@ -483,7 +471,7 @@ export function StagedLog(props: {
               >
                 {deletions.map((deletion) => {
                   const { model_id, record_id } = deletion;
-                  const shortId = shortRecordId(record_id);
+                  const record = deletionNames(model_id, record_id);
                   return (
                     <StagedDeletion
                       busy={busy}
@@ -491,8 +479,8 @@ export function StagedLog(props: {
                       focused={hidden > 0}
                       key={JSON.stringify([model_id, record_id])}
                       model={names.labels.modelLabel(model_id)}
-                      record={deletionNames(model_id, record_id)}
-                      recordRef={shortIds.get(shortId) === 1 ? shortId : record_id}
+                      record={record}
+                      showId={record === undefined || nameCounts.get(record) !== 1}
                       settled={deletionNames.settled(model_id, record_id)}
                       onUndo={
                         canDraft

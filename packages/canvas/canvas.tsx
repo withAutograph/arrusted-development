@@ -198,7 +198,6 @@ function CanvasBody({
       {client.drafts === undefined || draftsUnsupported ? (
         <CanvasView
           canDraft={canDraft}
-          publishedClient={client}
           client={reads}
           draftsUnsupported={draftsUnsupported}
           openThread={openThread}
@@ -214,7 +213,6 @@ function CanvasBody({
       ) : (
         <ReviewingCanvasView
           canDraft={canDraft}
-          publishedClient={client}
           client={reads}
           drafts={client.drafts}
           showDrafts={showDrafts}
@@ -259,7 +257,6 @@ const sessionModelIds = (units: readonly CanvasUnit[]) => [
 ];
 
 type ViewProps = {
-  publishedClient: CanvasClient;
   canDraft: boolean;
   client: CanvasClient;
   session: CanvasSession;
@@ -287,7 +284,6 @@ function ReviewingCanvasView(props: ViewProps & { drafts: CanvasDrafts }) {
 }
 
 function CanvasView({
-  publishedClient,
   canDraft,
   client,
   session,
@@ -802,7 +798,6 @@ function CanvasView({
       onOpenChange={paneOpen("staged")}
     >
       <StagedLog
-        publishedClient={publishedClient}
         client={client}
         focus={stagedFocus}
         impact
@@ -1105,7 +1100,7 @@ function CanvasView({
       </div>
       {review === null || !reviewing ? null : (
         <ReviewSurface
-          client={publishedClient}
+          client={client}
           controller={review.controller}
           drafts={review.drafts}
           session={session}

@@ -105,7 +105,7 @@ test("uses published titles in Review and effective pending and staged titles in
   const work = withPendingDrafts(client, true);
   const refs = [ref(person.id, ids.ada), ref(person.id, ids.bo), ref(person.id, recordId(0))];
   const { result } = renderHook(() => ({
-    published: useRecordNames(client, { session, generation: 1 }, refs, { overlay: false }),
+    published: useRecordNames(work, { session, generation: 1 }, refs, { overlay: false }),
     working: useRecordNames(work, { session, generation: 1 }, refs),
   }));
 

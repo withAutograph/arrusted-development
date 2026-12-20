@@ -59,6 +59,10 @@ export async function readRecordNames(
           asOf: scope.asOf,
           select,
           ...(scope.work === undefined ? {} : { work: scope.work }),
+          // Published labels must also exclude pending renames when Show drafts is on.
+          ...(scope.work === undefined && client.readsPendingDrafts
+            ? { includePendingDrafts: false }
+            : {}),
           where: [filter],
           limit,
         });

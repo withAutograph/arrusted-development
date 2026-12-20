@@ -203,6 +203,7 @@ test("a viewer can inspect a deletion-only proposal and its published record nam
   expect(deletions.queryByRole("button", { name: /Undo/u })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Save/u })).toBeNull();
   expect(list).toHaveBeenCalledWith(modelId, {
+    includePendingDrafts: false,
     asOf,
     select: ["id", "name"],
     where: [{ field: "id", op: "in", value: [ids.bo] }],
@@ -214,4 +215,20 @@ test("a viewer can inspect a deletion-only proposal and its published record nam
     overlay: false,
     include_deletions: true,
   });
+});
+
+test("same-name deletions can be distinguished without hovering", async () => {
+  const { client } = pendingDeletions([deletion(ids.ada, ""), deletion(ids.bo, "")]);
+  vi.spyOn(client.data, "list").mockResolvedValue([
+    { id: ids.ada, name: "Sam" },
+    { id: ids.bo, name: "Sam" },
+  ]);
+  render(<Canvas client={client} sessionId={ids.session} />);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Unsaved changes, 2" }));
+  const list = within(await screen.findByRole("list", { name: "Pending deletions" }));
+  expect(await list.findAllByText("Sam")).toHaveLength(2);
+  for (const id of [ids.ada, ids.bo]) {
+    const row = within(list.getByText(id).closest("li")!);
+    expect(row.getByRole("button", { name: `Undo deletion for Sam (${id})` })).toBeVisible();
+  }
 });
