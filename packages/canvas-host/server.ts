@@ -68,7 +68,7 @@ export type CanvasPersonData = Pick<CanvasHostData, "session" | "read" | "action
  * The app's data foundation, as the canvas host uses it. The app passes thin
  * adapters over its generated `getAppSession`, `withAppDataContext` and
  * `withAppActionDataContext`, which own authentication, credentials, pools,
- * the checked release and (in protected Gateway mode) the signed request.
+ * and the checked release.
  */
 export type CanvasHostData = {
   /** The authenticated viewer; throws (status 401/403) when there is none. */
@@ -77,8 +77,8 @@ export type CanvasHostData = {
   read<T>(options: CanvasDataOptions, run: (data: CanvasData) => Promise<T>): Promise<T>;
   /**
    * A mutation's request context bound to `payload`, the validated and
-   * normalized JSON DTO (protected mode binds it to the signed request). All
-   * of `run`'s writes share one request transaction; closed after `run`.
+   * normalized JSON DTO. All of `run`'s writes share one request transaction,
+   * which closes after `run`.
    */
   action<T>(
     payload: ProtectedDataPayload,
@@ -91,9 +91,8 @@ export type CanvasHostData = {
     connect?: (runtime: VerifiedDataRuntime) => Promise<WorkSessionListener>;
   };
   /**
-   * How the MCP route authenticates an agent: the protected Gateway's signed
-   * agent principal, or (legacy mode) the app's own bearer verification.
-   * Undefined when this mode serves no agents.
+   * How the MCP route authenticates an agent through the app's bearer
+   * verification. Returns undefined when the app serves no agents.
    */
   agent(): CanvasAgentBinding | undefined;
   /**
@@ -108,10 +107,8 @@ export type CanvasHostData = {
   chat?(): Promise<CanvasChat | undefined>;
   /**
    * The canvas API's person (the canvas in a chat): resolved once from the
-   * request's canvas bearer token (legacy mode verifies it in the app,
-   * protected mode takes the Gateway's canvas principal), never from a
-   * cookie. Answers the refusal as a Response; undefined when this mode
-   * serves no canvas API.
+   * app-verified canvas bearer token. Answers the refusal as a Response.
+   * Omit when the app serves no canvas API.
    */
   person?(request: Request): Promise<CanvasPersonData | Response>;
 };
@@ -122,7 +119,7 @@ export type CanvasActorNames = (input: {
   actorIds: readonly string[];
 }) => Promise<Readonly<Record<string, string>>>;
 
-/** One authenticated agent request in legacy mode: its grant and per-turn contexts. */
+/** One authenticated agent request: its grant and per-turn contexts. */
 export type CanvasAgentSession = {
   /** The OAuth grant (consent) id: the conversation identity. */
   grantId: string;
@@ -131,22 +128,21 @@ export type CanvasAgentSession = {
 };
 
 export type CanvasAgentBinding = {
+  /** @deprecated Omit this compatibility marker in new bindings. */
+  kind?: "legacy";
   /**
    * The app verifies the bearer itself. Answers the agent's
    * session, or the refusal (401 with the challenge, or 403) as a Response.
    */
-  kind: "legacy";
   open(request: Request): Promise<CanvasAgentSession | Response>;
 };
 
 /**
- * A legacy-mode agent session over the app's own pool, for a grant the app
- * just verified: the same agent capability list as the protected agent
- * context, every transaction marked as agent work for one turn, and the
- * grant, membership and assignment re-read (`recheck`) before each one.
- * Legacy has no fence; the per-call read covers a removed assignment.
+ * An agent session over the app's own pool for a grant the app just verified.
+ * Each transaction checks the agent capability, is marked as agent work for
+ * one turn and re-reads the grant, membership and assignment (`recheck`).
  */
-export function createLegacyAgentSession(input: {
+export function createCanvasAgentSession(input: {
   pool: Parameters<typeof createPostgresDataContext>[0]["pool"];
   appId: string;
   definition: Pick<DataDefinition, "models">;
@@ -176,15 +172,17 @@ export function createLegacyAgentSession(input: {
   };
 }
 
+/** @deprecated Use `createCanvasAgentSession`. This alias is supported in 0.3. */
+export const createLegacyAgentSession = createCanvasAgentSession;
+
 /**
- * The canvas API's person in legacy mode, for a canvas grant the app just
- * verified: a human context (`sourceKind` human) on the app's own pool,
- * modeled on the legacy agent session. `recheck` re-reads the grant,
- * membership and assignment and answers the person's current app roles; it
- * runs for the viewer read and before every transaction, so a revoked grant
- * or a removed role stops the canvas on its next call.
+ * The canvas API's person, for a canvas grant the app just verified: a human
+ * context (`sourceKind` human) on the app's own pool. `recheck` reads the
+ * grant, membership, assignment and current app roles for each viewer read
+ * and before every transaction. A revoked grant or a removed role stops the
+ * canvas on its next call.
  */
-export function createLegacyCanvasPerson(input: {
+export function createCanvasPerson(input: {
   pool: Parameters<typeof createPostgresDataContext>[0]["pool"];
   appId: string;
   grant: { actorId: string; organizationId: string };
@@ -228,6 +226,9 @@ export function createLegacyCanvasPerson(input: {
     },
   };
 }
+
+/** @deprecated Use `createCanvasPerson`. This alias is supported in 0.3. */
+export const createLegacyCanvasPerson = createCanvasPerson;
 
 export type CanvasHostConfig = {
   appId: string;
@@ -636,10 +637,10 @@ export type CanvasHost = ReturnType<typeof createCanvasHost>;
 
 /**
  * The canvas host for one app. The app's data foundation authenticates each
- * page read, action and route and supplies its data context (legacy Auth or
- * protected Gateway mode); the host validates browser input, keeps scope
- * server-owned, checks the member and approver roles and who may resolve a
- * draft's threads, and maps each call to the kernel. App, customer and actor
+ * page read, action and route and supplies its data context. The host
+ * validates browser input, keeps scope server-owned, checks the member and
+ * approver roles and who may resolve a draft's threads, and maps each call
+ * to the kernel. App, customer and actor
  * come only from the foundation. Every member reads the workspace's drafts,
  * their diffs, threads and authors, and replies on any thread; only an
  * approver publishes, discards, reverts or edits notes.
@@ -652,10 +653,9 @@ export function createCanvasHost(config: CanvasHostConfig) {
   const modelNames = new Map(definition.models.map((model) => [model.id, model.name]));
 
   /**
-   * The canvas operations for one identity binding: the app's foundation (the
-   * web canvas: its cookie session, or the Gateway's human principal), or one
-   * canvas API request's person resolved from its bearer. The binding is
-   * carried explicitly through access, read and write: no fallback to another
+   * The canvas operations for one identity binding: the web canvas's app
+   * session or one canvas API request's person resolved from its bearer. The
+   * binding is carried explicitly through access, read and write: no fallback to another
    * identity and no shared mutable state.
    */
   const bind = (binding: CanvasPersonData) => {
@@ -1213,8 +1213,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
       /**
        * `POST <mount>/api/read`: one canvas read (`CanvasReadRequest`, JSON),
        * answered as a `CanvasActionResult`. It opens only the foundation's
-       * read context (protected mode verifies the signed request as a read
-       * and opens a read-only connection) and refuses any mutation.
+       * read context and refuses any mutation.
        */
       async read(request: Request): Promise<Response> {
         try {
@@ -1316,9 +1315,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
       },
       /**
        * `<mount>/api/mcp`: the work-session tools for an MCP agent holding an
-       * OAuth grant for this app (bearer only: a browser session reaches
-       * nothing here). Protected mode takes the Gateway's signed agent
-       * principal; legacy mode verifies the bearer in the app. The agent
+       * OAuth grant for this app. The route requires an app-verified bearer. The agent
        * context allows reads, staging, layout, threads, proposals and rules;
        * the kernel refuses Save and every canonical write. One conversation
        * per grant and MCP session; one turn per tool call.

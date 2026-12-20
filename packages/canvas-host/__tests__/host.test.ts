@@ -45,7 +45,7 @@ const runtime = runtimeFromDatabaseUrl(
   "postgresql://runtime:secret@127.0.0.1:1/canvas_host?sslmode=disable",
 );
 
-/** An Auth boundary refusal, as the foundation's legacy session throws it. */
+/** An Auth boundary refusal, as the app's session throws it. */
 const boundary = (code: string, status: number) => Object.assign(new Error(code), { code, status });
 
 /** A work session header as the kernel answers `get` without the overlay. */
@@ -823,7 +823,7 @@ describe("routes", () => {
     expect(await response.json()).toMatchObject({ error: { code: "unavailable" } });
   });
 
-  test("in legacy mode the app's bearer verification answers refusals and opens the grant", async () => {
+  test("the app's bearer verification answers refusals and opens the grant", async () => {
     const opened: string[] = [];
     let refusal: Response | null = new Response(null, {
       status: 401,
@@ -831,7 +831,6 @@ describe("routes", () => {
     });
     const { host } = harness({
       agent: {
-        kind: "legacy",
         open: async (request) => {
           opened.push(request.headers.get("authorization") ?? "");
           if (refusal) return refusal;

@@ -149,6 +149,31 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
     }
   });
 
+  it.skipIf(!existsSync(distCanvasServerEntry))(
+    "keeps the former app-managed Canvas helpers as aliases in the built package",
+    () => {
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import assert from "node:assert/strict";
+import {
+  createCanvasAgentSession,
+  createCanvasPerson,
+  createLegacyAgentSession,
+  createLegacyCanvasPerson,
+} from "arrusted/canvas/server";
+assert.equal(typeof createCanvasAgentSession, "function");
+assert.equal(typeof createCanvasPerson, "function");
+assert.equal(createLegacyAgentSession, createCanvasAgentSession);
+assert.equal(createLegacyCanvasPerson, createCanvasPerson);`,
+        ],
+        { cwd: path.dirname(distDir) },
+      );
+    },
+  );
+
   it.skipIf(!existsSync(distUiEntry) || !existsSync(distCanvasEntry))(
     "shares ToastProvider context between built dist/ui and dist/canvas and isolates enterprise charts",
     async () => {
