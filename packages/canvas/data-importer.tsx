@@ -319,6 +319,7 @@ export function DataImporter({
     [fields, previewState],
   );
 
+  const uncertainPreview = saveUncertain ? previewState : null;
   const locked = previewing || previewState !== null || saving || saveUncertain || savingMapping;
 
   useEffect(() => {
@@ -558,11 +559,7 @@ export function DataImporter({
         // Before uncertainty, a definitive rejection permits editing.
         // After uncertainty, a rejected retry does NOT unlock editing because
         // the earlier Save may have already committed.
-        setError(
-          saveUncertain
-            ? `${result.error} Retry the same save or reload the page to start over.`
-            : result.error,
-        );
+        setError(result.error);
         return;
       }
       setSaveUncertain(false);
@@ -580,11 +577,7 @@ export function DataImporter({
     } catch (err) {
       setSaving(false);
       setSaveUncertain(true);
-      setError(
-        err instanceof Error
-          ? `${err.message}. Retry the same save to avoid duplicate records, or reload the page to start over.`
-          : "Could not confirm save. Retry the same save to avoid duplicate records, or reload the page to start over.",
-      );
+      setError(err instanceof Error ? err.message : "");
     }
 
     if (completed) {
@@ -969,12 +962,20 @@ export function DataImporter({
       )}
 
       {/* Errors / Validation Issues */}
-      {error && (
+      {(error || uncertainPreview) && (
         <div
           className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-status-danger)] bg-[var(--color-status-danger-bg)] px-3 py-2 text-[length:var(--text-caption)] text-[var(--color-status-danger-ink)]"
           role="alert"
         >
-          <div className="font-[var(--font-weight-medium)]">{error}</div>
+          {error && <div className="font-[var(--font-weight-medium)]">{error}</div>}
+          {uncertainPreview && (
+            <div>
+              The import may already have saved. Retry the same save here to avoid duplicates.{" "}
+              {uncertainPreview.mode === "draft"
+                ? "Check Review for the draft before starting a new import."
+                : "Check the target table at the previewed effective date before starting a new import."}
+            </div>
+          )}
           {issues.length > 1 && (
             <ul className="mt-1 list-disc pl-4">
               {issues.slice(1, 6).map((issue, idx) => (
