@@ -1205,6 +1205,18 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await client.query("DROP TABLE public.autograph_applied_schema");
       await expect(adapter.restore({ databaseUrl: url.href, point: conflict })).rejects.toThrow("Found two migration ledgers");
 
+      // A partially renamed live binding must not disappear during the schema swap.
+      await client.query("ALTER FUNCTION public.arrusted_sync_member() RENAME TO autograph_sync_member");
+      await expect(adapter.restore({ databaseUrl: url.href, point: legacy })).rejects.toThrow(
+        "Conflicting Auth membership triggers",
+      );
+      expect((await client.query("SELECT id FROM public.kernel_applied_schema")).rows).toEqual([{ id: currentId }]);
+      expect((await client.query(`
+        SELECT tgname FROM pg_trigger WHERE tgrelid='${schema}.member'::regclass
+          AND tgfoid='public.autograph_sync_member()'::regprocedure
+      `)).rows).toEqual([{ tgname: "arrusted_member_sync" }]);
+      await client.query("ALTER FUNCTION public.autograph_sync_member() RENAME TO arrusted_sync_member");
+
       // A different installation of the same release must not pass as the predecessor.
       await client.query("CREATE TABLE public.restore_probe (value text)");
       await expect(

@@ -394,6 +394,9 @@ CREATE TEMP TABLE autograph_undo_trigger AS
       ELSE 'member'
     END AS role_name,
     t.tgname AS trigger_name, p.proname AS function_name,
+    n.nspname = 'public' AND (ns_rel.nspname = 'public'
+      OR coalesce(obj_description(ns_rel.oid, 'pg_namespace'), '') ~ '${authMarkerPattern}'
+    ) AS recognized_schema,
     pg_get_triggerdef(t.oid) AS ddl, t.tgenabled AS enabled,
     pg_get_functiondef(p.oid) AS function_ddl,
     pg_get_userbyid(p.proowner) AS function_owner
@@ -402,20 +405,22 @@ CREATE TEMP TABLE autograph_undo_trigger AS
     JOIN pg_namespace ns_rel ON ns_rel.oid = c.relnamespace
     JOIN pg_proc p ON p.oid = t.tgfoid
     JOIN pg_namespace n ON n.oid = p.pronamespace
-  WHERE (t.tgname, p.proname) IN (
-    ('autograph_member_kernel', 'autograph_sync_member'),
-    ('arrusted_member_sync', 'arrusted_sync_member')
-  )
-    AND n.nspname = 'public'
-    AND c.relname = 'member'
-    AND NOT t.tgisinternal
-    AND (
-      ns_rel.nspname = 'public'
-      OR (
-        ns_rel.nspname ~ '^auth_[a-z0-9_]{1,57}$'
-        AND coalesce(obj_description(ns_rel.oid, 'pg_namespace'), '') ~ '${authMarkerPattern}'
+  WHERE t.tgname IN ('autograph_member_kernel', 'arrusted_member_sync')
+    AND c.relname = 'member' AND NOT t.tgisinternal
+    AND (ns_rel.nspname = 'public' OR ns_rel.nspname ~ '^auth_[a-z0-9_]{1,57}$');
+-- Never filter out a live binding that the schema swap could drop.
+DO $$ BEGIN
+  IF (SELECT count(DISTINCT function_name) > 1 FROM autograph_undo_trigger)
+    OR EXISTS (
+      SELECT 1 FROM autograph_undo_trigger
+      WHERE NOT recognized_schema OR (trigger_name, function_name) NOT IN (
+        ('autograph_member_kernel', 'autograph_sync_member'),
+        ('arrusted_member_sync', 'arrusted_sync_member')
       )
-    );
+    ) THEN
+    RAISE EXCEPTION 'Conflicting Auth membership triggers';
+  END IF;
+END $$;
 CREATE TEMP TABLE autograph_undo_runtime_scope (request jsonb);
 CREATE TEMP TABLE autograph_undo_scope_catalog AS
   SELECT to_regclass('public.kernel_principal_scope') IS NOT NULL AS present;
@@ -550,9 +555,6 @@ BEGIN
           RAISE EXCEPTION 'Current runtime scope could not be restored';
         END IF;
       END LOOP;
-    END IF;
-    IF (SELECT count(DISTINCT function_name) > 1 FROM autograph_undo_trigger) THEN
-      RAISE EXCEPTION 'Conflicting Auth membership triggers';
     END IF;
     SELECT min(function_name) INTO source_function FROM autograph_undo_trigger;
     IF source_function <> target_function THEN
