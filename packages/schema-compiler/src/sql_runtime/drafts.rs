@@ -2148,6 +2148,19 @@ declare
   version_filter text; record_filter text; row_data jsonb; item jsonb;
   target_rows jsonb := '[]'::jsonb; target_subjects jsonb := '{}'::jsonb; timeline_row record;
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; rechecked_rows jsonb := '[]'::jsonb;
+  model_rows jsonb;
+  version_snapshot_query constant text := $snapshot$
+    select coalesce(
+      jsonb_agg(
+        jsonb_build_object('model', $4, 'row', to_jsonb(v), 'version_table', $5)
+        order by v.effective_start, v.tombstones_record, v.untombstones_record, v.id
+      ),
+      '[]'::jsonb
+    )
+    from %I v
+    where v.app_id=$1 and v.customer_id=$2 and v.change_set_id=$3
+      and v.stage='mainline'%s
+  $snapshot$;
   conflict_start date; conflict_change_set_id bigint;
   idempotency_key_value text; existing record; fingerprint text; revert_id bigint; lifecycle integer; created_order bigint; affected bigint;
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
@@ -2227,8 +2240,10 @@ begin
   schema_json:=kernel_draft_active_schema(app_id,customer_id,revision_id);
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table:=kernel_draft_version_table(model); version_filter:=kernel_draft_model_filter(model,'v');
-    for row_data in execute format('select to_jsonb(v) from %I v where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage=''mainline''%s order by effective_start,tombstones_record,untombstones_record,id',version_table,version_filter) using app_id,customer_id,target_id loop
-      target_rows:=target_rows || jsonb_build_array(jsonb_build_object('model',model,'row',row_data,'version_table',version_table));
+    execute format(version_snapshot_query,version_table,version_filter) into model_rows
+      using app_id,customer_id,target_id,model,version_table;
+    target_rows:=target_rows || model_rows;
+    for row_data in select value->'row' from jsonb_array_elements(model_rows) loop
       target_subjects:=target_subjects || jsonb_build_object((model->>'id') || ':' || (row_data->>'record_id'), jsonb_build_object('model',model,'record_id',row_data->'record_id','version_table',version_table));
       lock_set:=lock_set || jsonb_build_array(jsonb_build_object('model_id',model->>'id','record_id',row_data->>'record_id'));
     end loop;
@@ -2265,9 +2280,9 @@ begin
   end loop;
   for model in select value from jsonb_array_elements(schema_json->'models') loop
     version_table:=kernel_draft_version_table(model); version_filter:=kernel_draft_model_filter(model,'v');
-    for row_data in execute format('select to_jsonb(v) from %I v where app_id=$1 and customer_id=$2 and change_set_id=$3 and stage=''mainline''%s order by effective_start,tombstones_record,untombstones_record,id',version_table,version_filter) using app_id,customer_id,target_id loop
-      rechecked_rows:=rechecked_rows || jsonb_build_array(jsonb_build_object('model',model,'row',row_data,'version_table',version_table));
-    end loop;
+    execute format(version_snapshot_query,version_table,version_filter) into model_rows
+      using app_id,customer_id,target_id,model,version_table;
+    rechecked_rows:=rechecked_rows || model_rows;
   end loop;
   if rechecked_rows<>target_rows then
     perform kernel_draft_fail('database_error','Database operation failed');
