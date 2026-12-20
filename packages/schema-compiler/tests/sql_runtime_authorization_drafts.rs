@@ -533,6 +533,17 @@ fn policy_revert_authorizes_backdated_surviving_predecessor_and_save_scopes_thre
         .unwrap();
 
     f.actor("human");
+    // Read the original comparison under today's policy. The later backfill
+    // belongs to someone else. Restoring it now still requires authorization.
+    let receipt = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": feb_id}),
+    );
+    assert_ok(&receipt);
+    let score = &receipt["data"]["records"][0]["fields"][0];
+    assert_eq!(score["field_id"], "score");
+    assert_eq!(score["before"]["value"], "10");
+    assert_eq!(score["after"]["value"], "20");
     assert_error(
         &f.call(
             "kernel_revert_change_set",

@@ -962,6 +962,7 @@ declare
   source_kind text;
   source_ref text;
   source_is_revert boolean;
+  event_order bigint;
   schema_json jsonb;
   active_schema_json jsonb;
   model_json jsonb;
@@ -1039,10 +1040,10 @@ begin
     end if;
   end if;
   select
-    schema_revision_id, change_set.source_kind, change_set.source_ref,
+    schema_revision_id, change_set.source_kind, change_set.source_ref, change_set.applied_order,
     change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id
   into
-    source_schema_revision_id, source_kind, source_ref, decision_outcome, decided_at, decided_by_actor_id
+    source_schema_revision_id, source_kind, source_ref, event_order, decision_outcome, decided_at, decided_by_actor_id
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1137,14 +1138,20 @@ begin
           and candidate.id <> v.id
           %s
           and (
-            (candidate.stage = 'mainline' and pcs.status = 'mainline' and pcs.applied_order is not null)
+            -- A draft may have been approved since the metadata read. Use the
+            -- order seen with these rows unless the event is a separate reversal.
+            (kernel_draft_visible_at_order(
+              candidate.stage, pcs.status, pcs.applied_order,
+              case when $8 then $7 else vcs.applied_order end,
+              pcs.id, pcs.app_id, pcs.customer_id
+            ) and (not $8 or candidate.change_set_id <> v.change_set_id))
             or (v.stage = 'draft' and candidate.change_set_id = v.change_set_id and candidate.stage = 'draft' and pcs.status = 'draft' and pcs.applied_order is null)
           )
           and (
             candidate.effective_start,
             case when candidate.tombstones_record then 2 when candidate.untombstones_record then 1 else 0 end,
             case when candidate.stage = 'draft' then 1 else 0 end,
-            case when candidate.stage = 'mainline' then pcs.applied_order else pcs.created_order end
+            coalesce(pcs.applied_order, pcs.created_order)
           ) < (
             v.effective_start,
             case when v.tombstones_record then 2 when v.untombstones_record then 1 else 0 end,
@@ -1155,7 +1162,7 @@ begin
           candidate.tombstones_record desc,
           candidate.untombstones_record desc,
           case when candidate.stage = 'draft' then 1 else 0 end desc,
-          case when candidate.stage = 'mainline' then pcs.applied_order else pcs.created_order end desc,
+          coalesce(pcs.applied_order, pcs.created_order) desc,
           candidate.id desc
         limit 1
       ) p on true
@@ -1179,7 +1186,7 @@ begin
       version_availability_expression,previous_availability_expression,
       version_table,record_table,record_join_filter,version_table,candidate_filter,version_filter,record_filter
     );
-    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id,model_json loop
+    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id, model_json, event_order, source_is_revert loop
       if source_is_revert then
         before_values := coalesce(version_row.version_values, '{}'::jsonb);
         after_values := coalesce(version_row.previous_values, '{}'::jsonb);

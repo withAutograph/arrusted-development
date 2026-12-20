@@ -2375,3 +2375,92 @@ fn approval_skips_peer_comparisons_for_models_without_unique_keys() {
         .expect("drop fixture");
     result.unwrap();
 }
+#[test]
+fn published_comparisons_follow_publication_and_reversal_order() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let id = Uuid::new_v4();
+        insert_record!(client, id, "backfill");
+        let a = insert_change_set!(
+            client,
+            revision_id,
+            "tenant_a",
+            "mainline",
+            "mainline",
+            1,
+            Some(1)
+        );
+        let c = insert_change_set!(
+            client,
+            revision_id,
+            "tenant_a",
+            "draft",
+            "draft",
+            2,
+            None::<i64>
+        );
+        insert_version!(client, id, a, "mainline", "2026-05-01", None::<&str>, "A");
+        insert_version!(client, id, c, "draft", "2026-05-20", None::<&str>, "C");
+        client.query_one(
+            "select setval('change_set_lifecycle_order_seq',3,false)",
+            &[],
+        )?;
+        let approved = call_sql!(client, "kernel_approve_draft_change_set", diff_request(c))?;
+        assert_eq!(approved["ok"], true, "{approved}");
+        let comparison = |diff: Value| {
+            let field = &diff["records"][0]["fields"][0];
+            json!([field["before"]["value"], field["after"]["value"]])
+        };
+        let original = comparison(opted_in_diff(&mut client, c)?);
+        assert_eq!(original, json!(["A", "C"]));
+        let b = insert_change_set!(
+            client,
+            revision_id,
+            "tenant_a",
+            "mainline",
+            "mainline",
+            4,
+            Some(4)
+        );
+        insert_version!(
+            client,
+            id,
+            b,
+            "mainline",
+            "2026-05-10",
+            Some("2026-05-20"),
+            "B"
+        );
+        client.execute(
+            "update company_version set effective_end='2026-05-10' where change_set_id=$1",
+            &[&a],
+        )?;
+        client.query_one(
+            "select setval('change_set_lifecycle_order_seq',5,false)",
+            &[],
+        )?;
+        assert_eq!(comparison(opted_in_diff(&mut client, c)?), original);
+        let mut reversal = 0;
+        for target in [c, b] {
+            let mut request = diff_request(target);
+            request["idempotency_key"] = json!(format!("undo-{target}"));
+            let reverted = call_sql!(client, "kernel_revert_change_set", request)?;
+            assert_eq!(reverted["ok"], true, "{reverted}");
+            if target == c {
+                reversal = reverted["data"]["id"].as_i64().unwrap();
+            }
+            assert_eq!(
+                comparison(opted_in_diff(&mut client, reversal)?),
+                json!(["C", "B"])
+            );
+            assert_eq!(comparison(opted_in_diff(&mut client, c)?), original);
+        }
+        Ok::<(), postgres::Error>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .unwrap();
+    result.unwrap();
+}
