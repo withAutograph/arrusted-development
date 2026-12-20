@@ -482,13 +482,14 @@ and HC-specific copy.
 The library owns:
 
 - **Hook contract**: `useDraftReview({ client, scope, schema, primaryModel,
-defaultChangeTypeId })` returns a `DraftReviewController` carrying:
+  defaultChangeTypeId })` returns a `DraftReviewController` carrying:
   - tab state (`tab`, `setTab`) for Drafts vs Published;
   - parallel loaders for both tabs (`drafts`, `published`), each exposing
     `{ data, loading, error, reload() }`;
   - card lists (`cards`) derived from the active tab's `change_sets` via
-    `helpers/cards.ts` (named-bulk grouping when `notes` is set, type-group
-    aggregation otherwise);
+    `helpers/cards.ts`. Named changes and changes with multiple material rows
+    get a card for the whole change set. The default groups unnamed change
+    sets with one material row by change type;
   - tab counts (`draftsCount`, `publishedCount`);
   - change_type filter state (`typeFilter`, `setTypeFilter`,
     `primaryChangeTypes`);
@@ -497,7 +498,7 @@ defaultChangeTypeId })` returns a `DraftReviewController` carrying:
     success toast fires (so the segmented-control counts and the list both
     refresh before the user sees confirmation).
 - **Surface component**: `<DraftReviewSurface controller renderPrimaryCell
-relationLabel ...>` renders the toolbar (FilterBar + optional
+  relationLabel ...>` renders the toolbar (FilterBar + optional
   `toolbarTrailing` slot) + the card grid, dispatching CardView per card
   with the library's default `<DiffCell>` (or an app-provided `renderDiffCell`
   override).
@@ -506,9 +507,12 @@ relationLabel ...>` renders the toolbar (FilterBar + optional
   per-cell display overrides, `emptyStateDrafts` / `emptyStatePublished` for
   empty-state copy, `toolbarTrailing` for app-specific toolbar widgets (e.g.
   HC's `<AsOfDatePill>`), `filterBarTrailing` for extra filter dropdowns.
-- **Action confirmation chrome**: per-row + card-header destructive
-  affordances route through `@autograph/components/ConfirmButton` (two-click arm
-  with 5 s auto-revert and `aria-live="polite"` label swap).
+- **Action confirmation chrome**: Publish, Discard, and Revert act on the
+  whole change set. Multi-row proposals show the affected records and dated
+  changes together beneath a single set of header actions. Grouped
+  single-row proposals each have their own row actions. The default
+  `@autograph/components/ConfirmButton` uses a two-click confirmation with
+  5 s auto-revert and an `aria-live="polite"` label swap.
 
 The app owns:
 

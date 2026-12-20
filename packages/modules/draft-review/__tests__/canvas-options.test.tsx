@@ -1,7 +1,4 @@
-// The options the canvas's Review mode uses, each off by default so hc's
-// Approvals page is unchanged: the Rejected tab, one card per draft with its
-// author and note, model scoping, Discard with a note, the card footer, a
-// read-only surface without actions, and a review with no pending drafts.
+// The public Review defaults and options the Canvas Review mode uses.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -406,6 +403,92 @@ describe("draft-review canvas options", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
     await waitFor(() => expect(cards()).toHaveLength(1));
     expect(within(cards()[0]!).getByRole("button", { name: "Revert" })).toBeTruthy();
+  });
+
+  it.each([
+    { action: "Publish", confirm: "Confirm publish?", endpoint: "/api/draft/approve" },
+    { action: "Discard", confirm: "Confirm discard?", endpoint: "/api/draft/discard" },
+  ])(
+    "confirms $action for the whole unnamed proposal in the default Review",
+    async ({ action, confirm, endpoint }) => {
+      const proposal = diff(1, "m_project", "f_budget", "120000");
+      const person = diff(1, "m_person", "f_role", "Reviewer").records[0]!;
+      proposal.records.push({ ...person, record_id: "r-reviewer" });
+      const unrelated = diff(2, "m_project", "f_budget", "90000");
+      unrelated.records.push({ ...unrelated.records[0]!, version_id: "v-no-op", fields: [] });
+      const client = fakeClient({ 1: proposal, 2: unrelated });
+      mount(client, {
+        config: {
+          schema: {
+            ...schema,
+            change_types: [
+              {
+                id: "budget_update",
+                label: "Budget update",
+                target_model: "m_project",
+                touches: ["f_budget"],
+                required: [],
+              },
+            ],
+          },
+          defaultChangeTypeId: "budget_update",
+        },
+      });
+
+      await screen.findByRole("radio", { name: "Drafts (4)" });
+      const [wholeChange, singleRows] = cards();
+      expect(cards()).toHaveLength(2);
+      const whole = within(wholeChange!);
+      const single = within(singleRows!);
+      expect(whole.getByRole("row", { name: /m_project:r-1.*120,?000/ })).toBeTruthy();
+      expect(whole.getByRole("row", { name: /m_person:r-reviewer.*Reviewer/ })).toBeTruthy();
+      expect(whole.getByRole("columnheader", { name: "Role" })).toBeTruthy();
+      expect(whole.getByRole("button", { name: action }).closest("tr")).toBeNull();
+      expect(single.getByRole("row", { name: /m_project:r-2/ })).toBeTruthy();
+      expect(single.getAllByRole("button", { name: action })).toHaveLength(2);
+
+      const actionPosts = () => client.postJson.mock.calls.filter(([path]) => path === endpoint);
+      fireEvent.click(whole.getByRole("button", { name: action }));
+      expect(actionPosts()).toEqual([]);
+      const matchingConfirm = { name: (name: string) => name.startsWith(confirm) };
+      expect(single.queryByRole("button", matchingConfirm)).toBeNull();
+      fireEvent.click(whole.getByRole("button", matchingConfirm));
+      await waitFor(() => expect(actionPosts()).toEqual([[endpoint, { change_set_id: 1 }]]));
+
+      const unrelatedRow = within(single.getByRole("row", { name: /m_project:r-2/ }));
+      fireEvent.click(unrelatedRow.getByRole("button", { name: action }));
+      fireEvent.click(unrelatedRow.getByRole("button", matchingConfirm));
+      await waitFor(() =>
+        expect(actionPosts()).toEqual([
+          [endpoint, { change_set_id: 1 }],
+          [endpoint, { change_set_id: 2 }],
+        ]),
+      );
+    },
+  );
+
+  it("confirms Revert once for an unnamed published change with two dates on the same record", async () => {
+    const published = diff(5, "m_project", "f_budget", "90000");
+    const dated = diff(5, "m_project", "f_budget", "120000").records[0]!;
+    published.records.push({ ...dated, version_id: "v-5-nov", effective_start: "2026-11-01" });
+    const client = fakeClient({ 5: published });
+    mount(client);
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Published (2)" }));
+    expect(await screen.findByText("2 changes")).toBeTruthy();
+    expect(screen.getByRole("row", { name: /m_project:r-5.*Oct 1, 2026.*90,?000/ })).toBeTruthy();
+    expect(screen.getByRole("row", { name: /m_project:r-5.*Nov 1, 2026.*120,?000/ })).toBeTruthy();
+    const revert = screen.getByRole("button", { name: "Revert" });
+    expect(revert.closest("tr")).toBeNull();
+    const reverts = () => client.postJson.mock.calls.filter(([path]) => path === "/api/revert");
+    fireEvent.click(revert);
+    expect(reverts()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm revert/ }));
+    await waitFor(() =>
+      expect(reverts()).toEqual([
+        ["/api/revert", { app_id: "canvas", customer_id: "canvas", change_set_id: 5 }],
+      ]),
+    );
   });
 
   it("read-only shows the same cards and footers without Publish, Discard or Revert", async () => {

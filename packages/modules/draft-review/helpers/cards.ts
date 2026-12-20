@@ -13,11 +13,10 @@
 //   published — change_set with status=mainline (USER WORD: "Published")
 //
 // Grouping (same shape both tabs):
-//   Named bulks      = drafts WHERE notes is non-empty → one card per change_set,
-//                      header-level Discard / Publish actions.
-//   Unnamed by type  = drafts WHERE notes is null/empty → group by change_type_id
-//                      into ONE card per type. Each row inside is its own
-//                      change_set, so per-row actions.
+//   Per change set    = named entries and entries with several material rows,
+//                       with header-level actions.
+//   Unnamed by type   = single-material-row entries grouped by change_type_id,
+//                       with per-row actions.
 //
 // Columns are driven by the change_type's `touches` set (NOT the per-record
 // fields[] in the diff) so every row of a named bulk renders the same column
@@ -90,7 +89,7 @@ export type CardRow = {
 };
 
 // One card. `kind="named"` cards have a single `change_set_id`; the actions
-// at the header act on the whole bulk. `kind="unnamed-by-type"` cards
+// at the header act on the whole change set. `kind="unnamed-by-type"` cards
 // aggregate multiple change_sets of the same change_type — actions live in
 // the per-row strip and target each row's `change_set_id`.
 export type ApprovalCard =
@@ -103,7 +102,7 @@ export type ApprovalCard =
       // time so the named-bulk header pill renders the canonical label
       // rather than a snake_case-prettified fallback.
       change_type_label: string;
-      title: string; // notes
+      title: string; // notes or affected model labels
       // Status drives the actions: drafts get Discard/Publish; published get
       // Revert; rejected (discarded) drafts are read-only.
       status: CardStatus;
@@ -216,7 +215,7 @@ export function columnsForCard(args: {
 // Build the card list from the loaded drafts + their diffs.
 //
 // Order:
-//   - Named bulks first, sorted by change_set id desc (newest first).
+//   - Per-change-set cards first, sorted by change_set id desc (newest first).
 //   - Then unnamed type-group cards, sorted by change_type label asc.
 //
 // Each card's rows are sorted by record_id for stable paint.
@@ -245,7 +244,7 @@ export function buildDraftCards(args: {
   for (const ct of changeTypes) changeTypeById.set(ct.id, ct);
 
   const named: ApprovalCard[] = [];
-  const unnamedByType = new Map<string, DraftWithDiff[]>();
+  const unnamedByType = new Map<string, { draft: DraftWithDiff["draft"]; record: RecordDiff }[]>();
 
   for (const entry of drafts) {
     const draftId = entry.draft.id;
@@ -257,7 +256,8 @@ export function buildDraftCards(args: {
         ? (entry.draft.discard_reason ?? "").trim()
         : null;
     const authorNotes = isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null;
-    if (args.cardPerDraft) {
+    const unnamedMultiRow = authorNotes === null && rejectionReason === null && records.length > 1;
+    if (args.cardPerDraft || unnamedMultiRow) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",
@@ -268,7 +268,11 @@ export function buildDraftCards(args: {
         change_type_label: ct ? ct.label : "",
         title: modelsTitle(records, models),
         status: cardStatus,
-        columns: columnsForCard({ changeType: ct, fieldsById: fieldMap(records), diffs: records }),
+        columns: columnsForCard({
+          changeType: args.cardPerDraft ? ct : null,
+          fieldsById: fieldMap(records),
+          diffs: records,
+        }),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
@@ -293,11 +297,12 @@ export function buildDraftCards(args: {
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {
+      const single = { draft: entry.draft, record: records[0]! };
       const bucket = unnamedByType.get(ctId);
       if (bucket) {
-        bucket.push(entry);
+        bucket.push(single);
       } else {
-        unnamedByType.set(ctId, [entry]);
+        unnamedByType.set(ctId, [single]);
       }
     }
   }
@@ -309,17 +314,10 @@ export function buildDraftCards(args: {
   const unnamed: ApprovalCard[] = [];
   for (const [ctId, entries] of unnamedByType.entries()) {
     const ct = changeTypeById.get(ctId) ?? null;
-    const allRecords: RecordDiff[] = [];
-    for (const e of entries) {
-      for (const r of e.records.filter(isMaterialDiff)) allRecords.push(r);
-    }
-    if (allRecords.length === 0) continue;
-    const rows: CardRow[] = [];
-    for (const e of entries) {
-      for (const r of e.records.filter(isMaterialDiff)) {
-        rows.push(buildCardRow(r, e.draft.id, e.draft.entry_notes));
-      }
-    }
+    const allRecords = entries.map(({ record }) => record);
+    const rows = entries.map(({ draft, record }) =>
+      buildCardRow(record, draft.id, draft.entry_notes),
+    );
     unnamed.push({
       kind: "unnamed-by-type",
       key: `unnamed:${ctId}`,
@@ -401,7 +399,8 @@ function buildFieldMap(
   }
   if (models) {
     for (const id of new Set(diffs.map((r) => r.model_id))) {
-      for (const f of models.find((item) => item.id === id)?.fields ?? []) {
+      const definition = model?.id === id ? model : models.find((item) => item.id === id);
+      for (const f of definition?.fields ?? []) {
         if (!m.has(f.id)) m.set(f.id, f);
       }
     }

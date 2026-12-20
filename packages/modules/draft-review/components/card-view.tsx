@@ -1,7 +1,6 @@
 // CardView — header + table for one ApprovalCard. The kind switch governs
-// the header (batch actions for named-bulk, no actions for type-group) and
-// the row strip (no actions for named-bulk, per-row Discard / Publish for
-// type-group).
+// the header (actions for one change set) and the row strip (actions for
+// distinct single-row change sets grouped by type).
 //
 // The "primary" cell (leftmost column showing the record identity, e.g.
 // HR's avatar + position title) is rendered via an injected
@@ -528,6 +527,8 @@ function DiscardDialog(props: {
 
 function recordsCountLabel(card: ApprovalCard): string {
   if (card.kind === "named") {
+    const records = new Set(card.rows.map((row) => JSON.stringify([row.model_id, row.record_id])));
+    if (records.size < card.rows.length) return `${card.rows.length} changes`;
     return `${card.rows.length} record${card.rows.length === 1 ? "" : "s"}`;
   }
   // Type-group: also disclose the count of distinct change_sets so the
