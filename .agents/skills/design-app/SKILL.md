@@ -5,10 +5,6 @@ description: Interview a builder about a workflow they want, then build a clicka
 
 # Design App
 
-> Not yet confirmed: the shared component library (`packages/design-systems/core`)
-> is not a dependency of the starter yet. Until it is, pages use semantic HTML and
-> the classes in `app/styles.css`, as the Overview page does.
-
 The builder is semi-technical: good product instincts, no assumed knowledge of
 databases, migrations or React. People often discover what they actually need
 only by trying a version of it. So the order is always:
@@ -87,11 +83,11 @@ Hard limits while prototyping:
 - No CUE, no change to `schema/`, no migrations, no database reads or
   writes, no server actions, API routes, auth changes, integrations, network
   calls or environment variables. Data comes from the sample-data file.
-- No new styling system and no new visual design. Use semantic HTML (`<form>`,
-  `<label>`, `<button>`, `<table>`, headings, lists) with the classes already
-  in `app/styles.css`. Add a class there only when nothing fits, reusing
-  its existing colors, spacing and radii. Do not import a component library
-  that `package.json` does not already list.
+- Reuse shared components from `arrusted/ui` and the existing styles in
+  `app/styles.css`. Start with the [UI composition examples](references/ui-composition.md).
+  Use semantic HTML for surrounding content and layout. Add a class only when
+  nothing fits, reusing existing tokens. Keep the existing visual system.
+  Do not import a component library that `package.json` does not already list.
 - Desktop first: plan for resizable windows and panels, not phone layouts.
 
 Read `references/information-composition.md` while composing any page and
