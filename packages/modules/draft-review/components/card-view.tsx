@@ -129,20 +129,13 @@ const NOTE_STYLE: React.CSSProperties = {
   lineHeight: "var(--leading-prose)",
 };
 
-const savedAtFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
 const decisionOutcome = {
   approved: "Approved",
   discarded: "Rejected",
   replaced: "Replaced",
 } as const;
 const DECISION_STYLE: React.CSSProperties = { ...META_STYLE, flexBasis: "100%", flexWrap: "wrap" };
-const decidedAtFormat = new Intl.DateTimeFormat("en-US", {
+const historyTimeFormat = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   month: "short",
   day: "numeric",
@@ -169,10 +162,17 @@ function RecordedDecision({
     <div data-recorded-decision style={DECISION_STYLE}>
       <span>{displayName ? `${outcome} by ${displayName}` : outcome}</span>
       <span aria-hidden="true">·</span>
-      <time dateTime={decision.decided_at}>{decidedAtFormat.format(time)}</time>
+      <time dateTime={decision.decided_at}>{historyTimeFormat.format(time)}</time>
     </div>
   );
 }
+
+const savedAtFormat = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 export function CardView(props: {
   card: ApprovalCard;
@@ -222,9 +222,10 @@ export function CardView(props: {
   };
   const author =
     card.kind === "named" && card.author_id ? (props.authorLabel?.(card.author_id) ?? null) : null;
+  const decision = card.kind === "named" && card.status !== "draft" ? card.decision : undefined;
   const savedAt =
     card.kind === "named" && card.created_at !== undefined
-      ? savedAtFormat.format(new Date(card.created_at))
+      ? (decision ? historyTimeFormat : savedAtFormat).format(new Date(card.created_at))
       : null;
   const note = card.kind === "named" ? (card.note ?? null) : null;
   // A per-draft card names its author in the title and its models in the meta
@@ -265,8 +266,8 @@ export function CardView(props: {
               </>
             ) : null}
           </div>
-          {card.kind === "named" && card.status !== "draft" && card.decision ? (
-            <RecordedDecision decision={card.decision} authorLabel={props.authorLabel} />
+          {decision ? (
+            <RecordedDecision decision={decision} authorLabel={props.authorLabel} />
           ) : null}
         </div>
         {card.kind === "named" ? (

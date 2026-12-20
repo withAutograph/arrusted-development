@@ -19,7 +19,12 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { bootstrapAdvancedGrid } from "@modules/editable-grid/grid-advanced";
-import type { ChangeSetDecision, ChangeSetDiff, RecentActivityEntry } from "@contracts";
+import type {
+  ChangeSetDecision,
+  ChangeSetDiff,
+  DraftSummary,
+  RecentActivityEntry,
+} from "@contracts";
 
 import { Canvas } from "../canvas";
 import { useSessionDrafts } from "../draft-threads";
@@ -188,7 +193,8 @@ describe("Review mode", () => {
 
     const approver = "id-of-reviewer";
     const unresolved = "id-without-a-name";
-    const decidedAt = "2026-10-02T10:31:00Z";
+    const createdAt = "2026-01-01T02:10:00Z";
+    const decidedAt = "2026-01-01T10:31:00Z";
     const decisions = new Map<number, ChangeSetDecision>([
       [knownApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
       [secondApproval, { actor_id: approver, outcome: "approved", decided_at: decidedAt }],
@@ -204,19 +210,29 @@ describe("Review mode", () => {
     drafts.historyDecisions = { loadAuthorNames };
     const originalAuthorName = drafts.authorName;
     drafts.authorName = (id) => names.get(id) ?? originalAuthorName?.(id);
+    const originalGet = drafts.kernel.getJson.bind(drafts.kernel);
+    vi.spyOn(drafts.kernel, "getJson").mockImplementation(async <T,>(path: string) => {
+      const result = await originalGet<T>(path);
+      return path === "/api/drafts/rejected"
+        ? ((result as DraftSummary[]).map((entry) => ({ ...entry, created_at: createdAt })) as T)
+        : result;
+    });
     const originalPost = drafts.kernel.postJson.bind(drafts.kernel);
     const post = vi
       .spyOn(drafts.kernel, "postJson")
       .mockImplementation(async <T,>(path: string, body: unknown) => {
         const result = await originalPost<T>(path, body);
         if (path === "/api/activity") {
-          return (result as RecentActivityEntry[]).map((entry) =>
-            entry.change_set_id === direct
-              ? { ...entry, source_kind: "user" }
-              : entry.change_set_id === reversal
-                ? { ...entry, source_kind: "revert" }
-                : entry,
-          ) as T;
+          return (result as RecentActivityEntry[]).map((entry) => ({
+            ...entry,
+            created_at: createdAt,
+            source_kind:
+              entry.change_set_id === direct
+                ? "user"
+                : entry.change_set_id === reversal
+                  ? "revert"
+                  : entry.source_kind,
+          })) as T;
         }
         if (path !== "/api/diff") return result;
         const input = body as { change_set_id: number; include_decision?: boolean };
@@ -254,6 +270,13 @@ describe("Review mode", () => {
     expect(namesShown).toHaveLength(2);
     const namedCard = namesShown[0]!.closest<HTMLElement>("[data-card]")!;
     expect(within(namedCard).getByText("Change by Ravi Patel")).toBeTruthy();
+    expect(within(namedCard).getByText("Jan 1, 2026, 2:10 AM UTC")).toBeTruthy();
+    expect(within(namedCard).getByText("Jan 1, 2026, 10:31 AM UTC")).toBeTruthy();
+    expect(
+      cards()
+        .filter((card) => !card.querySelector("[data-recorded-decision]"))
+        .every((card) => !card.textContent?.includes("UTC")),
+    ).toBe(true);
     expect(namedCard.querySelector("[data-recorded-decision] time")?.getAttribute("datetime")).toBe(
       decidedAt,
     );
@@ -270,6 +293,9 @@ describe("Review mode", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "Rejected" }));
     const replacedLabel = await screen.findByText("Replaced", { exact: true });
+    const replacedCard = replacedLabel.closest<HTMLElement>("[data-card]")!;
+    expect(within(replacedCard).getByText("Jan 1, 2026, 2:10 AM UTC")).toBeTruthy();
+    expect(within(replacedCard).getByText("Jan 1, 2026, 10:31 AM UTC")).toBeTruthy();
     expect(replacedLabel.parentElement?.querySelector("time")?.getAttribute("datetime")).toBe(
       decidedAt,
     );
