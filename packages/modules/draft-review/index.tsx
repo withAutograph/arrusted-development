@@ -26,7 +26,7 @@
 // custom chrome (e.g. an asOf-pill in the toolbar) and call the action
 // handlers from their own affordances if they choose.
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button, EmptyState, Surface, Typography, useToast } from "@autograph/components";
 import { customFieldDefinitionAsField } from "../../engines/custom-field-projection/index";
@@ -147,6 +147,16 @@ export type UseDraftReviewConfig = {
   compactActions?: boolean;
 };
 
+const reviewDecisionBinding = Symbol("Review decision binding");
+
+export type ReviewDecision = "publish" | "discard" | "revert";
+type ReviewDecisionScope = { client: KernelClient; appId: AppId; customerId: CustomerId };
+type PendingDecision = {
+  scope: ReviewDecisionScope | undefined;
+  id: number;
+  action: ReviewDecision;
+};
+
 export type DraftReviewController = {
   tab: ReviewTab;
   setTab: (next: ReviewTab) => void;
@@ -195,14 +205,14 @@ export type DraftReviewController = {
   // reload failure narrates softer but the data DID change), and `false`
   // when the action itself failed (the toast already fired; callers
   // should NOT trigger app-specific follow-ups like data refetches).
-  // Card / CardTable callsites ignore the return; app wrappers (e.g.
-  // HC's ApprovalsPage) branch on it so they don't fire redundant
-  // refetches on failure.
-  // `note`, when non-empty, is saved on the draft first (`POST
-  // /api/draft/notes`); the draft is not discarded if that fails.
+  // If given, the non-empty discard note travels with the discard request.
   onDiscard: (change_set_id: number, note?: string) => Promise<boolean>;
   onPublish: (change_set_id: number) => Promise<boolean>;
   onRevert: (change_set_id: number) => Promise<boolean>;
+  [reviewDecisionBinding]?: {
+    store: ReturnType<typeof createDecisionStore>;
+    scope: ReviewDecisionScope;
+  };
 };
 
 export function useDraftReview(config: UseDraftReviewConfig): DraftReviewController {
@@ -222,6 +232,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
   const loadsDrafts = config.pending !== false;
   const initialTab: ReviewTab =
     config.pending === "when-any" || !loadsDrafts ? "published" : "drafts";
+  const [decisionStore] = useState(createDecisionStore);
   const requestScope = useMemo(
     () => ({ client, appId: scope.appId, customerId: scope.customerId }),
     [client, scope.appId, scope.customerId],
@@ -493,6 +504,8 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     setTypeFilter,
     primaryChangeTypes,
     primaryModelDef,
+    // Canvas keeps the controller mounted while Review itself is hidden.
+    [reviewDecisionBinding]: { store: decisionStore, scope: requestScope },
     onDiscard,
     onPublish,
     onRevert,
@@ -560,6 +573,22 @@ const DEFAULT_EMPTY_REJECTED: EmptyStateProps = {
 
 export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
   const { controller } = props;
+  const [localDecisionStore] = useState(createDecisionStore);
+  const binding = controller[reviewDecisionBinding];
+  const decisionStore = binding?.store ?? localDecisionStore;
+  const scope = binding?.scope;
+  const decisions = useSyncExternalStore(
+    decisionStore.subscribe,
+    decisionStore.getSnapshot,
+    decisionStore.getSnapshot,
+  );
+  const pendingDecisions = useMemo(() => {
+    const byId = new Map<number, ReviewDecision>();
+    for (const { id, action, scope: decisionScope } of decisions) {
+      if (sameDecisionScope(decisionScope, scope)) byId.set(id, action);
+    }
+    return byId;
+  }, [decisions, scope]);
   const active =
     controller.tab === "drafts"
       ? controller.drafts
@@ -650,9 +679,20 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderDiffCell={props.renderDiffCell}
                 primaryColumnHeader={props.primaryColumnHeader}
                 relationLabel={props.relationLabel}
-                onDiscard={controller.onDiscard}
-                onPublish={controller.onPublish}
-                onRevert={controller.onRevert}
+                pendingDecisions={pendingDecisions}
+                onDiscard={(id, note) =>
+                  decisionStore.run({ scope, id, action: "discard" }, () =>
+                    controller.onDiscard(id, note),
+                  )
+                }
+                onPublish={(id) =>
+                  decisionStore.run({ scope, id, action: "publish" }, () =>
+                    controller.onPublish(id),
+                  )
+                }
+                onRevert={(id) =>
+                  decisionStore.run({ scope, id, action: "revert" }, () => controller.onRevert(id))
+                }
                 renderFooter={props.renderCardFooter}
                 authorLabel={props.authorLabel}
                 discardNote={props.discardNote}
@@ -670,6 +710,46 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function sameDecisionScope(a: ReviewDecisionScope | undefined, b: ReviewDecisionScope | undefined) {
+  return a?.client === b?.client && a?.appId === b?.appId && a?.customerId === b?.customerId;
+}
+
+function createDecisionStore() {
+  let pending: readonly PendingDecision[] = [];
+  const listeners = new Set<() => void>();
+  const update = (next: readonly PendingDecision[]) => {
+    pending = next;
+    listeners.forEach((notify) => notify());
+  };
+  return {
+    getSnapshot: () => pending,
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => {
+        listeners.delete(notify);
+      };
+    },
+    async run(decision: PendingDecision, attempt: () => Promise<boolean>) {
+      // Synchronous guard, including before React renders disabled controls.
+      if (
+        pending.some(
+          ({ id, scope }) => id === decision.id && sameDecisionScope(scope, decision.scope),
+        )
+      ) {
+        return false;
+      }
+      update([...pending, decision]);
+      try {
+        return await attempt();
+      } catch {
+        return false;
+      } finally {
+        update(pending.filter((entry) => entry !== decision));
+      }
+    },
+  };
+}
 
 function describeError(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) {
