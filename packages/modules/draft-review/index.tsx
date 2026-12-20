@@ -409,21 +409,25 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
 
   const reportDecisionError = useCallback(
     async (error: unknown, action: string): Promise<false> => {
-      const code = decisionErrorCode(error);
-      const refreshed = await refetchAfterAction().then(
-        () => true,
-        () => false,
-      );
       if (!sameDecisionScope(loaders.current.requestScope, requestScope)) return false;
-      const retry = refreshed ? "" : " Refresh failed. Reload before acting again.";
+      // Report the decision immediately. Keep the card guarded during recovery
+      // without claiming that this read will be the latest one to render.
+      const code = decisionErrorCode(error);
       if (!code || code === "outcome_unknown" || code === "http_error") {
-        toast.warning(`Could not confirm the result. Check Review before trying again.${retry}`);
+        toast.warning("Could not confirm the result. Check Review before trying again.");
       } else if (code === "stale_draft" && (action === "Approve" || action === "Publish")) {
         toast.error(
-          `A record changed after this draft was saved. Compare it with the latest data before you ${action.toLowerCase()} a revision.${retry}`,
+          `A record changed after this draft was saved. Compare it with the latest data before you ${action.toLowerCase()} a revision.`,
         );
       } else {
-        toast.error(`${action} failed: ${describeError(error)}${retry}`);
+        toast.error(`${action} failed: ${describeError(error)}`);
+      }
+      try {
+        await refetchAfterAction();
+      } catch {
+        if (sameDecisionScope(loaders.current.requestScope, requestScope)) {
+          toast.warning("Refresh failed. Reload before acting again.");
+        }
       }
       return false;
     },

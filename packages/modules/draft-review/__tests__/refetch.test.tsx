@@ -136,6 +136,44 @@ describe("useDraftReview: approval refusals", () => {
     },
   );
 
+  it("warns before a slow recovery read and guards the decision until it settles", async () => {
+    const client = makeFakeClient();
+    const schema = makeStubSchema();
+    const refresh = Promise.withResolvers<never[]>();
+    const { result } = renderHook(
+      () =>
+        useDraftReview({
+          client,
+          scope: { appId: "hc", customerId: "demo" },
+          schema,
+          primaryModel: "position",
+          defaultChangeTypeId: "position_update",
+        }),
+      { wrapper: ToastProvider },
+    );
+    await waitFor(() => expect(result.current.drafts.loaded).toBe(true));
+    client.getJson.mockImplementationOnce(() => refresh.promise);
+    client.postJson.mockRejectedValueOnce(new TypeError("lost reply"));
+    let pending!: Promise<boolean>;
+    await act(async () => {
+      pending = result.current.onPublish(42);
+    });
+    try {
+      expect(document.body.textContent).toContain("Could not confirm");
+      expect(result.current.pendingDecisions?.has(42)).toBe(true);
+      expect(await result.current.onPublish(42)).toBe(false);
+    } finally {
+      await act(async () => {
+        refresh.resolve([]);
+        expect(await pending).toBe(false);
+      });
+    }
+    expect(result.current.pendingDecisions?.has(42)).toBe(false);
+    expect(
+      client.postJson.mock.calls.filter(([path]) => path === "/api/draft/approve"),
+    ).toHaveLength(1);
+  });
+
   const stale = refusal("stale_draft", detail);
   it.each([
     {
