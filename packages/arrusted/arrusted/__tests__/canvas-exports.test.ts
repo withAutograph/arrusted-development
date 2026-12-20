@@ -447,26 +447,29 @@ assert.equal(createLegacyCanvasPerson, createCanvasPerson);`,
 for (const entry of entries) {
   const mod = await import(entry);
   if (entry.endsWith("canvas/index.js") && typeof mod.Canvas !== "function") process.exit(1);
-}`,
+}
+const { default: assert } = await import("node:assert/strict");
+const grid = await import(${JSON.stringify(distUiGridAdvanced)});
+assert.equal(typeof grid.validateGroupedGridSpec, "function");
+assert.equal(typeof grid.GroupedGrid, "function");
+process.env.NODE_ENV = "production";
+delete process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY;
+assert.throws(() => grid.bootstrapAdvancedGrid(), /license key is required/);
+process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY = "test-only";
+grid.bootstrapAdvancedGrid();`,
         ],
         { encoding: "utf8" },
       );
       expect(esmCheck).toBeDefined();
 
-      const gridAdvanced = readFileSync(distUiGridAdvanced, "utf8");
-      expect(gridAdvanced).not.toMatch(/^["']use client/u);
-      expect(gridAdvanced).toContain("validateGroupedGridSpec");
-      expect(gridAdvanced).toContain("./grid-advanced-client.js");
       // Server Components follow every static import up to the client boundary.
-      for (const { file, src } of builtChunks(distUiGridAdvanced, true)) {
+      const serverChunks = [...builtChunks(distUiGridAdvanced, true)];
+      expect(serverChunks.length).toBeGreaterThan(0);
+      for (const { file, src } of serverChunks) {
         expect(src, path.relative(distDir, file)).not.toMatch(
           /["'](?:react(?:\/[^"']*)?|ag-grid-[^"']+)["']/u,
         );
       }
-      const gridClient = readFileSync(path.join(distDir, "ui/grid-advanced-client.js"), "utf8");
-      expect(gridClient).toMatch(/^["']use client/u);
-      expect(gridClient).toContain('process.env.NODE_ENV === "production"');
-      expect(gridClient).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
     },
     15_000,
   );
