@@ -13,6 +13,7 @@ import {
   useDraftReview,
   type UseDraftReviewConfig,
   type DraftReviewSurfaceProps,
+  type RenderDiffCell,
 } from "../index";
 
 const schema: Schema = {
@@ -25,7 +26,10 @@ const schema: Schema = {
       id: "m_project",
       kind: "entity",
       label: "Project",
-      fields: [{ id: "f_budget", label: "Budget", type: "number", required: false }],
+      fields: [
+        { id: "f_budget", label: "Budget", type: "number", required: false },
+        { id: "f_status", label: "Status", type: "text", required: false },
+      ],
     },
     {
       id: "m_person",
@@ -75,7 +79,7 @@ const diff = (id: number, model: string, field: string, after: string): ChangeSe
   ],
 });
 
-function fakeClient() {
+function fakeClient(overrides: Record<number, ChangeSetDiff> = {}) {
   const drafts = [summary(1, "ravi"), summary(2, "mei"), summary(3, "mei")];
   const rejected = [summary(4, "ravi", "Too big for this quarter.")];
   const diffs: Record<number, ChangeSetDiff> = {
@@ -83,6 +87,7 @@ function fakeClient() {
     2: diff(2, "m_project", "f_budget", "90000"),
     3: diff(3, "m_person", "f_role", "Lead"),
     4: diff(4, "m_project", "f_budget", "500000"),
+    ...overrides,
   };
   const getJson = vi.fn(async (path: string) => {
     if (path === "/api/drafts") return drafts;
@@ -286,6 +291,111 @@ describe("draft-review canvas options", () => {
     );
     const discards = client.postJson.mock.calls.filter((call) => call[0] === "/api/draft/discard");
     expect(discards).toHaveLength(2);
+  });
+
+  it("shows dated versions, field clears, deletions and restorations separately", async () => {
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const clear = draft.records[0]!;
+    const deletion = {
+      ...clear,
+      version_id: "v-1-delete",
+      effective_start: "2026-11-01",
+      after_tombstones_record: true,
+      fields: [
+        {
+          field_id: "f_status",
+          before: { type: "text" as const, value: "Ready for review" },
+          after: null,
+        },
+      ],
+    };
+    draft.records = [
+      {
+        ...clear,
+        effective_end: "2026-10-31",
+        fields: [{ field_id: "f_budget", before: { type: "number", value: "42" }, after: null }],
+      },
+      deletion,
+      { ...deletion, record_id: "r-fieldless", version_id: "v-fieldless", fields: [] },
+    ];
+    const restored = {
+      change_set_id: 5,
+      source_change_set_id: 1,
+      records: [
+        {
+          ...deletion,
+          stage: "reverted" as const,
+          before_tombstones_record: true,
+          after_tombstones_record: false,
+          fields: [],
+        },
+      ],
+    };
+
+    const consoleError = vi.spyOn(console, "error");
+    try {
+      mount(fakeClient({ 1: draft, 5: restored }), { config: { cardPerDraft: true } });
+      const deleteRow = await screen.findByRole("row", {
+        name: /m_project:r-1.*Delete record.*Nov 1, 2026/,
+      });
+      expect(screen.getByRole("row", { name: /r-fieldless.*Delete record/ })).toBeTruthy();
+      const clearRow = screen.getByRole("row", { name: /Oct 1, 2026.*Through Oct 31, 2026/ });
+      expect(within(clearRow).getByText("(cleared)")).toBeTruthy();
+      expect(within(clearRow).getByText("→")).toBeTruthy();
+      expect(within(clearRow).queryByText("Delete record")).toBeNull();
+      expect(within(deleteRow).getByText("Ready for review")).toBeTruthy();
+      expect(within(deleteRow).queryByText("(cleared)")).toBeNull();
+      expect(within(deleteRow).queryByText("→")).toBeNull();
+      expect(deleteRow.querySelector("s")).toBeNull();
+
+      fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+      expect(await screen.findByRole("row", { name: /Restore record.*Nov 1, 2026/ })).toBeTruthy();
+      expect(
+        consoleError.mock.calls.some(([message]) => String(message).includes("same key")),
+      ).toBe(false);
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("lets a custom renderer mask a deletion's previous value", async () => {
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const ordinary = draft.records[0]!;
+    const privateDiff = {
+      field_id: "f_budget",
+      before: { type: "number" as const, value: "74321" },
+      after: null,
+    };
+    draft.records = [
+      ordinary,
+      {
+        ...ordinary,
+        version_id: "v-1-delete",
+        effective_start: "2026-11-01",
+        after_tombstones_record: true,
+        fields: [privateDiff],
+      },
+    ];
+    const renderDiffCell = vi.fn<RenderDiffCell>((_column, _diff, context) =>
+      context?.operation === "delete" ? "Masked previous budget" : "Custom budget diff",
+    );
+
+    mount(fakeClient({ 1: draft }), {
+      config: { cardPerDraft: true },
+      surface: { renderDiffCell },
+    });
+    const deletion = await screen.findByRole("row", { name: /Delete record.*Nov 1, 2026/ });
+    expect(within(deletion).getByText("Masked previous budget")).toBeTruthy();
+    expect(deletion.textContent).not.toContain("74,321");
+    expect(renderDiffCell).toHaveBeenCalledWith(
+      expect.objectContaining({ field_id: "f_budget" }),
+      privateDiff,
+      { operation: "delete" },
+    );
+    expect(renderDiffCell).toHaveBeenCalledWith(
+      expect.objectContaining({ field_id: "f_budget" }),
+      ordinary.fields[0],
+    );
   });
 
   it("keeps Publish, Discard and Revert by default, as hc's Approvals page uses it", async () => {

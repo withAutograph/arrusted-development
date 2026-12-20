@@ -110,7 +110,11 @@ const EFFECTIVE_DATE_STYLE: React.CSSProperties = {
 
 export type RenderPrimaryCell = (row: CardRow) => ReactNode;
 
-export type RenderDiffCell = (field: ColumnSpec, diff: FieldDiff | null) => ReactNode;
+export type RenderDiffCell = (
+  field: ColumnSpec,
+  diff: FieldDiff | null,
+  context?: { operation: "delete" },
+) => ReactNode;
 
 // App content under a card's table (e.g. the draft's comment threads).
 export type RenderCardFooter = (card: ApprovalCard) => ReactNode;
@@ -613,17 +617,35 @@ function CardTable(props: {
               ? { ...TD_STYLE, borderBottom: "none" }
               : TD_STYLE;
             return (
-              <tr key={`${row.change_set_id}-${row.record_id}`}>
-                <td style={cellStyle}>{props.renderPrimaryCell(row)}</td>
+              <tr
+                key={
+                  row.version_id
+                    ? `${row.change_set_id}:${row.model_id}:${row.version_id}`
+                    : `${row.change_set_id}:${row.model_id}:${row.record_id}:${row.effective_start}`
+                }
+              >
+                <td style={cellStyle}>
+                  {props.renderPrimaryCell(row)}
+                  {row.operation && (
+                    <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
+                      {row.operation === "delete" ? "Delete record" : "Restore record"}
+                    </div>
+                  )}
+                </td>
                 <td style={cellStyle}>
                   <span style={EFFECTIVE_DATE_STYLE}>
                     {formatEffectiveDate(row.effective_start)}
                   </span>
+                  {row.effective_end != null && (
+                    <div style={EFFECTIVE_DATE_STYLE}>
+                      Through {formatEffectiveDate(row.effective_end)}
+                    </div>
+                  )}
                 </td>
                 {card.columns.map((col) => (
                   <td key={col.field_id} style={cellStyle}>
-                    {renderCell(col, row.diffByField.get(col.field_id) ?? null, props)}
-                    {row.ruleNotes?.has(col.field_id) ? (
+                    {renderCell(col, row, props)}
+                    {row.operation !== "delete" && row.ruleNotes?.has(col.field_id) ? (
                       <div
                         data-rule-note
                         className="mt-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
@@ -676,14 +698,25 @@ function CardTable(props: {
 
 function renderCell(
   column: ColumnSpec,
-  diff: FieldDiff | null,
+  row: CardRow,
   props: {
     renderDiffCell?: RenderDiffCell;
     relationLabel: RelationLabelLookup;
   },
 ): ReactNode {
+  const diff = row.diffByField.get(column.field_id) ?? null;
+  const previousOnly = row.operation === "delete";
   if (props.renderDiffCell) {
-    return props.renderDiffCell(column, diff);
+    return row.operation === "delete"
+      ? props.renderDiffCell(column, diff, { operation: row.operation })
+      : props.renderDiffCell(column, diff);
   }
-  return <DiffCell diff={diff} column={column} relationLabel={props.relationLabel} />;
+  return (
+    <DiffCell
+      diff={diff}
+      column={column}
+      relationLabel={props.relationLabel}
+      previousOnly={previousOnly}
+    />
+  );
 }

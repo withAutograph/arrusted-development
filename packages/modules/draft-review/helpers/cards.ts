@@ -74,7 +74,11 @@ export type CardRow = {
   // The model the record belongs to, so an app can name records of any model.
   model_id: ModelId;
   record_id: RecordId;
+  // Optional for consumers that provide their own card rows.
+  version_id?: RecordDiff["version_id"];
   effective_start: string;
+  effective_end?: string | null;
+  operation?: "delete" | "restore";
   // The change_set id that owns THIS row. For named-bulk cards every row
   // shares the same id (the bulk's id); for unnamed type-group cards each
   // row has its own (one row = one whole change_set).
@@ -369,7 +373,14 @@ function buildCardRow(
   return {
     model_id: record.model_id,
     record_id: record.record_id,
+    version_id: record.version_id,
     effective_start: record.effective_start,
+    effective_end: record.effective_end,
+    operation: record.after_tombstones_record
+      ? "delete"
+      : record.before_tombstones_record || record.after_untombstones_record
+        ? "restore"
+        : undefined,
     change_set_id,
     diffByField: m,
     ...(ruleNotes.size > 0 ? { ruleNotes } : {}),
