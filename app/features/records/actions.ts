@@ -20,6 +20,9 @@ function validationFailure(error: unknown): { error: string } {
       message?: string;
       details?: { message?: string }[];
     };
+    if (envelope.code === "idempotency_conflict") {
+      return { error: "This request ID has already been used for a different save." };
+    }
     if (
       [
         "contract_validation_failed",

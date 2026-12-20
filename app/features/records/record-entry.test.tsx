@@ -33,14 +33,24 @@ test("human previews create values and retries the exact save payload after an u
   await screen.findByRole("heading", { name: /Review 1 row/ });
   expect(mocks.save).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(true);
-  mocks.save.mockRejectedValueOnce(new Error("Connection lost; retry Save"));
+  mocks.save.mockRejectedValueOnce(new Error("Connection lost"));
   mocks.save.mockResolvedValueOnce({ count: 1, changeSetId: 42 });
   fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
-  await screen.findByRole("alert");
-  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("may already have been saved");
+  expect(alert.textContent).toContain(
+    "Check the destination table at the previewed effective date",
+  );
+  expect(
+    (screen.getByRole("button", { name: "Back to editing" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
   await screen.findByText("1 row saved. Change 42.");
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
+  expect(mocks.preview).toHaveBeenCalledOnce();
   expect(mocks.refresh).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(false);
 });
 test("CSV column mapping previews mapped fields and optional is_unique matchBy without external key", async () => {
   const modelsWithUnique = [
@@ -106,7 +116,7 @@ test("CSV column mapping previews mapped fields and optional is_unique matchBy w
   });
   expect(mocks.save).not.toHaveBeenCalled();
 });
-test("Claude proposal is explicit human preview and can be saved as a native draft", async () => {
+test("a rejected retry keeps the Claude proposal locked until the same draft save succeeds", async () => {
   open();
   fireEvent.change(screen.getByLabelText("Entry method"), { target: { value: "proposal" } });
   const proposal = {
@@ -121,9 +131,41 @@ test("Claude proposal is explicit human preview and can be saved as a native dra
   fireEvent.change(screen.getByLabelText("Save as"), { target: { value: "draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
   await screen.findByRole("heading", { name: /2026-10-01/ });
-  mocks.save.mockResolvedValueOnce({ count: 1, changeSetId: 43 });
+  mocks.save
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce({ error: "The schema changed" })
+    .mockResolvedValueOnce({ count: 1, changeSetId: 43 });
   fireEvent.click(screen.getByRole("button", { name: "Save drafts" }));
-  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(proposal, "draft", "12"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Check Canvas for the drafts");
+  fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+  await waitFor(() => {
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("The schema changed");
+    expect(alert.textContent).toContain("may already have been saved");
+  });
+  expect(
+    (screen.getByRole("button", { name: "Back to editing" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(screen.getByLabelText("Save as").closest("fieldset")?.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Retry same save" }));
+  await screen.findByText("1 row saved as drafts for review. Change 43.");
+  expect(mocks.save.mock.calls).toEqual(Array(3).fill([proposal, "draft", "12"]));
+  expect(mocks.preview).toHaveBeenCalledOnce();
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+});
+
+test("a definitive rejection on the first save allows correcting the record", async () => {
+  open();
+  const owner = screen.getByLabelText("Owner (required for new records)");
+  fireEvent.change(owner, { target: { value: "Jane" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+  mocks.save.mockResolvedValueOnce({ error: "Owner is unavailable" });
+  fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Owner is unavailable");
+  expect(screen.queryByRole("button", { name: "Retry same save" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  expect(owner.closest("fieldset")?.disabled).toBe(false);
+  expect((owner as HTMLInputElement).value).toBe("Jane");
 });
 
 test("validation errors are displayed without enabling Save", async () => {
