@@ -17,6 +17,7 @@ import {
   decodeAppliedChangeSet,
   decodeChangeSetDiff,
   decodeDraftList,
+  decodeRecentActivity,
   decodeReplacedDraftChangeSet,
   decodeStoredAgentRun,
   responseFailure,
@@ -28,11 +29,13 @@ import type {
   AgentRunStatus,
   AppliedChangeSet,
   ChangeSetDiff,
+  ChangeSetStatus,
   CustomFieldDiff,
   DraftSummary,
   FieldDiff,
   FieldHistoryEntry,
   FieldValue,
+  RecentActivityEntry,
   RecordDiff,
   MoneyRatePeriod,
   MoneyRateValue,
@@ -41,7 +44,7 @@ import type {
   StoredAgentRun,
   VisibleRecord,
 } from "../contracts";
-export type { ReplacedDraftChangeSet };
+export type { RecentActivityEntry, ReplacedDraftChangeSet };
 
 /** The generated manifest is a projection of the normalized compiler contract. */
 export type DataField = {
@@ -486,6 +489,13 @@ export type DraftListInput = {
   status?: "draft" | "discarded";
   sourceKind?: string;
 };
+export type RecentActivityInput<ModelId extends string = string> = {
+  modelId?: ModelId;
+  limit?: number;
+  statuses?: readonly ChangeSetStatus[];
+  sourceKinds?: readonly string[];
+};
+export type RevertOptions = Pick<WriteOptions, "idempotencyKey" | "notes">;
 export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
   reason?: string;
@@ -513,7 +523,9 @@ export type ReplaceDraftInput = WriteOptions & {
   reason?: string;
   changeTypeId?: string;
 };
-export type DraftsClient = {
+export type DraftsClient<ModelId extends string = string> = {
+  recentActivity(input?: RecentActivityInput<ModelId>): Promise<RecentActivityEntry[]>;
+  revert(changeSetId: number, options: RevertOptions): Promise<AppliedChangeSet>;
   list(input?: DraftListInput): Promise<DraftSummary[]>;
   diff(changeSetId: number): Promise<DraftChangeSetDiff>;
   approve(changeSetId: number): Promise<AppliedChangeSet>;
@@ -695,7 +707,7 @@ export type DataClient<D extends DataDefinition> = {
   ]: ModelOperations<D, M>;
 } & {
   apply(input: ApplyOptions & { writes: readonly DataWrite[] }): Promise<AppliedChangeSet>;
-  drafts: DraftsClient;
+  drafts: DraftsClient<D["models"][number]["id"]>;
   agentRuns: AgentRunsClient;
   workSessions: WorkSessionClient;
 };
@@ -1750,6 +1762,59 @@ export function createDataClient<const D extends DataDefinition>(
     };
   };
   const drafts: DraftsClient = {
+    recentActivity: async (input = {}) => {
+      keys(object(input), ["modelId", "limit", "statuses", "sourceKinds"]);
+      const { modelId, limit, statuses, sourceKinds } = input;
+      if (modelId !== undefined && (typeof modelId !== "string" || !modelId.trim()))
+        invalid("modelId must be a non-empty string");
+      if (limit !== undefined && !Number.isSafeInteger(limit))
+        invalid("limit must be a safe integer");
+      if (
+        statuses !== undefined &&
+        (!Array.isArray(statuses) ||
+          [...statuses].some(
+            (status) => status !== "draft" && status !== "mainline" && status !== "discarded",
+          ))
+      )
+        invalid("statuses must contain only draft, mainline, or discarded");
+      if (
+        sourceKinds !== undefined &&
+        (!Array.isArray(sourceKinds) ||
+          [...sourceKinds].some((source) => typeof source !== "string" || !source.trim()))
+      )
+        invalid("sourceKinds must contain only non-empty strings");
+
+      const request = {
+        ...(modelId === undefined ? {} : { model_id: modelId }),
+        ...(limit === undefined ? {} : { limit }),
+        ...(statuses === undefined ? {} : { statuses: [...statuses] }),
+        ...(sourceKinds === undefined ? {} : { source_kinds: [...sourceKinds] }),
+      };
+      await context.authorize("drafts.recentActivity");
+      return context.transaction(async (db) =>
+        decodeRecentActivity(await db.call("kernel_recent_activity", request)),
+      );
+    },
+    revert: async (changeSetId, options) => {
+      const idValue = positiveChangeSetId(changeSetId);
+      keys(object(options), ["idempotencyKey", "notes"]);
+      const { idempotencyKey, notes } = options;
+      if (typeof idempotencyKey !== "string" || !idempotencyKey.trim())
+        invalid("idempotencyKey must be a non-empty string");
+      if (notes !== undefined && typeof notes !== "string") invalid("notes must be a string");
+      await context.authorize("drafts.revert");
+      return context.transaction(async (db) =>
+        decodeAppliedChangeSet(
+          await db.call("kernel_revert_change_set", {
+            change_set_id: idValue,
+            actor_id: db.actorId,
+            idempotency_key: idempotencyKey,
+            ...(notes === undefined ? {} : { notes }),
+          }),
+          "kernel_revert_change_set",
+        ),
+      );
+    },
     list: async (input) => {
       if (input !== undefined) {
         keys(object(input), ["status", "sourceKind"]);

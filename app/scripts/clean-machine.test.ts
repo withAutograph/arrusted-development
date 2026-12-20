@@ -192,6 +192,7 @@ function installFirstRunTarballs(
 const reviewFixture = `
 import { randomUUID } from "node:crypto";
 import { createGeneratedAppRuntime } from "arrusted/server";
+import { createOperations } from "./.generated/release/data-operations";
 
 const runtime = createGeneratedAppRuntime({
   databaseUrl: process.env.APP_DATABASE_URL,
@@ -201,7 +202,13 @@ const runtime = createGeneratedAppRuntime({
 });
 try {
   const actorId = process.env.REVIEW_OWNER_ID;
-  const context = runtime.dataContext({ actorId, sourceKind: "user" });
+  const context = runtime.dataContext({
+    actorId,
+    sourceKind: "user",
+    authorize: async (capability) => {
+      if (!actorId || capability !== "drafts.revert") throw new Error("Unexpected fixture capability");
+    },
+  });
   const call = (operation, input) => context.transaction((db) => db.call(operation, input));
   const active = await call("kernel_read_active_schema_revision", {});
   const apply = (mode, writes) => call("kernel_apply_change_set", {
@@ -228,7 +235,7 @@ try {
   const deletion = await apply("mainline", [
     write(restored, "2026-11-11", { tombstones_record: true }),
   ]);
-  await call("kernel_revert_change_set", { change_set_id: deletion.id });
+  await createOperations(context).drafts.revert(deletion.id, { idempotencyKey: randomUUID() });
   await apply("draft", [
     write(dated, "2026-11-01", { clear_fields: ["body"] }),
     write(dated, "2026-12-01", { tombstones_record: true }),

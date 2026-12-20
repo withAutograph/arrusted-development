@@ -34,6 +34,36 @@ The application CUE schema generates its data-access interface. Server-only app 
 consume their authorized presentation results. Apps explicitly export browser mutations
 from ordinary Server Action modules. Business workflows compose generated data operations.
 
+## Recent activity and revert
+
+The generated `operations.drafts` client exposes change-set activity and revert
+alongside `diff(changeSetId)`. Activity and revert also cover published changes.
+
+```ts
+const activity = await operations.drafts.recentActivity({
+  statuses: ["mainline"],
+  limit: 20,
+});
+const receipt = await operations.drafts.revert(changeSetId, {
+  idempotencyKey,
+  notes: "Correcting an earlier change",
+});
+```
+
+Activity accepts an optional generated `modelId`, a list of `statuses`, and a
+list of `sourceKinds`. The kernel applies these filters before the limit
+(default 50, clamped to 1–100). The default statuses are `mainline` and `draft`.
+Each entry reports the total records touched by the change set, including other
+models when you filter by model. Under declared authorization, activity omits
+change sets the caller cannot read and returns `null` for `actor_id` and
+`notes` that the caller's history grants withhold.
+
+Revert takes the published change set's ID and returns the usual applied
+change-set receipt for the new revert. Use the same idempotency key, target,
+and notes when retrying after an uncertain response. The kernel checks current
+authority on both the original request and its replay. Both operations use the
+app, customer, and actor from the trusted context.
+
 ## Three ownership strata
 
 The schema generates the vocabulary; features compose it into workflows and views.
