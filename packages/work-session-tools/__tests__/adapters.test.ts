@@ -36,13 +36,26 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     expect(tools.find((tool) => tool.name === "list_sessions")?.annotations?.readOnlyHint).toBe(
       true,
     );
+    for (const name of ["describe_workspace", "find_records", "aggregate"]) {
+      const tool = tools.find((tool) => tool.name === name)!;
+      expect(tool.description).toContain("pending drafts");
+      expect(tool.description).toContain("default");
+      expect(tool.inputSchema.properties?.include_pending_drafts).toMatchObject({
+        type: "boolean",
+        description: expect.stringContaining("Show drafts"),
+      });
+      expect(tool.inputSchema.required).not.toContain("include_pending_drafts");
+    }
     const described = await client.callTool({
       name: "describe_workspace",
-      arguments: { session_id: sessionId },
+      arguments: { session_id: sessionId, include_pending_drafts: false },
     });
     expect(described.isError).toBeFalsy();
     const text = (described.content as { type: string; text: string }[])[0]!.text;
-    expect(JSON.parse(text)).toMatchObject({ session: { session_id: sessionId, revision: 3 } });
+    expect(JSON.parse(text)).toMatchObject({
+      session: { session_id: sessionId, revision: 3 },
+      view: { include_pending_drafts: false },
+    });
     const staged = await client.callTool({
       name: "stage_changes",
       arguments: {

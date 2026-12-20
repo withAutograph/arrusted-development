@@ -671,6 +671,141 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
     test("an agent may not remove a human edit; staging mainline over it keeps it", async () => {
       await agentKeepsHumanEdit(await install("tools-cleared", false));
     }, 600_000);
+    test("record, aggregate and selection reads agree on pending drafts and persisted edits", async () => {
+      const app = await install("tools-view", true);
+      const context = human(app);
+      const data = createDataClient(app.definition, context) as unknown as {
+        item: { list(input: unknown): Promise<{ id: string }[]> };
+        workSessions: ReturnType<typeof createDataClient>["workSessions"];
+      };
+      const asOf = "2026-01-02";
+      const sessionId = randomUUID();
+      await applyRecordImport(app.definition, context, {
+        model: "Item",
+        asOf: "2026-01-01",
+        requestId: randomUUID(),
+        rows: [
+          { values: { Owner: "Ada", Score: "10" } },
+          { values: { Owner: "Grace", Score: "20" } },
+        ],
+      });
+      const [ada, grace] = await data.item.list({
+        asOf,
+        select: ["id"],
+        orderBy: [{ field: "score", direction: "asc" }],
+      });
+      await applyRecordImport(
+        app.definition,
+        context,
+        {
+          model: "Item",
+          asOf,
+          requestId: randomUUID(),
+          rows: [
+            { recordId: ada!.id, values: { Score: "100" } },
+            { recordId: grace!.id, values: { Owner: "Grace from draft", Score: "25" } },
+            { values: { Owner: "Linus", Score: "5" } },
+          ],
+        },
+        { mode: "draft" },
+      );
+      await data.workSessions.request({
+        operation: "create",
+        session_id: sessionId,
+        expected_revision: 0,
+        request_id: randomUUID(),
+        title: "Draft visibility",
+        as_of: asOf,
+      });
+      await data.workSessions.request({
+        operation: "stage",
+        session_id: sessionId,
+        changes: [
+          {
+            model_id: "item",
+            record_id: ada!.id,
+            field_id: "score",
+            value: { type: "number", value: "15" },
+          },
+        ],
+      });
+      await data.workSessions.request({
+        operation: "presence",
+        session_id: sessionId,
+        selection: [{ model_id: "item", record_id: grace!.id, field_id: "score" }],
+      });
+
+      const handle = await agent(app);
+      try {
+        const core = createWorkSessionToolCore(app.definition);
+        const call = (tool: string, args: Record<string, unknown>) =>
+          core.call(tool, args, {
+            context: handle.contextForTurn(randomUUID()),
+            conversationId: "view-scope",
+            callId: randomUUID(),
+          });
+        for (const includePendingDrafts of [undefined, true, false]) {
+          const scope = {
+            session_id: sessionId,
+            ...(includePendingDrafts === undefined
+              ? {}
+              : { include_pending_drafts: includePendingDrafts }),
+          };
+          const include = includePendingDrafts ?? true;
+          const view = {
+            session_id: sessionId,
+            as_of: asOf,
+            include_pending_drafts: include,
+            includes_persisted_session_edits: true,
+          };
+          const listInput = { ...scope, model: "Item", columns: ["Score"] };
+          const found = await call("find_records", {
+            ...listInput,
+            order_by: [{ column: "Score", direction: "asc" }],
+          });
+          assert.equal(found.ok, true, JSON.stringify(found));
+          const results = found.data as { view: unknown; records: { values: unknown }[] };
+          assert.deepEqual(results.view, view);
+          assert.deepEqual(
+            results.records.map((row) => row.values),
+            include
+              ? [{ Score: "5" }, { Score: "15" }, { Score: "25" }]
+              : [{ Score: "15" }, { Score: "20" }],
+          );
+          const denied = await call("find_records", {
+            ...listInput,
+            order_by: [{ column: "Code", direction: "asc" }],
+          });
+          assert.equal(denied.ok, false, JSON.stringify(denied));
+          assert.equal(denied.error.code, "authorization_denied");
+
+          const aggregate = await call("aggregate", {
+            ...scope,
+            model: "Item",
+            metrics: [{ fn: "count" }, { fn: "sum", column: "Score" }],
+          });
+          assert.equal(aggregate.ok, true, JSON.stringify(aggregate));
+          const totals = aggregate.data as { view: unknown; total: { metrics: string[] } };
+          assert.deepEqual(totals.view, view);
+          assert.deepEqual(totals.total.metrics, include ? ["3", "45"] : ["2", "35"]);
+
+          const described = await call("describe_workspace", scope);
+          assert.equal(described.ok, true, JSON.stringify(described));
+          const workspace = described.data as { view: unknown; selection: { records: unknown[] } };
+          assert.deepEqual(workspace.view, view);
+          assert.deepEqual(workspace.selection.records, [
+            {
+              model: "Item",
+              record_id: grace!.id,
+              record: include ? "Grace from draft" : "Grace",
+              columns: ["Score"],
+            },
+          ]);
+        }
+      } finally {
+        await handle.close();
+      }
+    }, 600_000);
     test("previewMappedImport previews, saves, and replays idempotently over PostgreSQL", async () => {
       const app = await install("tools-import", false);
       const ctx = human(app);

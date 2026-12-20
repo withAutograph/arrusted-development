@@ -381,7 +381,16 @@ describe("mappings", () => {
     );
     expect(found).toEqual({
       ok: true,
-      data: { as_of: "2026-01-01", records: [{ record_id: recordId, values: { Score: "5" } }] },
+      data: {
+        as_of: "2026-01-01",
+        view: {
+          session_id: sessionId,
+          as_of: "2026-01-01",
+          include_pending_drafts: true,
+          includes_persisted_session_edits: true,
+        },
+        records: [{ record_id: recordId, values: { Score: "5" } }],
+      },
     });
     expect(h.calls[1]!.input).toMatchObject({
       kind: "list",
@@ -552,6 +561,27 @@ describe("identity and retries", () => {
 });
 
 describe("errors", () => {
+  test.each(["describe_workspace", "find_records", "aggregate"])(
+    "%s refuses a non-boolean draft setting before reading",
+    async (tool) => {
+      const h = fakeContext(() => header);
+      expect(
+        await core.call(
+          tool,
+          { session_id: sessionId, model: "Item", include_pending_drafts: "false" },
+          call(h.context),
+        ),
+      ).toEqual({
+        ok: false,
+        error: {
+          code: "contract_validation_failed",
+          message: "include_pending_drafts must be a boolean",
+        },
+      });
+      expect(h.calls).toEqual([]);
+    },
+  );
+
   test("kernel failures return as tool errors without retrying", async () => {
     const h = fakeContext(() =>
       Object.assign(new Error("session changed"), {
