@@ -125,6 +125,7 @@ function CanvasBody({
   const draftsUnsupported = client.definition.unsupportedCapabilities?.includes("draft") ?? false;
   // View state, never saved: every unit reads pending drafts over mainline
   // (under the staged values) unless the person turns them off or drafts are unsupported.
+  const [recovering, setRecovering] = useState(false);
   const [showDrafts, setShowDrafts] = useState(true);
   const effectiveShowDrafts = !draftsUnsupported && showDrafts;
   // Keep viewer permissions available to every unit even when Review is unavailable.
@@ -189,8 +190,11 @@ function CanvasBody({
                 <Button
                   intent="secondary"
                   size="sm"
+                  loading={recovering}
                   onClick={async () => {
+                    setRecovering(true);
                     const result = await session.undoAllDeletions?.();
+                    setRecovering(false);
                     if (result && !result.ok)
                       toast.warning(
                         "Couldn’t confirm Undo. Check the session before trying again.",
@@ -201,7 +205,12 @@ function CanvasBody({
                 </Button>
               </>
             )}
-            <Button intent="secondary" size="sm" onClick={() => void session.reload()}>
+            <Button
+              intent="secondary"
+              size="sm"
+              disabled={recovering}
+              onClick={() => void session.reload()}
+            >
               Try again
             </Button>
           </div>

@@ -39,6 +39,7 @@ function deletion(recordId: string, note: string, stale = false): WorkDeletion {
 function pendingDeletions(
   initial: WorkDeletion[],
   failure?: "deletion denied" | "session denied" | "offline",
+  recoveryDelay?: Promise<void>,
 ) {
   const scenario = memory({ drafts: true, canApprove: false });
   const base = scenario.client;
@@ -67,6 +68,7 @@ function pendingDeletions(
           }
         }
         if (input.operation === "unstage_delete" || input.operation === "discard_deletions") {
+          if (input.operation === "discard_deletions") await recoveryDelay;
           const removed =
             input.operation === "unstage_delete"
               ? { model_id: input.model_id, record_id: input.record_id }
@@ -122,9 +124,14 @@ const recoveryAction = "Undo all pending deletions";
 const privateNote = "Restricted deletion reason";
 
 test("a writer can reopen a session after recovering inaccessible deletions and keeps the field edit", async () => {
+  let finish!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const { base, client, calls, header } = pendingDeletions(
     [deletion(ids.ada, privateNote)],
     "deletion denied",
+    delay,
   );
   await base.session.request({ operation: "stage", ...edit(), changes: [cyScore] });
   const { revision } = await header();
@@ -141,7 +148,10 @@ test("a writer can reopen a session after recovering inaccessible deletions and 
   ]);
   expect(recoveryCalls(calls)).toEqual([]);
 
-  await user.click(undo);
+  await user.dblClick(undo);
+  expect(undo).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeDisabled();
+  finish();
   const changes = await screen.findByRole("button", { name: "Unsaved changes, 1" });
   expect(recoveryCalls(calls)).toEqual([
     {
