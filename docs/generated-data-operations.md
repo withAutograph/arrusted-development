@@ -34,10 +34,25 @@ The application CUE schema generates its data-access interface. Server-only app 
 consume their authorized presentation results. Apps explicitly export browser mutations
 from ordinary Server Action modules. Business workflows compose generated data operations.
 
+## Proposal decisions
+
+Pass `includeDecision: true` to include a proposal's recorded decision in its diff.
+
+```ts
+const { decision } = await operations.drafts.diff(changeSetId, { includeDecision: true });
+```
+
+A recorded decision includes `outcome` (`approved`, `discarded`, or `replaced`),
+`decided_at`, and `actor_id`. The actor ID is null if unknown or withheld by
+the caller's `$historyActorId` grants. A plain `diff(changeSetId)` omits the
+decision. Canvas hosts can request the same metadata with
+`include_decision: true` in the `/api/diff` read body alongside `change_set_id`
+and optional `project`.
+
 ## Recent activity and revert
 
-The generated `operations.drafts` client exposes change-set activity and revert
-alongside `diff(changeSetId)`. Activity and revert also cover published changes.
+The generated `operations.drafts` client also exposes activity and revert
+for published changes.
 
 ```ts
 const activity = await operations.drafts.recentActivity({

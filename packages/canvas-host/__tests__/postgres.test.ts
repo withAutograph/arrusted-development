@@ -13,7 +13,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, test, vi } from "vitest";
-import { createDataClient, type WorkSession } from "@autograph/generated-app-runtime/data";
+import {
+  createDataClient,
+  type DraftChangeSetDiff,
+  type WorkSession,
+} from "@autograph/generated-app-runtime/data";
 import {
   createPostgresDataContext,
   type PostgresDataContext,
@@ -1539,6 +1543,42 @@ async function policyCanvasRoundTrip(app: InstalledApp) {
     path: "/api/draft/approve",
     body: { change_set_id: draftId },
   });
+  const canvasDiff = (
+    who: "editor" | "approver",
+    options: { include_decision?: boolean; project?: string[] } = {},
+  ) =>
+    value<DraftChangeSetDiff>(who, {
+      call: "read",
+      request: { read: "drafts", path: "/api/diff", body: { change_set_id: draftId, ...options } },
+    });
+  const unrequestedDiff = await canvasDiff("approver");
+  assert.equal(Object.hasOwn(unrequestedDiff, "decision"), false);
+  assert.deepEqual(
+    unrequestedDiff.records[0]?.fields.map((field) => field.field_id),
+    ["score"],
+  );
+  const { decision, ...approvedDiff } = await canvasDiff("approver", { include_decision: true });
+  assert.deepEqual(approvedDiff, unrequestedDiff);
+  assert.equal(decision?.outcome, "approved");
+  assert.equal(decision?.actor_id, "boss");
+  assert.ok(decision?.decided_at && Number.isFinite(Date.parse(decision.decided_at)));
+  const projected = await canvasDiff("approver", { include_decision: true, project: ["phase"] });
+  assert.deepEqual(projected.decision, decision);
+  assert.deepEqual(projected.records[0]?.fields, []);
+  const redacted = { ...decision, actor_id: null };
+  assert.deepEqual((await canvasDiff("editor", { include_decision: true })).decision, redacted);
+
+  for (const [who, expected] of [
+    ["approver", decision],
+    ["editor", redacted],
+  ] as const) {
+    await personDataFor(people[who]).read({}, async ({ context }) => {
+      const { drafts } = createDataClient(app.definition, context);
+      assert.equal(Object.hasOwn(await drafts.diff(draftId), "decision"), false);
+      assert.deepEqual((await drafts.diff(draftId, { includeDecision: true })).decision, expected);
+    });
+  }
+
   const afterApprove = await value<{ id: string; score: string | number }[]>("editor", {
     call: "read",
     request: {

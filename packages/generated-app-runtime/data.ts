@@ -503,6 +503,10 @@ export type RecentActivityInput<ModelId extends string = string> = {
   sourceKinds?: readonly string[];
 };
 export type RevertOptions = Pick<WriteOptions, "idempotencyKey" | "notes">;
+export type DraftDiffOptions = {
+  /** Request the recorded proposal decision through the existing diff read. */
+  includeDecision?: boolean;
+};
 export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
   reason?: string;
@@ -534,7 +538,7 @@ export type DraftsClient<ModelId extends string = string> = {
   recentActivity(input?: RecentActivityInput<ModelId>): Promise<RecentActivityEntry[]>;
   revert(changeSetId: number, options: RevertOptions): Promise<AppliedChangeSet>;
   list(input?: DraftListInput): Promise<DraftSummary[]>;
-  diff(changeSetId: number): Promise<DraftChangeSetDiff>;
+  diff(changeSetId: number, options?: DraftDiffOptions): Promise<DraftChangeSetDiff>;
   approve(changeSetId: number): Promise<AppliedChangeSet>;
   discard(changeSetId: number, options?: DraftDiscardOptions): Promise<AppliedChangeSet>;
   updateNotes(changeSetId: number, notes: string | null): Promise<void>;
@@ -1845,12 +1849,19 @@ export function createDataClient<const D extends DataDefinition>(
           : summaries.filter((entry) => entry.source_kind === input.sourceKind);
       });
     },
-    diff: async (changeSetId) => {
+    diff: async (changeSetId, options) => {
       const idValue = positiveChangeSetId(changeSetId);
+      if (options !== undefined) keys(object(options), ["includeDecision"]);
+      const includeDecision = options?.includeDecision;
+      if (includeDecision !== undefined && typeof includeDecision !== "boolean")
+        invalid("includeDecision must be a boolean");
       await context.authorize("drafts.diff");
       return context.transaction(async (db) => {
         const wire = decodeChangeSetDiff(
-          await db.call("kernel_change_set_diff", { change_set_id: idValue }),
+          await db.call("kernel_change_set_diff", {
+            change_set_id: idValue,
+            ...(includeDecision === undefined ? {} : { include_decision: includeDecision }),
+          }),
         );
         return {
           ...wire,

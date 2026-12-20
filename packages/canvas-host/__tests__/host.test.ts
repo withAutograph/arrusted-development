@@ -496,6 +496,44 @@ describe("reads and mutations keep to their own surfaces", () => {
     });
   });
 
+  test("diff reads forward only the change set ID, projection, and optional decision flag", async () => {
+    const { host, state } = harness();
+    const read = reads(host);
+    await expect(read.drafts("/api/diff", { change_set_id: 1 })).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      read.drafts("/api/diff", {
+        change_set_id: 1,
+        app_id: "ignored-app",
+        customer_id: "ignored-customer",
+        project: ["owner"],
+        include_decision: true,
+      }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(state.kernel).toEqual([
+      { operation: "kernel_change_set_diff", input: { change_set_id: 1 } },
+      {
+        operation: "kernel_change_set_diff",
+        input: { change_set_id: 1, project: ["owner"], include_decision: true },
+      },
+    ]);
+    const readsOpened = state.calls.length;
+    for (const options of [
+      { include_decision: "true" },
+      { include_decision: 1 },
+      { include_decision: null },
+      { includeDecision: true },
+      { actor_id: "other", include_decision: true },
+    ]) {
+      await expect(read.drafts("/api/diff", { change_set_id: 1, ...options })).resolves.toEqual(
+        refusal("contract_validation_failed"),
+      );
+    }
+    expect(state.calls).toHaveLength(readsOpened);
+    expect(state.kernel).toHaveLength(2);
+  });
+
   test("an action refuses every read before any data call", async () => {
     const { host, state } = harness();
     state.actorId = "boss";
