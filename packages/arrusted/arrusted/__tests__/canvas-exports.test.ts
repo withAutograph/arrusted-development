@@ -447,8 +447,13 @@ for (const entry of entries) {
       expect(esmCheck).toBeDefined();
 
       const gridAdvanced = readFileSync(distUiGridAdvanced, "utf8");
-      expect(gridAdvanced).toContain('process.env.NODE_ENV === "production"');
-      expect(gridAdvanced).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
+      expect(gridAdvanced).not.toMatch(/^["']use client/u);
+      expect(gridAdvanced).toContain("validateGroupedGridSpec");
+      expect(gridAdvanced).toContain("./grid-advanced-client.js");
+      const gridClient = readFileSync(path.join(distDir, "ui/grid-advanced-client.js"), "utf8");
+      expect(gridClient).toMatch(/^["']use client/u);
+      expect(gridClient).toContain('process.env.NODE_ENV === "production"');
+      expect(gridClient).toContain("process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY");
     },
     15_000,
   );
