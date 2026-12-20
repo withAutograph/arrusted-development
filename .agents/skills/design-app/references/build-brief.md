@@ -17,8 +17,8 @@ Primary user, what they do first, what "working" looks like.
 ## Pages
 Each page, what it is for, and how you get there. Note which ones could just be
 Canvas (seeing and editing one table's rows) and which need a custom page.
-Note that Canvas cannot yet create new records or import CSV; a section that
-needs either needs a small custom form for now.
+Table pages and Canvas sessions have an entry panel for adding records and
+importing CSV.
 
 ## Things it keeps track of
 For each: name, what tells two apart, the details needed to act (required)

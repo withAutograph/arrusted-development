@@ -50,10 +50,15 @@ also provides record creation and CSV import: map columns, preview, then apply
 directly or save native drafts. Imports accept up to 100 rows / 512 KiB. Choose
 an editable `is_unique` field to update existing records on repeated imports; duplicate
 match values within one file are refused. The same kernel write path validates both
-creation and imports. The Overview custom section remains a generated-operations
-example. Session creation keeps its
-request ID on retries. `app/(sections)/overview/page.tsx` is an ordinary custom
-section; add navigation in `app/(sections)/layout.tsx`.
+creation and imports. Session creation keeps its request ID on retries.
+
+To add a sample Note, choose its table from Overview, open **Add records or import
+CSV**, fill in the record, choose **Save as**, and preview before saving. For a new
+app, you can replace the example models in `schema/app.cue` before the first
+migration, then run `bun run compile && bun run check`. Overview and the table
+pages use the compiled schema. To start a custom section, use
+`app/(sections)/overview/page.tsx` as a route example and add navigation for your
+new page in `app/(sections)/layout.tsx`.
 
 Connect an MCP client to `/starter/api/mcp` using the existing OAuth PKCE flow.
 Discovery is at `/.well-known/oauth-protected-resource/starter/api/mcp` and

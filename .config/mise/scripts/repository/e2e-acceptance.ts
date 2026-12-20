@@ -533,6 +533,31 @@ function queryRuntimeModelState(
   return JSON.parse(lastLine) as RuntimeModelState;
 }
 
+export function installAcceptanceCustomSection(appDir: string, scenario: AcceptanceScenario): void {
+  const sectionsDir = path.join(appDir, "app/(sections)");
+  const layoutPath = path.join(sectionsDir, "layout.tsx");
+  const layout = readFileSync(layoutPath, "utf8");
+  const { customSectionRoute, customSectionLabel, customSectionPageTsx } = scenario;
+  const link = `<Link href="/${customSectionRoute}">${customSectionLabel}</Link>`;
+  const updatedLayout = layout.replace(
+    /(<nav aria-label="Main">[\s\S]*?)(\n([ \t]*)<\/nav>)/u,
+    (_match, nav, closing, indent) => `${nav}\n${indent}  ${link}${closing}`,
+  );
+  if (updatedLayout === layout) {
+    throw new Error(
+      `Could not add the ${customSectionLabel} link: main navigation missing in ${layoutPath}`,
+    );
+  }
+
+  const sectionDir = path.join(sectionsDir, customSectionRoute);
+  mkdirSync(sectionDir, { recursive: true });
+  writeFileSync(path.join(sectionDir, "page.tsx"), customSectionPageTsx, {
+    encoding: "utf8",
+    flag: "wx",
+  });
+  writeFileSync(layoutPath, updatedLayout, "utf8");
+}
+
 export async function runAcceptanceScenario(
   scenario: AcceptanceScenario,
   options: {
@@ -607,7 +632,7 @@ export async function runAcceptanceScenario(
     if (options.agent) {
       const prompt = [
         "Read BRIEF.md, AGENTS.md, and .agents/skills/design-app/SKILL.md.",
-        "Build the full app locally: author schema/app.cue, remove the unused starter note feature if replaced, update app/(sections)/overview/page.tsx and add a domain section page.",
+        "Build the app locally: author schema/app.cue and add a custom domain section where the brief calls for one. The starter Overview and table pages already work with the replacement schema.",
         "Run `bun run compile` and `bun run check` until both pass with zero errors.",
         "Do NOT push to GitHub, do NOT run vercel or neon deploy commands, and do NOT print secrets.",
       ].join(" ");
@@ -661,21 +686,22 @@ export async function runAcceptanceScenario(
       runCommand("bun", ["run", "build"], { cwd: appDir, env: appEnv });
       checks.push("typecheck + migrate + people add + next build");
     } else {
-      // Deterministic acceptance mode (zero LLM spend)
+      runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
+      runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
+      checks.push("included starter schema compile + typecheck");
+
       writeFileSync(path.join(appDir, "schema/app.cue"), scenario.v1Schema, "utf8");
-      writeFileSync(
-        path.join(appDir, "app/(sections)/overview/page.tsx"),
-        scenario.overviewPageTsx,
-        "utf8",
-      );
-      rmSync(path.join(appDir, "features/notes"), { recursive: true, force: true });
-      const sectionAbsPath = path.join(appDir, scenario.customSectionPath);
-      mkdirSync(path.dirname(sectionAbsPath), { recursive: true });
-      writeFileSync(sectionAbsPath, scenario.customSectionPageTsx, "utf8");
+      runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
+      runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
+      checks.push("schema-only replacement compile + typecheck");
+
+      installAcceptanceCustomSection(appDir, scenario);
+      checks.push("custom section page + navigation");
 
       runCommand("git", ["add", "."], { cwd: appDir });
       runCommand("git", ["commit", "-m", "feat: v1 domain schema and section"], { cwd: appDir });
 
+      // Bind the release used for migration and undo to the committed source.
       runCommand("bun", ["run", "compile"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "check"], { cwd: appDir, env: appEnv });
       runCommand("bun", ["run", "migrate"], { cwd: appDir, env: appEnv });

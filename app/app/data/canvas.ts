@@ -1,4 +1,5 @@
 import "server-only";
+import type { DataModel } from "arrusted/data";
 import path from "node:path";
 import { ResilientPool } from "./pool";
 import { headers } from "next/headers";
@@ -24,6 +25,11 @@ import { definition } from "../../.generated/release/data-operations";
 import { appId, getIdentity, requiredEnv } from "./auth";
 
 export { definition };
+
+export function tableLabel(model: DataModel) {
+  return typeof model.label === "string" ? model.label : model.name;
+}
+
 let pool: ResilientPool | undefined;
 function dataPool() {
   return (pool ??= new ResilientPool({

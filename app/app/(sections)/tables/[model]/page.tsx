@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { definition } from "../../../data/canvas";
+import { definition, tableLabel } from "../../../data/canvas";
 import { RecordEntry } from "../../../../features/records/record-entry";
 import { NewSession } from "../../../workspace/new-session";
 async function Table({ params }: { params: Promise<{ model: string }> }) {
@@ -11,12 +11,12 @@ async function Table({ params }: { params: Promise<{ model: string }> }) {
   await connection();
   return (
     <main className="page">
-      <h1>{model.name}</h1>
+      <h1>{tableLabel(model)}</h1>
       <p>
         Open a Canvas session to view and edit this table, import CSV, and review changes before
         saving.
       </p>
-      <NewSession title={model.name} models={[model.id]} />
+      <NewSession title={tableLabel(model)} models={[model.id]} />
       <RecordEntry
         models={[model]}
         schemaModels={definition.models}

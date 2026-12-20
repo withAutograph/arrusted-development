@@ -29,10 +29,10 @@ There is one Next.js app at the app root (`app/` inside the monorepo). Run comma
 - `app/(sections)/`: signed-in pages. `layout.tsx` holds the navigation;
   a custom section is a folder here (the example is `overview/page.tsx`) plus a
   `<Link>` added by hand in `layout.tsx`.
-- `features/<section>/`: the section's code that is not a page, such as
-  server actions (the example is `features/notes/actions.ts`).
-- `app/styles.css`: the app's styles (`.page`, `.primary`, `.note-form`,
-  ...).
+- `features/<section>/`: the section's code outside the page. The starter
+  table pages use the schema-driven entry panel and server actions in
+  `features/records/`.
+- `app/styles.css`: the app's styles, including `.page` and `.primary`.
 
 Every workflow is a **section** of this one app. Never create a second app.
 Reuse tables that already exist in `schema/app.cue` (shared People,
@@ -70,7 +70,7 @@ immediately; do not wait for approval of the summary.
 Show the smallest useful workflow early. Do not block the first screen on a
 full data model, integrations, permissions or delivery choices.
 
-Where it lives (a convention of this skill, mirroring the Note example):
+Where it lives (use Overview as the example of a custom route):
 
 - Pages in `app/(sections)/<section>/`, with a link added to the
   navigation in `app/(sections)/layout.tsx`, so the builder sees it in

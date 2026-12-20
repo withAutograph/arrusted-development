@@ -348,11 +348,17 @@ async function verifyFirstRun(
     const original = "First-run note";
     const updated = "First-run note approved";
     await link("Overview").click();
-    await page.getByLabel("Title", { exact: true }).fill(original);
+    await page
+      .getByRole("navigation", { name: "Tables for record entry" })
+      .getByRole("link", { name: "Note", exact: true })
+      .click();
+    await visibleText("Add records or import CSV").click();
+    await page.getByLabel("Title (required for new records)", { exact: true }).fill(original);
     await page.getByLabel("Body", { exact: true }).fill("Synthetic first-run content");
-    await button("Save note").click();
-    await page.getByRole("status").filter({ hasText: "Note saved" }).waitFor();
-    await link("Open Notes").click();
+    await button("Preview changes").click();
+    await page.getByRole("region", { name: "Import preview" }).getByText(original).waitFor();
+    await button("Apply records").click();
+    await page.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
     await button("Open canvas").click();
 
     const titleCell = (name: string) => page.getByRole("gridcell", { name, exact: true });

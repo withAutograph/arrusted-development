@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { canvas, definition } from "../data/canvas";
+import { canvas, definition, tableLabel } from "../data/canvas";
 import { NewSession } from "../workspace/new-session";
 async function Sessions() {
   const sessions = await canvas.sessions.list();
@@ -30,7 +30,7 @@ export default function Home() {
       <div className="table-links">
         {definition.models.map((model) => (
           <Link key={model.id} href={`/tables/${model.id}`}>
-            {model.name}
+            {tableLabel(model)}
           </Link>
         ))}
       </div>

@@ -111,10 +111,6 @@ a {
   height: calc(100dvh - 65px);
 }
 
-.note-form { display: grid; gap: 14px; max-width: 500px; margin: 20px 0; }
-.note-form label { display: grid; gap: 5px; }
-.note-form input, .note-form textarea { padding: 10px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-bg-surface); color: var(--color-text-primary); }
-
 .record-entry { margin: 20px 24px; padding: 16px; background: var(--color-bg-surface); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-panel); }
 .record-entry summary { cursor: pointer; font-weight: 600; }
 .record-entry fieldset { display: grid; gap: 12px; margin: 16px 0; border: 0; padding: 0; }

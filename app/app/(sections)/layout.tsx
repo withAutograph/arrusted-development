@@ -3,7 +3,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getIdentity } from "../data/auth";
-import { definition } from "../data/canvas";
+import { definition, tableLabel } from "../data/canvas";
 import { SignOut } from "../auth/sign-out";
 async function SignedIn({ children }: { children: ReactNode }) {
   try {
@@ -27,7 +27,7 @@ export default function SectionsLayout({ children }: { children: ReactNode }) {
           <Link href="/">Tables</Link>
           {definition.models.map((model) => (
             <Link key={model.id} href={`/tables/${model.id}`}>
-              {model.name}
+              {tableLabel(model)}
             </Link>
           ))}
           <Link href="/overview">Overview</Link>

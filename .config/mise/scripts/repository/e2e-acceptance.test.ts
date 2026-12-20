@@ -1,7 +1,11 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildLiveAgentCommand,
   buildLiveAgentEnv,
+  installAcceptanceCustomSection,
   parseAcceptanceCliArgs,
 } from "./e2e-acceptance";
 import { ACCEPTANCE_SCENARIOS, getAcceptanceScenario } from "./fixtures/e2e-acceptance";
@@ -103,5 +107,50 @@ describe("e2e-acceptance CLI & fixtures", () => {
       );
       expect(scenario?.csvImport.driftCsv).toContain(scenario?.csvImport.expectedDriftColumn ?? "");
     }
+  });
+});
+
+describe("deterministic custom sections", () => {
+  function withLayout(layout: string, run: (appDir: string, layoutPath: string) => void): void {
+    const appDir = mkdtempSync(path.join(tmpdir(), "arrusted-acceptance-section-"));
+    try {
+      const layoutPath = path.join(appDir, "app/(sections)/layout.tsx");
+      mkdirSync(path.dirname(layoutPath), { recursive: true });
+      writeFileSync(layoutPath, layout, "utf8");
+      run(appDir, layoutPath);
+    } finally {
+      rmSync(appDir, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["sales-crm", "pipeline", "Pipeline"],
+    ["two-shop-bakery", "production", "Production"],
+  ] as const)("installs the %s page and its main navigation link", (id, route, label) => {
+    const scenario = getAcceptanceScenario(id)!;
+    const starterLayout = readFileSync(
+      new URL("../../../../app/app/(sections)/layout.tsx", import.meta.url),
+      "utf8",
+    );
+    withLayout(starterLayout, (appDir, layoutPath) => {
+      installAcceptanceCustomSection(appDir, scenario);
+
+      const sectionPath = path.join(appDir, "app/(sections)", route, "page.tsx");
+      expect(readFileSync(sectionPath, "utf8")).toBe(scenario.customSectionPageTsx);
+      const layout = readFileSync(layoutPath, "utf8");
+      const mainNav = layout.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/u)?.[0];
+      expect(mainNav).toContain(`<Link href="/${route}">${label}</Link>`);
+      expect(mainNav).toContain('<Link href="/overview">Overview</Link>');
+    });
+  });
+
+  it("fails without adding a page if main navigation is missing", () => {
+    const scenario = getAcceptanceScenario("sales-crm")!;
+    withLayout("export default function Layout() {}", (appDir) => {
+      expect(() => installAcceptanceCustomSection(appDir, scenario)).toThrow(
+        /main navigation missing/,
+      );
+      expect(existsSync(path.join(appDir, "app/(sections)/pipeline"))).toBe(false);
+    });
   });
 });
