@@ -100,6 +100,11 @@ export type WorkSessionToolResult =
 
 const read = "read_only" as const;
 const proposal = "proposal" as const;
+const includePendingDraftsInput = {
+  type: "boolean",
+  description:
+    "Include saved drafts awaiting approval (default true). Pass false to hide them. Persisted session edits still apply. The tool cannot see the browser's Show drafts setting or unsent edits.",
+};
 const guarded = (
   properties: Readonly<Record<string, schema.JsonSchemaObject>>,
   required: readonly string[],
@@ -210,8 +215,11 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Reading the workspace",
     capability: read,
     description:
-      "Describe a session: its as-of date and revision, every model's columns by header (with option labels and related models), the units on its canvas, the session's rules and its open threads, what the person has selected in the canvas (records by name, columns by header) and your open request to Save.",
-    inputSchema: schema.object(schema.sessionOnly, ["session_id"]),
+      "Describe a session: its as-of date and revision, every model's columns by header (with option labels and related models), the units on its canvas, the session's rules and its open threads, what the person has selected in the canvas (records by name, columns by header) and your open request to Save. Selection names use the reported view, with saved pending drafts included by default.",
+    inputSchema: schema.object(
+      { ...schema.sessionOnly, include_pending_drafts: includePendingDraftsInput },
+      ["session_id"],
+    ),
   },
   {
     id: "read_entries",
@@ -236,11 +244,12 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Finding records",
     capability: read,
     description:
-      "Find records of one model as they stand in the session at its as-of date: saved drafts still waiting for approval are included (the latest saved wins per column), then the session's staged values. Filter, search and sort by column header; 1 to 100 records per page.",
+      "Find records of one model at the session's as-of date. Include saved pending drafts by default (the latest saved wins per column), then apply persisted session edits. The answer reports the view used. Filter, search and sort by column header; 1 to 100 records per page.",
     inputSchema: schema.object(
       {
         ...schema.sessionOnly,
         model: schema.model,
+        include_pending_drafts: includePendingDraftsInput,
         columns: { type: "array", items: schema.column, minItems: 1 },
         where,
         search: schema.object(
@@ -269,11 +278,12 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Aggregating",
     capability: read,
     description:
-      "Aggregate one model over the session's staged values and the saved drafts still waiting for approval (as the canvas shows them by default): count, count_distinct, sum, avg, min, max, median or percentile, optionally grouped by up to two columns.",
+      "Aggregate one model at the session's as-of date using persisted session edits and, by default, saved pending drafts. The answer reports the view used. Metrics include count, count_distinct, sum, avg, min, max, median or percentile, optionally grouped by up to two columns.",
     inputSchema: schema.object(
       {
         ...schema.sessionOnly,
         model: schema.model,
+        include_pending_drafts: includePendingDraftsInput,
         where,
         group_by: {
           type: "array",
@@ -710,6 +720,18 @@ const optionalNumber = (args: Args, key: string): number | undefined =>
       ? (args[key] as number)
       : fail(`${key} must be a number`);
 
+const readPendingDrafts = ({ include_pending_drafts: value }: Args): boolean => {
+  if (value === undefined) return true;
+  return typeof value === "boolean" ? value : fail("include_pending_drafts must be a boolean");
+};
+
+const readView = (session: { id: string; as_of: string }, includePendingDrafts: boolean) => ({
+  session_id: session.id,
+  as_of: session.as_of,
+  include_pending_drafts: includePendingDrafts,
+  includes_persisted_session_edits: true,
+});
+
 type ModelOperations = {
   list(input: unknown): Promise<Record<string, unknown>[]>;
   aggregate(input: unknown): Promise<{
@@ -831,13 +853,16 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
      * by its model and name, with the columns selected in it by header. Only
      * records a read over the session returns are named; at most 50.
      */
-    const selection = async (session: {
-      id: string;
-      as_of: string;
-      presence?: {
-        selection: readonly { model_id: string; record_id: string; field_id?: string }[];
-      } | null;
-    }) => {
+    const selection = async (
+      session: {
+        id: string;
+        as_of: string;
+        presence?: {
+          selection: readonly { model_id: string; record_id: string; field_id?: string }[];
+        } | null;
+      },
+      includePendingDrafts: boolean,
+    ) => {
       const targets = session.presence?.selection ?? [];
       const records = new Map<string, { model: DataModel; record_id: string; fields: string[] }>();
       for (const item of targets) {
@@ -856,7 +881,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           const [row] = await modelOps(model).list({
             asOf: session.as_of,
             work: { sessionId: session.id },
-            includePendingDrafts: true,
+            includePendingDrafts,
             where: [{ field: "id", op: "eq", value: record_id }],
             select: ["id", ...(title === undefined ? [] : [title.name])],
             limit: 1,
@@ -1017,11 +1042,13 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       }
       case "describe_workspace": {
         const sessionId = text(args, "session_id");
+        const includePendingDrafts = readPendingDrafts(args);
         return await call.context.transaction(async () => {
           const session = await header(sessionId);
           return {
             ...views.workspace(definition, session),
-            selection: await selection(session),
+            view: readView(session, includePendingDrafts),
+            selection: await selection(session, includePendingDrafts),
           };
         });
       }
@@ -1047,6 +1074,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       case "find_records": {
         const model = labels.model(text(args, "model"));
         const sessionId = text(args, "session_id");
+        const includePendingDrafts = readPendingDrafts(args);
         const columns =
           args.columns === undefined
             ? undefined
@@ -1070,7 +1098,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           const rows = await modelOps(model).list({
             asOf: session.as_of,
             work: { sessionId },
-            includePendingDrafts: true,
+            includePendingDrafts,
             ...filters(model),
             ...search,
             ...(args.order_by === undefined
@@ -1090,12 +1118,17 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
               ? {}
               : { select: ["id", ...columns.map((field) => field.name)] }),
           });
-          return { as_of: session.as_of, records: rows.map((row) => views.record(model, row)) };
+          return {
+            as_of: session.as_of,
+            view: readView(session, includePendingDrafts),
+            records: rows.map((row) => views.record(model, row)),
+          };
         });
       }
       case "aggregate": {
         const model = labels.model(text(args, "model"));
         const sessionId = text(args, "session_id");
+        const includePendingDrafts = readPendingDrafts(args);
         const groups = (args.group_by === undefined ? [] : list(args, "group_by")).map((item) => {
           if (typeof item === "string") return { field: labels.field(model, item) };
           const group = record(item, "group_by");
@@ -1120,7 +1153,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           const result = await modelOps(model).aggregate({
             asOf: session.as_of,
             work: { sessionId },
-            includePendingDrafts: true,
+            includePendingDrafts,
             ...filters(model),
             ...(groups.length === 0
               ? {}
@@ -1135,6 +1168,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           });
           return {
             as_of: result.as_of,
+            view: readView(session, includePendingDrafts),
             group_by: groups.map((group) => fieldHeader(group.field)),
             metrics: metrics.map((metric) => ({
               fn: metric.fn,

@@ -1514,7 +1514,14 @@ a draft-created record once on its name; such a record is read-only in the
 canvas (it is edited in Review), as staging needs a mainline record. Work rules evaluate over mainline and the
 session's entries, never over pending drafts. The canvas reads with the flag on by default (its
 header's Show drafts, view state), and so do the agent's `find_records`,
-`aggregate` and `describe_workspace` selection reads.
+`aggregate` and `describe_workspace` selection reads. These tools accept the
+optional boolean `include_pending_drafts`. Pass `false` to hide saved drafts
+awaiting approval. Persisted session edits still apply under current grants.
+The `view` in each successful answer reports `session_id`, `as_of`,
+`include_pending_drafts` and `includes_persisted_session_edits`. Draft inclusion
+describes the read scope even when no draft contributes. The tools use the
+session's stored date and cannot read the browser's local Show drafts setting
+or edits the browser has yet to send.
 
 Tombstoned/ended records and archived/inactive custom fields mark affected
 entries, proposal changes and anchors `gone` (`record_gone` or `field_archived`).
