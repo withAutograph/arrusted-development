@@ -1375,8 +1375,9 @@ reported in `removed` only where a fresh authorized read would show them. Get au
 grants; `get` with `overlay: false` returns the header, rules and threads and
 skips the entry capture. Full reads also return `deletions` when a record is
 staged for removal. A client paging through field edits can request the same
-list with `overlay: false, include_deletions: true`. This requires full
-`work_session.get` access. Each deletion names the record, effective date
+list with `overlay: false, include_deletions: true`. Through the session client this requires
+`work_session.get` access. The narrower agent read described below returns
+only the revision and deletion summaries. Each deletion names the record, effective date
 (`as_of`), staged version and author, and indicates whether the current
 version has changed or the record is gone. Use only pages matching this
 header's revision. A plain header read still omits deletion targets.
@@ -1643,6 +1644,17 @@ overlay or revision), and copies only open threads that are unanchored or
 anchored to saved entries. A saved deletion carries open discussion of
 that record and its fields. The change set's `entry_notes` maps
 `model:record:field` to a field note and `model:record` to a deletion note.
+
+Connected agents inspect staged field edits with `read_entries` and pending
+record removals with `read_deletions`. The latter uses the separate
+`work_session.read_deletions` capability and returns the revision and
+authorized deletion summaries. A header-only read remains available for
+recovery. Use `stage_delete` or `unstage_delete` with the observed revision,
+model and record ID. A staged deletion removes the record from working
+views and totals. The owner can undo it in Unsaved changes. Agents may
+only undo their own removals. While deletions are pending, direct the person
+to Unsaved changes instead of calling `request_save`. On retry, `pending_deletion` reports current
+state, including an intervening Undo or restaging.
 
 A session with staged deletions requires `include_deletions: true` on Save.
 Send it only after presenting the deletions for that revision. Omitting it

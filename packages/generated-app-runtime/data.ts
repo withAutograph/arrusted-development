@@ -8,6 +8,7 @@ export {
   createWorkSessionClient,
   decodeWorkResult,
   isWorkEdit,
+  readWorkDeletions,
   workEditOperations,
 } from "./work-sessions";
 import { createHash, randomUUID } from "node:crypto";

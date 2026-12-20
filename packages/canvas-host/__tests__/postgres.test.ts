@@ -172,6 +172,7 @@ function appData(
           },
           recheck: async () => {
             if (!held()) throw new Error("authorization_denied: the agent grant was revoked");
+            return assignments[`${grant.customerId}:${grant.actorId}`];
           },
           verifyRelease: () => {},
         });
@@ -190,7 +191,7 @@ async function roundTrip(app: InstalledApp) {
   const host = createCanvasHost({
     appId: app.app,
     definition: app.definition,
-    roles: { member: "editor", approver: "approver" },
+    roles: { member: "editor", approver: "approver", viewer: "viewer" },
     data: {
       ...foundation,
       // The real listener, observed: the route must end it when the browser leaves.
@@ -819,6 +820,11 @@ async function roundTrip(app: InstalledApp) {
     assert.ok(called?.result && !called.result.isError, `${name}: ${JSON.stringify(called)}`);
     return JSON.parse(called.result.content[0]!.text) as Record<string, unknown>;
   };
+  const refusedTool = async (name: string, args: Record<string, unknown>, code: string) => {
+    const called = await rpc(rpcId++, "tools/call", { name, arguments: args });
+    assert.ok(called?.result?.isError, `${name}: ${JSON.stringify(called)}`);
+    assert.equal(JSON.parse(called.result.content[0]!.text).code, code);
+  };
   // A browser session (a human principal, or a cookie-only request) is refused.
   const browser = await rpcStatus(1, "initialize", {}, "human");
   assert.equal(browser.status, 401, JSON.stringify(browser.body));
@@ -830,7 +836,8 @@ async function roundTrip(app: InstalledApp) {
   });
   await rpc(null, "notifications/initialized", {});
   const tools = (await rpc(2, "tools/list", {}))?.result?.tools?.map((t) => t.name) ?? [];
-  assert.ok(tools.includes("stage_changes"), JSON.stringify(tools));
+  for (const name of ["stage_changes", "read_deletions", "stage_delete", "unstage_delete"])
+    assert.ok(tools.includes(name), JSON.stringify(tools));
   // No tool saves, publishes, approves, reverts a draft, changes a setting or
   // writes canonically; `request_save` only asks the person to Save.
   for (const name of tools.filter((tool) => tool !== "request_save"))
@@ -859,6 +866,97 @@ async function roundTrip(app: InstalledApp) {
     (r) => r.record_id,
   );
   assert.ok(agentFirst && agentSecond, JSON.stringify(found));
+
+  const deletionTarget = { session_id: work, model: "Item", record_id: agentFirst };
+  await refusedTool(
+    "stage_delete",
+    { ...deletionTarget, expected_revision: revision - 1 },
+    "revision_conflict",
+  );
+  const stagedDeletion = await tool("stage_delete", {
+    ...deletionTarget,
+    expected_revision: revision,
+    note: "Removes a duplicate",
+  });
+  assert.deepEqual(stagedDeletion, { revision: ++revision, pending_deletion: true });
+  const readDeletions = () => tool("read_deletions", { session_id: work });
+  const pending = await readDeletions();
+  assert.equal(pending.revision, revision);
+  const deletions = pending.deletions as (Record<string, unknown> & { turn_id: string })[];
+  assert.equal(deletions.length, 1);
+  const { turn_id, ...deletion } = deletions[0]!;
+  assert.match(turn_id, /^[0-9a-f-]{36}$/u);
+  assert.deepEqual(deletion, {
+    model: "Item",
+    record_id: agentFirst,
+    as_of: yesterday,
+    source: "agent",
+    note: "Removes a duplicate",
+    stale: false,
+  });
+  assert.deepEqual((await tool("read_entries", { session_id: work })).entries, []);
+
+  // The same live grant may still inspect removals after an app role downgrade.
+  // Keep the fixture's DB membership at editor so this proves the host's check.
+  assignments["tenant:person"] = ["viewer"];
+  try {
+    assert.deepEqual(await readDeletions(), pending);
+    await refusedTool(
+      "stage_delete",
+      { ...deletionTarget, record_id: agentSecond, expected_revision: revision },
+      "authorization_denied",
+    );
+    await refusedTool(
+      "unstage_delete",
+      { ...deletionTarget, expected_revision: revision },
+      "authorization_denied",
+    );
+    assert.deepEqual(await readDeletions(), pending);
+  } finally {
+    assignments["tenant:person"] = ["editor"];
+  }
+  assert.deepEqual(
+    await tool("unstage_delete", { ...deletionTarget, expected_revision: revision }),
+    {
+      revision: ++revision,
+      pending_deletion: false,
+    },
+  );
+  assert.deepEqual(await readDeletions(), { revision, deletions: [] });
+
+  // The browser still doesn't stage removals. Seed a human-authored removal
+  // directly through a trusted test context and undo it through the browser action.
+  await human(app).transaction((db) =>
+    db.call("kernel_work_session", {
+      operation: "stage_delete",
+      schema_version: app.definition.schemaVersion,
+      session_id: work,
+      model_id: "item",
+      record_id: agentFirst,
+      expected_revision: revision,
+      request_id: randomUUID(),
+    }),
+  );
+  revision++;
+  await refusedTool(
+    "unstage_delete",
+    { ...deletionTarget, expected_revision: revision },
+    "authorization_denied",
+  );
+  as(author);
+  const humanUndo = await ok<{ revision: number }>(
+    host.mutations.session({
+      operation: "unstage_delete",
+      session_id: work,
+      model_id: "item",
+      record_id: agentFirst,
+      expected_revision: revision,
+      request_id: randomUUID(),
+    }),
+  );
+  assert.equal(humanUndo.revision, ++revision);
+  assert.deepEqual(await readDeletions(), { revision, deletions: [] });
+
   const agentStaged = await tool("stage_changes", {
     session_id: work,
     changes: [{ model: "Item", record_id: agentFirst, column: "Score", value: "17" }],
@@ -1000,6 +1098,20 @@ async function roundTrip(app: InstalledApp) {
     verifyRelease: () => {},
   });
   const context = agentSession.contextForTurn(randomUUID());
+  const workSessions = createDataClient(app.definition, context).workSessions;
+  await assert.rejects(
+    workSessions.request({ operation: "get", session_id: work }),
+    /authorization_denied.*work_session\.get/u,
+  );
+  await assert.rejects(
+    workSessions.request({
+      operation: "get",
+      session_id: work,
+      overlay: false,
+      include_deletions: true,
+    }),
+    /authorization_denied.*work_session\.get/u,
+  );
   for (const capability of [
     "work_session.save",
     "item.create",

@@ -7,7 +7,7 @@ import {
   type WorkSessionResult,
 } from "../work-sessions";
 import { createArtifactHelpers } from "../artifact-helpers";
-import { createDataClient, type DataContext, type PendingDraft } from "../data";
+import { createDataClient, readWorkDeletions, type DataContext, type PendingDraft } from "../data";
 
 vi.mock("../../schema-compiler/src/sql_runtime/app_base_activation.sql", () => ({ default: "" }));
 vi.mock("../../schema-compiler/src/sql_runtime/app_base_continuation.sql", () => ({ default: "" }));
@@ -639,6 +639,76 @@ test("a deletion projection shares the header revision and requires full get aut
   expect(h.calls).toHaveLength(1);
 });
 
+test("the narrow deletion read authorizes only its own capability and returns no other session data", async () => {
+  const { overlay: _overlay, ...header } = state;
+  const h = harness({ ...header, deletions: [deletion], threads: { private: {} } });
+  const context = {
+    ...h.context,
+    authorize: async (capability: string) => {
+      await h.context.authorize(capability);
+      if (capability !== "work_session.read_deletions") throw new Error("denied");
+    },
+  };
+  expect(await readWorkDeletions(context, "test-v1", sessionId)).toEqual({
+    revision: header.revision,
+    deletions: [
+      {
+        model_id: deletion.model_id,
+        record_id: deletion.record_id,
+        as_of: deletion.as_of,
+        source: deletion.source,
+        turn_id: deletion.turn_id,
+        note: deletion.note,
+        stale: deletion.stale,
+        gone: deletion.gone,
+      },
+    ],
+  });
+  const client = createWorkSessionClient(context, "test-v1");
+  await expect(client.request({ operation: "get", session_id: sessionId })).rejects.toThrow(
+    "denied",
+  );
+  await expect(client.request(getPendingDeletions)).rejects.toThrow("denied");
+  expect(h.capabilities).toEqual([
+    "work_session.read_deletions",
+    "work_session.get",
+    "work_session.get",
+  ]);
+  expect(h.calls).toEqual([
+    {
+      operation: "kernel_work_session",
+      input: { ...getPendingDeletions, schema_version: "test-v1" },
+    },
+  ]);
+});
+
+test("the narrow deletion read returns an empty list and validates its own response", async () => {
+  const { overlay: _overlay, ...header } = state;
+  await expect(readWorkDeletions(harness(header).context, "test-v1", sessionId)).resolves.toEqual({
+    revision: header.revision,
+    deletions: [],
+  });
+  for (const response of [
+    { ...header, deletions: [{ ...deletion, as_of: "yesterday" }] },
+    { ...header, deletions: [{ ...deletion, stale: "true" }] },
+    { ...header, deletions: [{ ...deletion, gone: "field_archived" }] },
+    state,
+  ])
+    await expect(
+      readWorkDeletions(harness(response).context, "test-v1", sessionId),
+    ).rejects.toThrow();
+
+  const h = harness(header);
+  const recoveryOnly = {
+    ...h.context,
+    authorize: async (capability: string) => {
+      if (capability !== "work_session.get_without_overlay") throw new Error("denied");
+    },
+  };
+  await expect(readWorkDeletions(recoveryOnly, "test-v1", sessionId)).rejects.toThrow("denied");
+  expect(h.calls).toEqual([]);
+});
+
 test("malformed projection flags cannot use the header capability", async () => {
   const h = harness();
   for (const flags of [
@@ -710,6 +780,40 @@ test("undo sends one deletion target with its revision and decodes record target
   await expect(
     harness({ revision: 2, removed: [{ ...target, record_id: "invalid" }] }).client.request(undo),
   ).rejects.toThrow("UUID");
+});
+
+test("stage sends one guarded deletion and decodes its current disposition", async () => {
+  const target = { model_id: deletion.model_id, record_id: deletion.record_id };
+  const request = {
+    operation: "stage_delete",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "stage-deletion",
+    note: deletion.note,
+    ...target,
+  } as const;
+  const { stale: _stale, current_version: _currentVersion, gone: _gone, ...stored } = deletion;
+  const h = harness({ revision: 2, deletion: stored });
+  await expect(
+    h.client.request({ ...request, expected_revision: undefined } as unknown as WorkSessionRequest),
+  ).rejects.toThrow("revision and request identity");
+  expect(h.calls).toEqual([]);
+
+  const result = await h.client.request(request);
+  expect(result).toEqual({ revision: 2, deletion: target });
+  expectTypeOf(result.deletion).toEqualTypeOf<{ model_id: string; record_id: string } | null>();
+  expect(h.capabilities).toEqual(["work_session.stage_delete"]);
+  expect(h.calls).toEqual([
+    { operation: "kernel_work_session", input: { ...request, schema_version: "test-v1" } },
+  ]);
+
+  // A replay after Undo reports the current revision with no pending deletion.
+  const replay = { revision: 3, deletion: null };
+  await expect(harness(replay).client.request(request)).resolves.toEqual(replay);
+  await expect(
+    harness({ revision: 2, deletion: { ...stored, record_id: "invalid" } }).client.request(request),
+  ).rejects.toThrow("UUID");
+  await expect(harness({ revision: 2 }).client.request(request)).rejects.toThrow();
 });
 
 test("discard_turn is a last-write-wins edit answering with touched targets", async () => {

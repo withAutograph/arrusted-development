@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FieldHistoryEntry } from "@contracts";
 import {
   createDataClient,
+  readWorkDeletions,
   type DataContext,
   type DataDefinition,
   type DataField,
@@ -48,6 +49,7 @@ export type WorkSessionToolId =
   | "create_session"
   | "describe_workspace"
   | "read_entries"
+  | "read_deletions"
   | "find_records"
   | "aggregate"
   | "field_options"
@@ -55,6 +57,8 @@ export type WorkSessionToolId =
   | "propose_records"
   | "import_csv"
   | "stage_changes"
+  | "stage_delete"
+  | "unstage_delete"
   | "unstage"
   | "discard_mine"
   | "revert_turn"
@@ -246,7 +250,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Reading staged changes",
     capability: read,
     description:
-      "Read one page of the session's staged changes in key order, optionally filtered by model, source or turn. Continue with `after` set to the returned `next`.",
+      "Read one page of staged field edits in key order, optionally filtered by model, source or turn. Continue with `after` set to the returned `next`.",
     inputSchema: schema.object(
       {
         ...schema.sessionOnly,
@@ -258,6 +262,14 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
       },
       ["session_id"],
     ),
+  },
+  {
+    id: "read_deletions",
+    label: "Checking pending deletions",
+    capability: read,
+    description:
+      "List pending record deletions and the session revision. Check these alongside read_entries when resuming work. A stale or missing record needs review before Save.",
+    inputSchema: schema.object(schema.sessionOnly, ["session_id"]),
   },
   {
     id: "find_records",
@@ -434,6 +446,28 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     ),
   },
   {
+    id: "stage_delete",
+    label: "Staging a record deletion",
+    capability: proposal,
+    description:
+      "Stage removal of one whole record as of the session date. It leaves working views and totals immediately. Published data stays unchanged. Use the revision from read_deletions. Ask the person to inspect Unsaved changes before saving. The optional note explains the removal in Review. The result reports whether deletion is currently pending.",
+    inputSchema: guarded(
+      { model: schema.model, record_id: schema.recordId, note: { type: "string", maxLength: 200 } },
+      ["model", "record_id"],
+    ),
+  },
+  {
+    id: "unstage_delete",
+    label: "Undoing a pending deletion",
+    capability: proposal,
+    description:
+      "Undo one deletion you staged. Use the revision from read_deletions. A person's deletion is theirs to undo. The result reports whether deletion is still pending.",
+    inputSchema: guarded({ model: schema.model, record_id: schema.recordId }, [
+      "model",
+      "record_id",
+    ]),
+  },
+  {
     id: "unstage",
     label: "Removing a staged change",
     capability: proposal,
@@ -448,14 +482,16 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     id: "discard_mine",
     label: "Discarding my changes",
     capability: proposal,
-    description: "Remove every change you staged in the session.",
+    description:
+      "Discard your staged edits. First undo your pending record deletions with unstage_delete.",
     inputSchema: editing({}, []),
   },
   {
     id: "revert_turn",
     label: "Reverting a turn",
     capability: proposal,
-    description: "Remove the changes you staged in one turn (its turn_id from read_entries).",
+    description:
+      "Remove your changes from one turn (turn_id from read_entries). First undo any pending deletions from that turn with unstage_delete.",
     inputSchema: editing({ turn_id: { type: "string" } }, ["turn_id"]),
   },
   {
@@ -548,7 +584,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Asking to Save",
     capability: proposal,
     description:
-      "Ask the person to Save the session's staged changes; you cannot Save. They see your reason on the Save bar and answer Save or Not now. A new request replaces an open one; describe_workspace shows the open request.",
+      "Ask the person to Save staged field changes. If there are pending deletions, instead direct them to Unsaved changes to inspect and Save. They see your reason on the Save bar and answer Save or Not now. A new request replaces an open one; describe_workspace shows the open request.",
     inputSchema: guarded(
       {
         reason: {
@@ -1134,6 +1170,20 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           next: page.next === null ? null : views.target(page.next),
         };
       }
+      case "read_deletions": {
+        const { revision, deletions } = await readWorkDeletions(
+          call.context,
+          definition.schemaVersion,
+          text(args, "session_id"),
+        );
+        return {
+          revision,
+          deletions: deletions.map(({ model_id, ...entry }) => ({
+            model: labels.modelLabel(model_id),
+            ...entry,
+          })),
+        };
+      }
       case "find_records": {
         const model = labels.model(text(args, "model"));
         const sessionId = text(args, "session_id");
@@ -1321,6 +1371,25 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
             ...(note === undefined ? {} : { note }),
           }),
         );
+      }
+      case "stage_delete":
+      case "unstage_delete": {
+        const target = {
+          ...guard(),
+          model_id: labels.model(text(args, "model")).id,
+          record_id: text(args, "record_id"),
+        };
+        if (id === "stage_delete") {
+          const note = optionalText(args, "note");
+          const result = await work.request({
+            operation: id,
+            ...target,
+            ...(note === undefined ? {} : { note }),
+          });
+          return { revision: result.revision, pending_deletion: result.deletion !== null };
+        }
+        const result = await work.request({ operation: id, ...target });
+        return { revision: result.revision, pending_deletion: result.removed.length === 0 };
       }
       case "unstage":
         return views.touched(

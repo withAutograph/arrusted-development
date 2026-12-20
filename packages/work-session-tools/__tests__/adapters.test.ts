@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { createWorkSessionChatTools, workSessionToolLabels } from "../chat";
 import { workSessionRequestId, workSessionToolSpecs } from "../core";
 import { CANVAS_RESOURCE_URI, createWorkSessionMcpHandler, mcpConversationId } from "../mcp";
-import { definition, entry, fakeContext, header, recordId, sessionId } from "./fixture";
+import { definition, deletion, entry, fakeContext, header, recordId, sessionId } from "./fixture";
 
 test("MCP: a verified agent lists and calls the tools over Streamable HTTP", async () => {
   const h = fakeContext(({ input }) =>
@@ -39,6 +39,19 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     expect(tools.find((tool) => tool.name === "list_sessions")?.annotations?.readOnlyHint).toBe(
       true,
     );
+    const readDeletions = tools.find((tool) => tool.name === "read_deletions")!;
+    expect(readDeletions.annotations?.readOnlyHint).toBe(true);
+    expect(readDeletions.inputSchema.required).toEqual(["session_id"]);
+    expect(Object.keys(readDeletions.inputSchema.properties ?? {})).toEqual(["session_id"]);
+    for (const name of ["stage_delete", "unstage_delete"]) {
+      const tool = tools.find((tool) => tool.name === name)!;
+      const required = ["expected_revision", "model", "record_id", "session_id"];
+      expect(tool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+      expect(tool.inputSchema.required?.toSorted()).toEqual(required);
+      expect(Object.keys(tool.inputSchema.properties ?? {}).toSorted()).toEqual(
+        name === "stage_delete" ? [...required, "note"].toSorted() : required,
+      );
+    }
     for (const name of ["describe_workspace", "find_records", "aggregate"]) {
       const tool = tools.find((tool) => tool.name === name)!;
       expect(tool.description).toContain("pending drafts");
@@ -154,6 +167,7 @@ const validInputs: Record<string, [Record<string, unknown>, string | null]> = {
     },
     "entries",
   ],
+  read_deletions: [{ session_id: sessionId }, "get"],
   find_records: [
     {
       session_id: sessionId,
@@ -192,6 +206,20 @@ const validInputs: Record<string, [Record<string, unknown>, string | null]> = {
       changes: [{ model: "Item", record_id: recordId, column: "Notes", value: { any: ["json"] } }],
     },
     "stage",
+  ],
+  stage_delete: [
+    {
+      session_id: sessionId,
+      expected_revision: 3,
+      model: "Item",
+      record_id: recordId,
+      note: deletion.note,
+    },
+    "stage_delete",
+  ],
+  unstage_delete: [
+    { session_id: sessionId, expected_revision: 3, model: "Item", record_id: recordId },
+    "unstage_delete",
   ],
   unstage: [
     {
@@ -306,6 +334,10 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
         };
       case "entries":
         return { revision: 3, entries: [], has_more: false, next: null };
+      case "stage_delete":
+        return { revision: 4, deletion };
+      case "unstage_delete":
+        return { revision: 4, removed: [{ model_id: "item", record_id: recordId }] };
       case "create":
         return { revision: 1, session_id: input.session_id };
       case "save_request":

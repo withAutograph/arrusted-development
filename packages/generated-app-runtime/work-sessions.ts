@@ -13,7 +13,7 @@ export type WorkJson =
   | readonly WorkJson[]
   | { readonly [key: string]: WorkJson };
 export type WorkTarget = { model_id: string; record_id: string; field_id: string };
-type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
+export type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
 /** One staged entry per target field, with its provenance. */
 export type WorkChange = WorkTarget & {
   value: FieldValue | null;
@@ -45,6 +45,8 @@ export type WorkChange = WorkTarget & {
 };
 /** A staged record deletion, annotated against the current canonical version. */
 export type WorkDeletion = z.infer<typeof deletionSchema>;
+/** A deletion in the narrow work-session read. */
+export type WorkDeletionSummary = z.infer<typeof deletionSummarySchema>;
 /** Rule parameters are typed values, referenced by `{ type: "parameter" }` nodes. */
 export type WorkRuleParameter = Extract<
   FieldValue,
@@ -148,6 +150,11 @@ export type WorkSessionRequest =
       note?: string;
     })
   | (Edit & { operation: "unstage" } & WorkTarget)
+  | (Guard & {
+      operation: "stage_delete";
+      /** Plain text, at most 200 characters: why this record should be removed. */
+      note?: string;
+    } & WorkRecordTarget)
   /** Undo one pending record deletion at the inspected session revision. */
   | (Guard & { operation: "unstage_delete" } & WorkRecordTarget)
   | (Edit & { operation: "discard_source"; source: "user" | "agent" })
@@ -254,9 +261,11 @@ type WorkMutationResult<R extends WorkSessionRequest> = R extends {
                     change_set: AppliedChangeSet | null;
                     cleared: true;
                   }
-                : R extends { operation: "unstage_delete" }
-                  ? { revision: number; removed: WorkRecordTarget[] }
-                  : { revision: number };
+                : R extends { operation: "stage_delete" }
+                  ? { revision: number; deletion: WorkRecordTarget | null }
+                  : R extends { operation: "unstage_delete" }
+                    ? { revision: number; removed: WorkRecordTarget[] }
+                    : { revision: number };
 export interface WorkSessionClient {
   request<const R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>>;
 }
@@ -316,6 +325,16 @@ const deletionSchema = z.object({
   current_version: workUuidSchema.nullable(),
   gone: z.literal("record_gone").optional(),
 });
+const deletionSummarySchema = deletionSchema.pick({
+  model_id: true,
+  record_id: true,
+  as_of: true,
+  source: true,
+  turn_id: true,
+  note: true,
+  stale: true,
+  gone: true,
+});
 const recordTargetSchema = z.object({ model_id: z.string().min(1), record_id: workUuidSchema });
 const targetSchema = recordTargetSchema.extend({ field_id: z.string().min(1) }).passthrough();
 const revisionSchema = z.number().int().nonnegative();
@@ -345,6 +364,11 @@ const sessionSchema = z
   .passthrough();
 const sessionWithoutOverlaySchema = sessionSchema.extend({ overlay: z.never().optional() });
 const sessionHeaderSchema = sessionWithoutOverlaySchema.extend({ deletions: z.never().optional() });
+const workDeletionsSchema = z.object({
+  revision: revisionSchema,
+  deletions: z.array(deletionSummarySchema).default([]),
+  overlay: z.never().optional(),
+});
 
 /** Whether a request is a last-write-wins edit (no revision, no request id). */
 export function isWorkEdit(
@@ -364,6 +388,26 @@ export function workSessionCapability(input: WorkSessionRequest): string {
       return "work_session.get_without_overlay";
   }
   return `work_session.${input.operation}`;
+}
+
+/** Read pending deletions at one revision using only the deletion read capability. */
+export async function readWorkDeletions(
+  context: DataContext,
+  schemaVersion: string,
+  sessionId: string,
+): Promise<{ revision: number; deletions: WorkDeletionSummary[] }> {
+  await context.authorize("work_session.read_deletions");
+  return context.transaction(async (db) => {
+    const result = await db.call("kernel_work_session", {
+      operation: "get",
+      session_id: sessionId,
+      overlay: false,
+      include_deletions: true,
+      schema_version: schemaVersion,
+    });
+    const { revision, deletions } = workDeletionsSchema.parse(result);
+    return { revision, deletions };
+  });
 }
 
 /** Context binds tenant and actor. Request JSON cannot replace either authority. */
@@ -462,6 +506,10 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
       .parse(result);
   if (operation === "create" || operation === "duplicate")
     return z.object({ revision: revisionSchema, session_id: workUuidSchema }).parse(result);
+  if (operation === "stage_delete")
+    return z
+      .object({ revision: revisionSchema, deletion: recordTargetSchema.nullable() })
+      .parse(result);
   if (operation === "unstage_delete")
     return z
       .object({ revision: revisionSchema, removed: z.array(recordTargetSchema) })

@@ -113,6 +113,23 @@ export const entry = (fieldId: string, value: unknown) => ({
   updated_at: "2026-10-28T00:00:00Z",
 });
 
+export const deletion = {
+  model_id: "item",
+  record_id: recordId,
+  base_version: versionId,
+  as_of: header.as_of,
+  source: "agent",
+  actor_id: "human",
+  author_principal: "agent",
+  author_kind: "agent",
+  turn_id: "00000000-0000-4000-8000-0000000000a1",
+  note: "Duplicate item",
+  created_at: "2026-10-28T00:00:00Z",
+  updated_at: "2026-10-28T00:00:00Z",
+  stale: false,
+  current_version: versionId,
+} as const;
+
 export type Call = { operation: string; input: Record<string, unknown> };
 
 /** A DataContext whose kernel answers from `respond`; records every call and capability. */

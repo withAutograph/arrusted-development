@@ -1334,12 +1334,23 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     approver: "approver",
     viewer: "viewer",
   });
-  await expect(context.authorize("work_session.stage")).resolves.toBeUndefined();
+  const deletionWrites = ["work_session.stage_delete", "work_session.unstage_delete"];
+  for (const capability of ["work_session.stage", ...deletionWrites])
+    await expect(context.authorize(capability)).resolves.toBeUndefined();
+  await expect(context.authorize("work_session.get")).rejects.toThrow("authorization_denied");
   assigned = ["viewer"];
-  for (const capability of ["item.list", "work_session.list", "work_session.create"])
+  for (const capability of [
+    "item.list",
+    "work_session.list",
+    "work_session.create",
+    "work_session.get_without_overlay",
+    "work_session.read_deletions",
+  ])
     await expect(context.authorize(capability)).resolves.toBeUndefined();
   for (const capability of [
+    "work_session.get",
     "work_session.stage",
+    ...deletionWrites,
     "work_session.update",
     "work_session.thread_reply",
     "work_session.save_request",
