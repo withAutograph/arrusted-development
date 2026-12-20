@@ -91,10 +91,12 @@ hosted proof.
 
 Mise exposes the same app-owned commands from the repository root:
 `mise //app:compile`, `mise //app:dev`, `mise //app:build`,
-`mise //app:migrate`, `mise //app:migrate:undo`, and
-`mise //app:migrate:rehearse`, and `mise //app:records:import`. All four owner
-commands use `MIGRATION_DATABASE_URL` for the target connection. Apply and
-rehearsal also require `APP_DATABASE_URL`; omission is refused before migration.
+`mise //app:migrate`, `mise //app:migrate:undo -- --accept-data-loss`,
+`mise //app:migrate:rehearse`, and `mise //app:records:import`. Review the
+[undo procedure](../.agents/skills/deploy/references/undo.md) before confirming a
+snapshot restore. The migration commands use `MIGRATION_DATABASE_URL` for the
+target connection. Apply and rehearsal also require `APP_DATABASE_URL`;
+omission is refused before migration.
 For rehearsal, point both URLs at the disposable database and supply
 `PRODUCTION_APP_DATABASE_URL` only for the production-target isolation check.
 `AUTH_DATABASE_URL` is optional. Rehearsal refuses the production target and

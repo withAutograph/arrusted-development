@@ -170,6 +170,8 @@ export type MigrationInput = {
   compilerBinary?: string;
   /** Explicit opt-in required before archiving/retiring existing models, fields, enum options, custom fields, or change types. */
   allowRetire?: boolean;
+  /** Required on undo() to confirm that newer data may be lost. */
+  acceptDataLoss?: boolean;
   /** Required on undo() when multiple app auth schemas share the database. */
   force?: boolean;
   runtimeLogins?: { role: string; password: string }[];
@@ -1515,6 +1517,14 @@ async function bindRuntime(
 export async function undo(
   input: MigrationInput,
 ): Promise<{ sourceCommit: string; sourceDirty: boolean }> {
+  if (input.acceptDataLoss !== true) {
+    throw new Error(
+      "Undo restores the pre-migration snapshot and can discard later writes to app records in public. " +
+        "With NEON_UNDO_MODE=branch_restore the entire branch is restored. " +
+        "Prefer a forward migration to keep later writes. To proceed, pause and drain writers, verify a recoverable copy of the current database and matching code for the restored release, and verify reads before resuming writes. " +
+        "Confirm with --accept-data-loss (acceptDataLoss: true in the undo API).",
+    );
+  }
   return locked(input, async (client, url) => {
     const applied = await records(client, await installedLedger(client));
     const current = applied.at(-1);
@@ -1709,12 +1719,15 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
   try {
     let allowRetire = false;
     let force = false;
+    let acceptDataLoss = false;
     const positional: string[] = [];
     for (const arg of rawArgs) {
       if (arg === "--allow-retire") {
         allowRetire = true;
       } else if (arg === "--force") {
         force = true;
+      } else if (arg === "--accept-data-loss") {
+        acceptDataLoss = true;
       } else if (arg.startsWith("-")) {
         throw new Error(`Unknown migration option: ${arg}`);
       } else {
@@ -1729,12 +1742,13 @@ export async function runMigrateScript(rawArgs: string[] = process.argv.slice(2)
     if (!databaseUrl) throw new Error("MIGRATION_DATABASE_URL is required.");
     if (command === "undo") {
       if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
-      const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
+      const result = await undo({ databaseUrl, acceptDataLoss, force });
       console.log(
-        `Database and applied-schema record restored. Revert the schema source to ${result.sourceCommit}.${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""}`,
+        `Database and applied-schema record restored. Revert the schema source to ${result.sourceCommit}.${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""} Verify reads before resuming writes.`,
       );
     } else if (command === "rehearse" || command === "apply") {
       if (force) throw new Error("--force is only valid with undo.");
+      if (acceptDataLoss) throw new Error("--accept-data-loss is only valid with undo.");
       if (!process.env.APP_DATABASE_URL?.trim())
         throw new Error("APP_DATABASE_URL is required (separate restricted runtime login).");
       const input: MigrationInput = {

@@ -64,7 +64,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
         "  arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]",
         "  arrusted migrate [apply] [--release <dir>] [--allow-retire]",
         "    ARRUSTED_IDENTITY=app uses app-managed identity (default: better-auth)",
-        "  arrusted migrate:undo [--force]",
+        "  arrusted migrate:undo --accept-data-loss [--force]",
+        "  arrusted migrate undo --accept-data-loss [--force]",
         "  arrusted migrate:rehearse [--release <dir>] [--allow-retire]",
         "  arrusted auth people <add|reset-password|reset-link|remove> <email> [options]",
       ].join("\n"),
@@ -174,6 +175,7 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   let explicitRelease = false;
   let allowRetire = false;
   let force = false;
+  let acceptDataLoss = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i]!;
@@ -189,6 +191,8 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
       allowRetire = true;
     } else if (arg === "--force") {
       force = true;
+    } else if (arg === "--accept-data-loss") {
+      acceptDataLoss = true;
     } else if (arg === "--release" && rest[i + 1] && !rest[i + 1]!.startsWith("--")) {
       releaseDirectory = path.resolve(process.cwd(), rest[i + 1]!);
       explicitRelease = true;
@@ -206,14 +210,17 @@ export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promis
   if (mode === "undo") {
     if (allowRetire) throw new Error("--allow-retire is not valid with undo.");
     if (explicitRelease) throw new Error("--release is not valid with undo.");
-    const result = await undo({ databaseUrl, ...(force ? { force: true } : {}) });
+    const result = await undo({ databaseUrl, acceptDataLoss, force });
     console.log(
-      `Database and applied-schema record restored (source commit ${result.sourceCommit}).`,
+      `Database and applied-schema record restored (source commit ${result.sourceCommit}).${result.sourceDirty ? " That build included uncommitted schema edits; restore those source files too." : ""} Use the matching code and verify reads before resuming writes.`,
     );
     return;
   }
   if (force) {
     throw new Error("--force is only valid with undo.");
+  }
+  if (acceptDataLoss) {
+    throw new Error("--accept-data-loss is only valid with undo.");
   }
 
   const appDatabaseUrl = process.env.APP_DATABASE_URL?.trim() || undefined;

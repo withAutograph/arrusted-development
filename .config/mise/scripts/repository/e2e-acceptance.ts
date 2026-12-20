@@ -740,7 +740,10 @@ export async function runAcceptanceScenario(
       );
 
       // Undo v2 -> v1 and verify v1 imported records survived intact (ids + field values)
-      runCommand("bun", ["run", "migrate:undo"], { cwd: appDir, env: appEnv });
+      runCommand("bun", ["run", "migrate:undo", "--accept-data-loss"], {
+        cwd: appDir,
+        env: appEnv,
+      });
       const v2AfterUndo = queryRuntimeModelState(
         appDir,
         stateScriptPath,
