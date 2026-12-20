@@ -43,6 +43,7 @@ export function RecordEntry({
     input: RecordImport;
     revision: string;
     mode: "mainline" | "draft";
+    saveUncertain?: true;
   } | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -55,13 +56,6 @@ export function RecordEntry({
     setReview(null);
     setMessage("");
     setError("");
-  }
-  function fail(error: unknown) {
-    setError(
-      error instanceof Error
-        ? error.message
-        : "Could not complete the request. Retry the same Save if its result is uncertain.",
-    );
   }
   function preview() {
     resetReview();
@@ -91,7 +85,7 @@ export function RecordEntry({
         setModelId(input.model);
         setReview({ input: result.input, revision: result.schemaRevisionId, mode });
       } catch (error) {
-        fail(error);
+        setError(error instanceof Error ? error.message : "Could not preview the records.");
       }
     });
   }
@@ -99,21 +93,24 @@ export function RecordEntry({
     if (!review) return;
     setError("");
     startTransition(async () => {
+      let result: Awaited<ReturnType<typeof saveRecords>>;
       try {
-        const result = await saveRecords(review.input, review.mode, review.revision);
-        if ("error" in result) {
-          setError(result.error);
-          return;
-        }
-        setMessage(
-          `${result.count} row${result.count === 1 ? "" : "s"} ${review.mode === "draft" ? "saved as drafts for review" : "saved"}. Change ${result.changeSetId}.`,
-        );
-        setReview(null);
-        setValues({});
-        router.refresh();
+        result = await saveRecords(review.input, review.mode, review.revision);
       } catch (error) {
-        fail(error);
+        setReview({ ...review, saveUncertain: true });
+        setError(error instanceof Error ? error.message : "");
+        return;
       }
+      if ("error" in result) {
+        setError(result.error);
+        return;
+      }
+      setMessage(
+        `${result.count} row${result.count === 1 ? "" : "s"} ${review.mode === "draft" ? "saved as drafts for review" : "saved"}. Change ${result.changeSetId}.`,
+      );
+      setReview(null);
+      setValues({});
+      router.refresh();
     });
   }
   const hostControlsDisabled = pending || review !== null || importerLocked;
@@ -298,17 +295,36 @@ export function RecordEntry({
             </table>
           </div>
           <button type="button" className="primary" disabled={pending} onClick={save}>
-            {pending ? "Saving…" : review.mode === "draft" ? "Save drafts" : "Apply records"}
+            {pending
+              ? "Saving…"
+              : review.saveUncertain
+                ? "Retry same save"
+                : review.mode === "draft"
+                  ? "Save drafts"
+                  : "Apply records"}
           </button>{" "}
-          <button type="button" disabled={pending} onClick={() => setReview(null)}>
+          <button
+            type="button"
+            disabled={pending || review.saveUncertain}
+            onClick={() => setReview(null)}
+          >
             Back to editing
           </button>
         </section>
       ) : null}
       {pending && !review ? <p role="status">Checking records…</p> : null}
-      {error ? (
+      {error || review?.saveUncertain ? (
         <p role="alert" className="error">
           {error}
+          {review?.saveUncertain ? (
+            <>
+              {error ? " " : null}
+              The rows may already have been saved. Retry the same save to avoid duplicates.{" "}
+              {review.mode === "draft"
+                ? "Check Canvas for the drafts before reloading to start over."
+                : "Check the destination table at the previewed effective date before reloading to start over."}
+            </>
+          ) : null}
         </p>
       ) : null}
       {message ? <p role="status">{message}</p> : null}
