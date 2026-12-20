@@ -531,7 +531,15 @@ describe("usePublished: sourceKinds order swap does not trigger spurious reload 
       expect(client.postJson).toHaveBeenCalledWith(
         "/api/activity",
         expect.objectContaining({
-          source_kinds: ["agent", "human", "job", "revert", "service", "user", "work_session"],
+          source_kinds: [
+            "agent",
+            "builder-import",
+            "human",
+            "integration",
+            "revert",
+            "user",
+            "work_session",
+          ],
         }),
       );
     });

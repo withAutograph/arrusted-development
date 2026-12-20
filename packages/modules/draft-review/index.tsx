@@ -179,7 +179,6 @@ export type DraftReviewController = {
   // the number of distinct proposals awaiting a decision.
   draftsCount: number;
   publishedCount: number;
-  publishedLimit?: number;
   rejectedCount: number;
   // Hide unknown history counts only for opt-in consumers.
   deferHistory?: boolean;
@@ -222,7 +221,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     primaryModel,
     defaultChangeTypeId,
     publishedSourceKinds,
-    publishedLimit = 25,
+    publishedLimit,
     models,
     cardPerDraft,
     compactActions = false,
@@ -503,7 +502,6 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     cards,
     draftsCount,
     publishedCount,
-    publishedLimit: Math.min(publishedLimit, 100),
     rejectedCount,
     deferHistory,
     pendingDrafts,
@@ -666,12 +664,6 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           />
         ) : (
           <div className="grid gap-[var(--space-3)]">
-            {controller.tab === "published" &&
-              controller.published.data.length >= (controller.publishedLimit ?? 25) && (
-                <Typography variant="body" tone="secondary">
-                  Showing the latest {controller.published.data.length} published changes.
-                </Typography>
-              )}
             {controller.cards.map((card) => (
               <CardView
                 key={card.key}

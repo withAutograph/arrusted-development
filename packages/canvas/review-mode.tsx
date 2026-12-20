@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
-import { SegmentedControl } from "@autograph/components";
+import { SegmentedControl, Typography } from "@autograph/components";
 import {
   DraftReviewSurface,
   useDraftReview,
@@ -26,6 +26,8 @@ export type CanvasMode = "work" | "review";
  * its request bodies, which the canvas host ignores.
  */
 const REVIEW_SCOPE = { appId: "canvas", customerId: "canvas" };
+const PUBLISHED_LIMIT = 25;
+
 /**
  * The review module's controller over the host's drafts transport, scoped to
  * the session's models: one card per draft (two drafts touching the same
@@ -53,6 +55,7 @@ export function useReview(
     primaryModel: modelIds[0] ?? client.definition.models[0]?.id ?? "",
     // No change types: no type filter and no type pill.
     defaultChangeTypeId: "",
+    publishedLimit: PUBLISHED_LIMIT,
     models: modelIds.length === 0 ? undefined : modelIds,
     cardPerDraft: true,
     // Every Save is a draft: pending and rejected drafts always have their tabs.
@@ -190,6 +193,13 @@ export function ReviewSurface({
       <DraftReviewSurface
         authorLabel={(actorId) => drafts.authorName?.(actorId)}
         controller={controller}
+        filterBarTrailing={
+          controller.tab === "published" && controller.published.data.length === PUBLISHED_LIMIT ? (
+            <Typography variant="body" tone="secondary">
+              Latest {PUBLISHED_LIMIT} changes
+            </Typography>
+          ) : undefined
+        }
         emptyStateDrafts={{
           title: "No drafts to review",
           body: "Drafts saved from canvas sessions show here.",

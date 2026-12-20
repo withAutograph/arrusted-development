@@ -181,6 +181,23 @@ describe("Review mode", () => {
     expect(diffs[0]![1]).toMatchObject({ change_set_id: visible });
   });
 
+  it("labels a full Published page without claiming it is the complete history", async () => {
+    const memory = approveMemory();
+    for (let i = 0; i < 26; i++) {
+      const id = memory.seedDraft({
+        actorId: authors.ravi,
+        sessionId: "published",
+        changes: [change(1, "f_estimate", { type: "number", value: String(200 + i) })],
+      });
+      memory.seedApproval(id);
+    }
+    mount(memory);
+    fireEvent.click(await review());
+    fireEvent.click(await screen.findByRole("radio", { name: /^Published/ }));
+    expect(await screen.findByText("Latest 25 changes")).toBeTruthy();
+    expect(cards()).toHaveLength(25);
+  });
+
   it("lists published changes in Review; only an approver reverts", async () => {
     for (const canApprove of [true, false]) {
       const memory = approveMemory(canApprove);

@@ -15,7 +15,15 @@ import type { DraftsLoadState } from "./useDrafts";
 import { useReviewLoad } from "./useReviewLoad";
 
 // Business writes, including the historical human-source spelling. Omit installer seeds.
-const DEFAULT_SOURCE_KINDS = ["user", "human", "agent", "work_session", "service", "job", "revert"];
+const DEFAULT_SOURCE_KINDS = [
+  "user",
+  "human",
+  "agent",
+  "work_session",
+  "integration",
+  "builder-import",
+  "revert",
+];
 
 export function usePublished(args: {
   client: KernelClient;
