@@ -187,6 +187,15 @@ describe("draft-review canvas options", () => {
     expect(document.body.textContent).not.toContain("f_budget");
   });
 
+  it("counts a multi-record draft once in the one-card-per-draft layout", async () => {
+    const proposal = diff(1, "m_project", "f_budget", "120000");
+    proposal.records.push({ ...proposal.records[0]!, record_id: "another-project" });
+    mount(fakeClient({ 1: proposal }), { config: { cardPerDraft: true } });
+    await screen.findByRole("radio", { name: "Drafts (3)" });
+    expect(cards()).toHaveLength(3);
+    expect(screen.getByText("m_project:another-project")).toBeTruthy();
+  });
+
   it("labels every model's columns one card per draft with no scope", async () => {
     mount(fakeClient(), { config: { cardPerDraft: true } });
     await waitFor(() => expect(cards()).toHaveLength(3));
@@ -462,7 +471,8 @@ describe("draft-review canvas options", () => {
         },
       });
 
-      await screen.findByRole("radio", { name: "Drafts (4)" });
+      // Three decisions across four rows in two cards.
+      await screen.findByRole("radio", { name: "Drafts (3)" });
       const [wholeChange, singleRows] = cards();
       expect(cards()).toHaveLength(2);
       const whole = within(wholeChange!);

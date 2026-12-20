@@ -166,8 +166,8 @@ export type DraftReviewController = {
   // (e.g. count-only views).
   cards: ReadonlyArray<ApprovalCard>;
   // Counts per tab (pre-type-filter): records, or drafts with
-  // `cardPerDraft`. Used by the filter-bar's segmented control labels
-  // ("Drafts (3)").
+  // `cardPerDraft`. The Drafts tab always displays `pendingDrafts`,
+  // the number of distinct proposals awaiting a decision.
   draftsCount: number;
   publishedCount: number;
   rejectedCount: number;
@@ -584,7 +584,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
         <FilterBar
           tab={controller.tab}
           onTabChange={controller.setTab}
-          draftsCount={controller.draftsTab ? controller.draftsCount : null}
+          draftsCount={controller.draftsTab ? controller.pendingDrafts : null}
           publishedCount={
             controller.deferHistory && !controller.published.loaded
               ? null
