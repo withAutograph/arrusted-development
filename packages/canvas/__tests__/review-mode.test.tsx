@@ -414,6 +414,89 @@ describe("Review mode", () => {
     expect(card!.textContent).not.toContain(missingProjectId);
   });
 
+  it("loads both sides of related-record lists using each source model's target", async () => {
+    const links = (...ids: string[]) => ({
+      type: "relation_list" as const,
+      value: ids.map((id) => ({ type: "record_id" as const, value: id })),
+    });
+    const definition = {
+      ...canvasDefinition,
+      models: canvasDefinition.models.map((model) => ({
+        ...model,
+        fields: [
+          ...model.fields,
+          {
+            id: "f_members",
+            name: "members",
+            label: "Members",
+            type: "relation_list",
+            target_model: model.id === "m_project" ? "m_person" : "m_project",
+            required: false,
+            readOnly: false,
+          },
+        ],
+      })),
+    };
+    const rows = gridRows(3);
+    const missingPerson = personId(7);
+    const memory = createMemoryCanvasClient({
+      definition,
+      rows: {
+        m_project: rows.m_project!.map((row) =>
+          row.id === projectId(3)
+            ? { ...row, values: { ...row.values, f_members: links(personId(1), personId(5)) } }
+            : row,
+        ),
+        m_person: rows.m_person!.map((row) =>
+          row.id === personId(2)
+            ? { ...row, values: { ...row.values, f_members: links(projectId(1)) } }
+            : row,
+        ),
+      },
+      session: { id: sessionId, title: "Q4 planning", as_of: "2026-10-01" },
+      drafts: { canApprove: true },
+    });
+    memory.seedDraft({
+      actorId: authors.ravi,
+      changes: [
+        change(3, "f_members", links(personId(5), missingPerson)),
+        {
+          model_id: "m_person",
+          record_id: personId(2),
+          field_id: "f_members",
+          value: links(),
+        },
+      ],
+    });
+    const list = vi.spyOn(memory.client.data, "list");
+
+    mount(memory);
+    fireEvent.click(await review());
+    const projectRow = await screen.findByRole("row", { name: /Data warehouse refresh/ });
+    const personRow = await screen.findByRole("row", { name: /Daniel Reyes/ });
+    await within(projectRow).findByRole("cell", {
+      name: "Maya Okafor, Hannah Weiss → Hannah Weiss, a Person record",
+    });
+    await within(personRow).findByRole("cell", { name: "Billing migration → ·" });
+
+    const personReads = list.mock.calls.filter(
+      ([model, request]) => model === "m_person" && request.where?.[0]?.op === "in",
+    );
+    expect(personReads).toHaveLength(1);
+    expect(personReads[0]![1]).toMatchObject({
+      asOf: "2026-10-01",
+      where: [
+        {
+          field: "id",
+          op: "in",
+          value: [personId(1), personId(2), personId(5), missingPerson],
+        },
+      ],
+    });
+    expect(personReads[0]![1].work).toBeUndefined();
+    expect(projectRow.textContent).not.toContain(missingPerson);
+  });
+
   it("hears drafts saved and discarded elsewhere while it is open", async () => {
     const memory = approveMemory();
     const { mei } = seedDrafts(memory);
