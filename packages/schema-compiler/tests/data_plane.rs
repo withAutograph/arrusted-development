@@ -535,6 +535,74 @@ fn generated_work_sessions_are_platform_capabilities() {
     assert!(documentation.contains("work: { sessionId }"));
 }
 
+fn generated_total_fixture(
+    derived_id: &str,
+    public_name: Option<&str>,
+) -> schema_compiler::CompiledManifest {
+    let mut stored = json!({"id": "custom_total", "label": "Stored total", "type": "number"});
+    if let Some(name) = public_name {
+        stored["name"] = json!(name);
+    }
+    compile_manifest_json(
+        &json!({
+            "app_id": "inventory", "customer_id": "tenant", "version": "v1",
+            "models": [{
+                "id": "line_item", "kind": "entity", "label": "Line item",
+                "fields": [stored],
+                "derived_fields": [{
+                    "id": derived_id, "label": "Derived total", "type": "number",
+                    "expression": {"type": "field", "field": "custom_total"}
+                }]
+            }]
+        })
+        .to_string(),
+    )
+    .expect("compile neutral schema")
+}
+
+#[test]
+fn generated_field_collision_identifies_both_ids_even_with_a_public_name() {
+    for public_name in [None, Some("storedTotal")] {
+        let error =
+            data_plane::compile(&generated_total_fixture("total", public_name)).unwrap_err();
+        for expected in [
+            "data field symbol collision: line_item.customTotal",
+            "declared field `custom_total` and derived field `total`",
+            "prefix custom and derived fields with `custom`",
+            "before applying public `name` or `aliases`",
+            "Give the new field an ID that generates a distinct client name",
+            "Keep existing stored IDs",
+        ] {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+}
+
+#[test]
+fn distinct_generated_fields_keep_their_names_and_the_original_read_alias() {
+    let generated = data_plane::compile(&generated_total_fixture(
+        "computed_total",
+        Some("storedTotal"),
+    ))
+    .unwrap();
+    let fields = generated["manifest"]["models"][0]["fields"]
+        .as_array()
+        .unwrap();
+    let by_name = |name: &str| fields.iter().find(|field| field["name"] == name).unwrap();
+    assert_eq!(by_name("storedTotal")["id"], "custom_total");
+    assert_eq!(by_name("customTotal")["id"], "custom_total");
+    assert_eq!(by_name("customTotal")["aliasOf"], "storedTotal");
+    assert_eq!(by_name("customTotal")["readOnly"], true);
+    assert_eq!(by_name("customComputedTotal")["id"], "computed_total");
+    assert_eq!(by_name("customComputedTotal")["readOnly"], true);
+}
+
+#[test]
+fn existing_reserved_generated_name_collision_is_preserved() {
+    let error = data_plane::compile(&generated_total_fixture("fields", None)).unwrap_err();
+    assert_eq!(error, "data field symbol collision: line_item.customFields");
+}
+
 #[test]
 fn renamed_field_keeps_storage_identity_and_real_read_aliases() {
     let mut compiled = fixture();
