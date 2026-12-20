@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -208,6 +209,11 @@ function packLocalTarballs(tarballDir: string): PackedTarballs {
     );
   }
   mkdirSync(tarballDir, { recursive: true });
+  if (readdirSync(tarballDir).some((entry) => entry.endsWith(".tgz"))) {
+    throw new Error(
+      `Acceptance tarball directory already contains archives: ${tarballDir}. Use a fresh directory.`,
+    );
+  }
   const schemaCompilerBinary = resolveRepoSchemaCompiler(repoRoot);
   const cueBinary = runCommand("which", ["cue"], { cwd: repoRoot }).trim();
 
@@ -825,7 +831,8 @@ export async function runAllAcceptanceScenarios(
   }
 
   const scratchRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "arrusted-e2e-acceptance-")));
-  const tarballDir = path.join(scratchRoot, "tarballs");
+  const tarballDir =
+    process.env.ARRUSTED_ACCEPTANCE_TARBALL_DIR?.trim() || path.join(scratchRoot, "tarballs");
 
   try {
     console.log("Packing local arrusted and host CLI tarballs...");
