@@ -1751,7 +1751,7 @@ declare
   peer_model_id text; peer_groups_by_version jsonb; peer_groups text[];
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
   active_revision_id bigint; written_fields_by_record jsonb;
-  current_active_schema jsonb; active_model jsonb; immutable_baseline_row jsonb; immutable_violation_field text;
+  current_active_schema jsonb; active_model jsonb;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
@@ -2008,7 +2008,12 @@ begin
 
   -- Enforce the currently active schema's write-once (`mutable: false`) fields
   -- before promoting a draft staged under an earlier revision.
-  if current_active_schema is not null then
+  <<validate_write_once>>
+  declare
+    immutable_baseline_row jsonb;
+    immutable_violation_field text;
+  begin
+    exit validate_write_once when current_active_schema is null;
     for item in
       select value from jsonb_array_elements(draft_rows)
       order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id'
@@ -2059,7 +2064,7 @@ begin
         end if;
       end if;
     end loop;
-  end if;
+  end validate_write_once;
 
   applied_order := nextval('change_set_lifecycle_order_seq');
   update change_set set status='mainline', applied_order=kernel_draft_api.applied_order, applied_at=now()
