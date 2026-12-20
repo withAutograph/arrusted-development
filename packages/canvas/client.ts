@@ -156,9 +156,8 @@ export type CanvasDraftThreads = {
 
 /**
  * What the host gives the canvas for drafts: the review module's transport,
- * whether this user approves, and the threads a draft carries from Save.
- * Every member reads every saved draft, its threads and its author, and
- * replies on any thread.
+ * its discussion and approval permissions, and the threads a draft carries
+ * from Save.
  */
 export type CanvasDrafts = {
   /**
@@ -173,6 +172,8 @@ export type CanvasDrafts = {
    * mode show Publish, Discard and Revert.
    */
   canApprove: boolean;
+  /** Whether to show draft discussion actions. Defaults to true when omitted. */
+  canDraft?: boolean;
   /** A draft author's display name from their actor id, when the host knows it. */
   authorName?: (actorId: string) => string | undefined;
   /** The host supports decision metadata on published and rejected diffs. */

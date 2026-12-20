@@ -18,9 +18,8 @@ import type { CanvasSession } from "./use-canvas-session";
 type NamesSession = Pick<CanvasSession, "session" | "generation">;
 
 /**
- * One thread a draft carries: where it is, its messages, a reply box and,
- * for its author or an approver (`onResolve`), Resolve. The same message
- * list and reply box as a session thread's popover.
+ * One thread a draft carries: where it is, its messages, and discussion
+ * actions when the host allows them.
  */
 export function DraftThread({
   thread,
@@ -33,7 +32,8 @@ export function DraftThread({
   place: { surface: string; scope?: string };
   /** The reply box opens from a Reply button, for narrow panes. */
   compact?: boolean;
-  onReply: (text: string) => Promise<void>;
+  /** Absent when this user may not reply. */
+  onReply?: (text: string) => Promise<void>;
   /** Absent when this user may not resolve the thread. */
   onResolve?: () => Promise<void>;
 }) {
@@ -71,7 +71,7 @@ export function DraftThread({
             </span>
           )}
         </div>
-        {replying ? null : (
+        {onReply === undefined || replying ? null : (
           <Button intent="ghost" size="xs" onClick={() => setReplying(true)}>
             Reply
           </Button>
@@ -88,7 +88,7 @@ export function DraftThread({
           </Button>
         )}
       </header>
-      <ThreadMessages thread={thread} />
+      <ThreadMessages canReply={onReply !== undefined} thread={thread} />
       {failure === null ? null : (
         <p
           className="m-[var(--space-0)] text-[length:var(--text-caption)] text-[var(--color-status-danger)]"
@@ -97,7 +97,7 @@ export function DraftThread({
           {failure}
         </p>
       )}
-      {replying ? (
+      {replying && onReply !== undefined ? (
         <ThreadReply
           busy={busy === "reply"}
           onSend={(text) => void run("reply", () => onReply(text))}
@@ -107,8 +107,9 @@ export function DraftThread({
   );
 }
 
-/** A list of one draft's threads, each with replies and a reply box. */
+/** A list of one draft's threads, each with the available discussion actions. */
 function DraftThreadList({
+  canDraft = true,
   client,
   compact,
   threads,
@@ -117,6 +118,7 @@ function DraftThreadList({
   onReply,
   onResolve,
 }: {
+  canDraft?: boolean;
   client: CanvasClient;
   threads: readonly CanvasThread[];
   recordName: RecordName;
@@ -134,8 +136,8 @@ function DraftThreadList({
           key={thread.id}
           place={threadPlace(thread, client.definition, recordName, unitTitle)}
           thread={thread}
-          onReply={(text) => onReply(thread.id, text)}
-          onResolve={onResolve === undefined ? undefined : () => onResolve(thread.id)}
+          onReply={canDraft ? (text) => onReply(thread.id, text) : undefined}
+          onResolve={canDraft && onResolve !== undefined ? () => onResolve(thread.id) : undefined}
         />
       ))}
     </div>
@@ -186,8 +188,8 @@ function useLiveReload(
 /**
  * A draft card's threads in Review mode: read when the card shows, re-read
  * after each reply or resolve and when anyone's reply reaches the events
- * stream. Every member replies; Resolve shows for the draft's author or an
- * approver, as the host says. Nothing shows for a draft with no threads.
+ * stream. Writers may reply. Resolve also requires the host's per-draft
+ * permission. Nothing shows for a draft with no threads.
  */
 export function DraftCardThreads({
   client,
@@ -266,6 +268,7 @@ export function DraftCardThreads({
           {threads.length === 1 ? "1 comment" : `${threads.length} comments`}
         </h3>
         <DraftThreadList
+          canDraft={drafts.canDraft}
           client={client}
           recordName={recordName}
           threads={threads}
@@ -401,6 +404,7 @@ export function SessionDraftThreads({
             ) : null}
           </div>
           <DraftThreadList
+            canDraft={drafts.canDraft}
             client={client}
             compact
             recordName={recordName}

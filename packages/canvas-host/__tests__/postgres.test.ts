@@ -465,6 +465,7 @@ async function roundTrip(app: InstalledApp) {
   page(colleague);
   assert.deepEqual(await host.viewer(), {
     canApprove: false,
+    canDraft: true,
     authors: true,
   });
   // The author lists the drafts their session saved; nobody else does.
@@ -568,6 +569,7 @@ async function roundTrip(app: InstalledApp) {
   // Protected mode has no author-name source, so the browser never asks.
   assert.deepEqual(await host.viewer(), {
     canApprove: true,
+    canDraft: true,
     authors: true,
   });
   as(boss);
@@ -1100,6 +1102,7 @@ async function canvasApi(app: InstalledApp) {
   assert.equal((await call("agent-token", { call: "viewer" })).status, 401);
   assert.deepEqual(await value("canvas-person", { call: "viewer" }), {
     canApprove: false,
+    canDraft: true,
     authors: true,
   });
   assert.equal(

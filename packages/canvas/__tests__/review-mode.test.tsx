@@ -887,6 +887,46 @@ describe("Review mode", () => {
   });
 });
 
+describe("Draft discussion permissions", () => {
+  it.each([false, true])("preserves discussion with canDraft=%s", async (canDraft) => {
+    const memory = approveMemory(false);
+    memory.seedDraft({
+      actorId: authors.hana,
+      sessionId,
+      changes: [change(2, "f_status", { type: "enum", value: "done" })],
+      threads: [
+        {
+          id: ownThreadId,
+          anchor: { unit_id: unitIds.grid, model_id: "m_project", record_id: projectId(2) },
+          messages: [{ actor_id: authors.ravi, message: "Where is the sign-off?" }],
+        },
+      ],
+    });
+    mount({
+      ...memory,
+      client: { ...memory.client, drafts: { ...memory.client.drafts!, canDraft } },
+    });
+    fireEvent.click(await review());
+    const reviewThread = within(
+      await screen.findByRole("region", { name: "Comments on this draft" }),
+    );
+    await reviewThread.findByText("Where is the sign-off?");
+    expect(Boolean(reviewThread.queryByRole("textbox", { name: "Reply" }))).toBe(canDraft);
+    expect(Boolean(reviewThread.queryByRole("button", { name: "Resolve" }))).toBe(canDraft);
+
+    fireEvent.click(modeRadio("Work"));
+    fireEvent.click(await screen.findByRole("button", { name: /^Comments/ }));
+    const sessionThreads = within(await screen.findByRole("region", { name: "On your drafts" }));
+    await sessionThreads.findByText("Where is the sign-off?");
+    expect(Boolean(sessionThreads.queryByRole("button", { name: "Reply" }))).toBe(canDraft);
+    expect(Boolean(sessionThreads.queryByRole("button", { name: "Resolve" }))).toBe(canDraft);
+    if (canDraft) {
+      fireEvent.click(sessionThreads.getByRole("button", { name: "Reply" }));
+      expect(sessionThreads.getByRole("textbox", { name: "Reply" })).toBeInTheDocument();
+    }
+  });
+});
+
 describe("Draft threads in the author's Comments pane", () => {
   it("lists threads on drafts saved from this session, with replies", async () => {
     const memory = approveMemory(false);
