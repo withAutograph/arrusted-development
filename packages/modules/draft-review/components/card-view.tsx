@@ -110,7 +110,11 @@ const EFFECTIVE_DATE_STYLE: React.CSSProperties = {
 
 export type RenderPrimaryCell = (row: CardRow) => ReactNode;
 
-export type RenderDiffCell = (field: ColumnSpec, diff: FieldDiff | null) => ReactNode;
+export type RenderDiffCell = (
+  field: ColumnSpec,
+  diff: FieldDiff | null,
+  context?: { operation: "delete" },
+) => ReactNode;
 
 // App content under a card's table (e.g. the draft's comment threads).
 export type RenderCardFooter = (card: ApprovalCard) => ReactNode;
@@ -702,8 +706,10 @@ function renderCell(
 ): ReactNode {
   const diff = row.diffByField.get(column.field_id) ?? null;
   const previousOnly = row.operation === "delete";
-  if (!previousOnly && props.renderDiffCell) {
-    return props.renderDiffCell(column, diff);
+  if (props.renderDiffCell) {
+    return row.operation === "delete"
+      ? props.renderDiffCell(column, diff, { operation: row.operation })
+      : props.renderDiffCell(column, diff);
   }
   return (
     <DiffCell

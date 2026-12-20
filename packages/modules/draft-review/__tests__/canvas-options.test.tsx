@@ -13,6 +13,7 @@ import {
   useDraftReview,
   type UseDraftReviewConfig,
   type DraftReviewSurfaceProps,
+  type RenderDiffCell,
 } from "../index";
 
 const schema: Schema = {
@@ -355,6 +356,46 @@ describe("draft-review canvas options", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  it("lets a custom renderer mask a deletion's previous value", async () => {
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const ordinary = draft.records[0]!;
+    const privateDiff = {
+      field_id: "f_budget",
+      before: { type: "number" as const, value: "74321" },
+      after: null,
+    };
+    draft.records = [
+      ordinary,
+      {
+        ...ordinary,
+        version_id: "v-1-delete",
+        effective_start: "2026-11-01",
+        after_tombstones_record: true,
+        fields: [privateDiff],
+      },
+    ];
+    const renderDiffCell = vi.fn<RenderDiffCell>((_column, _diff, context) =>
+      context?.operation === "delete" ? "Masked previous budget" : "Custom budget diff",
+    );
+
+    mount(fakeClient({ 1: draft }), {
+      config: { cardPerDraft: true },
+      surface: { renderDiffCell },
+    });
+    const deletion = await screen.findByRole("row", { name: /Delete record.*Nov 1, 2026/ });
+    expect(within(deletion).getByText("Masked previous budget")).toBeTruthy();
+    expect(deletion.textContent).not.toContain("74,321");
+    expect(renderDiffCell).toHaveBeenCalledWith(
+      expect.objectContaining({ field_id: "f_budget" }),
+      privateDiff,
+      { operation: "delete" },
+    );
+    expect(renderDiffCell).toHaveBeenCalledWith(
+      expect.objectContaining({ field_id: "f_budget" }),
+      ordinary.fields[0],
+    );
   });
 
   it("keeps Publish, Discard and Revert by default, as hc's Approvals page uses it", async () => {

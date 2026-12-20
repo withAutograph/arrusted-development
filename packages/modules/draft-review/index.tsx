@@ -509,7 +509,8 @@ export type DraftReviewSurfaceProps = {
   // Optional override for diff-cell rendering. Library default uses
   // `formatFieldValue` + the `relationLabel` callback below; apps pass
   // their own to inject custom display per field-id (e.g. a status pill
-  // for a particular boolean).
+  // for a particular boolean). A deletion passes an optional operation
+  // context so the renderer can show the previous value without diff marks.
   renderDiffCell?: RenderDiffCell;
   // Header copy for the leftmost column. Defaults to "Record".
   primaryColumnHeader?: string;
