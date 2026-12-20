@@ -35,10 +35,22 @@ Vercel. Use `.env.example` for remaining runtime settings.
 
 Compile and check the app, run `migrate` as the owner, and set
 `APP_ALLOW_SIGN_UP=false` in Vercel **before** deploying so public sign-up is
-never open on a reachable URL. For the generated starter policy, provision the owner offline with
-`bun run people add <email> --org <appId> --role approver`. Omit `--role approver`
-for teammates who should submit drafts. If the schema has no authorization
-policy, omit `--role` for everyone, including the owner. For custom policies,
-use roles declared in your schema. Replace `<appId>` with `organizationId` from `app/data/auth.ts`.
-The command saves credentials in an ignored `.local/` file. Then run
+never open on a reachable URL.
+
+Use the `organizationId` from `app/data/auth.ts` for `<appId>`. For the
+generated starter policy, provision people offline before deployment.
+
+- For a new owner, run `bun run people add <email> --org <appId> --role approver`.
+- For a new teammate, run `bun run people add <email> --org <appId>` to
+  inherit the app default. This is Drafter unless the operator changed
+  `APP_KERNEL_ROLE`. To assign Drafter explicitly, add `--role member`.
+- If the owner already belongs to the organization, skip creation. To change
+  their access, use `bun run people set-role <email> --org <appId> --role approver`
+  only after checking the intended roles. This replaces the entire list.
+  Repeat `--role` for each additional role to keep.
+
+If the schema has no authorization policy, omit `--role` for everyone and
+skip role assignment. For a custom policy, use the role IDs it declares.
+
+The add command saves credentials in an ignored `.local/` file. Then run
 `vercel deploy --prod`.
