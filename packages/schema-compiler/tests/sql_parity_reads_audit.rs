@@ -153,6 +153,7 @@ impl GeneratedReadFixture {
                 customer_id: self.customer_id.clone(),
                 change_set_id,
                 project,
+                include_decision: false,
             },
         )
         .expect("generated SQL change-set diff")
@@ -577,6 +578,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
             customer_id: CustomerId::from("customer_b"),
             change_set_id: create.id,
             project: vec![],
+            include_decision: false,
         },
     )
     .expect_err("cross-tenant change-set diff must fail closed");

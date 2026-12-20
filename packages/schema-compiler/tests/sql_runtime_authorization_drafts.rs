@@ -151,6 +151,16 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
         approved
     );
 
+    let diff_request = json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": draft_id, "include_decision": true});
+    let redacted_diff = f.call("kernel_change_set_diff", diff_request.clone());
+    assert_ok(&redacted_diff);
+    let decision = serde_json::from_value::<kernel::ChangeSetDiff>(redacted_diff["data"].clone())
+        .expect("strict diff shape")
+        .decision
+        .expect("recorded decision");
+    assert_eq!(decision.outcome, kernel::ChangeSetDecisionOutcome::Approved);
+    assert_eq!(decision.actor_id, None);
+
     let activity = f.call(
         "kernel_recent_activity",
         json!({"app_id": APP, "customer_id": CUSTOMER}),
@@ -169,6 +179,9 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     }
 
     f.actor("other");
+    let denied_diff = f.call("kernel_change_set_diff", diff_request);
+    assert_error(&denied_diff, "authorization_denied");
+    assert!(denied_diff.get("data").is_none(), "{denied_diff}");
     assert_error(
         &f.call(
             "kernel_approve_draft_change_set",

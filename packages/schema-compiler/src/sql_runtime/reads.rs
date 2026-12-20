@@ -953,6 +953,10 @@ declare
   app_id text;
   customer_id text;
   requested_change_set_id bigint;
+  include_decision boolean;
+  decision_outcome text;
+  decided_at timestamptz;
+  decided_by_actor_id text;
   source_change_set_id bigint;
   source_schema_revision_id bigint;
   source_kind text;
@@ -1013,6 +1017,10 @@ begin
   app_id := request->>'app_id';
   customer_id := request->>'customer_id';
   requested_change_set_id := (request->>'change_set_id')::bigint;
+  if request ? 'include_decision' and jsonb_typeof(request->'include_decision') <> 'boolean' then
+    raise exception 'contract_validation_failed: include_decision must be a boolean';
+  end if;
+  include_decision := coalesce((request->>'include_decision')::boolean, false);
   if app_id is null or btrim(app_id) = '' or customer_id is null or btrim(customer_id) = '' then
     raise exception 'contract_validation_failed: app_id and customer_id are required';
   end if;
@@ -1030,8 +1038,11 @@ begin
       perform kernel_policy_request_actor(app_id, customer_id);
     end if;
   end if;
-  select schema_revision_id, change_set.source_kind, change_set.source_ref
-  into source_schema_revision_id, source_kind, source_ref
+  select
+    schema_revision_id, change_set.source_kind, change_set.source_ref,
+    change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id
+  into
+    source_schema_revision_id, source_kind, source_ref, decision_outcome, decided_at, decided_by_actor_id
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1380,7 +1391,19 @@ begin
     'change_set_id', requested_change_set_id,
     'source_change_set_id', source_change_set_id,
     'records', sorted_json
-  ));
+  ) || case
+    when include_decision and source_kind <> 'revert'
+      and decision_outcome in ('approved', 'discarded', 'replaced') and decided_at is not null
+    then jsonb_build_object('decision', jsonb_build_object(
+      'outcome', decision_outcome,
+      'decided_at', decided_at,
+      'actor_id', case
+        when not policy_declared or coalesce((access->>'allow_actor_id')::boolean, false)
+        then decided_by_actor_id
+      end
+    ))
+    else '{}'::jsonb
+  end);
 exception when others then
   return jsonb_build_object('ok', false, 'error', kernel_read_error_envelope(sqlstate, sqlerrm));
 end;

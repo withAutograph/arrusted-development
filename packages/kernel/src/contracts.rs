@@ -1223,6 +1223,8 @@ pub struct ChangeSetDiffRequest {
     pub change_set_id: i64,
     #[serde(default)]
     pub project: Vec<FieldId>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_decision: bool,
 }
 
 impl ChangeSetDiffRequest {
@@ -1240,6 +1242,29 @@ pub struct ChangeSetDiff {
     pub change_set_id: i64,
     pub source_change_set_id: i64,
     pub records: Vec<RecordDiff>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_option"
+    )]
+    pub decision: Option<ChangeSetDecision>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeSetDecision {
+    pub outcome: ChangeSetDecisionOutcome,
+    pub decided_at: DateTime<Utc>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub actor_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeSetDecisionOutcome {
+    Approved,
+    Discarded,
+    Replaced,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
