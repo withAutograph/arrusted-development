@@ -421,7 +421,7 @@ manifest: #AppManifest & {
   ]
   authorization: {
     roles: [
-      {id: "crm_user", label: "CRM User"}
+      {id: "crm_user", label: "CRM User"}, {id: "observer", label: "Observer"}
     ]
     grants: [
       {
@@ -1009,6 +1009,39 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       env: { NODE_ENV: "production" },
     });
 
+    const setRoles = (email: string, ...roles: string[]) =>
+      runClean(
+        path.join(consumerDir, "node_modules/.bin/arrusted"),
+        [
+          "auth",
+          "people",
+          "set-role",
+          email,
+          "--org",
+          "acme",
+          "--schema",
+          "auth_crm",
+          ...roles.flatMap((role) => ["--role", role]),
+        ],
+        { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
+      );
+
+    async function activeRoles(email: string) {
+      const db = new Pool({ connectionString: ownerDatabaseUrl });
+      try {
+        const result = await db.query<{ role: string }>(
+          `select k.role from public.kernel_actor_membership k
+           join auth_crm."user" u on u.id=k.actor_id
+           where k.principal_name=$1 and k.customer_id='acme' and k.active and u.email=$2
+           order by k.role`,
+          [crmRole, email],
+        );
+        return result.rows.map(({ role }) => role);
+      } finally {
+        await db.end();
+      }
+    }
+
     // 6. Boot the built Next.js server and exercise closed sign-up, people add/remove,
     //    /api/schema/active, /api/apply, /api/records, and Server Component /companies!
     const port = await allocateFreePort();
@@ -1083,6 +1116,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           "bob@acme.test",
           "--name",
           "Bob Acme",
+          "--role",
+          "observer",
           "--org",
           "acme",
           "--schema",
@@ -1108,6 +1143,105 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         }),
       });
       expect(bobSignInRes.status).toBe(200);
+
+      expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+      expect(() =>
+        runClean(
+          path.join(consumerDir, "node_modules/.bin/arrusted"),
+          [
+            "auth",
+            "people",
+            "add",
+            "other@acme.test",
+            "--org",
+            "other",
+            "--schema",
+            "auth_crm",
+            "--role",
+            "observer",
+          ],
+          { cwd: consumerDir, env: { AUTH_DATABASE_URL: crmDatabaseUrl } },
+        ),
+      ).toThrow(/outside the configured organization/);
+      expect(() => setRoles("bob@acme.test", "unknown")).toThrow(
+        /declared in the active.*Member .*unknown.*people set-role/,
+      );
+      expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+      // Imported accounts may have addresses differing only by case.
+      const accounts = new Pool({ connectionString: ownerDatabaseUrl });
+      try {
+        await accounts.query(
+          `update auth_crm."user" set email='BOB@acme.test' where email='alice@acme.test'`,
+        );
+        expect(() => setRoles("bob@acme.test", "crm_user", "observer")).toThrow(
+          /more than one row/,
+        );
+        expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+        expect(await activeRoles("BOB@acme.test")).toEqual(["crm_user"]);
+        await accounts.query(
+          `update auth_crm."user" set email='alice@acme.test' where email='BOB@acme.test'`,
+        );
+        // A concurrent grant commits while the replacement waits on the same key.
+        const owner = await accounts.connect();
+        try {
+          await owner.query("begin");
+          await owner.query(
+            `insert into public.kernel_actor_membership
+               (principal_name,app_id,customer_id,actor_id,role,actor_kind,active,fence_generation)
+             select principal_name,app_id,customer_id,actor_id,'crm_user','human',true,1
+             from public.kernel_actor_membership where principal_name=$1 and role='observer'
+               and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+            [crmRole],
+          );
+          const replacement = accounts
+            .query(
+              `update auth_crm.member set arrusted_roles=array['crm_user']
+             where "userId"=(select id from auth_crm."user" where email='bob@acme.test')`,
+            )
+            .catch((error: Error) => error);
+          await expect
+            .poll(
+              async () =>
+                (
+                  await owner.query(
+                    "select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))",
+                  )
+                ).rowCount,
+            )
+            .toBeGreaterThan(0);
+          await owner.query("commit");
+          expect(await replacement).toMatchObject({
+            message: expect.stringMatching(/externally managed roles/),
+          });
+        } finally {
+          owner.release(true);
+        }
+        expect(() => setRoles("bob@acme.test", "observer")).toThrow(/externally managed roles/);
+        expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
+        // Role keys do not include actor kind. A different owner cannot be overwritten.
+        await accounts.query(
+          `update public.kernel_actor_membership set actor_kind='agent', active=false, fence_generation=2
+           where principal_name=$1 and role='crm_user'
+           and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+          [crmRole],
+        );
+        expect(() => setRoles("bob@acme.test", "crm_user")).toThrow(/externally managed roles/);
+        expect(await activeRoles("bob@acme.test")).toEqual(["observer"]);
+        await accounts.query(
+          `delete from public.kernel_actor_membership where principal_name=$1 and role='crm_user'
+           and actor_id=(select id from auth_crm."user" where email='bob@acme.test')`,
+          [crmRole],
+        );
+      } finally {
+        await accounts.end();
+      }
+      setRoles("bob@acme.test", "observer", "crm_user");
+      expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
+      runClean(path.join(consumerDir, "node_modules/.bin/arrusted"), ["migrate"], {
+        cwd: consumerDir,
+        env: migrationEnv,
+      });
+      expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
       // Verify .local/.gitignore excludes restore-points & credentials from git status
       const gitPorcelain = runClean(path.join(isolatedBinDir, "git"), ["status", "--porcelain"], {
@@ -1198,6 +1332,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       const canvasSsrHtml = await canvasSsrRes.text();
       expect(canvasSsrHtml).not.toContain("document is not defined");
 
+      setRoles("alice@acme.test", "observer");
+      expect(await activeRoles("alice@acme.test")).toEqual(["observer"]);
       // `arrusted auth people remove` revokes session & kernel membership immediately
       const removeOut = runClean(
         path.join(consumerDir, "node_modules/.bin/arrusted"),
@@ -1208,6 +1344,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         },
       );
       expect(removeOut).toContain("Removed alice@acme.test");
+      expect(await activeRoles("alice@acme.test")).toEqual([]);
 
       const afterRemoveRes = await fetch(
         `${origin}/api/records?model_id=company&as_of=2026-11-27`,
@@ -1243,6 +1380,23 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(migrateV2Out).toContain("Migration applied.");
+    expect(await activeRoles("alice@acme.test")).toEqual(["crm_user"]);
+    expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
+
+    // An inactive, externally managed default must not suppress an explicit role.
+    setRoles("alice@acme.test", "observer");
+    const grants = new Pool({ connectionString: ownerDatabaseUrl });
+    try {
+      const retired = await grants.query(
+        `update public.kernel_actor_membership set fence_generation=1
+         where principal_name=$1 and role='crm_user' and not active
+           and actor_id=(select id from auth_crm."user" where email='alice@acme.test')`,
+        [crmRole],
+      );
+      expect(retired.rowCount).toBe(1);
+    } finally {
+      await grants.end();
+    }
 
     // Revert CUE schema back to v1 commit & run `arrusted migrate:undo`
     runClean(path.join(isolatedBinDir, "git"), ["checkout", "HEAD~1", "--", "schema/app.cue"], {
@@ -1260,6 +1414,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       { cwd: consumerDir, env: migrationEnv },
     );
     expect(undoOut).toContain("Database and applied-schema record restored");
+    expect(await activeRoles("alice@acme.test")).toEqual(["observer"]);
+    expect(await activeRoles("bob@acme.test")).toEqual(["crm_user", "observer"]);
 
     // 8. Prove `analytics="advanced"` tier:
     //    - Install ag-grid-enterprise into consumer app

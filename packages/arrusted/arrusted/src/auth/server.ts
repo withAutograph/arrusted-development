@@ -35,6 +35,7 @@ export type AddPersonInput = {
   email: string;
   name?: string;
   password?: string;
+  roles?: readonly string[];
   onGeneratedPassword?: (password: string, email: string) => void | Promise<void>;
 };
 
@@ -46,7 +47,9 @@ export type AddPersonResult = {
   generatedPassword?: string;
 };
 
-export async function addPerson(input: AddPersonInput): Promise<AddPersonResult> {
+function validatePersonScope(
+  input: Pick<AddPersonInput, "authSchema" | "email" | "organizationId">,
+) {
   if (input.authSchema !== undefined && !validSearchPath.test(input.authSchema)) {
     throw new Error(
       "Auth schema must be 'public' or an 'auth_<app>' identifier (lowercase alphanumeric/underscore).",
@@ -60,6 +63,19 @@ export async function addPerson(input: AddPersonInput): Promise<AddPersonResult>
   if (!organizationId) {
     throw new Error("organizationId is required.");
   }
+  return { email, organizationId };
+}
+
+function explicitDataRoles(roles: readonly string[]): string[] {
+  if (roles.length === 0 || roles.some((role) => !/^[a-z][a-z0-9_]*$/u.test(role))) {
+    throw new Error("Provide one or more data role IDs (lowercase letters, digits, underscores).");
+  }
+  return [...new Set(roles)];
+}
+
+export async function addPerson(input: AddPersonInput): Promise<AddPersonResult> {
+  const { email, organizationId } = validatePersonScope(input);
+  const roles = input.roles === undefined ? undefined : explicitDataRoles(input.roles);
   if (input.password !== undefined && input.password.length < 8) {
     throw new Error("Password must contain at least 8 characters.");
   }
@@ -121,11 +137,19 @@ export async function addPerson(input: AddPersonInput): Promise<AddPersonResult>
       [organizationId, userId],
     );
     const createdMembership = existingMember.rows.length === 0;
+    if (!createdMembership && roles !== undefined) {
+      throw new Error(
+        `Already a member: ${email} in ${organizationId}. Use 'people set-role' to change data roles.`,
+      );
+    }
     if (createdMembership) {
       await client.query(
-        `insert into "member" ("id", "organizationId", "userId", "role", "createdAt")
-         values ($1, $2, $3, 'member', now())`,
-        [randomUUID(), organizationId, userId],
+        roles === undefined
+          ? `insert into "member" ("id", "organizationId", "userId", "role", "createdAt")
+             values ($1, $2, $3, 'member', now())`
+          : `insert into "member" ("id", "organizationId", "userId", "role", "createdAt", arrusted_roles)
+             values ($1, $2, $3, 'member', now(), $4::text[])`,
+        [randomUUID(), organizationId, userId, ...(roles === undefined ? [] : [roles])],
       );
     }
 
@@ -147,6 +171,27 @@ export async function addPerson(input: AddPersonInput): Promise<AddPersonResult>
   } finally {
     client.release();
   }
+}
+
+export async function setPersonRoles(
+  input: Pick<AddPersonInput, "database" | "authSchema" | "organizationId" | "email"> & {
+    roles: readonly string[];
+  },
+): Promise<{ email: string; organizationId: string; roles: string[] }> {
+  const { email, organizationId } = validatePersonScope(input);
+  const roles = explicitDataRoles(input.roles);
+  const database = bindPoolToSearchPath(input.database, input.authSchema);
+  // A scalar subquery rejects ambiguous case variants before changing either member.
+  const updated = await database.query(
+    `update "member" set arrusted_roles = $3::text[]
+       where "organizationId" = $1
+         and "userId" = (select "id" from "user" where lower("email") = $2)`,
+    [organizationId, email, roles],
+  );
+  if (!updated.rowCount) {
+    throw new Error(`No active member found for ${email} in ${organizationId}.`);
+  }
+  return { email, organizationId, roles };
 }
 
 export type ResetPersonPasswordInput = {

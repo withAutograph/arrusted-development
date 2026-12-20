@@ -313,7 +313,7 @@ Standard Next.js App Router route map:
 | `arrusted/actor-binding` | Actor binding helpers |
 | `arrusted/artifact-helpers` | Generated artifact helpers |
 | `arrusted/cli` | Programmatic CLI entrypoint |
-| `arrusted/auth` | Server auth helpers (`createAppAuth`, `addPerson`, `removePerson`, `resetPersonPassword`, `createPasswordResetLink`) |
+| `arrusted/auth` | Server auth helpers (`createAppAuth`, `addPerson`, `setPersonRoles`, `removePerson`, `resetPersonPassword`, `createPasswordResetLink`) |
 | `arrusted/auth/server` | Server auth helpers |
 | `arrusted/auth/client` | Better Auth React client (`"use client"`) |
 | `arrusted/auth/cli` | Programmatic auth CLI entrypoint |
@@ -356,7 +356,8 @@ arrusted compile [--schema <path>] [--out <dir>] [--catalog <file>]
 arrusted migrate [apply] [--release <dir>] [--allow-retire]
 arrusted migrate:undo --accept-data-loss [--force]
 arrusted migrate:rehearse [--release <dir>] [--allow-retire]
-arrusted auth people add <email> [--name <name>] [--org <orgId>] [--schema <auth_schema>]
+arrusted auth people add <email> [--name <name>] [--role <role>]... [--org <orgId>] [--schema <auth_schema>]
+arrusted auth people set-role <email> --role <role> [--role <role>]... --org <orgId> [--schema <auth_schema>]
 arrusted auth people reset-password <email> [--org <orgId>] [--schema <auth_schema>]
 arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>] [--origin <url>] [--reset-path <path>] [--expires <seconds>]
 arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]

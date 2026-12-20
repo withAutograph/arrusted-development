@@ -138,10 +138,31 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   other modes or `dry_run` requests with `400` `unsupported_capability`);
   `arrusted/next` (`nextAppConfig`) configures Next.js 16 tracing and
   external packages; and `arrusted/auth` (`createAppAuth` with
-  `allowSignUp: false` by default, plus `arrusted auth people add|reset-password|reset-link|remove`)
+  `allowSignUp: false` by default, plus `arrusted auth people add|set-role|reset-password|reset-link|remove`)
   provisions isolated per-app Better Auth memberships without OAuth/infra/email
   provider bloat. See the [OAuth grants contract](contracts.md#mcp-agent-sign-in-oauth-grants)
   for password reset and membership removal.
+
+For an app using the bundled sign-in adapter, run `arrusted migrate` before assigning data roles.
+Use the role IDs declared in your schema. For example, to provision an approver
+and then replace their access with two roles, run
+
+```sh
+arrusted auth people add alex@example.org --org notebook --role approver
+arrusted auth people set-role alex@example.org --org notebook --role writer --role analyst
+```
+
+An explicit list replaces the default data role. People added without `--role`
+keep the configured default (`APP_KERNEL_ROLE`, normally `member`). Removing a
+person also removes their assignments. Re-adding them starts from the default.
+Sign-in administration roles stay independent. Apps with their own identity
+provider continue to manage memberships themselves.
+
+Before retiring a role, reassign its members with `people set-role`. To rename a
+role, first migrate with both IDs declared, replace the old ID in each affected
+member's list, then remove it in a later migration. If it is the default role,
+set `APP_KERNEL_ROLE` to the new ID and migrate while both IDs are still declared.
+The same check applies on restore. Arrusted refuses to drop explicit access silently or substitute a default.
 
 Default inputs also include the existing domain catalog and CUE selection
 contracts. Additional schema files can extend the manifest using those catalog

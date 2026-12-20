@@ -4,6 +4,7 @@ export {
   createPasswordResetLink,
   removePerson,
   resetPersonPassword,
+  setPersonRoles,
   toNextJsHandler,
   type AddPersonInput,
   type AddPersonResult,

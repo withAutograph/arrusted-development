@@ -24,13 +24,15 @@ import {
   createPasswordResetLink,
   removePerson,
   resetPersonPassword,
-} from "../src/auth/server";
+  setPersonRoles,
+} from "../src/auth/index";
 
 function createFakePool(options?: {
   existingAccountId?: string;
   existingMemberId?: string;
   existingUser?: boolean;
   deleteMemberCount?: number;
+  updateMemberCount?: number;
 }) {
   const queries: Array<{ sql: string; values?: unknown[] }> = [];
   const client = {
@@ -45,15 +47,20 @@ function createFakePool(options?: {
       if (sql.includes('select "id" from "member"') && options?.existingMemberId) {
         return { rows: [{ id: options.existingMemberId }], rowCount: 1 };
       }
+      if (sql.includes('delete from "member"')) {
+        return { rows: [], rowCount: options?.deleteMemberCount ?? 1 };
+      }
+      if (sql.includes('update "member"')) {
+        return { rows: [], rowCount: options?.updateMemberCount ?? 1 };
+      }
       if (sql.includes('select "id" from "user"')) {
         if (options?.existingUser === false) return { rows: [], rowCount: 0 };
         return { rows: [{ id: "user-123" }], rowCount: 1 };
       }
-      if (sql.includes('delete from "member"')) {
-        return { rows: [], rowCount: options?.deleteMemberCount ?? 1 };
-      }
       return { rows: [], rowCount: 0 };
     },
+    on: () => {},
+    removeListener: () => {},
     release: () => {},
   } as unknown as PoolClient;
 
@@ -110,7 +117,9 @@ describe("arrusted/auth server & people helpers", () => {
     const userUpsert = queries.find((q) => q.sql.includes('insert into "user"'));
     expect(userUpsert?.values?.[3]).toBe(true);
     expect(queries.some((q) => q.sql.includes('insert into "account"'))).toBe(true);
-    expect(queries.some((q) => q.sql.includes('insert into "member"'))).toBe(true);
+    const memberInsert = queries.find((q) => q.sql.includes('insert into "member"'));
+    expect(memberInsert?.sql).toContain("'member'");
+    expect(memberInsert?.sql).not.toContain("arrusted_roles");
 
     const { pool: poolNoName, queries: queriesNoName } = createFakePool({
       existingAccountId: "acct-existing",
@@ -152,6 +161,63 @@ describe("arrusted/auth server & people helpers", () => {
       }),
     ).rejects.toThrow(/at most 128 characters/);
     expect(queriesTooLong).toHaveLength(0);
+  });
+
+  test("addPerson assigns explicit data roles only on a new membership", async () => {
+    const { pool, queries } = createFakePool();
+    const person = { authSchema: "auth_crm", organizationId: "acme", email: "alice@acme.test" };
+    const roles = ["drafter", "approver"];
+    await addPerson({ ...person, database: pool, roles });
+
+    const memberInsert = queries.find((query) => query.sql.includes('insert into "member"'));
+    expect(memberInsert?.sql).toContain("arrusted_roles");
+    expect(memberInsert?.sql).toContain("'member'");
+    expect(memberInsert?.values).toEqual([expect.any(String), "acme", "user-123", roles]);
+    expect(queries.at(-1)?.sql).toBe("COMMIT");
+
+    const existing = createFakePool({ existingMemberId: "member-existing" });
+    await expect(addPerson({ ...person, database: existing.pool, roles })).rejects.toThrow(
+      /Use 'people set-role'/,
+    );
+    expect(existing.queries.some(({ sql }) => sql.includes('insert into "member"'))).toBe(false);
+    expect(existing.queries.at(-1)?.sql).toBe("ROLLBACK");
+  });
+
+  test("setPersonRoles replaces the data roles of an existing scoped member", async () => {
+    const { pool, queries } = createFakePool();
+    const person = { authSchema: "auth_crm", organizationId: "acme", email: "Alice@Acme.test" };
+    await expect(
+      setPersonRoles({ ...person, database: pool, roles: ["drafter"] }),
+    ).resolves.toEqual({
+      email: "alice@acme.test",
+      organizationId: "acme",
+      roles: ["drafter"],
+    });
+    const memberUpdate = queries.find(({ sql }) => sql.includes('update "member"'));
+    expect(memberUpdate?.sql).toContain("set arrusted_roles = $3::text[]");
+    expect(memberUpdate?.sql).toContain('where "organizationId" = $1');
+    expect(memberUpdate?.values).toEqual(["acme", "alice@acme.test", ["drafter"]]);
+    expect(queries.some(({ sql }) => sql.includes("set_config('search_path'"))).toBe(true);
+
+    const missing = createFakePool({ updateMemberCount: 0 });
+    await expect(
+      setPersonRoles({ ...person, database: missing.pool, roles: ["approver"] }),
+    ).rejects.toThrow(/No active member found/);
+    await expect(setPersonRoles({ ...person, database: pool, roles: [] })).rejects.toThrow(
+      /one or more data role IDs/,
+    );
+  });
+
+  test("people CLI only accepts --role for role assignment commands", async () => {
+    await expect(runAuthCli(["people", "set-role", "alice@acme.test"])).rejects.toThrow(
+      /requires at least one --role/,
+    );
+    await expect(
+      runAuthCli(["people", "remove", "alice@acme.test", "--role", "drafter"]),
+    ).rejects.toThrow(/--role is only valid/);
+    await expect(runAuthCli(["people", "add", "alice@acme.test", "--role"])).rejects.toThrow(
+      /Missing value for option --role/,
+    );
   });
 
   test("removePerson deletes member and active sessions inside authSchema", async () => {
