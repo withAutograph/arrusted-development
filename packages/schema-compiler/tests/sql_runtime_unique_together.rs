@@ -404,6 +404,158 @@ fn rows_missing_any_member_are_not_constrained() {
     );
 }
 
+fn item_harness() -> Option<Harness> {
+    Harness::with_manifest(json!({
+        "app_id":APP, "customer_id":"tenant_a", "version":"unique-sets-v1",
+        "models":[
+            {"id":"item","kind":"entity","label":"Item","fields":[
+                {"id":"name","label":"Name","type":"text","is_unique":true},
+                {"id":"group","label":"Group","type":"text"},
+                {"id":"label","label":"Label","type":"text"}
+            ],"unique_together":[["group","label"]]},
+            {"id":"note","kind":"entity","label":"Note","fields":[
+                {"id":"name","label":"Name","type":"text","is_unique":true}
+            ]}
+        ]
+    }))
+}
+
+fn item_values(name: &str, label: &str) -> Value {
+    json!({"name":text(name),"group":text("Shared group"),"label":text(label)})
+}
+
+#[test]
+fn large_approval_with_single_and_composite_keys_is_atomic() {
+    let Some(mut h) = item_harness() else {
+        return;
+    };
+    let writes = |has_conflict| {
+        let id_base = if has_conflict { 1000 } else { 2000 };
+        let mut items: Vec<_> = (0..350)
+            .map(|index| {
+                let label = match index {
+                    0 | 1 => "Missing member".to_string(),
+                    349 if has_conflict => "Label 348".to_string(),
+                    _ => format!("Label {index}"),
+                };
+                let mut values = item_values(&format!("Item {index}"), &label);
+                if index < 2 {
+                    values.as_object_mut().unwrap().remove("group");
+                }
+                // Approval validates in record-ID order. Reach the colliding pair last.
+                let id = Uuid::from_u128(id_base + index);
+                json!({"model_id":"item","new_record_id":id,"effective_start":"2026-01-01","values":values})
+            })
+            .collect();
+        items.push(json!({
+            "model_id":"note","new_record_id":new_id(),"effective_start":"2026-01-01",
+            "values":{"name":text("Item 2")}
+        }));
+        items
+    };
+    // Save both proposals while the mainline is empty. Neither duplicate
+    // within a draft nor overlaps between separate drafts block Save.
+    let conflict_draft = h.draft("invalid-items", json!(writes(true)));
+    assert_eq!(conflict_draft["ok"], true, "{conflict_draft:#}");
+    let clean_draft = h.draft("clean-items", json!(writes(false)));
+    assert_eq!(clean_draft["ok"], true, "{clean_draft:#}");
+    h.client
+        .batch_execute("set statement_timeout = '10s'")
+        .unwrap();
+
+    let rejected = h.approve(&conflict_draft);
+    assert_eq!(
+        rejected["error"],
+        conflict("item", &["group", "label"], &["Shared group", "Label 348"]),
+        "{rejected:#}"
+    );
+    let approved = h.approve(&clean_draft);
+    assert_eq!(approved["ok"], true, "{approved:#}");
+
+    for (draft, status) in [(&conflict_draft, "draft"), (&clean_draft, "mainline")] {
+        let id = draft["data"]["id"].as_i64().unwrap();
+        let row = h
+            .client
+            .query_one(
+                "select status, applied_order,
+                (select count(*) from item_version where change_set_id=$1 and stage=$2),
+                (select count(*) from note_version where change_set_id=$1 and stage=$2)
+             from change_set where id=$1",
+                &[&id, &status],
+            )
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), status);
+        assert_eq!(row.get::<_, Option<i64>>(1).is_some(), status == "mainline");
+        assert_eq!(row.get::<_, i64>(2), 350);
+        assert_eq!(row.get::<_, i64>(3), 1);
+    }
+}
+
+#[test]
+fn draft_approval_checks_single_keys_in_each_model() {
+    let Some(mut h) = item_harness() else {
+        return;
+    };
+    let note = || {
+        json!({
+            "model_id":"note","new_record_id":new_id(),"effective_start":"2026-01-01",
+            "values":{"name":text("Shared name")}
+        })
+    };
+    let draft = h.draft(
+        "mixed-single-key-conflict",
+        json!([
+            {"model_id":"item","new_record_id":new_id(),"effective_start":"2026-01-01",
+             "values":item_values("Shared name","Distinct label")},
+            note(),
+            note()
+        ]),
+    );
+    assert_eq!(draft["ok"], true, "{draft:#}");
+    let rejected = h.approve(&draft);
+    assert_eq!(
+        rejected["error"],
+        conflict("note", &["name"], &["Shared name"]),
+        "{rejected:#}"
+    );
+}
+
+#[test]
+fn draft_key_matches_on_closed_versions_do_not_block_approval() {
+    let Some(mut h) = item_harness() else {
+        return;
+    };
+    let closed_by_draft = h.create("item", "Initial");
+    let closed_by_mainline = h.create("item", "Other initial");
+    let later = h.apply(
+        "later-mainline",
+        json!([update(
+            "item",
+            &closed_by_mainline,
+            "2026-05-01",
+            item_values("Later", "Later")
+        )]),
+    );
+    assert_eq!(later["ok"], true, "{later:#}");
+
+    let survivor = new_id();
+    let draft = h.draft("bounded-matches", json!([
+        update("item", &closed_by_draft, "2026-02-01", item_values("Shared", "Shared")),
+        update("item", &closed_by_draft, "2026-03-01", item_values("Replacement", "Replacement")),
+        update("item", &closed_by_mainline, "2026-02-01", item_values("Shared", "Shared")),
+        {"model_id":"item","new_record_id":survivor,"effective_start":"2026-02-01",
+         "values":item_values("Shared", "Shared")}
+    ]));
+    assert_eq!(draft["ok"], true, "{draft:#}");
+    let approved = h.approve(&draft);
+    assert_eq!(approved["ok"], true, "{approved:#}");
+    let live: Uuid = h.client.query_one(
+        "select record_id from item_version where stage='mainline' and effective_end is null and name='Shared'",
+        &[],
+    ).unwrap().get(0);
+    assert_eq!(live.to_string(), survivor);
+}
+
 #[test]
 fn draft_approval_rejects_conflicts_with_mainline_and_within_the_draft() {
     let Some(mut h) = Harness::new() else {
@@ -766,6 +918,20 @@ fn sql_keywords_are_quoted_through_the_generated_runtime() {
         query(&mut h, json!({"model_id":"where","select":["user"]})),
         json!([{"values":{"user":text("Lookup value")}}])
     );
+
+    let matching_draft = h.draft(
+        "matching-draft-keys",
+        json!([
+            order(&new_id(), "West", "X")[0],
+            order(&new_id(), "West", "Y")[0]
+        ]),
+    );
+    assert_eq!(matching_draft["ok"], true, "{matching_draft:#}");
+    let rejected = h.approve(&matching_draft);
+    assert_eq!(
+        rejected["error"],
+        conflict("order", &["user", "group"], &[])
+    );
 }
 
 #[test]
@@ -862,6 +1028,44 @@ fn lookup_models_enforce_composite_sets_with_expression_index() {
         num_dup["error"],
         conflict("region", &["country", "rank"], &["US", "1.0"])
     );
+}
+
+#[test]
+fn draft_lookup_composite_groups_numeric_values_by_value() {
+    let Some(mut h) = Harness::new() else {
+        return;
+    };
+    let region = |id, rank: &str| {
+        json!({
+            "model_id":"region","new_record_id":Uuid::from_u128(id),"effective_start":"2026-02-01",
+            "values":{"name":text(&format!("Value {id}")),"country":text("US"),
+                      "rank":{"type":"number","value":rank}}
+        })
+    };
+    let draft = h.draft("duplicate-rank", json!([region(1, "1"), region(2, "1.0")]));
+    assert_eq!(draft["ok"], true, "{draft:#}");
+    let id = draft["data"]["id"].as_i64().unwrap();
+    let rows = h.client.query(
+        "select values->'rank'->>'value' from lookup_version where change_set_id=$1 order by record_id",
+        &[&id],
+    ).unwrap();
+    let values: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+    assert_eq!(values, ["1", "1.0"]);
+    let approved = h.approve(&draft);
+    assert_eq!(
+        approved["error"],
+        conflict("region", &["country", "rank"], &["US", "1"]),
+        "{approved:#}"
+    );
+    let pending: i64 = h
+        .client
+        .query_one(
+            "select count(*) from lookup_version where change_set_id=$1 and stage='draft'",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(pending, 2);
 }
 
 #[test]
