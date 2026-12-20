@@ -425,6 +425,33 @@ fn transfer_is_atomic_audited_idempotent_and_reservations_are_permanent_on_postg
         vec!["Target Alias", "Legacy"]
     );
 
+    let mut changed_request = transfer_request(
+        APP_ID,
+        CUSTOMER_ID,
+        "department",
+        source,
+        target,
+        " legacy ",
+        &today,
+        fixture.revision_id,
+        source_version,
+        target_version,
+        "transfer-legacy",
+    );
+    changed_request["reason"] = json!("different reason");
+    let conflict = fixture.call("kernel_lookup_transfer_alias", &changed_request);
+    assert_eq!(
+        conflict["error"],
+        json!({
+            "code": "idempotency_conflict",
+            "message": "Idempotency key was reused for a different request",
+            "details": [{
+                "path": "idempotency_key",
+                "code": "idempotency_conflict",
+                "message": "To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation."
+            }]
+        })
+    );
     let replay = fixture.transfer(
         source,
         target,

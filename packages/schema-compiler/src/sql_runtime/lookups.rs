@@ -1170,7 +1170,7 @@ begin
     end if;
     return kernel_lookup_transfer_error(
       'idempotency_conflict','Idempotency key was reused for a different request',
-      'idempotency_key','use a new idempotency key or replay the exact transfer request'
+      'idempotency_key','To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
     );
   end if;
 

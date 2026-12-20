@@ -377,7 +377,7 @@ fn idempotency_db_error_envelope_is_client_decoder_only() {
             details: vec![ErrorDetail {
                 path: "idempotency_key".to_string(),
                 code: "idempotency_conflict".to_string(),
-                message: "Key `request-1` was reused; use a new idempotency key or replay the exact equivalent request".to_string(),
+                message: "Key `request-1` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.".to_string(),
             }],
         };
 

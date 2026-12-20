@@ -2840,7 +2840,7 @@ begin
       if ledger_row.fingerprint is distinct from request_fingerprint then
         return kernel_admin_error('idempotency_conflict', 'Idempotency key was reused for a different request', jsonb_build_array(jsonb_build_object(
           'path', 'idempotency_key', 'code', 'idempotency_conflict',
-          'message', 'use a new idempotency key or replay the exact request'
+          'message', 'To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
         )));
       end if;
       if ledger_row.activated_at is not null then
