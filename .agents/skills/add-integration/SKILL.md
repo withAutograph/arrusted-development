@@ -73,19 +73,21 @@ const result = await importRecords(definition, context, {
   to `importRecords()`. Check that `agent_writes.allow_mainline` covers its
   operations. Keep the run ID and change type stable across retries.
 - **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
-- **`result.status === "imported"`**: records committed cleanly. Write a `sync_log` entry including all required fields (`run_key`, `source`, `target_model`, `status: "imported"`, `ran_at`, `record_count: result.count`, `change_set_id: String(result.changeSetId)`) and update `connection.last_synced_at`.
-- **`result.status === "needs_mapping"`**: the upstream API added an unmapped column, dropped/blanked a required or `matchBy` column, introduced a new enum value, or failed relation lookup. **Never swallow or silently drop the batch.** Write a `sync_log` entry with all required fields (`run_key`, `source`, `target_model`, `status: "needs_mapping"`, `ran_at`, `drift_json: result`). Note that `drift_json` holds at most 10 `sampleRows` (which may contain PII from the source payload — treat `sync_log` accordingly) for mapping review; for non-replayable webhooks, durably store the complete paused batch (`records`, `asOf`, `mode`, `requestId`) before acknowledging the webhook so it can be replayed in full once the mapping is fixed.
-- **Thrown errors** (DB/transport failures or `idempotency_conflict`): catch and log a `sync_log` entry with `status: "error"` and `error_message` (plus required `run_key`, `source`, `target_model`, `ran_at`) so failed runs are visible.
+
+If the app uses `sync_log`, include `run_key`, `source`, `target_model`, `ran_at` and `status` in every entry.
+
+- **Imported** — Set `status: "imported"`, `record_count: result.count` and `change_set_id: String(result.changeSetId)`. Check `result.mode` for the original destination. A `draft` was submitted for review. If `connection.last_synced_at` tracks published data, advance it only for `mainline` or confirmed approval.
+- **Needs mapping** — Pause the batch. Set `status: "needs_mapping"` and write only the returned diagnostics to `drift_json`. Keep the original data in the host's access-controlled source or delivery store. Before acknowledging a non-replayable webhook, persist the full batch there, including `records`, `asOf`, `mode`, `requestId` and any change type and run ID. Diagnostics alone cannot resume the batch.
+- **Thrown errors** — Set `status: "error"` and record a safe summary in `error_message`. Omit raw input.
 
 ## 4. Build the "Needs mapping" drift queue
 
 When `sync_log` is present, add a small section page (e.g. `app/(sections)/integrations/page.tsx`) listing `sync_log` rows where `status === "needs_mapping"`:
 
-- Clicking a drifted sync mounts the **exact same `<DataImporter />`** preloaded from `drift_json`:
-  - `initialSource={{ fileName: drift.source, headers: drift.headers, rows: drift.sampleRows }}`
-  - `initialMapping={drift.mapping}`
-  - `onSaveMapping={...}` (updates the saved `import_mapping` record so future syncs succeed automatically!)
-- Use the preloaded `drift.sampleRows` **only to inspect and save the updated mapping** — do not commit records directly from the sample view (which contains at most 10 rows and would duplicate rows on mappings without `matchBy`). Once the human saves the corrected mapping, re-run the full paused sync batch to commit all records cleanly with zero code changes.
+- Show the column names, one-based row numbers and reasons. A batch-level issue can have no row numbers.
+- Let an authorized operator correct the saved mapping. For a paused job, only the host job may write records. If you reuse `<DataImporter />`, pass the job’s saved mapping as `initialMapping`. Verify the match field and overrides before saving via `onSaveMapping`. Keep the ordinary record Save disconnected here. Its required `onSave` callback should return `{ ok: false, error: "Save the mapping and resume the job." }` without writing.
+- Build `initialSource` from a display copy with a file name, source headers and string cells. Use `""` for missing or null values and `String(value)` for scalars. Reserve structured values for JSON fields and display them with `JSON.stringify`. Enum and relation keys should be scalars. If the provider sends a nested key, extract it in the connector before mapping and use the same input for the job.
+- Resume the paused job once with the corrected mapping, the original batch and its saved delivery options.
 
 ## 5. Verify before finishing
 

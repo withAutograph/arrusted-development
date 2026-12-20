@@ -7,6 +7,7 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { maxImportRows } from "./import/csv";
+import { ImportRowError } from "./import/mapping";
 import { readExactMatches, readTextMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
@@ -65,8 +66,9 @@ function assertRequiredFieldsForCreate(
       field.lifecycle !== "retired" &&
       !Object.hasOwn(values, field.id)
     )
-      throw new WorkSessionToolInputError(
-        `Row ${rowNumber}: ${String(field.label ?? field.name)} is required for a new record.`,
+      throw new ImportRowError(
+        rowNumber,
+        `${String(field.label ?? field.name)} is required for a new record.`,
       );
   }
 }
@@ -186,7 +188,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         let value = original;
         if (typeof value === "string" && field.type === "bool") {
           if (!/^(true|false)$/i.test(value))
-            throw new WorkSessionToolInputError(`${name}: use true or false.`);
+            throw new ImportRowError(index + 1, `${name}: use true or false.`);
           value = value.toLowerCase() === "true";
         }
         if (
@@ -196,25 +198,26 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
           try {
             value = JSON.parse(value);
           } catch {
-            throw new WorkSessionToolInputError(`${name}: enter valid JSON.`);
+            throw new ImportRowError(index + 1, `${name}: enter valid JSON.`);
           }
         }
         const encoded = encodeCell(labels, field, value);
         if (encoded === null) clearFields.push(field.id);
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
       }
-      if (!touched.size)
-        throw new WorkSessionToolInputError(`Row ${index + 1}: enter at least one field.`);
+      if (!touched.size) throw new ImportRowError(index + 1, `enter at least one field.`);
       if (matchField !== undefined && resolvedRecordId === undefined) {
         if (!Object.hasOwn(values, matchField.id))
-          throw new WorkSessionToolInputError(
-            `Row ${index + 1}: ${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
+          throw new ImportRowError(
+            index + 1,
+            `${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
           );
         const filterVal = matchFilterValue(matchField, values[matchField.id]);
         const key = JSON.stringify(filterVal);
         if (seenMatchValues.has(key))
-          throw new WorkSessionToolInputError(
-            `Row ${index + 1}: duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
+          throw new ImportRowError(
+            index + 1,
+            `duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
           );
         seenMatchValues.add(key);
       } else if (resolvedRecordId === undefined) {
@@ -329,8 +332,9 @@ export async function applyRecordImport(
           (typeof filterVal === "string" ? textMatches.get(filterVal) : undefined) ??
           (await readExactMatches(db, query, matchField.id, filterVal));
         if (matches.length > 1)
-          throw new WorkSessionToolInputError(
-            `Row ${index + 1}: multiple records match ${String(matchField.label ?? matchField.name)}.`,
+          throw new ImportRowError(
+            index + 1,
+            `multiple records match ${String(matchField.label ?? matchField.name)}.`,
           );
         const [recordId] = matches;
         if (recordId !== undefined) {

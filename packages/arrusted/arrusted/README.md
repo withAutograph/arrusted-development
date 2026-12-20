@@ -344,7 +344,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 | --- | --- |
 | **Ad-hoc CSV Import (Web + MCP App)** | Built in via `arrusted/import*` (`<DataImporter />` in `/tables/[model]` and `open_importer` in `arrusted/canvas/mcp-app`). |
 | **Saved Recurring CSV Mappings** | Add `IMPORT_MAPPING_CUE_MODEL` to `schema/app.cue`, run `arrusted compile && arrusted migrate`, and pass `savedMappings` + `onSaveMapping` to `<DataImporter />`. |
-| **External Syncs & Webhooks (`importRecords`)** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, call `importRecords()` from `arrusted/import/server`, and mount `<DataImporter />` on `status: "needs_mapping"` drift items (see the `add-integration` skill). |
+| **External Syncs & Webhooks (`importRecords`)** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, call `importRecords()` from `arrusted/import/server`, and load the original source into `<DataImporter />` for authorized mapping review (see the `add-integration` skill). |
 | **Enterprise Grid & Advanced Charts** | Install `ag-grid-enterprise` / `ag-charts-enterprise` and call `bootstrapAdvancedGrid()` (`arrusted/ui/grid-advanced`) or `bootstrapAdvancedCharts()` (`arrusted/canvas/charts-advanced`). |
 | **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches. `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=pg_dump` (uses local `libpq` so live Better Auth tables—users, password resets, sessions, OAuth grants—and sibling databases are preserved, failing loudly if `libpq` is missing). To undo without local `libpq`, explicitly opt in with `NEON_UNDO_MODE=branch_restore`, which calls Neon's `POST /branches/{id}/restore` API with `preserve_under_name` (rolling back all databases, roles, and Better Auth tables on the branch while preserving pre-undo state in a `pre-undo-*` branch; refuses branches with multiple databases unless `--force` is passed). |
 
@@ -482,6 +482,11 @@ const draft = await agentOps.apply({
   If you already undid the very first migration with 0.2.1 and kept the Auth
   tables, reapply that release with 0.2.1 first. This restores the history
   that identifies those tables during upgrade.
+- For `importRecords()`, check `mode` on an `imported` receipt. A `draft` was
+  submitted for review, while `mainline` went live immediately. For
+  `needs_mapping`, use `rowNumbers` (one-based), `unmappedColumns`, `issues`
+  and `reasons`. Load rows, headers and the saved mapping from your app.
+  Diagnostics omit samples, mapping contents, raw values and raw issue messages.
 - Upgrade servers running PostgreSQL 15 or earlier before migrating to 0.3.
   The role checks used during installation and the activity queries require
   PostgreSQL 16 or newer. Keep the previous CLI available for recovery on an

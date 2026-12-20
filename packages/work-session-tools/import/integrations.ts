@@ -4,6 +4,7 @@ import { applyRecordImport, ImportVersionUnavailable } from "../records";
 import { maxImportRows } from "./csv";
 import {
   editableImportFields,
+  ImportRowError,
   uuidPattern,
   type ImportMapping,
   type ImportMappingIssue,
@@ -41,17 +42,17 @@ export type ImportRecordsNeedsMapping = {
   source: string;
   /** Human-readable summary of why the sync paused for mapping review. */
   reasons: string[];
-  issues: ImportMappingIssue[];
+  issues: Pick<ImportMappingIssue, "code" | "row" | "column" | "fieldId">[];
   /** Newly observed source keys absent from `mapping.columns`. */
   unmappedColumns: string[];
-  /** Up to 10 sample rows (stringified, prioritizing drifted rows) ready for `<DataImporter initialSource={...} />`. */
-  sampleRows: Record<string, string>[];
-  headers: string[];
-  mapping: ImportMapping;
+  /** One-based source rows, empty for batch-level issues. */
+  rowNumbers: number[];
 };
 
 export type ImportRecordsImported = {
   status: "imported";
+  /** Original destination, even if a draft is later approved. */
+  mode: "draft" | "mainline";
   table: string;
   source: string;
   count: number;
@@ -76,62 +77,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function toSampleStringRows(
-  records: readonly Record<string, unknown>[],
-  priorityIndices: ReadonlySet<number>,
-): {
-  headers: string[];
-  sampleRows: Record<string, string>[];
-} {
-  // Scan all records (bounded by maxImportRows = 100) so headers from row 11+ are never omitted.
-  const headerSet = new Set<string>();
-  for (const record of records) {
-    for (const key of Object.keys(record)) headerSet.add(key);
-  }
-  const headers = [...headerSet];
-
-  // Prioritize rows carrying drift issues or unmapped columns so the user can always resolve them.
-  const chosenIndices: number[] = [];
-  const chosenSet = new Set<number>();
-  for (const idx of priorityIndices) {
-    if (idx >= 0 && idx < records.length && !chosenSet.has(idx)) {
-      chosenIndices.push(idx);
-      chosenSet.add(idx);
-      if (chosenIndices.length === 10) break;
-    }
-  }
-  for (let idx = 0; idx < records.length && chosenIndices.length < 10; idx++) {
-    if (!chosenSet.has(idx)) {
-      chosenIndices.push(idx);
-      chosenSet.add(idx);
-    }
-  }
-
-  const sampleRows = chosenIndices.map((idx) => {
-    const record = records[idx]!;
-    const out: Record<string, string> = {};
-    for (const header of headers) {
-      const raw = Object.hasOwn(record, header) ? record[header] : undefined;
-      const value =
-        raw === undefined || raw === null
-          ? ""
-          : typeof raw === "string"
-            ? raw
-            : typeof raw === "object"
-              ? JSON.stringify(raw)
-              : String(raw);
-      Object.defineProperty(out, header, {
-        value,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    return out;
-  });
-  return { headers, sampleRows };
-}
-
 function cellToTrimmedString(raw: unknown): string {
   if (raw === undefined || raw === null) return "";
   if (typeof raw === "string") return raw.trim();
@@ -142,9 +87,9 @@ function cellToTrimmedString(raw: unknown): string {
 function findUnmappedColumns(
   records: readonly Record<string, unknown>[],
   mapping: ImportMapping,
-): { unmappedColumns: string[]; rowIndices: Set<number> } {
+): { unmappedColumns: string[]; rowNumbers: Set<number> } {
   const unmapped = new Set<string>();
-  const rowIndices = new Set<number>();
+  const rowNumbers = new Set<number>();
   const knownColumns = mapping.columns ?? {};
   for (let idx = 0; idx < records.length; idx++) {
     const record = records[idx]!;
@@ -152,20 +97,20 @@ function findUnmappedColumns(
       if (Object.hasOwn(knownColumns, key)) continue;
       if (cellToTrimmedString(record[key]) !== "") {
         unmapped.add(key);
-        rowIndices.add(idx);
+        rowNumbers.add(idx + 1);
       }
     }
   }
-  return { unmappedColumns: [...unmapped], rowIndices };
+  return { unmappedColumns: [...unmapped], rowNumbers };
 }
 
 function findMissingColumnAndMatchDrift(
   model: DataDefinition["models"][number],
   records: readonly Record<string, unknown>[],
   mapping: ImportMapping,
-): { reasons: string[]; rowIndices: Set<number> } {
+): { reasons: string[]; rowNumbers: number[] } {
   const reasons: string[] = [];
-  const rowIndices = new Set<number>();
+  const rowNumbers: number[] = [];
   const fieldsById = new Map(editableImportFields(model).map((field) => [field.id, field]));
   const presentHeaders = new Set<string>();
   for (const record of records) {
@@ -183,7 +128,9 @@ function findMissingColumnAndMatchDrift(
     const matchField = fieldsById.get(mapping.matchBy);
     if (!matchField || matchField.is_unique !== true) {
       reasons.push(
-        `Match field "${mapping.matchBy}" is no longer a unique editable field on ${model.name}.`,
+        matchField
+          ? `Match field "${matchField.id}" is no longer unique on ${model.name}.`
+          : `Choose a unique editable match field on ${model.name}.`,
       );
     } else {
       const matchColumn = columnsByFieldId.get(mapping.matchBy);
@@ -194,18 +141,16 @@ function findMissingColumnAndMatchDrift(
           `Mapped match column "${matchColumn}" (${matchField.name}) is missing from the incoming batch.`,
         );
       } else {
-        const blankRows: number[] = [];
         for (let idx = 0; idx < records.length; idx++) {
           const record = records[idx]!;
           const raw = Object.hasOwn(record, matchColumn) ? record[matchColumn] : undefined;
           if (cellToTrimmedString(raw) === "") {
-            rowIndices.add(idx);
-            blankRows.push(idx + 1);
+            rowNumbers.push(idx + 1);
           }
         }
-        if (blankRows.length > 0) {
-          const previewList = blankRows.slice(0, 5).join(", ");
-          const suffix = blankRows.length > 5 ? ` (+${blankRows.length - 5} more)` : "";
+        if (rowNumbers.length > 0) {
+          const previewList = rowNumbers.slice(0, 5).join(", ");
+          const suffix = rowNumbers.length > 5 ? ` (+${rowNumbers.length - 5} more)` : "";
           reasons.push(
             `Mapped match column "${matchColumn}" (${matchField.name}) is blank on row(s) ${previewList}${suffix}.`,
           );
@@ -226,7 +171,7 @@ function findMissingColumnAndMatchDrift(
     }
   }
 
-  return { reasons, rowIndices };
+  return { reasons, rowNumbers };
 }
 
 /**
@@ -236,8 +181,7 @@ function findMissingColumnAndMatchDrift(
  * Reuses the exact same `ImportMapping` and `previewMappedImport` pipeline as CSV uploads:
  * - Valid mappings commit automatically via `applyRecordImport`.
  * - Unmapped new fields, unknown enum values, missing/ambiguous relations, or schema drift
- *   return `{ status: "needs_mapping", ... }` with `sampleRows` ready to open in `<DataImporter />`
- *   instead of failing silently.
+ *   return diagnostics without copying source cells or the saved mapping.
  */
 export async function importRecords(
   definition: DataDefinition,
@@ -323,14 +267,10 @@ export async function importRecords(
   // BEFORE previewMappedImport so schema/source drift surfaces cleanly as needs_mapping.
   const unmappedCheck = strictHeaders
     ? findUnmappedColumns(input.records, input.mapping)
-    : { unmappedColumns: [] as string[], rowIndices: new Set<number>() };
+    : { unmappedColumns: [] as string[], rowNumbers: new Set<number>() };
   const driftCheck = findMissingColumnAndMatchDrift(model, input.records, input.mapping);
 
   if (unmappedCheck.unmappedColumns.length > 0 || driftCheck.reasons.length > 0) {
-    const priorityIndices = new Set<number>([
-      ...unmappedCheck.rowIndices,
-      ...driftCheck.rowIndices,
-    ]);
     const reasons: string[] = [];
     if (unmappedCheck.unmappedColumns.length > 0) {
       reasons.push(
@@ -338,7 +278,6 @@ export async function importRecords(
       );
     }
     reasons.push(...driftCheck.reasons);
-    const { headers, sampleRows } = toSampleStringRows(input.records, priorityIndices);
     return {
       status: "needs_mapping",
       table: input.table,
@@ -346,9 +285,9 @@ export async function importRecords(
       reasons,
       issues: [],
       unmappedColumns: unmappedCheck.unmappedColumns,
-      sampleRows,
-      headers,
-      mapping: input.mapping,
+      rowNumbers: [...new Set([...unmappedCheck.rowNumbers, ...driftCheck.rowNumbers])].sort(
+        (a, b) => a - b,
+      ),
     };
   }
 
@@ -358,48 +297,41 @@ export async function importRecords(
   } catch (error) {
     if (error instanceof ImportVersionUnavailable) throw error;
     if (error instanceof WorkSessionToolInputError) {
-      const priorityIndices = new Set<number>();
-      for (const match of error.message.matchAll(/\b[Rr]ow\s+(\d+)\b/gu)) {
-        const rowNum = Number(match[1]);
-        if (Number.isInteger(rowNum) && rowNum >= 1) {
-          priorityIndices.add(rowNum - 1);
-        }
-      }
-      const { headers, sampleRows } = toSampleStringRows(input.records, priorityIndices);
+      // Only structured row errors are safe to include in connector logs.
+      const issue = error instanceof ImportRowError ? error : undefined;
       return {
         status: "needs_mapping",
         table: input.table,
         source: input.source,
-        reasons: [error.message],
+        reasons: [
+          issue?.message ??
+            "Open the original batch in the mapper to check field types, required fields and matching rules.",
+        ],
         issues: [],
         unmappedColumns: [],
-        sampleRows,
-        headers,
-        mapping: input.mapping,
+        rowNumbers: issue ? [issue.row] : [],
       };
     }
     throw error;
   }
 
   if (!previewResult.ok) {
-    const issues = previewResult.transform.issues;
-    const priorityIndices = new Set<number>();
-    for (const issue of issues) {
-      if (typeof issue.row === "number" && issue.row >= 1) {
-        priorityIndices.add(issue.row - 1);
-      }
-    }
-    const { headers, sampleRows } = toSampleStringRows(input.records, priorityIndices);
+    // Interactive mapping issues include raw cells in both rawValue and message.
+    const issues = previewResult.transform.issues.map(({ code, row, column, fieldId }) => ({
+      code,
+      row,
+      column,
+      // An unknown target is arbitrary mapping input, not a schema identifier.
+      fieldId: code === "unknown_field" ? undefined : fieldId,
+    }));
     return {
       status: "needs_mapping",
       table: input.table,
       source: input.source,
-      reasons: issues.map((issue) => issue.message),
+      reasons: [...new Set(issues.map(({ code }) => code.replaceAll("_", " ")))],
       issues,
       unmappedColumns: [],
-      sampleRows,
-      headers,
-      mapping: input.mapping,
+      rowNumbers: [...new Set(issues.flatMap(({ row }) => (row === undefined ? [] : [row])))],
     };
   }
 
@@ -411,6 +343,7 @@ export async function importRecords(
 
   return {
     status: "imported",
+    mode,
     table: input.table,
     source: input.source,
     count: receipt.count,

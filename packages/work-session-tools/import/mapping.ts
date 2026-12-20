@@ -1,4 +1,5 @@
 import type { DataField, DataModel } from "@autograph/generated-app-runtime/data";
+import { WorkSessionToolInputError } from "../labels";
 
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 
@@ -13,6 +14,16 @@ export type ImportMapping = {
   /** Optional `is_unique: true` field id for upsert matching. Defaults to undefined (create-only). */
   matchBy?: string;
 };
+
+/** Connector-safe validation. Use field names and rules here, never cell values. */
+export class ImportRowError extends WorkSessionToolInputError {
+  constructor(
+    readonly row: number,
+    rule: string,
+  ) {
+    super(`Row ${row}: ${rule}`);
+  }
+}
 
 export type ImportMappingIssue = {
   code:

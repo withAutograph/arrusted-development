@@ -45,8 +45,10 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
     syncs: valid mappings commit automatically via `applyRecordImport`
     while unmapped new columns, disappeared/blank
     required or `matchBy` columns, unknown enum values, or relation lookup drift
-    return `{ status: "needs_mapping", ... }` with `sampleRows` ready to open in
-    `<DataImporter />`.
+    return `needs_mapping` with reasons, column names and one-based row numbers.
+    Load the original rows from the host for authorized mapping review.
+    On success, `mode` distinguishes submission for review (`draft`) from
+    direct publication (`mainline`). It describes the original submission.
   - For a registered background agent, pass the recorded run ID as `sourceRef`
     on the trusted data context. Preview and Save use that reference for
     attribution. The integration's `source` names the feed and cannot identify
