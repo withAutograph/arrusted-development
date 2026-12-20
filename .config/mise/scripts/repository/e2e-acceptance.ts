@@ -134,7 +134,7 @@ export function buildLiveAgentCommand(
   if (agent === "codex") {
     return {
       command: "codex",
-      args: ["exec", "--sandbox", "workspace-write", "--ignore-user-config", prompt],
+      args: ["exec", "--sandbox", "workspace-write", prompt],
     };
   }
   return {
