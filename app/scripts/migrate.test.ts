@@ -679,6 +679,14 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
     ).toBeNull();
     await owner.query('drop table member, "user"');
     await expect(migrate({ ...current, runtimeRole: undefined })).rejects.toThrow(/runtimeRole/);
+    await admin.query(`alter role "${login}" createdb`);
+    try {
+      await expect(migrate(current)).rejects.toThrow(
+        /protected_installer_identity_mismatch: .*elevated privileges.*restricted PostgreSQL login/,
+      );
+    } finally {
+      await admin.query(`alter role "${login}" nocreatedb`);
+    }
     expect((await migrate(current)).applied).toBe(true);
     await owner.query("alter table kernel_applied_schema rename to autograph_applied_schema");
     await owner.query("create table kernel_applied_schema (id uuid)");

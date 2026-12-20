@@ -12,8 +12,8 @@ export type DatabaseTarget = {
 };
 type ConnectionPurpose = "migrator" | "runtime";
 const identityMismatch = "protected_installer_identity_mismatch";
-const reject = (): never => {
-  throw new Error(identityMismatch);
+const reject = (reason: string): never => {
+  throw new Error(`${identityMismatch}: ${reason}`);
 };
 
 /** Validate a direct connection before pg can apply query-string endpoint overrides. */
@@ -23,14 +23,20 @@ export function assertProtectedConnection(
   purpose: ConnectionPurpose,
 ): void {
   const url = new URL(urlInput);
+  if (!["postgres:", "postgresql:"].includes(url.protocol))
+    reject("Use a PostgreSQL connection URL.");
+  if (url.hostname !== resource.hostname || url.hostname.includes("-pooler."))
+    reject("Use the direct PostgreSQL hostname for the configured target.");
+  if (Number(url.port || 5432) !== resource.port)
+    reject("Use the PostgreSQL port configured for this target.");
+  if (decodeURIComponent(url.pathname.slice(1)) !== resource.database)
+    reject("Select the configured database in the URL path.");
   if (
-    !["postgres:", "postgresql:"].includes(url.protocol) ||
-    url.hostname !== resource.hostname ||
-    url.hostname.includes("-pooler.") ||
-    Number(url.port || 5432) !== resource.port ||
-    decodeURIComponent(url.pathname.slice(1)) !== resource.database ||
     decodeURIComponent(url.username) !==
-      (purpose === "migrator" ? resource.migratorRole : resource.runtimeRole) ||
+    (purpose === "migrator" ? resource.migratorRole : resource.runtimeRole)
+  )
+    reject(`Use the configured ${purpose} login in the PostgreSQL URL.`);
+  if (
     url.hash ||
     [...url.searchParams.keys()].some((key) => !["sslmode", "channel_binding"].includes(key)) ||
     url.searchParams.getAll("sslmode").length !== 1 ||
@@ -38,15 +44,17 @@ export function assertProtectedConnection(
     (url.searchParams.has("channel_binding") &&
       url.searchParams.get("channel_binding") !== "require")
   )
-    reject();
+    reject(
+      "Remove URL fragments and supply only one sslmode and optional channel_binding=require.",
+    );
   if (resource.environment === "local") {
     if (resource.hostname !== "127.0.0.1" || url.searchParams.get("sslmode") !== "disable")
-      reject();
+      reject("Use 127.0.0.1 with sslmode=disable for the local database.");
   } else if (
     url.searchParams.get("sslmode") !== "verify-full" ||
     ["127.0.0.1", "localhost"].includes(resource.hostname)
   )
-    reject();
+    reject("Use a remote database host with sslmode=verify-full.");
 }
 
 /** Read-only actual role/schema preflight; provider resource IDs still require provider readback. */
@@ -59,13 +67,16 @@ export async function verifyDatabaseConnection(
     "select current_database() as database, current_schema() as schema, current_user as role, session_user as login",
   );
   const expected = purpose === "migrator" ? resource.migratorRole : resource.runtimeRole;
-  if (
-    rows[0]?.database !== resource.database ||
-    rows[0]?.schema !== resource.schema ||
-    rows[0]?.role !== expected ||
-    rows[0]?.login !== expected
-  )
-    reject();
+  const connected = rows[0];
+  if (connected?.database !== resource.database)
+    reject("The connected database differs from the target. Check the database name in the URL.");
+  if (connected.schema !== resource.schema)
+    reject("The active schema must be public. Check the login’s search_path for this database.");
+  if (connected.login !== expected) reject(`Connect directly as the configured ${purpose} login.`);
+  if (connected.role !== expected)
+    reject(
+      "The active role differs from the login. Remove the session role override and reconnect.",
+    );
   if (purpose === "migrator") {
     // USAGE requires inherited privileges, but reports true for any superuser.
     const owner = await client.query(
@@ -100,8 +111,23 @@ export async function verifyRuntimeRolePrivileges(
     exists(select 1 from pg_roles r where r.rolname=$3 and pg_has_role($1,r.oid,'MEMBER')) as execution_owner_member`,
     [resource.runtimeRole, resource.migratorRole, executionOwner],
   );
-  if (!privileges.rows[0] || Object.values(privileges.rows[0]).some((value) => value !== false))
-    reject();
+  const row = privileges.rows[0];
+  if (row?.elevated)
+    reject("The application login has elevated privileges. Use a restricted PostgreSQL login.");
+  if (row?.database_create || row?.schema_create)
+    reject(
+      "The application login can create database objects. Use a login without CREATE privileges.",
+    );
+  if (row?.owns_objects)
+    reject("The application login owns objects in public. Use a separate non-owner login.");
+  if (row?.migrator_member || row?.execution_owner_member)
+    reject(
+      "The application login belongs to a migration or execution owner role. Use a separate login.",
+    );
+  if (!row || Object.values(row).some((value) => value !== false))
+    reject(
+      "Could not confirm application login privileges. Check the runtime and Auth login settings.",
+    );
 }
 
 function workerCapabilityRole(resource: DatabaseTarget, capability: "execution_owner"): string {
