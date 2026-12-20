@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataModel } from "../../../generated-app-runtime/data";
 import { DataImporter } from "../src/import/ui";
+import type { ImportMappingIssue } from "../src/import/index";
 
 afterEach(() => {
   cleanup();
@@ -57,7 +58,94 @@ function makeCsvFile(name: string, content: string): File {
   return file;
 }
 
+const relationIssue = (
+  row: number,
+  code: "ambiguous_relation" | "unresolved_relation",
+  rawValue: string,
+  fieldId = "region",
+  column = "Region",
+): ImportMappingIssue => ({
+  code,
+  row,
+  fieldId,
+  column,
+  rawValue,
+  message: `Row ${row}: ${column}: ${code} "${rawValue}".`,
+});
+
+async function showImportIssues(issues: ImportMappingIssue[], error = issues[0]!.message) {
+  const onSave = vi.fn();
+  render(
+    <DataImporter
+      asOf="2026-12-17"
+      initialSource={{ fileName: "issues.csv", headers: ["Title"], rows: [{ Title: "Test" }] }}
+      mode="draft"
+      model={noteModel}
+      models={[noteModel]}
+      onPreview={async () => ({ ok: false, error, issues })}
+      onSave={onSave}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+  const alert = within(await screen.findByRole("alert"));
+  expect(screen.queryByRole("button", { name: "Save drafts" })).toBeNull();
+  expect(onSave).not.toHaveBeenCalled();
+  return alert;
+}
+
 describe("DataImporter UI", () => {
+  it("shows the missing name after 99 ambiguous rows and lets the operator find all affected rows", async () => {
+    const ambiguous = Array.from({ length: 99 }, (_, i) =>
+      relationIssue(i + 1, "ambiguous_relation", "Central"),
+    );
+    const missing = relationIssue(100, "unresolved_relation", "South");
+    const alert = await showImportIssues([...ambiguous, missing]);
+
+    expect(alert.getByText(ambiguous[0]!.message)).toBeTruthy();
+    expect(alert.queryByText(ambiguous[1]!.message)).toBeNull();
+    expect(alert.getByText("99 affected rows")).toBeTruthy();
+    expect(
+      alert.getByText(`Data rows: ${ambiguous.map((issue) => issue.row).join(", ")}`),
+    ).toBeTruthy();
+    expect(alert.getByText(missing.message)).toBeTruthy();
+    expect(alert.queryByText(/more issues/)).toBeNull();
+  });
+
+  it("preserves custom summaries, first occurrence order, and independently fixable issues", async () => {
+    const first = relationIssue(2, "unresolved_relation", "Central");
+    const anotherField = relationIssue(3, "unresolved_relation", "Central", "other_region");
+    const anotherColumn = relationIssue(4, "unresolved_relation", "Central", "region", "Area");
+    const anotherCode = relationIssue(5, "ambiguous_relation", "Central");
+    const anotherValue = relationIssue(6, "unresolved_relation", "central");
+    const unrelated = { code: "unresolved_enum" as const, message: "Choose an option for Status." };
+    const extra = relationIssue(9, "unresolved_relation", "South");
+    const alert = await showImportIssues(
+      [
+        first,
+        anotherField,
+        anotherColumn,
+        anotherCode,
+        anotherValue,
+        unrelated,
+        relationIssue(8, "unresolved_relation", "Central"),
+        extra,
+      ],
+      "Check the import mapping",
+    );
+
+    expect(alert.getByText("Check the import mapping")).toBeTruthy();
+    expect(alert.getByText("Data rows: 2, 8")).toBeTruthy();
+    expect(alert.queryByText(/^Row 8:/)).toBeNull();
+    const visible = alert.getAllByRole("listitem").map((item) => item.textContent);
+    [first, anotherField, anotherColumn, anotherCode, anotherValue, unrelated].forEach(
+      (issue, index) => {
+        expect(visible[index]).toContain(issue.message);
+      },
+    );
+    const more = alert.getByText("Show more issues").closest("details")!;
+    expect(within(more).getByText(extra.message)).toBeTruthy();
+  });
+
   it("guides file upload -> enum remap -> preview (creates + updates) -> save with host lock lifecycle", async () => {
     const lockEvents: boolean[] = [];
     const frozenInput = { model: "deal", requestId: "srv-req-1" };

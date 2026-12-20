@@ -214,6 +214,61 @@ function reconcileMappingForSource(
   return changed ? { ...baseMapping, relationLookup: nextLookup } : baseMapping;
 }
 
+function ImportIssueList({ error, issues }: { error: string; issues: ImportMappingIssue[] }) {
+  const groups: { key: string; message: string; rows?: Set<number> }[] = [];
+  const relationRows = new Map<string, Set<number>>();
+  for (const { code, row, column, fieldId, rawValue, message } of issues) {
+    if (
+      (code === "ambiguous_relation" || code === "unresolved_relation") &&
+      row !== undefined &&
+      column !== undefined &&
+      fieldId !== undefined &&
+      rawValue !== undefined
+    ) {
+      const key = JSON.stringify([code, fieldId, column, rawValue]);
+      const rows = relationRows.get(key);
+      if (rows) {
+        rows.add(row);
+      } else {
+        const affectedRows = new Set([row]);
+        relationRows.set(key, affectedRows);
+        groups.push({ key, message, rows: affectedRows });
+      }
+    } else {
+      groups.push({ key: `issue:${groups.length}:${message}`, message });
+    }
+  }
+
+  const items = groups.flatMap(({ key, message, rows }, index) => {
+    const alreadyInHeading = index === 0 && message === error;
+    const repeated = rows !== undefined && rows.size > 1;
+    if (alreadyInHeading && !repeated) return [];
+    return [
+      <li key={key}>
+        {!alreadyInHeading && message}
+        {repeated && (
+          <details>
+            <summary>{rows.size} affected rows</summary>
+            <p className="m-0 break-words">Data rows: {[...rows].join(", ")}</p>
+          </details>
+        )}
+      </li>,
+    ];
+  });
+  if (items.length === 0) return null;
+  return (
+    <>
+      <ul className="mt-1 list-disc pl-4">{items.slice(0, 6)}</ul>
+      {items.length > 6 && (
+        <details className="mt-1">
+          <summary>Show more issues</summary>
+          <ul className="list-disc pl-4">{items.slice(6)}</ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function DataImporter({
   model,
   models,
@@ -976,14 +1031,7 @@ export function DataImporter({
                 : "Check the target table at the previewed effective date before starting a new import."}
             </div>
           )}
-          {issues.length > 1 && (
-            <ul className="mt-1 list-disc pl-4">
-              {issues.slice(1, 6).map((issue, idx) => (
-                <li key={idx}>{issue.message}</li>
-              ))}
-              {issues.length > 6 && <li>+{issues.length - 6} more issues</li>}
-            </ul>
-          )}
+          <ImportIssueList error={error} issues={issues} />
         </div>
       )}
 
