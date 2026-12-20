@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { KernelFailure } from "../../kernel-client/postgres";
 import { mapImportCsv, readImportCsv } from "../import/csv";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
@@ -104,7 +103,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(writes[1]?.record_key).toBeUndefined();
     expect(writes[1]?.new_record_id).toBeTruthy();
   });
-  test.each(["unsupported", "truncated", "unusable projection"])(
+  test.each(["truncated", "unusable projection"])(
     "uses row lookups for a %s text key batch and excludes explicit IDs",
     async (failure) => {
       const existingId = "00000000-0000-4000-8000-000000000099";
@@ -115,17 +114,6 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         if (operation !== "kernel_data_query") return { id: 42 };
         const [filter] = callInput.where as { op: string; value: unknown }[];
         if (filter?.op === "in") {
-          if (failure === "unsupported")
-            throw new KernelFailure({
-              code: "contract_validation_failed",
-              message: "Contract validation failed",
-              details: [
-                {
-                  code: "sql_contract_validation_failed",
-                  message: "unsupported query operator or value",
-                },
-              ],
-            });
           return failure === "truncated" ? [fallback, fallback, fallback] : [fallback];
         }
         return filter?.value === "existing" ? [fallback] : [];

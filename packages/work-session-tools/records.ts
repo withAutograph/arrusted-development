@@ -7,7 +7,6 @@ import type {
   DataSession,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
-import { KernelFailure } from "../kernel-client/postgres";
 import { maxImportRows } from "./import/csv";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
@@ -107,40 +106,19 @@ async function readTextMatches(
   for (const write of writes) {
     if (write.record_key) continue;
     const key = matchFilterValue(field, write.values?.[field.id]);
-    // Keep unusually large values, non-string input and invalid JSONB text on the row path.
-    if (
-      typeof key !== "string" ||
-      key.length > 2048 ||
-      key.includes("\0") ||
-      /[\uD800-\uDFFF]/u.test(key)
-    )
-      return matches;
+    if (typeof key !== "string") return matches;
     keys.push(key);
   }
   for (let start = 0; start < keys.length; start += matchBatchSize) {
     const batch = keys.slice(start, start + matchBatchSize);
-    if (batch.length < 2) break;
     const limit = batch.length + 1;
-    let rows: { record_id: string; values?: Record<string, FieldValue> }[];
-    try {
-      rows = (await db.call("kernel_data_query", {
-        ...query,
-        where: [{ field: field.id, op: "in", value: batch }],
-        select: ["$id", field.id],
-        limit,
-      })) as typeof rows;
-    } catch (error) {
-      // An older installed kernel only recognizes IN for record IDs.
-      if (
-        error instanceof KernelFailure &&
-        error.envelope.code === "contract_validation_failed" &&
-        error.envelope.details?.some(
-          ({ message }) => message === "unsupported query operator or value",
-        )
-      )
-        return matches;
-      throw error;
-    }
+    const rows = (await db.call("kernel_data_query", {
+      ...query,
+      where: [{ field: field.id, op: "in", value: batch }],
+      select: ["$id", field.id],
+      limit,
+    })) as { record_id: string; values?: Record<string, FieldValue> }[];
+    // A historical key can have several matches. Never treat a truncated result as a miss.
     if (rows.length >= limit) continue;
 
     // The kernel compares JSONB-extracted text using PostgreSQL's deterministic
@@ -149,7 +127,7 @@ async function readTextMatches(
     for (const row of rows) {
       const cell = row.values?.[field.id];
       const ids = cell?.type === "text" ? group.get(cell.value) : undefined;
-      if (!ids || !uuidPattern.test(row.record_id)) {
+      if (!ids) {
         group.clear();
         break;
       }
