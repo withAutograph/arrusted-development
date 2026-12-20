@@ -84,6 +84,8 @@ bunx arrusted migrate
 
 Keep your existing login and tables. Reserve an empty, dedicated PostgreSQL database for Arrusted on the same server or another server. Set `MIGRATION_DATABASE_URL` to its owner login and `APP_DATABASE_URL` to a separate restricted login named `acme_runtime` for this example. Give the app process only the restricted Arrusted URL. Leave `AUTH_DATABASE_URL` and `AUTH_SCHEMA` unset. Have `pg_dump` on your migration runner's PATH for local restore points.
 
+For a hosted database, set `sslmode=verify-full` explicitly on `APP_DATABASE_URL`. The generated runtime below passes that URL to the PostgreSQL driver unchanged. Migration normalizes its own connection settings only.
+
 Use the Company model and `acme` app and customer IDs from the schema above. Add this block inside its `manifest`. Both roles need permission to apply what the draft changes. Your app separately decides who may approve.
 
 ```cue
@@ -177,7 +179,9 @@ export async function submitCompany(verifySession: VerifySession, draft: {
 
 Submit as the signed-in editor. Allocate a UUID for the record and a unique request key before submitting, and preserve both with the input and effective date across retries. Return the receipt's `id` so a second signed-in user can open that proposal. Use `operationsFor` with the reviewer's session and call `operations.drafts.diff(id)`. Show the proposed values and effective dates. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
 
-Keep your existing routes, UI and people management. The generic `/api/apply` route accepts mainline writes only. The starter's sign-in and `arrusted auth people` commands use Better Auth.
+Keep your existing routes, UI and people management. For a server outside Next.js, use the generated `data-operations.ts` as above. To generate the server bridge without a Next.js dependency, call `compileSchema` from `arrusted` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
+
+The generic `/api/apply` route accepts mainline writes only. The starter's sign-in and `arrusted auth people` commands use Better Auth.
 
 **Recovery in app mode.** Migration still creates restore points. Automatic `migrate:undo` is unavailable. Stop and drain writers, preserve a recoverable copy of the current database, restore into an isolated target with matching code, and synchronize current memberships, including revocations. Verify access and data before switching traffic. Later writes require separate recovery.
 
