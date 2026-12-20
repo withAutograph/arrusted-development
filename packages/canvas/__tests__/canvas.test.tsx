@@ -868,7 +868,7 @@ describe("Canvas", () => {
     ).toBe(true);
   });
 
-  it("shows pending drafts by default; Show drafts off reads published data only", async () => {
+  it("shows pending drafts by default and hides them when Show drafts is off", async () => {
     const memory = canvasMemory(typicalLayout, 12, {});
     const [published] = await memory.client.data.list("m_project", {
       asOf: "2026-10-01",
@@ -907,7 +907,7 @@ describe("Canvas", () => {
     await waitFor(() => expect(cell()).toHaveTextContent(estimate));
     expect(document.querySelector("[data-show-drafts]")).toHaveAttribute(
       "title",
-      "Showing published data only",
+      "Hiding saved drafts that wait for approval. Staged session edits are still shown.",
     );
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((flag) => flag === undefined)).toBe(true);
