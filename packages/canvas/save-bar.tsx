@@ -32,6 +32,11 @@ export function saveToast(
     };
   if (outcome.ok && outcome.published)
     return { variant: "success", message: `Saved and published #${outcome.changeSetId}` };
+  if (outcome.ok && outcome.approveFailure?.code === "outcome_unknown")
+    return {
+      variant: "warning",
+      message: `Saved change #${outcome.changeSetId}. Approval could not be confirmed. Check Published and Review before trying again.`,
+    };
   if (outcome.ok && outcome.approveFailure !== undefined)
     return {
       variant: "warning",
