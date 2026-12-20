@@ -75,7 +75,7 @@ export async function verifyDatabaseConnection(
   if (connected.login !== expected) reject(`Connect directly as the configured ${purpose} login.`);
   if (connected.role !== expected)
     reject(
-      "The active role differs from the login. Remove the session role override and reconnect.",
+      "The active role differs from the login. Remove any session override or persistent role default for this login or database, then reconnect.",
     );
   if (purpose === "migrator") {
     // USAGE requires inherited privileges, but reports true for any superuser.
