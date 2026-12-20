@@ -352,6 +352,11 @@ test("a queued offline reload cannot bring back a denied deletion snapshot", asy
   const { client, header } = pendingDeletions([deletion(ids.ada, privateNote)]);
   const { result } = renderHook(() => useCanvasSession(client, ids.session));
   await waitFor(() => expect(result.current.deletions[0]?.note).toBe(privateNote));
+  const plain = await header();
+  let finish!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const request = vi.spyOn(client.session, "request");
   request
     .mockRejectedValueOnce(
@@ -359,10 +364,21 @@ test("a queued offline reload cannot bring back a denied deletion snapshot", asy
         envelope: { code: "authorization_denied" },
       }),
     )
-    .mockResolvedValueOnce(await header())
+    .mockImplementationOnce(async () => {
+      await delay;
+      return plain;
+    })
     .mockRejectedValueOnce(new Error("Offline"));
+  let pending!: Promise<void[]>;
   await act(async () => {
-    await Promise.all([result.current.reload(), result.current.reload()]);
+    pending = Promise.all([result.current.reload(), result.current.reload()]);
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(result.current.session).toBeNull();
+  expect(result.current.deletions).toEqual([]);
+  await act(async () => {
+    finish();
+    await pending;
   });
   expect(request).toHaveBeenCalledTimes(3);
   expect(result.current.error).toMatchObject({ message: "Offline" });

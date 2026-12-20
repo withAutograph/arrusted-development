@@ -207,6 +207,14 @@ export function useCanvasSession(
         .request({ ...request, include_deletions: true })
         .catch(async (failure: unknown) => {
           if (kernelErrorCode(failure) !== "authorization_denied") throw failure;
+          // Stop showing the denied snapshot before the fallback read, which may stall.
+          if (live.current === sessionId && mounted.current) {
+            headerRef.current = null;
+            entriesRef.current = [];
+            setState((before) =>
+              before.sessionId === sessionId ? { ...before, shown: null, error: null } : before,
+            );
+          }
           const plain = await client.session.request(request).catch(() => {
             // A second failure cannot make the first denial safe to ignore.
             throw failure;
