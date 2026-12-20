@@ -28,9 +28,10 @@ export function FilterBar(props: {
   onTabChange: (next: ReviewTab) => void;
   // The Drafts tab's count; null hides the tab.
   draftsCount: number | null;
-  publishedCount: number;
-  // The Rejected tab's count; null hides the tab.
-  rejectedCount?: number | null;
+  // A null history count stays out of the label until the first successful read.
+  publishedCount: number | null;
+  rejectedCount: number | null;
+  rejectedTab: boolean;
   typeFilter: string;
   onTypeFilterChange: (next: string) => void;
   changeTypes: ReadonlyArray<ChangeType>;
@@ -45,19 +46,26 @@ export function FilterBar(props: {
     ],
     [props.changeTypes],
   );
-  const rejectedCount = props.rejectedCount ?? null;
-  const draftsCount = props.draftsCount;
+  const { draftsCount, publishedCount, rejectedCount, rejectedTab } = props;
   const tabOptions = useMemo<ReadonlyArray<{ value: ReviewTab; label: string }>>(
     () => [
       ...(draftsCount === null
         ? []
         : [{ value: "drafts" as const, label: `Drafts (${draftsCount})` }]),
-      { value: "published", label: `Published (${props.publishedCount})` },
-      ...(rejectedCount === null
-        ? []
-        : [{ value: "rejected" as const, label: `Rejected (${rejectedCount})` }]),
+      {
+        value: "published",
+        label: publishedCount === null ? "Published" : `Published (${publishedCount})`,
+      },
+      ...(rejectedTab
+        ? [
+            {
+              value: "rejected" as const,
+              label: rejectedCount === null ? "Rejected" : `Rejected (${rejectedCount})`,
+            },
+          ]
+        : []),
     ],
-    [draftsCount, props.publishedCount, rejectedCount],
+    [draftsCount, publishedCount, rejectedCount, rejectedTab],
   );
   return (
     <div className="flex items-center gap-[var(--space-4)] flex-wrap">

@@ -140,6 +140,9 @@ export type UseDraftReviewConfig = {
   // default, for apps whose API does not serve it. "when-any" shows it only
   // while rejected drafts exist.
   rejected?: boolean | "when-any";
+  // Read history only when its tab first opens. A "when-any" Rejected tab
+  // still reads eagerly so the controller can determine its visibility.
+  deferHistory?: boolean;
   // Use Approve/Reject toast copy matching `DraftReviewSurface` `compactActions`.
   compactActions?: boolean;
 };
@@ -168,12 +171,14 @@ export type DraftReviewController = {
   draftsCount: number;
   publishedCount: number;
   rejectedCount: number;
+  // Absent for the default eager tab labels.
+  historyCountsKnown?: { published: boolean; rejected: boolean };
   // Pending drafts in scope (one per change set), e.g. for a badge.
   pendingDrafts: number;
   // Who saved each pending draft in scope (its actor id, when known), by
   // change set, so an app can count the drafts waiting on its viewer.
   pendingAuthors: ReadonlyMap<number, string | null>;
-  // Re-reads every tab, e.g. when the app hears that data changed.
+  // Re-reads enabled tabs, e.g. when the app hears that data changed.
   reload: () => Promise<void>;
   typeFilter: string;
   setTypeFilter: (next: string) => void;
@@ -212,12 +217,29 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     models,
     cardPerDraft,
     compactActions = false,
+    deferHistory = false,
   } = config;
-  const loadsRejected = config.rejected === true || config.rejected === "when-any";
   const loadsDrafts = config.pending !== false;
-  const [chosenTab, setTab] = useState<ReviewTab>(
-    config.pending === "when-any" || !loadsDrafts ? "published" : "drafts",
+  const initialTab: ReviewTab =
+    config.pending === "when-any" || !loadsDrafts ? "published" : "drafts";
+  const requestScope = useMemo(
+    () => ({ client, appId: scope.appId, customerId: scope.customerId }),
+    [client, scope.appId, scope.customerId],
   );
+  const [view, setView] = useState<{
+    scope: typeof requestScope;
+    tab: ReviewTab;
+    published: boolean;
+    rejected: boolean;
+  }>({ scope: requestScope, tab: initialTab, published: false, rejected: false });
+  // The next app starts at its initial tab, with a fresh set of opened history tabs.
+  const current =
+    deferHistory && view.scope !== requestScope
+      ? { scope: requestScope, tab: initialTab, published: false, rejected: false }
+      : view;
+  const setTab = useCallback((tab: ReviewTab) => {
+    setView((previous) => ({ ...previous, tab }));
+  }, []);
   const [typeFilter, setTypeFilter] = useState<string>(ALL_TYPES);
   // Toast surface is fired from inside the module so apps don't have to
   // wire pass-through callbacks for every action outcome. Pages must
@@ -230,23 +252,33 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     client,
     scope,
     path: "/api/drafts/rejected",
-    enabled: loadsRejected,
+    enabled:
+      config.rejected === "when-any" ||
+      (config.rejected === true &&
+        (!deferHistory || current.rejected || current.tab === "rejected")),
   });
   // A "when-any" tab shows while it has drafts; a hidden tab is never active.
   const draftsTab = config.pending === "when-any" ? drafts.data.length > 0 : loadsDrafts;
   const rejectedTab =
     config.rejected === "when-any" ? rejected.data.length > 0 : config.rejected === true;
   const tab: ReviewTab =
-    (chosenTab === "drafts" && !draftsTab) || (chosenTab === "rejected" && !rejectedTab)
+    (current.tab === "drafts" && !draftsTab) || (current.tab === "rejected" && !rejectedTab)
       ? "published"
-      : chosenTab;
-  // Loads on mount (not gated on tab) so the bar's "Published (N)" count
-  // is accurate before the user clicks the tab.
+      : current.tab;
+  const publishedVisited = current.published || tab === "published";
+  const rejectedVisited = current.rejected || tab === "rejected";
+  if (
+    deferHistory &&
+    (current !== view || publishedVisited !== view.published || rejectedVisited !== view.rejected)
+  ) {
+    setView({ ...current, published: publishedVisited, rejected: rejectedVisited });
+  }
   const published = usePublished({
     client,
     scope,
     sourceKinds: publishedSourceKinds,
     limit: publishedLimit,
+    enabled: !deferHistory || publishedVisited,
   });
 
   const reviewModels = useMemo<ReadonlyArray<Model> | undefined>(() => {
@@ -331,36 +363,13 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     );
   }, [draftCards, drafts.data, inScope]);
 
-  // Refetch both tabs after any action so counts stay accurate after
-  // cross-tab mutations.
-  // Both loaders run in parallel via `Promise.all`, so the cost is one
-  // extra round-trip per action; the correctness win (segmented-control
-  // counts stay accurate across the whole surface, not just the active
-  // tab) is worth it.
-  //
-  // Action handlers await this and only fire the
-  // success toast after the reload resolves, so a successful action
-  // followed by a failed reload narrates as the softer "Action completed,
-  // but failed to refresh" copy rather than a confident success over
-  // stale data. The Promise rejects when at least one loader fails;
-  // the action handler's catch branch surfaces the softer warning toast.
-  //
-  // P11 B4: `Promise.all` short-circuits on the first rejection but
-  // leaves the still-pending sibling promise un-awaited from this
-  // closure's perspective. If the slower loader ALSO rejects after the
-  // first, its rejection has no handler attached → Node / browser
-  // surfaces it as `unhandledRejection`. Switch to `allSettled` so we
-  // attach a handler to BOTH promises, then synthesize a meaningful
-  // error from the rejected ones so the action handler's catch branch
-  // still fires the softer warning toast. The composed Error carries
-  // the underlying envelope messages so a future telemetry hook can
-  // surface them.
+  // Refresh enabled tabs in parallel so counts stay accurate across actions.
+  // Await each attempt before the action handler reports a refresh failure.
+  const { reload: reloadDrafts } = drafts;
+  const { reload: reloadPublished } = published;
+  const { reload: reloadRejected } = rejected;
   const refetchAfterAction = useCallback(async () => {
-    const settled = await Promise.allSettled([
-      drafts.reload(),
-      published.reload(),
-      ...(loadsRejected ? [rejected.reload()] : []),
-    ]);
+    const settled = await Promise.allSettled([reloadDrafts(), reloadPublished(), reloadRejected()]);
     const failed = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed.length === 0) return;
     // Compose into one Error so the caller's `catch` sees a single
@@ -374,7 +383,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     throw new Error(
       reasons.length > 0 ? `refetch failed: ${reasons.join("; ")}` : "refetch failed",
     );
-  }, [drafts, published, rejected, loadsRejected]);
+  }, [reloadDrafts, reloadPublished, reloadRejected]);
 
   const reload = useCallback(async () => {
     await refetchAfterAction().catch(() => {});
@@ -478,6 +487,9 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     draftsCount,
     publishedCount,
     rejectedCount,
+    historyCountsKnown: deferHistory
+      ? { published: published.loaded === true, rejected: rejected.loaded === true }
+      : undefined,
     pendingDrafts,
     pendingAuthors,
     reload,
@@ -578,8 +590,13 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           tab={controller.tab}
           onTabChange={controller.setTab}
           draftsCount={controller.draftsTab ? controller.draftsCount : null}
-          publishedCount={controller.publishedCount}
-          rejectedCount={controller.rejectedTab ? controller.rejectedCount : null}
+          publishedCount={
+            controller.historyCountsKnown?.published === false ? null : controller.publishedCount
+          }
+          rejectedTab={controller.rejectedTab}
+          rejectedCount={
+            controller.historyCountsKnown?.rejected === false ? null : controller.rejectedCount
+          }
           typeFilter={controller.typeFilter}
           onTypeFilterChange={controller.setTypeFilter}
           changeTypes={controller.primaryChangeTypes}

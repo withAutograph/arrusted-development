@@ -156,6 +156,104 @@ describe("Review mode", () => {
     }
   });
 
+  it("loads Canvas history on demand and refreshes only opened tabs", async () => {
+    const memory = approveMemory();
+    const { status, mei } = seedDrafts(memory);
+    const publishedId = await seedPublished(memory);
+    const rejectedId = await seedRejected(memory);
+    const kernel = memory.client.drafts!.kernel;
+    const postJson = kernel.postJson.bind(kernel);
+    const get = vi.spyOn(kernel, "getJson");
+    const post = vi.spyOn(kernel, "postJson");
+    const counts = () => ({
+      drafts: get.mock.calls.filter(([path]) => path === "/api/drafts").length,
+      published: post.mock.calls.filter(([path]) => path === "/api/activity").length,
+      rejected: get.mock.calls.filter(([path]) => path === "/api/drafts/rejected").length,
+    });
+    const historyDiffs = (id: number) =>
+      post.mock.calls.filter(
+        ([path, body]) =>
+          path === "/api/diff" && (body as { change_set_id: number }).change_set_id === id,
+      ).length;
+
+    mount(memory);
+    await screen.findByRole("radio", { name: "Review, 3 drafts waiting" });
+    expect(counts()).toMatchObject({ published: 0, rejected: 0 });
+
+    fireEvent.click(modeRadio("Review"));
+    await waitFor(() => expect(cards()).toHaveLength(3));
+    const published = await screen.findByRole("radio", { name: "Published" });
+    expect(screen.getByRole("radio", { name: "Rejected" })).toBeTruthy();
+    expect(counts()).toMatchObject({ published: 0, rejected: 0 });
+    expect(historyDiffs(publishedId)).toBe(0);
+    expect(historyDiffs(rejectedId)).toBe(0);
+
+    // Reconnect still refreshes the pending badge but has no history to refresh.
+    const beforeReconnect = counts();
+    memory.disconnect(sessionId);
+    await act(async () => memory.reconnect(sessionId));
+    expect(counts()).toEqual({ drafts: beforeReconnect.drafts + 1, published: 0, rejected: 0 });
+
+    // Test the action's own refresh separately from the workspace notification.
+    memory.disconnect(sessionId);
+    const beforeApprove = counts();
+    fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Approve draft" }));
+    fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Confirm approve" }));
+    await screen.findByText("Approved draft.");
+    expect(memory.changeSetStatus(status)).toBe("mainline");
+    expect(counts()).toEqual({ drafts: beforeApprove.drafts + 1, published: 0, rejected: 0 });
+    expect(screen.getByRole("radio", { name: "Drafts (2)" })).toBeTruthy();
+
+    fireEvent.click(published);
+    await screen.findByRole("radio", { name: "Published (2)" });
+    expect(counts()).toMatchObject({ published: 1, rejected: 0 });
+    expect(historyDiffs(publishedId)).toBe(1);
+    expect(historyDiffs(rejectedId)).toBe(0);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Rejected" }));
+    await screen.findByRole("radio", { name: "Rejected (1)" });
+    expect(counts()).toMatchObject({ published: 1, rejected: 1 });
+    expect(historyDiffs(rejectedId)).toBe(1);
+
+    fireEvent.click(screen.getByRole("radio", { name: "Drafts (2)" }));
+    const beforeFailure = counts();
+    post.mockRejectedValueOnce(new Error("approval refused"));
+    fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Approve draft" }));
+    fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Confirm approve" }));
+    await screen.findByText(/Approve failed:.*approval refused/);
+    expect(memory.changeSetStatus(mei)).toBe("draft");
+    expect(counts()).toEqual(beforeFailure);
+
+    // A successful action still refreshes both visited histories. If one
+    // refresh fails, the toast reports the write as completed with a warning.
+    post.mockImplementation((path, body) =>
+      path === "/api/activity"
+        ? Promise.reject(new Error("history unavailable"))
+        : postJson(path, body),
+    );
+    fireEvent.click(within(cards()[0]!).getByRole("button", { name: "Confirm approve" }));
+    await screen.findByText(/Approved, but failed to refresh/);
+    expect(memory.changeSetStatus(mei)).toBe("mainline");
+    expect(screen.queryByRole("button", { name: "Confirm approve" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Drafts (1)" })).toBeTruthy();
+    const afterAction = {
+      drafts: beforeFailure.drafts + 1,
+      published: beforeFailure.published + 1,
+      rejected: beforeFailure.rejected + 1,
+    };
+    expect(counts()).toEqual(afterAction);
+    post.mockImplementation(postJson);
+
+    // Both opened histories continue to refresh even with Drafts active.
+    await act(async () => memory.reconnect(sessionId));
+    expect(counts()).toEqual({
+      drafts: afterAction.drafts + 1,
+      published: afterAction.published + 1,
+      rejected: afterAction.rejected + 1,
+    });
+    expect(screen.getByRole("radio", { name: "Published (3)" })).toBeTruthy();
+  });
+
   it("counts pending drafts on Review and lists each draft as its own card", async () => {
     const memory = approveMemory();
     seedDrafts(memory);
