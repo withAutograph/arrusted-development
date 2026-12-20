@@ -9,7 +9,7 @@
 
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 
 import { ToastProvider } from "@autograph/components";
 import type { KernelClient, Schema } from "@contracts";
@@ -74,6 +74,90 @@ function countCalls(client: ReturnType<typeof makeFakeClient>): CountSnapshot {
   ).length;
   return { draftsReloads, publishedReloads };
 }
+
+describe("useDraftReview: approval refusals", () => {
+  const detail = "task:3f0c2a9e-7b1d-4c55-9a8e-2d6b1f0e4c11 updated by change_set 812";
+  const refusal = (code: string, message: string) =>
+    Object.assign(new Error(message), { envelope: { code, message, details: [] } });
+
+  const stale = refusal("stale_draft", detail);
+  it.each([
+    {
+      via: "Canvas",
+      compactActions: true,
+      error: stale,
+      pending: true,
+      expected: "before you approve a revision",
+    },
+    {
+      via: "Canvas",
+      compactActions: false,
+      error: stale,
+      pending: true,
+      expected: "before you publish a revision",
+    },
+    {
+      via: "fetch",
+      compactActions: true,
+      error: stale.envelope,
+      pending: true,
+      expected: "before you approve a revision",
+    },
+    {
+      via: "fetch",
+      compactActions: false,
+      error: stale.envelope,
+      pending: true,
+      expected: "before you publish a revision",
+    },
+    {
+      via: "message only",
+      compactActions: true,
+      error: new Error("stale_draft"),
+      expected: "Approve failed: stale_draft",
+    },
+    {
+      via: "unknown outcome",
+      compactActions: false,
+      error: refusal("outcome_unknown", "No response"),
+      expected: "Publish failed: No response",
+    },
+    {
+      via: "access refusal",
+      compactActions: true,
+      error: refusal("authorization_denied", "Not allowed"),
+      expected: "Approve failed: Not allowed",
+    },
+  ])("$via shows $expected", async ({ compactActions, error, expected, pending = false }) => {
+    const client = makeFakeClient();
+    client.postJson.mockImplementation(async (path: string) => {
+      if (path === "/api/draft/approve") throw error;
+      return [];
+    });
+    const schema = makeStubSchema();
+    const { result } = renderHook(
+      () =>
+        useDraftReview({
+          client,
+          scope: { appId: "hc", customerId: "demo" },
+          schema,
+          primaryModel: "position",
+          defaultChangeTypeId: "position_update",
+          compactActions,
+        }),
+      { wrapper: ToastProvider },
+    );
+    await act(async () => {
+      expect(await result.current.onPublish(42)).toBe(false);
+    });
+    await waitFor(() => expect(document.body.textContent).toContain(expected));
+    expect(document.body.textContent).not.toContain(detail);
+    expect(document.body.textContent?.includes("still pending")).toBe(pending);
+    expect(
+      client.postJson.mock.calls.filter(([path]) => path === "/api/draft/approve"),
+    ).toHaveLength(1);
+  });
+});
 
 // Action handlers await refetchAfterAction() and warn on reload failure
 // instead of narrating success over stale data.

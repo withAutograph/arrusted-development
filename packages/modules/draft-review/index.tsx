@@ -465,7 +465,12 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
           change_set_id,
         });
       } catch (e) {
-        toast.error(`${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`);
+        const verb = compactActions ? "approve" : "publish";
+        toast.error(
+          isStaleDraft(e)
+            ? `A record changed after this draft was saved. The draft is still pending. Compare it with the latest data before you ${verb} a revision.`
+            : `${compactActions ? "Approve" : "Publish"} failed: ${describeError(e)}`,
+        );
         return false;
       }
       try {
@@ -745,6 +750,18 @@ function useDecisionActions(
     ),
     onRevert: useCallback((id: number) => run(id, "revert", () => onRevert(id)), [run, onRevert]),
   };
+}
+
+// Canvas wraps the failure. The fetch client throws the envelope itself.
+function isStaleDraft(err: unknown): boolean {
+  if (err === null || typeof err !== "object") return false;
+  const failure = "envelope" in err ? err.envelope : err;
+  return (
+    failure !== null &&
+    typeof failure === "object" &&
+    "code" in failure &&
+    failure.code === "stale_draft"
+  );
 }
 
 function describeError(err: unknown): string {
