@@ -1555,6 +1555,17 @@ browserSuite(
       JSON.parse(readFileSync(path.join(notebook, "package.json"), "utf8")),
     );
 
+    // Reuse this journey for a custom policy without a second Next build in CI.
+    const approver = process.env.ARRUSTED_TEST_CUSTOM_ROLES === "1" ? "crm_user" : "approver";
+    if (approver !== "approver") {
+      const schema = path.join(notebook, "schema/app.cue");
+      const host = path.join(notebook, "app/data/canvas.ts");
+      writeFileSync(schema, readFileSync(schema, "utf8").replaceAll('"approver"', '"crm_user"'));
+      writeFileSync(
+        host,
+        readFileSync(host, "utf8").replace('approver: "approver"', 'crm_user: "approver"'),
+      );
+    }
     const notebookDb = `${database}_notebook`;
     const notebookRole = `${notebookDb}_app`;
     const migrationUrl = new URL(ownerDatabaseUrl);
@@ -1590,14 +1601,23 @@ browserSuite(
           "utf8",
         ).trim();
       };
-      const password = provision(email, ["--role", "approver"]);
+      const password = provision(email, ["--role", approver]);
       const teammate = {
         email: teammateEmail,
         password: provision(teammateEmail),
         setRole(role: "approver" | "viewer") {
           runClean(
             "bun",
-            ["run", "people", "set-role", teammateEmail, "--org", "notebook", "--role", role],
+            [
+              "run",
+              "people",
+              "set-role",
+              teammateEmail,
+              "--org",
+              "notebook",
+              "--role",
+              role === "approver" ? approver : role,
+            ],
             { cwd: notebook, env: runtimeEnv },
           );
         },

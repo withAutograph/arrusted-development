@@ -279,7 +279,7 @@ function buildAgentsMd(name: string): string {
     "",
     "- **Never print passwords, `BETTER_AUTH_SECRET`, `MIGRATION_DATABASE_URL`, or `NEON_API_KEY` in chat.** Write generated secrets directly into ignored `.env.local` or `.env.migrate`.",
     "- **Keep `MIGRATION_DATABASE_URL` and `NEON_API_KEY` out of `.env.local` and Vercel.** Only `APP_DATABASE_URL` goes into runtime environments.",
-    "- **Keep public sign-up closed (`APP_ALLOW_SIGN_UP=false`) before deploying** and provision the owner offline via `bun run people add <email> --org <appId> --role approver`. Omit --role for teammates who draft changes. Update the sample grants when replacing Note.",
+    "- **Keep public sign-up closed (`APP_ALLOW_SIGN_UP=false`) before deploying** and provision the owner offline via `bun run people add <email> --org <appId> --role approver`. Omit --role for teammates who draft changes. Update the grants and map your role IDs in `canvasAccessByRole` in app/data/canvas.ts when replacing Note.",
     "- **Always compile and typecheck** (`bun run compile && bun run check`) before migrating or deploying.",
     "",
   ].join("\n");
@@ -371,7 +371,7 @@ function buildStarterReadme(name: string, appId: string): string {
     "",
     "After signing in, choose Note from Overview. Open **Add records or import CSV**, enter a record, choose **Save as**, and preview before saving.",
     "",
-    "For a new app, replace the sample models and their authorization grants in `schema/app.cue` before the first migration and run `bun run compile && bun run check`. Overview, Tables, and record entry use the compiled schema. See `app/(sections)/overview/page.tsx` for a custom page and `.agents/skills/add-section/references/add-page.md` for guidance on building your own.",
+    'For a new app, replace the sample models and their authorization grants in `schema/app.cue` before the first migration and run `bun run compile && bun run check`. In `app/data/canvas.ts`, map your schema role IDs to Canvas access in `canvasAccessByRole`. For example, `crm_user: "approver"` gives that role approval controls. `APP_KERNEL_ROLE` sets the default assignment only. Overview, Tables, and record entry use the compiled schema. See `app/(sections)/overview/page.tsx` for a custom page and `.agents/skills/add-section/references/add-page.md` for guidance on building your own.',
     "",
     "## Agent workflows",
     "",

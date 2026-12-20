@@ -48,39 +48,39 @@ async function currentScope() {
   const requestHeaders = await headers();
   return getIdentity().session(requestHeaders);
 }
-// These role IDs correspond to the generated Note policy. The kernel checks each write.
-// A role check can run inside a data transaction that already holds a connection.
+// Map your schema role IDs to Canvas access here. The kernel still checks each write.
+const canvasAccessByRole = {
+  viewer: "viewer",
+  member: "member",
+  approver: "approver",
+};
+// Rechecks can run inside transactions that already hold a data connection.
 let rolePool: ResilientPool | undefined;
-async function activeRole(actorId: string, organizationId: string, role: string) {
+async function canvasRoles(actorId: string, organizationId: string) {
   const schema: DataDefinition = definition;
-  if (!schema.capabilities?.authorization) return true;
+  if (!schema.capabilities?.authorization) return ["approver"];
   const pool = (rolePool ??= new ResilientPool({
     connectionString: requiredEnv("APP_DATABASE_URL"),
     max: 2,
   }));
-  return (
-    (await readPostgresAppActorBinding({ pool, appId, actorId, organizationId, role }))?.active ===
-    true
+  const assigned = await Promise.all(
+    Object.entries(canvasAccessByRole).map(async ([role, access]) => {
+      const binding = await readPostgresAppActorBinding({
+        pool,
+        appId,
+        actorId,
+        organizationId,
+        role,
+      });
+      return binding?.active ? [access] : [];
+    }),
   );
-}
-async function canvasRoles(actorId: string, organizationId: string) {
-  const has = (role: string) => activeRole(actorId, organizationId, role);
-  if (await has("approver")) return ["viewer", "member", "approver"];
-  if (await has("member")) return ["viewer", "member"];
-  // A custom default role can work in Canvas without acquiring approval rights.
-  const configured = process.env.APP_KERNEL_ROLE?.trim();
-  if (
-    configured &&
-    !["viewer", "member", "approver"].includes(configured) &&
-    (await has(configured))
-  )
-    return ["viewer", "member"];
-  return (await has("viewer")) ? ["viewer"] : [];
+  return assigned.flat();
 }
 export async function starterAccess() {
-  const scope = await currentScope();
-  const roles = await canvasRoles(scope.actorId, scope.customerId);
-  return { canApprove: roles.includes("approver"), canDraft: roles.includes("member") };
+  const { roles } = await viewer();
+  const canApprove = roles.includes("approver");
+  return { canApprove, canDraft: canApprove || roles.includes("member") };
 }
 async function viewer(options?: CanvasDataOptions) {
   const scope = await currentScope();
