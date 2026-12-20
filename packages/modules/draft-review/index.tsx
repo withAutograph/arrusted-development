@@ -447,7 +447,8 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       try {
         await refetchAfterAction();
         // No Undo: the kernel has no "restore discarded" endpoint.
-        toast.success(compactActions ? "Rejected draft." : "Discarded draft.");
+        const status = compactActions ? "Draft is rejected." : "Draft is discarded.";
+        toast.success(reason ? status + " Only the first decision’s reason is kept." : status);
       } catch {
         toast.warning(
           `${compactActions ? "Rejected" : "Discarded"}, but failed to refresh — try reloading.`,

@@ -755,7 +755,9 @@ describe("Review mode", () => {
     fireEvent.click(within(meiCard!).getByRole("button", { name: "Reject" }));
     await waitFor(() => expect(memory.changeSetStatus(ids.mei)).toBe("discarded"));
     expect(memory.changeSetDiscardReason(ids.mei)).toBe("Ravi's figure is the signed one.");
-    expect(await screen.findByText("Rejected draft.")).toBeTruthy();
+    expect(
+      await screen.findByText("Draft is rejected. Only the first decision’s reason is kept."),
+    ).toBeTruthy();
 
     // The rejected draft stays readable on the Rejected tab, with its note.
     fireEvent.click(await screen.findByRole("radio", { name: /^Rejected/ }));

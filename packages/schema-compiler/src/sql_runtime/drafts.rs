@@ -1384,7 +1384,7 @@ create or replace function kernel_discard_draft_change_set(request jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
 <<kernel_draft_api>>
-declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; reason text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
+declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; replacement_id bigint; reason text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
 begin
   if kernel_request_marked_agent() then
     return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
@@ -1400,10 +1400,13 @@ begin
   reason := request->>'reason';
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
-  select schema_revision_id, status into revision_id, current_status from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
+  select schema_revision_id, status, replaced_by_change_set_id into revision_id, current_status, replacement_id from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
   if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
   if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'manage')->>'allowed')::boolean, false) then
     perform kernel_draft_fail('authorization_denied', 'Discarding draft is not authorized by the current policy');
+  end if;
+  if replacement_id is not null then
+    perform kernel_draft_fail('draft_status_conflict', 'This draft was replaced. Refresh to review its replacement.');
   end if;
   if current_status = 'discarded' then return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id)); end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('cannot discard change_set `%s` with status `%s`', change_set_id, current_status)); end if;
