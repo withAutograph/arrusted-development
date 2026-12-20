@@ -1,7 +1,7 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 
-import { withPendingDrafts } from "../client";
+import { withPendingDrafts, type CanvasRecord } from "../client";
 import { createMemoryCanvasClient } from "../memory-client";
 import { readRecordNames, recordNameKey, useRecordNames, type RecordRef } from "../record-names";
 import { useRecordNames as useStagedNames } from "../review-labels";
@@ -118,6 +118,44 @@ test("uses published titles in Review and effective pending and staged titles in
     expect(result.current.working(person.id, recordId(0))).toBe("New");
   });
 });
+
+test.each(["client", "session", "date", "overlay"] as const)(
+  "waits for authorized names when the %s changes",
+  async (changed) => {
+    const { client } = memory();
+    const session = await client.session.request({ operation: "get", ...edit(), overlay: false });
+    const refs = [ref(person.id, ids.ada)];
+    const generation = 1;
+    const initialProps = { client, session, overlay: false };
+    const { result, rerender } = renderHook(
+      (props) => useRecordNames(props.client, { session: props.session, generation }, refs, props),
+      { initialProps },
+    );
+    await waitFor(() => expect(result.current(person.id, ids.ada)).toBe("Ada"));
+    expect(result.current.settled(person.id, ids.ada)).toBe(true);
+
+    const pending = Promise.withResolvers<CanvasRecord[]>();
+    const read = vi.spyOn(client.data, "list").mockReturnValue(pending.promise);
+    const next = {
+      client: changed === "client" ? { ...client } : client,
+      session: {
+        ...session,
+        id: changed === "session" ? recordId(0) : session.id,
+        as_of: changed === "date" ? "2026-10-02" : asOf,
+      },
+      overlay: changed === "overlay",
+    };
+    rerender(next);
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(result.current(person.id, ids.ada)).toBeUndefined();
+    expect(result.current.settled(person.id, ids.ada)).toBe(false);
+
+    await act(async () => pending.resolve([]));
+    expect(result.current(person.id, ids.ada)).toBeUndefined();
+    expect(result.current.settled(person.id, ids.ada)).toBe(true);
+  },
+);
 
 test("a private sibling field does not hide a readable title in Review or staged changes", async () => {
   const { client } = memory();
