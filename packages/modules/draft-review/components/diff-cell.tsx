@@ -1,12 +1,12 @@
 // DiffCell · renders `<s>before</s> → after` for one cell in a card table.
 //
 // Apps may override the per-cell rendering via the surface's
-// `renderDiffCell` slot; the default below is the stock formatter that uses
-// `formatFieldValue` + the app's `relationLabel` callback for relation cells.
+// `renderDiffCell` slot. The default keeps money rates exact and delegates
+// other values to the generic formatter and the app's relation-label callback.
 
 import type { ReactNode } from "react";
 
-import type { FieldDiff } from "@contracts";
+import type { FieldDiff, FieldValue } from "@contracts";
 
 import { formatFieldValue, type ColumnSpec, type RelationLabelLookup } from "../helpers/cards";
 
@@ -46,6 +46,18 @@ const AFTER_STYLE: React.CSSProperties = {
   fontWeight: "var(--font-weight-medium)" as React.CSSProperties["fontWeight"],
 };
 
+function formatReviewValue(
+  value: FieldValue | null | undefined,
+  column: ColumnSpec,
+  relationLabel: RelationLabelLookup,
+): string {
+  if (value?.type === "money_rate") {
+    const { amount, currency, period } = value.value;
+    return `${amount} ${currency} ${period}`;
+  }
+  return formatFieldValue(value, column.type, column.field_id, relationLabel, column.option_set);
+}
+
 export function DiffCell(props: {
   diff: FieldDiff | null;
   column: ColumnSpec;
@@ -59,25 +71,13 @@ export function DiffCell(props: {
   // revision, so a later rename does not rewrite what was approved.
   const before =
     props.diff.before_enum?.event_label ??
-    formatFieldValue(
-      props.diff.before ?? null,
-      props.column.type,
-      props.column.field_id,
-      props.relationLabel,
-      props.column.option_set,
-    );
+    formatReviewValue(props.diff.before, props.column, props.relationLabel);
   if (props.previousOnly) {
     return before || <span style={EMPTY_VALUE_STYLE}>·</span>;
   }
   const after =
     props.diff.after_enum?.event_label ??
-    formatFieldValue(
-      props.diff.after ?? null,
-      props.column.type,
-      props.column.field_id,
-      props.relationLabel,
-      props.column.option_set,
-    );
+    formatReviewValue(props.diff.after, props.column, props.relationLabel);
   // P11 P5: distinguish "cleared" (after is null — the user removed the
   // value) from "intentionally empty" (after is a set FieldValue whose
   // formatted form is `""`, e.g. `{type:"text",value:""}` or
