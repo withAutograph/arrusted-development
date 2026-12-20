@@ -7,6 +7,7 @@ import {
   applyImportMapping,
   IMPORT_MAPPING_CUE_MODEL,
   INTEGRATION_MODELS_CUE_TEMPLATE,
+  maxImportRows,
   readImportCsv,
   suggestImportMapping,
   type ImportMapping,
@@ -108,6 +109,17 @@ const testDefinition: DataDefinition = {
 } as unknown as DataDefinition;
 
 describe("arrusted/import mapping engine", () => {
+  it("reports the public row limit for every oversized CSV", () => {
+    const full = 'Name\n"two\nlines"\n\n' + "sample\n".repeat(maxImportRows - 1);
+    expect(readImportCsv(full).rows).toHaveLength(maxImportRows);
+    for (const extra of [1, 250]) {
+      expect(() => readImportCsv(full + "extra\n".repeat(extra))).toThrow(
+        `CSV exceeds the ${maxImportRows.toLocaleString()} row limit.`,
+      );
+    }
+    expect(() => readImportCsv("Name,Code\nA,B\nC,D\nE")).toThrow("Expected 2 cells, found 1.");
+  });
+
   it("auto-matches unambiguous headers, leaves matchBy unset by default, and skips competing headers", () => {
     const csv = [
       "Full Name,Email,Unmapped",

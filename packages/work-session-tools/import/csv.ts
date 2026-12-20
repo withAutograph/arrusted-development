@@ -11,12 +11,12 @@ export function readImportCsv(csv: string): CsvParseResult {
   }
   const parsed = parseCsv(csv, {
     delimiter: inferCsvDelimiter(csv, { maxRows: 25 }),
-    maxRows: maxImportRows + 1,
+    maxRows: maxImportRows,
   });
   if (parsed.errors.length) {
     throw new Error(parsed.errors.map((error) => error.message).join("; "));
   }
-  if (!parsed.rows.length || parsed.rows.length > maxImportRows) {
+  if (!parsed.rows.length) {
     throw new Error(`Import between 1 and ${maxImportRows} rows at a time.`);
   }
   if (parsed.renamedHeaders.length) {
