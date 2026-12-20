@@ -228,7 +228,7 @@ suite(
     ).toMatchObject([{ title: "Before upgrade" }]);
     const applied = (
       await pool.query(
-        "select source_commit, restore_point from autograph_applied_schema order by applied_at",
+        "select source_commit, restore_point from kernel_applied_schema order by applied_at",
       )
     ).rows;
     expect(applied).toHaveLength(2);
@@ -247,7 +247,7 @@ suite(
     expect(
       (await pool.query("select kernel_fixture_package_version() as version")).rows[0].version,
     ).toBe(1);
-    expect((await pool.query("select source_commit from autograph_applied_schema")).rows).toEqual([
+    expect((await pool.query("select source_commit from kernel_applied_schema")).rows).toEqual([
       { source_commit: "package-1" },
     ]);
     expect(

@@ -80,9 +80,8 @@ async function operations<T>(
   }
 }
 async function record() {
-  return (
-    await pool.query("select * from autograph_applied_schema order by applied_at desc limit 1")
-  ).rows[0];
+  return (await pool.query("select * from kernel_applied_schema order by applied_at desc limit 1"))
+    .rows[0];
 }
 
 beforeAll(async () => {
@@ -254,7 +253,7 @@ async function killAt(name: string, phase: "restored" | "applied") {
         const query = client.query.bind(client);
         client.query = async (...args) => {
           const result = await query(...args);
-          if (typeof args[0] === 'string' && args[0].includes('insert into autograph_applied_schema')) await pause();
+          if (typeof args[0] === 'string' && args[0].includes('insert into public.kernel_applied_schema')) await pause();
           return result;
         };
         return client;
@@ -309,7 +308,7 @@ suite(
       expect(
         (
           await pool.query(
-            "select count(*)::int as count from autograph_applied_schema where source_commit=$1",
+            "select count(*)::int as count from kernel_applied_schema where source_commit=$1",
             [`source-${name}`],
           )
         ).rows[0].count,
@@ -338,7 +337,7 @@ suite(
   async () => {
     await migrate({ ...input("membership"), allowRetire: true });
     // A completed schema install must still repair an absent runtime binding.
-    await pool.query("drop trigger if exists autograph_member_kernel on public.member");
+    await pool.query("drop trigger if exists arrusted_member_sync on public.member");
     await pool.query("delete from kernel_principal_scope where principal_name=$1", [runtimeRole]);
     expect(
       (await migrate({ ...input("membership"), runtimeRole, authRole: runtimeRole })).applied,
@@ -462,7 +461,7 @@ suite("Auth checksum and users survive undoing the first app migration", async (
     expect((await firstClient.query('select id from "user"')).rows).toEqual([{ id: "retained" }]);
     expect((await migrate(firstInput)).applied).toBe(true);
     await undo(firstInput);
-    await firstClient.query(`comment on table "user" is 'autograph:auth-schema:changed'`);
+    await firstClient.query(`comment on table "user" is 'arrusted:auth-schema:changed'`);
     await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
     await firstClient.query(`comment on table "user" is null`);
     await expect(migrate(firstInput)).rejects.toThrow(/retained Auth schema.*upgrade plan/);
@@ -481,8 +480,7 @@ suite("Auth checksum and users survive undoing the first app migration", async (
 });
 
 suite("apply refuses a missing runtime URL before changing PostgreSQL", async () => {
-  const before = (await pool.query("select count(*)::int count from autograph_applied_schema"))
-    .rows;
+  const before = (await pool.query("select count(*)::int count from kernel_applied_schema")).rows;
   const result = spawnSync("bun", [path.join(repositoryRoot, "app/scripts/migrate.ts"), "apply"], {
     cwd: directory,
     env: {
@@ -497,9 +495,9 @@ suite("apply refuses a missing runtime URL before changing PostgreSQL", async ()
   expect(result.stderr.trim()).toBe(
     "APP_DATABASE_URL is required (separate restricted runtime login).",
   );
-  expect(
-    (await pool.query("select count(*)::int count from autograph_applied_schema")).rows,
-  ).toEqual(before);
+  expect((await pool.query("select count(*)::int count from kernel_applied_schema")).rows).toEqual(
+    before,
+  );
   const rehearsal = spawnSync(
     "bun",
     [path.join(repositoryRoot, "app/scripts/migrate.ts"), "rehearse"],
@@ -567,12 +565,35 @@ suite(
          insert into "user" (id,name,email,"emailVerified") values ('human-1','Human','h@example.test',false);
          insert into member (id,"organizationId","userId",role,"createdAt") values ('m-1','starter','human-1','member',now())`,
       );
+      // Recreate the previous catalog names without changing the installed
+      // release. Even an identical build must snapshot a naming cutover once.
+      await actorsPool.query(`
+        alter table kernel_applied_schema rename to autograph_applied_schema;
+        alter index kernel_applied_schema_pkey rename to autograph_applied_schema_pkey;
+        alter trigger arrusted_member_sync on member rename to autograph_member_kernel;
+        alter index arrusted_member_identity rename to autograph_member_identity;
+        alter function arrusted_sync_member() rename to autograph_sync_member;
+        do $$ begin
+          execute format('comment on table "user" is %L',
+            replace(obj_description('public.user'::regclass, 'pg_class'), 'arrusted:', 'autograph:'));
+        end $$`);
+      const beforeCutover = await fetchMemberships();
+      // Rejecting an unexpected login during binding must roll back all renames.
+      await expect(migrate({ ...v1, runtimeRole: "wrong_login" })).rejects.toThrow(
+        /already bound to runtime login/,
+      );
+      expect(
+        (await actorsPool.query("select count(*) from autograph_applied_schema")).rows,
+      ).toEqual([{ count: "1" }]);
+      expect((await migrate(v1)).applied).toBe(true);
       expect((await migrate(v1)).applied).toBe(false);
+      expect(await fetchMemberships()).toEqual(beforeCutover);
+      expect((await actorsPool.query("select count(*) from kernel_applied_schema")).rows).toEqual([
+        { count: "2" },
+      ]);
       await actorsPool.query(`delete from member where id = 'm-1'`);
       expect((await migrate(v1)).applied).toBe(false);
-      expect(
-        (await fetchMemberships()).filter((row) => row.actor_kind !== "human"),
-      ).toEqual([
+      expect((await fetchMemberships()).filter((row) => row.actor_kind !== "human")).toEqual([
         { actor_id: "crm-sync", actor_kind: "service", role: "member", active: true },
         { actor_id: "triage-agent", actor_kind: "agent", role: "member", active: true },
       ]);
@@ -591,9 +612,7 @@ suite(
 
       // With allowRetire, the removed actor is deactivated and the new connector is bound.
       expect((await migrate({ ...v2, allowRetire: true })).applied).toBe(true);
-      expect(
-        (await fetchMemberships()).filter((row) => row.actor_kind !== "human"),
-      ).toEqual([
+      expect((await fetchMemberships()).filter((row) => row.actor_kind !== "human")).toEqual([
         { actor_id: "billing-sync", actor_kind: "service", role: "member", active: true },
         { actor_id: "crm-sync", actor_kind: "service", role: "member", active: true },
         { actor_id: "triage-agent", actor_kind: "agent", role: "member", active: false },
@@ -641,12 +660,21 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
     ).toEqual(before.rows);
     expect((await owner.query("select * from member")).rows).toEqual([{ external_id: "existing" }]);
     expect(
-      (await owner.query("select to_regclass('public.autograph_applied_schema') as ledger")).rows[0]
+      (await owner.query("select to_regclass('public.kernel_applied_schema') as ledger")).rows[0]
         .ledger,
     ).toBeNull();
     await owner.query('drop table member, "user"');
     await expect(migrate({ ...current, runtimeRole: undefined })).rejects.toThrow(/runtimeRole/);
     expect((await migrate(current)).applied).toBe(true);
+    await owner.query("alter table kernel_applied_schema rename to autograph_applied_schema");
+    await owner.query("create table kernel_applied_schema (id uuid)");
+    await expect(migrate(current)).rejects.toThrow(/two migration ledgers/);
+    await owner.query("drop table kernel_applied_schema");
+    expect((await migrate(current)).applied).toBe(true);
+    expect((await migrate(current)).applied).toBe(false);
+    expect(
+      (await owner.query("select to_regclass('public.autograph_applied_schema') as old")).rows,
+    ).toEqual([{ old: null }]);
     const binding = await owner.query("select kernel_bind_actor_membership($1::jsonb) as result", [
       {
         principal_name: login,
@@ -679,7 +707,7 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
       to_regclass('public."oauthConsent"') as consent,
       to_regclass('public."user"') as users,
       to_regclass('public.member') as members,
-      to_regprocedure('public.autograph_sync_member()') as sync`);
+      to_regprocedure('public.arrusted_sync_member()') as sync`);
     expect(authObjects.rows).toEqual([{ consent: null, users: null, members: null, sync: null }]);
     const activeActors = async () => {
       const result = await owner.query(
@@ -689,11 +717,13 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
       return result.rows.map((row) => row.actor_id);
     };
     expect(await activeActors()).toEqual(["app-user", "crm-sync", "triage-agent"]);
-    const { rows } = await owner.query("select restore_point from autograph_applied_schema");
+    const { rows } = await owner.query(
+      "select restore_point from kernel_applied_schema order by applied_at",
+    );
     const point = rows[0].restore_point;
     const archive = spawnSync("pg_restore", ["--list", point.path], { encoding: "utf8" });
     expect(archive.status).toBe(0);
-    expect(archive.stdout).toContain("TABLE DATA public autograph_applied_schema");
+    expect(archive.stdout).toContain("TABLE DATA public kernel_applied_schema");
 
     const next = { ...current, releaseDirectory: releases.get("actors-v2")!, allowRetire: true };
     const alternate = `${login}_alt`;
@@ -705,8 +735,8 @@ suite("app-managed identity leaves users and human memberships to the app", asyn
     await expect(migrate({ ...next, runtimeRole: alternate })).rejects.toThrow(
       /already bound to runtime login/,
     );
-    expect((await owner.query("select count(*) from autograph_applied_schema")).rows[0].count).toBe(
-      "1",
+    expect((await owner.query("select count(*) from kernel_applied_schema")).rows[0].count).toBe(
+      "2",
     );
     expect(
       (

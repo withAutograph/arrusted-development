@@ -2,12 +2,14 @@
 -- classification. Auth is the authority; there is no grant endpoint or fence.
 do $$ begin
   if to_regclass('public.member') is not null then
-    create unique index if not exists autograph_member_identity
+    create unique index if not exists arrusted_member_identity
       on public.member ("organizationId", "userId");
   end if;
 end $$;
 
-create or replace function public.autograph_sync_member()
+-- Keep this Auth-owned function outside kernel_*. The kernel installer
+-- manages ownership and execution permissions for its own functions.
+create or replace function public.arrusted_sync_member()
 returns trigger language plpgsql security definer
 set search_path = pg_catalog, public
 as $membership$
@@ -41,4 +43,4 @@ begin
   return null;
 end
 $membership$;
-revoke all on function public.autograph_sync_member() from public;
+revoke all on function public.arrusted_sync_member() from public;
