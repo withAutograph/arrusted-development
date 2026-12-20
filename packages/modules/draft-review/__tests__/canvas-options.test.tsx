@@ -3,7 +3,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ToastProvider } from "@autograph/components";
-import type { ChangeSetDiff, DraftSummary, KernelClient, Schema } from "@contracts";
+import type {
+  ChangeSetDiff,
+  DraftSummary,
+  FieldValue,
+  KernelClient,
+  MoneyRatePeriod,
+  Schema,
+} from "@contracts";
 
 import {
   DraftReviewSurface,
@@ -26,6 +33,7 @@ const schema: Schema = {
       fields: [
         { id: "f_budget", label: "Budget", type: "number", required: false },
         { id: "f_status", label: "Status", type: "text", required: false },
+        { id: "f_rate", label: "Rate", type: "money_rate", required: false },
       ],
     },
     {
@@ -297,6 +305,57 @@ describe("draft-review canvas options", () => {
     );
     const discards = client.postJson.mock.calls.filter((call) => call[0] === "/api/draft/discard");
     expect(discards).toHaveLength(2);
+  });
+
+  it("shows exact money rates, including clears and record deletions", async () => {
+    const rate = (
+      amount: string,
+      currency = "USD",
+      period: MoneyRatePeriod = "monthly",
+    ): FieldValue => ({ type: "money_rate", value: { amount, currency, period } });
+    const draft = diff(1, "m_project", "f_budget", "120000");
+    const base = draft.records[0]!;
+    const change = (recordId: string, before: FieldValue, after: FieldValue | null) => ({
+      ...base,
+      record_id: recordId,
+      version_id: `v-${recordId}`,
+      fields: [{ field_id: "f_rate", before, after }],
+    });
+    draft.records = [
+      change("cent", rate("10000.00"), rate("10000.01")),
+      change("nearby", rate("10000.01"), rate("10025.00")),
+      change("currency", rate("10025.00"), rate("10025.00", "CAD")),
+      change(
+        "precision",
+        rate("9007199254740993.00001", "USD", "annual"),
+        rate("-0.00000100", "USD", "hourly"),
+      ),
+      change("clear", rate("0.0100", "AUD", "weekly"), null),
+      { ...change("delete", rate("10025.00", "CAD"), null), after_tombstones_record: true },
+    ];
+
+    mount(fakeClient({ 1: draft }), { config: { cardPerDraft: true } });
+    const row = async (id: string) =>
+      within((await screen.findByText(`m_project:${id}`)).closest("tr")!);
+    for (const [id, before, after] of [
+      ["cent", "10000.00 USD monthly", "10000.01 USD monthly"],
+      ["nearby", "10000.01 USD monthly", "10025.00 USD monthly"],
+      ["currency", "10025.00 USD monthly", "10025.00 CAD monthly"],
+      ["precision", "9007199254740993.00001 USD annual", "-0.00000100 USD hourly"],
+      ["clear", "0.0100 AUD weekly", "(cleared)"],
+    ] as const) {
+      const rendered = await row(id);
+      expect(rendered.getByText(before).tagName).toBe("S");
+      expect(rendered.getByText(after)).toBeTruthy();
+    }
+
+    const deleted = await row("delete");
+    expect(deleted.getByText("Delete record")).toBeTruthy();
+    expect(
+      deleted.getByRole("cell", { name: "10025.00 CAD monthly" }).querySelector("s"),
+    ).toBeNull();
+    expect(deleted.queryByText("(cleared)")).toBeNull();
+    expect(deleted.queryByText("→")).toBeNull();
   });
 
   it("shows dated versions, field clears, deletions and restorations separately", async () => {

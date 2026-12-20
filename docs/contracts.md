@@ -1221,7 +1221,9 @@ inclusive end, when present. The review labels a record deletion or restoration
 from the diff lifecycle flags, including changes with no field values. A deletion
 shows the previous values supplied by the diff. A field clear retains its field
 diff. Review cards order the change type's declared fields first and include
-every additional field supplied in the diff.
+every additional field supplied in the diff. Stock Review cells show money
+rates with the exact decimal amount, currency code and period, including the
+previous rate on a deletion.
 
 `field_history` without a `field_id` returns, per selected snapshot, an entry
 for every declared field, many relation, and active (not retired or archived) custom field
