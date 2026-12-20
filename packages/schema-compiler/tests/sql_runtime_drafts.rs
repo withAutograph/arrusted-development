@@ -1814,3 +1814,60 @@ fn generated_draft_discard_reason_and_atomic_replace_preserve_audit_and_rollback
         .expect("drop fixture");
     result.unwrap();
 }
+
+#[test]
+fn approval_skips_peer_comparisons_for_models_without_unique_keys() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let writes: Vec<_> = (0..350)
+            .map(|_| {
+                json!({
+                    "model_id": "employee",
+                    "new_record_id": Uuid::new_v4(),
+                    "effective_start": "2026-01-01",
+                    "values": {"name": {"type": "text", "value": "Repeated"}}
+                })
+            })
+            .collect();
+        let draft = call_sql!(
+            client,
+            "kernel_apply_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "schema_revision_id": revision_id,
+                "mode": "draft",
+                "source_kind": "user",
+                "writes": writes
+            })
+        )?;
+        assert_eq!(draft["ok"], true, "{draft:#}");
+        let draft_id = draft["data"]["id"].as_i64().expect("draft id");
+        client.batch_execute("set statement_timeout = '10s'")?;
+        let approved = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({
+                "app_id": "draft_app",
+                "customer_id": "tenant_a",
+                "change_set_id": draft_id
+            })
+        )?;
+        assert_eq!(approved["ok"], true, "{approved:#}");
+        let published: i64 = client
+            .query_one(
+                "select count(distinct record_id) from employee_version
+                 where change_set_id = $1 and stage = 'mainline' and name = 'Repeated'",
+                &[&draft_id],
+            )?
+            .get(0);
+        assert_eq!(published, 350);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}
