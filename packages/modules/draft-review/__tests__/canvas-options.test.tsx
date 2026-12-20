@@ -590,6 +590,29 @@ describe("draft-review canvas options", () => {
     expect(document.querySelector("[data-pending]")!.getAttribute("data-pending")).toBe("2");
   });
 
+  it("keeps the proposal title and rejection reason when standalone Review shows the decision", async () => {
+    const client = fakeClient({
+      4: {
+        ...diff(4, "m_project", "f_budget", "500000"),
+        decision: { outcome: "discarded", actor_id: "mei", decided_at: "2026-10-30T10:00:00Z" },
+      },
+    });
+    client.getJson.mockImplementation(async (path: string) =>
+      path === "/api/drafts/rejected"
+        ? [{ ...summary(4, "ravi", "New equipment"), discard_reason: "Over budget" }]
+        : [],
+    );
+    mount(client, {
+      config: { rejected: true, historyDecisions: {} },
+      surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : "Mei") },
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: "Rejected (1)" }));
+    const card = (await screen.findByText("Rejected by Mei")).closest("[data-card]")!;
+    expect(card.textContent).toContain("New equipment");
+    expect(card.textContent).toContain("Rejection note: Over budget");
+    expect(card.textContent).toContain("Draft by Ravi");
+  });
+
   it("shows rejected drafts read-only with their note on the Rejected tab", async () => {
     mount(fakeClient(), { config: { cardPerDraft: true, rejected: true } });
     fireEvent.click(await screen.findByRole("radio", { name: "Rejected (1)" }));
