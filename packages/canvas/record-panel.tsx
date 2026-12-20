@@ -17,6 +17,7 @@ import type { FieldValue } from "@contracts";
 
 import { failureMessage, type CanvasClient, type CanvasRecord } from "./client";
 import { useCommentMode } from "./comment-mode";
+import { readRecordNames, recordNameKey, type RecordRef } from "./record-names";
 import {
   creationMarkField,
   draftMark,
@@ -28,11 +29,10 @@ import {
   moneyDefaults,
   recordTitle,
   relationKey,
-  relationKeyFilter,
-  relationKeyId,
   relationKeys,
   shownFields,
   titleField,
+  titleSelection,
   type RelationKey,
 } from "./record-values";
 import { useLeavingEntries } from "./leaving";
@@ -57,39 +57,7 @@ export type RecordDrawerProps = RecordSource & {
   onClose: () => void;
 };
 
-const linkId = (target: string, key: RelationKey) => `${target}:${relationKeyId(key)}`;
 const noNames: ReadonlyMap<string, string> = new Map();
-const LINK_READ_BATCH = 10;
-
-/**
- * The names of a record's linked records, in bounded batches: every distinct
- * link (by target, key type and value) is read once, by its key. The data
- * client has no "any of these keys" filter, so a batch is one read per
- * distinct link, never one per value. A link that cannot be read stays
- * unnamed; the record still shows.
- */
-async function readLinkNames(
-  client: CanvasClient,
-  labels: LabelIndex,
-  scope: { asOf: string; work: { sessionId: string } },
-  links: readonly { target: string; key: RelationKey }[],
-): Promise<ReadonlyMap<string, string>> {
-  const names = new Map<string, string>();
-  for (let start = 0; start < links.length; start += LINK_READ_BATCH) {
-    await Promise.all(
-      links.slice(start, start + LINK_READ_BATCH).map(async (link) => {
-        const target = labels.modelById(link.target);
-        if (target === undefined) return;
-        const [linked] = await client.data
-          .list(target.id, { ...scope, where: [relationKeyFilter(link.key)], limit: 1 })
-          .catch(() => []);
-        if (linked !== undefined)
-          names.set(linkId(link.target, link.key), recordTitle(target, linked));
-      }),
-    );
-  }
-  return names;
-}
 
 type FieldSection = {
   id: string;
@@ -186,6 +154,7 @@ function RelationListEditor({
     void client.data
       .list(target.id, {
         asOf,
+        select: titleSelection(target),
         work: { sessionId },
         ...(trimmed !== "" && title !== undefined
           ? { search: { query: trimmed, fields: [title.name] } }
@@ -249,7 +218,7 @@ function RelationListEditor({
       ) : (
         currentKeys.map((key) => {
           const label =
-            names.get(linkId(targetId, key)) ??
+            names.get(recordNameKey(targetId, key)) ??
             options.find((option) => option.id === key.value)?.label ??
             "Unknown record";
           return (
@@ -509,12 +478,13 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
       const staged = session.entries.filter(
         (entry) => entry.model_id === model.id && entry.record_id === recordId,
       );
-      const links = shownFields(model).flatMap((field) => {
+      const links: RecordRef[] = shownFields(model).flatMap((field) => {
         if (
           (field.type !== "relation" && field.type !== "relation_list") ||
           typeof field.target_model !== "string"
         )
           return [];
+        const target = field.target_model;
         const values = [
           record?.[field.name],
           ...staged
@@ -523,15 +493,14 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
               entry.value?.value,
               entry.baseline?.value,
               entry.current_value?.value,
+              entry.replaced?.value?.value,
             ]),
         ];
-        return values.flatMap((value): { target: string; key: RelationKey }[] =>
-          relationKeys(value).map((key) => ({ target: field.target_model as string, key })),
+        return values.flatMap((value): RecordRef[] =>
+          relationKeys(value).map((key) => [target, key] as const),
         );
       });
-      const names = await readLinkNames(client, labels, { asOf, work }, [
-        ...new Map(links.map((link) => [linkId(link.target, link.key), link])).values(),
-      ]);
+      const names = await readRecordNames(client, { asOf, work }, links, labels);
       if (live)
         setLoaded((current) =>
           current.identity === identity && current.status === "ready"
@@ -576,7 +545,7 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
     const readOnly = source !== undefined && (source.readOnly || "expression" in source);
     const text = formatValue({ ...field, readOnly }, value, (key) => {
       const typed = relationKey(key);
-      return typed === null ? undefined : names.get(linkId(field.target_model ?? "", typed));
+      return typed === null ? undefined : names.get(recordNameKey(field.target_model ?? "", typed));
     });
     return text === "" ? null : text;
   };
@@ -660,7 +629,9 @@ function useRecordView({ client, session, modelId, recordId }: RecordSource): Re
           data-replaced-yours
         >
           <span className="text-[var(--color-text-secondary)]">
-            Agent replaced your {format(entry.field_id, entry.replaced?.value) ?? "empty value"}
+            {pendingLink(entry.field_id)
+              ? "Agent replaced your edit"
+              : `Agent replaced your ${format(entry.field_id, entry.replaced?.value) ?? "empty value"}`}
           </span>
           <Button
             disabled={restoring}

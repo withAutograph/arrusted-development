@@ -46,6 +46,15 @@ export function titleField(model: DataModel | undefined): DataField | undefined 
   return titleFieldOf(model);
 }
 
+/**
+ * The columns needed to name a model's records: its id and title column when
+ * it has one, else only its id.
+ */
+export function titleSelection(model: DataModel | undefined): string[] {
+  const title = titleField(model);
+  return title === undefined || title.name === "id" ? ["id"] : ["id", title.name];
+}
+
 /** Natural order of names: "L3" before "L4" before "L10". */
 export const naturalOrder = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
