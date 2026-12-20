@@ -1942,11 +1942,8 @@ fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
     let mut item_direct = item.clone();
     item_direct["new_record_id"] = json!("00000000-0000-0000-0000-000000000102");
     let item_direct = request("item-direct", "mainline", json!([item_direct]));
-    assert_ok(&run(
-        &mut client,
-        "kernel_apply_change_set",
-        item_direct.clone(),
-    ));
+    let published_item = run(&mut client, "kernel_apply_change_set", item_direct.clone());
+    assert_ok(&published_item);
 
     bind(&mut client, "actor_a", "publisher", false);
     assume(&mut client, "actor_a");
@@ -1966,8 +1963,10 @@ fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
         decision("actor_a"),
     ));
     let mut revert = decision("actor_a");
-    revert["idempotency_key"] = json!("mixed-revert");
-    denied(run(&mut client, "kernel_revert_change_set", revert));
+    // Isolate the restricted model, then retry this exact revert after re-grant.
+    revert["change_set_id"] = published_item["data"]["id"].clone();
+    revert["idempotency_key"] = json!("item-revert");
+    denied(run(&mut client, "kernel_revert_change_set", revert.clone()));
     assert_eq!(
         run(&mut client, "kernel_apply_change_set", draft_request),
         draft
@@ -2032,6 +2031,9 @@ fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
             }),
         ));
     }
+    bind(&mut client, "actor_a", "publisher", true);
+    assume(&mut client, "actor_a");
+    assert_ok(&run(&mut client, "kernel_revert_change_set", revert));
     client.batch_execute("reset session authorization").unwrap();
     cleanup
         .finish()
