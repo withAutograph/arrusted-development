@@ -25,7 +25,10 @@ const schema: Schema = {
       id: "m_project",
       kind: "entity",
       label: "Project",
-      fields: [{ id: "f_budget", label: "Budget", type: "number", required: false }],
+      fields: [
+        { id: "f_budget", label: "Budget", type: "number", required: false },
+        { id: "f_status", label: "Status", type: "text", required: false },
+      ],
     },
     {
       id: "m_person",
@@ -297,7 +300,13 @@ describe("draft-review canvas options", () => {
       version_id: "v-1-delete",
       effective_start: "2026-11-01",
       after_tombstones_record: true,
-      fields: [],
+      fields: [
+        {
+          field_id: "f_status",
+          before: { type: "text" as const, value: "Ready for review" },
+          after: null,
+        },
+      ],
     };
     draft.records = [
       {
@@ -306,6 +315,7 @@ describe("draft-review canvas options", () => {
         fields: [{ field_id: "f_budget", before: { type: "number", value: "42" }, after: null }],
       },
       deletion,
+      { ...deletion, record_id: "r-fieldless", version_id: "v-fieldless", fields: [] },
     ];
     const restored = {
       change_set_id: 5,
@@ -316,6 +326,7 @@ describe("draft-review canvas options", () => {
           stage: "reverted" as const,
           before_tombstones_record: true,
           after_tombstones_record: false,
+          fields: [],
         },
       ],
     };
@@ -323,11 +334,18 @@ describe("draft-review canvas options", () => {
     const consoleError = vi.spyOn(console, "error");
     try {
       mount(fakeClient({ 1: draft, 5: restored }), { config: { cardPerDraft: true } });
-      const deleteRow = await screen.findByRole("row", { name: /Delete record.*Nov 1, 2026/ });
+      const deleteRow = await screen.findByRole("row", {
+        name: /m_project:r-1.*Delete record.*Nov 1, 2026/,
+      });
+      expect(screen.getByRole("row", { name: /r-fieldless.*Delete record/ })).toBeTruthy();
       const clearRow = screen.getByRole("row", { name: /Oct 1, 2026.*Through Oct 31, 2026/ });
       expect(within(clearRow).getByText("(cleared)")).toBeTruthy();
+      expect(within(clearRow).getByText("→")).toBeTruthy();
       expect(within(clearRow).queryByText("Delete record")).toBeNull();
+      expect(within(deleteRow).getByText("Ready for review")).toBeTruthy();
       expect(within(deleteRow).queryByText("(cleared)")).toBeNull();
+      expect(within(deleteRow).queryByText("→")).toBeNull();
+      expect(deleteRow.querySelector("s")).toBeNull();
 
       fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
       expect(await screen.findByRole("row", { name: /Restore record.*Nov 1, 2026/ })).toBeTruthy();

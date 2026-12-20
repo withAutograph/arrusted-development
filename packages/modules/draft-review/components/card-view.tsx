@@ -640,8 +640,8 @@ function CardTable(props: {
                 </td>
                 {card.columns.map((col) => (
                   <td key={col.field_id} style={cellStyle}>
-                    {renderCell(col, row.diffByField.get(col.field_id) ?? null, props)}
-                    {row.ruleNotes?.has(col.field_id) ? (
+                    {renderCell(col, row, props)}
+                    {row.operation !== "delete" && row.ruleNotes?.has(col.field_id) ? (
                       <div
                         data-rule-note
                         className="mt-[var(--space-1)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]"
@@ -694,14 +694,23 @@ function CardTable(props: {
 
 function renderCell(
   column: ColumnSpec,
-  diff: FieldDiff | null,
+  row: CardRow,
   props: {
     renderDiffCell?: RenderDiffCell;
     relationLabel: RelationLabelLookup;
   },
 ): ReactNode {
-  if (props.renderDiffCell) {
+  const diff = row.diffByField.get(column.field_id) ?? null;
+  const previousOnly = row.operation === "delete";
+  if (!previousOnly && props.renderDiffCell) {
     return props.renderDiffCell(column, diff);
   }
-  return <DiffCell diff={diff} column={column} relationLabel={props.relationLabel} />;
+  return (
+    <DiffCell
+      diff={diff}
+      column={column}
+      relationLabel={props.relationLabel}
+      previousOnly={previousOnly}
+    />
+  );
 }

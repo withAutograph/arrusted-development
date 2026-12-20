@@ -50,6 +50,7 @@ export function DiffCell(props: {
   diff: FieldDiff | null;
   column: ColumnSpec;
   relationLabel: RelationLabelLookup;
+  previousOnly?: boolean;
 }): ReactNode {
   if (!props.diff) {
     return <span style={EMPTY_DIFF_STYLE}>·</span>;
@@ -65,6 +66,9 @@ export function DiffCell(props: {
       props.relationLabel,
       props.column.option_set,
     );
+  if (props.previousOnly) {
+    return before || <span style={EMPTY_VALUE_STYLE}>·</span>;
+  }
   const after =
     props.diff.after_enum?.event_label ??
     formatFieldValue(
