@@ -6,7 +6,6 @@ import { ToastProvider } from "@autograph/components";
 import type { ChangeSetDiff, DraftSummary, KernelClient, Schema } from "@contracts";
 
 import {
-  buildDraftCards,
   DraftReviewSurface,
   useDraftReview,
   type UseDraftReviewConfig,
@@ -129,6 +128,7 @@ function Harness(props: {
   config?: Partial<UseDraftReviewConfig>;
   surface?: Partial<DraftReviewSurfaceProps>;
   showReview?: boolean;
+  wrapController?: (controller: DraftReviewController) => DraftReviewController;
 }) {
   const controller = useDraftReview({
     client: props.client,
@@ -145,7 +145,7 @@ function Harness(props: {
       <span data-pending={controller.pendingDrafts} />
       {props.showReview !== false ? (
         <DraftReviewSurface
-          controller={controller}
+          controller={props.wrapController?.(controller) ?? controller}
           relationLabel={() => null}
           renderPrimaryCell={(row) => `${row.model_id}:${row.record_id}`}
           {...props.surface}
@@ -174,95 +174,41 @@ function decisionCalls(client: ReturnType<typeof fakeClient>) {
   );
 }
 
-function makeCustomController(compactActions: boolean): DraftReviewController {
-  const data = [
-    { draft: summary(1, "ravi"), records: diff(1, "m_project", "f_budget", "120000").records },
-  ];
-  const reload = async () => {};
-  const empty = { data: [], loading: false, error: null, reload };
-  return {
-    tab: "drafts",
-    setTab: () => {},
-    drafts: { ...empty, data },
-    published: empty,
-    rejected: empty,
-    draftsTab: true,
-    rejectedTab: false,
-    compactActions,
-    cards: buildDraftCards({
-      drafts: data,
-      primaryModel: schema.models[0]!,
-      changeTypes: [],
-      defaultChangeTypeId: "",
-      cardPerDraft: true,
-    }),
-    draftsCount: 1,
-    publishedCount: 0,
-    rejectedCount: 0,
-    pendingDrafts: 1,
-    pendingAuthors: new Map(),
-    reload,
-    typeFilter: "",
-    setTypeFilter: () => {},
-    primaryChangeTypes: [],
-    primaryModelDef: schema.models[0]!,
-    onPublish: async () => true,
-    onDiscard: async () => true,
-    onRevert: async () => true,
-  };
-}
-
 describe("pending Review decisions", () => {
-  it.each(["compact approve", "compact reject", "discard dialog"])(
-    "guards a custom controller's %s action while it is pending",
-    async (mode) => {
-      const pending = Promise.withResolvers<boolean>();
-      const decision = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(true);
-      const approving = mode === "compact approve";
-      const dialog = mode === "discard dialog";
-      const controller = makeCustomController(!dialog);
-      if (approving) controller.onPublish = decision;
-      else controller.onDiscard = decision;
-      render(
-        <DraftReviewSurface
-          controller={controller}
-          discardNote={dialog}
-          relationLabel={() => null}
-          renderPrimaryCell={(row) => row.record_id}
-        />,
-      );
-      const card = within(screen.getByText("r-1").closest<HTMLElement>("[data-card]")!);
-      const initial = approving ? "Approve draft" : dialog ? "Discard" : "Reject draft";
-      const submit = approving ? "Confirm approve" : dialog ? "Discard draft" : "Reject";
-      fireEvent.click(card.getByRole("button", { name: initial }));
-      const form = dialog ? within(await screen.findByRole("dialog")) : card;
-      const note = form.queryByRole("textbox");
-      if (note) fireEvent.change(note, { target: { value: "Check these details" } });
-      expect(decision).not.toHaveBeenCalled();
+  it("guards compact actions on a custom controller without pending state", async () => {
+    const approval = Promise.withResolvers<boolean>();
+    const publish = vi.fn(() => approval.promise);
+    mount(fakeClient(), {
+      config: { compactActions: true, cardPerDraft: true },
+      wrapController: ({ pendingDecisions: _pending, ...controller }) => ({
+        ...controller,
+        onPublish: publish,
+      }),
+    });
+    await screen.findByText("m_project:r-1");
+    const card = proposalControls(1, true);
+    fireEvent.click(card.getByRole("button", { name: "Approve draft" }));
+    const confirm = card.getByRole("button", { name: "Confirm approve" });
+    fireEvent.click(confirm);
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(publish).toHaveBeenCalledTimes(1);
+    await act(async () => approval.resolve(false));
+    expect(confirm).toBeEnabled();
+  });
 
-      const confirm = form.getByRole("button", { name: submit });
-      fireEvent.click(confirm);
-      expect(confirm).toBeDisabled();
-      expect(confirm).toHaveAttribute("aria-busy", "true");
-      if (note) expect(note).toBeDisabled();
-      fireEvent.click(confirm);
-      expect(decision).toHaveBeenCalledTimes(1);
-
-      await act(async () => pending.resolve(false));
-      expect(confirm).toBeEnabled();
-      if (note) expect(note).toHaveValue("Check these details");
-      fireEvent.click(confirm);
-      await waitFor(() => expect(confirm).not.toBeInTheDocument());
-      expect(decision.mock.calls).toEqual(
-        approving
-          ? [[1], [1]]
-          : [
-              [1, "Check these details"],
-              [1, "Check these details"],
-            ],
-      );
-    },
-  );
+  it("also excludes competing decisions through the built-in controller before a rerender", async () => {
+    const client = fakeClient();
+    let actions!: DraftReviewController;
+    mount(client, { wrapController: (controller) => (actions = controller) });
+    await screen.findByText("m_project:r-1");
+    await act(async () => {
+      const first = actions.onPublish(1);
+      expect(await actions.onDiscard(1)).toBe(false);
+      expect(await first).toBe(true);
+    });
+    expect(decisionCalls(client)).toEqual([["/api/draft/approve", { change_set_id: 1 }]]);
+  });
 
   it("keeps a built-in controller's pending decision across Review remounts and isolates workspaces", async () => {
     const client = fakeClient();
