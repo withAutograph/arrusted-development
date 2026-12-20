@@ -17,6 +17,7 @@ declare
   query_fields jsonb;
   select_fields jsonb;
   source_sql text;
+  private_rows_sql text := '';
   record_table text;
   version_table text;
   values_expression text;
@@ -637,7 +638,7 @@ begin
             else kernel_work_overlay_row(
               jsonb_build_object('record_id',$10::uuid,'values',s.drafted_values,'custom_fields',s.custom_fields),
               coalesce((select jsonb_agg(jsonb_build_object('field_id',w.field_id,'value',w.value)) from work_session_record w
-                where w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid and w.model_id=$3 and w.record_id=$10::uuid
+                where w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid and w.model_id=$3 and w.base_version is not null and w.record_id=$10::uuid
                   and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)),'[]'::jsonb),
               kernel_derived_environment($4,$3)) end as values
         from source_drafted s where s.visible
@@ -657,7 +658,7 @@ begin
             else kernel_work_overlay_row(
               jsonb_build_object('record_id',r.id,'values',(%1$s),'custom_fields',kernel_read_custom_fields($4,$3,v.custom_fields)),
               coalesce((select jsonb_agg(jsonb_build_object('field_id',w.field_id,'value',w.value)) from work_session_record w
-                where w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid and w.model_id=$3 and w.record_id=r.id
+                where w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid and w.model_id=$3 and w.base_version is not null and w.record_id=r.id
                   and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)),'[]'::jsonb),
               kernel_derived_environment($4,$3)) end as values
         from %2$I r join lateral (
@@ -672,9 +673,29 @@ begin
           and not v.tombstones_record and not v.untombstones_record
       )$navigation$,source_values_expression,source_record_table,source_version_table,source_lookup_filter);
     end if;
+    -- A new source has no earlier image. Check both halves of the
+    -- navigation grant against the same private values.
+    source_navigation_sql := source_navigation_sql || ', navigation_images as (select * from source_image';
+    if work_state is not null and source_model_json->>'kind'<>'lookup' then
+      source_navigation_sql := source_navigation_sql || format($navigation$
+        union all
+        select candidate.fields,jsonb_build_object('values',candidate.fields)
+        from work_session_creation n cross join lateral (
+          select coalesce(jsonb_object_agg(w.field_id,w.value),'{}'::jsonb) fields
+          from work_session_record w where w.app_id=n.app_id and w.customer_id=n.customer_id
+            and w.session_id=n.session_id and w.model_id=n.model_id and w.record_id=n.record_id
+            and w.base_version is null and w.value<>'null'::jsonb
+            and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)
+        ) candidate
+        where n.app_id=$1 and n.customer_id=$2 and n.model_id=$3 and n.record_id=$10::uuid
+          and n.session_id=($13->>'session_id')::uuid and n.as_of=$5
+          and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
+      $navigation$,source_record_table);
+    end if;
     source_navigation_sql := source_navigation_sql || $navigation$
+      )
       select exists (
-        select 1 from source_image
+        select 1 from navigation_images source_image
         where not exists (
           select 1 from work_session_deletion d
           where $13::jsonb is not null and d.app_id=$1 and d.customer_id=$2
@@ -927,12 +948,26 @@ begin
   else
     draft_ctes := '';
   end if;
+  -- Private records have no canonical version. Check their complete
+  -- candidate against the same record predicate as an edited image.
+  if work_state is not null and model_json->>'kind'<>'lookup' then
+    private_rows_sql := format($private$
+      union all
+      select jsonb_build_object('record_id',n.record_id,'effective_start',to_char(n.as_of,'YYYY-MM-DD'),
+          'values',coalesce(o.base_set,'{}'::jsonb),'custom_fields',coalesce(o.custom_set,'[]'::jsonb),
+          'metadata','{}'::jsonb,'many_relations','{}'::jsonb),true
+      from work_session_creation n left join overlay_records o on o.record_id=n.record_id and o.is_new
+      where n.app_id=$1 and n.customer_id=$2 and n.session_id=($13->>'session_id')::uuid
+        and n.model_id=$3 and n.as_of=$5
+        and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
+    $private$,record_table);
+  end if;
   source_sql := format($query$
     with overlay_records as materialized (
       -- Each staged record's values, split by declared and custom field, so
       -- the overlay is applied with plain JSON operators. Entries for
       -- archived, inactive or derived fields are not applied.
-      select w.record_id,
+      select w.record_id,(w.base_version is null) is_new,
         coalesce(jsonb_object_agg(w.field_id,w.value) filter (where f.source='base' and w.value<>'null'::jsonb),'{}'::jsonb) base_set,
         coalesce(array_agg(w.field_id) filter (where f.source='base'),'{}'::text[]) base_keys,
         coalesce(jsonb_agg(w.value||jsonb_build_object('field_id',w.field_id)) filter (where f.source='custom' and w.value<>'null'::jsonb),'[]'::jsonb) custom_set,
@@ -945,7 +980,7 @@ begin
       where $13::jsonb is not null and w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid
         and w.model_id=$3 and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)
         and ($16::jsonb is null or $16 ? w.field_id)
-      group by w.record_id
+      group by w.record_id,(w.base_version is null)
     )%s, canonical_source as materialized (
     select r.id record_id,jsonb_build_object('record_id',r.id,'version_id',v.id,
       'effective_start',to_char(v.effective_start,'YYYY-MM-DD'),
@@ -970,13 +1005,14 @@ begin
             else coalesce((select jsonb_agg(item) from jsonb_array_elements(c.r->'custom_fields') item
               where not (item->>'field_id'=any(o.custom_keys))),'[]'::jsonb)||o.custom_set end)%s) end as r,
         %s as overlaid
-      from %s c left join overlay_records o on o.record_id=c.record_id
+      from %s c left join overlay_records o on o.record_id=c.record_id and not o.is_new
       -- Hide staged removals before paging, grouping and derived relation scans.
       where (%s) and not exists (
         select 1 from work_session_deletion d
         where $13::jsonb is not null and d.app_id=$1 and d.customer_id=$2
           and d.session_id=($13->>'session_id')::uuid and d.model_id=$3 and d.record_id=c.record_id
       )
+      %s
     ),
     -- Record grants apply to the canonical image above and, when staged or
     -- draft values change a record-predicate field, to the overlaid image too.
@@ -1000,6 +1036,7 @@ begin
     case when authorization_policy is null then 'true'
       else kernel_policy_grants_record_sql(authorization_grants,authorization_fields,
         case when include_drafts then 'c.canonical->''values''' else 'c.r->''values''' end) end,
+    private_rows_sql,
     case when authorization_policy is null then 'true'
       else kernel_policy_grants_record_sql(authorization_grants,authorization_fields,'policy_source.r->''values''') end,
     relation_predicate,

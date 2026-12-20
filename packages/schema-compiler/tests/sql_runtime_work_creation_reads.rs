@@ -1,0 +1,239 @@
+#[path = "support/work_sessions.rs"]
+mod support;
+use serde_json::{json, Value};
+use support::*;
+
+const NEW: &str = "00000000-0000-0000-0000-0000000000a1";
+const HIDDEN: &str = "00000000-0000-0000-0000-0000000000a2";
+
+fn seed_creation(f: &mut Fixture, record: &str, fields: Value) {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "insert into work_session_creation (app_id,customer_id,session_id,model_id,record_id,
+            as_of,source,actor_id,author_principal,author_kind,created_at)
+         select app_id,customer_id,id,'item',$4::text::uuid,as_of,'user',owner_id,$5,'human',now()
+         from work_session where app_id=$1 and customer_id=$2 and id=$3::text::uuid",
+            &[&APP, &CUSTOMER, &f.session_id, &record, &f.principal],
+        )
+        .unwrap();
+    f.client
+        .execute(
+            "insert into work_session_record (app_id,customer_id,session_id,model_id,record_id,
+            field_id,value,baseline,base_version,source,actor_id,author_principal,author_kind,
+            created_at,updated_at)
+         select app_id,customer_id,session_id,model_id,record_id,key,value,'null'::jsonb,null,
+            source,actor_id,author_principal,author_kind,created_at,created_at
+         from work_session_creation cross join jsonb_each($5::jsonb)
+         where app_id=$1 and customer_id=$2 and session_id=$3::text::uuid
+           and model_id='item' and record_id=$4::text::uuid",
+            &[&APP, &CUSTOMER, &f.session_id, &record, &fields],
+        )
+        .unwrap();
+    f.actor("human");
+}
+
+/// A draft-version fixture for the policy-backed model, whose ordinary apply disallows drafts.
+fn seed_draft(f: &mut Fixture, record: &str) {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let id: i64 = f.client.query_one(
+        "insert into change_set(app_id,customer_id,schema_revision_id,created_with_mode,status,
+            source_kind,created_order,written_fields)
+         values($1,$2,1,'draft','draft','fixture',2,
+            jsonb_build_object('item',jsonb_build_object($3::text,'{\"2026-01-01\":[\"owner\",\"score\"]}'::jsonb)))
+         returning id",
+        &[&APP, &CUSTOMER, &record],
+    ).unwrap().get(0);
+    f.client.execute(
+        "insert into item_record(id,app_id,customer_id) values($1::text::uuid,$2,$3) on conflict do nothing",
+        &[&record, &APP, &CUSTOMER],
+    ).unwrap();
+    f.client.execute(
+        "insert into item_version(id,record_id,app_id,customer_id,stage,effective_start,change_set_id,owner,score,custom_fields)
+         values(gen_random_uuid(),$1::text::uuid,$2,$3,'draft','2026-01-01',$4,'human',40,'[]')",
+        &[&record, &APP, &CUSTOMER, &id],
+    ).unwrap();
+    f.actor("human");
+}
+
+fn fields(owner: &str, score: &str) -> Value {
+    json!({"owner":{"type":"text","value":owner},"score":{"type":"number","value":score}})
+}
+
+fn data(f: &mut Fixture, input: Value) -> Value {
+    let result = f.query(input);
+    assert_ok(&result);
+    result["data"].clone()
+}
+
+fn derived<'a>(row: &'a Value, field: &str) -> Option<&'a Value> {
+    row["custom_fields"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["field_id"] == field)
+        .map(|entry| &entry["value"])
+}
+
+#[test]
+fn private_creations_flow_through_pages_totals_and_derived_lookups() {
+    let Some(mut f) = Fixture::with_derived() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let work = f.work_ref();
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":RECORD,"field_id":"parent",
+        "value":{"type":"relation","value":{"type":"record_id","value":NEW}}
+    }]})));
+    let mut candidate = fields("human", "7");
+    candidate["parent"] = json!({"type":"relation","value":{"type":"record_id","value":RECORD}});
+    seed_creation(&mut f, NEW, candidate);
+    seed_draft(&mut f, RECORD);
+
+    for (drafts, existing_score, sum) in [(false, "10", "17"), (true, "40", "47")] {
+        let select = json!(["$id", "$version", "score", "double_score", "parent_score"]);
+        let page = |f: &mut Fixture, offset| {
+            data(
+                f,
+                json!({"work":work,"include_pending_drafts":drafts,"select":select,
+                "order_by":[{"field":"score","direction":"asc"}],"limit":1,"offset":offset}),
+            )
+        };
+        let first = page(&mut f, 0);
+        let new = &first[0];
+        assert_eq!(new["record_id"], NEW, "{first}");
+        assert_eq!(new["values"]["score"]["value"], "7");
+        assert!(new["version_id"].is_null(), "{new}");
+        assert!(new.get("pending_draft").is_none(), "{new}");
+        assert_eq!(derived(new, "double_score"), Some(&json!("14")), "{new}");
+        assert_eq!(
+            derived(new, "parent_score"),
+            Some(&json!(existing_score)),
+            "{new}"
+        );
+        let second = page(&mut f, 1);
+        assert_eq!(second[0]["record_id"], RECORD, "{second}");
+        assert_eq!(
+            derived(&second[0], "parent_score"),
+            Some(&json!("7")),
+            "{second}"
+        );
+        assert_eq!(page(&mut f, 2), json!([]));
+
+        for (parent, child) in [(NEW, RECORD), (RECORD, NEW)] {
+            let children = data(
+                &mut f,
+                json!({"work":work,"include_pending_drafts":drafts,"select":["$id"],
+                   "relation_source":{"model_id":"item","relation_id":"children","record_id":parent}}),
+            );
+            assert_eq!(children, json!([{"record_id":child}]));
+        }
+
+        let named = data(
+            &mut f,
+            json!({"work":work,"include_pending_drafts":drafts,
+            "select":["$id","owner"],"where":[{"field":"$id","op":"eq","value":NEW},
+                {"field":"parent","op":"eq","value":RECORD}]}),
+        );
+        assert_eq!(named.as_array().unwrap().len(), 1, "{named}");
+        assert_eq!(named[0]["values"]["owner"]["value"], "human");
+
+        let totals = data(
+            &mut f,
+            json!({"work":work,"include_pending_drafts":drafts,
+            "kind":"aggregate","group_by":["owner"],"metrics":[{"fn":"count"},{"fn":"sum","field":"score"}]}),
+        );
+        assert_eq!(totals["total"]["metrics"], json!(["2", sum]), "{totals}");
+        assert_eq!(totals["groups"].as_array().unwrap().len(), 1, "{totals}");
+        assert_eq!(totals["groups"][0]["key"], json!(["human"]));
+        assert_eq!(totals["groups"][0]["metrics"], json!(["2", sum]));
+    }
+}
+
+#[test]
+fn private_creation_reads_check_candidate_policy_session_owner_and_date() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let work = f.work_ref();
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    seed_creation(&mut f, HIDDEN, fields("other", "999"));
+    let first_session = std::mem::replace(&mut f.session_id, uuid::Uuid::new_v4().to_string());
+    assert_ok(&f.create());
+    let other_work = f.work_ref();
+    f.session_id = first_session;
+
+    for drafts in [false, true] {
+        let filter = json!([{"field":"$id","op":"in","value":[NEW,HIDDEN]}]);
+        let visible = data(
+            &mut f,
+            json!({"work":work,"include_pending_drafts":drafts,"where":filter}),
+        );
+        assert_eq!(visible.as_array().unwrap().len(), 1, "{visible}");
+        assert_eq!(visible[0]["record_id"], NEW);
+        assert_eq!(
+            data(
+                &mut f,
+                json!({"include_pending_drafts":drafts,"where":filter})
+            ),
+            json!([])
+        );
+        assert_eq!(
+            data(
+                &mut f,
+                json!({"work":other_work,"include_pending_drafts":drafts,"where":filter})
+            ),
+            json!([])
+        );
+        let totals = data(
+            &mut f,
+            json!({"work":work,"include_pending_drafts":drafts,
+            "kind":"aggregate","metrics":[{"fn":"count"},{"fn":"sum","field":"score"}]}),
+        );
+        assert_eq!(totals["total"]["metrics"], json!(["2", "17"]), "{totals}");
+    }
+    assert_error(
+        &f.query(json!({"work":work,"as_of":"2025-12-31"})),
+        "contract_validation_failed",
+    );
+    f.actor("other");
+    assert_error(&f.query(json!({"work":work})), "authorization_denied");
+}
+
+#[test]
+fn colliding_creations_do_not_supply_fields_to_mainline_or_pending_drafts() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let work = f.work_ref();
+    seed_creation(&mut f, RECORD, fields("human", "77"));
+    seed_creation(&mut f, NEW, fields("other", "88"));
+    seed_draft(&mut f, NEW);
+
+    for (drafts, expected_count) in [(false, 1), (true, 2)] {
+        let ordered = json!([{"field":"score","direction":"asc"}]);
+        let ordinary = data(
+            &mut f,
+            json!({"include_pending_drafts":drafts,"order_by":ordered}),
+        );
+        assert_eq!(
+            ordinary.as_array().unwrap().len(),
+            expected_count,
+            "{ordinary}"
+        );
+        assert_eq!(ordinary[0]["values"]["score"]["value"], "10");
+        if drafts {
+            assert_eq!(ordinary[1]["record_id"], NEW);
+            assert_eq!(ordinary[1]["values"]["score"]["value"], "40");
+        }
+        assert_eq!(
+            data(
+                &mut f,
+                json!({"work":work,"include_pending_drafts":drafts,"order_by":ordered})
+            ),
+            ordinary
+        );
+    }
+}
