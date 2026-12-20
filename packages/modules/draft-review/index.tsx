@@ -209,6 +209,7 @@ export type DraftReviewController = {
   onRevert: (change_set_id: number) => Promise<boolean>;
   // Optional for custom controllers that predate pending decision support.
   pendingDecisions?: ReadonlyMap<number, ReviewDecision>;
+  decisionScope?: ReviewDecisionScope;
 };
 
 export function useDraftReview(config: UseDraftReviewConfig): DraftReviewController {
@@ -501,6 +502,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     setTypeFilter,
     primaryChangeTypes,
     primaryModelDef,
+    decisionScope: requestScope,
     ...decisions,
   };
 }
@@ -566,8 +568,11 @@ const DEFAULT_EMPTY_REJECTED: EmptyStateProps = {
 
 export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
   const { controller } = props;
-  const localActions = useDecisionActions(controller);
-  const actions = controller.pendingDecisions ? controller : localActions;
+  // A host may spread the controller and wrap or replace any action. Guard
+  // the whole callback, including work before or after the built-in request.
+  const actions = useDecisionActions(controller, controller.decisionScope);
+  const pendingDecisions = new Map(controller.pendingDecisions);
+  for (const [id, action] of actions.pendingDecisions) pendingDecisions.set(id, action);
   const active =
     controller.tab === "drafts"
       ? controller.drafts
@@ -658,7 +663,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 renderDiffCell={props.renderDiffCell}
                 primaryColumnHeader={props.primaryColumnHeader}
                 relationLabel={props.relationLabel}
-                pendingDecisions={controller.pendingDecisions ?? localActions.pendingDecisions}
+                pendingDecisions={pendingDecisions}
                 onDiscard={actions.onDiscard}
                 onPublish={actions.onPublish}
                 onRevert={actions.onRevert}

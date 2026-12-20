@@ -175,27 +175,31 @@ function decisionCalls(client: ReturnType<typeof fakeClient>) {
 }
 
 describe("pending Review decisions", () => {
-  it("guards compact actions on a custom controller without pending state", async () => {
-    const approval = Promise.withResolvers<boolean>();
-    const publish = vi.fn(() => approval.promise);
-    mount(fakeClient(), {
-      config: { compactActions: true, cardPerDraft: true },
-      wrapController: ({ pendingDecisions: _pending, ...controller }) => ({
-        ...controller,
-        onPublish: publish,
-      }),
-    });
-    await screen.findByText("m_project:r-1");
-    const card = proposalControls(1, true);
-    fireEvent.click(card.getByRole("button", { name: "Approve draft" }));
-    const confirm = card.getByRole("button", { name: "Confirm approve" });
-    fireEvent.click(confirm);
-    expect(confirm).toBeDisabled();
-    fireEvent.click(confirm);
-    expect(publish).toHaveBeenCalledTimes(1);
-    await act(async () => approval.resolve(false));
-    expect(confirm).toBeEnabled();
-  });
+  it.each([true, false])(
+    "guards overridden actions with inherited pending state = %s",
+    async (inherit) => {
+      const approval = Promise.withResolvers<boolean>();
+      const publish = vi.fn(() => approval.promise);
+      mount(fakeClient(), {
+        config: { compactActions: true, cardPerDraft: true },
+        wrapController: ({ pendingDecisions, ...controller }) => ({
+          ...controller,
+          ...(inherit ? { pendingDecisions } : {}),
+          onPublish: publish,
+        }),
+      });
+      await screen.findByText("m_project:r-1");
+      const card = proposalControls(1, true);
+      fireEvent.click(card.getByRole("button", { name: "Approve draft" }));
+      const confirm = card.getByRole("button", { name: "Confirm approve" });
+      fireEvent.click(confirm);
+      expect(confirm).toBeDisabled();
+      fireEvent.click(confirm);
+      expect(publish).toHaveBeenCalledTimes(1);
+      await act(async () => approval.resolve(false));
+      expect(confirm).toBeEnabled();
+    },
+  );
 
   it("also excludes competing decisions through the built-in controller before a rerender", async () => {
     const client = fakeClient();
