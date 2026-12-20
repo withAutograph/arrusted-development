@@ -14,7 +14,7 @@ sections: there is one People table and one Vendors table, and any section may
 reference them. Run every command below from the app root (`app/` inside the monorepo).
 
 The schema is CUE in `schema/app.cue` (`manifest: #AppManifest & {...}`,
-checked against `packages/schema-compiler/cue/app-manifest.cue`). `bun run
+checked against `node_modules/arrusted/assets/app-manifest.cue`). `bun run
 compile` turns it into SQL and TypeScript operations under the git-ignored
 `.generated/`; the separate `migrate` step applies it. **Never hand-write
 SQL or migrations, never edit `.generated/`, and never commit it.** Safety
@@ -33,7 +33,7 @@ comes from the compiler and the migrator, not from the builder reading a plan.
 - If the request also calls for saved recurring CSV mappings or syncing from an
   external tool (webhooks, cron/MCP pulls), finish the core domain tables here
   first, then follow the `add-integration` skill to add the opt-in
-  `import_mapping` / `connection` / `sync_log` models and `importRecords()`.
+  `import_mapping` / `connection` / `sync_log` models and choose a delivery path.
 
 ## 1. Decide the tables
 
@@ -74,21 +74,13 @@ Prefer adding over renaming, and renaming over removing. If a rename or
 removal is "just to tidy up", show what it touches (step 4) and suggest
 leaving it.
 
-**Copying values** for a type change is a records change, not a migration:
-after the new field is live, prepare a CSV keyed by an editable `is_unique: true`
-field on the model and run `bun run records:import <table> <file.csv> --match <unique_field>`
-with `MIGRATION_DATABASE_URL` set to the deployment owner connection in the builder terminal.
-Headers name fields; the `--match` field must be marked `is_unique: true` on the model so
-repeat imports can resolve and update existing rows by `record_id`, omitted/empty
-fields stay unchanged, and up to 100 rows / 512 KiB are accepted. The command
-acts as the deployment’s first member (the builder’s initial signup) and writes
-through the kernel. Include an `is_unique` field on tables that need later copy/fill
-updates. Without `--match`, each run creates
-new records. MCP proposals remain unpersisted. Alternatively, copy through generated operations
-(`createOperations`) or Claude's `stage_changes`/`create_rule` tools for existing
-rows; a member reviews and saves staged edits. Preview converted values and list
-rows that cannot convert. The generic create/import controls use the same kernel
-write path. Never write SQL to copy or fill records.
+**Copying values** for a type change is a records change. Once the new field
+is live, prepare a CSV with an editable unique text key and the converted
+values. Use the table's CSV import control. Select that key for matching and
+preview the batch. Stop if a row would be created instead of updated, or a
+conversion failed. List the exceptions for review. Without a match field the
+import creates records. If there is no suitable key, use the generated operations
+to update the existing record IDs. Never write SQL to copy or fill records.
 
 ## 3. Write the CUE, then compile and check
 
@@ -147,7 +139,7 @@ fields.
 
 Every table and Canvas session has Create and CSV import controls. Map columns,
 preview, then apply directly or save native drafts for review. Match an editable
-`is_unique: true` column (`--match <field>` in `records:import`) to update
+`is_unique: true` text field to update
 existing rows without duplicating them; repeated match values in one file are
 refused so the member can resolve the ambiguity.
 
