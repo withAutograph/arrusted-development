@@ -83,6 +83,7 @@ export function useRecordNames(
         try {
           const [record] = await client.data.list(ref.model_id, {
             asOf,
+            select: ["id", field.name],
             work: { sessionId },
             where: [relationKeyFilter(ref.key)],
             limit: 1,

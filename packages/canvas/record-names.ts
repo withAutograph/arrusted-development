@@ -12,6 +12,7 @@ import {
   relationKey,
   relationKeyFilter,
   relationKeyId,
+  titleField,
   type RelationKey,
 } from "./record-values";
 import type { CanvasThread } from "./threads";
@@ -81,10 +82,12 @@ export function useRecordNames(
     const reads = Array.from(byModel, async ([modelId, keys]) => {
       const model = labels.modelById(modelId);
       if (model === undefined) return [];
+      const title = titleField(model);
       const read = async (filter: NonNullable<CanvasListInput["where"]>[number], limit: number) => {
         try {
           const records = await client.data.list(modelId, {
             asOf,
+            select: title === undefined ? ["id"] : ["id", title.name],
             ...(overlay ? { work: { sessionId } } : {}),
             where: [filter],
             limit,
