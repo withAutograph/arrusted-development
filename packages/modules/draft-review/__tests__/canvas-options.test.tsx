@@ -187,6 +187,49 @@ describe("draft-review canvas options", () => {
     expect(document.body.textContent).not.toContain("f_budget");
   });
 
+  it.each([
+    { layout: "grouped", cardPerDraft: false },
+    { layout: "one card per proposal", cardPerDraft: true },
+  ])(
+    "shows standalone versions without visible changes in $layout Review",
+    async ({ cardPerDraft }) => {
+      const noVisibleFields = (
+        id: number,
+        stage: "draft" | "mainline" | "discarded",
+      ): ChangeSetDiff => {
+        const entry = diff(id, "m_project", "f_budget", "1");
+        entry.records = [{ ...entry.records[0]!, stage, fields: [] }];
+        return entry;
+      };
+      mount(
+        fakeClient({
+          1: noVisibleFields(1, "draft"),
+          4: noVisibleFields(4, "discarded"),
+          5: noVisibleFields(5, "mainline"),
+        }),
+        {
+          config: { cardPerDraft, rejected: true },
+          surface: { renderPrimaryCell: (row) => `Project ${row.change_set_id}` },
+        },
+      );
+
+      const row = (label: string) =>
+        screen.findByRole("row", {
+          name: new RegExp(`${label}.*No visible field differences.*Oct 1, 2026`),
+        });
+      await screen.findByRole("radio", { name: "Drafts (3)" });
+      expect(await row("Project 1")).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Publish" })).toHaveLength(3);
+      fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+      expect(await row("Project 5")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Revert" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("radio", { name: /^Rejected/ }));
+      expect(await row("Project 4")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^(Publish|Revert)$/ })).toBeNull();
+      expect(screen.queryByText(/Create record|Delete record|Restore record/)).toBeNull();
+    },
+  );
+
   it("counts a multi-record draft once in the one-card-per-draft layout", async () => {
     const proposal = diff(1, "m_project", "f_budget", "120000");
     proposal.records.push({ ...proposal.records[0]!, record_id: "another-project" });
@@ -449,9 +492,16 @@ describe("draft-review canvas options", () => {
     async ({ action, confirm, endpoint }) => {
       const proposal = diff(1, "m_project", "f_budget", "120000");
       const person = diff(1, "m_person", "f_role", "Reviewer").records[0]!;
-      proposal.records.push({ ...person, record_id: "r-reviewer" });
+      proposal.records.push(
+        { ...person, record_id: "r-reviewer", version_id: "v-reviewer" },
+        {
+          ...proposal.records[0]!,
+          version_id: "v-later",
+          effective_start: "2026-11-01",
+          fields: [],
+        },
+      );
       const unrelated = diff(2, "m_project", "f_budget", "90000");
-      unrelated.records.push({ ...unrelated.records[0]!, version_id: "v-no-op", fields: [] });
       const client = fakeClient({ 1: proposal, 2: unrelated });
       mount(client, {
         config: {
@@ -471,7 +521,7 @@ describe("draft-review canvas options", () => {
         },
       });
 
-      // Three decisions across four rows in two cards.
+      // Three decisions across five rows in two cards.
       await screen.findByRole("radio", { name: "Drafts (3)" });
       const [wholeChange, singleRows] = cards();
       expect(cards()).toHaveLength(2);
@@ -479,6 +529,11 @@ describe("draft-review canvas options", () => {
       const single = within(singleRows!);
       expect(whole.getByRole("row", { name: /m_project:r-1.*120,?000/ })).toBeTruthy();
       expect(whole.getByRole("row", { name: /m_person:r-reviewer.*Reviewer/ })).toBeTruthy();
+      expect(
+        whole.getByRole("row", {
+          name: /m_project:r-1.*No visible field differences.*Nov 1, 2026/,
+        }),
+      ).toBeTruthy();
       expect(whole.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
         "Record",
         "Effective",

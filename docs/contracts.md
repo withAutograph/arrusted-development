@@ -1219,7 +1219,9 @@ direct writes and reversals. A reversal never inherits the original approval.
 Canvas Review retains one row per version and shows its effective start and
 inclusive end, when present. The review labels a record deletion or restoration
 from the diff lifecycle flags, including changes with no field values. A deletion
-shows the previous values supplied by the diff. A field clear retains its field
+shows the previous values supplied by the diff. A version without a lifecycle
+label or visible field changes stays in Review with the message “No visible
+field differences”. A field clear retains its field
 diff. Review cards order the change type's declared fields first and include
 every additional field supplied in the diff.
 

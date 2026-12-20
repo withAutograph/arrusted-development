@@ -127,7 +127,7 @@ export type UseDraftReviewConfig = {
   // labelled from its own model in `schema`.
   models?: ReadonlyArray<ModelId>;
   // One card per draft, with its author, time and note. By default, unnamed
-  // drafts with one material row are grouped by change type.
+  // drafts with one version are grouped by change type.
   cardPerDraft?: boolean;
   // Lists pending drafts (the Drafts tab, its count and `pendingDrafts`).
   // On by default; off for an app whose Saves publish straight away, whose
