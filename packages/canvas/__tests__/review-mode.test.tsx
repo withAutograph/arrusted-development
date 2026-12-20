@@ -98,9 +98,14 @@ describe("Review mode", () => {
     mount(memory);
     fireEvent.click(await review());
     const notes = await screen.findByRole("list", { name: "Notes behind these changes" });
-    expect(notes).toHaveTextContent("Delete record: Duplicate project");
-    expect(notes).toHaveTextContent("Budget: By rule: Match revised estimate");
-    expect(within(notes).getAllByRole("listitem")).toHaveLength(2);
+    await waitFor(() => {
+      const items = within(notes).getAllByRole("listitem");
+      expect(items).toHaveLength(2);
+      expect(items[0]).toHaveTextContent("Mobile onboarding · Delete record: Duplicate project");
+      expect(items[1]).toHaveTextContent(
+        "Customer portal · Budget: By rule: Match revised estimate",
+      );
+    });
   });
 
   it("shows a member the same cards, authors and threads, read-only but for replies", async () => {
