@@ -630,3 +630,41 @@ fn thread_messages_record_whether_the_agent_or_the_human_wrote_them() {
     let human = f.work(json!({"operation":"thread_reply","expected_revision":rev,"request_id":"human","thread_id":"t","message":"Thanks"}));
     assert_eq!(human["data"]["message"]["author_kind"], "human");
 }
+
+#[test]
+fn agent_deletions_preserve_turn_and_cannot_undo_human_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    f.actor("human");
+    assert_ok(&f.create());
+    let change = |op: &str, revision: i64, id: &str| {
+        json!({
+            "operation":op, "request_id":id, "expected_revision":revision,
+            "model_id":"item", "record_id":RECORD
+        })
+    };
+    assert_ok(&f.work(change("stage_delete", 1, "human")));
+    mark(&mut f, Some(TURN));
+    assert_error(
+        &f.work(change("unstage_delete", 2, "denied")),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.work(
+            json!({"operation":"discard_deletions","request_id":"clear","expected_revision":2}),
+        ),
+        "authorization_denied",
+    );
+    unmark(&mut f);
+    assert_ok(&f.work(change("unstage_delete", 2, "human-undo")));
+    mark(&mut f, Some(NEXT_TURN));
+    let stage = change("stage_delete", 3, "agent");
+    let first = f.work(stage.clone());
+    assert_ok(&first);
+    assert_eq!(first["data"]["deletion"]["turn_id"], NEXT_TURN);
+    assert_eq!(first["data"]["deletion"]["author_kind"], "agent");
+    assert_eq!(first, f.work(stage));
+    assert_ok(&f.work(change("unstage_delete", 4, "agent-undo")));
+    assert_eq!(revision(&mut f), 5);
+}
