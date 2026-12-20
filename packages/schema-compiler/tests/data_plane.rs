@@ -184,6 +184,55 @@ fn deterministic_catalog_and_bindings_are_schema_derived() {
 }
 
 #[test]
+fn generated_field_groups_preserve_order_and_storage_identity() {
+    let compiled = compile_manifest_json(
+        &json!({
+            "app_id": "inventory",
+            "customer_id": "tenant",
+            "version": "v1",
+            "models": [
+                {
+                    "id": "stock_item", "kind": "entity", "label": "Stock item",
+                    "fields": [
+                        {"id": "name", "name": "heading", "label": "Name", "type": "text"},
+                        {"id": "unit_cost", "name": "purchaseCost", "label": "Unit cost", "type": "number"},
+                        {"id": "description", "label": "Description", "type": "text"}
+                    ],
+                    "field_groups": [
+                        {"id": "summary", "label": "Summary", "fields": ["Unit-Cost", "name"]},
+                        {"id": "about", "label": "About", "fields": ["description"]}
+                    ]
+                },
+                {
+                    "id": "warehouse", "kind": "entity", "label": "Warehouse",
+                    "fields": [{"id": "name", "label": "Name", "type": "text"}],
+                    "field_groups": []
+                },
+                {
+                    "id": "supplier", "kind": "entity", "label": "Supplier",
+                    "fields": [{"id": "name", "label": "Name", "type": "text"}]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let generated = data_plane::compile(&compiled).unwrap();
+    let models = generated["manifest"]["models"].as_array().unwrap();
+    assert_eq!(models[0]["fields"][0]["name"], "heading");
+    assert_eq!(models[0]["fields"][1]["name"], "purchaseCost");
+    assert_eq!(
+        models[0]["field_groups"],
+        json!([
+            {"id": "summary", "label": "Summary", "fields": ["unit_cost", "name"]},
+            {"id": "about", "label": "About", "fields": ["description"]}
+        ])
+    );
+    assert!(models[1].get("field_groups").is_none());
+    assert!(models[2].get("field_groups").is_none());
+}
+
+#[test]
 fn generated_operations_keep_model_constraints_and_active_custom_fields_only() {
     let mut compiled = fixture();
     compiled.extras.constraints = vec![

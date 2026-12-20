@@ -2,6 +2,7 @@
 use crate::CompiledManifest;
 
 pub(crate) mod predecessor;
+use kernel::normalize_identifier;
 pub use predecessor::DataPlanePredecessor;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -193,6 +194,39 @@ pub fn compile_with_predecessors(
             }
             field["storage"] = json!("declared");
         }
+        let field_groups = metadata
+            .filter(|entry| !entry.field_groups.is_empty())
+            .map(|entry| {
+                // Validation accepts equivalent spellings. The generated
+                // definition must use the exact IDs its fields carry.
+                let declared_ids = field_ids
+                    .iter()
+                    .map(|field_id| {
+                        normalize_identifier(field_id)
+                            .map(|normalized| (normalized, field_id))
+                            .map_err(|issue| issue.message)
+                    })
+                    .collect::<Result<BTreeMap<_, _>, _>>()?;
+                entry
+                    .field_groups
+                    .iter()
+                    .map(|group| {
+                        let fields = group
+                            .fields
+                            .iter()
+                            .map(|field_id| {
+                                let normalized = normalize_identifier(field_id)
+                                    .map_err(|issue| issue.message)?;
+                                declared_ids.get(&normalized).ok_or_else(|| {
+                                    format!("unknown field group field: {id}.{field_id}")
+                                })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        Ok(json!({"id": group.id, "label": group.label, "fields": fields}))
+                    })
+                    .collect::<Result<Vec<_>, String>>()
+            })
+            .transpose()?;
         static_fields.insert(id.to_string(), field_ids);
         for custom in active_custom_fields
             .iter()
@@ -428,6 +462,9 @@ pub fn compile_with_predecessors(
             .cloned()
             .unwrap_or_else(|| json!("field"));
         let mut operation_model = json!({"id":id,"name":symbol,"aliases":model_aliases,"kind":model["kind"],"label":model["label"],"display_field_id":model["display_field_id"],"fields":fields,"form":{"method":"parseForm","modes":["create","update"],"fieldTypes":{"create":create_field_type,"update":update_field_type},"allowedFields":form_fields,"allowlist":{"minItems":1,"uniqueItems":true,"rejectsUnknownOrReadOnly":true},"controls":{"onePerSelectedField":true,"composites":"single_json_control","rejectsFile":true},"clear":{"prefix":"clear:","value":"true","updateOptionalSelectedOnly":true,"rejectsValueConflict":true},"errorMapping":{"method":"toFormError","allowlist":"same_writable_selected_fields","codes":["invalid_input","conflict","constraint_violation","forbidden"],"constraintIdentity":"authoritative_declared_constraint_with_exact_referencedFieldIds","unknownOrMalformed":"undefined","diagnostics":"never_exposed"},"authorization":"none","persistence":"none","example":format!("operations.{symbol}.parseForm(form, {{ fields: [{form_example}] as const, mode: \"create\" }})" )},"relations":relations,"operations":operations,"extensions":model["extensions"],"many_relations":model["many_relations"]});
+        if let Some(field_groups) = field_groups {
+            operation_model["field_groups"] = json!(field_groups);
+        }
         // Composite unique sets let `toFormError` attribute a multi-field
         // conflict; omitted when undeclared so existing outputs are unchanged.
         if model["unique_together"]

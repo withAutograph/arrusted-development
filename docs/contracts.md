@@ -812,11 +812,16 @@ Historical omission normalization belongs only to the compiler-owned checked
 predecessor transition, not the general runtime deserializer.
 `Model.kind` is the explicit runtime declaration for entity models vs lookup
 models. Every lookup has a `display_field_id` that references an active,
-required text field. The generated data definition carries each model's
-`display_field_id` (null for entities), so clients name lookup records by it. IDs are immutable identity; labels and machine names are
-editable metadata. Runtime-created IDs are opaque generated IDs. Whether a
-domain concept is a model, field-local enum, or reference-data field is authored
-explicitly; no generic conversion category infers or rewrites that choice.
+required text field. An entity may also designate an active text field for
+its display name. The generated data definition carries each model's
+`display_field_id`, with `null` when the model has no display field. It
+also carries a model's authored `field_groups` when the list is nonempty.
+Groups and their fields keep their authored order, and membership uses stable
+schema field IDs. Field groups are display metadata. IDs are immutable
+identity. Labels and machine names are editable metadata. Runtime-created
+IDs are opaque generated IDs. Whether a domain concept is a model, field-local
+enum, or reference-data field is authored explicitly; no generic conversion
+category infers or rewrites that choice.
 
 V0 field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`, `text_list`, `known_aliases`, `json`, `enum`, `iso_country`, `iso_currency`, `money_rate`. `known_aliases` is a text-list-shaped field type: values serialize as `FieldValue::TextList` / `{ type: "text_list", value: string[] }` and materialize as `text[]`, while the schema type marks the field as alias-match candidates for deterministic import/matching behavior. `iso_country` and `iso_currency` are string-backed declared field types that materialize as `text` and validate supplied values at apply time against pinned in-repo ISO 3166-1 alpha-2 and ISO 4217 tender-currency lists. Declared `enum` fields carry ordered revision-scoped `EnumOption` values, store the selected immutable option ID as text, and validate membership at apply time. Retired options are hidden from new selection and matching but remain resolvable in historical and inherited values. Audit hydration resolves labels through the event change set's pinned schema revision. Deterministic CSV coercion matches active normalized option IDs, labels, and aliases, rejects unknown or ambiguous values, and binds only the canonical option ID. There is no enum DB check constraint because option sets are schema-revision state.
 
