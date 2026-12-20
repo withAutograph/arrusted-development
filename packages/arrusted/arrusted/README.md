@@ -176,6 +176,8 @@ arrusted auth people reset-link <email> [--org <orgId>] [--schema <auth_schema>]
 arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 ```
 
+`arrusted compile` warns on stderr when the manifest has no authorization policy. Tenant isolation still applies. Add an `authorization` block to enforce model, field, and record permissions within each tenant.
+
 ## Upgrading from `0.1.0-alpha.4` (`@arrusted/{core,auth,ui}`)
 
 `0.2` consolidates `@arrusted/core`, `@arrusted/auth`, and `@arrusted/ui` into `arrusted`:
@@ -193,7 +195,7 @@ arrusted auth people remove <email> [--org <orgId>] [--schema <auth_schema>]
 
 | Variable | Required for | Purpose |
 | --- | --- | --- |
-| `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | Owner-privileged PostgreSQL connection used to install/upgrade kernel and auth tables. |
+| `MIGRATION_DATABASE_URL` | `migrate`, `migrate:undo`, `migrate:rehearse` | PostgreSQL login that owns the database or, for a non-superuser, inherits the owner role's privileges. Used to install or upgrade kernel and auth tables. |
 | `APP_DATABASE_URL` | Runtime + `migrate` | Least-privilege runtime PostgreSQL connection used by the web app (password ≥ 32 chars). |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
@@ -244,6 +246,12 @@ const draft = await agentOps.apply({
 
 ## Upgrading to 0.3
 
+- Replace `installGeneratedAppProduction({ customerId, ...options })` from
+  `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
+  Pass every tenant in the installation's scope when they share an app and
+  database. The v1 `ProtectedInstallationAuthority` type and `authority`
+  option have been removed. Use `arrusted migrate` for the supported CLI
+  workflow, which creates a restore point and validates the installation.
 - **Retired `queryVisibleSql` / arbitrary SQL workbench:** `QueryVisibleSql` and the `kernel_query_visible_sql` / `kernel_prepare_visible_query` SQL functions have been removed. Use typed reads on `createDataClient()` (`list`, `get`, `count`, `aggregate`, `history`) backed by `kernel_data_query`.
 - **Retired `canvas-host` `"protected"` Gateway mode & `policy/*` exports:** `CanvasAgentBinding` now supports only app-owned bearer authentication (`kind: "legacy"`), and `protectedHttpRequest` has been removed from `createPostgresDataContext`. Upgrading an existing database with `arrusted migrate` idempotently drops the retired `kernel_query_visible_sql`, `lookup_migration`, and `kernel_http_*` SQL functions and tables using `RESTRICT` (any consumer-owned view or trigger depending on those retired functions blocks `arrusted migrate` until dropped or rewritten, after which `arrusted migrate` can be rerun). Databases with unmigrated non-`'generic'` rows in `lookup_storage_authority` must finish migrating to generic lookup storage on `0.2.x` before upgrading to `0.3` (the `0.3` installer fails closed if any non-`'generic'` row is present).
 - **Runtime release verification & Next.js tracing:** `nextAppConfig()` excludes migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js server tracing and scopes `assets/mcp-app.html` to `"/api/**"` and `"/**/api/**"`. `verifyCheckedRelease()` memoizes runtime checks (`requireSqlAssets: false`) in `NODE_ENV === "production"`, always re-reads disk when `requireSqlAssets: true` or outside production, and allows missing SQL assets by default unless `{ requireSqlAssets: true }` is passed.

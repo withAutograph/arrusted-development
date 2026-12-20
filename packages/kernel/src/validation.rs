@@ -1115,15 +1115,6 @@ pub fn validate_apply_against_schema(
     }
 
     for (write_index, write) in apply.writes.iter().enumerate() {
-        if apply.mode != crate::contracts::ApplyMode::Mainline
-            && write.expected_version_id.is_some()
-        {
-            validator.issue(
-                format!("writes[{write_index}].expected_version_id"),
-                "version_precondition_requires_mainline",
-                "version preconditions are supported only for mainline writes",
-            );
-        }
         if let Some(RecordKey::RecordId(record_id)) = &write.record_key {
             if explicit_new_subjects.contains(&(write.model_id.clone(), *record_id)) {
                 validator.issue(
@@ -2651,7 +2642,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_version_preconditions_outside_mainline() {
+    fn draft_version_preconditions_require_existing_record_keys() {
         let schema = valid_schema();
         let mut apply = apply_with_write(RowVersionWrite {
             model_id: ModelId::from("company"),
@@ -2664,13 +2655,8 @@ mod tests {
             ..Default::default()
         });
         apply.mode = ApplyMode::Draft;
-        let error = validate_apply_against_schema(&apply, &schema).unwrap_err();
-        assert!(error
-            .issues
-            .iter()
-            .any(|issue| issue.code == "version_precondition_requires_mainline"));
+        validate_apply_against_schema(&apply, &schema).unwrap();
 
-        apply.mode = ApplyMode::Mainline;
         apply.writes[0].record_key = None;
         let error = validate_apply_against_schema(&apply, &schema).unwrap_err();
         assert!(error

@@ -209,7 +209,7 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         )],
     );
 
-    let draft = json!({
+    let mut draft = json!({
         "app_id": APP_ID, "customer_id": customer_id, "schema_revision_id": 1,
         "actor_id": "tester",
         "source_kind": "test", "idempotency_key": "version-draft", "mode": "draft",
@@ -219,20 +219,36 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
             "values": {"display_name":{"type":"text","value":"Draft"}}
         }]
     });
-    assert_validation(
+    assert_eq!(
         database
             .apply_json(&draft)
-            .expect_err("draft version guard fails"),
-        vec![detail(
-            "writes[0].expected_version_id",
-            "version_precondition_requires_mainline",
-            "version preconditions are supported only for mainline writes",
-        )],
+            .expect_err("stale draft version guard fails")
+            .into_envelope(),
+        ErrorEnvelope {
+            code: "version_conflict".to_string(),
+            message: "This record has changed. Reload and try again.".to_string(),
+            details: vec![],
+        }
+    );
+    let current_version: Uuid = database
+        .client
+        .query_one(
+            "select id from record_version where change_set_id = $1",
+            &[&current_receipt.id],
+        )
+        .expect("read visible version on the draft effective date")
+        .get(0);
+    draft["writes"][0]["expected_version_id"] = json!(current_version);
+    let draft_receipt = database
+        .apply_json(&draft)
+        .expect("matching draft version guard saves");
+    assert_eq!(
+        database.apply_json(&draft).expect("replay guarded draft"),
+        draft_receipt,
     );
 
     for key in [None, Some(Value::Null)] {
         let mut unaddressed = draft.clone();
-        unaddressed["mode"] = json!("mainline");
         unaddressed["idempotency_key"] = json!("version-unaddressed");
         let write = unaddressed["writes"][0].as_object_mut().unwrap();
         write.remove("record_key");
@@ -259,7 +275,7 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
         )
         .expect("inspect guarded version count before conflict")
         .get(0);
-    let missing = json!({
+    let mut missing = json!({
         "app_id": APP_ID, "customer_id": customer_id, "schema_revision_id": 1,
         "actor_id": "tester",
         "source_kind": "test", "idempotency_key": "version-missing", "mode": "mainline",
@@ -269,17 +285,24 @@ fn version_preconditions_use_the_locked_visible_baseline_match_generated_sql() {
             "values": {"display_name":{"type":"text","value":"Missing"}}
         }]
     });
-    assert_eq!(
-        database
-            .apply_json(&missing)
-            .expect_err("missing guarded baseline fails")
-            .into_envelope(),
-        ErrorEnvelope {
-            code: "version_conflict".to_string(),
-            message: "This record has changed. Reload and try again.".to_string(),
-            details: vec![],
+    for record_id in [fixture_record_id("record", "guarded"), Uuid::new_v4()] {
+        missing["writes"][0]["record_key"]["value"] = json!(record_id);
+        for mode in ["draft", "mainline"] {
+            missing["mode"] = json!(mode);
+            assert_eq!(
+                database
+                    .apply_json(&missing)
+                    .expect_err("missing guarded baseline fails")
+                    .into_envelope(),
+                ErrorEnvelope {
+                    code: "version_conflict".to_string(),
+                    message: "This record has changed. Reload and try again.".to_string(),
+                    details: vec![],
+                },
+                "{mode}: {record_id}"
+            );
         }
-    );
+    }
     let version_count_after: i64 = database
         .client
         .query_one(

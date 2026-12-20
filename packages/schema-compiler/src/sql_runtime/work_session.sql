@@ -481,8 +481,8 @@ begin
           'error', kernel_apply_error_envelope_v2(caught_state, caught_message, caught_constraint, caught_table, apply_request))::text;
       end;
       end if;
-      -- Draft apply has no version precondition API. Recheck under its canonical
-      -- locks before committing the draft receipt or clearing the overlay.
+      -- Recheck the same policy-scoped images under apply's canonical locks
+      -- before committing the draft receipt or clearing the overlay.
       if jsonb_array_length(live) > 0 then
         images := kernel_work_canonical_map(request, session, live);
         if exists (

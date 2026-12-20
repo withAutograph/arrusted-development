@@ -1,18 +1,17 @@
 import { capabilityRoleFixture } from "./capability-role-fixture";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test } from "vite-plus/test";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 import { createDataClient, DataFieldActivationPendingError, type DataDefinition } from "../data";
 import {
   createGeneratedAppRuntime,
   generatedAppLocalDatabaseUrl,
   installGeneratedAppRuntime,
-  type ProtectedInstallationAuthority,
 } from "../server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -196,13 +195,13 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
       create trigger fail_upgrade_activation_fixture before update of activated_at on schema_revision
         for each row execute function fail_upgrade_activation_fixture();
     `);
-    const upgrade = (authority?: ProtectedInstallationAuthority) =>
+    const upgrade = (transaction: { client?: PoolClient } = {}) =>
       installGeneratedAppRuntime({
         appId,
         customerIds: tenants,
         databaseUrl: url.toString(),
         releaseDirectory: v2Release,
-        ...(authority ? { authority } : {}),
+        ...transaction,
       });
     await expect(upgrade()).rejects.toThrow("activation_failed");
     const active = await installed.query<{ customer_id: string; version: string }>(
@@ -267,24 +266,6 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
         await runtime.close();
       }
     }
-    const activation = Promise.withResolvers<void>();
-    const commit = Promise.withResolvers<void>();
-    const digest = (name: string) =>
-      createHash("sha256")
-        .update(readFileSync(path.join(v2Release, name)))
-        .digest("hex");
-    const installing = upgrade({
-      releaseId: path.basename(v2Release),
-      artifactHash: digest("app-artifact.json"),
-      manifestHash: digest("release-manifest.json"),
-      sqlBundleHash: digest("sql-bundle.sql"),
-      checkConnection: async () => {},
-      beforeEffect: async () => {},
-      afterInstall: async () => {
-        activation.resolve();
-        await commit.promise;
-      },
-    });
     const customerId = tenants[0]!;
     const runtime = createGeneratedAppRuntime({
       appId,
@@ -293,17 +274,22 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
       releaseDirectory: v2Release,
     });
     try {
-      await Promise.race([activation.promise, installing]);
-      const operations = createDataClient(
-        v2Definition,
-        runtime.dataContext({
-          actorId: "upgrade-proof",
-          sourceKind: "upgrade-proof",
-          authorize: async () => {},
-        }),
-      );
-      const reading = operations.item!.list({ asOf: "2026-09-16" });
+      const migration = await installed.connect();
       try {
+        // The caller controls the transaction boundary, as it does in arrusted migrate.
+        await migration.query("begin");
+        await upgrade({ client: migration });
+        const operations = createDataClient(
+          v2Definition,
+          runtime.dataContext({
+            actorId: "upgrade-proof",
+            sourceKind: "upgrade-proof",
+            authorize: async () => {},
+          }),
+        );
+        const reading = operations.item!.list({ asOf: "2026-09-16" });
+        // The readiness query below runs while the read is waiting for commit.
+        void reading.catch(() => {});
         await expect
           .poll(
             async () => {
@@ -324,19 +310,18 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
             { timeout: 2_000, interval: 25 },
           )
           .toBe(true);
+        await migration.query("commit");
+        await expect(reading).resolves.toMatchObject([
+          { id: recordIds.get(customerId), title: "Edited during activation", reviewNote: null },
+        ]);
+      } catch (error) {
+        await migration.query("rollback");
+        throw error;
       } finally {
-        commit.resolve();
+        migration.release();
       }
-      await expect(reading).resolves.toMatchObject([
-        { id: recordIds.get(customerId), title: "Edited during activation", reviewNote: null },
-      ]);
     } finally {
-      commit.resolve();
-      try {
-        await installing;
-      } finally {
-        await runtime.close();
-      }
+      await runtime.close();
     }
     const upgraded = await installed.query<{ customer_id: string; version: string }>(
       "select customer_id, schema->>'version' as version from schema_revision where app_id=$1 and customer_id=any($2::text[]) and activated_at is not null order by customer_id",

@@ -657,10 +657,16 @@ fn derived_custom_fields_are_read_only_typed_values_in_kernel_queries() {
 
         // Queries evaluate only the derived fields they read, so even a
         // drifted definition does not break unrelated reads and aggregates.
+        let mut drifted_schema = retired.clone();
+        drifted_schema["custom_fields"].as_array_mut().unwrap().push(json!({
+            "id": "position_broken_lookup", "model_id": "position", "field_id": "broken_lookup",
+            "label": "Broken lookup", "type": "number", "origin": "tenant", "lifecycle": "active",
+            "expression": {"type": "relation_field", "relation": "missing_relation"}
+        }));
         client
             .execute(
                 "update schema_revision set schema=$2 where id=$1",
-                &[&revision_a, &retired],
+                &[&revision_a, &drifted_schema],
             )
             .map_err(|error| format!("drift active schema: {error:?}"))?;
         let unrelated = query(

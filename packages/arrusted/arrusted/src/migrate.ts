@@ -13,6 +13,7 @@ import {
   resolveBuildMetadataPath,
   resolvePlatformCliBinary,
 } from "../../../generated-app-runtime/compile-schema";
+import { buildWorkspaceSchemaCompiler } from "../../../generated-app-runtime/compiler-executable";
 import { createDataClient, type DataDefinition } from "../../../generated-app-runtime/data";
 import { verifyCheckedRelease } from "../../../generated-app-runtime/release-verification";
 import {
@@ -238,6 +239,15 @@ function resolveMigrationCompiler(
     const debugBin = path.join(root, "target/debug/schema-compiler");
     if (platformCompiler) {
       resolved = { executable: platformCompiler, prefixArgs: [], cwd: process.cwd() };
+    } else if (
+      isMonorepoCheckout &&
+      (process.env.CARGO_TARGET_DIR || process.env.CARGO_BUILD_TARGET)
+    ) {
+      resolved = {
+        executable: buildWorkspaceSchemaCompiler(root, process.env),
+        prefixArgs: [],
+        cwd: root,
+      };
     } else if (isMonorepoCheckout && existsSync(debugBin)) {
       resolved = { executable: debugBin, prefixArgs: [], cwd: root };
     } else if (isMonorepoCheckout) {
@@ -1120,6 +1130,15 @@ async function reconcileNonHumanActors(
   }
 }
 
+export function declaredAuthTableNames(auth: string): string[] {
+  // The packaged Auth DDL starts each table declaration on its own line.
+  const declarations =
+    /^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?"((?:[^"\r\n]|"")+)"\s*\(/gimu;
+  return [
+    ...new Set(Array.from(auth.matchAll(declarations), (match) => match[1]!.replaceAll('""', '"'))),
+  ];
+}
+
 async function bindRuntime(
   client: PoolClient,
   artifact: Artifact,
@@ -1184,9 +1203,7 @@ async function bindRuntime(
       );
     }
   }
-  const authTableNames = [
-    ...new Set([...auth.matchAll(/create table "([^"]+)"/gu)].map((match) => match[1]!)),
-  ];
+  const authTableNames = declaredAuthTableNames(auth);
   if (input.authRole) {
     const existingSchemaAuthOwners = await findAuthorizedAuthLogins(
       client,
@@ -1328,9 +1345,7 @@ async function bindRuntime(
   }
   if (input.authRole) {
     // Only Better Auth's owned tables in this app's authSchema; never grant direct writes to generated model tables.
-    const tables = [...auth.matchAll(/create table "([^"]+)"/gu)].map(
-      (match) => `${quote(authSchema)}.${quote(match[1]!)}`,
-    );
+    const tables = authTableNames.map((table) => `${quote(authSchema)}.${quote(table)}`);
     await client.query(
       `grant usage on schema ${quote(authSchema)} to ${quote(input.authRole)}; grant select, insert, update, delete on ${tables.join(",")} to ${quote(input.authRole)}`,
     );

@@ -305,6 +305,130 @@ fn materialize_schema_drops_stale_required_and_unique_artifacts_for_retained_sib
 }
 
 #[test]
+fn retire_hashed_entity_and_lookup_unique_indexes_without_touching_app_indexes() {
+    let Some(mut h) = Harness::new("retire_unique") else {
+        return;
+    };
+    // The 46th byte is an underscore. Bounding the column appends a second
+    // underscore before the hash, which must survive bounding the index.
+    let field = "original_catalog_reference_for_each_warehouse_external_identifier";
+    let schema = |version, unique| {
+        manifest(
+            "inventory_app",
+            "local",
+            version,
+            vec![
+                model(
+                    "inventory_item",
+                    vec![
+                        text_field(field, false, unique),
+                        text_field("commentary", false, false),
+                        text_field("annotation", false, false),
+                        text_field("warehouse_specific_application_reference", false, false),
+                    ],
+                ),
+                json!({"id":"inventory_category","kind":"lookup","label":"Category",
+                "display_field_id":"name","fields":[text_field("name", true, false),text_field(field, false, unique)]}),
+            ],
+        )
+    };
+    let original = schema("v1", true);
+    h.install(&original);
+    activate_schema(&mut h.client, &original);
+    h.client
+        .batch_execute(
+            "create unique index app_live_unique_idx on inventory_item_version(id);
+            create unique index inventory_item_version_commentary_live_unique_idx
+              on inventory_item_version(app_id, customer_id, commentary)
+              where stage = 'draft' and commentary is not null;
+            create unique index inventory_item_version_annotation_live_unique_idx
+              on inventory_item_version(app_id, customer_id, annotation) include (id)
+              where stage = 'mainline' and effective_end is null and annotation is not null",
+        )
+        .unwrap();
+    // This field has never been unique. Its app-owned index happens to match
+    // the exact name and definition the compiler would have chosen.
+    let app_index: String = h.client.query_one(
+        "select kernel_physical_identifier('inventory_item_version_warehouse_specific_application_reference_live_unique_idx')",
+        &[],
+    ).unwrap().get(0);
+    h.client.batch_execute(&format!(
+        "create unique index {app_index} on inventory_item_version(app_id, customer_id, warehouse_specific_application_reference)
+         where stage = 'mainline' and effective_end is null and warehouse_specific_application_reference is not null"
+    )).unwrap();
+    let indexes: Vec<String> = h
+        .client
+        .query(
+            "select indexname from pg_indexes where schemaname = current_schema()
+             and tablename in ('inventory_item_version', 'lookup_version')
+             and indexdef like 'CREATE UNIQUE INDEX%'
+             and indexdef like '%original_catalog_reference%'",
+            &[],
+        )
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(indexes.len(), 2, "{indexes:?}");
+    assert!(indexes
+        .iter()
+        .all(|name| name.len() == 63 && !name.ends_with("_live_unique_idx")));
+    h.install(&original);
+    for index in &indexes {
+        assert!(index_exists(&mut h.client, index), "{index}");
+    }
+    // An unrelated install must retain the active tenant's two indexes.
+    h.install(&company_manifest("another_tenant"));
+    for index in &indexes {
+        assert!(index_exists(&mut h.client, index), "{index}");
+    }
+    let original_indexes: String = h
+        .client
+        .query_one(
+            "select string_agg(indexdef, ';') from pg_indexes
+         where schemaname = current_schema() and indexname::text = any($1)",
+            &[&indexes],
+        )
+        .unwrap()
+        .get(0);
+    let successor = schema("v2", false);
+    h.install(&successor);
+    for index in &indexes {
+        assert!(!index_exists(&mut h.client, index), "{index}");
+    }
+    // Reproduce an upgrade from a compiler that activated v2 but left both
+    // hashed indexes behind. Only the inactive, materialized v1 is evidence.
+    h.client
+        .batch_execute("update schema_revision set activated_at = null")
+        .unwrap();
+    activate_schema(&mut h.client, &successor);
+    h.client.batch_execute(&original_indexes).unwrap();
+    h.install(&successor);
+    for index in &indexes {
+        assert!(!index_exists(&mut h.client, index), "stale {index}");
+    }
+    // A maintainer customized these previously generated indexes. Their
+    // historical names alone cannot authorize dropping them on reinstall.
+    let customized = original_indexes.replace(" WHERE ", " INCLUDE (id) WHERE ");
+    assert_eq!(customized.matches(" INCLUDE (id)").count(), 2);
+    h.client.batch_execute(&customized).unwrap();
+    h.install(&successor);
+    for index in &indexes {
+        assert!(index_exists(&mut h.client, index), "customized {index}");
+    }
+    assert!(index_exists(&mut h.client, &app_index));
+    assert!(index_exists(&mut h.client, "app_live_unique_idx"));
+    assert!(index_exists(
+        &mut h.client,
+        "inventory_item_version_annotation_live_unique_idx"
+    ));
+    assert!(index_exists(
+        &mut h.client,
+        "inventory_item_version_commentary_live_unique_idx"
+    ));
+}
+
+#[test]
 fn materialize_schema_rejects_removed_change_set_reason_column_replaced_by_column_retirement() {
     let Some(mut harness) = Harness::new("reason_retirement") else {
         return;

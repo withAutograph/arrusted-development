@@ -289,7 +289,33 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
         "unauthorized change set leaked into recent_activity: {other_activity}"
     );
 
-    // `human` sees their change set in diff & recent_activity, with actor_id and notes withheld.
+    let other_scoped_activity = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "model_id": "item"}),
+    );
+    assert_eq!(other_scoped_activity, other_activity);
+
+    let other_cs = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id": APP,
+            "customer_id": CUSTOMER,
+            "actor_id": "other",
+            "source_kind": "human",
+            "idempotency_key": "activity-other",
+            "mode": "mainline",
+            "writes": [{
+                "model_id": "item",
+                "record_key": {"type": "record_id", "value": OTHER_RECORD},
+                "effective_start": "2026-01-02",
+                "values": {"score": {"type": "number", "value": "52"}}
+            }]
+        }),
+    );
+    assert_ok(&other_cs);
+
+    // A newer matching change outside the caller's policy must not fill the page.
+    // The older visible change keeps the same metadata redaction.
     f.actor("human");
     let diff = f.call(
         "kernel_change_set_diff",
@@ -312,6 +338,13 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
         .expect("human change set should appear in recent_activity");
     assert_eq!(entry["actor_id"], Value::Null);
     assert_eq!(entry["notes"], Value::Null);
+
+    let human_scoped_activity = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "model_id": "item", "limit": 1}),
+    );
+    assert_ok(&human_scoped_activity);
+    assert_eq!(human_scoped_activity["data"], json!([entry]));
 }
 
 #[test]

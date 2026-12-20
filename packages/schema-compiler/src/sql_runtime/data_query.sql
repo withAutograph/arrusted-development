@@ -11,6 +11,7 @@ declare
   work_as_of text;
   rule_type text;
   relation_node jsonb;
+  relation_references jsonb;
   relation_ctes text := '';
   model_json jsonb;
   query_fields jsonb;
@@ -409,6 +410,15 @@ begin
     else raise exception 'contract_validation_failed: unsupported query field'; end if;
     if op='isNull' and field_type<>'relation_list' then
       predicate := predicate || format(' and (%s) is null',expression);
+    elsif field_id='$id' and op='in' and jsonb_typeof(filter->'value')='array' then
+      if jsonb_array_length(filter->'value') not between 1 and 100 or exists (
+        select 1 from jsonb_array_elements(filter->'value') item(id)
+        where jsonb_typeof(id)<>'string'
+          or id #>> '{}' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      ) then raise exception 'contract_validation_failed: expected 1 to 100 canonical record IDs'; end if;
+      -- Restrict the base scan and also filter records introduced by overlays.
+      record_filter := record_filter || format(' and r.id in (select value::uuid from jsonb_array_elements_text($11->''where''->%s->''value''))',filter_index);
+      predicate := predicate || format(' and ($11->''where''->%s->''value'') ? (%s)',filter_index,expression);
     elsif op='contains' and field_type='text' and jsonb_typeof(filter->'value')='string' then
       predicate := predicate || format(' and strpos((%s),($11->''where''->%s->>''value''))>0',expression,filter_index);
     elsif op='contains' and field_type='relation_list' and jsonb_typeof(filter->'value')='string' then
@@ -517,11 +527,14 @@ begin
       || case when work_state->'rule' ? 'condition' then jsonb_build_array('$rule_condition') else '[]'::jsonb end;
   end if;
   requested_fields := authorization_fields;
-  -- A derived value is readable exactly when every stored field its
-  -- expression reads is readable, so it is authorized through those fields.
-  select coalesce(jsonb_agg(item.value),'[]'::jsonb) into authorization_fields
+  -- Resolve both the local fields authorization needs and the lookups the
+  -- request reaches, including dependencies of other derived expressions.
+  select coalesce(jsonb_agg(distinct case item.value->>'type'
+    when 'relation_field' then item.value->>'relation' else item.value->>'field' end),'[]'::jsonb),
+    coalesce(jsonb_agg(distinct item.value) filter (where item.value->>'type' = 'relation_field'),'[]'::jsonb)
+  into authorization_fields, relation_references
   from (
-    select to_jsonb(requested.field_id) as value
+    select jsonb_build_object('type','field','field',requested.field_id) as value
     from jsonb_array_elements_text(authorization_fields) requested(field_id)
     where not coalesce(derived_environment->requested.field_id ? 'expression',false)
     union all
@@ -737,11 +750,9 @@ begin
         'authorized_source.r->''values''->%L->''value''','derived_source.custom_map->%L->''value''',
         '(select lookup_values from %1$I)->(authorized_source.r->''values''->%2$L->''value''->>''value'')'));
   end loop;
-  -- Each relation lookup reads its related model once through this same
-  -- authorized query and overlay. A lookup is evaluated only when a derived
-  -- value uses it.
-  for relation_node in
-    select distinct node from jsonb_path_query(derived_environment, 'lax $.** ? (@.type == "relation_field")') node
+  -- Each reachable relation lookup reads its related model once through this
+  -- same authorized query and overlay.
+  for relation_node in select value from jsonb_array_elements(relation_references)
   loop
     relation_ctes := relation_ctes || format($lookup$,
       %I as materialized (

@@ -30,12 +30,20 @@ without `.git` must provide `SOURCE_COMMIT`; set `SOURCE_DIRTY=true` if that
 archive includes uncommitted changes (otherwise it defaults to `false`). Git
 checkouts record their actual dirty state.
 
+Workspace builds use `CARGO_TARGET_DIR` for the local compiler when present.
+`compileSchema()` evaluates CUE once and reuses the normalized app artifact
+for the final version. Invalid field types and malformed expressions report
+their manifest paths and source locations with the authored type or operand
+errors when CUE provides them. Compiler errors from kernel validation report
+every issue returned by the validator.
+
 At migration time (`app/scripts/migrate.ts`), `ARRUSTED_SCHEMA_COMPILER_BIN` (or
 `compilerBinary`, falling back to the workspace `schema-compiler`) computes the
 transition contract against `public.autograph_applied_schema` after proving the
 resolved compiler emits the exact `release-manifest.json.installer.expected_hash`
-SQL manifest checksum for the candidate release (legacy fixtures that set
-`compilerBinaryHash` in `build.json` continue to verify the pinned binary hash).
+SQL manifest checksum for the candidate release. Workspace migrations also
+honor the configured Cargo target path. Legacy fixtures that set
+`compilerBinaryHash` in `build.json` verify the pinned binary hash.
 When multiple apps share one PostgreSQL database and one CUE schema:
 
 - Each app sets its own `AUTH_SCHEMA` (`auth_<app>`, or `public` for single-app
@@ -287,6 +295,14 @@ optional `catalog.json` (such as the reusable domain blueprints published in
 [`withAutograph/model-home`](https://github.com/withAutograph/model-home)). Reusable domain blueprints
 contain vocabulary rather than compiler policy.
 
+A direct `#AppManifest` defaults `customer_id` to `app_id`. Keep an explicit
+`customer_id` when it differs from `app_id` to preserve the existing data
+scope. `version` may be omitted for `compileSchema()` or `arrusted compile`,
+which supplies the release version. When invoking `schema-compiler` directly
+to compile a schema, declare `version` or pass `--schema-version`. The flag
+takes precedence over an authored version. Catalog compositions that use
+`#AppSelection` still provide both fields on the selection.
+
 The manifest compiler supports:
 
 - entity and lookup models with immutable IDs and mutable labels;
@@ -306,8 +322,8 @@ The manifest compiler supports:
   (see [contracts](contracts.md#authoring-and-compilation));
 - typed derived expressions, evaluated at read time by the generated runtime,
   including comparisons, `if`, `min`/`max`/`clamp` and authorized
-  `relation_field` lookups (`inverse_aggregate`, and `parameter` outside
-  working-session rules, are rejected with `unsupported_derived_expression`);
+  `relation_field` lookups. The CUE frontend rejects `inverse_aggregate`.
+  `parameter` is valid only in working-session rules;
 - mainline seed change sets with stable identities, audit metadata,
   idempotency keys, and ordered writes.
 

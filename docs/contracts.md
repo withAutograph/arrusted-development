@@ -840,9 +840,10 @@ derived fields a request reads (select, filter, order, group, bin, and metric
 fields, or every field for an unselected list read). It authorizes a derived
 field through the stored fields its expression reads, and a declared field or
 many-relation id, retired ones included, always resolves to the declared
-element, never to a custom definition. A stored
-derived cycle fails as `schema_drift`. Writes that set or clear a
-derived field fail with `derived_field_read_only`. App-authored `derived_fields`
+element, never to a custom definition. The query builds relation lookups only
+for the expressions the request reaches, including transitive derived
+references. A stored derived cycle fails as `schema_drift`. Writes that set or
+clear a derived field fail with `derived_field_read_only`. App-authored `derived_fields`
 compile to fixed derived custom fields and need no `typed_custom_fields` opt-in;
 tenant-authored derived fields follow the model's custom-field opt-in.
 
@@ -851,6 +852,12 @@ tenant schema manifest or overlay composition. Reusable app-base catalog blocks
 do not silently acquire customer-owned custom fields. The normalized effective
 artifact preserves definition identity, model and field identity, type,
 relation target, enum options, and archive timestamp before SQL installation.
+
+A tenant schema edit inherits the authorization policy of its compiled base
+release. The runtime checks the active policy before preparing the edit and
+validates the next revision's policy snapshot before activation, including
+when resuming an earlier preparation. A tenant edit cannot repair a damaged
+policy or alter its grants.
 
 Within a schema, a custom `field_id` is permanently reserved for its `(model_id, field_id)` pair, including archived definitions; archived field ids cannot be reused for a new custom field. An active custom field, derived or stored, may not use a declared field or many-relation id of its model, retired declared fields included, compared after identifier normalization (`custom_field_declared_field_collision`). The compiler rejects every collision. Tenant schema revisions reject one they would add (creating or restoring a custom field, or creating a lookup field), and installer readiness (`schema_revision_not_ready`) rejects an app release that newly declares an id an active custom field uses. A collision the active revision already holds is tolerated rather than locking the tenant out: recomposition never fails on it, reads resolve the id to the declared element, and a tenant revision can retire the custom field.
 
@@ -862,7 +869,7 @@ Within a schema, a custom `field_id` is permanently reserved for its `(model_id,
 
 `app_id` and `customer_id` are opaque non-empty scope ids. They are persisted as text and are not normalized as SQL identifiers.
 
-Relation fields must declare `target_model`. Logical model, field, and change-type ids are the API contract. The kernel normalizes those ids to lowercase ASCII physical identifiers by trimming, converting whitespace/hyphen/underscore runs to `_`, rejecting unsupported characters and reserved SQL words, bounding to Postgres identifier limits, and collision-checking the normalized and bounded names.
+Relation fields must declare `target_model`. Logical model, field, and change-type ids are the API contract. The kernel normalizes those ids to lowercase ASCII physical identifiers by trimming, converting whitespace/hyphen/underscore runs to `_`, rejecting unsupported characters, bounding to Postgres identifier limits, and collision-checking the normalized and bounded names. SQL keywords such as `order`, `user`, and `group` are allowed because generated SQL quotes physical identifiers. Reserved row-version columns still cannot be used as field names.
 
 `number` and `money_rate.amount` use decimal values, not binary floating point. Decimal values serialize as JSON strings to preserve precision across Rust and TypeScript. `money_rate.currency` validates against the same pinned ISO 4217 tender-currency list as `iso_currency`; `money_rate.period` is one of `hourly`, `daily`, `weekly`, `monthly`, or `annual`.
 
@@ -977,6 +984,7 @@ change_set (
   source_ref text,
   idempotency_key text,
   request_fingerprint text,
+  replay_subjects jsonb,                       -- kernel-only identity bindings
   change_type_id text,
   notes text,
   discard_reason text,
@@ -995,6 +1003,7 @@ Rules:
 - The persisted `schema_revision_id` is always non-null. The apply DTO may omit it; in that case the kernel resolves the active schema revision for `(app_id, customer_id)` before inserting `change_set`. When supplied, `schema_revision_id` must match the active revision for `(app_id, customer_id)` or fail as a stale-schema write.
 - `(app_id, customer_id, idempotency_key)` is unique when `idempotency_key` is not null.
 - Replays with the same idempotency key return the existing equivalent change_set. The kernel persists a request fingerprint to compare replay equivalence.
+- Authorized replays use the receipt's canonical relation targets and current grants. For writes that allocate an anonymous record or synthesize a lookup create, the kernel keeps the UUID binding and the field names supplied by synthesized writes. Legacy receipts whose original subjects cannot be identified still fail closed under a declared policy.
 - Reuse of the same idempotency key for a different request is an error.
 - `status` is the final lifecycle state of the envelope's model writes.
 - `created_with_mode` is immutable. It records whether the envelope was originally created through a direct-mainline lifecycle path or draft save; approval/discard APIs use it to reject ordinary mainline change_sets. Revert audit change_sets are direct-mainline envelopes distinguished by `source_kind = 'revert'`, not ordinary apply writes.
@@ -1067,6 +1076,7 @@ RowVersionWrite {
   model_id
   record_key?             -- optional for value creates; required for tombstone writes
   new_record_id?          -- permanent UUID for an explicit create; mutually exclusive with record_key
+  expected_version_id?   -- visible mainline version UUID for an existing-record write
   effective_start
   values?                 -- supplied declared values overwrite prior values
   clear_fields?           -- declared field ids to remove; disjoint from values
@@ -1092,6 +1102,8 @@ Tombstone and untombstone writes carry none of these value operations.
 The app/import/agent compiler may start from any product input. Kernel apply sees only row-version writes. Direct-mainline preparation resolves or reserves every subject, builds one request-local address-to-UUID map, and validates the complete planned effective-date/lifecycle state before physical version insertion. A direct-mainline relation may therefore target a planned explicit-UUID or external-key record regardless of request position, but only when that target is visible and non-tombstoned as of the referring write. Within a direct-mainline envelope, planned timelines are materialized deterministically by subject, effective date, and lifecycle; this is not a general dependency topological sort and request order is not a causal tiebreak.
 
 Draft writes retain envelope-order relation visibility. A target version must be written earlier in the draft before a later source may reference it; reserving the target record row alone does not make it visible. Dry runs follow the relation rule for the requested mode. Anonymous creates have no caller-addressable subject. If `provenance` is supplied, it is stored on the emitted version row.
+
+An existing-record update or deletion may supply `expected_version_id` in either mode. The kernel compares it with the mainline version visible at `effective_start` under the record locks and returns `version_conflict` when that version changed, is missing, or is a tombstone. A declared policy must authorize the write before the kernel discloses a conflict. If the record ID does not resolve in the tenant, a declared policy returns `authorization_denied` because there is no subject to authorize. A draft guard compares with mainline even when an earlier write in the same envelope supplies the draft's predecessor.
 
 All client data writes, including agent-produced writes, must enter through `ApplyChangeSet`. The agent runtime has its own `agent_run` ledger write path for audit/provenance, but that path cannot create, edit, tombstone, or approve client records.
 
@@ -1180,7 +1192,15 @@ History APIs derive from version rows and change_set metadata:
 
 - `change_set_diff(change_set_id)`
 - `field_history(model_id, record_id, field_id?, as_of?, limit?)`
-- `recent_activity(scope, limit)`
+- `recent_activity(scope, limit?, model_id?)`
+
+`recent_activity` applies its optional `model_id` filter before the limit,
+alongside the existing status, source-kind and history authorization filters.
+A matching entry includes the same metadata and count of touched records
+across all of its models as it does in the unfiltered feed. Revert entries
+match the models of the reverted versions. An undeclared `model_id` returns
+`record_target_missing`. A declared model with no matching activity returns
+an empty list.
 
 `change_set_diff` returns one entry per touched version row, not one entry per record id, because a single change_set may contain multiple effective-start entries for the same record. Each record diff reports declared-field changes in `fields` and custom-field changes in `custom_fields`; request projection filters both lists by `field_id`. A revert change_set is audit-only; diffing it resolves `source_ref` to the target change_set and returns the reverse effect without creating revert-owned version rows.
 

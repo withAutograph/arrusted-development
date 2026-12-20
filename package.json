@@ -12,7 +12,6 @@
     "check:typescript-config": "bun run --cwd packages/typescript-config check"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.15.40",
     "@autograph/auth": "workspace:*",
     "@better-auth/oauth-provider": "catalog:",
     "@heroicons/react": "catalog:",

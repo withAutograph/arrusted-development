@@ -2879,9 +2879,20 @@ begin
     )));
   end if;
 
+  -- A tenant edit cannot repair or replace a damaged base policy.
+  perform kernel_policy_active_snapshot(app_id, customer_id);
   catalog := kernel_tenant_schema_catalog(active_schema, active_overlay);
   if is_resume then
     next_revision_id := ledger_row.schema_revision_id;
+    perform 1 from schema_revision sr
+    where sr.id = next_revision_id
+      and sr.app_id = tenant_schema_execution.app_id
+      and sr.customer_id = tenant_schema_execution.customer_id
+      and sr.base_schema = active_base
+    for update;
+    if not found then
+      return kernel_admin_error('schema_drift', 'Prepared tenant revision has a different base schema', '[]'::jsonb);
+    end if;
     next_schema := ledger_row.schema;
     next_hash := ledger_row.effective_artifact_hash;
     preparation_plan := ledger_row.phase_plan;
@@ -2985,6 +2996,9 @@ begin
       and activated_at is null;
     return preparation_result;
   end if;
+  -- Fresh and resumed edits inherit the policy of the compiled base release.
+  -- Validate its snapshot before switching the active revision.
+  perform kernel_sync_schema_authorization_policy(next_revision_id);
   preparation_results := coalesce(preparation_result->'data'->'phase_results', '[]'::jsonb);
   replay_result := jsonb_build_object(
     'schema_revision_id', next_revision_id,

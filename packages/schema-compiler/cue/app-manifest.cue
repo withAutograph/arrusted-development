@@ -65,8 +65,8 @@ package schema
 
 #AppManifest: close({
 	app_id:      #NonEmptyString
-	customer_id: #NonEmptyString
-	version:     #NonEmptyString
+	customer_id: *app_id | #NonEmptyString
+	version?:    #NonEmptyString
 	label?:      #NonEmptyString
 	connectors?: [...#ConnectorManifest]
 	agents?:     [...#AgentManifest]
@@ -269,7 +269,6 @@ package schema
 	close({type: "subtract", left: #DerivedExpr, right: #DerivedExpr}) |
 	close({type: "multiply", left: #DerivedExpr, right: #DerivedExpr}) |
 	close({type: "divide", left: #DerivedExpr, right: #DerivedExpr}) |
-	close({type: "inverse_aggregate", inverse_relation: #NonEmptyString, aggregate: #Aggregate, expression?: #DerivedExpr, filter?: #ConstraintExpr}) |
 	close({type: "normalize_money_rate", expression: #DerivedExpr, period: #MoneyRatePeriod}) |
 	close({type: "parameter", parameter: #NonEmptyString}) |
 	close({type: "compare", op: #Comparison, left: #DerivedExpr, right: #DerivedExpr}) |
@@ -277,8 +276,6 @@ package schema
 	close({type: "min", left: #DerivedExpr, right: #DerivedExpr}) |
 	close({type: "max", left: #DerivedExpr, right: #DerivedExpr}) |
 	close({type: "clamp", expression: #DerivedExpr, min: #DerivedExpr, max: #DerivedExpr})
-
-#Aggregate: "count" | "sum" | "min" | "max"
 
 #MoneyRatePeriod: "hourly" | "daily" | "weekly" | "monthly" | "annual"
 

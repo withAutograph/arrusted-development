@@ -1,6 +1,6 @@
 {
   "name": "arrusted",
-  "version": "0.2.1",
+  "version": "0.3.0-alpha.1",
   "private": false,
   "license": "MIT",
   "repository": {
@@ -191,6 +191,18 @@
       "types": "./dist/canvas/mcp-app.d.ts",
       "import": "./dist/canvas/mcp-app.js",
       "default": "./dist/canvas/mcp-app.js"
+    },
+    "./currency": {
+      "source": "./src/currency/index.ts",
+      "types": "./dist/currency/index.d.ts",
+      "import": "./dist/currency/index.js",
+      "default": "./dist/currency/index.js"
+    },
+    "./currency/server": {
+      "source": "./src/currency/server.ts",
+      "types": "./dist/currency/server.d.ts",
+      "import": "./dist/currency/server.js",
+      "default": "./dist/currency/server.js"
     },
     "./import": {
       "source": "./src/import/index.ts",

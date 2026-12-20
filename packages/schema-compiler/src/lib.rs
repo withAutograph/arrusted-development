@@ -12,6 +12,7 @@ use kernel::{
     FieldId, FieldType, FieldValue, ManyRelationDefinition, Model, ModelId, ModelKind,
     MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
     SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy, SchemaVersion,
+    ValidationError,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -502,10 +503,7 @@ impl CompiledAppArtifact {
             connectors: client.connectors.clone(),
             agents: client.agents.clone(),
         };
-        validate_app(&app).map_err(|error| {
-            let issue = error.issues.into_iter().next().expect("validation issue");
-            CompileError::new(issue.code, issue.path, issue.message)
-        })?;
+        validate_app(&app).map_err(|error| CompileError::from_validation(error, ""))?;
         Ok(app)
     }
 }
@@ -538,6 +536,7 @@ pub struct CompileError {
     pub code: &'static str,
     pub path: String,
     pub message: String,
+    additional_diagnostics: String,
 }
 
 impl CompileError {
@@ -546,21 +545,39 @@ impl CompileError {
             code,
             path: path.into(),
             message: message.into(),
+            additional_diagnostics: String::new(),
         }
+    }
+
+    fn from_validation(error: ValidationError, path_prefix: &str) -> Self {
+        let mut issues = error.issues.into_iter().map(|issue| {
+            Self::new(
+                issue.code,
+                format!("{path_prefix}{}", issue.path),
+                issue.message,
+            )
+        });
+        let mut error = issues.next().expect("validation issue");
+        for issue in issues {
+            error.additional_diagnostics.push('\n');
+            error.additional_diagnostics.push_str(&issue.to_string());
+        }
+        error
     }
 }
 
 impl fmt::Display for CompileError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.path.is_empty() {
-            write!(formatter, "{}: {}", self.code, self.message)
+            write!(formatter, "{}: {}", self.code, self.message)?;
         } else {
             write!(
                 formatter,
                 "{} at {}: {}",
                 self.code, self.path, self.message
-            )
+            )?;
         }
+        formatter.write_str(&self.additional_diagnostics)
     }
 }
 
@@ -751,10 +768,7 @@ pub fn compile_manifest(mut manifest: AppManifest) -> Result<CompiledManifest, C
     validate_seed_change_sets(&manifest, &model_index)?;
 
     let schema = compile_schema(&manifest);
-    validate_schema(&schema).map_err(|error| {
-        let issue = error.issues.into_iter().next().expect("validation issue");
-        CompileError::new(issue.code, issue.path, issue.message)
-    })?;
+    validate_schema(&schema).map_err(|error| CompileError::from_validation(error, ""))?;
 
     let seed_change_sets = compile_seed_change_sets(&manifest)?;
     validate_compiled_seed_change_sets(&manifest, &schema, &seed_change_sets)?;
@@ -3074,11 +3088,9 @@ fn validate_compiled_seed_change_sets(
             writes: template.writes.clone(),
         };
         if let Err(error) = validate_apply_against_schema(&apply, schema) {
-            let issue = error.issues.into_iter().next().expect("validation issue");
-            return Err(CompileError::new(
-                issue.code,
-                format!("seed_change_sets.{}.{}", change_set.id, issue.path),
-                issue.message,
+            return Err(CompileError::from_validation(
+                error,
+                &format!("seed_change_sets.{}.", change_set.id),
             ));
         }
     }

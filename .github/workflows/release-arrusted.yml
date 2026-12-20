@@ -141,9 +141,12 @@ jobs:
       - name: Run arrusted unit tests
         run: |
           mise exec -- vp test --config packages/arrusted/arrusted/vite.config.ts --run
+      - name: Install Chromium for first-run verification
+        run: mise exec -- node node_modules/playwright/cli.js install --with-deps chromium
       - name: Verify prebuilt tarballs in clean-machine consumer test
         env:
           ARRUSTED_PREBUILT_TARBALL_DIR: ${{ github.workspace }}/dist-npm/release
+          ARRUSTED_FIRST_RUN_BROWSER: chromium
           KERNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
         run: |
           mise exec -- vp test --config app/vite.config.ts --run app/scripts/clean-machine.test.ts
