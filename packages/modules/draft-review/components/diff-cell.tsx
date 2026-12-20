@@ -3,6 +3,8 @@
 // Apps may override the per-cell rendering via the surface's
 // `renderDiffCell` slot. The default keeps money rates exact and text list
 // items distinct. Other values use the generic formatter and relation labels.
+// A link that moves to a different record whose label reads the same gets a
+// note under the change, so the reviewer does not read it as unchanged.
 
 import type { ReactNode } from "react";
 
@@ -48,6 +50,48 @@ const AFTER_STYLE: React.CSSProperties = {
   color: "var(--color-text-primary)",
   fontWeight: "var(--font-weight-medium)" as React.CSSProperties["fontWeight"],
 };
+
+const SAME_LABEL_NOTE_STYLE: React.CSSProperties = {
+  marginTop: "var(--space-1)",
+  fontSize: "var(--text-caption)",
+  color: "var(--color-text-muted)",
+  whiteSpace: "normal",
+};
+
+// The saved record IDs a relation value links, or null when a side is not a
+// relation or names a record by lookup (that key may resolve to either).
+function linkedRecordIds(value: FieldValue | null | undefined): string[] | null {
+  if (value?.type !== "relation" && value?.type !== "relation_list") return null;
+  const keys = value.type === "relation" ? [value.value] : value.value;
+  const ids: string[] = [];
+  for (const key of keys) {
+    if (key.type !== "record_id") return null;
+    ids.push(key.value);
+  }
+  return ids;
+}
+
+// Explains a relation change whose two sides read the same: different records
+// share a name, or the app's fallback for records it cannot name. Says only
+// that the records differ, never which IDs they are.
+function sameLabelNote(diff: FieldDiff, before: string, after: string): string | null {
+  if (before === "" || before !== after) return null;
+  const beforeIds = linkedRecordIds(diff.before);
+  const afterIds = linkedRecordIds(diff.after);
+  if (!beforeIds || !afterIds) return null;
+  if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+    return null;
+  }
+  if (diff.before?.type === "relation" && diff.after?.type === "relation") {
+    return "Linked record changed";
+  }
+  const beforeSorted = [...beforeIds].sort();
+  const afterSorted = [...afterIds].sort();
+  const sameSet =
+    beforeSorted.length === afterSorted.length &&
+    beforeSorted.every((id, i) => id === afterSorted[i]);
+  return sameSet ? "Same records in a different order" : "Linked records changed";
+}
 
 function formatReviewValue(
   value: FieldValue | null | undefined,
@@ -110,7 +154,8 @@ export function DiffCell(props: {
   const afterIsCleared = props.diff.after == null;
   const isTextList =
     props.diff.before?.type === "text_list" || props.diff.after?.type === "text_list";
-  return (
+  const note = sameLabelNote(props.diff, before, after);
+  const change = (
     <span style={isTextList ? LIST_DIFF_STYLE : DIFF_WRAP_STYLE}>
       {before ? (
         <span style={BEFORE_STYLE}>
@@ -131,5 +176,14 @@ export function DiffCell(props: {
               "·"}
       </span>
     </span>
+  );
+  if (!note) return change;
+  return (
+    <>
+      {change}
+      <div data-same-label-change style={SAME_LABEL_NOTE_STYLE}>
+        {note}
+      </div>
+    </>
   );
 }
