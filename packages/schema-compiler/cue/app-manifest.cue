@@ -201,6 +201,7 @@ package schema
 	role: #NonEmptyString
 	model: #NonEmptyString
 	operations: [...#AuthorizationOperation]
+	draft_only?: bool
 	read_fields?: [...#NonEmptyString]
 	write_fields?: [...#NonEmptyString]
 	read_relations?: [...#NonEmptyString]

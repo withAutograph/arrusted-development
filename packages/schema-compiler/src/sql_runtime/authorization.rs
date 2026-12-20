@@ -537,6 +537,10 @@ as $kernel$
   and membership.actor_id=nullif(current_setting('kernel.actor_id',true),'')
   and grant_value.value->>'model'=model_id
   and grant_value.value->'operations' ? operation
+  -- Only proposal paths opt in on their local copy of the compiled policy.
+  -- Never narrow the read portion of a mixed read/write grant.
+  and (operation in ('read','history') or policy->>'draft_context' = 'true'
+       or not coalesce((grant_value.value->>'draft_only')::boolean, false))
 $kernel$;
 "#;
 

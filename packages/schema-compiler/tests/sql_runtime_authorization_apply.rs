@@ -1757,6 +1757,287 @@ fn unique_field_conflict_omits_values_when_policy_denies_field_read() {
     }
 }
 
+#[test]
+fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
+    let Some(database_url) = test_database_url() else {
+        return;
+    };
+    let mut authored = policy_manifest();
+    authored["authorization"] = json!({
+        "roles":[{"id":"drafter"},{"id":"publisher"}],
+        "grants":[
+            {"role":"drafter","model":"work_item","operations":["read"],
+             "read_fields":["$id","owner","summary"],"record":{"kind":"all"}},
+            {"role":"drafter","model":"work_item","operations":["create","update","delete"],
+             "write_fields":["owner","summary"],"record":{"kind":"all"},"draft_only":true},
+            {"role":"publisher","model":"work_item","operations":["create","update","delete"],
+             "write_fields":["owner","summary"],"record":{"kind":"all"}},
+            {"role":"drafter","model":"work_tag","operations":["read","create"],
+             "read_fields":["$id","name"],"write_fields":["name"],"record":{"kind":"all"}}
+        ]
+    });
+    let compiled = compile_manifest_json(&authored.to_string()).expect("compile draft-only policy");
+    let manifest = compile_sql_artifact_manifest(&compiled).expect("compile SQL policy bundle");
+    let mut client = connect_postgres(&database_url).expect("connect PostgreSQL");
+    let schema = format!("kernel_draft_only_{}", Uuid::new_v4().simple());
+    let principal = format!("draft_only_runtime_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema \"{schema}\"; set search_path to \"{schema}\""
+        ))
+        .unwrap();
+    let mut cleanup = AuthorizationFixtureCleanup::new(&database_url, &schema, &principal);
+    client
+        .batch_execute(&render_sql_artifact_bundle(&manifest))
+        .unwrap();
+    let schema_json = serde_json::to_value(&compiled.schema).unwrap();
+    client.execute(
+        "insert into schema_revision (app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at)
+         values ($1,$2,$3,$4,'{}'::jsonb,$4,now())",
+        &[&APP_ID, &CUSTOMER_ID, &VERSION, &schema_json],
+    ).unwrap();
+    client
+        .query_one(
+            "select kernel_sync_schema_authorization_policy(id) from schema_revision",
+            &[],
+        )
+        .unwrap();
+    let runtime_role = scalar(
+        &mut client,
+        "select kernel_installer_capability_role('runtime')",
+    )
+    .unwrap();
+    client
+        .batch_execute(&format!(
+            "create role \"{principal}\" nologin;
+         grant \"{runtime_role}\" to \"{principal}\";
+         grant usage on schema \"{schema}\" to \"{principal}\""
+        ))
+        .unwrap();
+    assert_ok(&call(
+        &mut client,
+        "kernel_bind_principal_scope",
+        json!({"principal_name":principal,"capability":"runtime","app_id":APP_ID,"customer_id":CUSTOMER_ID}),
+    ).unwrap());
+    let bind = |client: &mut postgres::Client, actor, role, active| {
+        client.batch_execute("reset session authorization").unwrap();
+        assert_ok(
+            &call(
+                client,
+                "kernel_bind_actor_membership",
+                json!({"principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,
+                   "actor_id":actor,"actor_kind":"human","role":role,"active":active}),
+            )
+            .unwrap(),
+        );
+    };
+    let assume = |client: &mut postgres::Client, actor| {
+        client.batch_execute(&format!(
+            "reset session authorization; set session authorization \"{principal}\"; set kernel.actor_id='{actor}'"
+        )).unwrap();
+    };
+    bind(&mut client, "actor_a", "drafter", true);
+    bind(&mut client, "actor_b", "drafter", true);
+    assume(&mut client, "actor_a");
+    let run =
+        |client: &mut postgres::Client, function, request| call(client, function, request).unwrap();
+    let denied = |response: Value| {
+        assert_eq!(
+            response["error"]["code"], "authorization_denied",
+            "{response}"
+        )
+    };
+    let item_id = "00000000-0000-0000-0000-000000000101";
+    let item = json!({
+        "model_id":"work_item","new_record_id":item_id,"effective_start":"2026-01-02",
+        "values":{"owner":{"type":"text","value":"actor_a"}}
+    });
+    let tag = json!({
+        "model_id":"work_tag","effective_start":"2026-01-02",
+        "values":{"name":{"type":"text","value":"Mixed tag"}}
+    });
+    let request = |key, mode, writes| {
+        json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+            "source_kind":"fixture","idempotency_key":key,"mode":mode,"writes":writes
+        })
+    };
+    let mixed = json!([tag.clone(), item]);
+
+    // The unrestricted write is first, so a later denial must roll back the whole apply.
+    denied(run(
+        &mut client,
+        "kernel_apply_change_set",
+        request("mixed-direct", "mainline", mixed.clone()),
+    ));
+    client.batch_execute("reset session authorization").unwrap();
+    assert_eq!(
+        scalar(&mut client, "select (select count(*) from lookup_version)::text || '/' || (select count(*) from work_item_version)::text").unwrap(),
+        "0/0"
+    );
+    assume(&mut client, "actor_a");
+    let draft_request = request("mixed-draft", "draft", mixed);
+    let draft = run(
+        &mut client,
+        "kernel_apply_change_set",
+        draft_request.clone(),
+    );
+    assert_ok(&draft);
+    assert_eq!(
+        run(
+            &mut client,
+            "kernel_apply_change_set",
+            draft_request.clone()
+        ),
+        draft
+    );
+    let draft_id = draft["data"]["id"].as_i64().unwrap();
+    let decision = |actor| {
+        json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":draft_id,"actor_id":actor,
+            "reason":"Review complete"
+        })
+    };
+    denied(run(
+        &mut client,
+        "kernel_approve_draft_change_set",
+        decision("actor_a"),
+    ));
+    assume(&mut client, "actor_b");
+    denied(run(
+        &mut client,
+        "kernel_discard_draft_change_set",
+        decision("actor_b"),
+    ));
+    denied(run(
+        &mut client,
+        "kernel_replace_draft_change_set",
+        json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":draft_id,
+            "replacement":{"actor_id":"actor_b","source_kind":"fixture","idempotency_key":"replace-other",
+                           "writes":[tag.clone()]}
+        }),
+    ));
+    client.batch_execute("reset session authorization").unwrap();
+    let stages: Value = client
+        .query_one(
+            "select jsonb_build_array(
+            (select status from change_set where id=$1),
+            (select stage from lookup_version where change_set_id=$1),
+            (select stage from work_item_version where change_set_id=$1)
+        )",
+            &[&draft_id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(stages, json!(["draft", "draft", "draft"]));
+
+    bind(&mut client, "actor_a", "publisher", true);
+    assume(&mut client, "actor_a");
+    assert_ok(&run(
+        &mut client,
+        "kernel_approve_draft_change_set",
+        decision("actor_a"),
+    ));
+    let mut item_direct = item.clone();
+    item_direct["new_record_id"] = json!("00000000-0000-0000-0000-000000000102");
+    let item_direct = request("item-direct", "mainline", json!([item_direct]));
+    assert_ok(&run(
+        &mut client,
+        "kernel_apply_change_set",
+        item_direct.clone(),
+    ));
+
+    bind(&mut client, "actor_a", "publisher", false);
+    assume(&mut client, "actor_a");
+    let mut direct_tag = tag;
+    direct_tag["values"]["name"]["value"] = json!("Direct tag");
+    let direct = request("tag-direct", "mainline", json!([direct_tag]));
+    let published = run(&mut client, "kernel_apply_change_set", direct.clone());
+    assert_ok(&published);
+    assert_eq!(
+        run(&mut client, "kernel_apply_change_set", direct),
+        published
+    );
+    denied(run(&mut client, "kernel_apply_change_set", item_direct));
+    denied(run(
+        &mut client,
+        "kernel_approve_draft_change_set",
+        decision("actor_a"),
+    ));
+    let mut revert = decision("actor_a");
+    revert["idempotency_key"] = json!("mixed-revert");
+    denied(run(&mut client, "kernel_revert_change_set", revert));
+    assert_eq!(
+        run(&mut client, "kernel_apply_change_set", draft_request),
+        draft
+    );
+
+    for (key, change) in [
+        (
+            "update",
+            json!({"values":{"summary":{"type":"text","value":"Proposed update"}}}),
+        ),
+        ("delete", json!({"tombstones_record":true})),
+    ] {
+        let mut write = json!({
+            "model_id":"work_item","record_key":{"type":"record_id","value":item_id},
+            "effective_start":"2026-01-03"
+        });
+        write
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let mut draft_request = request(key, "mainline", json!([write]));
+        denied(run(
+            &mut client,
+            "kernel_apply_change_set",
+            draft_request.clone(),
+        ));
+        draft_request["mode"] = json!("draft");
+        let staged = run(
+            &mut client,
+            "kernel_apply_change_set",
+            draft_request.clone(),
+        );
+        assert_ok(&staged);
+        let staged_id = staged["data"]["id"].as_i64().unwrap();
+        assert_ok(&run(
+            &mut client,
+            "kernel_update_draft_notes",
+            json!({
+                "app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":staged_id,"notes":"My draft"
+            }),
+        ));
+        draft_request["idempotency_key"] = json!(format!("replace-{key}"));
+        let replace = json!({
+            "app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":staged_id,
+            "replacement":draft_request
+        });
+        let replaced = run(
+            &mut client,
+            "kernel_replace_draft_change_set",
+            replace.clone(),
+        );
+        assert_ok(&replaced);
+        assert_eq!(
+            run(&mut client, "kernel_replace_draft_change_set", replace),
+            replaced
+        );
+        assert_ok(&run(
+            &mut client,
+            "kernel_discard_draft_change_set",
+            json!({
+                "app_id":APP_ID,"customer_id":CUSTOMER_ID,"change_set_id":replaced["data"]["id"]
+            }),
+        ));
+    }
+    client.batch_execute("reset session authorization").unwrap();
+    cleanup
+        .finish()
+        .expect("remove isolated draft-only fixture");
+}
+
 fn policy_manifest() -> Value {
     json!({
       "app_id":APP_ID,"customer_id":CUSTOMER_ID,"version":VERSION,
