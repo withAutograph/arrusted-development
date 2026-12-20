@@ -262,7 +262,9 @@ pub fn compile_with_predecessors(
             "metadata".to_string(),
             "manyRelations".to_string(),
         ]);
-        for field in &mut fields {
+        for index in 0..fields.len() {
+            let (previous, remaining) = fields.split_at_mut(index);
+            let field = &mut remaining[0];
             let field_id = field["id"].as_str().ok_or("missing field id")?.to_string();
             let base = camel(&field_id);
             let name = if field["storage"] == "custom" {
@@ -273,7 +275,21 @@ pub fn compile_with_predecessors(
                 base
             };
             if !names.insert(name.clone()) {
-                return Err(format!("data field symbol collision: {id}.{name}"));
+                let collision = format!("data field symbol collision: {id}.{name}");
+                if let Some(other) = previous.iter().find(|other| other["name"] == name) {
+                    let rule = if field["storage"] == "custom" || other["storage"] == "custom" {
+                        "Client names camel-case field IDs and prefix custom and derived fields with `custom`."
+                    } else {
+                        "Client names camel-case field IDs and prefix an occupied ordinary name with `field`."
+                    };
+                    return Err(format!(
+                        "{collision}. The {} `{}` and {} `{field_id}` generate the same name. {rule} The compiler checks this before applying public `name` or `aliases`. Give the new field an ID that generates a distinct client name. Keep existing stored IDs.",
+                        generated_field_kind(other),
+                        other["id"].as_str().expect("previously validated field ID"),
+                        generated_field_kind(field),
+                    ));
+                }
+                return Err(collision);
             }
             field["name"] = json!(name);
             // Derived values are readable and aggregatable but never written.
@@ -534,6 +550,15 @@ export type {{ RuntimeModelId, RuntimeFieldId, RuntimeRecordId, RuntimeSchemaRev
         ));
     }
     Ok(json!({"manifest":manifest,"typescript":typescript,"documentation":docs}))
+}
+
+fn generated_field_kind(field: &Value) -> &'static str {
+    match field["storage"].as_str() {
+        Some("custom") if !field["expression"].is_null() => "derived field",
+        Some("custom") => "stored custom field",
+        Some("many") => "many-relation field",
+        _ => "declared field",
+    }
 }
 
 fn camel(id: &str) -> String {
