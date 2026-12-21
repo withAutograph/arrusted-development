@@ -1837,6 +1837,27 @@ fn save_rechecks_create_grants_and_retains_agent_work_on_denial() {
 }
 
 #[test]
+fn save_rejects_a_new_link_to_a_record_deleted_in_the_same_draft() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let mut values = fields("human", "7");
+    values["parent"] = creation_link(RECORD);
+    assert_ok(&f.work(stage_create_request(NEW, values, 1, "new-item")));
+    assert_ok(
+        &f.work(json!({"operation":"stage_delete", "model_id":"item",
+        "record_id":RECORD,"expected_revision":2,"request_id":"delete-item"})),
+    );
+    let mut request = save_creations_request(3, "linked-delete");
+    request["include_deletions"] = json!(true);
+    let before = stored_work(&mut f);
+    let result = f.work(request);
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
 fn save_mixed_create_and_delete_requires_both_and_approves_once() {
     let Some(mut f) = Fixture::without_policy() else {
         return;

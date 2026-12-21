@@ -710,8 +710,10 @@ begin
         select coalesce(jsonb_agg(e),'[]') into published from jsonb_array_elements(live) e
         where e->'base_version' <> 'null'::jsonb;
       end if;
-      -- Target creations precede their dependents, then all published writes.
+      -- Draft links see earlier writes. Delete first so a new link cannot
+      -- point at a record being removed, then create targets before dependents.
       select coalesce(jsonb_agg(write order by
+        (write ? 'tombstones_record') desc,
         (levels->>jsonb_build_array(model_id,record_id)::text)::int nulls last, model_id, record_id), '[]') into writes
       from (
         select e->>'model_id' model_id, e->>'record_id' record_id,
