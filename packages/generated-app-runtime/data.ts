@@ -8,6 +8,7 @@ export {
   createWorkSessionClient,
   decodeWorkResult,
   isWorkEdit,
+  readWorkCreations,
   readWorkDeletions,
   workEditOperations,
 } from "./work-sessions";
