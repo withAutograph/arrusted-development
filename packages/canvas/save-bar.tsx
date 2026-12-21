@@ -111,7 +111,10 @@ export function SaveBar(props: {
     generation: session.generation,
     entries: session.entries,
   });
-  const count = session.entries.length;
+  const count = session.entries.length + session.deletions.length;
+  const staleDeletion = session.deletions.some((entry) => entry.stale || entry.gone);
+  const saveDisabled =
+    draftsUnsupported || count === 0 || saving || session.status !== "ready" || staleDeletion;
   const flagged = session.entries.filter((entry) => entryProblem(entry) !== null);
   const request = session.saveRequest;
   const [declining, setDeclining] = useState(false);
@@ -120,7 +123,7 @@ export function SaveBar(props: {
    * is an approver's Save and approve.
    */
   const startSave = (approve = false) => {
-    if (draftsUnsupported) return;
+    if (saveDisabled) return;
     const revision = session.revision;
     if (revision === null) return;
     if (beforeSave !== undefined && !beforeSave(revision)) return;
@@ -177,9 +180,7 @@ export function SaveBar(props: {
                 <Button
                   className="shrink-0 whitespace-nowrap"
                   data-save-request-save
-                  disabled={
-                    draftsUnsupported || count === 0 || saving || session.status !== "ready"
-                  }
+                  disabled={saveDisabled}
                   intent="primary"
                   size="sm"
                   onClick={() => startSave()}
@@ -209,12 +210,15 @@ export function SaveBar(props: {
             </div>,
             requestSlot,
           )}
+      {staleDeletion ? (
+        <Tag label="Undo outdated deletions in Unsaved changes" tone="amber" />
+      ) : null}
       {flagged.length > 0 ? <Tag label={`${flagged.length} to check`} tone="amber" /> : null}
       {canApprove ? (
         <Button
           className="shrink-0 whitespace-nowrap"
           data-save-approve-button
-          disabled={draftsUnsupported || count === 0 || saving || session.status !== "ready"}
+          disabled={saveDisabled}
           intent="secondary"
           size="sm"
           title={
@@ -230,7 +234,7 @@ export function SaveBar(props: {
       ) : null}
       <Button
         data-save-button
-        disabled={draftsUnsupported || count === 0 || saving || session.status !== "ready"}
+        disabled={saveDisabled}
         intent="primary"
         size="sm"
         title={

@@ -228,13 +228,18 @@ export function DraftCardThreads({
       ? [{ model_id, record_id, field_id, note }]
       : [];
   });
-  const recordName = useRecordNames(client, session, [
-    ...threadRefs(client.definition, threads ?? []),
-    ...ruleNotes.map(
-      ({ model_id, record_id }) =>
-        [model_id, { type: "record_id", value: record_id }] as const satisfies RecordRef,
-    ),
-  ]);
+  const recordName = useRecordNames(
+    client,
+    session,
+    [
+      ...threadRefs(client.definition, threads ?? []),
+      ...ruleNotes.map(
+        ({ model_id, record_id }) =>
+          [model_id, { type: "record_id", value: record_id }] as const satisfies RecordRef,
+      ),
+    ],
+    { overlay: false },
+  );
   if (failed)
     return (
       <p className="m-[var(--space-0)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">

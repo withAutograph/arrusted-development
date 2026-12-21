@@ -125,6 +125,7 @@ function CanvasBody({
   const draftsUnsupported = client.definition.unsupportedCapabilities?.includes("draft") ?? false;
   // View state, never saved: every unit reads pending drafts over mainline
   // (under the staged values) unless the person turns them off or drafts are unsupported.
+  const [recovering, setRecovering] = useState(false);
   const [showDrafts, setShowDrafts] = useState(true);
   const effectiveShowDrafts = !draftsUnsupported && showDrafts;
   // Keep viewer permissions available to every unit even when Review is unavailable.
@@ -177,8 +178,39 @@ function CanvasBody({
       <div className="flex h-full min-h-[var(--space-0)] flex-1 items-center justify-center bg-[var(--color-bg-page)] p-[var(--space-6)] font-[family-name:var(--font-ui)] text-[length:var(--text-body)] text-[var(--color-text-muted)]">
         {session.status === "error" ? (
           <div className="flex flex-col items-center gap-[var(--space-3)]" role="alert">
-            <span>This session could not be loaded.</span>
-            <Button intent="secondary" size="sm" onClick={() => void session.reload()}>
+            {session.undoAllDeletions === null ? (
+              <span>This session could not be loaded.</span>
+            ) : (
+              <>
+                <span>Some pending deletions can’t be shown with your current access.</span>
+                <span>
+                  Undoing all pending deletions keeps your field edits and leaves published records
+                  unchanged.
+                </span>
+                <Button
+                  intent="secondary"
+                  size="sm"
+                  loading={recovering}
+                  onClick={async () => {
+                    setRecovering(true);
+                    const result = await session.undoAllDeletions?.();
+                    setRecovering(false);
+                    if (result && !result.ok)
+                      toast.warning(
+                        "Couldn’t confirm Undo. Check the session before trying again.",
+                      );
+                  }}
+                >
+                  Undo all pending deletions
+                </Button>
+              </>
+            )}
+            <Button
+              intent="secondary"
+              size="sm"
+              disabled={recovering}
+              onClick={() => void session.reload()}
+            >
               Try again
             </Button>
           </div>
@@ -467,7 +499,7 @@ function CanvasView({
   const beforeSave = (revision: number) => {
     if (hidden?.revision === revision) return true;
     const unseen = session.entries.filter((entry) => !shown(entry));
-    if (unseen.length === 0) return true;
+    if (unseen.length === 0 && session.deletions.length === 0) return true;
     setPane("staged");
     setStagedFocus(unseen);
     setHidden({ revision, entries: unseen });
@@ -775,7 +807,10 @@ function CanvasView({
 
   const thread = session.threads.find((item) => item.id === openThread) ?? null;
   const threadAnchorRef = useThreadAnchor(thread, root, centre);
-  const pulse = useArrivalPulse(session.entries.length, pane === "staged");
+  const pulse = useArrivalPulse(
+    session.entries.length + session.deletions.length,
+    pane === "staged",
+  );
   const paneOpen = (id: Pane) => (open: boolean) => openPane(open ? id : null);
   const commentMode = useCommentMode();
   /** What is unsaved, as a pill that opens the log of those changes. */
@@ -800,7 +835,8 @@ function CanvasView({
         impact
         hidden={
           hidden?.revision === session.revision
-            ? session.entries.filter((entry) =>
+            ? session.deletions.length +
+              session.entries.filter((entry) =>
                 hidden.entries.some((item) => entryKey(item) === entryKey(entry)),
               ).length
             : 0
@@ -858,7 +894,7 @@ function CanvasView({
             )}
           </span>
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
-            {canDraft ? (
+            {canDraft && session.deletions.length === 0 ? (
               <AsOfDatePill
                 size="sm"
                 value={asOf}
@@ -873,6 +909,9 @@ function CanvasView({
             ) : (
               <span className="whitespace-nowrap text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
                 As of <time dateTime={asOf}>{asOf}</time>
+                {canDraft && session.deletions.length > 0
+                  ? " · Save or undo deletions to change date"
+                  : null}
               </span>
             )}
           </span>

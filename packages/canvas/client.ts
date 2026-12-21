@@ -89,7 +89,7 @@ export type CanvasClient = {
 };
 
 /**
- * The client every unit reads through: with `showDrafts`, each list and
+ * The client every unit reads through: with `showDrafts`, by default each list and
  * aggregate also reads every pending draft's changed fields over mainline
  * (`includePendingDrafts`), under the session's staged values. Off, reads
  * are exactly the host's.
@@ -100,9 +100,16 @@ export function withPendingDrafts(client: CanvasClient, showDrafts: boolean): Ca
     ...client,
     readsPendingDrafts: true,
     data: {
-      list: (modelId, input) => client.data.list(modelId, { ...input, includePendingDrafts: true }),
+      list: (modelId, input) =>
+        client.data.list(modelId, {
+          ...input,
+          includePendingDrafts: input.includePendingDrafts ?? true,
+        }),
       aggregate: (modelId, input) =>
-        client.data.aggregate(modelId, { ...input, includePendingDrafts: true }),
+        client.data.aggregate(modelId, {
+          ...input,
+          includePendingDrafts: input.includePendingDrafts ?? true,
+        }),
     },
   };
 }
