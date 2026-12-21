@@ -41,8 +41,13 @@ import type {
   Schema,
 } from "@contracts";
 
-import type { ReviewHistoryDecisions } from "./hooks/review-diffs";
+import {
+  readReviewDiffs,
+  useReviewAuthorLoader,
+  type ReviewHistoryDecisions,
+} from "./hooks/review-diffs";
 import { useDrafts, type DraftsLoadState } from "./hooks/useDrafts";
+import { useReviewLoad } from "./hooks/useReviewLoad";
 import { usePublished } from "./hooks/usePublished";
 import {
   buildDraftCards,
@@ -104,6 +109,13 @@ export type EmptyStateProps = {
 // ---------------------------------------------------------------------------
 
 export type UseDraftReviewConfig = {
+  /** Open only this proposal, independently of filters and queue pagination. */
+  proposal?: {
+    id: number;
+    get: (
+      id: number,
+    ) => Promise<DraftWithDiff["draft"] & { status: "draft" | "mainline" | "discarded" }>;
+  };
   client: KernelClient;
   scope: { appId: AppId; customerId: CustomerId };
   // App's schema. Module reads `models.find(id === primaryModel).fields`
@@ -157,6 +169,7 @@ type PendingDecision = {
 };
 
 export type DraftReviewController = {
+  singleProposal?: boolean;
   tab: ReviewTab;
   setTab: (next: ReviewTab) => void;
   drafts: DraftsLoadState;
@@ -213,6 +226,36 @@ export type DraftReviewController = {
   decisionScope?: ReviewDecisionScope;
 };
 
+function useProposal({ client, scope, proposal, historyDecisions }: UseDraftReviewConfig) {
+  const { appId, customerId } = scope;
+  const id = proposal?.id;
+  // Hosts may supply an inline getter. Only a different proposal or
+  // client/scope starts a new read, never a loading-state render.
+  const getter = useRef(proposal?.get);
+  useLayoutEffect(() => {
+    getter.current = proposal?.get;
+  }, [proposal?.get]);
+  const includeDecision = historyDecisions !== undefined;
+  const names = useReviewAuthorLoader(historyDecisions?.loadAuthorNames);
+  const read = useCallback(async () => {
+    const get = getter.current;
+    if (!get || id === undefined) return [];
+    const draft = await get(id);
+    if (draft.id !== id) throw new Error("Could not load the requested proposal.");
+    const [diff] = await readReviewDiffs({
+      client,
+      scope: { appId, customerId },
+      ids: [id],
+      includeDecision,
+      loadAuthorNames: names.current,
+    });
+    return [{ draft, ...diff! }];
+  }, [client, appId, customerId, id, includeDecision, names]);
+  // Keep a typed rejection reason during a same-target refresh. A failed
+  // recheck must not leave the old card actionable, even during a retry.
+  return useReviewLoad(read, proposal !== undefined, read, { clearOnError: true });
+}
+
 export function useDraftReview(config: UseDraftReviewConfig): DraftReviewController {
   const {
     client,
@@ -257,22 +300,31 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
   // HC; storybook stories opt in via a decorator).
   const toast = useToast();
 
-  const drafts = useDrafts({ client, scope, enabled: loadsDrafts });
-  const rejected = useDrafts({
+  const singleProposal = config.proposal !== undefined;
+  const exact = useProposal(config);
+  const status = exact.data[0]?.draft.status;
+  const queueDrafts = useDrafts({ client, scope, enabled: !singleProposal && loadsDrafts });
+  const queueRejected = useDrafts({
     client,
     scope,
     path: "/api/drafts/rejected",
     historyDecisions: config.historyDecisions,
     enabled:
-      config.rejected === "when-any" ||
-      (config.rejected === true && (!deferHistory || current.rejected)),
+      !singleProposal &&
+      (config.rejected === "when-any" ||
+        (config.rejected === true && (!deferHistory || current.rejected))),
   });
+  const proposalTab: ReviewTab =
+    status === "mainline" ? "published" : status === "discarded" ? "rejected" : "drafts";
+  const drafts = singleProposal && proposalTab === "drafts" ? exact : queueDrafts;
+  const rejected = status === "discarded" ? exact : queueRejected;
   // A "when-any" tab shows while it has drafts; a hidden tab is never active.
   const draftsTab = config.pending === "when-any" ? drafts.data.length > 0 : loadsDrafts;
   const rejectedTab =
     config.rejected === "when-any" ? rejected.data.length > 0 : config.rejected === true;
-  const tab: ReviewTab =
-    (current.tab === "drafts" && !draftsTab) || (current.tab === "rejected" && !rejectedTab)
+  const tab: ReviewTab = singleProposal
+    ? proposalTab
+    : (current.tab === "drafts" && !draftsTab) || (current.tab === "rejected" && !rejectedTab)
       ? "published"
       : current.tab;
   // A conditional tab can disappear without a click and open Published.
@@ -280,15 +332,16 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
   if (deferHistory && (current !== view || publishedVisited !== current.published)) {
     setView({ ...current, published: publishedVisited });
   }
-  const published = usePublished({
+  const queuePublished = usePublished({
     client,
     scope,
     sourceKinds: publishedSourceKinds,
     models,
     limit: publishedLimit,
     historyDecisions: config.historyDecisions,
-    enabled: !deferHistory || publishedVisited,
+    enabled: !singleProposal && (!deferHistory || publishedVisited),
   });
+  const published = status === "mainline" ? exact : queuePublished;
 
   const reviewModels = useMemo<ReadonlyArray<Model> | undefined>(() => {
     const definitions = schema?.custom_fields;
@@ -316,7 +369,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     [allChangeTypes, primaryModel],
   );
 
-  const modelsKey = models === undefined ? null : JSON.stringify(models);
+  const modelsKey = singleProposal || models === undefined ? null : JSON.stringify(models);
   const inScope = useMemo(() => {
     const ids = modelsKey === null ? null : new Set<string>(JSON.parse(modelsKey) as string[]);
     return (entries: ReadonlyArray<DraftWithDiff>) =>
@@ -330,9 +383,16 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       changeTypes: allChangeTypes,
       defaultChangeTypeId,
       models: reviewModels,
-      cardPerDraft,
+      cardPerDraft: singleProposal || cardPerDraft,
     }),
-    [primaryModelDef, allChangeTypes, defaultChangeTypeId, reviewModels, cardPerDraft],
+    [
+      primaryModelDef,
+      allChangeTypes,
+      defaultChangeTypeId,
+      reviewModels,
+      cardPerDraft,
+      singleProposal,
+    ],
   );
 
   const draftCards = useMemo(
@@ -352,9 +412,9 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
   const cards = useMemo<ReadonlyArray<ApprovalCard>>(() => {
     const source =
       tab === "drafts" ? draftCards : tab === "published" ? publishedCards : rejectedCards;
-    if (typeFilter === ALL_TYPES) return source;
+    if (singleProposal || typeFilter === ALL_TYPES) return source;
     return source.filter((c) => c.change_type_id === typeFilter);
-  }, [draftCards, publishedCards, rejectedCards, tab, typeFilter]);
+  }, [draftCards, publishedCards, rejectedCards, tab, typeFilter, singleProposal]);
 
   // Tab counts are records, or drafts when each draft is its own card.
   const count = (list: ReadonlyArray<ApprovalCard>) =>
@@ -519,6 +579,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
   // Canvas keeps the controller mounted while Review itself is hidden.
   const decisions = useDecisionActions({ onPublish, onDiscard, onRevert }, requestScope);
   return {
+    singleProposal,
     tab,
     setTab,
     drafts,
@@ -631,24 +692,38 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
         data-page-toolbar
         className="flex items-center justify-between gap-[var(--space-3)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] px-[var(--space-6)] py-[var(--space-3)]"
       >
-        <FilterBar
-          tab={controller.tab}
-          onTabChange={controller.setTab}
-          draftsCount={controller.draftsTab ? controller.pendingDrafts : null}
-          publishedCount={
-            controller.deferHistory && !controller.published.loaded
-              ? null
-              : controller.publishedCount
-          }
-          rejectedTab={controller.rejectedTab}
-          rejectedCount={
-            controller.deferHistory && !controller.rejected.loaded ? null : controller.rejectedCount
-          }
-          typeFilter={controller.typeFilter}
-          onTypeFilterChange={controller.setTypeFilter}
-          changeTypes={controller.primaryChangeTypes}
-          extras={props.filterBarTrailing}
-        />
+        {controller.singleProposal ? (
+          <Typography variant="body">
+            {active.loaded
+              ? controller.tab === "drafts"
+                ? "Awaiting review"
+                : controller.tab === "published"
+                  ? "Published"
+                  : "Discarded"
+              : "Review"}
+          </Typography>
+        ) : (
+          <FilterBar
+            tab={controller.tab}
+            onTabChange={controller.setTab}
+            draftsCount={controller.draftsTab ? controller.pendingDrafts : null}
+            publishedCount={
+              controller.deferHistory && !controller.published.loaded
+                ? null
+                : controller.publishedCount
+            }
+            rejectedTab={controller.rejectedTab}
+            rejectedCount={
+              controller.deferHistory && !controller.rejected.loaded
+                ? null
+                : controller.rejectedCount
+            }
+            typeFilter={controller.typeFilter}
+            onTypeFilterChange={controller.setTypeFilter}
+            changeTypes={controller.primaryChangeTypes}
+            extras={props.filterBarTrailing}
+          />
+        )}
         {props.toolbarTrailing ? (
           <div className="flex items-center gap-[var(--space-3)]">{props.toolbarTrailing}</div>
         ) : null}
@@ -694,7 +769,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           <div className="grid gap-[var(--space-3)]">
             {controller.cards.map((card) => (
               <CardView
-                key={card.key}
+                key={`${card.status}:${card.key}`}
                 card={card}
                 renderPrimaryCell={props.renderPrimaryCell}
                 renderDiffCell={props.renderDiffCell}
