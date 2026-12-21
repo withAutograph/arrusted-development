@@ -80,8 +80,14 @@ class DeletionsUnavailable extends Error {
   }
 }
 
+const deniedReadCodes = new Set([
+  "authorization_denied",
+  "app_access_required",
+  "auth_required",
+  "tenant_required",
+]);
 const deniedRead = (error: unknown) =>
-  error instanceof DeletionsUnavailable || kernelErrorCode(error) === "authorization_denied";
+  error instanceof DeletionsUnavailable || deniedReadCodes.has(kernelErrorCode(error) ?? "");
 
 type Shown = { header: Header; entries: WorkChange[] };
 const sameTarget = (a: WorkTarget, b: WorkTarget) =>

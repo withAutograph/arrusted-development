@@ -387,3 +387,20 @@ test("a queued offline reload cannot bring back a denied deletion snapshot", asy
   await act(() => result.current.reload());
   expect(result.current.deletions[0]?.note).toBe(privateNote);
 });
+
+test.each(["app_access_required", "auth_required", "tenant_required"])(
+  "host refusal %s clears the snapshot without offering deletion recovery",
+  async (code) => {
+    const { client } = pendingDeletions([deletion(ids.ada, privateNote)]);
+    const { result } = renderHook(() => useCanvasSession(client, ids.session));
+    await waitFor(() => expect(result.current.deletions[0]?.note).toBe(privateNote));
+    const request = vi
+      .spyOn(client.session, "request")
+      .mockRejectedValueOnce(Object.assign(new Error("Access required"), { envelope: { code } }));
+    await act(() => result.current.reload());
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.current.session).toBeNull();
+    expect(result.current.deletions).toEqual([]);
+    expect(result.current.undoAllDeletions).toBeNull();
+  },
+);
