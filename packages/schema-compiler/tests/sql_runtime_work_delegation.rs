@@ -160,3 +160,45 @@ fn approval_never_redirects_an_instruction_to_a_replacement() {
     let unchanged: bool = f.client.query_one("select status='draft' and not exists(select from agent_run) from change_set where id=$1",&[&revised]).unwrap().get(0);
     assert!(unchanged);
 }
+
+#[test]
+fn directed_approval_checks_membership_after_waiting_for_the_draft() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let id = draft(&mut f);
+    direct(&mut f, id, "one");
+    let mut admin = connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+    admin
+        .batch_execute(&format!("set search_path to {}", f.schema))
+        .unwrap();
+    let mut tx = admin.transaction().unwrap();
+    tx.query_one("select id from change_set where id=$1 for update", &[&id])
+        .unwrap();
+    let pid: i32 = f
+        .client
+        .query_one("select pg_backend_pid()", &[])
+        .unwrap()
+        .get(0);
+    let principal = f.principal.clone();
+    f.client
+        .batch_execute("set statement_timeout='10s'")
+        .unwrap();
+    std::thread::scope(|s| {
+        let result = s.spawn(|| approve(&mut f, id));
+        let start = std::time::Instant::now();
+        while !tx
+            .query_one("select pg_backend_pid()=any(pg_blocking_pids($1))", &[&pid])
+            .unwrap()
+            .get::<_, bool>(0)
+        {
+            assert!(start.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(tx.execute("update kernel_actor_membership set active=false where principal_name=$1::text::name and actor_id='human'", &[&principal]).unwrap(),1);
+        tx.commit().unwrap();
+        assert_error(&result.join().unwrap(), "authorization_denied");
+    });
+    let intact:bool = admin.query_one("select status='draft' and decision_agent_run_id is null and not exists(select from agent_run) from change_set where id=$1",&[&id]).unwrap().get(0);
+    assert!(intact);
+}

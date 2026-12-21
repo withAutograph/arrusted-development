@@ -229,6 +229,19 @@ fn materialize_schema_accepts_appended_agent_run_status_column_via_generated_ins
         )
         .expect("recreate legacy column-order agent_run");
 
+    assert_schema_drift(
+        &validate(&mut harness.client, &schema),
+        "change_set.change_set_decision_agent_run_fk",
+        "foreign key contract differs from the compiled catalog",
+    );
+    harness
+        .client
+        .batch_execute(
+            "alter table change_set add constraint change_set_decision_agent_run_fk
+         foreign key (app_id, customer_id, decision_agent_run_id)
+         references agent_run(app_id, customer_id, run_id)",
+        )
+        .unwrap();
     assert_ok_true(&repair(&mut harness.client, &schema));
     assert_ok_true(&validate(&mut harness.client, &schema));
 }

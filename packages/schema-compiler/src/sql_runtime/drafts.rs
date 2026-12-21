@@ -1807,6 +1807,9 @@ begin
       or kernel_request_turn_id() is null) then
     return kernel_installer_error('authorization_denied','Approval requires direction for this draft','request','agent_canonical_write_forbidden','the connection is not authorized to approve this proposal');
   end if;
+  -- Check the live actor after any wait for another decision on this draft.
+  select schema_revision_id, status, created_with_mode, created_order, written_fields into revision_id, current_status, created_mode, draft_created_order, written_fields_by_record
+  from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
   if directed or coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false) then
     begin
       request_actor := kernel_policy_request_actor(app_id, customer_id);
@@ -1845,9 +1848,7 @@ begin
       perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
     end if;
   end if;
-  select schema_revision_id, status, created_with_mode, created_order, written_fields into revision_id, current_status, created_mode, draft_created_order, written_fields_by_record
-  from change_set where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id for update;
-  if not found then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
+  if current_status is null then perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id)); end if;
   if current_status='mainline' and created_mode='draft' then
     if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false) then
       perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
