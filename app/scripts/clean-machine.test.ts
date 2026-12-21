@@ -808,6 +808,7 @@ async function verifyFirstRun(
         await teammatePage.goto(address);
         await enterCredentials(teammatePage, teammate.email, teammate.password);
         await teammatePage.waitForURL(address);
+        await teammatePage.getByRole("link", { name: "Notebook", exact: true }).waitFor();
         const card = teammatePage.locator("[data-card]");
         await card.getByText(title, { exact: true }).first().waitFor();
         expect(await card.count()).toBe(1);

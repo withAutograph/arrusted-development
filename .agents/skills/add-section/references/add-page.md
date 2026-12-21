@@ -25,7 +25,7 @@ Custom pages and Canvas are two doors into the **same app and same data**:
 
 - `app/(sections)/overview/page.tsx` is a signed-in custom page. It reads a
   session summary and links to table pages using the compiled schema. Add a
-  `<Link>` in `app/(sections)/layout.tsx` when you add your own page. The data
+  `<Link>` in `app/workspace/section-shell.tsx` when you add your own page. The data
   layer must authenticate and authorize every read and mutation.
 - `features/records/record-entry.tsx` and `features/records/actions.ts` show
   schema-driven entry with preview and a choice of where to save. Link to the
