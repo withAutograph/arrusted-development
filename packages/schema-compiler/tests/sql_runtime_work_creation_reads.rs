@@ -805,12 +805,12 @@ fn undo_private_required_field_can_leave_an_incomplete_but_accessible_record() {
     };
     assert_ok(&f.create());
     seed_creation(&mut f, NEW, fields("human", "7"));
+    let query = json!({"work":f.work_ref(),"select":["$id","$version","owner","score"],
+        "where":[{"field":"$id","op":"eq","value":NEW}]});
+    let before = data(&mut f, query.clone());
+    assert_eq!(before[0]["values"]["owner"]["value"], "human");
     assert_ok(&undo_private(&mut f, "owner"));
-    let work = f.work_ref();
-    let rows = data(
-        &mut f,
-        json!({"work":work,"where":[{"field":"$id","op":"eq","value":NEW}]}),
-    );
+    let rows = data(&mut f, query);
     assert_eq!(rows[0]["record_id"], NEW);
     assert_eq!(rows[0]["values"]["owner"], Value::Null);
     assert_eq!(rows[0]["values"]["score"]["value"], "7");
