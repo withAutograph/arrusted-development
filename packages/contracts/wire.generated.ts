@@ -413,11 +413,14 @@ export type ChangeSetDecision = {
   agent_run_id?: string;
 };
 
+export type AgentInvolvement = "submitted" | "contributed";
+
 export type ChangeSetDiff = {
   change_set_id: number;
   source_change_set_id: number;
   records: RecordDiff[];
   decision?: ChangeSetDecision;
+  agent_involvement?: AgentInvolvement;
 };
 
 export type RecordDiff = {

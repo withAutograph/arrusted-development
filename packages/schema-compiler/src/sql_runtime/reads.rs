@@ -958,6 +958,7 @@ declare
   decided_at timestamptz;
   decided_by_actor_id text;
   decision_agent_run_id text;
+  agent_involvement text;
   source_change_set_id bigint;
   source_schema_revision_id bigint;
   source_kind text;
@@ -1043,10 +1044,15 @@ begin
   select
     schema_revision_id, change_set.source_kind, change_set.source_ref, change_set.applied_order,
     change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id,
-    change_set.decision_agent_run_id
+    change_set.decision_agent_run_id,
+    case when change_set.created_with_mode = 'draft' then
+      case when change_set.source_kind = 'agent' then 'submitted'
+        when change_set.source_kind = 'work_session' and change_set.saved_contributions is not null then 'contributed'
+      end
+    end
   into
     source_schema_revision_id, source_kind, source_ref, event_order, decision_outcome,
-    decided_at, decided_by_actor_id, decision_agent_run_id
+    decided_at, decided_by_actor_id, decision_agent_run_id, agent_involvement
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1061,6 +1067,7 @@ begin
     end if;
     if not coalesce((access->>'allow_actor_id')::boolean, false) then
       decided_by_actor_id := null;
+      agent_involvement := null;
     end if;
     policy := policy_snapshot->'policy';
   end if;
@@ -1405,6 +1412,9 @@ begin
     'source_change_set_id', source_change_set_id,
     'records', sorted_json
   ) || case
+    when agent_involvement is not null then jsonb_build_object('agent_involvement', agent_involvement)
+    else '{}'::jsonb
+  end || case
     when include_decision and source_kind <> 'revert'
       and decision_outcome in ('approved', 'discarded', 'replaced') and decided_at is not null
     then jsonb_build_object('decision', jsonb_build_object(

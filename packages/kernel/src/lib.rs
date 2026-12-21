@@ -7,7 +7,7 @@ mod validation;
 
 pub mod api {
     pub use crate::contracts::{
-        schema_hash, ActiveSchemaRevision, AgentRunLedgerEntry, AgentRunStatus,
+        schema_hash, ActiveSchemaRevision, AgentInvolvement, AgentRunLedgerEntry, AgentRunStatus,
         AgentRunStatusUpdate, AgentWriteAllowance, AgentWriteOperation, AgentWritesPolicy, App,
         AppId, AppIdentity, AppliedChangeSet, ApplyChangeSet, ApplyMode, AtomicApplyDryRunRequest,
         ChangeSetDecision, ChangeSetDecisionOutcome, ChangeSetDiff, ChangeSetDiffRequest,
