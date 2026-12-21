@@ -199,7 +199,7 @@ export function DraftCardThreads({
 }: {
   client: CanvasClient;
   drafts: CanvasDrafts;
-  session: NamesSession;
+  session: NamesSession | undefined;
   changeSetId: number;
 }) {
   const [found, setFound] = useState<CanvasDraftThreads | null>(null);
@@ -221,7 +221,7 @@ export function DraftCardThreads({
   useEffect(() => {
     void load();
   }, [load]);
-  useLiveReload(client, session.session?.id, load);
+  useLiveReload(client, session?.session?.id, load);
   const ruleNotes = Object.entries(found?.ruleNotes ?? {}).flatMap(([key, note]) => {
     const [model_id, record_id, field_id, extra] = key.split(":");
     return model_id && record_id && field_id !== "" && extra === undefined

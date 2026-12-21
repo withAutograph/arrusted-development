@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
-import { SegmentedControl, Typography } from "@autograph/components";
+import { SegmentedControl, ToastProvider, Typography } from "@autograph/components";
 import {
   DraftReviewSurface,
   useDraftReview,
@@ -40,8 +40,9 @@ const PUBLISHED_LIMIT = 25;
 export function useReview(
   client: CanvasClient,
   drafts: CanvasDrafts,
-  sessionId: string,
+  sessionId: string | undefined,
   modelIds: readonly string[],
+  proposal?: { id: number; get: NonNullable<CanvasDrafts["get"]> },
 ): DraftReviewController {
   const schema = useMemo(
     // Every column a draft may change, retired ones too, labelled by header.
@@ -50,6 +51,7 @@ export function useReview(
   );
   const controller = useDraftReview({
     client: drafts.kernel,
+    proposal,
     scope: REVIEW_SCOPE,
     schema,
     primaryModel: modelIds[0] ?? client.definition.models[0]?.id ?? "",
@@ -71,11 +73,13 @@ export function useReview(
   });
   useEffect(
     () =>
-      client.subscribe(sessionId, {
-        onRevision: () => {},
-        onConnect: () => void reload.current(),
-        onData: () => void reload.current(),
-      }),
+      sessionId === undefined
+        ? undefined
+        : client.subscribe(sessionId, {
+            onRevision: () => {},
+            onConnect: () => void reload.current(),
+            onData: () => void reload.current(),
+          }),
     [client, sessionId],
   );
   return controller;
@@ -159,7 +163,7 @@ export function ReviewSurface({
 }: {
   client: CanvasClient;
   drafts: CanvasDrafts;
-  session: Pick<CanvasSession, "session" | "generation">;
+  session: Pick<CanvasSession, "session" | "generation"> | undefined;
   controller: DraftReviewController;
 }) {
   const labels = useMemo(() => createLabelIndex(client.definition), [client.definition]);
@@ -258,5 +262,51 @@ function RecordCell({
         {modelLabel}
       </span>
     </div>
+  );
+}
+
+/** Review a submitted change without opening or subscribing to a private Canvas. */
+export function ProposalReview({
+  client,
+  id,
+  href,
+}: {
+  client: CanvasClient;
+  id: number;
+  href: (id: number) => string;
+}) {
+  const drafts = client.drafts;
+  if (!drafts?.get) return <p>Proposal links are unavailable in this app.</p>;
+  return (
+    <ToastProvider>
+      <ProposalCard key={id} client={client} drafts={drafts} id={id} get={drafts.get} href={href} />
+    </ToastProvider>
+  );
+}
+
+function ProposalCard({
+  client,
+  drafts,
+  id,
+  get,
+  href,
+}: {
+  client: CanvasClient;
+  drafts: CanvasDrafts;
+  id: number;
+  get: NonNullable<CanvasDrafts["get"]>;
+  href: (id: number) => string;
+}) {
+  const controller = useReview(client, drafts, undefined, [], { id, get });
+  const next = controller.rejected.data[0]?.draft.replaced_by_change_set_id;
+  return (
+    <>
+      {next != null && (
+        <p>
+          This proposal was replaced. <a href={href(next)}>View its revision</a>
+        </p>
+      )}
+      <ReviewSurface client={client} drafts={drafts} session={undefined} controller={controller} />
+    </>
   );
 }

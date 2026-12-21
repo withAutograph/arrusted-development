@@ -16,7 +16,7 @@ export type StartSessionInput = {
 };
 
 /** The browser's own calendar date, `YYYY-MM-DD`. */
-function localToday(): string {
+export function localToday(): string {
   const now = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;

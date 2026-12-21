@@ -343,10 +343,14 @@ async function verifyAgentHandoff(page: Page) {
 async function signInToNotebook(page: Page, origin: string, email: string, password: string) {
   await page.goto(origin);
   await page.waitForURL(`${origin}/auth/sign-in`);
+  await enterCredentials(page, email, password);
+  await page.getByRole("heading", { name: "Your tables" }).waitFor();
+}
+
+async function enterCredentials(page: Page, email: string, password: string) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("heading", { name: "Your tables" }).waitFor();
 }
 
 async function openNoteTable(page: Page) {
@@ -378,6 +382,7 @@ async function verifyPackedCreation(
   origin: string,
   ownerId: string,
   publishedNote: (ownerId: string, asOf: string, recordId: string) => unknown,
+  reviewLink: (id: number, title: string) => Promise<void>,
 ) {
   const resource = new URL("/notebook/api/mcp", origin);
   const redirectUri = "http://localhost:33418/callback";
@@ -637,8 +642,7 @@ async function verifyPackedCreation(
   await page.reload();
   await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
   await review.getByText(agentTitle, { exact: true }).first().waitFor();
-  await button("Approve draft").click();
-  await button("Confirm approve").click();
+  await reviewLink(receipt.change_set_id, agentTitle);
   await page.getByText("Drafts (0)", { exact: true }).filter({ visible: true }).waitFor();
   expect(await tool(33, "submission_outcome", key)).toMatchObject({
     current_change_set_id: receipt.change_set_id,
@@ -719,14 +723,21 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: /^Review/ }).click();
   await review.getByRole("radio", { name: /^Published/ }).click();
   const combinedCard = review.locator("[data-card]").filter({ hasText: "Created with the person" });
-  await combinedCard.locator("[data-recorded-decision]").getByText(/Approved.* via agent/).waitFor();
+  await combinedCard
+    .locator("[data-recorded-decision]")
+    .getByText(/Approved.* via agent/)
+    .waitFor();
 }
 
 async function verifyFirstRun(
   origin: string,
   email: string,
   password: string,
-  teammate: { email: string; password: string; setRole: (role: "approver" | "viewer") => void },
+  teammate: {
+    email: string;
+    password: string;
+    setRole: (role: "approver" | "viewer" | "member") => void;
+  },
   seedReview: (actorId: string) => void,
   publishedNote: Parameters<typeof verifyPackedCreation>[3],
 ): Promise<void> {
@@ -784,10 +795,36 @@ async function verifyFirstRun(
     await page.reload();
     await titleCell(updated).waitFor();
     expect(await titleCell(original).count()).toBe(0);
-    await verifyPackedCreation(page, origin, await notebookOwnerId(page, email), publishedNote);
-
     const teammatePage = await newPage();
-    await signInToNotebook(teammatePage, origin, teammate.email, teammate.password);
+    await verifyPackedCreation(
+      page,
+      origin,
+      await notebookOwnerId(page, email),
+      publishedNote,
+      async (id, title) => {
+        // An agent's receipt can be opened by a teammate without the author's Canvas.
+        teammate.setRole("viewer");
+        const address = `${origin}/review/${id}`;
+        await teammatePage.goto(address);
+        await enterCredentials(teammatePage, teammate.email, teammate.password);
+        await teammatePage.waitForURL(address);
+        const card = teammatePage.locator("[data-card]");
+        await card.getByText(title, { exact: true }).first().waitFor();
+        expect(await card.count()).toBe(1);
+        const approve = teammatePage.getByRole("button", { name: "Approve draft" });
+        expect(await approve.count()).toBe(0);
+        teammate.setRole("approver");
+        await teammatePage.reload();
+        await approve.click();
+        await teammatePage.getByRole("button", { name: "Confirm approve" }).click();
+        const published = teammatePage.locator('[data-card-status="published"]');
+        await published.waitFor();
+        await teammatePage.reload();
+        await published.getByText(title, { exact: true }).first().waitFor();
+        teammate.setRole("member");
+        await teammatePage.goto(origin);
+      },
+    );
     await openNoteTable(teammatePage);
     await openNoteEntry(teammatePage);
     await teammatePage
@@ -2014,7 +2051,7 @@ browserSuite(
       const teammate = {
         email: teammateEmail,
         password: provision(teammateEmail),
-        setRole(role: "approver" | "viewer") {
+        setRole(role: "approver" | "viewer" | "member") {
           runClean(
             "bun",
             [
