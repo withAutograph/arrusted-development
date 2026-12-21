@@ -111,6 +111,11 @@ fn compiled() -> CompiledManifest {
         ],
         ..Model::default()
     };
+    let region = Model {
+        id: ModelId::from("region"),
+        label: "Region".to_string(),
+        ..department.clone()
+    };
     let employee = Model {
         id: ModelId::from("employee"),
         kind: ModelKind::Entity,
@@ -126,7 +131,7 @@ fn compiled() -> CompiledManifest {
             app_id: AppId::from(APP_ID),
             customer_id: CustomerId::from(CUSTOMER_ID),
             version: SchemaVersion::from("2026-08-05.lookup-or-create"),
-            models: vec![department, employee],
+            models: vec![department, employee, region],
             custom_fields: vec![],
             change_types: vec![ChangeType {
                 id: ChangeTypeId::from("employee_update"),
@@ -548,4 +553,74 @@ fn retired_reservations_and_ambiguous_matches_fail_without_source_writes_on_post
     );
     let ambiguous_result = fixture.apply(&ambiguous);
     assert_eq!(ambiguous_result["error"]["code"], "lookup_match_ambiguous");
+}
+
+#[test]
+fn private_lookup_identity_is_scoped_to_the_session_and_model() {
+    let Some(mut f) = Fixture::connect() else {
+        return;
+    };
+    let id = Uuid::new_v4();
+    let session = Uuid::new_v4();
+    let date = "2026-08-05";
+    let mut other = direct_lookup_write(id, "North", date, "region");
+    other["writes"][0]["model_id"] = json!("region");
+    assert_ok(&f.apply(&other));
+    let mut query = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"lookup-admin",
+        "schema_version":"2026-08-05.lookup-or-create","as_of":date,"model_id":"department",
+        "where":[{"field":"$id","op":"eq","value":id}],"select":["$id","$version","name"]});
+    assert_ok(&f.call(
+        "kernel_work_session",
+        &json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,
+        "schema_version":query["schema_version"],"session_id":session,"operation":"create",
+        "as_of":date,"title":"Working","expected_revision":0,"request_id":"open"}),
+    ));
+    f.client.execute(
+      "with created as (
+         insert into work_session_creation(app_id,customer_id,session_id,model_id,record_id,as_of,
+            source,actor_id,author_principal,author_kind,created_at)
+         select app_id,customer_id,id,'department',$2,as_of,'user',owner_id,session_user,'human',now()
+         from work_session where id=$1 returning *
+       ) insert into work_session_record(app_id,customer_id,session_id,model_id,record_id,field_id,
+         value,baseline,source,actor_id,author_principal,author_kind,created_at,updated_at)
+       select app_id,customer_id,session_id,model_id,record_id,'name',$3,'null',source,actor_id,
+         author_principal,author_kind,created_at,created_at from created",
+      &[&session,&id,&text("Working department")]).unwrap();
+    let read = |f: &mut Fixture, query: &Value| {
+        let result = f.call("kernel_data_query", query);
+        assert_ok(&result);
+        result["data"].clone()
+    };
+    assert_eq!(read(&mut f, &query), json!([]));
+    query["work"] = json!({"session_id":session});
+    assert_eq!(
+        read(&mut f, &query),
+        json!([{"record_id":id,"version_id":null,
+        "values":{"name":text("Working department")}}])
+    );
+    let mut other_date = query.clone();
+    other_date["as_of"] = json!("2026-08-06");
+    assert_eq!(
+        f.call("kernel_data_query", &other_date)["error"]["code"],
+        "contract_validation_failed"
+    );
+    let mut other_actor = query.clone();
+    other_actor["actor_id"] = json!("lookup-importer");
+    assert_eq!(
+        f.call("kernel_data_query", &other_actor)["error"]["code"],
+        "authorization_denied"
+    );
+    query["include_pending_drafts"] = json!(true);
+    assert_eq!(
+        read(&mut f, &query)[0]["values"]["name"],
+        text("Working department")
+    );
+    query["model_id"] = json!("region");
+    assert_eq!(read(&mut f, &query)[0]["values"]["name"], text("North"));
+    query["model_id"] = json!("department");
+    assert_ok(&f.apply(&direct_lookup_write(id, "Published", date, "department")));
+    let rows = read(&mut f, &query);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["values"]["name"], text("Published"));
+    assert!(rows[0]["version_id"].is_string());
 }
