@@ -769,7 +769,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
           <div className="grid gap-[var(--space-3)]">
             {controller.cards.map((card) => (
               <CardView
-                key={card.key}
+                key={`${card.status}:${card.key}`}
                 card={card}
                 renderPrimaryCell={props.renderPrimaryCell}
                 renderDiffCell={props.renderDiffCell}

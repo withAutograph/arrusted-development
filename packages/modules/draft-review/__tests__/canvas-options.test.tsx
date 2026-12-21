@@ -486,6 +486,34 @@ describe("pending Review decisions", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled());
   });
 
+  it.each(["mainline", "discarded"] as const)(
+    "closes a linked rejection dialog when recovery finds the proposal is %s",
+    async (outcome) => {
+      const client = fakeClient();
+      let status: "draft" | typeof outcome = "draft";
+      client.postJson.mockImplementation(async (path, body) => {
+        if (path !== "/api/draft/discard") return client.post(path, body);
+        status = outcome;
+        throw new Error("Could not confirm the result");
+      });
+      mount(client, {
+        config: { proposal: { id: 1, get: async (id) => ({ ...summary(id, "alice"), status }) } },
+        surface: { discardNote: true },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Discard draft" }));
+      await waitFor(() =>
+        expect(cards()[0]).toHaveAttribute(
+          "data-card-status",
+          outcome === "mainline" ? "published" : "rejected",
+        ),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(decisionCalls(client)).toHaveLength(1);
+    },
+  );
+
   it.each(["dialog", "compact", "linked dialog", "linked compact"])(
     "keeps a rejection note during an unresolved %s submission and allows retry",
     async (mode) => {
