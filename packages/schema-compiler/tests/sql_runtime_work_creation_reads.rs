@@ -274,3 +274,138 @@ fn full_working_rows_have_explicit_open_end_and_no_published_version() {
     assert_eq!(row["metadata"], json!({}));
     assert_eq!(row["many_relations"], json!({}));
 }
+
+fn stored_work(f: &mut Fixture) -> Value {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let snapshot = f
+        .client
+        .query_one(
+            "select jsonb_build_object(
+                'sessions', (select jsonb_agg(to_jsonb(s) order by id) from work_session s),
+                'creations', (select jsonb_agg(to_jsonb(c) order by session_id,model_id,record_id)
+                    from work_session_creation c),
+                'entries', (select jsonb_agg(to_jsonb(e) order by session_id,model_id,record_id,field_id)
+                    from work_session_record e),
+                'changes', (select jsonb_agg(id order by id) from change_set)
+            )",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    f.actor("human");
+    snapshot
+}
+
+#[test]
+fn private_creations_block_date_changes_save_and_duplication_without_losing_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, json!({}));
+    let edited =
+        f.work(json!({"operation":"update","patch":{"title":"Retitled","as_of":"2026-01-01"}}));
+    assert_ok(&edited);
+    let before = stored_work(&mut f);
+    assert_eq!(before["sessions"][0]["title"], "Retitled");
+    assert_eq!(before["entries"], Value::Null);
+    let revision = edited["data"]["revision"].as_i64().unwrap();
+
+    for request in [
+        json!({"operation":"update","patch":{"as_of":"2026-02-01","title":"Do not apply"}}),
+        json!({"operation":"save","expected_revision":revision,"request_id":"save","include_deletions":true}),
+        json!({"operation":"discard_source","source":"user"}),
+    ] {
+        assert_error(&f.work(request), "revision_conflict");
+    }
+    f.actor("agent");
+    assert_error(
+        &f.work(
+            json!({"operation":"save_request","expected_revision":revision,"request_id":"ask",
+            "thread_id":"ask","reason":"Ready to Save"}),
+        ),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    seed_creation(&mut f, HIDDEN, fields("human", "7"));
+    let before = stored_work(&mut f);
+    let copy_id = uuid::Uuid::new_v4().to_string();
+    let source_id = f.session_id.clone();
+    assert_error(
+        &f.work(
+            json!({"operation":"duplicate","session_id":copy_id,"source_session_id":source_id,
+            "expected_revision":0,"request_id":"copy","title":"Scenario"}),
+        ),
+        "revision_conflict",
+    );
+    assert_eq!(
+        stored_work(&mut f),
+        before,
+        "no destination or orphaned entries"
+    );
+}
+
+#[test]
+fn bulk_discard_checks_the_creation_and_matching_entries_by_author_and_turn() {
+    const TURN: &str = "00000000-0000-4000-8000-0000000000b1";
+    const OTHER_TURN: &str = "00000000-0000-4000-8000-0000000000b2";
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let changed = f.client.execute(
+        "update work_session_record set source='agent',author_kind='agent',author_principal=$2,turn_id=$3::text::uuid
+         where record_id=$1::text::uuid and field_id='score'",
+        &[&NEW, &f.agent_principal, &TURN],
+    ).unwrap();
+    assert_eq!(changed, 1);
+
+    f.actor("agent2");
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":RECORD,"field_id":"score","value":{"type":"number","value":"12"}
+    }]})));
+    let discarded = f.work(json!({"operation":"discard_source","source":"agent"}));
+    assert_ok(&discarded);
+    assert_eq!(
+        discarded["data"]["removed"],
+        json!([
+            {"model_id":"item","record_id":RECORD,"field_id":"score"}
+        ])
+    );
+    let mismatched_author = f.work(json!({"operation":"discard_turn","turn_id":TURN}));
+    assert_ok(&mismatched_author);
+    assert_eq!(mismatched_author["data"]["removed"], json!([]));
+
+    f.actor("human");
+    let mismatched_turn = f.work(json!({"operation":"discard_turn","turn_id":OTHER_TURN}));
+    assert_ok(&mismatched_turn);
+    assert_eq!(mismatched_turn["data"]["removed"], json!([]));
+    let before = stored_work(&mut f);
+    assert_eq!(before["entries"].as_array().unwrap().len(), 2);
+    for (caller, request) in [
+        (
+            "human",
+            json!({"operation":"discard_source","source":"user"}),
+        ),
+        (
+            "human",
+            json!({"operation":"discard_source","source":"agent"}),
+        ),
+        (
+            "agent",
+            json!({"operation":"discard_source","source":"agent"}),
+        ),
+        ("agent", json!({"operation":"discard_turn","turn_id":TURN})),
+    ] {
+        f.actor(caller);
+        assert_error(&f.work(request), "revision_conflict");
+        assert_eq!(stored_work(&mut f), before);
+    }
+}

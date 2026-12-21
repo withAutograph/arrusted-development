@@ -173,6 +173,13 @@ begin
       ) then
         raise exception 'revision_conflict: cannot duplicate a session with staged deletions';
       end if;
+      if exists (
+        select 1 from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
+          and c.session_id = (request->>'source_session_id')::uuid
+      ) then
+        raise exception 'revision_conflict: cannot duplicate a session with staged creations';
+      end if;
       -- Copied entries belong to no thread and no agent turn of the copy.
       insert into work_session_record(app_id, customer_id, session_id, model_id, record_id, field_id, value, baseline, base_version,
         source, actor_id, author_principal, author_kind, rule_id, thread_id, turn_id, replaced, note, created_at, updated_at)
@@ -203,6 +210,33 @@ begin
             or (op = 'discard_turn' and d.turn_id = kernel_work_uuid(request->>'turn_id')))))
     ) then
       raise exception 'revision_conflict: undo staged deletions before %', op;
+    end if;
+    -- A creation belongs to its original session and date. Existing Save
+    -- paths handle only published targets, even if all initial fields are empty.
+    if (op in ('save', 'save_request') or
+        (op = 'update' and request->'patch' ? 'as_of'
+          and request#>>'{patch,as_of}' is distinct from stored.as_of::text))
+      and exists (
+        select 1 from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+      ) then
+      raise exception 'revision_conflict: undo staged creations before %', op;
+    end if;
+    -- The record and its individual fields can have different authors.
+    if op in ('discard_source', 'discard_turn') and exists (
+      select 1 from (
+        select source, turn_id, author_kind, author_principal from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        union all
+        select source, turn_id, author_kind, author_principal from work_session_record w
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and w.base_version is null
+      ) part
+      where (not agent or (part.author_kind = 'agent' and part.author_principal = session_user::text))
+        and ((op = 'discard_source' and part.source = request->>'source')
+          or (op = 'discard_turn' and part.turn_id = kernel_work_uuid(request->>'turn_id')))
+    ) then
+      raise exception 'revision_conflict: undo staged creations before %', op;
     end if;
     case op
     when 'update' then
