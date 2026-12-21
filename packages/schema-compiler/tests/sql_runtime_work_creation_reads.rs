@@ -247,6 +247,117 @@ fn colliding_creations_do_not_supply_fields_to_mainline_or_pending_drafts() {
 }
 
 #[test]
+fn private_creation_fields_match_between_full_and_paged_session_reads() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["custom_score"] = json!({"type":"number","value":"8"});
+    seed_creation(&mut f, NEW, candidate.clone());
+
+    let full = f.work(json!({"operation":"get"}));
+    assert_ok(&full);
+    let page = f.work(json!({"operation":"entries","model_id":"item","source":"user"}));
+    assert_ok(&page);
+    assert_eq!(page["data"]["entries"], full["data"]["overlay"]);
+    assert_eq!(page["data"]["revision"], full["data"]["revision"]);
+    assert_eq!(page["data"]["has_more"], false);
+    assert_eq!(page["data"].get("next"), Some(&Value::Null));
+
+    let entries = page["data"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 3, "{page}");
+    for (entry, field) in entries.iter().zip(["custom_score", "owner", "score"]) {
+        assert_eq!(entry["record_id"], NEW);
+        assert_eq!(entry["field_id"], field);
+        assert_eq!(entry["value"], candidate[field]);
+        assert_eq!(entry.get("baseline"), Some(&Value::Null));
+        assert_eq!(entry.get("base_version"), Some(&Value::Null));
+        assert_eq!(entry.get("current_value"), Some(&Value::Null));
+        assert_eq!(entry.get("current_version"), Some(&Value::Null));
+        assert_eq!(entry["stale"], false);
+        assert!(entry.get("gone").is_none(), "{entry}");
+    }
+}
+
+#[test]
+fn private_entry_pages_skip_hidden_records_and_fields_before_choosing_cursors() {
+    const LATER: &str = "00000000-0000-0000-0000-0000000000a3";
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["secret"] = json!({"type":"number","value":"888"});
+    seed_creation(&mut f, NEW, candidate);
+    seed_creation(&mut f, HIDDEN, fields("other", "999"));
+    seed_creation(
+        &mut f,
+        LATER,
+        json!({"owner":{"type":"text","value":"human"}}),
+    );
+
+    let mut request = json!({"operation":"entries","limit":1});
+    for (record, field, has_more) in [
+        (NEW, "owner", true),
+        (NEW, "score", true),
+        (LATER, "owner", false),
+    ] {
+        let page = f.work(request);
+        assert_ok(&page);
+        let entries = page["data"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "{page}");
+        assert_eq!(entries[0]["record_id"], record, "{page}");
+        assert_eq!(entries[0]["field_id"], field, "{page}");
+        assert_eq!(page["data"]["has_more"], has_more, "{page}");
+        if has_more {
+            assert_eq!(
+                page["data"]["next"],
+                json!({"model_id":"item","record_id":record,"field_id":field}),
+                "{page}"
+            );
+        } else {
+            assert_eq!(page["data"].get("next"), Some(&Value::Null), "{page}");
+        }
+        request = json!({"operation":"entries","limit":1,"after":page["data"]["next"]});
+    }
+    assert_error(&f.work(json!({"operation":"get"})), "authorization_denied");
+    assert_ok(&f.work(json!({"operation":"get","overlay":false})));
+    f.actor("other");
+    assert_error(
+        &f.work(json!({"operation":"entries"})),
+        "authorization_denied",
+    );
+}
+
+#[test]
+fn colliding_private_entries_do_not_borrow_published_record_visibility() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{
+        "model_id":"item","record_id":RECORD,"field_id":"score",
+        "value":{"type":"number","value":"12"}
+    }]})));
+    seed_creation(
+        &mut f,
+        RECORD,
+        json!({"owner":{"type":"text","value":"human"}}),
+    );
+
+    let page = f.work(json!({"operation":"entries"}));
+    assert_ok(&page);
+    let entries = page["data"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{page}");
+    let entry = &entries[0];
+    assert_eq!(entry["record_id"], RECORD);
+    assert_eq!(entry["field_id"], "score");
+    assert_eq!(entry["value"]["value"], "12");
+    assert_eq!(entry["current_value"]["value"], "10");
+    assert!(entry["current_version"].is_string(), "{entry}");
+    assert_eq!(entry["current_version"], entry["base_version"]);
+    assert_eq!(entry["stale"], false);
+    assert_eq!(page["data"]["has_more"], false);
+    assert_eq!(page["data"].get("next"), Some(&Value::Null));
+    assert_error(&f.work(json!({"operation":"get"})), "authorization_denied");
+}
+
+#[test]
 fn full_working_rows_have_explicit_open_end_and_no_published_version() {
     let Some(mut f) = Fixture::without_policy() else {
         return;
