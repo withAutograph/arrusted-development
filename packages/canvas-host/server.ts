@@ -469,6 +469,7 @@ const viewerAgentWorkOperations = new Set([
   "work_session.list",
   "work_session.get_without_overlay",
   "work_session.entries",
+  "work_session.read_deletions",
 ]);
 const threadReads = new Set<string>(threadReadOperations);
 const threadWrites = new Set<string>(threadWriteOperations);

@@ -10,6 +10,7 @@ import {
 } from "../index";
 import {
   definition,
+  deletion,
   entry,
   fakeContext,
   header,
@@ -37,6 +38,7 @@ describe("tool table", () => {
       "create_session",
       "describe_workspace",
       "read_entries",
+      "read_deletions",
       "find_records",
       "aggregate",
       "field_options",
@@ -44,6 +46,8 @@ describe("tool table", () => {
       "propose_records",
       "import_csv",
       "stage_changes",
+      "stage_delete",
+      "unstage_delete",
       "unstage",
       "discard_mine",
       "revert_turn",
@@ -92,6 +96,17 @@ describe("mappings", () => {
       { revision: 3, entries: [], has_more: false, next: null },
     ],
     [
+      "read_deletions",
+      { session_id: sessionId },
+      {
+        operation: "get",
+        session_id: sessionId,
+        overlay: false,
+        include_deletions: true,
+      },
+      { revision: 3, deletions: [] },
+    ],
+    [
       "stage_changes",
       {
         ...edit,
@@ -128,6 +143,24 @@ describe("mappings", () => {
         ],
       },
       touched,
+    ],
+    [
+      "stage_delete",
+      { ...guard, model: "Item", record_id: recordId, note: deletion.note },
+      {
+        operation: "stage_delete",
+        ...guard,
+        model_id: "item",
+        record_id: recordId,
+        note: deletion.note,
+      },
+      { revision: 4, deletion },
+    ],
+    [
+      "unstage_delete",
+      { ...guard, model: "Item", record_id: recordId },
+      { operation: "unstage_delete", ...guard, model_id: "item", record_id: recordId },
+      { revision: 4, removed: [{ model_id: "item", record_id: recordId }] },
     ],
     [
       "unstage",
@@ -573,6 +606,134 @@ describe("mappings", () => {
         ],
       },
     });
+  });
+});
+
+describe("pending record deletions", () => {
+  const args = { ...guard, model: "Item", record_id: recordId };
+  const removed = [{ model_id: "item", record_id: recordId }];
+
+  test("reads only the labeled deletion projection at the returned revision", async () => {
+    const h = fakeContext(() => ({
+      ...header,
+      revision: 7,
+      deletions: [
+        { ...deletion, stale: true, gone: "record_gone", current_version: null },
+        {
+          ...deletion,
+          record_id: otherRecordId,
+          source: "user",
+          turn_id: undefined,
+          note: undefined,
+        },
+      ],
+    }));
+
+    expect(await core.call("read_deletions", edit, call(h.context))).toEqual({
+      ok: true,
+      data: {
+        revision: 7,
+        deletions: [
+          {
+            model: "Item",
+            record_id: recordId,
+            as_of: header.as_of,
+            source: "agent",
+            stale: true,
+            gone: "record_gone",
+            turn_id: deletion.turn_id,
+            note: deletion.note,
+          },
+          {
+            model: "Item",
+            record_id: otherRecordId,
+            as_of: header.as_of,
+            source: "user",
+            stale: false,
+          },
+        ],
+      },
+    });
+    expect(h.capabilities).toEqual(["work_session.read_deletions"]);
+  });
+
+  test("reuses each write identity and reports current disposition after an Undo and restage", async () => {
+    const responses = [
+      { revision: 4, deletion },
+      { revision: 5, removed },
+      { revision: 5, deletion: null },
+      { revision: 6, deletion },
+      { revision: 6, removed: [] },
+    ];
+    const h = fakeContext(() => responses.shift());
+    const stage = (expected_revision: number, name: string) =>
+      core.call("stage_delete", { ...args, expected_revision }, call(h.context, name));
+    const undo = () =>
+      core.call("unstage_delete", { ...args, expected_revision: 4 }, call(h.context, "undo"));
+
+    expect(await stage(3, "stage")).toEqual({
+      ok: true,
+      data: { revision: 4, pending_deletion: true },
+    });
+    expect(await undo()).toEqual({ ok: true, data: { revision: 5, pending_deletion: false } });
+    expect(await stage(3, "stage")).toEqual({
+      ok: true,
+      data: { revision: 5, pending_deletion: false },
+    });
+    expect(await stage(5, "restage")).toEqual({
+      ok: true,
+      data: { revision: 6, pending_deletion: true },
+    });
+    expect(await undo()).toEqual({ ok: true, data: { revision: 6, pending_deletion: true } });
+
+    const [stageCall, undoCall, stageReplay, restageCall, undoReplay] = work(h.calls);
+    expect(stageReplay).toEqual(stageCall);
+    expect(undoReplay).toEqual(undoCall);
+    expect(restageCall?.input.request_id).not.toBe(stageCall?.input.request_id);
+    expect(h.capabilities).toEqual([
+      "work_session.stage_delete",
+      "work_session.unstage_delete",
+      "work_session.stage_delete",
+      "work_session.stage_delete",
+      "work_session.unstage_delete",
+    ]);
+  });
+
+  test.each(["stage_delete", "unstage_delete"])("%s requires a caller revision", async (tool) => {
+    const h = fakeContext(() => ({ revision: 4 }));
+    expect(
+      await core.call(tool, { ...edit, model: "Item", record_id: recordId }, call(h.context)),
+    ).toMatchObject({ ok: false, error: { code: "contract_validation_failed" } });
+    expect(h.calls).toEqual([]);
+  });
+
+  test.each([
+    ["stage_delete", "revision_conflict", "Session changed"],
+    ["unstage_delete", "authorization_denied", "Agents may unstage only their own deletions"],
+  ])("%s returns the kernel refusal without retrying", async (tool, code, message) => {
+    const error = Object.assign(new Error(message), { envelope: { code, message } });
+    const h = fakeContext(() => error);
+    expect(await core.call(tool, args, call(h.context))).toEqual({
+      ok: false,
+      error: { code, message },
+    });
+    expect(h.calls).toHaveLength(1);
+  });
+
+  test.each([
+    ["read_deletions", edit],
+    ["stage_delete", args],
+    ["unstage_delete", args],
+  ])("%s preserves the authorization guard", async (tool, input) => {
+    const h = fakeContext(() => ({ revision: 4 }));
+    h.context.authorize = async (capability) => {
+      throw new Error(`authorization_denied: ${capability} is unavailable here`);
+    };
+    expect(await core.call(tool, input, call(h.context))).toEqual({
+      ok: false,
+      error: { code: "authorization_denied", message: `work_session.${tool} is unavailable here` },
+    });
+    expect(h.calls).toEqual([]);
   });
 });
 
