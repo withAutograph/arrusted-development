@@ -1632,3 +1632,246 @@ fn stage_create_empty_row_still_checks_identity_and_grants() {
     assert_eq!(collision["ok"], false, "{collision}");
     assert_eq!(stored_work(&mut open), before);
 }
+
+fn save_creations_request(revision: i64, request_id: &str) -> Value {
+    json!({
+        "operation": "save",
+        "expected_revision": revision,
+        "request_id": request_id,
+        "include_creations": true
+    })
+}
+
+#[test]
+fn save_orders_private_relation_targets_and_preserves_ids_through_approval_and_retry() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    // Both referencing record IDs sort before the target UUID.
+    assert_ok(&f.work(stage_create_request(
+        HIDDEN,
+        fields("human", "9"),
+        1,
+        "target",
+    )));
+    let mut private_source = fields("human", "7");
+    private_source["parent"] = creation_link(HIDDEN);
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        private_source,
+        2,
+        "private-source",
+    )));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[
+            json!({"model_id":"item","record_id":RECORD,"field_id":"parent",
+            "value":creation_link(HIDDEN)}),
+        ],
+    ));
+
+    let save = save_creations_request(4, "save-creations");
+    let saved = f.work(save.clone());
+    assert_ok(&saved);
+    assert_eq!(saved["data"]["revision"], 5);
+    assert_eq!(saved["data"]["cleared"], true);
+    let cleared = stored_work(&mut f);
+    assert!(cleared["creations"].is_null());
+    assert!(cleared["entries"].is_null());
+
+    let query = json!({
+        "where":[{"field":"$id","op":"in","value":[RECORD,NEW,HIDDEN]}],
+        "select":["$id","$version","parent","score"]
+    });
+    let published = data(&mut f, query.clone());
+    assert_eq!(published.as_array().unwrap().len(), 1);
+    assert_eq!(published[0]["record_id"], RECORD);
+    assert_eq!(published[0]["values"]["parent"], creation_link(RECORD));
+
+    f.approve_saved(&saved);
+    let published = data(&mut f, query);
+    let published = published.as_array().unwrap();
+    assert_eq!(published.len(), 3);
+    for id in [RECORD, NEW] {
+        let source = published.iter().find(|row| row["record_id"] == id).unwrap();
+        assert_eq!(source["values"]["parent"], creation_link(HIDDEN));
+        assert!(source["version_id"].is_string());
+    }
+    let target = published
+        .iter()
+        .find(|row| row["record_id"] == HIDDEN)
+        .unwrap();
+    assert_eq!(target["values"]["score"]["value"], "9");
+    assert!(target["version_id"].is_string());
+
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "11")],
+    ));
+    let edited = stored_work(&mut f);
+    let replay = f.work(save);
+    assert_ok(&replay);
+    assert_eq!(replay["data"]["revision"], 6);
+    assert_eq!(
+        replay["data"]["change_set"]["id"],
+        saved["data"]["change_set"]["id"]
+    );
+    assert_eq!(stored_work(&mut f), edited);
+}
+
+#[test]
+fn save_rejects_a_private_id_published_since_staging_without_clearing_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(RECORD, "12")],
+    ));
+
+    let concurrent = f.call("kernel_apply_change_set", json!({
+        "app_id":APP,"customer_id":CUSTOMER,"actor_id":"human","source_kind":"fixture","mode":"mainline",
+        "writes":[{"model_id":"item","new_record_id":NEW,"effective_start":"2026-01-01",
+            "values":fields("human","99")}]
+    }));
+    assert_ok(&concurrent);
+    let before = stored_work(&mut f);
+    let rejected = f.work(save_creations_request(3, "save-collision"));
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert_eq!(stored_work(&mut f), before);
+    let published = data(
+        &mut f,
+        json!({"where":[{"field":"$id","op":"eq","value":NEW}]}),
+    );
+    assert_eq!(published[0]["values"]["score"]["value"], "99");
+}
+
+#[test]
+fn save_rejects_blank_and_incomplete_creations_without_clearing_work() {
+    for invalid in [json!({}), json!({"score":{"type":"number","value":"8"}})] {
+        let Some(mut f) = Fixture::without_policy() else {
+            return;
+        };
+        assert_ok(&f.create());
+        assert_ok(&f.work(stage_create_request(NEW, fields("human", "7"), 1, "valid")));
+        assert_ok(&f.work(stage_create_request(HIDDEN, invalid, 2, "invalid")));
+        assert_ok(&stage_creation_fields(
+            &mut f,
+            &[creation_score_change(RECORD, "12")],
+        ));
+        let before = stored_work(&mut f);
+        assert_error(
+            &f.work(save_creations_request(4, "save-invalid")),
+            "contract_validation_failed",
+        );
+        assert_eq!(stored_work(&mut f), before);
+    }
+}
+
+#[test]
+fn save_rejects_two_way_private_relations_without_clearing_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, fields("human", "7"), 1, "first")));
+    let mut second = fields("human", "9");
+    second["parent"] = creation_link(NEW);
+    assert_ok(&f.work(stage_create_request(HIDDEN, second, 2, "second")));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[
+            json!({"model_id":"item","record_id":NEW,"field_id":"parent",
+                "value":creation_link(HIDDEN)}),
+            creation_score_change(RECORD, "12"),
+        ],
+    ));
+
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(save_creations_request(4, "save-cycle")),
+        "contract_validation_failed",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn save_rechecks_create_grants_and_retains_agent_work_on_denial() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    f.actor("agent");
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "agent-create",
+    )));
+    let request = save_creations_request(2, "human-save");
+    for role in ["drafter", "creator"] {
+        f.client
+            .batch_execute("reset session authorization")
+            .unwrap();
+        f.client.execute(
+            "update kernel_actor_membership set role=$1 where principal_name=$2::text::name and actor_id='human'",
+            &[&role,&f.principal],
+        ).unwrap();
+        let before = stored_work(&mut f);
+        let saved = f.work(request.clone());
+        if role == "drafter" {
+            assert_error(&saved, "authorization_denied");
+            assert_eq!(stored_work(&mut f), before);
+        } else {
+            assert_ok(&saved);
+            assert!(saved["data"]["change_set"]["id"].is_number());
+            assert!(stored_work(&mut f)["creations"].is_null());
+        }
+    }
+}
+
+#[test]
+fn save_mixed_create_and_delete_requires_both_and_approves_once() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "new-item",
+    )));
+    assert_ok(
+        &f.work(json!({"operation":"stage_delete", "model_id":"item",
+        "record_id":RECORD,"expected_revision":2,"request_id":"delete-item"})),
+    );
+    let mut request = save_creations_request(3, "replace-item");
+    assert_error(&f.work(request.clone()), "revision_conflict");
+    request["include_deletions"] = json!(true);
+    request["include_creations"] = json!(false);
+    assert_error(&f.work(request.clone()), "revision_conflict");
+    request["include_creations"] = json!(true);
+    let saved = f.work(request);
+    assert_ok(&saved);
+    let ids = |f: &mut Fixture| {
+        let rows = data(f, json!({}));
+        let mut ids: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["record_id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(ids(&mut f), [RECORD, OTHER_RECORD]);
+    f.approve_saved(&saved);
+    assert_eq!(ids(&mut f), [OTHER_RECORD, NEW]);
+}

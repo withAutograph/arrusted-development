@@ -33,6 +33,9 @@ declare
   restored jsonb;
   pending jsonb;
   deletions jsonb;
+  creations text[];
+  levels jsonb;
+  published jsonb;
   previous jsonb;
   entries jsonb;
   removed jsonb := '[]';
@@ -211,9 +214,8 @@ begin
     ) then
       raise exception 'revision_conflict: undo staged deletions before %', op;
     end if;
-    -- A creation belongs to its original session and date. Existing Save
-    -- paths handle only published targets, even if all initial fields are empty.
-    if (op in ('save', 'save_request') or
+    -- A creation belongs to its original date. Older clients cannot account for it on Save.
+    if (op = 'save_request' or (op = 'save' and request->'include_creations' is distinct from 'true'::jsonb) or
         (op = 'update' and request->'patch' ? 'as_of'
           and request#>>'{patch,as_of}' is distinct from to_char(stored.as_of, 'YYYY-MM-DD')))
       and exists (
@@ -456,18 +458,7 @@ begin
       -- Self-links disappear with the creation. Resolve the destination model
       -- from the schema because record IDs are unique only within a model.
       if exists (
-        with fields as (
-          select m->>'id' model_id, f->>'id' field_id, f->>'target_model' destination, 1 priority
-          from jsonb_array_elements(schema_json->'models') m
-          cross join lateral jsonb_array_elements(m->'fields') f
-          union all
-          select f->>'model_id', f->>'field_id', f->>'target_model_id', 2
-          from jsonb_array_elements(schema_json->'custom_fields') f
-        ), destinations as (
-          select distinct on (model_id, field_id) model_id, field_id, destination
-          from fields order by model_id, field_id, priority
-        )
-        select 1 from work_session_record w join destinations d using (model_id, field_id)
+        select 1 from work_session_record w join kernel_work_destinations(schema_json) d using (model_id, field_id)
         cross join lateral (values (w.value), (w.replaced->'value')) link(v)
         where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
           and d.destination = request->>'model_id'
@@ -674,7 +665,10 @@ begin
       select coalesce(jsonb_agg(kernel_work_entry(to_jsonb(d))), '[]') into deletions
       from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
-      if pending = '[]'::jsonb and deletions = '[]'::jsonb then
+      select array_agg(jsonb_build_array(c.model_id,c.record_id)::text) into creations
+      from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id;
+      if pending = '[]'::jsonb and deletions = '[]'::jsonb and creations is null then
         raise exception 'contract_validation_failed: nothing to Save';
       end if;
       -- Read and confirm versions without taking canonical locks ahead of apply.
@@ -708,16 +702,27 @@ begin
         live := live || jsonb_build_array(entry);
         versions := versions || jsonb_build_object((entry->>'model_id') || ':' || (entry->>'record_id'), canonical->'version_id');
       end loop;
-      -- One write per staged record, through ordinary canonical apply.
-      select coalesce(jsonb_agg(write order by model_id, record_id), '[]') into writes
+      -- Apply guards the identity of each create. Only published edits
+      -- require a second canonical version check after apply has taken locks.
+      published := live;
+      if creations is not null then
+        levels := kernel_work_creation_levels(schema_json, creations, live);
+        select coalesce(jsonb_agg(e),'[]') into published from jsonb_array_elements(live) e
+        where e->'base_version' <> 'null'::jsonb;
+      end if;
+      -- Target creations precede their dependents, then all published writes.
+      select coalesce(jsonb_agg(write order by
+        (levels->>jsonb_build_array(model_id,record_id)::text)::int nulls last, model_id, record_id), '[]') into writes
       from (
         select e->>'model_id' model_id, e->>'record_id' record_id,
           jsonb_build_object('model_id', e->>'model_id', 'effective_start', session->'as_of',
-            'record_key', jsonb_build_object('type', 'record_id', 'value', e->>'record_id'),
             'values', coalesce(jsonb_object_agg(e->>'field_id', e->'value') filter (where e->'value' <> 'null'::jsonb and not custom), '{}'),
             'custom_fields', coalesce(jsonb_agg((e->'value') || jsonb_build_object('field_id', e->>'field_id')) filter (where e->'value' <> 'null'::jsonb and custom), '[]'),
             'clear_fields', coalesce(jsonb_agg(e->'field_id') filter (where e->'value' = 'null'::jsonb and not custom), '[]'),
-            'clear_custom_fields', coalesce(jsonb_agg(e->'field_id') filter (where e->'value' = 'null'::jsonb and custom), '[]')) write
+            'clear_custom_fields', coalesce(jsonb_agg(e->'field_id') filter (where e->'value' = 'null'::jsonb and custom), '[]'))
+          || case when levels ? jsonb_build_array(e->>'model_id',e->>'record_id')::text
+            then jsonb_build_object('new_record_id', e->>'record_id')
+            else jsonb_build_object('record_key', jsonb_build_object('type', 'record_id', 'value', e->>'record_id')) end write
         from jsonb_array_elements(live) e
         cross join lateral (
           select exists (
@@ -756,10 +761,10 @@ begin
       end if;
       -- Recheck the same policy-scoped images under apply's canonical locks
       -- before committing the draft receipt or clearing the overlay.
-      if jsonb_array_length(live) > 0 then
-        images := kernel_work_canonical_map(request, session, live);
+      if jsonb_array_length(published) > 0 then
+        images := kernel_work_canonical_map(request, session, published);
         if exists (
-          select 1 from jsonb_array_elements(live) e
+          select 1 from jsonb_array_elements(published) e
           where kernel_work_canonical_image(images->(jsonb_build_array(e->>'model_id', e->>'record_id')::text), e)->'version_id'
             is distinct from versions->((e->>'model_id') || ':' || (e->>'record_id'))
         ) then
@@ -802,6 +807,8 @@ begin
       session := jsonb_set(session, '{threads}', kernel_work_resolve_save_requests(session->'threads'));
       delete from work_session_record w
       where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id;
+      delete from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id;
       delete from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
     else
