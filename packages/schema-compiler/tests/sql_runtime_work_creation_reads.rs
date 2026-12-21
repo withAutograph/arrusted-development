@@ -775,3 +775,24 @@ fn direct_stage_rechecks_fields_already_on_the_creation_after_grants_change() {
     );
     assert_eq!(stored_work(&mut f), before);
 }
+
+#[test]
+fn direct_stage_has_no_receipt_replay_for_private_or_mixed_edits() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let before = stored_work(&mut f);
+    for changes in [
+        vec![creation_score_change(NEW, "8")],
+        vec![
+            creation_score_change(NEW, "8"),
+            creation_score_change(RECORD, "12"),
+        ],
+    ] {
+        let request = json!({"operation":"stage","changes":changes,"request_id":"not-a-receipt","expected_revision":1});
+        for _ in 0..2 {
+            assert_error(&f.work(request.clone()), "contract_validation_failed");
+        }
+    }
+    assert_eq!(stored_work(&mut f), before);
+}

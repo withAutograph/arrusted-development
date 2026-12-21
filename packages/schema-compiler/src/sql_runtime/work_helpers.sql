@@ -167,6 +167,8 @@ begin
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
+      -- Only direct stage can edit a private record here. A stored marker,
+      -- never a version supplied by a caller, identifies the new record.
       select t.*, ($12 and exists (
         select 1 from work_session_creation n
         where n.app_id=$2 and n.customer_id=$3 and n.session_id=$9
@@ -292,7 +294,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    session ? 'editing_creations';
+    coalesce(request->>'operation' = 'stage', false);
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;
@@ -602,7 +604,6 @@ declare
   grants jsonb;
   issues jsonb;
   draft_kept jsonb;
-  editing_creations boolean;
   published_edits jsonb;
   candidate_fields jsonb;
   candidate record;
@@ -613,14 +614,7 @@ begin
   ) then
     raise exception 'contract_validation_failed: invalid staged change';
   end if;
-  -- Only stored creations can use a candidate instead of a published row.
-  -- Never trust a client-supplied version or a flag on a change.
-  editing_creations := request->>'operation' = 'stage' and exists (
-    select 1 from work_session_creation n
-    where n.app_id=request->>'app_id' and n.customer_id=request->>'customer_id' and n.session_id=work_id
-  );
-  images := kernel_work_canonical_map(request, case when editing_creations
-    then session || '{"editing_creations":true}'::jsonb else session end, changes);
+  images := kernel_work_canonical_map(request, session, changes);
   -- The last change to a target wins. Each change carries its field definition
   -- and canonical image; a rule skips targets holding another entry.
   with latest as (
@@ -718,7 +712,7 @@ begin
   policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
   if policy is not null and policy <> 'null'::jsonb then
     published_edits := prepared;
-    if editing_creations then
+    if prepared @> '[{"canonical":{"version_id":null}}]'::jsonb then
       select coalesce(jsonb_agg(p),'[]') into published_edits from jsonb_array_elements(prepared) p
       where p#>'{canonical,version_id}' <> 'null'::jsonb;
       -- A private record will be one create. Check its fields together, including
