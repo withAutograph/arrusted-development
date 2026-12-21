@@ -186,7 +186,7 @@ begin
   end if;
   if work_state is not null then
     work_owner := kernel_work_actor(request);
-    select s.as_of::text into work_as_of from work_session s
+    select to_char(s.as_of, 'YYYY-MM-DD') into work_as_of from work_session s
     where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id'
       and s.id = (work_state->>'session_id')::uuid and s.owner_id = work_owner;
     if not found then raise exception 'authorization_denied: session is unavailable'; end if;

@@ -173,6 +173,13 @@ begin
       ) then
         raise exception 'revision_conflict: cannot duplicate a session with staged deletions';
       end if;
+      if exists (
+        select 1 from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
+          and c.session_id = (request->>'source_session_id')::uuid
+      ) then
+        raise exception 'revision_conflict: cannot duplicate a session with staged creations';
+      end if;
       -- Copied entries belong to no thread and no agent turn of the copy.
       insert into work_session_record(app_id, customer_id, session_id, model_id, record_id, field_id, value, baseline, base_version,
         source, actor_id, author_principal, author_kind, rule_id, thread_id, turn_id, replaced, note, created_at, updated_at)
@@ -197,12 +204,39 @@ begin
         and (op = 'save_request'
           or (op = 'save' and request->'include_deletions' is distinct from 'true'::jsonb)
           or (op = 'update' and request->'patch' ? 'as_of'
-              and request#>>'{patch,as_of}' is distinct from stored.as_of::text)
+              and request#>>'{patch,as_of}' is distinct from to_char(stored.as_of, 'YYYY-MM-DD'))
           or ((not agent or d.author_principal = session_user::text) and (
             (op = 'discard_source' and d.source = request->>'source')
             or (op = 'discard_turn' and d.turn_id = kernel_work_uuid(request->>'turn_id')))))
     ) then
       raise exception 'revision_conflict: undo staged deletions before %', op;
+    end if;
+    -- A creation belongs to its original session and date. Existing Save
+    -- paths handle only published targets, even if all initial fields are empty.
+    if (op in ('save', 'save_request') or
+        (op = 'update' and request->'patch' ? 'as_of'
+          and request#>>'{patch,as_of}' is distinct from to_char(stored.as_of, 'YYYY-MM-DD')))
+      and exists (
+        select 1 from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+      ) then
+      raise exception 'revision_conflict: undo staged creations before %', op;
+    end if;
+    -- The record and its individual fields can have different authors.
+    if op in ('discard_source', 'discard_turn') and exists (
+      select 1 from (
+        select source, turn_id, author_kind, author_principal from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        union all
+        select source, turn_id, author_kind, author_principal from work_session_record w
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and w.base_version is null
+      ) part
+      where (not agent or (part.author_kind = 'agent' and part.author_principal = session_user::text))
+        and ((op = 'discard_source' and part.source = request->>'source')
+          or (op = 'discard_turn' and part.turn_id = kernel_work_uuid(request->>'turn_id')))
+    ) then
+      raise exception 'revision_conflict: undo staged creations before %', op;
     end if;
     case op
     when 'update' then
@@ -228,7 +262,7 @@ begin
       -- A new as-of re-reads the session at that date: every rule re-runs, and
       -- staged entries stay as they are; entries whose record moved since
       -- they were staged read as stale and are confirmed at Save.
-      if patch ? 'as_of' and patch->>'as_of' is distinct from stored.as_of::text then
+      if patch ? 'as_of' and patch->>'as_of' is distinct from to_char(stored.as_of, 'YYYY-MM-DD') then
         -- Rule queries read the overlay at the session's stored date.
         update work_session s set as_of = (patch->>'as_of')::date
         where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;
