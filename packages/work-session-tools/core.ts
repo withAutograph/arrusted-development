@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import type { FieldHistoryEntry } from "@contracts";
+import type { FieldHistoryEntry, FieldValue } from "@contracts";
 import {
   createDataClient,
+  readWorkCreations,
   readWorkDeletions,
   type DataContext,
   type DataDefinition,
@@ -50,6 +51,7 @@ export type WorkSessionToolId =
   | "describe_workspace"
   | "read_entries"
   | "read_deletions"
+  | "read_creations"
   | "find_records"
   | "aggregate"
   | "field_options"
@@ -59,6 +61,8 @@ export type WorkSessionToolId =
   | "stage_changes"
   | "stage_delete"
   | "unstage_delete"
+  | "stage_create"
+  | "unstage_create"
   | "unstage"
   | "discard_mine"
   | "revert_turn"
@@ -272,6 +276,14 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     inputSchema: schema.object(schema.sessionOnly, ["session_id"]),
   },
   {
+    id: "read_creations",
+    label: "Checking pending creations",
+    capability: read,
+    description:
+      "List private staged creations, including blank records, and the session revision. Check alongside read_entries when resuming work.",
+    inputSchema: schema.object(schema.sessionOnly, ["session_id"]),
+  },
+  {
     id: "find_records",
     label: "Finding records",
     capability: read,
@@ -468,6 +480,38 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     ]),
   },
   {
+    id: "stage_create",
+    label: "Staging a new record",
+    capability: proposal,
+    description:
+      "Stage one new record privately in this session at its as-of date. Enter initial values by column header. Omit unset columns or pass an empty list when allowed. Use the latest observed revision. A note requires initial values. The result identifies the record and revision. Check read_creations for current pending status. The person reviews and Saves from Unsaved changes.",
+    inputSchema: guarded(
+      {
+        model: schema.model,
+        values: {
+          type: "array",
+          items: schema.object({ column: schema.column, value: schema.cellValue }, [
+            "column",
+            "value",
+          ]),
+        },
+        note: { type: "string", maxLength: 200 },
+      },
+      ["model", "values"],
+    ),
+  },
+  {
+    id: "unstage_create",
+    label: "Undoing a pending creation",
+    capability: proposal,
+    description:
+      "Undo one creation you staged, using the latest observed session revision. The kernel preserves other authors' work and checks pending links.",
+    inputSchema: guarded({ model: schema.model, record_id: schema.recordId }, [
+      "model",
+      "record_id",
+    ]),
+  },
+  {
     id: "unstage",
     label: "Removing a staged change",
     capability: proposal,
@@ -483,7 +527,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Discarding my changes",
     capability: proposal,
     description:
-      "Discard your staged edits. First undo your pending record deletions with unstage_delete.",
+      "Discard your staged edits. First undo your pending creations and deletions with unstage_create and unstage_delete.",
     inputSchema: editing({}, []),
   },
   {
@@ -491,7 +535,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Reverting a turn",
     capability: proposal,
     description:
-      "Remove your changes from one turn (turn_id from read_entries). First undo any pending deletions from that turn with unstage_delete.",
+      "Remove your changes from one turn (turn_id from read_entries). First undo pending creations and deletions from that turn with unstage_create and unstage_delete.",
     inputSchema: editing({ turn_id: { type: "string" } }, ["turn_id"]),
   },
   {
@@ -584,7 +628,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Asking to Save",
     capability: proposal,
     description:
-      "Ask the person to Save staged field changes. If there are pending deletions, instead direct them to Unsaved changes to inspect and Save. They see your reason on the Save bar and answer Save or Not now. A new request replaces an open one; describe_workspace shows the open request.",
+      "Ask the person to Save staged field changes. If there are pending creations or deletions, instead direct them to Unsaved changes to inspect and Save. They see your reason on the Save bar and answer Save or Not now. A new request replaces an open one; describe_workspace shows the open request.",
     inputSchema: guarded(
       {
         reason: {
@@ -719,7 +763,7 @@ export function workSessionRequestId(
 ): string {
   return `agent:${digest("request", conversationId, callId, tool).toString("base64url")}`;
 }
-/** A UUID derived from the call, so a retried create names the same thread or rule. */
+/** A UUID derived from the call, so a retried create names the same subject. */
 export function mintedId(conversationId: string, callId: string | number, purpose: string): string {
   const bytes = digest("minted", conversationId, callId, purpose);
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
@@ -1184,6 +1228,27 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           })),
         };
       }
+      case "read_creations": {
+        const { revision, creations } = await readWorkCreations(
+          call.context,
+          definition.schemaVersion,
+          text(args, "session_id"),
+        );
+        return {
+          revision,
+          creations: creations.map(
+            ({ model_id, record_id, as_of, source, author_kind, turn_id, created_at }) => ({
+              model: labels.modelLabel(model_id),
+              record_id,
+              as_of,
+              source,
+              author_kind,
+              ...(turn_id === undefined ? {} : { turn_id }),
+              created_at,
+            }),
+          ),
+        };
+      }
       case "find_records": {
         const model = labels.model(text(args, "model"));
         const sessionId = text(args, "session_id");
@@ -1392,6 +1457,39 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
         // An absent target fails. Only a replay after restaging returns an empty removal list.
         return { revision: result.revision, pending_deletion: result.removed.length === 0 };
       }
+      case "stage_create": {
+        const model = labels.model(text(args, "model"));
+        const note = optionalText(args, "note");
+        const values = new Map<string, FieldValue>();
+        for (const item of list(args, "values")) {
+          const input = record(item, "initial value");
+          const column = text(input, "column");
+          const field = labels.field(model, column);
+          if (values.has(field.id)) fail(`duplicate initial value for ${column}`);
+          if (!Object.hasOwn(input, "value")) fail(`initial value is missing for ${column}`);
+          const value = encodeCell(labels, field, input.value);
+          if (value === null) fail(`omit unset column ${column} from initial values`);
+          else values.set(field.id, value);
+        }
+        if (note !== undefined && values.size === 0) fail("a note requires initial values");
+        const recordId = mintedId(call.conversationId, call.callId, "record");
+        const { revision } = await work.request({
+          operation: "stage_create",
+          ...guard(),
+          model_id: model.id,
+          record_id: recordId,
+          values: Object.fromEntries(values),
+          ...(note === undefined ? {} : { note }),
+        });
+        return { revision, record_id: recordId };
+      }
+      case "unstage_create":
+        return await work.request({
+          operation: "unstage_create",
+          ...guard(),
+          model_id: labels.model(text(args, "model")).id,
+          record_id: text(args, "record_id"),
+        });
       case "unstage":
         return views.touched(
           await work.request({

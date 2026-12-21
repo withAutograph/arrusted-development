@@ -21,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { chromium, type Page } from "playwright";
+import { authorize, register } from "../../packages/auth/__tests__/agent-grant-fixture";
 import {
   detectHostCliTarget,
   packArrustedPackage,
@@ -188,8 +189,8 @@ function installFirstRunTarballs(
   runClean("bun", ["install"], { cwd: directory });
 }
 
-// Run inside the external consumer so the fixture exercises the installed runtime.
-const reviewFixture = `
+// Run inside the external consumer so the fixtures exercise the installed runtime.
+const notebookRuntime = `
 import { randomUUID } from "node:crypto";
 import { createGeneratedAppRuntime } from "arrusted/server";
 import { createOperations } from "./.generated/release/data-operations";
@@ -200,6 +201,9 @@ const runtime = createGeneratedAppRuntime({
   appId: "notebook",
   customerId: "notebook",
 });
+`;
+
+const reviewFixture = `${notebookRuntime}
 try {
   const actorId = process.env.REVIEW_OWNER_ID;
   const context = runtime.dataContext({
@@ -246,16 +250,37 @@ try {
 }
 `;
 
+const publishedNoteFixture = `${notebookRuntime}
+try {
+  const context = runtime.dataContext({
+    actorId: process.env.REVIEW_OWNER_ID,
+    sourceKind: "user",
+    authorize: async () => {},
+  });
+  const notes = await createOperations(context).note.list({
+    asOf: process.env.NOTE_AS_OF,
+    select: ["id", "title", "body"],
+  });
+  process.stdout.write(JSON.stringify(notes.find((note) => note.id === process.env.NOTE_ID) ?? null));
+} finally {
+  await runtime.close();
+}
+`;
+
+async function notebookOwnerId(page: Page, email: string) {
+  const response = await page.request.get(new URL("/api/auth/get-session", page.url()).href);
+  expect(response.ok()).toBe(true);
+  const { user } = (await response.json()) as { user?: { id: string; email: string } };
+  if (!user?.id || user.email !== email) throw new Error("Expected the signed-in Notebook owner.");
+  return user.id;
+}
+
 async function verifyReviewLifecycle(
   page: Page,
   email: string,
   seedReview: (actorId: string) => void,
 ): Promise<void> {
-  const response = await page.request.get(new URL("/api/auth/get-session", page.url()).href);
-  expect(response.ok()).toBe(true);
-  const { user } = (await response.json()) as { user?: { id: string; email: string } };
-  if (!user?.id || user.email !== email) throw new Error("Expected the signed-in Notebook owner.");
-  seedReview(user.id);
+  seedReview(await notebookOwnerId(page, email));
 
   await page.reload();
   await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
@@ -348,12 +373,201 @@ async function previewNote(page: Page, title: string) {
   return preview;
 }
 
+async function verifyPackedCreation(
+  page: Page,
+  origin: string,
+  ownerId: string,
+  publishedNote: (ownerId: string, asOf: string, recordId: string) => unknown,
+) {
+  const resource = new URL("/notebook/api/mcp", origin);
+  const redirectUri = "http://localhost:33418/callback";
+  const realm = {
+    auth: {
+      async handler(request: Request) {
+        const target = new URL(request.url);
+        const headers = new Headers(request.headers);
+        if (headers.has("origin")) headers.set("origin", origin);
+        return fetch(new URL(target.pathname + target.search, origin), {
+          method: request.method,
+          headers,
+          body: request.body === null ? undefined : await request.text(),
+          redirect: "manual",
+        });
+      },
+    },
+  };
+  const registration = await register(realm, {
+    client_name: "Packed Notebook test",
+    redirect_uris: [redirectUri],
+  });
+  expect(registration.response.status).toBe(201);
+  const clientId = registration.json?.client_id;
+  if (typeof clientId !== "string") throw new Error("OAuth did not register the test client");
+  const cookie = (await page.context().cookies(origin))
+    .map(({ name, value }) => `${name}=${value}`)
+    .join("; ");
+  const grant = await authorize(realm, {
+    clientId,
+    cookie,
+    organizationId: "notebook",
+    redirectUri,
+    resource: resource.href,
+  });
+  expect(grant.token?.response.status).toBe(200);
+  const token = grant.token?.json?.access_token;
+  if (typeof token !== "string") throw new Error("OAuth did not issue a work-session token");
+
+  const sessionId = new URL(page.url()).pathname.split("/").at(-1);
+  if (!sessionId) throw new Error("The Notebook Canvas has no session ID");
+  // Legacy Streamable HTTP is stateless. Give the host one stable MCP session
+  // header so replaying a JSON-RPC ID addresses the same work-session receipt.
+  let mcpSessionId: string = randomUUID();
+  type RpcResult = { tools?: { name: string }[]; isError?: boolean; content?: { text: string }[] };
+  async function rpc(id: number | null, method: string, params: unknown) {
+    const result = await fetch(resource, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": mcpSessionId,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    expect(result.ok, `${method} returned HTTP ${result.status}`).toBe(true);
+    mcpSessionId = result.headers.get("mcp-session-id") ?? mcpSessionId;
+    if (id === null) return;
+    const body = await result.text();
+    const json = body.trimStart().startsWith("{")
+      ? body
+      : body
+          .split("\n")
+          .find((line) => line.startsWith("data:"))
+          ?.slice(5);
+    if (!json) throw new Error(`No JSON-RPC response for ${method}`);
+    const envelope = JSON.parse(json) as { id: number; error?: unknown; result?: RpcResult };
+    expect(envelope.id).toBe(id);
+    expect(envelope.error).toBeUndefined();
+    return envelope.result;
+  }
+  async function tool<T>(id: number, name: string, args: Record<string, unknown> = {}) {
+    const result = await rpc(id, "tools/call", {
+      name,
+      arguments: { session_id: sessionId, ...args },
+    });
+    expect(result?.isError, `${name}: ${JSON.stringify(result?.content)}`).not.toBe(true);
+    const text = result?.content?.[0]?.text;
+    if (!text) throw new Error(`Missing response from ${name}`);
+    return JSON.parse(text) as T;
+  }
+  await rpc(1, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "packed-notebook", version: "1.0.0" },
+  });
+  await rpc(null, "notifications/initialized", {});
+  const tools = (await rpc(2, "tools/list", {}))?.tools?.map(({ name }) => name);
+  expect(tools).toEqual(
+    expect.arrayContaining(["read_creations", "stage_create", "unstage_create"]),
+  );
+  expect(tools?.filter((name) => /submit|approve|publish/u.test(name))).toEqual([]);
+
+  type Creation = { record_id: string; as_of: string };
+  type Pending = { revision: number; creations: Creation[] };
+  type Staged = { revision: number; record_id: string };
+  const model = "Note";
+  const body = "Synthetic content prepared in the Canvas";
+  const draftArgs = (title: string, expected_revision: number) => ({
+    model,
+    expected_revision,
+    values: [
+      { column: "Title", value: title },
+      { column: "Body", value: body },
+    ],
+  });
+  const initial = await tool<Pending>(10, "read_creations");
+  expect(initial.creations).toEqual([]);
+  const firstArgs = draftArgs("Note undone by the agent", initial.revision);
+  const first = await tool<Staged>(11, "stage_create", firstArgs);
+  expect(first.record_id).toMatch(/^[0-9a-f-]{36}$/u);
+  expect(first.revision).toBe(initial.revision + 1);
+  expect(await tool<Staged>(11, "stage_create", firstArgs)).toEqual(first);
+  expect(await tool<Pending>(12, "read_creations")).toMatchObject({
+    revision: first.revision,
+    creations: [{ model, record_id: first.record_id, source: "agent", author_kind: "agent" }],
+  });
+  const undone = await tool<{ revision: number }>(13, "unstage_create", {
+    model,
+    record_id: first.record_id,
+    expected_revision: first.revision,
+  });
+  expect((await tool<Staged>(11, "stage_create", firstArgs)).record_id).toBe(first.record_id);
+  expect(await tool<Pending>(14, "read_creations")).toEqual({
+    revision: undone.revision,
+    creations: [],
+  });
+
+  const titleCell = (title: string) => page.getByRole("gridcell").filter({ hasText: title });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const pendingList = page.getByRole("list", { name: "Pending creations" });
+  const undoTitle = "Note undone in the Canvas";
+  const browserUndo = await tool<Staged>(15, "stage_create", draftArgs(undoTitle, undone.revision));
+  expect(browserUndo.record_id).not.toBe(first.record_id);
+  await page.reload();
+  await titleCell(undoTitle).waitFor();
+  await button("Unsaved changes, 3").click();
+  await page.getByRole("heading", { name: "Create record", exact: true }).waitFor();
+  await pendingList.getByText(undoTitle, { exact: true }).waitFor();
+  await pendingList
+    .getByRole("button", { name: `Undo creation for ${undoTitle} (${browserUndo.record_id})` })
+    .click();
+  await pendingList.waitFor({ state: "hidden" });
+  await titleCell(undoTitle).waitFor({ state: "hidden" });
+  const afterUndo = await tool<Pending>(16, "read_creations");
+  expect(afterUndo.creations).toEqual([]);
+
+  const title = "Note prepared by the agent";
+  const final = await tool<Staged>(17, "stage_create", draftArgs(title, afterUndo.revision));
+  const pending = await tool<Pending>(18, "read_creations");
+  expect(pending.revision).toBe(final.revision);
+  expect(pending.creations.map(({ record_id }) => record_id)).toEqual([final.record_id]);
+  const asOf = pending.creations[0]!.as_of;
+  expect(publishedNote(ownerId, asOf, final.record_id)).toBeNull();
+  await page.reload();
+  await titleCell(title).waitFor();
+  await button("Save 3 changes").click();
+  await pendingList.getByText(title, { exact: true }).waitFor();
+  await button("Save 3 changes").click();
+  await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+  const review = page.locator("[data-review-surface]");
+  await review.locator(`[data-record-cell="${final.record_id}"]`).first().waitFor();
+  await review.getByText(title, { exact: true }).first().waitFor();
+  await review.getByText(body, { exact: true }).first().waitFor();
+  expect(publishedNote(ownerId, asOf, final.record_id)).toBeNull();
+  expect((await tool<Pending>(19, "read_creations")).creations).toEqual([]);
+  await button("Approve draft").click();
+  await button("Confirm approve").click();
+  await page.getByText("Drafts (0)", { exact: true }).filter({ visible: true }).waitFor();
+  expect(publishedNote(ownerId, asOf, final.record_id)).toMatchObject({
+    id: final.record_id,
+    title,
+    body,
+  });
+  await page.getByRole("radio", { name: "Work", exact: true }).click();
+  await page.reload();
+  await page.getByRole("checkbox", { name: "Show drafts" }).uncheck();
+  await titleCell(title).waitFor();
+}
+
 async function verifyFirstRun(
   origin: string,
   email: string,
   password: string,
   teammate: { email: string; password: string; setRole: (role: "approver" | "viewer") => void },
   seedReview: (actorId: string) => void,
+  publishedNote: Parameters<typeof verifyPackedCreation>[3],
 ): Promise<void> {
   const browser = await chromium.launch({ channel: firstRunBrowser });
   try {
@@ -408,6 +622,7 @@ async function verifyFirstRun(
     await page.reload();
     await titleCell(updated).waitFor();
     expect(await titleCell(original).count()).toBe(0);
+    await verifyPackedCreation(page, origin, await notebookOwnerId(page, email), publishedNote);
 
     const teammatePage = await newPage();
     await signInToNotebook(teammatePage, origin, teammate.email, teammate.password);
@@ -1677,12 +1892,30 @@ browserSuite(
           }),
         });
         expect(await signUp.json()).toMatchObject({ code: "EMAIL_PASSWORD_SIGN_UP_DISABLED" });
-        await verifyFirstRun(origin, email, password, teammate, (actorId) => {
-          runClean("bun", ["-e", reviewFixture], {
-            cwd: notebook,
-            env: { ...runtimeEnv, REVIEW_OWNER_ID: actorId },
-          });
-        });
+        await verifyFirstRun(
+          origin,
+          email,
+          password,
+          teammate,
+          (actorId) => {
+            runClean("bun", ["-e", reviewFixture], {
+              cwd: notebook,
+              env: { ...runtimeEnv, REVIEW_OWNER_ID: actorId },
+            });
+          },
+          (actorId, asOf, recordId) =>
+            JSON.parse(
+              runClean("bun", ["-e", publishedNoteFixture], {
+                cwd: notebook,
+                env: {
+                  ...runtimeEnv,
+                  REVIEW_OWNER_ID: actorId,
+                  NOTE_AS_OF: asOf,
+                  NOTE_ID: recordId,
+                },
+              }),
+            ),
+        );
       } finally {
         if (server.exitCode === null && server.signalCode === null) {
           const stopped = once(server, "exit");

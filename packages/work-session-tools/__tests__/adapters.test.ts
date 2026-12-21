@@ -52,6 +52,26 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
         name === "stage_delete" ? [...required, "note"].toSorted() : required,
       );
     }
+    const readCreations = tools.find((tool) => tool.name === "read_creations")!;
+    expect(readCreations.annotations?.readOnlyHint).toBe(true);
+    expect(readCreations.inputSchema.required).toEqual(["session_id"]);
+    const stageCreate = tools.find((tool) => tool.name === "stage_create")!;
+    expect(stageCreate.annotations?.readOnlyHint).toBe(false);
+    expect(stageCreate.inputSchema.required?.toSorted()).toEqual([
+      "expected_revision",
+      "model",
+      "session_id",
+      "values",
+    ]);
+    expect(stageCreate.inputSchema.properties).not.toHaveProperty("record_id");
+    const undoCreation = tools.find((tool) => tool.name === "unstage_create")!;
+    expect(undoCreation.annotations?.readOnlyHint).toBe(false);
+    expect(undoCreation.inputSchema.required?.toSorted()).toEqual([
+      "expected_revision",
+      "model",
+      "record_id",
+      "session_id",
+    ]);
     for (const name of ["describe_workspace", "find_records", "aggregate"]) {
       const tool = tools.find((tool) => tool.name === name)!;
       expect(tool.description).toContain("pending drafts");
@@ -168,6 +188,7 @@ const validInputs: Record<string, [Record<string, unknown>, string | null]> = {
     "entries",
   ],
   read_deletions: [{ session_id: sessionId }, "get"],
+  read_creations: [{ session_id: sessionId }, "get"],
   find_records: [
     {
       session_id: sessionId,
@@ -220,6 +241,19 @@ const validInputs: Record<string, [Record<string, unknown>, string | null]> = {
   unstage_delete: [
     { session_id: sessionId, expected_revision: 3, model: "Item", record_id: recordId },
     "unstage_delete",
+  ],
+  stage_create: [
+    {
+      session_id: sessionId,
+      expected_revision: 3,
+      model: "Item",
+      values: [{ column: "Owner", value: "Pat" }],
+    },
+    "stage_create",
+  ],
+  unstage_create: [
+    { session_id: sessionId, expected_revision: 3, model: "Item", record_id: recordId },
+    "unstage_create",
   ],
   unstage: [
     {
@@ -338,6 +372,9 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
         return { revision: 4, deletion };
       case "unstage_delete":
         return { revision: 4, removed: [{ model_id: "item", record_id: recordId }] };
+      case "stage_create":
+      case "unstage_create":
+        return { revision: 4 };
       case "create":
         return { revision: 1, session_id: input.session_id };
       case "save_request":
