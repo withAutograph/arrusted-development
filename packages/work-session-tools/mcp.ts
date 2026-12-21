@@ -7,7 +7,7 @@ import {
   type WorkTarget,
 } from "@autograph/generated-app-runtime/data";
 import { z } from "zod";
-import { createSessionInputSchema, createWorkSessionToolCore } from "./core";
+import { createSessionInputSchema, createWorkSessionToolCore, requiresSubmission } from "./core";
 import { maxImportBytes, maxImportRows } from "./import/csv";
 
 /** An already verified agent: the route authenticates the user before building this. */
@@ -22,6 +22,8 @@ export type WorkSessionMcpInput = {
   conversationId: string;
   /** Verified caller identity for keyed session creation across connections. */
   createSessionRetryScope?: string;
+  /** Expose draft tools only on a verified connection with submission authority. */
+  canSubmitDraft?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
   contextForTurn: (turnId: string) => DataContext;
   server?: { name: string; version: string };
@@ -50,7 +52,7 @@ export type WorkSessionMcpCanvas = {
 export const CANVAS_RESOURCE_URI = "ui://autograph/canvas";
 
 export const WORK_SESSION_MCP_INSTRUCTIONS =
-  "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. For one new record in the session, use stage_create, then use its record ID to stage further edits. A human reviews the staged changes and Saves. With private creations or deletions, direct them to Unsaved changes. For field edits alone you may use request_save. propose_records and import_csv only prepare JSON proposals for the web Canvas. They do not save or stage records. Name models and columns as describe_workspace does. Field edits, unstaging fields, discarding edits, the as-of date and the canvas layout are last-write-wins and take no revision. For whole-record creations, deletions, Undo and other guarded changes, pass the latest observed session revision. On revision_conflict, re-read the affected changes and retry with the new revision only if the intended action still applies.";
+  "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. For one new record in the session, use stage_create, then use its record ID to stage further edits. When asked to submit your own staged work for Review, use submit_draft if available. Choose a unique request_key before submitting and retain it. If the reply is lost, check submission_outcome or retry with the same key and original revision. Never use a fresh key to retry. For mixed work or when submission is unavailable, ask the person to Save from Unsaved changes. For field edits alone you may also use request_save. propose_records and import_csv only prepare JSON proposals for the web Canvas. They do not save or stage records. Name models and columns as describe_workspace does. Field edits, unstaging fields, discarding edits, the as-of date and the canvas layout are last-write-wins and take no revision. For whole-record creations, deletions, Undo and other guarded changes, pass the latest observed session revision. On revision_conflict, re-read the affected changes and retry with the new revision only if the intended action still applies.";
 /** The instructions' sentence when the server shows the canvas in the chat. */
 export const OPEN_CANVAS_INSTRUCTION =
   "Call open_canvas when the person wants to see or continue working in a session. For batch or CSV imports, prefer open_importer. Preload rows and a mapping for the person to preview and save. If the chat cannot display the importer, offer a web Canvas proposal instead.";
@@ -158,6 +160,11 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
   );
   if (input.canvas !== undefined) registerCanvas(server, input, input.canvas);
   for (const spec of core.tools) {
+    if (
+      (!input.createSessionRetryScope || input.canSubmitDraft !== true) &&
+      requiresSubmission(spec.id)
+    )
+      continue;
     server.registerTool(
       spec.id,
       {

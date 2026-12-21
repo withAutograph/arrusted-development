@@ -167,6 +167,7 @@ function appData(
           definition: app.definition,
           grant: {
             grantId: grant.grantId,
+            canSubmitDraft: true,
             actorId: grant.actorId,
             organizationId: grant.customerId,
           },
@@ -836,10 +837,16 @@ async function roundTrip(app: InstalledApp) {
   });
   await rpc(null, "notifications/initialized", {});
   const tools = (await rpc(2, "tools/list", {}))?.result?.tools?.map((t) => t.name) ?? [];
-  for (const name of ["stage_changes", "read_deletions", "stage_delete", "unstage_delete"])
+  for (const name of [
+    "stage_changes",
+    "read_deletions",
+    "stage_delete",
+    "unstage_delete",
+    "submit_draft",
+    "submission_outcome",
+  ])
     assert.ok(tools.includes(name), JSON.stringify(tools));
-  // No tool saves, publishes, approves, reverts a draft, changes a setting or
-  // writes canonically; `request_save` only asks the person to Save.
+  // Submission creates a draft. Publishing and approval stay separate.
   for (const name of tools.filter((tool) => tool !== "request_save"))
     assert.doesNotMatch(
       name,
