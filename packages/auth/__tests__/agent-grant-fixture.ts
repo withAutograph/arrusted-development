@@ -98,6 +98,8 @@ export async function authorize(
     promptConsent?: boolean;
     /** Stop at the consent page without accepting it. */
     stopAtConsent?: boolean;
+    /** Exercise the rendered consent page and return its callback URL. */
+    consentInBrowser?: (url: string) => Promise<string>;
     /** Exchange the code without a PKCE verifier. */
     omitVerifier?: boolean;
     /** Return the authorization code without exchanging it. */
@@ -141,11 +143,15 @@ export async function authorize(
   const next = String(continued.json?.url ?? "");
   let codeUrl = next;
   if (next.includes("/auth/oauth/consent") && input.stopAtConsent !== true) {
-    const consent = await call(r, "POST", "/api/auth/oauth2/consent", {
-      cookie: input.cookie,
-      body: { accept: true, oauth_query: signedQuery(next) },
-    });
-    codeUrl = String(consent.json?.url ?? "");
+    if (input.consentInBrowser) {
+      codeUrl = await input.consentInBrowser(next);
+    } else {
+      const consent = await call(r, "POST", "/api/auth/oauth2/consent", {
+        cookie: input.cookie,
+        body: { accept: true, oauth_query: signedQuery(next) },
+      });
+      codeUrl = String(consent.json?.url ?? "");
+    }
   }
   const code = codeUrl.startsWith(redirectUri) ? new URL(codeUrl).searchParams.get("code") : null;
   const token =

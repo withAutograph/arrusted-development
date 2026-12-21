@@ -169,11 +169,18 @@ export const canvas = createCanvasHost({
           verifyRelease,
           grant: {
             grantId: result.grant.grantId,
+            canSubmitDraft: result.grant.canSubmitDraft === true,
             actorId: result.grant.actor.actorId,
             organizationId: result.grant.organizationId,
           },
-          recheck: async () => {
+          recheck: async (capability) => {
             const grant = await getIdentity().grant(result.token, "work_session");
+            if (
+              (capability === "work_session.submit_draft" ||
+                capability === "work_session.submission_outcome") &&
+              !grant.canSubmitDraft
+            )
+              throw new Error("authorization_denied: draft submission permission was removed");
             return canvasRoles(grant.actor.actorId, grant.organizationId);
           },
         });

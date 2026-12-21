@@ -414,7 +414,7 @@ async function verifyPackedCreation(
     resource: resource.href,
   });
   expect(grant.token?.response.status).toBe(200);
-  const token = grant.token?.json?.access_token;
+  let token = grant.token?.json?.access_token;
   if (typeof token !== "string") throw new Error("OAuth did not issue a work-session token");
 
   const sessionId = new URL(page.url()).pathname.split("/").at(-1);
@@ -472,7 +472,9 @@ async function verifyPackedCreation(
   expect(tools).toEqual(
     expect.arrayContaining(["read_creations", "stage_create", "unstage_create"]),
   );
-  expect(tools?.filter((name) => /submit|approve|publish/u.test(name))).toEqual([]);
+  expect(tools).not.toContain("submit_draft");
+  expect(tools).not.toContain("submission_outcome");
+  expect(tools?.filter((name) => /approve|publish/u.test(name))).toEqual([]);
 
   type Creation = { record_id: string; as_of: string };
   type Pending = { revision: number; creations: Creation[] };
@@ -559,6 +561,88 @@ async function verifyPackedCreation(
   await page.reload();
   await page.getByRole("checkbox", { name: "Show drafts" }).uncheck();
   await titleCell(title).waitFor();
+
+  const allowed = await authorize(realm, {
+    clientId,
+    cookie,
+    organizationId: "notebook",
+    redirectUri,
+    resource: resource.href,
+    scope: "work_session work_session_submit offline_access",
+    promptConsent: true,
+    consentInBrowser: async (url) => {
+      const consent = await page.context().newPage();
+      try {
+        await consent.route(redirectUri + "**", (route) => route.fulfill({ body: "Connected" }));
+        await consent.goto(new URL(url, origin).href);
+        await consent
+          .getByText("Submit its own staged changes for Review and check the outcome", {
+            exact: true,
+          })
+          .waitFor();
+        await consent
+          .getByText("Approve drafts", { exact: true })
+          .waitFor();
+        await consent.getByRole("button", { name: "Allow", exact: true }).click();
+        await consent.waitForURL(redirectUri + "**");
+        return consent.url();
+      } finally {
+        await consent.close();
+      }
+    },
+  });
+  expect(allowed.token?.response.status).toBe(200);
+  token = allowed.token?.json?.access_token;
+  if (typeof token !== "string") throw new Error("No submission token");
+  mcpSessionId = randomUUID();
+  await rpc(17, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "packed-notebook", version: "1.0.0" },
+  });
+  await rpc(null, "notifications/initialized", {});
+  const granted = (await rpc(18, "tools/list", {}))?.tools?.map(({ name }) => name);
+  expect(granted).toEqual(expect.arrayContaining(["submit_draft", "submission_outcome"]));
+  expect(granted?.filter((name) => /approve|publish/u.test(name))).toEqual([]);
+  const agentTitle = "Draft submitted by the connected agent";
+  const ready = await tool<Pending>(20, "read_creations");
+  const own = await tool<Staged>(21, "stage_create", draftArgs(agentTitle, ready.revision));
+  const key = { request_key: randomUUID() };
+  const submission = { ...key, expected_revision: own.revision };
+  const receipt = await tool<{ change_set_id: number; submitted_revision: number }>(
+    22,
+    "submit_draft",
+    submission,
+  );
+  expect(receipt.change_set_id).toBeGreaterThan(0);
+  mcpSessionId = randomUUID();
+  await rpc(30, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "reconnected-notebook", version: "1.0.0" },
+  });
+  await rpc(null, "notifications/initialized", {});
+  expect(await tool(31, "submit_draft", submission)).toEqual(receipt);
+  expect(await tool(32, "submission_outcome", key)).toMatchObject({
+    current_change_set_id: receipt.change_set_id,
+    status: "draft",
+    decision_outcome: null,
+  });
+  expect(publishedNote(ownerId, asOf, own.record_id)).toBeNull();
+  await page.reload();
+  await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+  await review.getByText(agentTitle, { exact: true }).first().waitFor();
+  await button("Approve draft").click();
+  await button("Confirm approve").click();
+  await page.getByText("Drafts (0)", { exact: true }).filter({ visible: true }).waitFor();
+  expect(await tool(33, "submission_outcome", key)).toMatchObject({
+    current_change_set_id: receipt.change_set_id,
+    decision_outcome: "approved",
+  });
+  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
+  await page.getByRole("radio", { name: "Work", exact: true }).click();
+  await page.reload();
+  await titleCell(agentTitle).waitFor();
 }
 
 async function verifyFirstRun(
@@ -573,7 +657,8 @@ async function verifyFirstRun(
   try {
     const failures: string[] = [];
     const newPage = async () => {
-      const page = await browser.newPage({ viewport: { width: 1450, height: 940 } });
+      const context = await browser.newContext({ viewport: { width: 1450, height: 940 } });
+      const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       page.on("pageerror", (error) => failures.push(error.message));
       page.on("response", (response) => {
