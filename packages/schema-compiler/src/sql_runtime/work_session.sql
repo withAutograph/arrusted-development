@@ -286,6 +286,12 @@ begin
         if jsonb_typeof(request->'values') is distinct from 'object' then
           raise exception 'contract_validation_failed: creation values must be a field map';
         end if;
+        if exists (
+          select 1 from jsonb_array_elements(schema_json->'models') m
+          where m->>'id' = request->>'model_id' and coalesce(m->>'lifecycle', 'active') <> 'active'
+        ) then
+          raise exception 'contract_validation_failed: retired models cannot accept new records';
+        end if;
         insert into work_session_creation(app_id, customer_id, session_id, model_id, record_id, as_of,
           source, actor_id, author_principal, author_kind, turn_id, created_at)
         values (request->>'app_id', request->>'customer_id', work_id, request->>'model_id',

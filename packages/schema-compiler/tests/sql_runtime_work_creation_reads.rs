@@ -1582,6 +1582,32 @@ fn stage_create_links_and_undo_share_the_same_working_records() {
 }
 
 #[test]
+fn stage_create_rejects_retired_models_even_without_fields() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    f.client
+        .batch_execute(
+            r#"reset session authorization;
+            update schema_revision set schema = jsonb_set(schema, '{models}',
+              (select jsonb_agg(case when m->>'id' = 'item'
+                then m || '{"lifecycle":"retired"}' else m end)
+               from jsonb_array_elements(schema->'models') m))"#,
+        )
+        .unwrap();
+    f.actor("human");
+    let before = stored_work(&mut f);
+    for (id, values) in [("blank", json!({})), ("filled", fields("human", "7"))] {
+        assert_error(
+            &f.work(stage_create_request(NEW, values, 1, id)),
+            "contract_validation_failed",
+        );
+        assert_eq!(stored_work(&mut f), before);
+    }
+}
+
+#[test]
 fn stage_create_empty_row_still_checks_identity_and_grants() {
     let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
