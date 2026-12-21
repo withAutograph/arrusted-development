@@ -1473,8 +1473,10 @@ caller human, and membership still decides for unmarked callers. On every app,
 with or without a declared policy, direct `kernel_request_marked_agent()` guards
 allow a marked caller's work-session mutations (edits are last-write-wins and
 every other mutation's revision and request ID receipt makes it retry-safe) and
-refuse every canonical mutation: canonical apply, draft approval and revert,
-lookup mutation and agent-run recording. An agent's
+refuse direct canonical apply, revert, lookup mutation and direct agent-run
+recording. A permitted `submit_draft` call invokes the internal draft
+writer and records its run atomically. Submission grants no approval
+authority. An agent's
 staged entries, and the outputs of an agent-owned rule restaged by its agent,
 carry the context's turn; request input never sets it, human edits carry none,
 restaging moves an entry to the current turn and duplicate copies none.
@@ -2190,11 +2192,22 @@ required current-binding and atomic replay checks at mutation commit.
 
 ### MCP agent sign-in (OAuth grants)
 
-The realm's Better Auth is the only authorization server for MCP agents
+In the default starter, Better Auth serves as the authorization server for MCP agents
 (issuer `<public origin>/api/auth`), through the maintained `jwt`,
 `@better-auth/oauth-provider` and `@better-auth/cimd` plugins. Each enrolled
-app is one protected resource, `<public origin>/<appId>/api/mcp`, with one
-scope, `work_session` (plus `offline_access` for a rotating refresh token).
+app is one protected resource, `<public origin>/<appId>/api/mcp`. The base
+scope is `work_session`. Request `offline_access` for a rotating refresh
+token. Request `work_session_submit` alongside `work_session` to let an
+agent submit its own staged changes for Review and check the result.
+Registration alone grants no submission authority. Existing base-only
+registrations can keep staging. A client whose registration does not allow
+the extra scope needs a scope-aware registration and fresh consent before
+it can submit. The starter verifies both token and current consent on use.
+Submission alone never permits approval. The default provider can separately
+authorize `work_session_submit_all` with `work_session_submit` for instructed
+whole-session submission, and `work_session_approve` with `work_session` for
+instructed approval. The host must also enable and enforce each action. An
+app using another provider can supply verified permissions through its host.
 The trusted composition policy enrolls apps:
 `PLATFORM_GATEWAY_PROTECTED_APPLICATIONS` (or `agentAppIds`). The plugins'
 tables are always part of the realm schema and its runtime privileges, so the
@@ -2274,6 +2287,29 @@ realm origin is not configured, the MCP route answers 503 (no challenge). The
 conversation identity is the grant id plus the MCP session; each tool call is
 its own turn. `mise //apps/comp-canvas:mcp:local` proves the flow locally with
 a real MCP client.
+
+### Connected staging and submission
+
+To create one record in a private session, call `stage_create` with the
+observed revision, model and initial values. Use its record ID for later
+edits. Check `read_creations` alongside `read_entries` and `read_deletions`
+when resuming. A creation receipt identifies the original operation even if
+someone later used Undo. Use `unstage_create` with the current revision to
+remove a pending creation. A person can inspect all changes and Save from
+Unsaved changes in Canvas.
+
+A custom host can set `grant.canSubmitDraft` in `createCanvasAgentSession`
+for a verified connection. Recheck the current grant on every call, including
+`work_session.submit_draft` and `work_session.submission_outcome`. Omit the
+flag for staging-only connections. The grant ID alone enables neither tool.
+
+Before calling `submit_draft`, choose and retain a unique `request_key` of
+1 to 128 characters. Pass the session ID and observed revision. If the reply
+is lost, check `submission_outcome` with the same session and key, or retry
+the original submission unchanged. The key survives an MCP reconnect under
+the same grant. A new grant cannot recover another connection's receipt.
+Keep the original draft ID distinct from the latest replacement ID. A missing
+result does not justify submitting again under a fresh key.
 
 ### The canvas in a chat (device sign-in and canvas API)
 
