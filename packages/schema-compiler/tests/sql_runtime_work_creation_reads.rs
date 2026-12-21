@@ -409,6 +409,304 @@ fn stored_work(f: &mut Fixture) -> Value {
     snapshot
 }
 
+fn undo_creation_request(record: &str, expected_revision: i64, request_id: &str) -> Value {
+    json!({
+        "operation": "unstage_create",
+        "model_id": "item",
+        "record_id": record,
+        "expected_revision": expected_revision,
+        "request_id": request_id
+    })
+}
+
+#[test]
+fn undo_creation_is_revision_guarded_and_replay_preserves_a_recreated_record() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, json!({}));
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 0, "stale")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    let undo = undo_creation_request(NEW, 1, "undo-creation");
+    let removed = f.work(undo.clone());
+    assert_ok(&removed);
+    assert_eq!(removed["data"], json!({"revision": 2}));
+    let empty = stored_work(&mut f);
+    assert!(empty["creations"].is_null());
+    assert!(empty["entries"].is_null());
+    assert_eq!(empty["changes"], before["changes"]);
+
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "8")],
+    ));
+    let recreated = stored_work(&mut f);
+    let replay = f.work(undo);
+    assert_ok(&replay);
+    assert_eq!(replay["data"], json!({"revision": 3}));
+    assert_error(
+        &f.work(undo_creation_request(NEW, 3, "undo-creation")),
+        "idempotency_conflict",
+    );
+    assert_eq!(stored_work(&mut f), recreated);
+}
+
+#[test]
+fn undo_creation_removes_only_its_private_fields_on_a_published_id_collision() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(RECORD, "12")],
+    ));
+    let published = stored_work(&mut f);
+    seed_creation(
+        &mut f,
+        RECORD,
+        json!({"owner": {"type": "text", "value": "private"}}),
+    );
+
+    assert_ok(&f.work(undo_creation_request(RECORD, 2, "undo-collision")));
+    let after = stored_work(&mut f);
+    assert!(after["creations"].is_null());
+    assert_eq!(after["entries"], published["entries"]);
+    assert_eq!(after["changes"], published["changes"]);
+    let state = f.work(json!({"operation": "get", "include_deletions": true}));
+    assert_ok(&state);
+    assert!(state["data"].get("deletions").is_none());
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work": work, "where": [{"field": "$id", "op": "eq", "value": RECORD}]}),
+    );
+    assert_eq!(rows[0]["record_id"], RECORD);
+    assert_eq!(rows[0]["values"]["score"]["value"], "12");
+    assert!(rows[0]["version_id"].is_string());
+}
+
+fn creation_link(record: &str) -> Value {
+    json!({"type": "relation", "value": {"type": "record_id", "value": record}})
+}
+
+#[test]
+fn undo_creation_refuses_current_and_restorable_incoming_links() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["parent"] = creation_link(NEW);
+    seed_creation(&mut f, NEW, candidate);
+    let incoming = |target| {
+        json!({
+            "model_id": "item",
+            "record_id": RECORD,
+            "field_id": "parent",
+            "value": creation_link(target)
+        })
+    };
+    // A staged relation may use another spelling of the same UUID.
+    let compact = NEW.replace('-', "");
+    assert_ok(&stage_creation_fields(&mut f, &[incoming(&compact)]));
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 2, "current-link")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    f.actor("agent");
+    let staged = stage_creation_fields(&mut f, &[incoming(RECORD)]);
+    assert_ok(&staged);
+    assert_eq!(
+        staged["data"]["entries"][0]["replaced"]["value"],
+        creation_link(&compact)
+    );
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 3, "restorable-link")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    assert_ok(&f.work(json!({
+        "operation": "unstage", "model_id": "item", "record_id": RECORD, "field_id": "parent"
+    })));
+    assert_ok(&f.work(undo_creation_request(NEW, 4, "undo-with-self-link")));
+    let after = stored_work(&mut f);
+    assert!(after["creations"].is_null());
+    assert!(after["entries"].is_null());
+}
+
+#[test]
+fn undo_creation_resolves_the_destination_model_of_a_custom_relation() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, json!({}));
+    // Fixture storage uses normalized definitions and staged typed values.
+    f.client.batch_execute(
+        "reset session authorization;
+         update schema_revision
+         set schema = jsonb_set(schema, '{custom_fields,0}',
+           (schema #> '{custom_fields,0}') ||
+           '{\"field_id\":\"alternate_parent\",\"type\":\"relation\",\"target_model_id\":\"item\"}'::jsonb)"
+    ).unwrap();
+    seed_creation(
+        &mut f,
+        HIDDEN,
+        json!({"alternate_parent": creation_link(NEW)}),
+    );
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 1, "custom-link")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+    // The same UUID on a different model does not point at this creation.
+    f.client
+        .batch_execute(
+            r#"reset session authorization;
+        update schema_revision set schema = jsonb_set(
+          schema, '{custom_fields,0,target_model_id}', '"other"')"#,
+        )
+        .unwrap();
+    f.actor("human");
+    assert_ok(&f.work(undo_creation_request(NEW, 1, "different-destination")));
+    let after = stored_work(&mut f);
+    assert_eq!(after["creations"][0]["record_id"], HIDDEN);
+    assert_eq!(after["entries"], before["entries"]);
+}
+
+#[test]
+fn undo_creation_checks_the_marker_and_every_removed_author() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+
+    let before = stored_work(&mut f);
+    f.actor("agent");
+    assert_error(
+        &f.work(undo_creation_request(NEW, 1, "human-marker")),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update work_session_creation set source='agent', author_kind='agent', author_principal=$2
+         where record_id=$1::text::uuid",
+        &[&NEW, &f.agent_principal],
+    ).unwrap();
+    let before = stored_work(&mut f);
+    f.actor("agent");
+    assert_error(
+        &f.work(undo_creation_request(NEW, 1, "human-fields")),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update work_session_record set source='agent', author_kind='agent', author_principal=$2
+         where record_id=$1::text::uuid and field_id='owner'",
+        &[&NEW, &f.agent_principal],
+    ).unwrap();
+    f.actor("agent");
+    let staged = stage_creation_fields(&mut f, &[creation_score_change(NEW, "8")]);
+    assert_ok(&staged);
+    assert_eq!(
+        staged["data"]["entries"][0]["replaced"]["author_kind"],
+        "human"
+    );
+    let before = stored_work(&mut f);
+    f.actor("agent");
+    assert_error(
+        &f.work(undo_creation_request(NEW, 2, "replaced-human")),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update work_session_record set author_principal=$2, replaced=null
+         where record_id=$1::text::uuid and field_id='score'",
+            &[&NEW, &f.second_agent_principal],
+        )
+        .unwrap();
+    let before = stored_work(&mut f);
+    for agent in ["agent", "agent2"] {
+        f.actor(agent);
+        assert_error(
+            &f.work(undo_creation_request(NEW, 2, "other-agent")),
+            "authorization_denied",
+        );
+        assert_eq!(stored_work(&mut f), before);
+    }
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update work_session_record set author_principal=$2
+         where record_id=$1::text::uuid and field_id='score'",
+            &[&NEW, &f.agent_principal],
+        )
+        .unwrap();
+    f.actor("agent");
+    assert_ok(&f.work(undo_creation_request(NEW, 2, "own-agent-creation")));
+    let after = stored_work(&mut f);
+    assert!(after["creations"].is_null());
+    assert!(after["entries"].is_null());
+}
+
+#[test]
+fn human_session_owner_can_undo_creation_after_losing_data_access() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work": work, "where": [{"field": "$id", "op": "eq", "value": NEW}]}),
+    );
+    assert_eq!(rows[0]["record_id"], NEW);
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update kernel_actor_membership set role='reader' where principal_name=$1::text::name and actor_id='human'",
+        &[&f.principal],
+    ).unwrap();
+    f.actor("human");
+
+    let removed = f.work(undo_creation_request(NEW, 1, "owner-cleanup"));
+    assert_ok(&removed);
+    assert_eq!(removed["data"], json!({"revision": 2}));
+    let after = stored_work(&mut f);
+    assert!(after["creations"].is_null());
+    assert!(after["entries"].is_null());
+}
+
 #[test]
 fn private_creations_block_date_changes_save_and_duplication_without_losing_work() {
     let Some(mut f) = Fixture::without_policy() else {
