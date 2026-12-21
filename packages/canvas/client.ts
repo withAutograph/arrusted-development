@@ -174,6 +174,17 @@ export type CanvasDrafts = {
    * `/api/draft/notes` (`{ change_set_id, notes }`).
    */
   kernel: KernelClient;
+  /** Read one proposal independently of any private session or Review filter. */
+  get?(changeSetId: number): Promise<{
+    id: number;
+    status: CanvasDraftStatus;
+    actor_id: string | null;
+    created_at: string;
+    notes: string | null;
+    discard_reason?: string | null;
+    replaced_by_change_set_id?: number;
+    entry_notes?: Readonly<Record<string, string>> | null;
+  }>;
   /**
    * Whether this user may approve; the host decides. Only then does Review
    * mode show Publish, Discard and Revert.

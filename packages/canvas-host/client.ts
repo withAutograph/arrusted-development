@@ -56,6 +56,9 @@ async function unwrap<T>(result: Promise<CanvasActionResult<unknown>>): Promise<
 type ThreadedDraft = {
   id: number;
   status: "draft" | "mainline" | "discarded";
+  actor_id?: string | null;
+  created_at: string;
+  replaced_by_change_set_id?: number;
   notes: string | null;
   discard_reason?: string | null;
   threads: Record<string, unknown> | null;
@@ -741,19 +744,36 @@ function canvasClientOver(
       return rows;
     },
   };
+  const readProposal = (changeSetId: number) =>
+    read<ThreadedDraft>({
+      read: "threads",
+      operation: "get",
+      input: { change_set_id: changeSetId },
+    });
   const drafts: CanvasDrafts = {
     kernel,
+    async get(changeSetId) {
+      const draft = await readProposal(changeSetId);
+      if (draft.id !== changeSetId) throw new Error("The requested proposal is unavailable.");
+      await learnAuthors([draft.actor_id]);
+      return {
+        id: draft.id,
+        status: draft.status,
+        actor_id: draft.actor_id ?? null,
+        created_at: draft.created_at,
+        notes: draft.notes,
+        discard_reason: draft.discard_reason,
+        entry_notes: draft.entry_notes,
+        replaced_by_change_set_id: draft.replaced_by_change_set_id,
+      };
+    },
     canApprove: options.canApprove,
     canDraft: options.canDraft ?? true,
     authorName: (actorId) => authorNames.get(actorId),
     historyDecisions: options.authors === false ? {} : { loadAuthorNames: learnAuthors },
     threads: {
       list: async (changeSetId) => {
-        const draft = await read<ThreadedDraft>({
-          read: "threads",
-          operation: "get",
-          input: { change_set_id: changeSetId },
-        });
+        const draft = await readProposal(changeSetId);
         return {
           threads: threadList(draft.threads),
           canResolve: draft.can_resolve === true,

@@ -132,6 +132,59 @@ function memoryBrowser(): TabSharing {
 }
 
 describe("createCanvasClient", () => {
+  test("reads just the linked proposal, keeping a readable revision separate", async () => {
+    const {
+      transport: t,
+      options,
+      calls,
+    } = transport({
+      reads: {
+        threads: () => ({
+          ok: true,
+          value: {
+            id: 3,
+            status: "discarded",
+            notes: "Original",
+            actor_id: "person",
+            created_at: "2026-10-30T00:00:00Z",
+            replaced_by_change_set_id: 7,
+          },
+        }),
+        authors: () => ({ ok: true, value: { person: "Pat" } }),
+      },
+    });
+    const drafts = createCanvasClient(t, definition, { canApprove: false, ...options }).drafts!;
+    expect(await drafts.get!(3)).toMatchObject({
+      id: 3,
+      status: "discarded",
+      notes: "Original",
+      replaced_by_change_set_id: 7,
+    });
+    expect(drafts.authorName?.("person")).toBe("Pat");
+    expect(calls.map((call) => call[3])).toEqual([
+      { read: "threads", operation: "get", input: { change_set_id: 3 } },
+      { read: "authors", actor_ids: ["person"] },
+    ]);
+    await expect(drafts.get!(7)).rejects.toThrow("unavailable");
+  });
+
+  test("a refused proposal read does not fall back to any queue", async () => {
+    const {
+      transport: t,
+      options,
+      calls,
+    } = transport({
+      reads: {
+        threads: () => ({ ok: false, error: { code: "authorization_denied", message: "no" } }),
+      },
+    });
+    const drafts = createCanvasClient(t, definition, { canApprove: true, ...options }).drafts!;
+    await expect(drafts.get!(3)).rejects.toMatchObject({
+      envelope: { code: "authorization_denied" },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
   test("a refused call rejects with the kernel's code; values pass through", async () => {
     const { transport: t, options } = transport({
       mutations: {
