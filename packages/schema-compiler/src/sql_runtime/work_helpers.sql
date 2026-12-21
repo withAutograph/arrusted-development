@@ -428,6 +428,7 @@ declare
   state jsonb;
   overlay jsonb := '[]'::jsonb;
   creations jsonb;
+  schema_json jsonb;
   deletions jsonb;
   subject record;
   images jsonb;
@@ -441,7 +442,8 @@ begin
   where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id'
     and s.id = (request->>'session_id')::uuid and s.owner_id = actor;
   if state is null then raise exception 'authorization_denied: session is unavailable'; end if;
-  if request->>'schema_version' is distinct from kernel_read_scope_schema(request->>'app_id', request->>'customer_id')->>'version' then
+  schema_json := kernel_read_scope_schema(request->>'app_id', request->>'customer_id');
+  if request->>'schema_version' is distinct from schema_json->>'version' then
     raise exception 'schema_drift: generated operation schema version is stale';
   end if;
   if request ? 'overlay' and jsonb_typeof(request->'overlay') is distinct from 'boolean' then
@@ -499,7 +501,8 @@ begin
     select jsonb_agg(kernel_work_entry(to_jsonb(c)) || '{"base_version":null}'::jsonb)
     into creations from work_session_creation c
     where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
-      and c.session_id = (state->>'id')::uuid;
+      and c.session_id = (state->>'id')::uuid
+      and exists (select 1 from jsonb_array_elements(schema_json->'models') m where m->>'id' = c.model_id);
     if creations is not null then
       select jsonb_agg(m - 'base_version' order by m->>'model_id', m->>'record_id') into creations
       from jsonb_array_elements(kernel_work_readable(request, state, creations)) m;

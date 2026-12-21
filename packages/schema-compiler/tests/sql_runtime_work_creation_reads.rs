@@ -329,6 +329,31 @@ fn pending_creations_survive_empty_field_lists_and_follow_the_session_revision()
 }
 
 #[test]
+fn creation_headers_skip_missing_models() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, json!({}), 1, "blank")));
+    f.client
+        .batch_execute(
+            "reset session authorization;
+             update schema_revision set schema = jsonb_set(schema, '{models}', '[]')",
+        )
+        .unwrap();
+    f.actor("human");
+    for request in [
+        json!({"operation":"get"}),
+        json!({"operation":"get","overlay":false,"include_creations":true}),
+    ] {
+        let result = f.work(request);
+        assert_ok(&result);
+        assert!(result["data"].get("creations").is_none());
+        assert_eq!(result["data"]["revision"], 2);
+    }
+}
+
+#[test]
 fn creation_headers_use_current_record_grants_and_do_not_borrow_published_visibility() {
     let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
