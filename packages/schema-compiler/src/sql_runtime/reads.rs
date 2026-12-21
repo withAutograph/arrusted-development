@@ -957,6 +957,7 @@ declare
   decision_outcome text;
   decided_at timestamptz;
   decided_by_actor_id text;
+  decision_agent_run_id text;
   source_change_set_id bigint;
   source_schema_revision_id bigint;
   source_kind text;
@@ -1041,9 +1042,11 @@ begin
   end if;
   select
     schema_revision_id, change_set.source_kind, change_set.source_ref, change_set.applied_order,
-    change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id
+    change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id,
+    change_set.decision_agent_run_id
   into
-    source_schema_revision_id, source_kind, source_ref, event_order, decision_outcome, decided_at, decided_by_actor_id
+    source_schema_revision_id, source_kind, source_ref, event_order, decision_outcome,
+    decided_at, decided_by_actor_id, decision_agent_run_id
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1055,6 +1058,9 @@ begin
     access := kernel_policy_change_set_authorize(app_id, customer_id, requested_change_set_id, 'read', policy_snapshot);
     if not coalesce((access->>'allowed')::boolean, false) then
       raise exception 'authorization_denied: change-set diff is not authorized by the current policy';
+    end if;
+    if not coalesce((access->>'allow_actor_id')::boolean, false) then
+      decided_by_actor_id := null;
     end if;
     policy := policy_snapshot->'policy';
   end if;
@@ -1404,11 +1410,12 @@ begin
     then jsonb_build_object('decision', jsonb_build_object(
       'outcome', decision_outcome,
       'decided_at', decided_at,
-      'actor_id', case
-        when not policy_declared or coalesce((access->>'allow_actor_id')::boolean, false)
-        then decided_by_actor_id
-      end
-    ))
+      'actor_id', decided_by_actor_id
+    ) || case
+      when decided_by_actor_id is not null and decision_agent_run_id is not null
+      then jsonb_build_object('agent_run_id', decision_agent_run_id)
+      else '{}'::jsonb
+    end)
     else '{}'::jsonb
   end);
 exception when others then

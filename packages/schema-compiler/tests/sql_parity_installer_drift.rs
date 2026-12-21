@@ -200,6 +200,7 @@ fn materialize_schema_accepts_appended_agent_run_status_column_via_generated_ins
         .client
         .batch_execute(
             r#"
+            alter table change_set drop constraint change_set_decision_agent_run_fk;
             drop table agent_run;
             create table agent_run (
               id bigserial,
@@ -331,6 +332,18 @@ fn draft_decision_storage_must_allow_unknown_history() {
             "type text",
         ),
         (
+            "decision_agent_run_id",
+            "text",
+            "set not null",
+            "drop not null",
+        ),
+        (
+            "decision_agent_run_id",
+            "text",
+            "set default 'unknown'",
+            "drop default",
+        ),
+        (
             "decision_outcome",
             "text",
             "set default 'approved'",
@@ -353,6 +366,72 @@ fn draft_decision_storage_must_allow_unknown_history() {
             .batch_execute(&format!("{alter} {restore}"))
             .unwrap();
         assert_ok_true(&validate(&mut harness.client, &schema));
+    }
+}
+
+#[test]
+fn reinstall_adds_nullable_decision_run_without_changing_existing_decisions() {
+    let Some(mut harness) = Harness::new("decision_run_upgrade") else {
+        return;
+    };
+    let schema = harness.schema_for("tenant_a", "2026-08-04.base");
+    let revision_id = harness.activate(&schema, hash('a'));
+    harness
+        .client
+        .batch_execute("alter table change_set drop column decision_agent_run_id")
+        .expect("restore pre-run-attribution table shape");
+    let draft_id: i64 = harness
+        .client
+        .query_one(
+            "insert into change_set (
+                app_id, customer_id, schema_revision_id, created_with_mode, status,
+                actor_id, source_kind, source_ref, decided_by_actor_id, decision_outcome,
+                decided_at, created_order
+            ) values (
+                'installer_app', 'tenant_a', $1, 'draft', 'discarded',
+                'proposer', 'agent', 'proposal-run', 'reviewer', 'discarded',
+                '2026-08-05T00:00:00Z', 1
+            ) returning id",
+            &[&revision_id],
+        )
+        .expect("store a decision made before this upgrade")
+        .get(0);
+    assert_schema_drift(
+        &validate(&mut harness.client, &schema),
+        "change_set.decision_agent_run_id",
+        "expected a nullable text column without a default",
+    );
+
+    let compiled = compile_manifest_json(&fixture_manifest().to_string()).unwrap();
+    let manifest = compile_sql_artifact_manifest(&compiled).unwrap();
+    let bundle = render_sql_artifact_bundle(&manifest);
+    for _ in 0..2 {
+        harness
+            .client
+            .batch_execute(&bundle)
+            .expect("reinstall compiler-emitted bundle");
+        assert_ok_true(&validate(&mut harness.client, &schema));
+        let stored: Value = harness
+            .client
+            .query_one(
+                "select jsonb_build_array(actor_id, source_ref, decided_by_actor_id,
+                    decision_outcome, decided_at = '2026-08-05T00:00:00Z', decision_agent_run_id)
+                 from change_set where id = $1",
+                &[&draft_id],
+            )
+            .expect("read retained decision")
+            .get(0);
+        assert_eq!(
+            stored,
+            json!([
+                "proposer",
+                "proposal-run",
+                "reviewer",
+                "discarded",
+                true,
+                null
+            ])
+        );
     }
 }
 

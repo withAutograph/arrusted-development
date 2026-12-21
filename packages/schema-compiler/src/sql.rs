@@ -844,6 +844,7 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
   notes text,
   discard_reason text,
   decided_by_actor_id text,
+  decision_agent_run_id text,
   decision_outcome text,
   decided_at timestamptz,
   replaced_by_change_set_id bigint,
@@ -914,6 +915,7 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
     // Existing decisions have no reliable reviewer or decision time. Leave them unknown.
     for (column, ty) in [
         ("decided_by_actor_id", "text"),
+        ("decision_agent_run_id", "text"),
         ("decision_outcome", "text"),
         ("decided_at", "timestamptz"),
     ] {
@@ -1002,6 +1004,14 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
         &["schema_revision_id", "app_id", "customer_id"],
         "schema_revision",
         &["id", "app_id", "customer_id"],
+    );
+    push_foreign_key(
+        artifacts,
+        "change_set",
+        "change_set_decision_agent_run_fk",
+        &["app_id", "customer_id", "decision_agent_run_id"],
+        "agent_run",
+        &["app_id", "customer_id", "run_id"],
     );
     push_foreign_key(
         artifacts,

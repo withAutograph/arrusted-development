@@ -308,7 +308,10 @@ begin
   if mode = 'manage' and cs.actor_id = request_actor then
     policy := policy || '{"draft_context":true}'::jsonb;
   end if;
-  if mode in ('approve', 'revert') and kernel_request_is_agent(requested_app_id, requested_customer_id, request_actor) then
+  -- The approval entrypoint checks the exact delegated target. Its policy
+  -- check still requires the authenticated person's current human membership.
+  if (mode = 'approve' and kernel_actor_is_agent(requested_app_id, requested_customer_id, request_actor))
+    or (mode = 'revert' and kernel_request_is_agent(requested_app_id, requested_customer_id, request_actor)) then
     return denied;
   end if;
   if mode = 'manage'
@@ -1787,6 +1790,8 @@ declare
   interval_scope jsonb; interval_violation jsonb; request_actor text; caught_constraint text;
   active_revision_id bigint; written_fields_by_record jsonb;
   current_active_schema jsonb; active_model jsonb;
+  directed boolean := kernel_request_marked_agent();
+  decision_run text;
 begin
   if request is null or jsonb_typeof(request) <> 'object' then return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object'); end if;
   app_id := request->>'app_id'; customer_id := request->>'customer_id';
@@ -1795,13 +1800,14 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true); perform set_config('kernel.customer_id', customer_id, true);
-  -- A context marked as agent never approves, on any app.
-  if kernel_request_marked_agent() then
-    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
+  -- A host instruction is bound to one exact proposal in this transaction.
+  -- Never follow a replacement or treat a connection alone as consent.
+  if directed and (current_setting('kernel.agent_approve_draft_id',true) is distinct from change_set_id::text
+      or nullif(current_setting('kernel.agent_grant_scope',true),'') is null
+      or kernel_request_turn_id() is null) then
+    return kernel_installer_error('authorization_denied','Approval requires direction for this draft','request','agent_canonical_write_forbidden','the connection is not authorized to approve this proposal');
   end if;
-  -- Only scopes that declare an authorization policy bind the actor here
-  -- (binding every app's writers is follow-up ad.51.5).
-  if coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false) then
+  if directed or coalesce((kernel_policy_active_snapshot(app_id, customer_id)->>'declared')::boolean, false) then
     begin
       request_actor := kernel_policy_request_actor(app_id, customer_id);
     exception when raise_exception then
@@ -1811,7 +1817,7 @@ begin
       raise;
     end;
     if nullif(request->>'actor_id', '') is distinct from request_actor
-      or kernel_request_is_agent(app_id, customer_id, request_actor) then
+      or kernel_actor_is_agent(app_id, customer_id, request_actor) then
       perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
     end if;
   else
@@ -2099,8 +2105,18 @@ begin
   end validate_write_once;
 
   applied_order := nextval('change_set_lifecycle_order_seq');
+  -- The locked retry above returns before recording a second decision.
+  if directed then
+    decision_run := gen_random_uuid()::text;
+    insert into agent_run(app_id, customer_id, run_id, status, schema_revision_id,
+        actor_id, agent_identity_id, execution_profile_id, tool_calls)
+    values(app_id, customer_id, decision_run, 'completed', active_revision_id,
+        request_actor, current_setting('kernel.agent_grant_scope'), 'connected_work_session',
+        jsonb_build_array(jsonb_build_object('operation','approve_draft',
+          'change_set_id',change_set_id,'turn_id',kernel_request_turn_id())));
+  end if;
   update change_set set status='mainline', applied_order=kernel_draft_api.applied_order, applied_at=now(),
-    decision_outcome='approved', decided_at=now(),
+    decision_outcome='approved', decided_at=now(), decision_agent_run_id=decision_run,
     decided_by_actor_id=nullif(current_setting('kernel.actor_id', true), '')
   where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
   if not found then perform kernel_draft_fail('draft_status_conflict', format('draft change_set `%s` changed during approval', change_set_id)); end if;

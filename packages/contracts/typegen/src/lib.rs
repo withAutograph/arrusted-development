@@ -697,6 +697,7 @@ fn render_change_set_diff_types(
             field("outcome", "ChangeSetDecisionOutcome"),
             field("decided_at", "string"),
             field("actor_id", "string | null"),
+            optional_field("agent_run_id", "string"),
         ],
     );
     render_object_type(
@@ -1789,6 +1790,7 @@ fn assert_contract_shapes() {
             outcome: _,
             decided_at: _,
             actor_id: _,
+            agent_run_id: _,
         } = value;
     }
     fn change_set_decision_outcome(value: &ChangeSetDecisionOutcome) {

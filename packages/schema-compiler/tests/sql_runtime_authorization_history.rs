@@ -596,6 +596,7 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
           {"id": "notes_all"},
           {"id": "actor_owned"},
           {"id": "notes_owned"},
+          {"id": "diff_reader"},
           {"id": "combined_read_history"}
         ],
         "grants": [
@@ -623,6 +624,11 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
             "role": "notes_owned", "model": "work_item", "operations": ["history"],
             "read_fields": ["$historyNotes"],
             "record": {"kind": "actor_equals_field", "field": "owner"}
+          },
+          {
+            "role": "diff_reader", "model": "work_item", "operations": ["read"],
+            "read_fields": ["$id", "owner", "summary", "$metadata"],
+            "record": {"kind": "all"}
           },
           {
             "role": "combined_read_history", "model": "work_item", "operations": ["read", "history"],
@@ -680,9 +686,12 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
                    'original_author_2', 'import', 'batch-2.csv', 'whole changeset note 2', 2, 2, now()),
                   ('{app_id}', '{CUSTOMER_ID}', {revision_id}, 'mainline', 'mainline',
                    'original_author_3', 'ui', 'batch-3', 'reverted original note', 3, 3, now());
+                insert into agent_run (
+                  app_id, customer_id, run_id, schema_revision_id, actor_id, agent_identity_id, execution_profile_id
+                ) values ('{app_id}', '{CUSTOMER_ID}', 'run:review-1', {revision_id}, 'bound_reviewer', 'review-agent', 'test');
                 update change_set
                 set created_with_mode = 'draft', decision_outcome = 'approved', decided_at = '2026-02-01T00:00:00Z',
-                    decided_by_actor_id = 'bound_reviewer'
+                    decided_by_actor_id = 'bound_reviewer', decision_agent_run_id = 'run:review-1'
                 where app_id = '{app_id}' and applied_order = 2;
                 insert into change_set (
                   app_id, customer_id, schema_revision_id, created_with_mode, status,
@@ -938,13 +947,27 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
             "all-snapshot actor_id and owner-scoped notes combine independently per snapshot: {mixed_scope_response}"
         );
 
+        // A decision run follows the visibility of the decision actor.
+        let mut decision_diff_req = json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true});
+        bind_role(&mut client, "diff_reader", "diff_reader", true)?;
+        assume_actor(&mut client, "diff_reader")?;
+        let redacted = call(
+            &mut client,
+            "kernel_change_set_diff",
+            decision_diff_req.clone(),
+        )?;
+        assert_ok(&redacted);
+        assert_eq!(redacted["data"]["decision"]["outcome"], "approved");
+        assert_eq!(redacted["data"]["decision"]["actor_id"], Value::Null);
+        assert!(redacted["data"]["decision"].get("agent_run_id").is_none());
+
         // 6. Combined read+history grant keeps data queries working and rejects metadata tokens as selectable fields.
         bind_role(&mut client, "actor_combined", "combined_read_history", true)?;
         assume_actor(&mut client, "actor_combined")?;
         let diff = call(
             &mut client,
             "kernel_change_set_diff",
-            json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true}),
+            decision_diff_req.clone(),
         )?;
         assert_ok(&diff);
         let decision = serde_json::from_value::<kernel::ChangeSetDiff>(diff["data"].clone())
@@ -953,6 +976,14 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
             .expect("recorded decision");
         assert_eq!(decision.outcome, kernel::ChangeSetDecisionOutcome::Approved);
         assert_eq!(decision.actor_id.as_deref(), Some("bound_reviewer"));
+        assert_eq!(decision.agent_run_id.as_deref(), Some("run:review-1"));
+        decision_diff_req
+            .as_object_mut()
+            .unwrap()
+            .remove("include_decision");
+        let ordinary = call(&mut client, "kernel_change_set_diff", decision_diff_req)?;
+        assert_ok(&ordinary);
+        assert!(ordinary["data"].get("decision").is_none());
         let data_query_ok = call(
             &mut client,
             "kernel_data_query",

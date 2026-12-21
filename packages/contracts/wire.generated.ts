@@ -410,6 +410,7 @@ export type ChangeSetDecision = {
   outcome: ChangeSetDecisionOutcome;
   decided_at: string;
   actor_id: string | null;
+  agent_run_id?: string;
 };
 
 export type ChangeSetDiff = {

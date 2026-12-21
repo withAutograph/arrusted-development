@@ -2437,7 +2437,8 @@ begin
   end loop;
   for metadata_column, normalized_expected in
     values ('replay_subjects', 'jsonb'), ('decided_by_actor_id', 'text'),
-           ('decision_outcome', 'text'), ('decided_at', 'timestamptz')
+           ('decision_agent_run_id', 'text'), ('decision_outcome', 'text'),
+           ('decided_at', 'timestamptz')
   loop
     if not exists (
       select 1

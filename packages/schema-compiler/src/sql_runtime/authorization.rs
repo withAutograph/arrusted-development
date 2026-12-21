@@ -30,6 +30,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         ("kernel_request_marked_agent()", KERNEL_REQUEST_MARKED_AGENT),
         (
+            "kernel_actor_is_agent(text,text,text)",
+            KERNEL_ACTOR_IS_AGENT,
+        ),
+        (
             "kernel_request_is_agent(text,text,text)",
             KERNEL_REQUEST_IS_AGENT,
         ),
@@ -486,9 +490,20 @@ const KERNEL_REQUEST_IS_AGENT: &str = r#"
 create or replace function kernel_request_is_agent(app text, customer text, actor text)
 returns boolean language plpgsql stable parallel unsafe security invoker set search_path from current
 as $kernel$
+begin
+  return kernel_request_marked_agent() or kernel_actor_is_agent(app, customer, actor);
+end;
+$kernel$;
+"#;
+
+// The underlying actor is checked independently for a directed decision.
+// Never clear the transaction's agent marker to act on the person's behalf.
+const KERNEL_ACTOR_IS_AGENT: &str = r#"
+create or replace function kernel_actor_is_agent(app text, customer text, actor text)
+returns boolean language plpgsql stable parallel unsafe security invoker set search_path from current
+as $kernel$
 declare admission_is_agent boolean;
 begin
-  if kernel_request_marked_agent() then return true; end if;
   if nullif(current_setting('kernel.actor_role',true),'') is null then
     select a.actor_kind<>'human' into admission_is_agent from kernel_actor_access a
       where a.principal_name=session_user::name and a.app_id=app and a.customer_id=customer
