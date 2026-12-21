@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, test } from "vitest";
+import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { createDataClient, readWorkCreations } from "@autograph/generated-app-runtime/data";
 import { workSessionEventsResponse } from "../../canvas-host/work-session-events";
 import { createWorkSessionToolCore } from "../index";
@@ -665,6 +666,53 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       },
       600_000,
     );
+    test("a read-only connected client can recover its submission but cannot submit", async () => {
+      const app = await install("tools-receipts", true);
+      const connect = (readOnly: boolean) =>
+        createDataClient(
+          app.definition,
+          createPostgresDataContext({
+            pool: app.runtime,
+            appId: app.app,
+            customerId: "tenant",
+            actorId: "person",
+            actorBinding: { role: "editor", fenceGeneration: 1 },
+            sourceKind: "agent",
+            agent: { turnId: randomUUID(), grantId: "verified-connection", canSubmitDraft: true },
+            readOnly,
+            authorize: async () => {},
+            verifyRelease: () => {},
+          }),
+        ).workSessions;
+      const session_id = randomUUID();
+      const writer = connect(false);
+      await writer.request({
+        operation: "create",
+        session_id,
+        title: "Receipts",
+        as_of: "2026-01-01",
+        request_id: "new",
+        expected_revision: 0,
+      });
+      await writer.request({
+        operation: "stage_create",
+        session_id,
+        model_id: "item",
+        record_id: randomUUID(),
+        values: { owner: { type: "text", value: "person" } },
+        request_id: "item",
+        expected_revision: 1,
+      });
+      const key = { session_id, request_id: "submit" };
+      const submit = { operation: "submit_draft", ...key, expected_revision: 2 } as const;
+      const receipt = await writer.request(submit);
+      const reader = connect(true);
+      await assert.rejects(reader.request(submit), /Read-only data context/);
+      const outcome = await reader.request({ operation: "submission_outcome", ...key });
+      assert.equal(outcome.change_set_id, receipt.change_set_id);
+      assert.equal(outcome.status, "draft");
+      assert.equal(outcome.submitted_revision, receipt.submitted_revision);
+    }, 600_000);
     test("the typed client can find, undo and save private creations", async () => {
       const app = await install("tools-creations", true);
       const context = human(app);

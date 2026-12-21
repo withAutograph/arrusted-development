@@ -155,7 +155,9 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
               // and mutations are told apart by `operation`.
               const workRead =
                 (operation === "kernel_work_session" &&
-                  ["get", "list", "entries"].includes(String(payload.operation))) ||
+                  ["get", "list", "entries", "submission_outcome"].includes(
+                    String(payload.operation),
+                  )) ||
                 (operation === "kernel_draft_threads" &&
                   ["get", "by_session"].includes(String(payload.operation)));
               if (readOnly && !readOperations.has(operation) && !workRead)
