@@ -17,9 +17,9 @@ export const AGENT_GRANT_SCOPE = "work_session";
 /** Opt-in permission to submit the agent's staged work for Review and check its outcome. */
 export const AGENT_DRAFT_SUBMISSION_SCOPE = "work_session_submit";
 /** Opt-in permission to submit all staged changes in a session on instruction. */
-export const AGENT_WHOLE_SESSION_SUBMISSION_SCOPE = "work_session_submit_all";
+export const AGENT_WHOLE_SESSION_SUBMISSION_SCOPE = "work_session_delegate_submit_all";
 /** Opt-in permission to approve a specific draft on instruction. */
-export const AGENT_DRAFT_APPROVAL_SCOPE = "work_session_approve";
+export const AGENT_DRAFT_APPROVAL_SCOPE = "work_session_delegate_approve";
 export const AGENT_OPTIONAL_SCOPES = [
   AGENT_DRAFT_SUBMISSION_SCOPE,
   AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,

@@ -237,7 +237,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
   });
 
   test("whole-session submission and draft approval narrow independently in the live grant", async () => {
-    const { r, cookie, identity } = await createHarness();
+    const { r, cookie, identity, pool } = await createHarness();
     const registration = await register(r);
     expect(registration.response.status, registration.text).toBe(201);
     const request = {
@@ -278,6 +278,29 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     const baseGrant = await identity.grant(String(base.token?.json?.access_token), "work_session");
     expect(baseGrant.canSubmitWholeSession).toBeUndefined();
     expect(baseGrant.canApproveDraft).toBeUndefined();
+
+    // Even a token carrying both new permissions cannot use an older consent.
+    const priorScopes = [
+      "work_session",
+      "offline_access",
+      AGENT_DRAFT_SUBMISSION_SCOPE,
+      "work_session_submit_all",
+      "work_session_approve",
+    ];
+    await pool.query('update "oauthConsent" set "scopes" = $1::jsonb where "id" = $2', [
+      JSON.stringify(priorScopes),
+      fullGrant.grantId,
+    ]);
+    const prior = await identity.grant(bothAccess, "work_session");
+    expect(prior.canSubmitDraft).toBe(true);
+    expect(prior.canSubmitWholeSession).toBeUndefined();
+    expect(prior.canApproveDraft).toBeUndefined();
+    const renewed = await authorize(r, {
+      ...request,
+      scope: `${submissionScope} ${AGENT_DRAFT_APPROVAL_SCOPE}`,
+    });
+    expect(renewed.next).toContain("/auth/oauth/consent");
+    expect(renewed.token?.response.status, renewed.token?.text).toBe(200);
 
     const submission = await authorize(r, {
       ...request,

@@ -655,7 +655,7 @@ async function verifyPackedCreation(
     redirectUri,
     resource: resource.href,
     scope:
-      "work_session work_session_submit work_session_submit_all work_session_approve offline_access",
+      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_approve offline_access",
     consentInBrowser: consentPage(true),
     promptConsent: true,
   });
@@ -700,7 +700,13 @@ async function verifyPackedCreation(
     arguments: { change_set_id: combined.change_set_id },
   });
   expect(decision?.isError, JSON.stringify(decision?.content)).not.toBe(true);
-  expect(await tool(47, "submission_outcome", combinedKey)).toMatchObject({
+  const replay = await rpc(48, "tools/call", {
+    name: "approve_draft",
+    arguments: { change_set_id: combined.change_set_id },
+  });
+  expect(replay?.content).toEqual(decision?.content);
+  expect(replay?.isError).not.toBe(true);
+  expect(await tool(49, "submission_outcome", combinedKey)).toMatchObject({
     decision_outcome: "approved",
     change_set_id: combined.change_set_id,
   });

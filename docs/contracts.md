@@ -2210,10 +2210,14 @@ registrations can keep staging. A client whose registration does not allow
 the extra scope needs a scope-aware registration and fresh consent before
 it can submit. The starter verifies both token and current consent on use.
 Submission alone never permits approval. The default provider can separately
-authorize `work_session_submit_all` with `work_session_submit` for instructed
-whole-session submission, and `work_session_approve` with `work_session` for
+authorize `work_session_delegate_submit_all` with `work_session_submit` for instructed
+whole-session submission, and `work_session_delegate_approve` with `work_session` for
 instructed approval. The host must also enable and enforce each action. An
 app using another provider can supply verified permissions through its host.
+The earlier development scopes `work_session_submit_all` and
+`work_session_approve` do not grant these actions. Development clients
+using them must request the new scopes and obtain fresh consent.
+
 The trusted composition policy enrolls apps:
 `PLATFORM_GATEWAY_PROTECTED_APPLICATIONS` (or `agentAppIds`). The plugins'
 tables are always part of the realm schema and its runtime privileges, so the
