@@ -497,6 +497,8 @@ fn stored_work(f: &mut Fixture) -> Value {
                 'sessions', (select jsonb_agg(to_jsonb(s) order by id) from work_session s),
                 'creations', (select jsonb_agg(to_jsonb(c) order by session_id,model_id,record_id)
                     from work_session_creation c),
+                'deletions', (select jsonb_agg(to_jsonb(d) order by session_id,model_id,record_id)
+                    from work_session_deletion d),
                 'entries', (select jsonb_agg(to_jsonb(e) order by session_id,model_id,record_id,field_id)
                     from work_session_record e),
                 'changes', (select jsonb_agg(id order by id) from change_set)
@@ -1407,10 +1409,18 @@ fn undo_private_agent_edit_restores_the_human_value_and_author() {
     assert_ok(&f.create());
     seed_creation(&mut f, NEW, fields("human", "7"));
     f.actor("agent");
+    f.client
+        .batch_execute("set kernel.agent_grant_scope='first'")
+        .unwrap();
     assert_ok(&stage_creation_fields(
         &mut f,
         &[creation_score_change(NEW, "9")],
     ));
+    assert_eq!(
+        stored_work(&mut f)["entries"][1]["agent_grant_scope"],
+        "first"
+    );
+    f.actor("agent");
     let restored = undo_private(&mut f, "score");
     assert_ok(&restored);
     let entry = &restored["data"]["entries"][0];
@@ -1420,6 +1430,12 @@ fn undo_private_agent_edit_restores_the_human_value_and_author() {
     assert_eq!(entry.get("base_version"), Some(&Value::Null));
     assert!(entry.get("replaced").is_none());
     assert_error(&undo_private(&mut f, "score"), "authorization_denied");
+    let stored = stored_work(&mut f);
+    assert!(stored["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["agent_grant_scope"].is_null()));
 }
 
 #[test]
@@ -1503,6 +1519,47 @@ fn stage_create_authorizes_the_complete_owner_scoped_image() {
     assert_eq!(rows[0]["values"]["owner"]["value"], "human");
     assert_eq!(rows[0]["values"]["score"]["value"], "7");
     assert_eq!(data(&mut f, json!({"where":filter})), json!([]));
+}
+
+#[test]
+fn direct_agent_grant_tracks_current_authorship_without_appearing_in_reads() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    f.actor("agent");
+    f.client.batch_execute("set kernel.actor_kind='agent'; set kernel.turn_id='00000000-0000-4000-8000-0000000000a1'; set kernel.agent_grant_scope='first'").unwrap();
+    let mut create = stage_create_request(NEW, fields("human", "7"), 1, "grant-create");
+    create["agent_grant_scope"] = json!("ignored");
+    assert_ok(&f.work(create));
+    f.client
+        .batch_execute("set kernel.agent_grant_scope='second'")
+        .unwrap();
+    // Identical person, principal, turn and value. Only the connection changes.
+    let mut change = creation_score_change(NEW, "7");
+    change["agent_grant_scope"] = json!("ignored");
+    let staged = stage_creation_fields(&mut f, &[change]);
+    assert_ok(&staged);
+    let page = f.work(json!({"operation":"entries"}));
+    assert_ok(&page);
+    let delete = json!({"operation":"stage_delete","model_id":"item","record_id":RECORD,
+        "expected_revision":3,"request_id":"grant-delete","agent_grant_scope":"ignored"});
+    let deleted = f.work(delete.clone());
+    assert_ok(&deleted);
+    let replay = f.work(delete);
+    assert_ok(&replay);
+    let read = f.work(json!({"operation":"get","include_creations":true,"include_deletions":true}));
+    assert_ok(&read);
+    assert_eq!(read["data"]["creations"].as_array().unwrap().len(), 1);
+    assert_eq!(read["data"]["deletions"].as_array().unwrap().len(), 1);
+    for response in [&staged, &page, &deleted, &replay, &read] {
+        assert!(!response.to_string().contains("agent_grant_scope"));
+    }
+    let stored = stored_work(&mut f);
+    assert_eq!(stored["creations"][0]["agent_grant_scope"], "first");
+    assert_eq!(stored["entries"][0]["agent_grant_scope"], "first");
+    assert_eq!(stored["entries"][1]["agent_grant_scope"], "second");
+    assert_eq!(stored["deletions"][0]["agent_grant_scope"], "second");
 }
 
 #[test]
