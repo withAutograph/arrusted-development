@@ -39,6 +39,7 @@ describe("tool table", () => {
       "describe_workspace",
       "read_entries",
       "read_deletions",
+      "read_creations",
       "find_records",
       "aggregate",
       "field_options",
@@ -48,6 +49,8 @@ describe("tool table", () => {
       "stage_changes",
       "stage_delete",
       "unstage_delete",
+      "stage_create",
+      "unstage_create",
       "unstage",
       "discard_mine",
       "revert_turn",
@@ -606,6 +609,154 @@ describe("mappings", () => {
         ],
       },
     });
+  });
+});
+
+describe("pending record creations", () => {
+  const stage = {
+    ...guard,
+    model: "Item",
+    values: [
+      { column: "Stage", value: "Done" },
+      { column: "Score", value: 7 },
+      { column: "Parent item", value: otherRecordId },
+    ],
+    note: "A new item",
+  };
+
+  test("reads blank creation markers without a field overlay", async () => {
+    const { model_id, record_id, as_of, source, author_kind, turn_id, created_at } = deletion;
+    const h = fakeContext(() => ({
+      ...header,
+      revision: 5,
+      creations: [
+        {
+          model_id,
+          record_id,
+          as_of,
+          source,
+          author_kind,
+          turn_id,
+          created_at,
+          actor_id: "human",
+          author_principal: "agent",
+        },
+      ],
+    }));
+    expect(await core.call("read_creations", edit, call(h.context))).toEqual({
+      ok: true,
+      data: {
+        revision: 5,
+        creations: [{ model: "Item", record_id, as_of, source, author_kind, turn_id, created_at }],
+      },
+    });
+    expect(h.capabilities).toEqual(["work_session.read_creations"]);
+    expect(work(h.calls)[0]?.input).toMatchObject({
+      operation: "get",
+      overlay: false,
+      include_creations: true,
+    });
+  });
+
+  test("encodes fields and retains the exact creation identity and payload on replay", async () => {
+    const revisions = [4, 6, 7];
+    const h = fakeContext(() => ({ revision: revisions.shift() }));
+    const id = mintedId("conversation-1", "create-item", "record");
+    const first = call(h.context, "create-item");
+    expect(await core.call("stage_create", stage, first)).toEqual({
+      ok: true,
+      data: { revision: 4, record_id: id },
+    });
+    expect(await core.call("stage_create", stage, first)).toEqual({
+      ok: true,
+      data: { revision: 6, record_id: id },
+    });
+    expect(
+      await core.call(
+        "stage_create",
+        {
+          ...guard,
+          expected_revision: 6,
+          model: "Item",
+          values: [],
+        },
+        call(h.context, "empty-item"),
+      ),
+    ).toEqual({
+      ok: true,
+      data: { revision: 7, record_id: mintedId("conversation-1", "empty-item", "record") },
+    });
+
+    const [initial, retry, blank] = work(h.calls);
+    expect(retry).toEqual(initial);
+    expect(initial?.input).toMatchObject({
+      operation: "stage_create",
+      model_id: "item",
+      expected_revision: 3,
+      request_id: workSessionRequestId("conversation-1", "create-item", "stage_create"),
+      record_id: id,
+      values: {
+        stage: { type: "enum", value: "done" },
+        score: { type: "number", value: "7" },
+        parent: { type: "relation", value: { type: "record_id", value: otherRecordId } },
+      },
+      note: stage.note,
+    });
+    expect(blank?.input).toMatchObject({ values: {} });
+    expect(blank?.input).not.toHaveProperty("note");
+    expect(blank?.input.record_id).not.toBe(id);
+  });
+
+  test("rejects missing revisions, blank notes without values and duplicate field aliases", async () => {
+    const h = fakeContext(() => ({ revision: 4 }));
+    for (const values of [
+      [],
+      [
+        { column: "Score", value: 7 },
+        { column: "score", value: 8 },
+      ],
+      [{ column: "Score", value: null }],
+    ]) {
+      expect(await core.call("stage_create", { ...stage, values }, call(h.context))).toMatchObject({
+        ok: false,
+        error: { code: "contract_validation_failed" },
+      });
+    }
+    expect(
+      await core.call("stage_create", { ...stage, expected_revision: undefined }, call(h.context)),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "contract_validation_failed" },
+    });
+    expect(h.calls).toEqual([]);
+  });
+
+  test("Undo forwards the observed revision and preserves kernel author protections", async () => {
+    const args = { ...guard, model: "Item", record_id: recordId };
+    const h = fakeContext(() => ({ revision: 4 }));
+    expect(await core.call("unstage_create", args, call(h.context))).toEqual({
+      ok: true,
+      data: { revision: 4 },
+    });
+    expect(h.capabilities).toEqual(["work_session.unstage_create"]);
+    expect(work(h.calls)[0]?.input).toMatchObject({
+      operation: "unstage_create",
+      model_id: "item",
+      record_id: recordId,
+      expected_revision: 3,
+    });
+
+    const message = "Agents may undo only their own creations and edits";
+    const refused = fakeContext(() =>
+      Object.assign(new Error(message), {
+        envelope: { code: "authorization_denied", message },
+      }),
+    );
+    expect(await core.call("unstage_create", args, call(refused.context))).toEqual({
+      ok: false,
+      error: { code: "authorization_denied", message },
+    });
+    expect(refused.calls).toHaveLength(1);
   });
 });
 

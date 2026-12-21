@@ -709,6 +709,7 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       });
       const full = await sessions.request({ operation: "get", session_id });
       assert.equal(full.creations?.[0]?.record_id, target.record_id);
+      assert.deepEqual(full.overlay[0]?.value, { type: "text", value: "person" });
       const saved = await sessions.request({
         operation: "save",
         session_id,
@@ -717,6 +718,11 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
         include_creations: true,
       });
       assert.ok(saved.change_set);
+      const stored = await app.owner.query(
+        "select owner from item_version where record_id = $1 and change_set_id = $2 and stage = 'draft'",
+        [target.record_id, saved.change_set.id],
+      );
+      assert.deepEqual(stored.rows, [{ owner: "person" }]);
       assert.deepEqual(await read(), { revision: saved.revision, creations: [] });
     }, 120_000);
 
