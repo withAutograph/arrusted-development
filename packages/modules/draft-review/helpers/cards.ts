@@ -45,23 +45,14 @@ import type {
 // Public types
 // ---------------------------------------------------------------------------
 
-// Subset of `DraftSummary` the card builders actually read. Mirrored as
-// an `Omit<DraftSummary, "schema_revision_id">` because the published
-// loader (`usePublished`) synthesizes this shape from a
-// `RecentActivityEntry`, which the kernel does NOT issue with a
-// `schema_revision_id` field — and the wire contract states 0 is never
-// a valid value (kernel uses positive ids for real revisions). Keeping
-// the field on `DraftWithDiff.draft` would have forced `usePublished`
-// to stamp a fake `0`, which leaked a wire-contract violation into a
-// shape that's structurally typed downstream. Now both real drafts
-// (consume DraftSummary directly) and synthesized published entries
-// (which never had a revision id) satisfy the shape honestly.
-//
-// P11 P4: see the helper file's CHANGELOG / FR-A flow.
+// Activity does not carry a schema revision. A direct proposal read also
+// omits the source kind. Neither is needed to render a card.
 export type DraftWithDiff = {
   // `entry_notes`: rule notes a working-session Save carried, keyed
   // `model:record:field`.
-  draft: Omit<DraftSummary, "schema_revision_id"> & {
+  draft: Omit<DraftSummary, "schema_revision_id" | "source_kind"> & {
+    source_kind?: string;
+    status?: "draft" | "discarded" | "mainline";
     entry_notes?: Readonly<Record<string, string>> | null;
   };
   records: ReadonlyArray<RecordDiff>;
