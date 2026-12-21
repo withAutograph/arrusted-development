@@ -4,15 +4,18 @@
  *
  * One authorization server (the realm's Better Auth at `<origin>/api/auth`)
  * issues every token, of two kinds. An MCP agent's token (item 3b) is for an
- * app's MCP route, `<origin>/<appId>/api/mcp`, with scope `work_session`. The
+ * app's MCP route, `<origin>/<appId>/api/mcp`, with scope `work_session` and
+ * an optional `work_session_submit` scope. The
  * canvas in a chat (item 5b) acts as the person on its own device sign-in:
  * one static public client, `autograph-canvas`, whose token is for the app's
  * canvas API, `<origin>/<appId>/api/canvas`, with scope `canvas`. Neither
  * client can obtain the other's scope or resource.
  */
 
-/** The single resource scope: every work-session tool. */
+/** The base resource scope for Canvas and staging tools. */
 export const AGENT_GRANT_SCOPE = "work_session";
+/** Opt-in permission to submit the agent's staged work for Review and check its outcome. */
+export const AGENT_DRAFT_SUBMISSION_SCOPE = "work_session_submit";
 /** `offline_access` only asks for a refresh token. */
 export const AGENT_GRANT_SCOPES = [AGENT_GRANT_SCOPE, "offline_access"] as const;
 /** Access tokens live 15 minutes; every call re-reads the grant anyway. */
@@ -130,7 +133,7 @@ export function agentResourceMetadata(publicOrigin: string, appId: string) {
   return {
     resource: agentResourceIdentifier(publicOrigin, appId),
     authorization_servers: [agentGrantIssuer(publicOrigin)],
-    scopes_supported: [AGENT_GRANT_SCOPE],
+    scopes_supported: [AGENT_GRANT_SCOPE, AGENT_DRAFT_SUBMISSION_SCOPE],
     bearer_methods_supported: ["header"],
   };
 }
@@ -181,7 +184,6 @@ export const AGENT_GRANT_ALLOWED = [
   "Create working rules and tune any rule's parameters",
 ] as const;
 export const AGENT_GRANT_DENIED = [
-  "Save, publish or approve changes",
   "Revert or discard drafts, or change settings",
   "Write canonical records",
 ] as const;
