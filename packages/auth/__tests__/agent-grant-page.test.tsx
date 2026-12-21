@@ -11,6 +11,7 @@ const context = (picked: { id: string; name: string } | null) => ({
     { id: "org-b", name: "Org B" },
   ],
   picked,
+  requestsDraftSubmission: false,
 });
 
 describe("agent grant consent page", () => {
@@ -48,7 +49,19 @@ describe("agent grant consent page", () => {
     expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+    expect(screen.getByText("Save, publish or approve changes")).toBeTruthy();
+    expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows draft submission only when the signed request includes it", async () => {
+    respond({ ...context({ id: "org-a", name: "Org A" }), requestsDraftSubmission: true });
+    render(<AgentGrantPage step="consent" />);
+    expect(
+      await screen.findByText("Submit its own staged changes for Review and check the outcome"),
+    ).toBeTruthy();
+    expect(screen.getByText("Save changes directly, publish or approve changes")).toBeTruthy();
+    expect(screen.getByText("Write canonical records")).toBeTruthy();
   });
 
   it("names the app and the next step when no organization gives access", async () => {

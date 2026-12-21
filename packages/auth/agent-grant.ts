@@ -52,9 +52,11 @@ import {
 } from "./agent-authorization-writes";
 import {
   AGENT_ACCESS_TOKEN_SECONDS,
+  AGENT_DRAFT_SUBMISSION_SCOPE,
   AGENT_GRANT_CONSENT_PAGE,
   AGENT_GRANT_LOGIN_PAGE,
   AGENT_GRANT_ORGANIZATION_PAGE,
+  AGENT_GRANT_SCOPE,
   AGENT_GRANT_SCOPES,
   AGENT_REFRESH_TOKEN_SECONDS,
   CANVAS_CLIENT_ID,
@@ -671,6 +673,18 @@ function agentGrantOrganizationPlugin(
     hooks: {
       before: [
         {
+          // The provider defaults an omitted scope to all registered client
+          // capabilities. Submitting a draft requires an explicit request.
+          matcher: (ctx) => ctx.path === "/oauth2/authorize",
+          handler: createAuthMiddleware(async (ctx) => {
+            const request = ctx.method === "POST" ? ctx.body : ctx.query;
+            if (request?.scope !== undefined || typeof request?.resource !== "string") return;
+            const appId = agentResourceAppId(config.publicOrigin, request.resource);
+            if (appId === null || !config.appIds.includes(appId)) return;
+            request.scope = AGENT_GRANT_SCOPES.join(" ");
+          }),
+        },
+        {
           // The provider's GET can claim the code. Send every verification
           // visit to the app page before the provider reads or changes it.
           matcher: (ctx) => ctx.path === "/device",
@@ -989,6 +1003,9 @@ function agentGrantOrganizationPlugin(
           const query = await readOAuthQuery();
           const appId = requestedApp(config, query);
           if (appId === null) throw new APIError("BAD_REQUEST", { error: "invalid_target" });
+          const parameters = new URLSearchParams(query);
+          const scopes = parameters.get("scope")?.split(" ") ?? [];
+          requireSubmissionBaseScope(scopes);
           const session = ctx.context.session!;
           const organizations = await eligibleOrganizations(config, {
             userId: session.user.id,
@@ -1001,7 +1018,7 @@ function agentGrantOrganizationPlugin(
             pick && pick.expiresAt > new Date()
               ? (organizations.find((organization) => organization.id === pick.value) ?? null)
               : null;
-          const clientId = new URLSearchParams(query).get("client_id") ?? "";
+          const clientId = parameters.get("client_id") ?? "";
           const client = (await ctx.context.adapter.findOne({
             model: "oauthClient",
             where: [{ field: "clientId", value: clientId }],
@@ -1018,6 +1035,7 @@ function agentGrantOrganizationPlugin(
             },
             organizations,
             picked,
+            requestsDraftSubmission: scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE),
           });
         },
       ),
@@ -1171,6 +1189,15 @@ async function pickedOrganization(
     : null;
 }
 
+function requireSubmissionBaseScope(scopes: readonly string[]): void {
+  if (scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE) && !scopes.includes(AGENT_GRANT_SCOPE)) {
+    throw new APIError("BAD_REQUEST", {
+      error: "invalid_scope",
+      error_description: `The ${AGENT_DRAFT_SUBMISSION_SCOPE} scope requires ${AGENT_GRANT_SCOPE}.`,
+    });
+  }
+}
+
 /**
  * Access-token claims for every agent and canvas token, and the issuance
  * gate: one enrolled app per token, a public client, the consent row for
@@ -1220,10 +1247,11 @@ function agentGrantClaims(config: AgentGrantConfig): OAuthProviderExtension {
             resources.length === 1 ? canvasResourceAppId(config.publicOrigin, resources[0]!) : null;
           reference = parseCanvasGrantReference(bound);
         } else {
+          requireSubmissionBaseScope(scopes);
           const appIds = resources.map((resource) =>
             agentResourceAppId(config.publicOrigin, resource),
           );
-          if (appIds.length === 0) return {};
+          if (appIds.length === 0 && !scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE)) return {};
           appId = appIds.length === 1 ? appIds[0] : null;
           reference = parseAgentGrantReference(bound);
         }
@@ -1271,7 +1299,7 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
       name: appId,
       // `offline_access` must stay in the token's scopes: the refresh token
       // inherits them, and only an `offline_access` refresh token rotates.
-      allowedScopes: [...AGENT_GRANT_SCOPES],
+      allowedScopes: [...AGENT_GRANT_SCOPES, AGENT_DRAFT_SUBMISSION_SCOPE],
       accessTokenTtl: AGENT_ACCESS_TOKEN_SECONDS,
     },
     {
@@ -1285,8 +1313,11 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
   return {
     loginPage: AGENT_GRANT_LOGIN_PAGE,
     consentPage: AGENT_GRANT_CONSENT_PAGE,
-    scopes: [...new Set([...AGENT_GRANT_SCOPES, ...CANVAS_GRANT_SCOPES])],
+    scopes: [
+      ...new Set([...AGENT_GRANT_SCOPES, AGENT_DRAFT_SUBMISSION_SCOPE, ...CANVAS_GRANT_SCOPES]),
+    ],
     clientRegistrationDefaultScopes: [...AGENT_GRANT_SCOPES],
+    clientRegistrationAllowedScopes: [AGENT_DRAFT_SUBMISSION_SCOPE],
     resources,
     // The configured list is the source of truth for enrolled apps.
     resourceSeedMode: "overwrite" as const,
@@ -1312,10 +1343,13 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
       consentReferenceId: async ({
         session,
         user,
+        scopes,
       }: {
         session: { id: string };
         user: { id: string };
+        scopes: readonly string[];
       }) => {
+        requireSubmissionBaseScope(scopes);
         const picked = await pickedOrganization(config, context, session.id, user.id);
         if (picked === null)
           throw new APIError("BAD_REQUEST", {
@@ -1400,6 +1434,8 @@ export type GrantContext = {
   /** The consent id: the agent's conversation identity, or the canvas pairing. */
   grantId: string;
   clientId: string;
+  /** Present only when the token and its current consent both grant draft submission. */
+  canSubmitDraft?: true;
 };
 
 const invalidToken = (message = "The access token is not valid.") =>
@@ -1510,11 +1546,12 @@ export async function requireGrantContext(
     [grantId, userId, clientId, grantReference(input.kind, input.appId, organizationId)],
   );
   const grant = consent.rows[0];
+  const consentScopes = stringList(grant?.scopes);
   if (
     consent.rows.length !== 1 ||
     grant === undefined ||
     grant.id !== grantId ||
-    !stringList(grant.scopes).includes(scope) ||
+    !consentScopes.includes(scope) ||
     !stringList(grant.resources).includes(resource)
   )
     throw invalidToken("The grant was revoked.");
@@ -1561,6 +1598,10 @@ export async function requireGrantContext(
     });
     if (grants.length === 0) throw noAccess("An active app role is required.");
   }
+  const canSubmitDraft =
+    input.kind === "work_session" &&
+    scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE) &&
+    consentScopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE);
   return Object.freeze({
     kind: input.kind,
     actor: Object.freeze({ actorId: userId }),
@@ -1569,5 +1610,6 @@ export async function requireGrantContext(
     grants: Object.freeze(grants),
     grantId,
     clientId,
+    ...(canSubmitDraft ? { canSubmitDraft: true as const } : {}),
   });
 }

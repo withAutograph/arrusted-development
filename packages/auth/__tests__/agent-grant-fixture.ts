@@ -91,6 +91,9 @@ export async function authorize(
     organizationId: string;
     resource?: string;
     redirectUri?: string;
+    /** null omits the scope parameter to exercise authorization defaults. */
+    scope?: string | null;
+    authorizationMethod?: "GET" | "POST";
     /** Show the consent page even if this client already has a grant. */
     promptConsent?: boolean;
     /** Stop at the consent page without accepting it. */
@@ -107,16 +110,20 @@ export async function authorize(
     response_type: "code",
     client_id: input.clientId,
     redirect_uri: redirectUri,
-    scope: "work_session offline_access",
+    ...(input.scope === null ? {} : { scope: input.scope ?? "work_session offline_access" }),
     state: randomUUID(),
     code_challenge: challenge,
     code_challenge_method: "S256",
     resource: input.resource ?? RESOURCE,
   });
   if (input.promptConsent) query.set("prompt", "consent");
-  const start = await call(r, "GET", `/api/auth/oauth2/authorize?${query}`, {
-    cookie: input.cookie,
-  });
+  const start =
+    input.authorizationMethod === "POST"
+      ? await call(r, "POST", "/api/auth/oauth2/authorize", {
+          cookie: input.cookie,
+          form: Object.fromEntries(query),
+        })
+      : await call(r, "GET", `/api/auth/oauth2/authorize?${query}`, { cookie: input.cookie });
   const organizationPage = String(start.json?.url ?? start.response.headers.get("location"));
   const oauthQuery = signedQuery(organizationPage);
   const context = await call(r, "POST", "/api/auth/agent-grant/context", {

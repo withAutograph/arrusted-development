@@ -24,6 +24,7 @@ type GrantContext = {
   client: { name: string | null; uri: string | null; verifiedDomain: string | null };
   organizations: { id: string; name: string }[];
   picked: { id: string; name: string } | null;
+  requestsDraftSubmission: boolean;
 };
 
 export type AgentGrantStep = "organization" | "consent";
@@ -175,11 +176,19 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                   {AGENT_GRANT_ALLOWED.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
+                  {context.requestsDraftSubmission ? (
+                    <li>Submit its own staged changes for Review and check the outcome</li>
+                  ) : null}
                 </ul>
               </div>
               <div className="text-sm">
                 <p className="font-medium">It may not</p>
                 <ul className="list-disc pl-5">
+                  <li>
+                    {context.requestsDraftSubmission
+                      ? "Save changes directly, publish or approve changes"
+                      : "Save, publish or approve changes"}
+                  </li>
                   {AGENT_GRANT_DENIED.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
