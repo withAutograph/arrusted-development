@@ -1453,3 +1453,46 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     agent.contextForTurn(requestId).authorize("work_session.discard_deletions"),
   ).rejects.toThrow("authorization_denied");
 });
+
+test("an instructed approval requires live approver access and the ordinary context stays limited", async () => {
+  let assigned = ["approver"];
+  const roles = { member: "member", approver: "approver", viewer: "viewer" };
+  const capabilities: string[] = [];
+  const options = {
+    pool: {} as Parameters<typeof createCanvasAgentSession>[0]["pool"],
+    appId: "canvas-host",
+    definition,
+    grant: { grantId: "g", actorId: "person", organizationId: "tenant", canSubmitDraft: true },
+    recheck: async (capability: string) => {
+      capabilities.push(capability);
+      return assigned;
+    },
+    verifyRelease: () => {},
+  };
+  const limited = createCanvasAgentSession(options);
+  expect(limited.approvalContext).toBeUndefined();
+  const enabled = createCanvasAgentSession({
+    ...options,
+    grant: { ...options.grant, canApproveDraft: true, canSubmitWholeSession: true },
+  });
+  await expect(
+    enabled.contextForTurn(requestId, roles).authorize("drafts.approve"),
+  ).rejects.toThrow("authorization_denied");
+  const approval = enabled.approvalContext!(requestId, roles, 12);
+  await approval.authorize("drafts.approve");
+  await expect(approval.authorize("drafts.discard")).rejects.toThrow("Only an approver");
+  assigned = ["member"];
+  await expect(approval.authorize("drafts.approve")).rejects.toThrow("Only an approver");
+  const submit = enabled.contextForTurn(requestId, roles, true);
+  await submit.authorize("work_session.submit_draft");
+  assigned = ["viewer"];
+  await expect(submit.authorize("work_session.submit_draft")).rejects.toThrow(
+    "authorization_denied",
+  );
+  expect(capabilities).toEqual([
+    "drafts.approve",
+    "drafts.approve",
+    "work_session.submit_all",
+    "work_session.submit_all",
+  ]);
+});

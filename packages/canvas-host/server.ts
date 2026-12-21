@@ -135,7 +135,9 @@ export type CanvasAgentSession = {
   grantId: string;
   /** The verified connection may submit its own draft and look up the result. */
   canSubmitDraft?: boolean;
-  contextForTurn: (turnId: string, roles?: CanvasRoles) => DataContext;
+  canSubmitWholeSession?: boolean;
+  approvalContext?: (turnId: string, roles: CanvasRoles, draftId: number) => DataContext;
+  contextForTurn: (turnId: string, roles?: CanvasRoles, wholeSession?: boolean) => DataContext;
   /** This binding enforces the supplied roles for every operation. */
   supportsViewer?: true;
   close: () => Promise<void>;
@@ -160,21 +162,46 @@ export function createCanvasAgentSession(input: {
   pool: Parameters<typeof createPostgresDataContext>[0]["pool"];
   appId: string;
   definition: Pick<DataDefinition, "models">;
-  grant: { grantId: string; actorId: string; organizationId: string; canSubmitDraft?: boolean };
+  grant: {
+    grantId: string;
+    actorId: string;
+    organizationId: string;
+    canSubmitDraft?: boolean;
+    canSubmitWholeSession?: boolean;
+    canApproveDraft?: boolean;
+  };
   /** Return the current roles when the host configures a viewer role. */
   recheck: (capability: string) => Promise<void | readonly string[]>;
   verifyRelease: () => void;
 }): CanvasAgentSession {
   const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
-  const contextForTurn = (turnId: string, roles?: CanvasRoles) =>
+  const canSubmitWholeSession = canSubmitDraft && input.grant.canSubmitWholeSession === true;
+  const contextForTurn = (
+    turnId: string,
+    roles?: CanvasRoles,
+    wholeSession = false,
+    approveDraftId?: number,
+  ) =>
     createPostgresDataContext({
       pool: input.pool,
       appId: input.appId,
       customerId: organizationId,
       actorId,
       sourceKind: "agent",
-      agent: { turnId, grantId, canSubmitDraft },
+      agent: {
+        turnId,
+        grantId,
+        canSubmitDraft,
+        canSubmitWholeSession: wholeSession && canSubmitWholeSession,
+        ...(approveDraftId === undefined ? {} : { approveDraftId }),
+      },
       authorize: async (capability) => {
+        if (approveDraftId !== undefined) {
+          if (capability !== "drafts.approve" || !roles) throw approverRequired();
+          const assigned = await input.recheck(capability);
+          if (!assigned || !canvasAccess(roles, assigned)?.approver) throw approverRequired();
+          return;
+        }
         if (!agentCapabilityAllowed(input.definition, capability))
           throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
         if (
@@ -183,7 +210,11 @@ export function createCanvasAgentSession(input: {
             capability === "work_session.submission_outcome")
         )
           throw new Error("authorization_denied: this connection cannot submit drafts");
-        const assigned = await input.recheck(capability);
+        const assigned = await input.recheck(
+          wholeSession && capability === "work_session.submit_draft"
+            ? "work_session.submit_all"
+            : capability,
+        );
         if (roles === undefined) return;
         const access = assigned === undefined ? undefined : canvasAccess(roles, assigned);
         // An agent update can change the date and rerun rules, staging edits.
@@ -199,7 +230,14 @@ export function createCanvasAgentSession(input: {
   return {
     grantId,
     canSubmitDraft,
-    contextForTurn,
+    canSubmitWholeSession,
+    ...(input.grant.canApproveDraft === true
+      ? {
+          approvalContext: (turnId: string, roles: CanvasRoles, id: number) =>
+            contextForTurn(turnId, roles, false, id),
+        }
+      : {}),
+    contextForTurn: (turnId, roles, wholeSession) => contextForTurn(turnId, roles, wholeSession),
     supportsViewer: true,
     close: async () => {},
   };
@@ -1436,8 +1474,19 @@ export function createCanvasHost(config: CanvasHostConfig) {
               ]),
               createSessionRetryScope: session.grantId,
               canSubmitDraft: session.canSubmitDraft === true,
-              contextForTurn: (turnId) =>
-                session.contextForTurn(turnId, roles.viewer === undefined ? undefined : roles),
+              canSubmitWholeSession: session.canSubmitWholeSession === true,
+              ...(session.approvalContext
+                ? {
+                    approvalContext: (turnId: string, id: number) =>
+                      session.approvalContext!(turnId, roles, id),
+                  }
+                : {}),
+              contextForTurn: (turnId, wholeSession) =>
+                session.contextForTurn(
+                  turnId,
+                  roles.viewer === undefined ? undefined : roles,
+                  wholeSession,
+                ),
             });
             return closeAfter(await handler.fetch(forwarded), session.close);
           } catch (error) {

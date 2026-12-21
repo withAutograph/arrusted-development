@@ -27,6 +27,8 @@ export type PostgresDataContextInput = {
     canSubmitDraft?: boolean;
     /** Host permits instructed submission of the entire working set, including human edits. */
     canSubmitWholeSession?: boolean;
+    /** Exact draft the host permits this agent to approve on the person's instruction. */
+    approveDraftId?: number;
   };
   appId: string;
   authorize: DataContext["authorize"];
@@ -96,6 +98,14 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     grantId === undefined ? "" : createHash("sha256").update(grantId).digest("hex");
   const canSubmitDraft = grantId !== undefined && input.agent?.canSubmitDraft === true;
   const canSubmitWholeSession = canSubmitDraft && input.agent?.canSubmitWholeSession === true;
+  const approveDraftId = input.agent?.approveDraftId;
+  if (
+    approveDraftId !== undefined &&
+    (!grantId || !Number.isSafeInteger(approveDraftId) || approveDraftId <= 0)
+  )
+    throw new Error(
+      "An instructed approval requires a verified connection and a positive draft ID",
+    );
   const activeTransaction = new AsyncLocalStorage<DataSession>();
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
@@ -131,13 +141,14 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
             );
           }
           await connection.query(
-            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true)",
+            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true),set_config('kernel.agent_approve_draft_id',$6,true)",
             [
               agentTurn === undefined ? "" : "agent",
               agentTurn ?? "",
               grantScope,
               canSubmitDraft ? "true" : "",
               canSubmitWholeSession ? "true" : "",
+              approveDraftId?.toString() ?? "",
             ],
           );
           let schemaActivationLock: Promise<void> | undefined;

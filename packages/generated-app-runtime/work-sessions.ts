@@ -108,7 +108,7 @@ export const workEditOperations = [
 ] as const;
 export type WorkEditOperation = (typeof workEditOperations)[number];
 export type WorkSessionRequest =
-  | (Guard & { operation: "submit_draft" })
+  | (Guard & { operation: "submit_draft"; whole_session?: true })
   | { operation: "submission_outcome"; session_id: string; request_id: string }
   | {
       operation: "create";
