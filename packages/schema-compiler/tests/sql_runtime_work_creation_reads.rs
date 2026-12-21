@@ -1853,7 +1853,11 @@ fn save_rejects_a_new_link_to_a_record_deleted_in_the_same_draft() {
     request["include_deletions"] = json!(true);
     let before = stored_work(&mut f);
     let result = f.work(request);
-    assert_eq!(result["ok"], false, "{result}");
+    assert_error(&result, "tombstoned_record");
+    assert!(result["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains(RECORD));
     assert_eq!(stored_work(&mut f), before);
 }
 
