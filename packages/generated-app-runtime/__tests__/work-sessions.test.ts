@@ -2,6 +2,7 @@ import { expect, expectTypeOf, test, vi } from "vitest";
 import {
   createWorkSessionClient,
   type WorkDeletion,
+  type WorkReference,
   type WorkSession,
   type WorkSessionRequest,
   type WorkSessionResult,
@@ -236,6 +237,140 @@ test("a read with pending drafts decodes what came from them by field name", asy
   expectTypeOf(on!.pendingDraft).toEqualTypeOf<PendingDraft | undefined>();
   type FullRecord = Awaited<ReturnType<typeof data.assets.list<undefined>>>[number];
   expectTypeOf<FullRecord["pendingDraft"]>().toEqualTypeOf<PendingDraft | undefined>();
+});
+
+const workingReadDefinition = {
+  formatVersion: 1,
+  schemaVersion: "test-v1",
+  capabilities: { versionPreconditions: true, authorization: true, workSessions: true },
+  models: [
+    {
+      id: "asset",
+      name: "assets",
+      fields: [
+        { id: "parent", name: "parent", type: "relation", required: false, readOnly: false },
+      ],
+      relations: [{ id: "children", name: "children", model: "asset", through: "parent" }],
+    },
+  ],
+} as const;
+const privateId = "00000000-0000-4000-8000-000000000002";
+const publishedId = "00000000-0000-4000-8000-000000000003";
+const publishedVersion = "00000000-0000-4000-8000-000000000004";
+const workQuery = { asOf: state.as_of, work: { sessionId } };
+const workingRow = {
+  record_id: privateId,
+  effective_start: state.as_of,
+  effective_end: null,
+  values: {},
+  custom_fields: [],
+  metadata: {},
+  many_relations: {},
+};
+
+test("working model and relation lists return unpublished and published versions together", async () => {
+  const publishedRow = { ...workingRow, record_id: publishedId, version_id: publishedVersion };
+  const h = harness((input: Record<string, unknown>) =>
+    input.work ? [{ ...workingRow, version_id: null }, publishedRow] : [publishedRow],
+  );
+  const data = createDataClient(workingReadDefinition, h.context);
+  const [privateRecord, publishedRecord] = await data.assets.list(workQuery);
+  expect(privateRecord).toMatchObject({ id: privateId, $version: null, effectiveEnd: null });
+  expect(publishedRecord).toMatchObject({ id: publishedId, $version: publishedVersion });
+
+  const selection = { ...workQuery, select: ["id", "$version"] } as const;
+  const expected = [
+    { id: privateId, $version: null },
+    { id: publishedId, $version: publishedVersion },
+  ];
+  expect(await data.assets.list(selection)).toEqual(expected);
+  expect(await data.assets.relations.children.list({ ...selection, id: publishedId })).toEqual(
+    expected,
+  );
+  expect(h.calls.at(-1)?.input).toMatchObject({
+    work: { session_id: sessionId },
+    relation_source: { model_id: "asset", relation_id: "children", record_id: publishedId },
+  });
+
+  const [published] = await data.assets.list({ asOf: state.as_of });
+  if (!published || !privateRecord) throw new Error("Expected both record versions");
+  expect(published.$version).toBe(publishedVersion);
+  expect(() => data.assets.writes.delete(published)).not.toThrow();
+  expect(() => data.assets.writes.delete(privateRecord as typeof published)).toThrow(
+    "reference must come from the matching app, tenant, schema and model",
+  );
+  expect(() =>
+    // @ts-expect-error Deliberately exercise runtime validation of an invalid write token.
+    data.assets.writes.delete(publishedId, { ifVersion: null }),
+  ).toThrow("ifVersion");
+});
+
+test.each([
+  { label: "missing", token: {}, input: workQuery },
+  { label: "undefined", token: { version_id: undefined }, input: workQuery },
+  { label: "malformed", token: { version_id: "not-a-uuid" }, input: workQuery },
+  { label: "null outside work", token: { version_id: null }, input: { asOf: state.as_of } },
+])("$label versions fail when the list requires a version", async ({ token, input }) => {
+  const { context } = harness([{ ...workingRow, ...token }]);
+  const data = createDataClient(workingReadDefinition, context);
+  await expect(data.assets.list(input)).rejects.toThrow("kernel_data_query response.version_id");
+  await expect(
+    data.assets.relations.children.list({ ...input, id: publishedId, select: ["$version"] }),
+  ).rejects.toThrow("kernel_data_query response.version_id");
+});
+
+test("decoding follows the work reference sent even if the caller reuses its input", async () => {
+  const input: { asOf: string; work?: WorkReference } = { ...workQuery };
+  const h = harness(() => {
+    if (input.work) delete input.work;
+    else input.work = workQuery.work;
+    return [{ ...workingRow, version_id: null }];
+  });
+  const data = createDataClient(workingReadDefinition, h.context);
+  await expect(data.assets.list(input)).resolves.toMatchObject([{ $version: null }]);
+  await expect(data.assets.list(input)).rejects.toThrow("kernel_data_query response.version_id");
+});
+
+test("list types preserve narrow selections and reflect optional work", () => {
+  const data = createDataClient(workingReadDefinition, harness().context);
+  const proveTypes = async (query: { asOf: string; work?: WorkReference }) => {
+    const [published] = await data.assets.list({ asOf: state.as_of });
+    expectTypeOf(published!.$version).toEqualTypeOf<string>();
+    const get = await data.assets.get({
+      key: { type: "record_id", value: publishedId },
+      asOf: state.as_of,
+    });
+    expectTypeOf(get!.$version).toEqualTypeOf<string>();
+    const [related] = await data.assets.relations.children.list({
+      asOf: state.as_of,
+      id: publishedId,
+      select: ["$version"],
+    });
+    expectTypeOf(related!.$version).toEqualTypeOf<string>();
+
+    const [working] = await data.assets.list(workQuery);
+    expectTypeOf(working!.$version).toEqualTypeOf<string | null>();
+    if (working && working.$version === null) {
+      // @ts-expect-error A private record has no published write provenance.
+      data.assets.writes.delete(working);
+    }
+    const [selected] = await data.assets.list({ ...query, select: ["id", "$version"] });
+    expectTypeOf(selected!.$version).toEqualTypeOf<string | null>();
+    expectTypeOf(selected!).not.toHaveProperty("parent");
+    // @ts-expect-error Version tokens are readonly in a working selection.
+    selected!.$version = publishedVersion;
+
+    const fields: readonly ("id" | "$version")[] = ["id", "$version"];
+    const [partial] = await data.assets.relations.children.list({
+      ...query,
+      id: publishedId,
+      select: fields,
+    });
+    expectTypeOf(partial!.$version).toEqualTypeOf<string | null | undefined>();
+    const [withoutVersion] = await data.assets.list({ ...workQuery, select: ["id"] });
+    expectTypeOf(withoutVersion!).not.toHaveProperty("$version");
+  };
+  void proveTypes;
 });
 
 test("session read validates tagged staged values rather than trusting the transport", async () => {

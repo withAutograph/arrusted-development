@@ -378,7 +378,7 @@ test("sibling additive successor continuity allows an installed prior revision a
                 return [
                   {
                     record_id: recordId,
-                    version_id: versionId,
+                    version_id: input.work === undefined ? versionId : null,
                     effective_start: asOf,
                     effective_end: null,
                     metadata: {},
@@ -444,6 +444,19 @@ test("sibling additive successor continuity allows an installed prior revision a
       { effectiveStart: asOf, idempotencyKey: "k1" },
     ),
   ).resolves.toEqual({ id: 1, schema_revision_id: "4" });
+
+  const workingOps = makeClient({
+    ...v1Def,
+    capabilities: { versionPreconditions: true, workSessions: true },
+  });
+  const work = { sessionId: recordId };
+  await expect(workingOps.item.list({ asOf, work })).resolves.toMatchObject([
+    { id: recordId, label: "Kept", $version: null },
+  ]);
+  expect(queryInputs.at(-1)).toMatchObject({
+    schema_version: "v4",
+    work: { session_id: recordId },
+  });
 
   // 2. Uninstalled / fabricated schemaVersion ("stale") is rejected on both list() and create()
   const staleOps = makeClient({ ...v1Def, schemaVersion: "stale" });

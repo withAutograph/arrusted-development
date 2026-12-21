@@ -379,7 +379,10 @@ export function createResponseDecoder({
     model: DataModel,
     value: unknown,
     select?: readonly string[],
-    options?: { activeEnumOptionIdsByField?: ReadonlyMap<string, ReadonlySet<string>> },
+    options?: {
+      working?: boolean;
+      activeEnumOptionIdsByField?: ReadonlyMap<string, ReadonlySet<string>>;
+    },
   ) => {
     const operation = "kernel_data_query";
     const record = responseObject(operation, "response", value);
@@ -404,9 +407,11 @@ export function createResponseDecoder({
         ? responseFailure(operation, "response.record_id", "UUID")
         : undefined;
     const version = responseHas(record, "version_id")
-      ? responseUuid(operation, "response.version_id", record.version_id)
+      ? options?.working && record.version_id === null
+        ? null
+        : responseUuid(operation, "response.version_id", record.version_id)
       : undefined;
-    if (supportsVersionPreconditions && (full || include("$version")) && !version)
+    if (supportsVersionPreconditions && (full || include("$version")) && version === undefined)
       responseFailure(operation, "response.version_id", "UUID");
     const effectiveStart = responseHas(record, "effective_start")
       ? responseDate(operation, "response.effective_start", record.effective_start)
@@ -506,7 +511,7 @@ export function createResponseDecoder({
     }
     // Only reads with pending drafts say what came from one (see `PendingDraft`).
     if (pendingDraft) decoded.pendingDraft = pendingDraft;
-    if (full && recordId) onFullRecord?.(decoded, model.id, recordId);
+    if (full && recordId && version !== null) onFullRecord?.(decoded, model.id, recordId);
     return decoded;
   };
   const decodeGroupValue = (

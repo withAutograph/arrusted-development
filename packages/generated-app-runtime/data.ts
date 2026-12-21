@@ -484,6 +484,26 @@ type ReadResult<
       ? Partial<SelectedRecord<D, M, S>>
       : SelectedRecord<D, M, S>
   : ModelRecord<D, M["id"]>;
+// A private creation has no published version and cannot be used as a
+// published update target. Keep the selection's readonly and optional keys.
+type PrivateRow<Row> = Row extends unknown
+  ? "$version" extends keyof Row
+    ? {
+        [K in keyof Row as K extends typeof recordBrand ? never : K]: K extends "$version"
+          ? null
+          : Row[K];
+      }
+    : never
+  : never;
+type WorkingRow<Row> = Row | PrivateRow<Row>;
+type ListOperation<D extends DataDefinition, M extends DataModel, Source = unknown> = {
+  <const S extends readonly SelectableName<D, M>[] | undefined = undefined>(
+    input: ReadInput<D, M, S> & Source & { work?: undefined },
+  ): Promise<ReadResult<D, M, S>[]>;
+  <const S extends readonly SelectableName<D, M>[] | undefined = undefined>(
+    input: ReadInput<D, M, S> & Source,
+  ): Promise<WorkingRow<ReadResult<D, M, S>>[]>;
+};
 export type WriteOptions = {
   effectiveStart: string;
   idempotencyKey: string;
@@ -660,9 +680,7 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
     input: { key: CanonicalRecordKey; asOf: string } & SelectionInput<S>,
   ): Promise<ReadResult<D, M, S> | null>;
   /** Filter and sort in PostgreSQL; deterministic offset pages have at most 100 rows. */
-  list<const S extends readonly SelectableName<D, M>[] | undefined = undefined>(
-    input: ReadInput<D, M, S>,
-  ): Promise<ReadResult<D, M, S>[]>;
+  list: ListOperation<D, M>;
   /** The whole input is inferred so an optional `groupBy` keeps `undefined` in its type. */
   aggregate<const I extends AggregateInput<M>>(
     input: I,
@@ -701,11 +719,7 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   };
   relations: {
     [R in M["relations"][number] as R["name"]]: {
-      list<
-        const S extends readonly SelectableName<D, Model<D, R["model"]>>[] | undefined = undefined,
-      >(
-        input: ReadInput<D, Model<D, R["model"]>, S> & { id: string },
-      ): Promise<ReadResult<D, Model<D, R["model"]>, S>[]>;
+      list: ListOperation<D, Model<D, R["model"]>, { id: string }>;
     };
   };
 };
@@ -1520,9 +1534,12 @@ export function createDataClient<const D extends DataDefinition>(
           throw error;
         }
       }
-      const decoderOptions = additiveEnumOptionIdsByField
-        ? { activeEnumOptionIdsByField: additiveEnumOptionIdsByField }
-        : undefined;
+      const decoderOptions = {
+        ...(additiveEnumOptionIdsByField
+          ? { activeEnumOptionIdsByField: additiveEnumOptionIdsByField }
+          : {}),
+        working: request.work !== undefined,
+      };
       if (kind === "list") {
         if (!Array.isArray(response))
           responseFailure("kernel_data_query", "response", "record array");
