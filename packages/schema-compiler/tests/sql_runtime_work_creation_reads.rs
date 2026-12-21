@@ -108,7 +108,7 @@ fn private_creations_flow_through_pages_totals_and_derived_lookups() {
         let new = &first[0];
         assert_eq!(new["record_id"], NEW, "{first}");
         assert_eq!(new["values"]["score"]["value"], "7");
-        assert!(new["version_id"].is_null(), "{new}");
+        assert_eq!(new.get("version_id"), Some(&Value::Null), "{new}");
         assert!(new.get("pending_draft").is_none(), "{new}");
         assert_eq!(derived(new, "double_score"), Some(&json!("14")), "{new}");
         assert_eq!(
@@ -244,4 +244,33 @@ fn colliding_creations_do_not_supply_fields_to_mainline_or_pending_drafts() {
             ordinary
         );
     }
+}
+
+#[test]
+fn full_working_rows_have_explicit_open_end_and_no_published_version() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let work = f.work_ref();
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    // Bypass Fixture::query's default select to cover the full wire response.
+    let response = f.call(
+        "kernel_data_query",
+        json!({
+            "app_id":APP,"customer_id":CUSTOMER,"schema_version":VERSION,
+            "model_id":"item","as_of":"2026-01-01","work":work,
+            "where":[{"field":"$id","op":"eq","value":NEW}]
+        }),
+    );
+    assert_ok(&response);
+    let row = &response["data"][0];
+    assert_eq!(row["record_id"], NEW, "{response}");
+    assert_eq!(row["effective_start"], "2026-01-01");
+    assert_eq!(row.get("effective_end"), Some(&Value::Null), "{row}");
+    assert_eq!(row.get("version_id"), Some(&Value::Null), "{row}");
+    assert_eq!(row["values"]["score"]["value"], "7");
+    assert_eq!(row["custom_fields"], json!([]));
+    assert_eq!(row["metadata"], json!({}));
+    assert_eq!(row["many_relations"], json!({}));
 }

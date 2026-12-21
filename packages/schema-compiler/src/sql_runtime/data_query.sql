@@ -955,7 +955,8 @@ begin
   if work_state is not null and model_json->>'kind'<>'lookup' then
     private_rows_sql := format($private$
       union all
-      select jsonb_build_object('record_id',n.record_id,'effective_start',to_char(n.as_of,'YYYY-MM-DD'),
+      select jsonb_build_object('record_id',n.record_id,'version_id',null,
+          'effective_start',to_char(n.as_of,'YYYY-MM-DD'),'effective_end',null,
           'values',coalesce(o.base_set,'{}'::jsonb),'custom_fields',coalesce(o.custom_set,'[]'::jsonb),
           'metadata','{}'::jsonb,'many_relations','{}'::jsonb),true
       from work_session_creation n left join overlay_records o on o.record_id=n.record_id and o.is_new
