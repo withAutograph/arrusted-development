@@ -24,6 +24,16 @@ function open() {
   fireEvent.click(screen.getByText("Add records or import CSV"));
   mocks.preview.mockImplementation(async (input) => ({ input, schemaRevisionId: "12" }));
 }
+
+async function backToEditing() {
+  const button = await waitFor(() => {
+    const control = screen.getByRole<HTMLButtonElement>("button", { name: "Back to editing" });
+    expect(control.disabled).toBe(false);
+    return control;
+  });
+  fireEvent.click(button);
+}
+
 test("human previews create values and retries the exact save payload after an uncertain result", async () => {
   open();
   fireEvent.change(screen.getByLabelText("Owner (required for new records)"), {
@@ -135,7 +145,7 @@ test("a rejected retry keeps the Claude proposal locked until the same draft sav
     .mockRejectedValueOnce(new Error("Connection lost"))
     .mockResolvedValueOnce({ error: "The schema changed" })
     .mockResolvedValueOnce({ count: 1, changeSetId: 43 });
-  fireEvent.click(screen.getByRole("button", { name: "Save drafts" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save drafts" }));
   expect((await screen.findByRole("alert")).textContent).toContain("Check Canvas for the drafts");
   fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
   await waitFor(() => {
@@ -167,7 +177,7 @@ test("a stale retry settles a lost reply and allows a new preview", async () => 
   fireEvent.click(await screen.findByRole("button", { name: "Retry same save" }));
   await screen.findByText("Preview again");
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
-  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  await backToEditing();
   expect(screen.getByRole("button", { name: "Preview changes" })).toBeTruthy();
 });
 
@@ -180,7 +190,7 @@ test("a definitive rejection on the first save allows correcting the record", as
   fireEvent.click(await screen.findByRole("button", { name: "Apply records" }));
   expect((await screen.findByRole("alert")).textContent).toBe("Owner is unavailable");
   expect(screen.queryByRole("button", { name: "Retry same save" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  await backToEditing();
   expect(owner.closest("fieldset")?.disabled).toBe(false);
   expect((owner as HTMLInputElement).value).toBe("Jane");
 });
