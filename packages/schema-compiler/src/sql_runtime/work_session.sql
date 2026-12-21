@@ -293,15 +293,29 @@ begin
         -- A human unstages any entry. An agent never removes a person's edit:
         -- it may not unstage a person's entry, and unstaging its own entry
         -- that overwrote a person's puts the person's value back (as
-        -- discard_source does). Unstaging reads no canonical data.
+        -- discard_source does).
+        select jsonb_build_object('author_kind', w.author_kind, 'private', w.base_version is null,
+          'restore', case when agent and w.replaced->>'author_kind' = 'human' then w.replaced->'value' end)
+        into entry from work_session_record w
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and w.model_id = request->>'model_id' and w.record_id = kernel_work_uuid(request->>'record_id') and w.field_id = request->>'field_id';
+        if agent and entry->>'author_kind' = 'human' then
+          raise exception 'authorization_denied: agents may not unstage a person''s change';
+        end if;
+        -- A private field can determine access to the entire new record.
+        -- Preview the exact removal or restoration before changing authorship.
+        if (entry->>'private')::boolean then
+          images := kernel_work_canonical_map(request, session, patch);
+          canonical := images->(jsonb_build_array(request->>'model_id', request->>'record_id')::text);
+          -- An archived field is absent from the active candidate both before
+          -- and after Undo. It must still be removable from the pending list.
+          perform kernel_work_check_creation_edit(
+            kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy',
+            request->>'model_id', canonical->'policy_values',
+            case when canonical->'_archived' ? (request->>'field_id') then '{}'::jsonb
+              else jsonb_build_object(request->>'field_id', entry->'restore') end);
+        end if;
         if agent then
-          select jsonb_build_object('author_kind', w.author_kind) into entry
-          from work_session_record w
-          where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
-            and w.model_id = request->>'model_id' and w.record_id = kernel_work_uuid(request->>'record_id') and w.field_id = request->>'field_id';
-          if entry->>'author_kind' = 'human' then
-            raise exception 'authorization_denied: agents may not unstage a person''s change';
-          end if;
           update work_session_record w set value = w.replaced->'value', source = 'user', actor_id = w.replaced->>'actor_id',
             author_principal = coalesce(w.replaced->>'author_principal', w.author_principal), author_kind = 'human',
             rule_id = null, thread_id = null, turn_id = null, note = null, replaced = null, updated_at = clock_timestamp()

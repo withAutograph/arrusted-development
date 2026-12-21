@@ -167,7 +167,7 @@ begin
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
-      -- Only direct stage can edit a private record here. A stored marker,
+      -- Only direct field edits and Undo can change a private record here. A stored marker,
       -- never a version supplied by a caller, identifies the new record.
       select t.*, ($12 and exists (
         select 1 from work_session_creation n
@@ -294,7 +294,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' = 'stage', false);
+    coalesce(request->>'operation' in ('stage','unstage'), false);
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;
@@ -579,6 +579,26 @@ begin
   return result;
 end $kernel$;
 
+-- Edits and Undo both change a single future create. Check the complete
+-- candidate on each side, including the fields an edit would remove.
+create or replace function kernel_work_check_creation_edit(policy jsonb, model_id text, prior_values jsonb, patch jsonb)
+returns void language plpgsql stable security invoker set search_path from current as $kernel$
+declare
+  fields jsonb;
+begin
+  if policy is null or policy = 'null'::jsonb then return; end if;
+  select coalesce(jsonb_agg(key), '[]') into fields from jsonb_object_keys(prior_values || patch) key;
+  if exists (
+    select 1 from (values (prior_values), (prior_values || patch)) image(vals)
+    where not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
+      model_id, 'create', fields, image.vals)
+      or not kernel_policy_record_allowed(policy, model_id, 'read',
+        '["$id","$version"]'::jsonb || fields, image.vals)
+  ) then
+    raise exception 'authorization_denied: private creation edit is not authorized';
+  end if;
+end $kernel$;
+
 -- Stage changes as one row per target field. Provenance comes from the caller:
 -- the acting principal for stage, the proposal for pull, the rule's author for
 -- rule outputs. `turn_id` comes only from provenance (the agent context's
@@ -605,7 +625,6 @@ declare
   issues jsonb;
   draft_kept jsonb;
   published_edits jsonb;
-  candidate_fields jsonb;
   candidate record;
 begin
   if jsonb_typeof(changes) is distinct from 'array' or exists (
@@ -724,16 +743,7 @@ begin
         from jsonb_array_elements(prepared) p where p#>'{canonical,version_id}' = 'null'::jsonb
         group by 1,2,3
       loop
-        select jsonb_agg(key) into candidate_fields
-        from jsonb_object_keys(candidate.prior_values || candidate.patch) key;
-        if exists (
-          select 1 from (values (candidate.prior_values), (candidate.prior_values || candidate.patch)) image(vals)
-          where not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
-            candidate.model_id, 'create', candidate_fields, image.vals)
-            or not kernel_policy_record_allowed(policy, candidate.model_id, 'read',
-              '["$id","$version"]'::jsonb || candidate_fields, image.vals)
-        )
-        then raise exception 'authorization_denied: private creation edit is not authorized'; end if;
+        perform kernel_work_check_creation_edit(policy, candidate.model_id, candidate.prior_values, candidate.patch);
       end loop;
     end if;
     -- Published edits retain the indexed update path. Check field grants once

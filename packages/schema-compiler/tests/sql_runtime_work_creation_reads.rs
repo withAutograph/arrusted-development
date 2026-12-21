@@ -773,6 +773,7 @@ fn direct_stage_rechecks_fields_already_on_the_creation_after_grants_change() {
         &stage_creation_fields(&mut f, &[creation_score_change(NEW, "8")]),
         "authorization_denied",
     );
+    assert_error(&undo_private(&mut f, "score"), "authorization_denied");
     assert_eq!(stored_work(&mut f), before);
 }
 
@@ -795,4 +796,84 @@ fn direct_stage_has_no_receipt_replay_for_private_or_mixed_edits() {
         }
     }
     assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn undo_private_required_field_can_leave_an_incomplete_but_accessible_record() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let query = json!({"work":f.work_ref(),"select":["$id","$version","owner","score"],
+        "where":[{"field":"$id","op":"eq","value":NEW}]});
+    let before = data(&mut f, query.clone());
+    assert_eq!(before[0]["values"]["owner"]["value"], "human");
+    assert_ok(&undo_private(&mut f, "owner"));
+    let rows = data(&mut f, query);
+    assert_eq!(rows[0]["record_id"], NEW);
+    assert_eq!(rows[0]["values"]["owner"], Value::Null);
+    assert_eq!(rows[0]["values"]["score"]["value"], "7");
+}
+
+fn undo_private(f: &mut Fixture, field: &str) -> Value {
+    f.work(json!({"operation":"unstage","model_id":"item","record_id":NEW,"field_id":field}))
+}
+
+#[test]
+fn undo_private_owner_cannot_strand_the_record() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let before = stored_work(&mut f);
+    assert_error(&undo_private(&mut f, "owner"), "authorization_denied");
+    assert_eq!(stored_work(&mut f), before);
+    assert_ok(&undo_private(&mut f, "score"));
+    let overlay = f.work(json!({"operation":"get"}));
+    assert_ok(&overlay);
+    let entries = overlay["data"]["overlay"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["field_id"], "owner");
+    assert_ok(&undo_private(&mut f, "score"));
+}
+
+#[test]
+fn undo_private_agent_edit_restores_the_human_value_and_author() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    f.actor("agent");
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "9")],
+    ));
+    let restored = undo_private(&mut f, "score");
+    assert_ok(&restored);
+    let entry = &restored["data"]["entries"][0];
+    assert_eq!(entry["value"]["value"], "7");
+    assert_eq!(entry["author_kind"], "human");
+    assert_eq!(entry["author_principal"], f.principal);
+    assert_eq!(entry.get("base_version"), Some(&Value::Null));
+    assert!(entry.get("replaced").is_none());
+    assert_error(&undo_private(&mut f, "score"), "authorization_denied");
+}
+
+#[test]
+fn undo_private_archived_custom_field_leaves_the_visible_record() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["custom_score"] = json!({"type":"number","value":"5"});
+    seed_creation(&mut f, NEW, candidate);
+    f.client.batch_execute(r#"reset session authorization; update schema_revision set schema=jsonb_set(schema,'{custom_fields,0,archived_at}','"2026-01-02"')"#).unwrap();
+    f.actor("human");
+    let before = f.work(json!({"operation":"get"}));
+    assert_eq!(
+        before["data"]["overlay"][0]["gone"], "field_archived",
+        "{before}"
+    );
+    assert_ok(&undo_private(&mut f, "custom_score"));
+    let after = f.work(json!({"operation":"get"}));
+    assert_ok(&after);
+    assert_eq!(after["data"]["overlay"].as_array().unwrap().len(), 2);
 }
