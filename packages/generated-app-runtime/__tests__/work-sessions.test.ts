@@ -1217,3 +1217,31 @@ test("creation include flags on get and Save must be booleans", async () => {
   await h.client.request(save);
   expect(h.calls[0]?.input).toEqual({ ...save, schema_version: "test-v1" });
 });
+
+test("submission retry and outcome lookup share a request id but have separate capabilities", async () => {
+  const receipt = { submitted_revision: 4, change_set_id: 19 };
+  const request = { session_id: sessionId, request_id: "same-key" };
+  const state = {
+    ...receipt,
+    current_change_set_id: 23,
+    status: "mainline",
+    decision_outcome: "approved",
+    decided_at: "2026-01-03T12:00:00Z",
+  };
+  const h = harness({ ...state, revision: 8, internal: "hidden" });
+  const submission = { ...request, operation: "submit_draft", expected_revision: 3 } as const;
+  const lookup = { ...request, operation: "submission_outcome" } as const;
+  expect(await h.client.request(submission)).toEqual({ ...receipt, revision: 8 });
+  expect(await h.client.request(lookup)).toEqual(state);
+  expect(h.capabilities).toEqual(["work_session.submit_draft", "work_session.submission_outcome"]);
+  expect(h.calls.map(({ input }) => input)).toEqual([
+    { ...submission, schema_version: "test-v1" },
+    { ...lookup, schema_version: "test-v1" },
+  ]);
+  await expect(h.client.request({ ...lookup, request_id: " " })).rejects.toThrow(
+    "request identity",
+  );
+  await expect(
+    harness({ ...state, decision_outcome: "unrecognized" }).client.request(lookup),
+  ).rejects.toThrow();
+});
