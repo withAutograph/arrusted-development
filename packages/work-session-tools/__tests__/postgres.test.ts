@@ -335,12 +335,12 @@ async function exercise(app: InstalledApp) {
       ),
       /Agent context cannot write canonical data/u,
     );
-    // Nor does it approve a draft: Save and approve stays a human approver's.
+    // A staging connection has no instruction to approve this draft.
     await assert.rejects(
       context.transaction((session) =>
         session.call("kernel_approve_draft_change_set", { change_set_id: 1 }),
       ),
-      /Agent context cannot write canonical data|Draft approval requires human authority/u,
+      /Approval requires direction for this draft/u,
     );
     await assert.rejects(
       context.transaction((session) =>
