@@ -1060,7 +1060,7 @@ Rules:
 
 - The persisted `schema_revision_id` is always the active schema revision for `(app_id, customer_id)` when the run is recorded. Supplying a stale revision is an error.
 - `(app_id, customer_id, run_id)` is unique. Re-recording the same run id is idempotent only when the recorded envelope matches; conflicting identity, profile, evidence, or output fields are rejected.
-- Every agent-produced client data write must use `change_set.source_kind = 'agent'` and `change_set.source_ref = <run_id>`. Staged agent work in a canvas work session is not an agent write: a human disposes of it, and the human's Save writes it with `source_kind = 'work_session'` and no agent run id.
+- Every agent-produced client data write must use `change_set.source_kind = 'agent'` and `change_set.source_ref = <run_id>`. Staging alone creates no run. A human Save uses `source_kind = 'work_session'` with no run ID. When a connected agent submits its own staged work, the kernel records a completed `connected_work_session` run in the draft transaction. Its actor is the human, its agent identity is the verified connection digest, and its public reference is a fresh run ID. The private session receipt links the owner to the original draft across retries and subsequent decisions. Replacements retain their own authorship.
 - Under a declared authorization policy, canonical apply requires an active trusted
   actor membership for the authenticated principal, app and tenant. The request
   actor must match that membership. A registered background agent submits drafts
@@ -1690,7 +1690,7 @@ thread proposals stay in the session, and the session keeps its threads.
 `change_set_id` and returns `{id, status, notes, entry_notes, created_at,
 source_kind, source_ref, threads}` for any status. `by_session` takes
 `session_id` and returns `{id, status, notes, entry_notes, created_at, threads}` for every change set the
-session saved (pending, approved or rejected), newest first, so the author sees reviewers' replies; only the session's
+session saved or submitted (pending, approved or rejected), newest first, so the author sees reviewers' replies; only the session's
 owner may list them (as work-session `get`). `reply`
 (`thread_id`, `message`) appends a message and returns it; `resolve`
 (`thread_id`) marks the thread resolved and returns it. Both require
@@ -1806,9 +1806,22 @@ through request fields, session settings or runtime role grants; direct runtime
 `system` provenance is rejected. Seed writes retain normal validation,
 constraints, idempotency and atomic rollback.
 
-A turn-marked Canvas agent stages work in its session. Only a human's Save
-can produce a canonical draft from that work. A turn-marked agent cannot
-write canonically or record an agent run. A registered background agent uses
+A connected agent can submit its entire directly staged working set with
+`submit_draft`, the session ID, expected revision and a stable request ID.
+The host must enable submission and lookup for this connection. A grant ID alone only identifies the connection.
+The connection must own every edit, creation and deletion. Mixed work,
+restorable human edits and stale records require human review in Canvas.
+Submission creates one draft with an agent run and leaves private discussions
+in the session. The receipt returns `change_set_id`, `submitted_revision` and
+the live session `revision`. After a lost reply, retry the original request
+unchanged or call `submission_outcome` with the same session and request ID.
+Lookup checks the original connection and current read access at every step.
+It returns the original ID and submission revision plus `current_change_set_id`,
+`status`, `decision_outcome` and `decided_at` for the latest replacement.
+An unavailable outcome does not establish that the submission failed.
+This operation grants no direct publication or approval authority.
+
+A registered background agent uses
 the [Agent Run Ledger](#agent-run-ledger) and the
 [generated background-job operations](generated-data-operations.md#background-jobs-that-submit-drafts-or-publish).
 Its applied writes link the original agent run through `source_kind = 'agent'`

@@ -57,6 +57,7 @@ beforeAll(async () => {
           'app_id', current_setting('kernel.app_id', true),
           'customer_id', current_setting('kernel.customer_id', true),
           'actor_id', current_setting('kernel.actor_id', true),
+          'submit_draft', current_setting('kernel.agent_submit_draft', true),
           'grant_scope', current_setting('kernel.agent_grant_scope', true),
           'backend_pid', pg_backend_pid()
         )
@@ -103,7 +104,7 @@ function context(input: {
   customerId: string;
   actorId: string;
   sourceKind: string;
-  agent?: { turnId: string; grantId?: string };
+  agent?: { turnId: string; grantId?: string; canSubmitDraft?: boolean };
   authorize?: () => Promise<void>;
 }) {
   return createPostgresDataContext({
@@ -255,7 +256,7 @@ test("rejects a forged source payload before it reaches the kernel", async () =>
 });
 
 test("connection scope survives turn changes but never follows a pooled connection", async () => {
-  const read = async (agent?: { turnId: string; grantId?: string }) => {
+  const read = async (agent?: { turnId: string; grantId?: string; canSubmitDraft?: boolean }) => {
     const ctx = context({
       appId: "app",
       customerId: "customer",
@@ -267,18 +268,22 @@ test("connection scope survives turn changes but never follows a pooled connecti
       async (session) =>
         (await session.call("kernel_context_probe", {})) as {
           grant_scope: string;
+          submit_draft: string;
           backend_pid: number;
         },
     );
   };
-  const first = await read({ turnId: randomUUID(), grantId: "connection-a" });
+  const first = await read({ turnId: randomUUID(), grantId: "connection-a", canSubmitDraft: true });
+  expect(first.submit_draft).toBe("true");
   expect(first.grant_scope).toMatch(/^[a-f0-9]{64}$/u);
   const again = await read({ turnId: randomUUID(), grantId: "connection-a" });
+  expect(again.submit_draft).toBe("");
   expect(again.grant_scope).toBe(first.grant_scope);
   const other = await read({ turnId: randomUUID(), grantId: "connection-b" });
   expect(other.grant_scope).not.toBe(first.grant_scope);
   for (const unbound of [await read({ turnId: randomUUID() }), await read()]) {
     expect(unbound.backend_pid).toBe(other.backend_pid);
+    expect(unbound.submit_draft).toBe("");
     expect(unbound.grant_scope).toBe("");
   }
 });

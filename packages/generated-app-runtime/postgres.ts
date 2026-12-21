@@ -16,13 +16,15 @@ export type PostgresDataContextInput = {
   /**
    * The platform agent context: every transaction is marked as agent work for
    * one turn (`kernel.actor_kind`, `kernel.turn_id`). The kernel then treats the
-   * caller as an agent and refuses canonical writes; work-session calls rely on
+   * caller as an agent. Connected submission requires explicit host authority; calls rely on
    * session revisions and request IDs.
    */
   agent?: {
     turnId: string;
     /** Stable identifier from the host's verified connection, never a tool argument or bearer token. */
     grantId?: string;
+    /** Host-verified authority for submitting this connection’s own draft and reading its outcome. */
+    canSubmitDraft?: boolean;
   };
   appId: string;
   authorize: DataContext["authorize"];
@@ -90,6 +92,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     throw new Error("An agent grant identifier must be nonempty");
   const grantScope =
     grantId === undefined ? "" : createHash("sha256").update(grantId).digest("hex");
+  const canSubmitDraft = grantId !== undefined && input.agent?.canSubmitDraft === true;
   const activeTransaction = new AsyncLocalStorage<DataSession>();
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
@@ -125,8 +128,13 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
             );
           }
           await connection.query(
-            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true)",
-            [agentTurn === undefined ? "" : "agent", agentTurn ?? "", grantScope],
+            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true)",
+            [
+              agentTurn === undefined ? "" : "agent",
+              agentTurn ?? "",
+              grantScope,
+              canSubmitDraft ? "true" : "",
+            ],
           );
           let schemaActivationLock: Promise<void> | undefined;
           const session: DataSession = {
