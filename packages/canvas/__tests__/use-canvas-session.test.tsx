@@ -1,5 +1,12 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Canvas } from "../canvas";
 import { describe, expect, test } from "vite-plus/test";
+import type {
+  WorkCreation,
+  WorkSessionRequest,
+  WorkSessionResult,
+} from "@autograph/generated-app-runtime/data";
 import type { CanvasClient } from "../client";
 import type { CanvasLayout } from "@autograph/work-session-tools/layout";
 import { connectGraceMs, useCanvasSession } from "../use-canvas-session";
@@ -427,6 +434,247 @@ describe("useCanvasSession: layout", () => {
   });
 });
 
+/** A creation projection shares the existing memory client's revision. */
+function pendingCreation(recordIds?: string[]) {
+  const scenario = memory({ drafts: true, canApprove: false });
+  const base = scenario.client;
+  const creation: WorkCreation = {
+    model_id: "m_person",
+    record_id: "00000000-0000-4000-8000-0000000000cc",
+    as_of: "2026-10-01",
+    source: "agent",
+    actor_id: "agent",
+    author_kind: "agent",
+    author_principal: "agent",
+    created_at: "2026-10-01T12:00:00Z",
+  };
+  let creations = recordIds?.map((record_id) => ({ ...creation, record_id })) ?? [creation];
+  let denied = false;
+  const recorded = recording({
+    ...base,
+    session: {
+      async request<R extends WorkSessionRequest>(input: R): Promise<WorkSessionResult<R>> {
+        if (input.operation === "get" && input.include_creations) {
+          if (denied)
+            throw Object.assign(new Error("Creation read refused"), {
+              envelope: { code: "authorization_denied" },
+            });
+          const header = await base.session.request(input);
+          return { ...header, creations } as WorkSessionResult<R>;
+        }
+        if (input.operation === "unstage_create") {
+          const result = await base.session.request({
+            operation: "pin",
+            session_id: input.session_id,
+            expected_revision: input.expected_revision,
+            request_id: input.request_id,
+            pinned: false,
+          });
+          creations = creations.filter(
+            (row) => row.model_id !== input.model_id || row.record_id !== input.record_id,
+          );
+          return result as WorkSessionResult<R>;
+        }
+        const result = await base.session.request(input);
+        if (input.operation === "save" && input.include_creations) creations = [];
+        return result;
+      },
+    },
+  });
+  return {
+    ...scenario,
+    ...recorded,
+    base,
+    creation,
+    revealAnother: () => {
+      creations = [
+        ...creations,
+        { ...creation, record_id: "00000000-0000-4000-8000-0000000000dd" },
+      ];
+      scenario.removeRecord("m_person", ids.ada);
+    },
+    denyRead: () => (denied = true),
+  };
+}
+
+describe("useCanvasSession: staged creations", () => {
+  test("Save shows a blank new row before submission and Undo removes it", async () => {
+    const { client, calls, creation } = pendingCreation();
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Save 1 change" }));
+    const list = within(await screen.findByRole("list", { name: "Pending creations" }));
+    expect(list.getByText(creation.record_id)).toBeVisible();
+    expect(list.getByText("By the agent")).toBeVisible();
+    expect(ops(calls, "save")).toHaveLength(0);
+    await user.click(list.getByRole("button", { name: /Undo creation for/u }));
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Pending creations" })).toBeNull(),
+    );
+    expect(ops(calls, "unstage_create")).toHaveLength(1);
+    expect(ops(calls, "save")).toHaveLength(0);
+  });
+
+  test("requires another review when access reveals a creation without a revision bump", async () => {
+    const { client, calls, revealAnother } = pendingCreation();
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Save 1 change" }));
+    await screen.findByRole("list", { name: "Pending creations" });
+    await act(async () => revealAnother());
+    await user.click(await screen.findByRole("button", { name: "Save 2 changes" }));
+    expect(ops(calls, "save")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    expect(ops(calls, "save")).toMatchObject([{ expected_change_count: 2 }]);
+  });
+
+  test("rechecks the reviewed targets when confirming a stale edit", async () => {
+    const { client, base, calls, revealAnother, removeRecord } = pendingCreation();
+    await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.bo, "9")] });
+    removeRecord("m_person", ids.bo);
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Save 2 changes" }));
+    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Check 1 change before you Save" });
+    await act(async () => revealAnother());
+    await screen.findByLabelText("Save 3 changes");
+    await user.click(within(dialog).getByRole("button", { name: "Save 2 changes" }));
+    expect(ops(calls, "save")).toHaveLength(0);
+    expect(dialog).not.toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Pending creations" })).toBeVisible();
+  });
+
+  test("ties each unnamed creation to its field changes by the same ID", async () => {
+    const { client, base } = pendingCreation([ids.ada, ids.bo]);
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [score(ids.ada, "71"), score(ids.bo, "83")],
+    });
+    const user = userEvent.setup();
+    render(
+      <Canvas
+        client={{ ...client, data: { ...client.data, list: async () => [] } }}
+        sessionId={ids.session}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Save 4 changes" }));
+    const list = within(await screen.findByRole("list", { name: "Pending creations" }));
+    for (const [id, value] of [
+      [ids.ada, "71"],
+      [ids.bo, "83"],
+    ] as const) {
+      expect(list.getByText(id)).toBeVisible();
+      expect(screen.getByText(value).closest("li")).toHaveTextContent(id);
+    }
+  });
+
+  test("does not carry creation review across an in-flight local edit", async () => {
+    const { client, calls } = pendingCreation();
+    const { result } = await mount(client);
+    const reviewed = result.current.revision!;
+    const outcome = await act(async () => {
+      const staging = result.current.stage([score(ids.bo, "7")]);
+      const saving = result.current.save(reviewed);
+      await staging;
+      return saving;
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "revision_conflict" });
+    expect(ops(calls, "save")).toHaveLength(0);
+    expect(result.current.revision).toBe(reviewed + 1);
+    expect(result.current.creations).toHaveLength(1);
+  });
+
+  test("a Viewer sees the pending creation without an Undo action", async () => {
+    const { client } = pendingCreation();
+    const user = userEvent.setup();
+    render(
+      <Canvas
+        client={{ ...client, drafts: { ...client.drafts!, canDraft: false } }}
+        sessionId={ids.session}
+      />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, 1" }));
+    const list = within(await screen.findByRole("list", { name: "Pending creations" }));
+    expect(list.queryByRole("button")).toBeNull();
+  });
+
+  test("counts a blank creation and narrows Undo to its target at the rendered revision", async () => {
+    const { client, base, calls, creation } = pendingCreation();
+    await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.ada, "9")] });
+    const { result } = await mount(client);
+    expect(ops(calls, "get")[0]).toMatchObject({
+      overlay: false,
+      include_deletions: true,
+      include_creations: true,
+    });
+    expect(result.current.creations).toEqual([creation]);
+    expect(result.current.stagedCount).toBe(2);
+
+    const revision = result.current.revision!;
+    const outcome = await act(() => result.current.undoCreation(creation));
+    expect(outcome).toEqual({ ok: true, revision: revision + 1 });
+    expect(ops(calls, "unstage_create")).toEqual([
+      {
+        operation: "unstage_create",
+        session_id: ids.session,
+        expected_revision: revision,
+        request_id: expect.any(String),
+        model_id: creation.model_id,
+        record_id: creation.record_id,
+      },
+    ]);
+    expect(result.current.creations).toEqual([]);
+    expect(result.current.stagedCount).toBe(1);
+    expect(result.current.entries[0]?.record_id).toBe(ids.ada);
+  });
+
+  test("only acknowledges creations on Save from their reviewed snapshot", async () => {
+    const { client, base, calls, saves } = pendingCreation();
+    const { result } = await mount(client);
+    const older = result.current.revision!;
+    await act(() =>
+      base.session.request({ operation: "stage", ...edit(), changes: [score(ids.ada, "9")] }),
+    );
+    await waitFor(() => expect(result.current.revision).toBe(older + 1));
+
+    expect(await act(() => result.current.save(older))).toMatchObject({
+      ok: false,
+      code: "revision_conflict",
+    });
+    expect(ops(calls, "save")[0]).not.toHaveProperty("include_creations");
+    expect(saves).toEqual([]);
+    expect(result.current.creations).toHaveLength(1);
+
+    expect(await act(() => result.current.save(older + 1))).toMatchObject({ ok: true });
+    expect(ops(calls, "save")[1]).toMatchObject({
+      expected_revision: older + 1,
+      include_creations: true,
+      expected_change_count: 2,
+    });
+    expect(result.current.creations).toEqual([]);
+  });
+
+  test("a creation read refusal clears the snapshot without offering deletion recovery", async () => {
+    const { client, calls, creation, denyRead } = pendingCreation();
+    const { result } = await mount(client);
+    expect(result.current.creations).toEqual([creation]);
+
+    denyRead();
+    await act(() => result.current.reload());
+    expect(result.current.status).toBe("error");
+    expect(result.current.creations).toEqual([]);
+    expect(result.current.undoAllDeletions).toBeNull();
+    expect(ops(calls, "get").at(-1)).toEqual({
+      operation: "get",
+      session_id: ids.session,
+      overlay: false,
+      include_deletions: true,
+    });
+  });
+});
+
 describe("useCanvasSession: Save", () => {
   test("passes the revision shown and the confirmed stale entries, never a mode, and reads how it saved", async () => {
     const m = memory();
@@ -445,6 +693,7 @@ describe("useCanvasSession: Save", () => {
     expect(outcome).toMatchObject({ ok: true, changeSetId: 1, published: false });
     expect(ops(calls, "save")[0]).not.toHaveProperty("mode");
     expect(ops(calls, "save")[0]).not.toHaveProperty("expected_mode");
+    expect(ops(calls, "save")[0]).not.toHaveProperty("include_creations");
     expect(ops(calls, "save")).toEqual([
       expect.objectContaining({
         expected_revision: 2,

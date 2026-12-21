@@ -142,7 +142,14 @@ test("a writer can reopen a session after recovering inaccessible deletions and 
   expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
   expect(document.body).not.toHaveTextContent(privateNote);
   expect(document.body).not.toHaveTextContent(ids.ada);
-  expect(calls.filter((input) => input.operation === "get").slice(-2)).toEqual([
+  expect(calls.filter((input) => input.operation === "get").slice(-3)).toEqual([
+    {
+      operation: "get",
+      ...edit(),
+      overlay: false,
+      include_deletions: true,
+      include_creations: true,
+    },
     { operation: "get", ...edit(), overlay: false, include_deletions: true },
     { operation: "get", ...edit(), overlay: false },
   ]);
@@ -314,6 +321,7 @@ test("a viewer can inspect a deletion-only proposal and its published record nam
     ...edit(),
     overlay: false,
     include_deletions: true,
+    include_creations: true,
   });
 });
 

@@ -216,6 +216,8 @@ export type WorkSessionRequest =
       include_deletions?: boolean;
       /** Set to true only after reviewing the pending creations at `expected_revision`. */
       include_creations?: boolean;
+      /** Number of reviewed field entries plus creation and deletion markers at this revision. */
+      expected_change_count?: number;
       confirmed_stale?: readonly (WorkTarget & {
         current_version: string;
         gone?: "record_gone" | "field_archived";

@@ -347,9 +347,11 @@ function CanvasView({
   /** Entries the Staged changes pane marks, e.g. the ones a toast's View named. */
   const [stagedFocus, setStagedFocus] = useState<readonly WorkTarget[] | null>(null);
   /** Save stopped at this revision to show these entries, which nothing on the canvas shows. */
-  const [hidden, setHidden] = useState<{ revision: number; entries: readonly WorkTarget[] } | null>(
-    null,
-  );
+  const [hidden, setHidden] = useState<{
+    revision: number;
+    targets: string;
+    entries: readonly WorkTarget[];
+  } | null>(null);
   const [focus, setFocus] = useState<PlaneFocus | null>(null);
   /** Each mounted grid unit's `reveal`, by unit id. */
   const reveals = useRef(new Map<string, GridReveal>());
@@ -497,12 +499,19 @@ function CanvasView({
    * at the same revision saves them all.
    */
   const beforeSave = (revision: number) => {
-    if (hidden?.revision === revision) return true;
+    // A permission refresh can reveal additional targets at the same revision.
+    const targets = JSON.stringify([
+      session.entries.map(entryKey),
+      session.creations.map(({ model_id, record_id }) => [model_id, record_id]),
+      session.deletions.map(({ model_id, record_id }) => [model_id, record_id]),
+    ]);
+    if (hidden?.revision === revision && hidden.targets === targets) return true;
     const unseen = session.entries.filter((entry) => !shown(entry));
-    if (unseen.length === 0 && session.deletions.length === 0) return true;
+    if (unseen.length === 0 && session.deletions.length === 0 && session.creations.length === 0)
+      return true;
     setPane("staged");
     setStagedFocus(unseen);
-    setHidden({ revision, entries: unseen });
+    setHidden({ revision, targets, entries: unseen });
     return false;
   };
   /** The grid units that have an entry's record loaded and its column displayed. */
@@ -808,7 +817,7 @@ function CanvasView({
   const thread = session.threads.find((item) => item.id === openThread) ?? null;
   const threadAnchorRef = useThreadAnchor(thread, root, centre);
   const pulse = useArrivalPulse(
-    session.entries.length + session.deletions.length,
+    session.entries.length + session.deletions.length + session.creations.length,
     pane === "staged",
   );
   const paneOpen = (id: Pane) => (open: boolean) => openPane(open ? id : null);
@@ -835,7 +844,8 @@ function CanvasView({
         impact
         hidden={
           hidden?.revision === session.revision
-            ? session.deletions.length +
+            ? session.creations.length +
+              session.deletions.length +
               session.entries.filter((entry) =>
                 hidden.entries.some((item) => entryKey(item) === entryKey(entry)),
               ).length
@@ -894,7 +904,7 @@ function CanvasView({
             )}
           </span>
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
-            {canDraft && session.deletions.length === 0 ? (
+            {canDraft && session.deletions.length === 0 && session.creations.length === 0 ? (
               <AsOfDatePill
                 size="sm"
                 value={asOf}
@@ -909,9 +919,11 @@ function CanvasView({
             ) : (
               <span className="whitespace-nowrap text-[length:var(--text-control-sm)] text-[var(--color-text-secondary)]">
                 As of <time dateTime={asOf}>{asOf}</time>
-                {canDraft && session.deletions.length > 0
-                  ? " · Save or undo deletions to change date"
-                  : null}
+                {canDraft && session.creations.length > 0
+                  ? " · Save or undo new records to change date"
+                  : canDraft && session.deletions.length > 0
+                    ? " · Save or undo deletions to change date"
+                    : null}
               </span>
             )}
           </span>

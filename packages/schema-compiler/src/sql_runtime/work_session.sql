@@ -671,6 +671,12 @@ begin
       if pending = '[]'::jsonb and deletions = '[]'::jsonb and creations is null then
         raise exception 'contract_validation_failed: nothing to Save';
       end if;
+      -- At a fixed revision an authorized projection is a subset. Restoring
+      -- access can reveal more entries without changing the revision.
+      if request ? 'expected_change_count' and request->'expected_change_count' is distinct from
+          to_jsonb(jsonb_array_length(pending) + jsonb_array_length(deletions) + coalesce(cardinality(creations), 0)) then
+        raise exception 'revision_conflict: review the complete set of changes before saving';
+      end if;
       -- Read and confirm versions without taking canonical locks ahead of apply.
       images := kernel_work_canonical_map(request, session, pending || deletions);
       for entry in select value from jsonb_array_elements(deletions) loop

@@ -377,6 +377,7 @@ const humanOperations = new Set([
   "stage",
   "unstage",
   "unstage_delete",
+  "unstage_create",
   "discard_source",
   "discard_turn",
   "discard_deletions",
@@ -470,6 +471,7 @@ const viewerAgentWorkOperations = new Set([
   "work_session.get_without_overlay",
   "work_session.entries",
   "work_session.read_deletions",
+  "work_session.read_creations",
 ]);
 const threadReads = new Set<string>(threadReadOperations);
 const threadWrites = new Set<string>(threadWriteOperations);

@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { WorkChange, WorkDeletion, WorkTarget } from "@autograph/generated-app-runtime/data";
+import type {
+  WorkChange,
+  WorkCreation,
+  WorkDeletion,
+  WorkTarget,
+} from "@autograph/generated-app-runtime/data";
 import { Button, Modal, Tag, cx, focusRing, useToast } from "@autograph/components";
 import { Undo } from "@autograph/icons";
 import type { CanvasClient } from "./client";
@@ -59,6 +64,7 @@ function EntryName({ record, header }: { record: string; header: string }) {
  */
 export function StagedEntry(props: {
   entry: WorkChange;
+  showRecordId?: boolean;
   names: RecordNames;
   session: CanvasSession;
   busy: boolean;
@@ -106,6 +112,7 @@ export function StagedEntry(props: {
             <EntryName header={header} record={record} />
           </button>
         )}
+        {props.showRecordId && <span className="break-all">{entry.record_id}</span>}
         <div className="flex min-w-[var(--space-0)] flex-wrap items-baseline gap-x-[var(--space-1-5)] text-[length:var(--text-caption)] leading-[var(--leading-caption)]">
           <span
             className={cx(
@@ -171,8 +178,8 @@ export function StagedEntry(props: {
   );
 }
 
-function StagedDeletion({
-  deletion,
+function StagedRecord({
+  change,
   model,
   record,
   showId,
@@ -181,7 +188,7 @@ function StagedDeletion({
   busy,
   onUndo,
 }: {
-  deletion: WorkDeletion;
+  change: WorkCreation | WorkDeletion;
   model: string;
   record: string | undefined;
   showId: boolean;
@@ -190,9 +197,11 @@ function StagedDeletion({
   busy: boolean;
   onUndo?: () => void;
 }) {
-  const problem = deletion.gone
+  const deletion = "base_version" in change ? change : undefined;
+  const time = deletion?.updated_at ?? change.created_at;
+  const problem = deletion?.gone
     ? "Record removed"
-    : deletion.stale
+    : deletion?.stale
       ? "Changed since staging"
       : null;
   return (
@@ -202,34 +211,35 @@ function StagedDeletion({
         focused && "bg-[var(--color-bg-selected)]",
       )}
       data-focused={focused ? "" : undefined}
-      data-gone={deletion.gone}
-      data-staged-deletion
-      data-stale={deletion.stale ? "" : undefined}
+      data-gone={deletion?.gone}
+      data-staged-deletion={deletion ? "" : undefined}
+      data-staged-creation={deletion ? undefined : ""}
+      data-stale={deletion?.stale ? "" : undefined}
     >
       <div className="flex min-w-[var(--space-0)] flex-1 flex-col gap-[var(--space-0-5)]">
         <EntryName header={model} record={record ?? (settled ? "Record name unavailable" : "…")} />
         <div className="flex flex-wrap items-baseline gap-x-[var(--space-2)] text-[length:var(--text-caption)] leading-[var(--leading-caption)] text-[var(--color-text-muted)]">
-          {showId && <span className="break-all">{deletion.record_id}</span>}
-          <span>{deletion.author_kind === "agent" ? "By the agent" : "By you"}</span>
-          <time dateTime={deletion.updated_at}>{formatTime(deletion.updated_at)}</time>
+          {showId && <span className="break-all">{change.record_id}</span>}
+          <span>{change.author_kind === "agent" ? "By the agent" : "By you"}</span>
+          <time dateTime={time}>{formatTime(time)}</time>
           <span>
-            As of <time dateTime={deletion.as_of}>{deletion.as_of}</time>
+            As of <time dateTime={change.as_of}>{change.as_of}</time>
           </span>
         </div>
-        {deletion.note ? (
+        {deletion?.note ? (
           <span className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
-            {deletion.note}
+            {deletion?.note}
           </span>
         ) : null}
         {problem === null ? null : (
           <div>
-            <Tag label={problem} tone={deletion.gone ? "red" : "amber"} />
+            <Tag label={problem} tone={deletion?.gone ? "red" : "amber"} />
           </div>
         )}
       </div>
       {onUndo === undefined ? null : (
         <Button
-          aria-label={`Undo deletion for ${record ?? model} (${deletion.record_id})`}
+          aria-label={`Undo ${deletion ? "deletion" : "creation"} for ${record ?? model} (${change.record_id})`}
           disabled={busy}
           intent="ghost"
           leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
@@ -263,8 +273,8 @@ export function StagedLog(props: {
 }) {
   const { client, session, onShow, focus, hidden = 0, impact = false } = props;
   const canDraft = client.drafts?.canDraft !== false;
-  const { deletions } = session;
-  const count = session.entries.length + deletions.length;
+  const { deletions, creations } = session;
+  const count = session.entries.length + deletions.length + creations.length;
   const hasBlockedDeletion = deletions.some((deletion) => deletion.stale || deletion.gone);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -296,9 +306,24 @@ export function StagedLog(props: {
   }, [focused, hidden]);
   /** What discarding the agent's changes removes: everything it staged, pulled proposals included. */
   const agentCount = session.entries.filter((entry) => entry.source === "agent").length;
-  const agentDeletions = deletions.filter((deletion) => deletion.source === "agent").length;
-  const agentTotal = agentCount + agentDeletions;
-  const deletionTurns = new Set(deletions.map((deletion) => deletion.turn_id));
+  const identifiedCreations = new Set(
+    creations
+      .filter(
+        (row) =>
+          creations.length > 1 || names.recordName(row) === names.labels.modelLabel(row.model_id),
+      )
+      .map((row) => JSON.stringify([row.model_id, row.record_id])),
+  );
+  const records = [...deletions, ...creations];
+  const agentRecords = records.filter((record) => record.source === "agent").length;
+  const agentTotal = agentCount + agentRecords;
+  // Bulk discard cannot remove a new row or its private field edits.
+  const protectedEdits = [
+    ...records,
+    ...session.entries.filter((entry) => entry.base_version === null),
+  ];
+  const protectedTurns = new Set(protectedEdits.map((entry) => entry.turn_id));
+  const canDiscardAgent = !protectedEdits.some((entry) => entry.source === "agent");
   const pulledCount = session.entries.filter(
     (entry) => entry.source === "agent" && entry.turn_id === undefined,
   ).length;
@@ -308,8 +333,8 @@ export function StagedLog(props: {
     canDraft &&
     confirming !== null &&
     (confirming.kind === "turn"
-      ? !deletionTurns.has(confirming.group.turn_id ?? undefined)
-      : agentDeletions === 0);
+      ? !protectedTurns.has(confirming.group.turn_id ?? undefined)
+      : canDiscardAgent);
   if (confirming !== null && !canConfirm) setConfirming(null);
   const groups = useMemo(() => {
     let turns = 0;
@@ -417,7 +442,7 @@ export function StagedLog(props: {
                     {agent ? `${formatTime(group.at)} · ` : ""}
                     {plural(group.entries.length, "change")}
                   </span>
-                  {agent && canDraft && !deletionTurns.has(group.turn_id ?? undefined) ? (
+                  {agent && canDraft && !protectedTurns.has(group.turn_id ?? undefined) ? (
                     <Button
                       className="ml-auto shrink-0 whitespace-nowrap"
                       disabled={busy}
@@ -435,6 +460,9 @@ export function StagedLog(props: {
                       busy={busy}
                       entry={entry}
                       focused={focused.has(entryKey(entry))}
+                      showRecordId={identifiedCreations.has(
+                        JSON.stringify([entry.model_id, entry.record_id]),
+                      )}
                       key={entryKey(entry)}
                       names={names}
                       session={session}
@@ -453,6 +481,46 @@ export function StagedLog(props: {
               </div>
             );
           })}
+          {creations.length > 0 ? (
+            <div>
+              <h3 className="m-[var(--space-0)] py-[var(--space-2)] text-[length:var(--text-caption)] font-[var(--font-weight-semibold)] text-[var(--color-text-secondary)]">
+                Create record
+              </h3>
+              {canDraft ? (
+                <p className="m-[var(--space-0)] text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+                  Undo removes the new record and its unsaved edits.
+                </p>
+              ) : null}
+              <ul
+                aria-label="Pending creations"
+                className="m-[var(--space-0)] list-none divide-y divide-[var(--color-border-subtle)] p-[var(--space-0)]"
+              >
+                {creations.map((creation) => {
+                  const { model_id, record_id } = creation;
+                  const model = names.labels.modelLabel(model_id);
+                  const record = names.recordName(creation);
+                  return (
+                    <StagedRecord
+                      key={JSON.stringify([model_id, record_id])}
+                      change={creation}
+                      model={model}
+                      record={record === model ? "New " + model : record}
+                      showId={identifiedCreations.has(JSON.stringify([model_id, record_id]))}
+                      settled
+                      busy={busy}
+                      focused={hidden > 0}
+                      onUndo={
+                        canDraft
+                          ? () =>
+                              void run(() => session.undoCreation(creation), "Undid the new record")
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
           {deletions.length > 0 ? (
             <div>
               <div className="sticky top-[var(--space-0)] z-[1] flex flex-wrap items-center gap-x-[var(--space-2)] border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] pb-[var(--space-1-5)] pt-[var(--space-3)]">
@@ -473,9 +541,9 @@ export function StagedLog(props: {
                   const { model_id, record_id } = deletion;
                   const record = deletionNames(model_id, record_id);
                   return (
-                    <StagedDeletion
+                    <StagedRecord
                       busy={busy}
-                      deletion={deletion}
+                      change={deletion}
                       focused={hidden > 0}
                       key={JSON.stringify([model_id, record_id])}
                       model={names.labels.modelLabel(model_id)}
@@ -503,7 +571,7 @@ export function StagedLog(props: {
           ) : null}
         </div>
       )}
-      {canDraft && agentCount > 0 && agentDeletions === 0 ? (
+      {canDraft && agentCount > 0 && canDiscardAgent ? (
         <div className="flex justify-end border-t border-[var(--color-border-subtle)] px-[var(--space-4)] py-[var(--space-2)]">
           <Button
             disabled={busy}

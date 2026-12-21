@@ -111,7 +111,7 @@ export function SaveBar(props: {
     generation: session.generation,
     entries: session.entries,
   });
-  const count = session.entries.length + session.deletions.length;
+  const count = session.entries.length + session.deletions.length + session.creations.length;
   const staleDeletion = session.deletions.some((entry) => entry.stale || entry.gone);
   const saveDisabled =
     draftsUnsupported || count === 0 || saving || session.status !== "ready" || staleDeletion;
@@ -265,7 +265,15 @@ export function SaveBar(props: {
               intent="primary"
               loading={saving}
               size="sm"
-              onClick={() => confirming !== null && void save(confirming)}
+              onClick={() => {
+                if (confirming === null) return;
+                // A permissions refresh can change the visible set while this dialog is open.
+                if (beforeSave && !beforeSave(confirming.revision)) {
+                  setConfirming(null);
+                  return;
+                }
+                void save(confirming);
+              }}
             >
               {confirming?.approve === true ? "Save and approve" : "Save"}{" "}
               {changes(confirming?.count ?? count)}

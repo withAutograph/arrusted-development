@@ -1743,6 +1743,29 @@ fn save_creations_request(revision: i64, request_id: &str) -> Value {
 }
 
 #[test]
+fn save_refuses_a_partial_creation_snapshot_even_when_all_records_are_now_visible() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, fields("human", "7"), 1, "first")));
+    assert_ok(&f.work(stage_create_request(
+        HIDDEN,
+        fields("human", "8"),
+        2,
+        "second",
+    )));
+    let before = stored_work(&mut f);
+    let mut save = save_creations_request(3, "reviewed-save");
+    // One marker and two fields visible at inspection. Save can now see both rows.
+    save["expected_change_count"] = json!(3);
+    assert_error(&f.work(save.clone()), "revision_conflict");
+    assert_eq!(stored_work(&mut f), before);
+    save["expected_change_count"] = json!(6);
+    assert_ok(&f.work(save));
+}
+
+#[test]
 fn save_orders_private_relation_targets_and_preserves_ids_through_approval_and_retry() {
     let Some(mut f) = Fixture::without_policy() else {
         return;
