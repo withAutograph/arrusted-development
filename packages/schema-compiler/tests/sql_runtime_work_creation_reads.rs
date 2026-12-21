@@ -1416,6 +1416,11 @@ fn undo_private_agent_edit_restores_the_human_value_and_author() {
         &mut f,
         &[creation_score_change(NEW, "9")],
     ));
+    assert_eq!(
+        stored_work(&mut f)["entries"][1]["agent_grant_scope"],
+        "first"
+    );
+    f.actor("agent");
     let restored = undo_private(&mut f, "score");
     assert_ok(&restored);
     let entry = &restored["data"]["entries"][0];
@@ -1531,17 +1536,23 @@ fn direct_agent_grant_tracks_current_authorship_without_appearing_in_reads() {
         .batch_execute("set kernel.agent_grant_scope='second'")
         .unwrap();
     // Identical person, principal, turn and value. Only the connection changes.
-    assert_ok(&stage_creation_fields(
-        &mut f,
-        &[creation_score_change(NEW, "7")],
-    ));
-    let deleted = f.work(json!({"operation":"stage_delete","model_id":"item","record_id":RECORD,"expected_revision":3,"request_id":"grant-delete"}));
+    let mut change = creation_score_change(NEW, "7");
+    change["agent_grant_scope"] = json!("ignored");
+    let staged = stage_creation_fields(&mut f, &[change]);
+    assert_ok(&staged);
+    let page = f.work(json!({"operation":"entries"}));
+    assert_ok(&page);
+    let delete = json!({"operation":"stage_delete","model_id":"item","record_id":RECORD,
+        "expected_revision":3,"request_id":"grant-delete","agent_grant_scope":"ignored"});
+    let deleted = f.work(delete.clone());
     assert_ok(&deleted);
+    let replay = f.work(delete);
+    assert_ok(&replay);
     let read = f.work(json!({"operation":"get","include_creations":true,"include_deletions":true}));
     assert_ok(&read);
     assert_eq!(read["data"]["creations"].as_array().unwrap().len(), 1);
     assert_eq!(read["data"]["deletions"].as_array().unwrap().len(), 1);
-    for response in [&deleted, &read] {
+    for response in [&staged, &page, &deleted, &replay, &read] {
         assert!(!response.to_string().contains("agent_grant_scope"));
     }
     let stored = stored_work(&mut f);

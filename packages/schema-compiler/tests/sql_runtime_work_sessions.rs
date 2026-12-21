@@ -82,11 +82,50 @@ fn sessions_preserve_first_baseline_and_stage_last_write_wins() {
     );
 }
 
+/// Inspect storage as the test owner, then resume as the human.
+fn staged_scopes(f: &mut Fixture, session: &str) -> Value {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let scopes=f.client.query_one("select jsonb_object_agg(field_id, agent_grant_scope) from work_session_record where session_id=$1::text::uuid", &[&session]).unwrap().get(0);
+    f.actor("human");
+    scopes
+}
+
+#[test]
+fn direct_stage_replaces_scope_without_forgetting_a_human_value() {
+    let Some(mut f) = Fixture::new() else { return };
+    let session = f.session_id.clone();
+    assert_ok(&f.create());
+    stage(&mut f, 1, "human", "12");
+    for (i, scope) in ["first", "second", ""].iter().enumerate() {
+        f.actor("agent");
+        f.client
+            .execute(
+                "select set_config('kernel.agent_grant_scope',$1,false)",
+                &[scope],
+            )
+            .unwrap();
+        let edit = stage(&mut f, 2 + i as i64, "agent", "14");
+        assert_eq!(overlay(&edit)[0]["replaced"]["value"]["value"], "12");
+        let expected = if scope.is_empty() {
+            Value::Null
+        } else {
+            json!(scope)
+        };
+        assert_eq!(staged_scopes(&mut f, &session), json!({"score":expected}));
+    }
+}
+
 #[test]
 fn sessions_agents_change_human_edits_keeping_the_replaced_value_and_pull_keeps_proposal_provenance(
 ) {
     let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
+    let session = f.session_id.clone();
+    f.client
+        .batch_execute("set kernel.agent_grant_scope='active'")
+        .unwrap();
     let human = stage(&mut f, 1, "user12", "12");
     assert_eq!(overlay(&human)[0]["author_kind"], "human");
     assert_ok(&f.work(json!({"operation":"thread_open","thread_id":"t","anchor":{"model_id":"item","record_id":RECORD,"field_id":"score"},"expected_revision":2,"request_id":"open"})));
@@ -138,6 +177,7 @@ fn sessions_agents_change_human_edits_keeping_the_replaced_value_and_pull_keeps_
     assert!(f.work(json!({"operation":"get"}))["data"]["threads"]["t"]
         .get("proposal")
         .is_none());
+    assert_eq!(staged_scopes(&mut f, &session), json!({"score":null}));
     // Another agent changes it too; a human restage clears `replaced`.
     f.actor("agent2");
     let other = stage(&mut f, 7, "agent20", "20");
@@ -147,6 +187,7 @@ fn sessions_agents_change_human_edits_keeping_the_replaced_value_and_pull_keeps_
     );
     f.actor("human");
     let restaged = stage(&mut f, 8, "human15", "15");
+    assert_eq!(staged_scopes(&mut f, &session), json!({"score":null}));
     assert_eq!(overlay(&restaged)[0]["author_kind"], "human");
     assert!(overlay(&restaged)[0].get("thread_id").is_none());
     assert!(overlay(&restaged)[0].get("replaced").is_none());
@@ -163,7 +204,12 @@ fn sessions_duplicate_copies_metadata_rules_and_staged_entries() {
     assert_ok(
         &f.work(json!({"operation":"update","patch":{"layout":{"x":1},"scope":{"model":"item"}}})),
     );
+    f.actor("agent");
+    f.client
+        .batch_execute("set kernel.agent_grant_scope='active'")
+        .unwrap();
     stage(&mut f, 2, "stage", "12");
+    f.actor("human");
     let rule = json!({"model_id":"item","field_id":"custom_score","value":{"type":"parameter","parameter":"score"},"parameters":{"score":{"type":"number","value":"9"}}});
     assert_ok(&f.work(json!({"operation":"rule_create","expected_revision":3,"request_id":"rule","rule_id":"fixed","rule":rule})));
     assert_ok(&f.work(json!({"operation":"thread_open","thread_id":"t","anchor":{},"expected_revision":4,"request_id":"open"})));
@@ -179,6 +225,14 @@ fn sessions_duplicate_copies_metadata_rules_and_staged_entries() {
     assert_ok(&copied);
     assert_eq!(copied["data"], json!({"revision":1,"session_id":copy_id}));
     assert_eq!(f.work(request), copied, "duplicate replays return the copy");
+    assert_eq!(
+        staged_scopes(&mut f, &source_id),
+        json!({"score":"active","custom_score":null})
+    );
+    assert_eq!(
+        staged_scopes(&mut f, &copy_id),
+        json!({"score":null,"custom_score":null})
+    );
     let source_id_for_get = f.session_id.clone();
     f.session_id = copy_id.clone();
     let read = f.work(json!({"operation":"get"}));
@@ -2271,6 +2325,10 @@ fn save_always_drafts_and_carries_rule_notes() {
 fn discarding_an_agents_changes_restores_the_human_values_it_replaced() {
     let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
+    let session = f.session_id.clone();
+    f.client
+        .batch_execute("set kernel.agent_grant_scope='active'")
+        .unwrap();
     stage(&mut f, 1, "human12", "12");
     f.client.batch_execute("set kernel.actor_kind='agent'; set kernel.turn_id='00000000-0000-4000-8000-0000000000a1'").unwrap();
     stage(&mut f, 2, "agent14", "14");
@@ -2290,6 +2348,7 @@ fn discarding_an_agents_changes_restores_the_human_values_it_replaced() {
     assert_eq!(entry["author_kind"], "human");
     assert_eq!(entry["author_principal"], f.principal);
     assert!(entry.get("replaced").is_none());
+    assert_eq!(staged_scopes(&mut f, &session), json!({"score":null}));
     // A human discarding the agent's changes restores the same way.
     f.actor("agent");
     stage(&mut f, 4, "agent16", "16");
@@ -2301,6 +2360,7 @@ fn discarding_an_agents_changes_restores_the_human_values_it_replaced() {
     let entry = overlay(&f.work(json!({"operation":"get"})))[0].clone();
     assert_eq!(entry["value"]["value"], "12");
     assert_eq!(entry["author_kind"], "human");
+    assert_eq!(staged_scopes(&mut f, &session), json!({"score":null}));
 }
 
 #[test]
