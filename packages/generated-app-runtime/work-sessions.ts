@@ -108,6 +108,8 @@ export const workEditOperations = [
 ] as const;
 export type WorkEditOperation = (typeof workEditOperations)[number];
 export type WorkSessionRequest =
+  | (Guard & { operation: "submit_draft" })
+  | { operation: "submission_outcome"; session_id: string; request_id: string }
   | {
       operation: "create";
       expected_revision: 0;
@@ -243,7 +245,11 @@ export type WorkSessionResult<R extends WorkSessionRequest> = R extends { operat
     ? WorkGetResult<R>
     : R extends { operation: "entries" }
       ? WorkEntriesPage
-      : WorkMutationResult<R>;
+      : R extends { operation: "submit_draft" }
+        ? z.infer<typeof submissionSchema>
+        : R extends { operation: "submission_outcome" }
+          ? z.infer<typeof outcomeSchema>
+          : WorkMutationResult<R>;
 type WorkWithoutOverlay<R> = Omit<
   WorkSession,
   | "overlay"
@@ -375,6 +381,17 @@ const deletionSummarySchema = deletionSchema.pick({
 const recordTargetSchema = z.object({ model_id: z.string().min(1), record_id: workUuidSchema });
 const targetSchema = recordTargetSchema.extend({ field_id: z.string().min(1) }).passthrough();
 const revisionSchema = z.number().int().nonnegative();
+const receiptSchema = z.object({
+  change_set_id: z.number().int().positive(),
+  submitted_revision: revisionSchema,
+});
+const submissionSchema = receiptSchema.extend({ revision: revisionSchema });
+const outcomeSchema = receiptSchema.extend({
+  current_change_set_id: z.number().int().positive(),
+  status: z.string().min(1),
+  decision_outcome: z.enum(["approved", "discarded", "replaced"]).nullable(),
+  decided_at: z.string().nullable(),
+});
 const touchedSchema = z
   .object({
     revision: revisionSchema,
@@ -509,6 +526,7 @@ export function createWorkSessionClient(
         input.operation !== "list" &&
         input.operation !== "entries" &&
         input.operation !== "presence" &&
+        input.operation !== "submission_outcome" &&
         (!Number.isSafeInteger(input.expected_revision) ||
           input.expected_revision < 0 ||
           !input.request_id?.trim())
@@ -516,6 +534,8 @@ export function createWorkSessionClient(
         throw new Error(
           "contract_validation_failed: work session revision and request identity required",
         );
+      if (input.operation === "submission_outcome" && !input.request_id?.trim())
+        throw new Error("contract_validation_failed: submission request identity required");
       if (input.operation === "save") {
         for (const key of workRecordIncludes) {
           if (input[key] !== undefined && typeof input[key] !== "boolean")
@@ -562,6 +582,8 @@ export function createWorkSessionClient(
 /** A kernel work-session response decoded as callers receive it. */
 export function decodeWorkResult(input: WorkSessionRequest, result: unknown): unknown {
   const operation = input.operation;
+  if (operation === "submit_draft") return submissionSchema.parse(result);
+  if (operation === "submission_outcome") return outcomeSchema.parse(result);
   if (operation === "list")
     return z
       .array(
