@@ -5,6 +5,7 @@ declare
   actor text;
   agent boolean;
   grant_scope text;
+  whole_session boolean := op = 'submit_draft' and coalesce(request->'whole_session' = 'true'::jsonb, false);
   schema_json jsonb;
   guard jsonb;
   fingerprint text;
@@ -68,6 +69,9 @@ begin
     if not kernel_request_marked_agent() or grant_scope is null
         or current_setting('kernel.agent_submit_draft', true) is distinct from 'true' then
       raise exception 'authorization_denied: submission requires a connection with draft permission';
+    end if;
+    if whole_session and current_setting('kernel.agent_submit_whole_session', true) is distinct from 'true' then
+      raise exception 'authorization_denied: this connection cannot submit the whole working set';
     end if;
     if op = 'submit_draft' and request ? 'confirmed_stale' then
       raise exception 'contract_validation_failed: review changed records before submitting';
@@ -716,7 +720,7 @@ begin
     when 'save', 'submit_draft' then
       -- Only a direct, single-connection working set can leave the session
       -- autonomously. A restorable human edit is still human work.
-      if op = 'submit_draft' and exists (
+      if op = 'submit_draft' and not whole_session and exists (
         select 1 from work_session_record r
         where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
           and (r.agent_grant_scope is distinct from grant_scope or r.replaced is not null)
@@ -832,6 +836,25 @@ begin
         apply_request := jsonb_build_object('app_id', request->'app_id', 'customer_id', request->'customer_id', 'actor_id', actor,
           'source_kind', 'work_session', 'source_ref', work_id::text, 'idempotency_key', 'work:' || work_id::text || ':' || (request->>'request_id'),
           'mode', 'draft', 'writes', writes);
+        if whole_session then
+          -- Copy attribution from the locked session only. Do not copy values,
+          -- notes, private threads or database principal names into the run.
+          select apply_request || jsonb_build_object('contributions', jsonb_agg(jsonb_strip_nulls(to_jsonb(contributor))))
+          into apply_request from (
+            select 'edit' as operation, r.model_id, r.record_id, r.field_id, r.author_kind, r.actor_id,
+              r.turn_id, r.agent_grant_scope as agent_identity_id, r.rule_id, r.replaced->>'actor_id' as replaced_actor_id
+            from work_session_record r
+            where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
+            union all
+            select 'create', c.model_id, c.record_id, null, c.author_kind, c.actor_id, c.turn_id, c.agent_grant_scope, null, null
+            from work_session_creation c
+            where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+            union all
+            select 'delete', d.model_id, d.record_id, null, d.author_kind, d.actor_id, d.turn_id, d.agent_grant_scope, null, null
+            from work_session_deletion d
+            where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+          ) contributor;
+        end if;
         change_set := kernel_apply_execute_internal(apply_request, false, null, null, false);
       exception when serialization_failure then raise;
       when others then

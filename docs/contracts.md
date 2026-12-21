@@ -1809,8 +1809,13 @@ constraints, idempotency and atomic rollback.
 A connected agent can submit its entire directly staged working set with
 `submit_draft`, the session ID, expected revision and a stable request ID.
 The host must enable submission and lookup for this connection. A grant ID alone only identifies the connection.
-The connection must own every edit, creation and deletion. Mixed work,
-restorable human edits and stale records require human review in Canvas.
+By default the connection must own every edit, creation and deletion. Leave
+mixed work and restorable human edits for the person to Save in Canvas.
+Only when the person explicitly instructs the agent to submit the entire
+working set may it send `whole_session: true`. The host must separately allow
+this with `canSubmitWholeSession`. Never broaden a failed request automatically.
+The run records authorship for each contribution without copying field values.
+Stale records still require human review in Canvas.
 Submission creates one draft with an agent run and leaves private discussions
 in the session. The receipt returns `change_set_id`, `submitted_revision` and
 the live session `revision`. After a lost reply, retry the original request

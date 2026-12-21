@@ -2723,9 +2723,10 @@ begin
   end if;
   if connected_submission then
     insert into agent_run(app_id, customer_id, run_id, status, schema_revision_id,
-        actor_id, agent_identity_id, execution_profile_id, tool_calls)
+        actor_id, agent_identity_id, execution_profile_id, source_artifacts, tool_calls)
     values(app_id, customer_id, source_ref, 'completed', active_revision,
         request->>'actor_id', current_setting('kernel.agent_grant_scope'), 'connected_work_session',
+        coalesce(request->'contributions', '[]'::jsonb),
         jsonb_build_array(jsonb_build_object('operation', 'submit_draft', 'turn_id', kernel_request_turn_id())));
   end if;
   if source_kind = 'agent' then
