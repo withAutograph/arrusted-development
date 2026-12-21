@@ -163,7 +163,8 @@ begin
         and i.is_new = ((entry->'base_version' = 'null'::jsonb) is true)
       where not (i.gone and i.image is null)
         and ($6 is null or kernel_policy_grants_record_allowed($6,
-          jsonb_build_array('$id', '$version', entry->>'field_id'), i.policy_values))
+          case when entry ? 'field_id' then jsonb_build_array('$id', '$version', entry->>'field_id')
+            else jsonb_build_array('$id', '$version') end, i.policy_values))
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
@@ -426,6 +427,7 @@ declare
   actor text := kernel_work_actor(request);
   state jsonb;
   overlay jsonb := '[]'::jsonb;
+  creations jsonb;
   deletions jsonb;
   subject record;
   images jsonb;
@@ -447,6 +449,9 @@ begin
   end if;
   if request ? 'include_deletions' and jsonb_typeof(request->'include_deletions') is distinct from 'boolean' then
     raise exception 'contract_validation_failed: include_deletions must be boolean';
+  end if;
+  if request ? 'include_creations' and jsonb_typeof(request->'include_creations') is distinct from 'boolean' then
+    raise exception 'contract_validation_failed: include_creations must be boolean';
   end if;
   -- The owner's selection (presence), as the canvas last wrote it.
   state := state || jsonb_build_object('presence', coalesce((
@@ -486,6 +491,19 @@ begin
         from jsonb_array_elements(deletions) with ordinality e(entry, ordinal)
       ) annotated;
       state := state || jsonb_build_object('deletions', deletions);
+    end if;
+  end if;
+  -- A blank creation has no field entry. Keep record identities alongside
+  -- the revision, independent of the field-page cursor and its filters.
+  if state ? 'overlay' or request->'include_creations' = 'true'::jsonb then
+    select jsonb_agg(kernel_work_entry(to_jsonb(c)) || '{"base_version":null}'::jsonb)
+    into creations from work_session_creation c
+    where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
+      and c.session_id = (state->>'id')::uuid;
+    if creations is not null then
+      select jsonb_agg(m - 'base_version' order by m->>'model_id', m->>'record_id') into creations
+      from jsonb_array_elements(kernel_work_readable(request, state, creations)) m;
+      if creations is not null then state := state || jsonb_build_object('creations', creations); end if;
     end if;
   end if;
   -- Proposals and anchors are few; they use the same capture by target.

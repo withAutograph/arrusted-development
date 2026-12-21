@@ -279,6 +279,81 @@ fn private_creation_fields_match_between_full_and_paged_session_reads() {
 }
 
 #[test]
+fn pending_creations_survive_empty_field_lists_and_follow_the_session_revision() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, json!({}), 1, "empty-row")));
+    let header = json!({"operation":"get","overlay":false,"include_creations":true});
+    let plain = f.work(json!({"operation":"get","overlay":false}));
+    assert_ok(&plain);
+    assert!(plain["data"].get("creations").is_none());
+    let full = f.work(json!({"operation":"get"}));
+    assert_ok(&full);
+    assert_eq!(full["data"]["overlay"], json!([]));
+    let read = f.work(header.clone());
+    assert_ok(&read);
+    assert!(read["data"].get("overlay").is_none());
+    assert_eq!(read["data"]["revision"], 2);
+    let rows = &read["data"]["creations"];
+    assert_eq!(rows, &full["data"]["creations"]);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    let row = &rows[0];
+    assert_eq!(row["record_id"], NEW);
+    assert_eq!(row["model_id"], "item");
+    assert_eq!(row["author_kind"], "human");
+    assert_eq!(row["author_principal"], f.principal);
+    assert!(row.get("value").is_none());
+    assert!(row.get("field_id").is_none());
+    let page = f.work(json!({"operation":"entries","limit":1}));
+    assert_ok(&page);
+    assert_eq!(page["data"]["entries"], json!([]));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "8")],
+    ));
+    let edited = f.work(header.clone());
+    assert_ok(&edited);
+    assert_eq!(edited["data"]["revision"], 3);
+    assert_eq!(edited["data"]["creations"], *rows);
+    assert_ok(&f.work(undo_creation_request(NEW, 3, "undo-blank")));
+    let cleared = f.work(header);
+    assert_ok(&cleared);
+    assert_eq!(cleared["data"]["revision"], 4);
+    assert!(cleared["data"].get("creations").is_none());
+    assert_error(
+        &f.work(json!({"operation":"get","include_creations":"true"})),
+        "contract_validation_failed",
+    );
+}
+
+#[test]
+fn creation_headers_use_current_record_grants_and_do_not_borrow_published_visibility() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    seed_creation(&mut f, HIDDEN, fields("other", "8"));
+    seed_creation(&mut f, RECORD, fields("human", "9"));
+    let header = json!({"operation":"get","overlay":false,"include_creations":true});
+    let visible = f.work(header.clone());
+    assert_ok(&visible);
+    let rows = visible["data"]["creations"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["record_id"], NEW);
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute("update work_session_record set value='{\"type\":\"text\",\"value\":\"other\"}' where record_id=$1::text::uuid and field_id='owner'", &[&NEW]).unwrap();
+    f.actor("human");
+    let hidden = f.work(header.clone());
+    assert_ok(&hidden);
+    assert!(hidden["data"].get("creations").is_none());
+    f.actor("other");
+    assert_error(&f.work(header), "authorization_denied");
+}
+
+#[test]
 fn private_entry_pages_skip_hidden_records_and_fields_before_choosing_cursors() {
     const LATER: &str = "00000000-0000-0000-0000-0000000000a3";
     let Some(mut f) = Fixture::new() else { return };
