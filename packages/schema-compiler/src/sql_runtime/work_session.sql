@@ -191,7 +191,7 @@ begin
     end if;
     revision := 1;
   else
-    if op in ('stage_delete','unstage_delete') then
+    if op in ('stage_delete','unstage_delete','unstage_create') then
       if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
         or kernel_work_uuid(request->>'record_id') is null then
         raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
@@ -402,6 +402,58 @@ begin
       -- Only the revision is returned. A retry cannot clear newer work.
       delete from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
+    when 'unstage_create' then
+      -- Undo removes only private session data, even if a published record
+      -- now has the same ID or the owner no longer has access to the model.
+      select to_jsonb(c) into entry from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        and c.model_id = request->>'model_id' and c.record_id = (request->>'record_id')::uuid;
+      if entry is null then
+        raise exception 'record_target_missing: staged creation is unavailable';
+      end if;
+      if agent and (entry->>'author_kind' is distinct from 'agent'
+          or entry->>'author_principal' is distinct from session_user::text or exists (
+            select 1 from work_session_record w
+            where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+              and w.model_id = request->>'model_id' and w.record_id = (request->>'record_id')::uuid
+              and w.base_version is null and (w.author_kind <> 'agent'
+                or w.author_principal <> session_user::text or w.replaced is not null)
+          )) then
+        raise exception 'authorization_denied: agents may undo only their own creations and edits';
+      end if;
+      -- A link can be pending now or come back when a human edit is restored.
+      -- Self-links disappear with the creation. Resolve the destination model
+      -- from the schema because record IDs are unique only within a model.
+      if exists (
+        with fields as (
+          select m->>'id' model_id, f->>'id' field_id, f->>'target_model' destination, 1 priority
+          from jsonb_array_elements(schema_json->'models') m
+          cross join lateral jsonb_array_elements(m->'fields') f
+          union all
+          select f->>'model_id', f->>'field_id', f->>'target_model_id', 2
+          from jsonb_array_elements(schema_json->'custom_fields') f
+        ), destinations as (
+          select distinct on (model_id, field_id) model_id, field_id, destination
+          from fields order by model_id, field_id, priority
+        )
+        select 1 from work_session_record w join destinations d using (model_id, field_id)
+        cross join lateral (values (w.value), (w.replaced->'value')) link(v)
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and d.destination = request->>'model_id'
+          and not (w.model_id = request->>'model_id' and w.record_id = (request->>'record_id')::uuid
+            and w.base_version is null)
+          and link.v#>>'{value,type}' = 'record_id'
+          and case when pg_input_is_valid(link.v#>>'{value,value}', 'uuid')
+            then (link.v#>>'{value,value}')::uuid end = (request->>'record_id')::uuid
+      ) then
+        raise exception 'revision_conflict: remove staged links to this creation before undoing it';
+      end if;
+      delete from work_session_record w
+      where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+        and w.model_id = request->>'model_id' and w.record_id = (request->>'record_id')::uuid and w.base_version is null;
+      delete from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        and c.model_id = request->>'model_id' and c.record_id = (request->>'record_id')::uuid;
     when 'unstage_delete' then
       -- Deliberate undo reads no canonical data so a staged deletion can
       -- still be removed if canonical access was lost.
