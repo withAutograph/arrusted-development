@@ -1894,6 +1894,19 @@ begin
       using (item->>'record_id')::uuid, app_id, customer_id;
   end loop;
 
+  -- Fenced requests already hold their binding through commit. For an
+  -- unfenced delegated decision, lock the live human membership after all
+  -- subject waits, even when the schema has no declared policy.
+  if directed and nullif(current_setting('kernel.actor_fence_generation',true),'') is null then
+    perform 1 from kernel_actor_membership m
+    where m.principal_name=session_user::name and m.app_id=kernel_draft_api.app_id
+      and m.customer_id=kernel_draft_api.customer_id and m.actor_id=request_actor
+      and m.active and m.actor_kind='human' for share of m;
+    if not found then
+      perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
+    end if;
+  end if;
+
   if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false) then
     perform kernel_draft_fail('authorization_denied', 'Draft approval is not authorized by the current policy');
   end if;

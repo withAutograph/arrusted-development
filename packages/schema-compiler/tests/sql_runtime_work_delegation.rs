@@ -163,6 +163,15 @@ fn approval_never_redirects_an_instruction_to_a_replacement() {
 
 #[test]
 fn directed_approval_checks_membership_after_waiting_for_the_draft() {
+    check_revocation_during_wait(false);
+}
+
+#[test]
+fn directed_approval_checks_membership_after_waiting_for_the_record() {
+    check_revocation_during_wait(true);
+}
+
+fn check_revocation_during_wait(lock_record: bool) {
     let Some(mut f) = Fixture::without_policy() else {
         return;
     };
@@ -173,8 +182,16 @@ fn directed_approval_checks_membership_after_waiting_for_the_draft() {
         .batch_execute(&format!("set search_path to {}", f.schema))
         .unwrap();
     let mut tx = admin.transaction().unwrap();
-    tx.query_one("select id from change_set where id=$1 for update", &[&id])
+    if lock_record {
+        tx.query_one(
+            "select 1 from item_record where id=$1::text::uuid for update",
+            &[&RECORD],
+        )
         .unwrap();
+    } else {
+        tx.query_one("select id from change_set where id=$1 for update", &[&id])
+            .unwrap();
+    }
     let pid: i32 = f
         .client
         .query_one("select pg_backend_pid()", &[])
