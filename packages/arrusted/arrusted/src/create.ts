@@ -57,6 +57,7 @@ const reservedAppRouteIds = new Set([
   "auth",
   "data",
   "overview",
+  "review",
   "settings",
   "tables",
   "workspace",
