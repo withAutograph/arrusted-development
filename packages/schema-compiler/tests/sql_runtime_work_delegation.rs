@@ -163,15 +163,26 @@ fn approval_never_redirects_an_instruction_to_a_replacement() {
 
 #[test]
 fn directed_approval_checks_membership_after_waiting_for_the_draft() {
-    check_revocation_during_wait(false);
+    check_authority_during_wait(WaitCase::Draft);
 }
 
 #[test]
 fn directed_approval_checks_membership_after_waiting_for_the_record() {
-    check_revocation_during_wait(true);
+    check_authority_during_wait(WaitCase::Record);
 }
 
-fn check_revocation_during_wait(lock_record: bool) {
+#[test]
+fn directed_approval_rechecks_all_roles_after_waiting_for_the_record() {
+    check_authority_during_wait(WaitCase::RoleChange);
+}
+
+enum WaitCase {
+    Draft,
+    Record,
+    RoleChange,
+}
+
+fn check_authority_during_wait(case: WaitCase) {
     let Some(mut f) = Fixture::without_policy() else {
         return;
     };
@@ -181,8 +192,17 @@ fn check_revocation_during_wait(lock_record: bool) {
     admin
         .batch_execute(&format!("set search_path to {}", f.schema))
         .unwrap();
+    if matches!(case, WaitCase::RoleChange) {
+        admin.execute(
+            "insert into kernel_actor_membership
+             (principal_name,app_id,customer_id,actor_id,role,active,actor_kind,fence_generation,bound_at)
+             select principal_name,app_id,customer_id,actor_id,'other_role',true,'human',0,now()
+             from kernel_actor_membership where principal_name=$1::text::name and actor_id='human'",
+            &[&f.principal],
+        ).unwrap();
+    }
     let mut tx = admin.transaction().unwrap();
-    if lock_record {
+    if !matches!(case, WaitCase::Draft) {
         tx.query_one(
             "select 1 from item_record where id=$1::text::uuid for update",
             &[&RECORD],
@@ -212,10 +232,91 @@ fn check_revocation_during_wait(lock_record: bool) {
             assert!(start.elapsed() < std::time::Duration::from_secs(5));
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert_eq!(tx.execute("update kernel_actor_membership set active=false where principal_name=$1::text::name and actor_id='human'", &[&principal]).unwrap(),1);
+        let change = match case {
+            WaitCase::RoleChange => {
+                "update kernel_actor_membership set actor_kind='agent'
+                where principal_name=$1::text::name and actor_id='human' and role='other_role'"
+            }
+            _ => {
+                "update kernel_actor_membership set active=false
+                where principal_name=$1::text::name and actor_id='human'"
+            }
+        };
+        assert_eq!(tx.execute(change, &[&principal]).unwrap(), 1);
         tx.commit().unwrap();
         assert_error(&result.join().unwrap(), "authorization_denied");
     });
     let intact:bool = admin.query_one("select status='draft' and decision_agent_run_id is null and not exists(select from agent_run) from change_set where id=$1",&[&id]).unwrap().get(0);
     assert!(intact);
+}
+
+#[test]
+fn new_nonhuman_role_waits_for_the_directed_decision_to_commit() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let id = draft(&mut f);
+    direct(&mut f, id, "one");
+    let mut admin = connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+    admin
+        .batch_execute(&format!(
+            "set search_path to {}; set lock_timeout='500ms'",
+            f.schema
+        ))
+        .unwrap();
+    let bind = "select kernel_bind_actor_membership($1::jsonb)";
+    let request = json!({"principal_name":f.principal,"app_id":APP,"customer_id":CUSTOMER,
+        "actor_id":"human","role":"additional","actor_kind":"agent"});
+    f.client.batch_execute("begin").unwrap();
+    assert_ok(&approve(&mut f, id));
+    let conflict = admin.query_one(bind, &[&request]).unwrap_err();
+    assert_eq!(
+        conflict.code(),
+        Some(&postgres::error::SqlState::LOCK_NOT_AVAILABLE)
+    );
+    f.client.batch_execute("commit").unwrap();
+    assert_ok(&admin.query_one(bind, &[&request]).unwrap().get(0));
+    assert_error(&approve(&mut f, id), "authorization_denied");
+}
+
+#[test]
+fn pending_nonhuman_binding_precedes_the_first_visible_human_role() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let id = draft(&mut f);
+    let admin = || {
+        let mut c = connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+        c.batch_execute(&format!(
+            "set search_path to {}; set statement_timeout='5s'",
+            f.schema
+        ))
+        .unwrap();
+        c
+    };
+    let mut writer = admin();
+    let mut person = admin();
+    let principal = f.principal.clone();
+    person.execute("delete from kernel_actor_membership where principal_name=$1::text::name and actor_id='human'", &[&principal]).unwrap();
+    let bind = "select kernel_bind_actor_membership($1::jsonb)";
+    let request = |role: &str, kind: &str| {
+        json!({"principal_name":principal,"app_id":APP,"customer_id":CUSTOMER,
+        "actor_id":"human","role":role,"actor_kind":kind})
+    };
+    let mut tx = writer.transaction().unwrap();
+    assert_ok(
+        &tx.query_one(bind, &[&request("additional", "agent")])
+            .unwrap()
+            .get(0),
+    );
+    assert_ok(
+        &person
+            .query_one(bind, &[&request("editor", "human")])
+            .unwrap()
+            .get(0),
+    );
+    direct(&mut f, id, "one");
+    assert_error(&approve(&mut f, id), "authorization_denied");
+    tx.rollback().unwrap();
+    assert_ok(&approve(&mut f, id));
 }

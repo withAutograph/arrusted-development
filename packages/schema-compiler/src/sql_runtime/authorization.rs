@@ -192,6 +192,11 @@ begin
   if not kernel_principal_scope_authorized('schema_admin',app,customer,null) then return kernel_authorize_scope('schema_admin',app,customer,null); end if;
   if to_regrole(principal) is null then return kernel_installer_error('contract_validation_failed','Contract validation failed','principal_name','unknown_principal','database principal does not exist'); end if;
   if not pg_has_role(principal,pg_catalog.to_regrole(runtime_role),'MEMBER') then return kernel_installer_error('authorization_denied','Principal lacks runtime capability role','principal_name','runtime_capability_role_missing','bind the generated runtime capability role before binding actor membership'); end if;
+  -- Pair with directed approval even if this actor has no visible rows yet.
+  if active_value and actor_kind_value <> 'human' then
+    perform pg_advisory_xact_lock(hashtextextended(jsonb_build_array(
+      'actor-kind', current_schema(), principal::name, app, customer, actor)::text, 0));
+  end if;
   insert into kernel_actor_membership(principal_name,app_id,customer_id,actor_id,role,active,actor_kind,fence_generation,bound_at) values(principal::name,app,customer,actor,role_name,active_value,actor_kind_value,fence_generation_value,now())
   on conflict on constraint kernel_actor_membership_pkey do update
     set active=excluded.active,

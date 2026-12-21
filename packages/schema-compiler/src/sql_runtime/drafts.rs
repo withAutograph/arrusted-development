@@ -1894,15 +1894,22 @@ begin
       using (item->>'record_id')::uuid, app_id, customer_id;
   end loop;
 
-  -- Fenced requests already hold their binding through commit. For an
-  -- unfenced delegated decision, lock the live human membership after all
-  -- subject waits, even when the schema has no declared policy.
-  if directed and nullif(current_setting('kernel.actor_fence_generation',true),'') is null then
+  -- A role binding only locks the selected role. Human classification
+  -- depends on every active role, so stabilize that set after subject waits
+  -- and use the same classification as the initial check. Roleless access
+  -- is already locked by kernel_policy_request_actor.
+  if directed then
+    -- An in-flight nonhuman binding may not have a visible row to lock.
+    -- Do not wait for a writer that may need our existing role lock.
+    if not pg_try_advisory_xact_lock_shared(hashtextextended(jsonb_build_array(
+        'actor-kind', current_schema(), session_user::name, app_id, customer_id, request_actor)::text, 0)) then
+      perform kernel_draft_fail('authorization_denied', 'Actor classification is changing');
+    end if;
     perform 1 from kernel_actor_membership m
     where m.principal_name=session_user::name and m.app_id=kernel_draft_api.app_id
       and m.customer_id=kernel_draft_api.customer_id and m.actor_id=request_actor
-      and m.active and m.actor_kind='human' for share of m;
-    if not found then
+      and m.active order by m.role for share of m;
+    if kernel_actor_is_agent(app_id, customer_id, request_actor) then
       perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
     end if;
   end if;
