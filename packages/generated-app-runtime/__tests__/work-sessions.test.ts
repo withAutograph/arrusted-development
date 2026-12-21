@@ -703,6 +703,49 @@ test("entries pages are reads that decode entries, has_more and the next key", a
   await expect(harness({ ...page, has_more: "yes" }).client.request(request)).rejects.toThrow();
 });
 
+test("full and paginated reads preserve private fields without a published predecessor", async () => {
+  const privateEntry = {
+    ...entry,
+    record_id: "00000000-0000-4000-8000-000000000004",
+    baseline: null,
+    base_version: null,
+    current_version: null,
+    current_value: null,
+  };
+  const entries = [entry, privateEntry];
+  const full = { ...state, overlay: entries };
+  const page = { revision: state.revision, entries, has_more: false, next: null };
+  const session = await harness(full).client.request({ operation: "get", session_id: sessionId });
+  const result = await harness(page).client.request({
+    operation: "entries",
+    session_id: sessionId,
+  });
+  expect(session).toEqual(full);
+  expect(result).toEqual(page);
+  expectTypeOf(result.entries[1]!.base_version).toEqualTypeOf<string | null>();
+});
+
+test("entry responses require an explicit valid base version or null", async () => {
+  const full = { operation: "get", session_id: sessionId } as const;
+  const page = { operation: "entries", session_id: sessionId } as const;
+  const stage = { operation: "stage", session_id: sessionId, changes: [] } as const;
+  const touched = { revision: 2, entries: [entry], removed: [] };
+  expect(await harness(touched).client.request(stage)).toEqual(touched);
+
+  const { base_version: _baseVersion, ...unversioned } = entry;
+  for (const bad of [
+    unversioned,
+    { ...entry, base_version: "bad" },
+    { ...entry, base_version: 1 },
+  ]) {
+    await expect(harness({ ...state, overlay: [bad] }).client.request(full)).rejects.toThrow();
+    await expect(
+      harness({ revision: 1, entries: [bad], has_more: false, next: null }).client.request(page),
+    ).rejects.toThrow();
+    await expect(harness({ ...touched, entries: [bad] }).client.request(stage)).rejects.toThrow();
+  }
+});
+
 test("get without the overlay is its own capability and decodes no entries", async () => {
   const { overlay: _overlay, ...header } = state;
   const h = harness(header);
@@ -870,6 +913,7 @@ test("full reads and deletion projections validate deletions separately from fie
   expect(await harness(full).client.request(fullRequest)).toEqual(full);
   for (const bad of [
     entry,
+    { ...deletion, base_version: null },
     { ...deletion, stale: "yes" },
     { ...deletion, current_version: "bad" },
     { ...deletion, gone: "field_archived" },

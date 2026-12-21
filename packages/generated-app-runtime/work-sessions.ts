@@ -18,7 +18,8 @@ type WorkRecordTarget = Pick<WorkTarget, "model_id" | "record_id">;
 export type WorkChange = WorkTarget & {
   value: FieldValue | null;
   baseline: FieldValue | null;
-  base_version: string;
+  /** Null when the record has no published predecessor. */
+  base_version: string | null;
   source: "user" | "agent";
   actor_id: string;
   author_principal: string;
@@ -287,7 +288,7 @@ const changeSchema = z
     field_id: z.string().min(1),
     value: workValueSchema,
     baseline: workValueSchema,
-    base_version: workUuidSchema,
+    base_version: workUuidSchema.nullable(),
     source: z.enum(["user", "agent"]),
     actor_id: z.string().min(1),
     author_principal: z.string().min(1),
