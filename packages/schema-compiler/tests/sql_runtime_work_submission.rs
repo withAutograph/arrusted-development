@@ -5,7 +5,7 @@ use support::*;
 
 fn connect(f: &mut Fixture, scope: &str) {
     f.actor("human");
-    f.client.execute("select set_config('kernel.actor_kind','agent',false),set_config('kernel.turn_id',$1,false),set_config('kernel.agent_grant_scope',$2,false)",&[&uuid::Uuid::new_v4().to_string(),&scope]).unwrap();
+    f.client.execute("select set_config('kernel.actor_kind','agent',false),set_config('kernel.turn_id',$1,false),set_config('kernel.agent_grant_scope',$2,false),set_config('kernel.agent_submit_draft','true',false)",&[&uuid::Uuid::new_v4().to_string(),&scope]).unwrap();
 }
 fn stage(f: &mut Fixture, value: &str) {
     assert_ok(&f.work(json!({"operation":"stage","changes":[{"model_id":"item","record_id":RECORD,"field_id":"score","value":{"type":"number","value":value}}]})));
@@ -22,10 +22,22 @@ fn reconnect_replays_only_the_original_submission_and_leaves_new_edits_alone() {
     assert_ok(&f.create());
     connect(&mut f, "first");
     stage(&mut f, "15");
+    f.client
+        .batch_execute("reset kernel.agent_submit_draft")
+        .unwrap();
+    let mut untrusted = submit(2);
+    untrusted["canSubmitDraft"] = json!(true);
+    assert_error(&f.work(untrusted), "authorization_denied");
+    connect(&mut f, "first");
     let submitted = f.work(submit(2));
     assert_ok(&submitted);
     assert!(submitted["data"]["change_set_id"].is_number());
     assert_eq!(submitted["data"]["submitted_revision"], 3);
+    f.client
+        .batch_execute("reset kernel.agent_submit_draft")
+        .unwrap();
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    assert_error(&outcome(&mut f), "authorization_denied");
     connect(&mut f, "first");
     stage(&mut f, "20");
     let again = f.work(submit(2));

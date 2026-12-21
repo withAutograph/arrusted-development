@@ -65,8 +65,9 @@ begin
     grant_scope := nullif(current_setting('kernel.agent_grant_scope', true), '');
   end if;
   if op in ('submit_draft','submission_outcome') then
-    if not kernel_request_marked_agent() or grant_scope is null then
-      raise exception 'authorization_denied: submission requires a connected agent';
+    if not kernel_request_marked_agent() or grant_scope is null
+        or current_setting('kernel.agent_submit_draft', true) is distinct from 'true' then
+      raise exception 'authorization_denied: submission requires a connection with draft permission';
     end if;
     if op = 'submit_draft' and request ? 'confirmed_stale' then
       raise exception 'contract_validation_failed: review changed records before submitting';

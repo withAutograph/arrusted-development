@@ -1808,6 +1808,7 @@ constraints, idempotency and atomic rollback.
 
 A connected agent can submit its entire directly staged working set with
 `submit_draft`, the session ID, expected revision and a stable request ID.
+The host must enable submission and lookup for this connection. A grant ID alone only identifies the connection.
 The connection must own every edit, creation and deletion. Mixed work,
 restorable human edits and stale records require human review in Canvas.
 Submission creates one draft with an agent run and leaves private discussions
