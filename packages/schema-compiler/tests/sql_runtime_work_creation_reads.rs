@@ -857,3 +857,23 @@ fn undo_private_agent_edit_restores_the_human_value_and_author() {
     assert!(entry.get("replaced").is_none());
     assert_error(&undo_private(&mut f, "score"), "authorization_denied");
 }
+
+#[test]
+fn undo_private_archived_custom_field_leaves_the_visible_record() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["custom_score"] = json!({"type":"number","value":"5"});
+    seed_creation(&mut f, NEW, candidate);
+    f.client.batch_execute(r#"reset session authorization; update schema_revision set schema=jsonb_set(schema,'{custom_fields,0,archived_at}','"2026-01-02"')"#).unwrap();
+    f.actor("human");
+    let before = f.work(json!({"operation":"get"}));
+    assert_eq!(
+        before["data"]["overlay"][0]["gone"], "field_archived",
+        "{before}"
+    );
+    assert_ok(&undo_private(&mut f, "custom_score"));
+    let after = f.work(json!({"operation":"get"}));
+    assert_ok(&after);
+    assert_eq!(after["data"]["overlay"].as_array().unwrap().len(), 2);
+}

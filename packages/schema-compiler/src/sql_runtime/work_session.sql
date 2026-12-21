@@ -305,8 +305,15 @@ begin
         -- A private field can determine access to the entire new record.
         -- Preview the exact removal or restoration before changing authorship.
         if (entry->>'private')::boolean then
-          perform kernel_work_stage(request, session, jsonb_build_array(
-            (patch->0) || jsonb_build_object('value', entry->'restore')), '{}'::jsonb, false);
+          images := kernel_work_canonical_map(request, session, patch);
+          canonical := images->(jsonb_build_array(request->>'model_id', request->>'record_id')::text);
+          -- An archived field is absent from the active candidate both before
+          -- and after Undo. It must still be removable from the pending list.
+          perform kernel_work_check_creation_edit(
+            kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy',
+            request->>'model_id', canonical->'policy_values',
+            case when canonical->'_archived' ? (request->>'field_id') then '{}'::jsonb
+              else jsonb_build_object(request->>'field_id', entry->'restore') end);
         end if;
         if agent then
           update work_session_record w set value = w.replaced->'value', source = 'user', actor_id = w.replaced->>'actor_id',

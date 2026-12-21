@@ -579,6 +579,26 @@ begin
   return result;
 end $kernel$;
 
+-- Edits and Undo both change a single future create. Check the complete
+-- candidate on each side, including the fields an edit would remove.
+create or replace function kernel_work_check_creation_edit(policy jsonb, model_id text, prior_values jsonb, patch jsonb)
+returns void language plpgsql stable security invoker set search_path from current as $kernel$
+declare
+  fields jsonb;
+begin
+  if policy is null or policy = 'null'::jsonb then return; end if;
+  select coalesce(jsonb_agg(key), '[]') into fields from jsonb_object_keys(prior_values || patch) key;
+  if exists (
+    select 1 from (values (prior_values), (prior_values || patch)) image(vals)
+    where not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
+      model_id, 'create', fields, image.vals)
+      or not kernel_policy_record_allowed(policy, model_id, 'read',
+        '["$id","$version"]'::jsonb || fields, image.vals)
+  ) then
+    raise exception 'authorization_denied: private creation edit is not authorized';
+  end if;
+end $kernel$;
+
 -- Stage changes as one row per target field. Provenance comes from the caller:
 -- the acting principal for stage, the proposal for pull, the rule's author for
 -- rule outputs. `turn_id` comes only from provenance (the agent context's
@@ -605,7 +625,6 @@ declare
   issues jsonb;
   draft_kept jsonb;
   published_edits jsonb;
-  candidate_fields jsonb;
   candidate record;
 begin
   if jsonb_typeof(changes) is distinct from 'array' or exists (
@@ -676,9 +695,7 @@ begin
     ) then
       raise exception 'contract_validation_failed: rule output is not a valid value of its field';
     end if;
-  -- Removing an initial field leaves the new record incomplete. There is no
-  -- published value to clear. Still check access to the resulting record below.
-  elsif request->>'operation' is distinct from 'unstage' or prepared#>'{0,change,value}' is distinct from 'null'::jsonb then
+  else
   issues := kernel_apply_validation_issues(jsonb_build_object(
     'app_id', request->'app_id', 'customer_id', request->'customer_id',
     'writes', (
@@ -726,16 +743,7 @@ begin
         from jsonb_array_elements(prepared) p where p#>'{canonical,version_id}' = 'null'::jsonb
         group by 1,2,3
       loop
-        select jsonb_agg(key) into candidate_fields
-        from jsonb_object_keys(candidate.prior_values || candidate.patch) key;
-        if exists (
-          select 1 from (values (candidate.prior_values), (candidate.prior_values || candidate.patch)) image(vals)
-          where not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
-            candidate.model_id, 'create', candidate_fields, image.vals)
-            or not kernel_policy_record_allowed(policy, candidate.model_id, 'read',
-              '["$id","$version"]'::jsonb || candidate_fields, image.vals)
-        )
-        then raise exception 'authorization_denied: private creation edit is not authorized'; end if;
+        perform kernel_work_check_creation_edit(policy, candidate.model_id, candidate.prior_values, candidate.patch);
       end loop;
     end if;
     -- Published edits retain the indexed update path. Check field grants once
