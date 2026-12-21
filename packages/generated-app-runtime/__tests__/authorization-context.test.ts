@@ -57,6 +57,7 @@ beforeAll(async () => {
           'app_id', current_setting('kernel.app_id', true),
           'customer_id', current_setting('kernel.customer_id', true),
           'actor_id', current_setting('kernel.actor_id', true),
+          'grant_scope', current_setting('kernel.agent_grant_scope', true),
           'backend_pid', pg_backend_pid()
         )
       )
@@ -102,6 +103,7 @@ function context(input: {
   customerId: string;
   actorId: string;
   sourceKind: string;
+  agent?: { turnId: string; grantId?: string };
   authorize?: () => Promise<void>;
 }) {
   return createPostgresDataContext({
@@ -250,6 +252,35 @@ test("rejects a forged source payload before it reaches the kernel", async () =>
       session.call("kernel_context_probe", { source_kind: "forged-source" }),
     ),
   ).rejects.toThrow("Source provenance does not match trusted context");
+});
+
+test("connection scope survives turn changes but never follows a pooled connection", async () => {
+  const read = async (agent?: { turnId: string; grantId?: string }) => {
+    const ctx = context({
+      appId: "app",
+      customerId: "customer",
+      actorId: "person",
+      sourceKind: agent ? "agent" : "human",
+      ...(agent ? { agent } : {}),
+    });
+    return ctx.transaction(
+      async (session) =>
+        (await session.call("kernel_context_probe", {})) as {
+          grant_scope: string;
+          backend_pid: number;
+        },
+    );
+  };
+  const first = await read({ turnId: randomUUID(), grantId: "connection-a" });
+  expect(first.grant_scope).toMatch(/^[a-f0-9]{64}$/u);
+  const again = await read({ turnId: randomUUID(), grantId: "connection-a" });
+  expect(again.grant_scope).toBe(first.grant_scope);
+  const other = await read({ turnId: randomUUID(), grantId: "connection-b" });
+  expect(other.grant_scope).not.toBe(first.grant_scope);
+  for (const unbound of [await read({ turnId: randomUUID() }), await read()]) {
+    expect(unbound.backend_pid).toBe(other.backend_pid);
+    expect(unbound.grant_scope).toBe("");
+  }
 });
 
 test("rolls back transaction-local GUCs before reusing a pooled connection", async () => {

@@ -163,14 +163,15 @@ export function createCanvasAgentSession(input: {
   recheck: () => Promise<void | readonly string[]>;
   verifyRelease: () => void;
 }): CanvasAgentSession {
+  const { grantId, actorId, organizationId } = input.grant;
   const contextForTurn = (turnId: string, roles?: CanvasRoles) =>
     createPostgresDataContext({
       pool: input.pool,
       appId: input.appId,
-      customerId: input.grant.organizationId,
-      actorId: input.grant.actorId,
+      customerId: organizationId,
+      actorId,
       sourceKind: "agent",
-      agent: { turnId },
+      agent: { turnId, grantId },
       authorize: async (capability) => {
         if (!agentCapabilityAllowed(input.definition, capability))
           throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
@@ -188,7 +189,7 @@ export function createCanvasAgentSession(input: {
       verifyRelease: input.verifyRelease,
     });
   return {
-    grantId: input.grant.grantId,
+    grantId,
     contextForTurn,
     supportsViewer: true,
     close: async () => {},
