@@ -16,6 +16,9 @@ import {
 } from "./core";
 import { maxImportBytes, maxImportRows } from "./import/csv";
 
+/** One explicit instruction for this turn, independent of the connection's grants. */
+export type InstructedAction = { kind: "submit_all" } | { kind: "approve"; draftId: number };
+
 /** An already verified agent: the route authenticates the user before building this. */
 export type WorkSessionMcpInput = {
   definition: DataDefinition;
@@ -31,9 +34,9 @@ export type WorkSessionMcpInput = {
   /** Expose draft tools only on a verified connection with submission authority. */
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
-  approvalContext?: (turnId: string, draftId: number) => DataContext;
+  canApproveDraft?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
-  contextForTurn: (turnId: string, wholeSession?: boolean) => DataContext;
+  contextForTurn: (turnId: string, action?: InstructedAction) => DataContext;
   server?: { name: string; version: string };
   /** The canvas as an MCP App: its resource and `open_canvas` (item 5b). */
   canvas?: WorkSessionMcpCanvas;
@@ -177,10 +180,7 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       spec.id,
       {
         title: spec.label,
-        description:
-          spec.id === "submit_draft" && input.canSubmitWholeSession
-            ? "Submit your own staged changes for Review. Leave mixed work for human Save unless explicitly asked to submit the entire working set. Retry only the original request."
-            : spec.description,
+        description: spec.description,
         inputSchema: fromJsonSchema<Record<string, unknown>>(
           spec.id === "create_session" && input.createSessionRetryScope
             ? createSessionInputSchema(true)
@@ -205,7 +205,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             randomUUID(),
             spec.id === "submit_draft" &&
               input.canSubmitWholeSession === true &&
-              args.whole_session === true,
+              args.whole_session === true
+              ? { kind: "submit_all" }
+              : undefined,
           ),
           conversationId: mcpConversationId(input.conversationId, ctx.sessionId),
           // The JSON-RPC id keeps its type: `1` and `"1"` are different calls.
@@ -239,8 +241,7 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       },
     );
   }
-  const approvalContext = input.approvalContext;
-  if (approvalContext) {
+  if (input.canApproveDraft === true) {
     server.registerTool(
       "approve_draft",
       {
@@ -254,7 +255,7 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
         try {
           const client = createDataClient(
             input.definition,
-            approvalContext(randomUUID(), change_set_id),
+            input.contextForTurn(randomUUID(), { kind: "approve", draftId: change_set_id }),
           );
           const result = await client.drafts.approve(change_set_id);
           return {

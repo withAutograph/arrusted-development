@@ -1470,7 +1470,12 @@ test("an instructed approval requires live approver access and the ordinary cont
     verifyRelease: () => {},
   };
   const limited = createCanvasAgentSession(options);
-  expect(limited.approvalContext).toBeUndefined();
+  expect(limited.canApproveDraft).toBe(false);
+  const instruction = { kind: "approve", draftId: 12 } as const;
+  expect(() => limited.contextForTurn(requestId, roles, instruction)).toThrow("Only an approver");
+  expect(() => limited.contextForTurn(requestId, roles, { kind: "submit_all" })).toThrow(
+    "authorization_denied",
+  );
   const enabled = createCanvasAgentSession({
     ...options,
     grant: { ...options.grant, canApproveDraft: true, canSubmitWholeSession: true },
@@ -1478,12 +1483,12 @@ test("an instructed approval requires live approver access and the ordinary cont
   await expect(
     enabled.contextForTurn(requestId, roles).authorize("drafts.approve"),
   ).rejects.toThrow("authorization_denied");
-  const approval = enabled.approvalContext!(requestId, roles, 12);
+  const approval = enabled.contextForTurn(requestId, roles, instruction);
   await approval.authorize("drafts.approve");
   await expect(approval.authorize("drafts.discard")).rejects.toThrow("Only an approver");
   assigned = ["member"];
   await expect(approval.authorize("drafts.approve")).rejects.toThrow("Only an approver");
-  const submit = enabled.contextForTurn(requestId, roles, true);
+  const submit = enabled.contextForTurn(requestId, roles, { kind: "submit_all" });
   await submit.authorize("work_session.submit_draft");
   assigned = ["viewer"];
   await expect(submit.authorize("work_session.submit_draft")).rejects.toThrow(

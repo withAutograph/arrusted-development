@@ -660,7 +660,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Submitting staged work for review",
     capability: proposal,
     description:
-      "Send your own complete staged changes to Review as one draft. Use only when asked to submit. Mixed work requires human Save. Retry with the same request_key and original revision after a lost reply.",
+      "Send your own complete staged changes to Review as one draft. Use only when asked to submit. Leave mixed work for human Save unless whole_session is available and the person explicitly asks to submit everything. Retry with the same request_key and original revision after a lost reply.",
     inputSchema: submitDraftInputSchema(false),
   },
   {

@@ -27,7 +27,10 @@ import {
   type RecordImport,
 } from "@autograph/work-session-tools/import/server";
 import type { ImportMapping } from "@autograph/work-session-tools/import";
-import { createWorkSessionMcpHandler } from "@autograph/work-session-tools/mcp";
+import {
+  createWorkSessionMcpHandler,
+  type InstructedAction,
+} from "@autograph/work-session-tools/mcp";
 
 import { canvasResourceContents, type CanvasChat } from "./mcp-app/resource";
 import {
@@ -136,8 +139,8 @@ export type CanvasAgentSession = {
   /** The verified connection may submit its own draft and look up the result. */
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
-  approvalContext?: (turnId: string, roles: CanvasRoles, draftId: number) => DataContext;
-  contextForTurn: (turnId: string, roles?: CanvasRoles, wholeSession?: boolean) => DataContext;
+  canApproveDraft?: boolean;
+  contextForTurn: (turnId: string, roles?: CanvasRoles, action?: InstructedAction) => DataContext;
   /** This binding enforces the supplied roles for every operation. */
   supportsViewer?: true;
   close: () => Promise<void>;
@@ -176,13 +179,14 @@ export function createCanvasAgentSession(input: {
 }): CanvasAgentSession {
   const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
   const canSubmitWholeSession = canSubmitDraft && input.grant.canSubmitWholeSession === true;
-  const contextForTurn = (
-    turnId: string,
-    roles?: CanvasRoles,
-    wholeSession = false,
-    approveDraftId?: number,
-  ) =>
-    createPostgresDataContext({
+  const canApproveDraft = input.grant.canApproveDraft === true;
+  const contextForTurn: CanvasAgentSession["contextForTurn"] = (turnId, roles, action) => {
+    if (action?.kind === "approve" && !canApproveDraft) throw approverRequired();
+    const approveDraftId = action?.kind === "approve" ? action.draftId : undefined;
+    const wholeSession = action?.kind === "submit_all";
+    if (wholeSession && !canSubmitWholeSession)
+      throw new Error("authorization_denied: this connection cannot submit the whole session");
+    return createPostgresDataContext({
       pool: input.pool,
       appId: input.appId,
       customerId: organizationId,
@@ -192,7 +196,7 @@ export function createCanvasAgentSession(input: {
         turnId,
         grantId,
         canSubmitDraft,
-        canSubmitWholeSession: wholeSession && canSubmitWholeSession,
+        canSubmitWholeSession: wholeSession,
         ...(approveDraftId === undefined ? {} : { approveDraftId }),
       },
       authorize: async (capability) => {
@@ -227,17 +231,13 @@ export function createCanvasAgentSession(input: {
       },
       verifyRelease: input.verifyRelease,
     });
+  };
   return {
     grantId,
     canSubmitDraft,
     canSubmitWholeSession,
-    ...(input.grant.canApproveDraft === true
-      ? {
-          approvalContext: (turnId: string, roles: CanvasRoles, id: number) =>
-            contextForTurn(turnId, roles, false, id),
-        }
-      : {}),
-    contextForTurn: (turnId, roles, wholeSession) => contextForTurn(turnId, roles, wholeSession),
+    canApproveDraft,
+    contextForTurn,
     supportsViewer: true,
     close: async () => {},
   };
@@ -1475,17 +1475,12 @@ export function createCanvasHost(config: CanvasHostConfig) {
               createSessionRetryScope: session.grantId,
               canSubmitDraft: session.canSubmitDraft === true,
               canSubmitWholeSession: session.canSubmitWholeSession === true,
-              ...(session.approvalContext
-                ? {
-                    approvalContext: (turnId: string, id: number) =>
-                      session.approvalContext!(turnId, roles, id),
-                  }
-                : {}),
-              contextForTurn: (turnId, wholeSession) =>
+              canApproveDraft: session.canApproveDraft === true,
+              contextForTurn: (turnId, action) =>
                 session.contextForTurn(
                   turnId,
-                  roles.viewer === undefined ? undefined : roles,
-                  wholeSession,
+                  roles.viewer !== undefined || action?.kind === "approve" ? roles : undefined,
+                  action,
                 ),
             });
             return closeAfter(await handler.fetch(forwarded), session.close);
