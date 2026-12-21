@@ -621,7 +621,7 @@ fn sessions_policy_save_creates_authorized_draft_and_clears_overlay() {
     let status: String = f
         .client
         .query_one(
-            "select status from change_set where id = $1 and source_kind='work_session'",
+            "select status from change_set where id = $1 and source_kind='work_session' and saved_contributions is null",
             &[&saved_id],
         )
         .unwrap()
@@ -1074,6 +1074,7 @@ fn sessions_save_omits_archived_field_but_applies_live_entries() {
         return;
     };
     assert_ok(&f.create());
+    f.actor("agent");
     let staged=f.work(json!({"operation":"stage","changes":[change("12"),{"model_id":"item","record_id":RECORD,"field_id":"custom_score","value":{"type":"number","value":"8"}}]}));
     assert_ok(&staged);
     f.client.batch_execute("reset session authorization; update schema_revision set schema=jsonb_set(schema,'{custom_fields,0,archived_at}','\"2026-01-02\"')").unwrap();
@@ -1088,6 +1089,20 @@ fn sessions_save_omits_archived_field_but_applies_live_entries() {
         f.query(json!({}))["data"][0]["values"]["score"]["value"],
         "12"
     );
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    let contributions: Value = f
+        .client
+        .query_one(
+            "select saved_contributions from change_set where id = $1",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(contributions.as_array().unwrap().len(), 1);
+    assert_eq!(contributions[0]["field_id"], "score");
 }
 
 #[test]

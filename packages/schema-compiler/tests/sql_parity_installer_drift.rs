@@ -331,13 +331,19 @@ fn schema_revision_validation_rejects_missing_metadata_columns_via_generated_ins
 }
 
 #[test]
-fn draft_decision_storage_must_allow_unknown_history() {
+fn draft_attribution_storage_must_allow_unknown_history() {
     let Some(mut harness) = Harness::new("draft_decision_columns") else {
         return;
     };
     let schema = harness.schema_for("tenant_a", "2026-08-04.base");
     harness.activate(&schema, hash('a'));
     for (column, ty, change, restore) in [
+        (
+            "saved_contributions",
+            "jsonb",
+            "set not null",
+            "drop not null",
+        ),
         (
             "decided_by_actor_id",
             "text",
@@ -391,7 +397,7 @@ fn reinstall_adds_nullable_decision_run_without_changing_existing_decisions() {
     let revision_id = harness.activate(&schema, hash('a'));
     harness
         .client
-        .batch_execute("alter table change_set drop column decision_agent_run_id")
+        .batch_execute("alter table change_set drop column decision_agent_run_id, drop column saved_contributions")
         .expect("restore pre-run-attribution table shape");
     let draft_id: i64 = harness
         .client
@@ -411,8 +417,8 @@ fn reinstall_adds_nullable_decision_run_without_changing_existing_decisions() {
         .get(0);
     assert_schema_drift(
         &validate(&mut harness.client, &schema),
-        "change_set.decision_agent_run_id",
-        "expected a nullable text column without a default",
+        "change_set.saved_contributions",
+        "expected a nullable jsonb column without a default",
     );
 
     let compiled = compile_manifest_json(&fixture_manifest().to_string()).unwrap();
@@ -428,7 +434,7 @@ fn reinstall_adds_nullable_decision_run_without_changing_existing_decisions() {
             .client
             .query_one(
                 "select jsonb_build_array(actor_id, source_ref, decided_by_actor_id,
-                    decision_outcome, decided_at = '2026-08-05T00:00:00Z', decision_agent_run_id)
+                    decision_outcome, decided_at = '2026-08-05T00:00:00Z', decision_agent_run_id, saved_contributions)
                  from change_set where id = $1",
                 &[&draft_id],
             )
@@ -442,6 +448,7 @@ fn reinstall_adds_nullable_decision_run_without_changing_existing_decisions() {
                 "reviewer",
                 "discarded",
                 true,
+                null,
                 null
             ])
         );
