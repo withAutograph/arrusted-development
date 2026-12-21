@@ -154,7 +154,9 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
               return { revision: 1, session_id: input.session_id };
             if (
               operation === "kernel_work_session" &&
-              (input.operation === "save" || input.operation === "unstage_delete")
+              (input.operation === "save" ||
+                input.operation === "unstage_delete" ||
+                input.operation === "discard_deletions")
             ) {
               if (
                 state.sessionMutationRevision !== undefined &&
@@ -162,6 +164,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
               )
                 throw new Error("revision_conflict: session changed");
               const revision = (state.sessionMutationRevision ?? 1) + 1;
+              if (input.operation === "discard_deletions") return { revision };
               return input.operation === "save"
                 ? { revision, change_set: null, cleared: true }
                 : { revision, removed: [{ model_id: input.model_id, record_id: input.record_id }] };
@@ -1140,30 +1143,35 @@ describe("Save and as-of are the kernel's", () => {
   });
 });
 
-test("the human action forwards guarded deletion Undo and Save requests to the kernel", async () => {
+test("the human action forwards guarded deletion Undo, recovery and Save requests to the kernel", async () => {
   const { host, state } = harness();
   state.sessionMutationRevision = 3;
   const session = { session_id: sessionId, request_id: requestId };
   const undo = { operation: "unstage_delete", ...session, ...deletionTarget };
   const save = { operation: "save", ...session, include_deletions: true };
+  const recover = { operation: "discard_deletions", ...session };
 
-  for (const input of [undo, save])
+  for (const input of [undo, save, recover])
     await expect(host.mutations.session(input)).resolves.toEqual(
       refusal("contract_validation_failed"),
     );
-  for (const operation of ["stage_delete", "discard_deletions"])
-    await expect(
-      host.mutations.session({ ...undo, operation, expected_revision: 3 }),
-    ).resolves.toEqual(refusal("contract_validation_failed"));
+  await expect(
+    host.mutations.session({ ...undo, operation: "stage_delete", expected_revision: 3 }),
+  ).resolves.toEqual(refusal("contract_validation_failed"));
+  await expect(reads(host).session({ ...recover, expected_revision: 3 })).resolves.toEqual(
+    refusal("contract_validation_failed"),
+  );
   expect(state.kernel).toEqual([]);
 
   const staleUndo = { ...undo, expected_revision: 2 };
   const staleSave = { ...save, expected_revision: 2 };
-  for (const input of [staleUndo, staleSave])
+  const staleRecovery = { ...recover, expected_revision: 2 };
+  for (const input of [staleUndo, staleSave, staleRecovery])
     await expect(host.mutations.session(input)).resolves.toEqual(refusal("revision_conflict"));
 
   const currentUndo = { ...undo, expected_revision: 3 };
   const currentSave = { ...save, expected_revision: 3 };
+  const currentRecovery = { ...recover, expected_revision: 3 };
   await expect(host.mutations.session(currentUndo)).resolves.toEqual({
     ok: true,
     value: { revision: 4, removed: [deletionTarget] },
@@ -1172,11 +1180,17 @@ test("the human action forwards guarded deletion Undo and Save requests to the k
     ok: true,
     value: { revision: 4, change_set: null, cleared: true },
   });
+  await expect(host.mutations.session(currentRecovery)).resolves.toEqual({
+    ok: true,
+    value: { revision: 4 },
+  });
   expect(state.kernel).toEqual(
-    [staleUndo, staleSave, currentUndo, currentSave].map((input) => ({
-      operation: "kernel_work_session",
-      input: { ...input, schema_version: definition.schemaVersion },
-    })),
+    [staleUndo, staleSave, staleRecovery, currentUndo, currentSave, currentRecovery].map(
+      (input) => ({
+        operation: "kernel_work_session",
+        input: { ...input, schema_version: definition.schemaVersion },
+      }),
+    ),
   );
 });
 
@@ -1236,6 +1250,15 @@ describe("/api/canvas import_preview and import_save", () => {
       ["import_preview", preview],
       ["import_save", save],
       ["session", { operation: "stage", session_id: sessionId, changes: [] }],
+      [
+        "session",
+        {
+          operation: "discard_deletions",
+          session_id: sessionId,
+          expected_revision: 3,
+          request_id: requestId,
+        },
+      ],
     ] as const) {
       const response = await post(call, input);
       expect(response.status).toBe(403);
@@ -1361,4 +1384,7 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
   await expect(
     agent.contextForTurn(requestId).authorize("work_session.stage"),
   ).resolves.toBeUndefined();
+  await expect(
+    agent.contextForTurn(requestId).authorize("work_session.discard_deletions"),
+  ).rejects.toThrow("authorization_denied");
 });

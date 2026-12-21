@@ -84,6 +84,15 @@ describe("Review mode", () => {
   it("shows deletion reasons alongside field notes even without a discussion", async () => {
     const memory = approveMemory(false);
     const { ravi } = seedDrafts(memory);
+    // Pending and private edits must not rename the records in a saved proposal.
+    memory.seedDraft({
+      actorId: authors.mei,
+      sessionId: "rename",
+      changes: [change(4, "f_name", { type: "text", value: "Pending rename" })],
+    });
+    await stageAs(memory.client.session, [
+      change(2, "f_name", { type: "text", value: "Private rename" }),
+    ]);
     memory.client.drafts!.threads.list = async (id) => ({
       threads: [],
       canResolve: false,

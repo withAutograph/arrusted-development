@@ -160,6 +160,8 @@ export type WorkSessionRequest =
   | (Edit & { operation: "discard_source"; source: "user" | "agent" })
   /** Removes one agent turn's entries; an agent removes only its own. */
   | (Edit & { operation: "discard_turn"; turn_id: string })
+  /** Undo all pending deletions at the observed revision. Humans only. */
+  | (Guard & { operation: "discard_deletions" })
   | (Guard & { operation: "rule_create"; rule_id: string; rule: WorkRule })
   | (Guard & {
       operation: "rule_parameters";
@@ -532,6 +534,8 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
     return touchedSchema.parse(result);
   if (operation === "presence")
     return z.object({ targets: z.number().int().nonnegative() }).parse(result);
+  if (operation === "discard_deletions")
+    return z.object({ revision: revisionSchema }).parse(result);
   if (operation === "thread_open" || operation === "save_request")
     return z
       .object({ revision: revisionSchema, thread: z.record(z.string(), z.unknown()).nullable() })
