@@ -487,22 +487,21 @@ function pendingCreation(recordIds?: string[]) {
     base,
     creation,
     revealAnother: () => {
-      creations = [
-        ...creations,
-        { ...creation, record_id: "00000000-0000-4000-8000-0000000000dd" },
-      ];
-      scenario.removeRecord("m_person", ids.ada);
+      creations = [...creations, { ...creation, record_id: ids.bo }];
+      scenario.removeRecord("m_person", ids.cy);
     },
     denyRead: () => (denied = true),
   };
 }
 
 describe("useCanvasSession: staged creations", () => {
-  test("Save shows a blank new row before submission and Undo removes it", async () => {
+  test("Save explains a blank new row and Unsaved changes still lets the person undo it", async () => {
     const { client, calls, creation } = pendingCreation();
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
-    await user.click(await screen.findByRole("button", { name: "Save 1 change" }));
+    expect(await screen.findByRole("button", { name: "Save 1 change" })).toBeDisabled();
+    expect(screen.getByText("Fill in or undo empty new records before saving")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Unsaved changes, 1" }));
     const list = within(await screen.findByRole("list", { name: "Pending creations" }));
     expect(list.getByText(creation.record_id)).toBeVisible();
     expect(list.getByText("By the agent")).toBeVisible();
@@ -516,30 +515,39 @@ describe("useCanvasSession: staged creations", () => {
   });
 
   test("requires another review when access reveals a creation without a revision bump", async () => {
-    const { client, calls, revealAnother } = pendingCreation();
+    const { client, base, calls, revealAnother } = pendingCreation([ids.ada]);
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [score(ids.ada, "71"), score(ids.bo, "83")],
+    });
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
-    await user.click(await screen.findByRole("button", { name: "Save 1 change" }));
+    await user.click(await screen.findByRole("button", { name: "Save 3 changes" }));
     await screen.findByRole("list", { name: "Pending creations" });
     await act(async () => revealAnother());
-    await user.click(await screen.findByRole("button", { name: "Save 2 changes" }));
+    await user.click(await screen.findByRole("button", { name: "Save 4 changes" }));
     expect(ops(calls, "save")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
-    expect(ops(calls, "save")).toMatchObject([{ expected_change_count: 2 }]);
+    await user.click(screen.getByRole("button", { name: "Save 4 changes" }));
+    expect(ops(calls, "save")).toMatchObject([{ expected_change_count: 4 }]);
   });
 
   test("rechecks the reviewed targets when confirming a stale edit", async () => {
-    const { client, base, calls, revealAnother, removeRecord } = pendingCreation();
-    await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.bo, "9")] });
-    removeRecord("m_person", ids.bo);
+    const { client, base, calls, revealAnother, removeRecord } = pendingCreation([ids.ada]);
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [score(ids.ada, "71"), score(ids.bo, "83"), score(ids.cy, "9")],
+    });
+    removeRecord("m_person", ids.cy);
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
-    await user.click(await screen.findByRole("button", { name: "Save 2 changes" }));
-    await user.click(screen.getByRole("button", { name: "Save 2 changes" }));
+    await user.click(await screen.findByRole("button", { name: "Save 4 changes" }));
+    await user.click(screen.getByRole("button", { name: "Save 4 changes" }));
     const dialog = await screen.findByRole("dialog", { name: "Check 1 change before you Save" });
     await act(async () => revealAnother());
-    await screen.findByLabelText("Save 3 changes");
-    await user.click(within(dialog).getByRole("button", { name: "Save 2 changes" }));
+    await screen.findByLabelText("Save 5 changes");
+    await user.click(within(dialog).getByRole("button", { name: "Save 4 changes" }));
     expect(ops(calls, "save")).toHaveLength(0);
     expect(dialog).not.toBeInTheDocument();
     expect(await screen.findByRole("list", { name: "Pending creations" })).toBeVisible();
@@ -753,7 +761,8 @@ describe("useCanvasSession: Save", () => {
         },
       },
     };
-    const { result } = await mount(client);
+    const recorded = recording(client);
+    const { result } = await mount(recorded.client);
     const reviewed = result.current.revision!;
     let staging!: Promise<unknown>;
     let saving!: Promise<unknown>;
@@ -769,6 +778,7 @@ describe("useCanvasSession: Save", () => {
       return saving;
     });
     expect(outcome).toMatchObject({ ok: true, changeSetId: 1 });
+    expect(ops(recorded.calls, "save")).toMatchObject([{ expected_change_count: 2 }]);
     expect(m.saves).toHaveLength(1);
     expect(m.saves[0]!.revision).toBe(reviewed + 1);
     expect(m.saves[0]!.entries.map((entry) => entry.record_id).sort()).toEqual(

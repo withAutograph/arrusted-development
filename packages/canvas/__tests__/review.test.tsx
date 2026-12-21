@@ -417,6 +417,40 @@ describe("save bar", () => {
     expect(screen.queryByText(/^Saved/u)).toBeNull();
   });
 
+  test("confirmation stops when another visible edit appears at the same revision", async () => {
+    const memory = await seeded(async (m) => {
+      await twoTurnsAndEdits(m);
+      m.writeCanonical("m_project", ids.project("Mobile checkout"), { f_budget: budget("355000") });
+    });
+    const { client, calls } = recording(memory.client);
+    let reveal = false;
+    const part: Part = ({ session }) => (
+      <SaveBar
+        client={client}
+        session={{
+          ...session,
+          entries: session.entries.filter(
+            (entry, index) =>
+              reveal || entry.stale || index !== session.entries.findIndex((item) => !item.stale),
+          ),
+        }}
+      />
+    );
+    const view = await mount(client, part);
+    await userEvent.click(await screen.findByRole("button", { name: "Save 7 changes" }));
+    const dialog = screen.getByRole("dialog", { name: "Check 1 change before you Save" });
+    reveal = true;
+    view.rerender(
+      <ToastProvider>
+        <Mounted client={client} part={part} />
+      </ToastProvider>,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save 7 changes" }));
+    expect(ops(calls, "save")).toEqual([]);
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save 8 changes" })).toBeVisible();
+  });
+
   test("a confirmation saves only what it showed: a stage meanwhile is refused for review", async () => {
     const memory = await seeded(async (m) => {
       await twoTurnsAndEdits(m);

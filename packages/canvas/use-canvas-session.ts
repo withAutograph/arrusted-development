@@ -176,8 +176,8 @@ export function useCanvasSession(
    * pushed revision waits for them, so an edit's own push reads nothing more.
    */
   const edits = useRef(new Set<Promise<void>>());
-  /** While a Save waits on edits: each collects the revisions those edits returned. */
-  const committed = useRef(new Set<Set<number>>());
+  /** While a Save waits on edits: collect only local patches and their change in entry count. */
+  const committed = useRef(new Set<Map<number, number>>());
   /**
    * Targets of stages in flight (`session:model:record:field`), counted as
    * staged in their own session until they settle.
@@ -472,7 +472,6 @@ export function useCanvasSession(
           session_id: sessionId,
         } as WorkSessionRequest);
         const revision = (result as { revision: number }).revision;
-        for (const own of committed.current) own.add(revision);
         const header = headerRef.current;
         if (
           patch !== undefined &&
@@ -486,6 +485,8 @@ export function useCanvasSession(
             { header: { ...header, revision }, entries: [...entriesRef.current] },
             result,
           );
+          for (const own of committed.current)
+            own.set(revision, next.entries.length - entriesRef.current.length);
           headerRef.current = next.header;
           entriesRef.current = next.entries;
           setState((before) => ({
@@ -750,8 +751,9 @@ export function useCanvasSession(
       // session moved any other way meanwhile, nothing is saved: it re-reads
       // and the person reviews before saving.
       let at = revision;
+      let reviewedCount = pending.length + creations.length + deletions.length;
       if (edits.current.size > 0) {
-        const own = new Set<number>();
+        const own = new Map<number, number>();
         committed.current.add(own);
         try {
           await Promise.all(edits.current);
@@ -761,7 +763,10 @@ export function useCanvasSession(
         await reading.current?.done;
         // A reviewed creation count proves completeness only at the inspected
         // revision. Even a local edit requires another look at that list.
-        while (creations.length === 0 && own.has(at + 1)) at += 1;
+        while (creations.length === 0 && deletions.length === 0 && own.has(at + 1)) {
+          at += 1;
+          reviewedCount += own.get(at)!;
+        }
         const now = headerRef.current?.revision;
         if (now !== undefined && now !== at) {
           // Something else changed the session (an agent, another tab, or
@@ -789,11 +794,9 @@ export function useCanvasSession(
             ? { include_deletions: true }
             : {}),
           ...(creations.length > 0 && shown?.header.revision === revision
-            ? {
-                include_creations: true,
-                expected_change_count: pending.length + creations.length + deletions.length,
-              }
+            ? { include_creations: true }
             : {}),
+          expected_change_count: reviewedCount,
           ...(confirmed_stale.length === 0 ? {} : { confirmed_stale }),
         },
         at,

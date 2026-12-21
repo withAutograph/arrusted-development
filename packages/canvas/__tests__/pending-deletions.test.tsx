@@ -247,7 +247,12 @@ test("undoes only the stale deletion and saves the reviewed deletion with the un
 
   await waitFor(() => expect(saves).toHaveLength(1));
   expect(saveCalls(calls)).toMatchObject([
-    { operation: "save", expected_revision: beforeUndo + 1, include_deletions: true },
+    {
+      operation: "save",
+      expected_revision: beforeUndo + 1,
+      include_deletions: true,
+      expected_change_count: 2,
+    },
   ]);
   expect(saves[0]?.entries).toMatchObject([cyScore]);
   await screen.findByRole("button", { name: paneName });
