@@ -254,6 +254,7 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     let original = json!({"app_id": APP, "customer_id": CUSTOMER, "operation":"get", "change_set_id":second_id});
     let pending = f.call("kernel_draft_threads", original.clone());
     assert_ok(&pending);
+    assert_eq!(pending["data"].get("actor_id"), Some(&Value::Null));
     assert!(pending["data"].get("replaced_by_change_set_id").is_none());
 
     let replaced = f.call(

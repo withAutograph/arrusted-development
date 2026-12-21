@@ -1694,8 +1694,10 @@ the workspace reads the discussion of every sent change. Resolved threads and
 thread proposals stay in the session, and the session keeps its threads.
 
 `kernel_draft_threads(request)` reads and answers them. `get` takes
-`change_set_id` and returns `{id, status, notes, entry_notes, created_at,
-source_kind, source_ref, threads}` for any status. If the proposal was replaced
+`change_set_id` and returns `{id, status, actor_id, notes, discard_reason, entry_notes,
+created_at, source_kind, source_ref, threads}` for any status. The author is
+null without history actor visibility. The Canvas client’s `drafts.get(id)`
+reads one proposal summary without exposing the private source session. If the proposal was replaced
 and the caller can currently read its immediate successor, `get` also returns
 `replaced_by_change_set_id`. The status, notes and threads still belong to the
 requested proposal. `by_session` takes

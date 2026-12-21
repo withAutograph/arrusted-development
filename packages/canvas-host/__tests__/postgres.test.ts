@@ -492,6 +492,7 @@ async function roundTrip(app: InstalledApp) {
       reads.threads("get", { change_set_id: draftId }),
     );
     assert.equal(draft.can_resolve, canResolve);
+    assert.equal(draft.actor_id, "person");
     assert.equal("source_ref" in draft, false);
     // Nor do the drafts list and the activity feed name the session.
     as(who);
