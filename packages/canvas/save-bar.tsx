@@ -111,10 +111,24 @@ export function SaveBar(props: {
     generation: session.generation,
     entries: session.entries,
   });
-  const count = session.entries.length + session.deletions.length;
+  const count = session.entries.length + session.deletions.length + session.creations.length;
   const staleDeletion = session.deletions.some((entry) => entry.stale || entry.gone);
+  const emptyCreations = new Set(
+    session.creations.map((row) => JSON.stringify([row.model_id, row.record_id])),
+  );
+  if (emptyCreations.size > 0) {
+    for (const entry of session.entries) {
+      if (entry.value != null && !entry.gone)
+        emptyCreations.delete(JSON.stringify([entry.model_id, entry.record_id]));
+    }
+  }
   const saveDisabled =
-    draftsUnsupported || count === 0 || saving || session.status !== "ready" || staleDeletion;
+    draftsUnsupported ||
+    emptyCreations.size > 0 ||
+    count === 0 ||
+    saving ||
+    session.status !== "ready" ||
+    staleDeletion;
   const flagged = session.entries.filter((entry) => entryProblem(entry) !== null);
   const request = session.saveRequest;
   const [declining, setDeclining] = useState(false);
@@ -210,6 +224,9 @@ export function SaveBar(props: {
             </div>,
             requestSlot,
           )}
+      {emptyCreations.size > 0 ? (
+        <Tag label="Fill in or undo empty new records before saving" tone="amber" />
+      ) : null}
       {staleDeletion ? (
         <Tag label="Undo outdated deletions in Unsaved changes" tone="amber" />
       ) : null}
@@ -265,7 +282,22 @@ export function SaveBar(props: {
               intent="primary"
               loading={saving}
               size="sm"
-              onClick={() => confirming !== null && void save(confirming)}
+              onClick={() => {
+                if (confirming === null) return;
+                // A permissions refresh can change the visible set while this dialog is open.
+                if (beforeSave && !beforeSave(confirming.revision)) {
+                  setConfirming(null);
+                  return;
+                }
+                if (session.revision === confirming.revision && count !== confirming.count) {
+                  setConfirming(null);
+                  toast.warning(
+                    "You can now see a different set of changes. Review them before saving.",
+                  );
+                  return;
+                }
+                void save(confirming);
+              }}
             >
               {confirming?.approve === true ? "Save and approve" : "Save"}{" "}
               {changes(confirming?.count ?? count)}

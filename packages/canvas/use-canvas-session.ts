@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorkChange,
+  WorkCreation,
   WorkDeletion,
   WorkEntriesPage,
   WorkJson,
@@ -175,8 +176,8 @@ export function useCanvasSession(
    * pushed revision waits for them, so an edit's own push reads nothing more.
    */
   const edits = useRef(new Set<Promise<void>>());
-  /** While a Save waits on edits: each collects the revisions those edits returned. */
-  const committed = useRef(new Set<Set<number>>());
+  /** While a Save waits on edits: collect only local patches and their change in entry count. */
+  const committed = useRef(new Set<Map<number, number>>());
   /**
    * Targets of stages in flight (`session:model:record:field`), counted as
    * staged in their own session until they settle.
@@ -209,8 +210,9 @@ export function useCanvasSession(
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
       const request = { operation: "get", session_id: sessionId, overlay: false } as const;
+      const withDeletions = { ...request, include_deletions: true } as const;
       const header = await client.session
-        .request({ ...request, include_deletions: true })
+        .request({ ...withDeletions, include_creations: true })
         .catch(async (failure: unknown) => {
           if (kernelErrorCode(failure) !== "authorization_denied") throw failure;
           // Stop showing the denied snapshot before the fallback read, which may stall.
@@ -221,6 +223,12 @@ export function useCanvasSession(
               before.sessionId === sessionId ? { ...before, shown: null, error: null } : before,
             );
           }
+          // Offer deletion recovery only if the deletion projection itself is blocked.
+          const deletionsBlocked = await client.session.request(withDeletions).then(
+            () => false,
+            (error: unknown) => kernelErrorCode(error) === "authorization_denied",
+          );
+          if (!deletionsBlocked) throw failure;
           const plain = await client.session.request(request).catch(() => {
             // A second failure cannot make the first denial safe to ignore.
             throw failure;
@@ -464,7 +472,6 @@ export function useCanvasSession(
           session_id: sessionId,
         } as WorkSessionRequest);
         const revision = (result as { revision: number }).revision;
-        for (const own of committed.current) own.add(revision);
         const header = headerRef.current;
         if (
           patch !== undefined &&
@@ -478,6 +485,8 @@ export function useCanvasSession(
             { header: { ...header, revision }, entries: [...entriesRef.current] },
             result,
           );
+          for (const own of committed.current)
+            own.set(revision, next.entries.length - entriesRef.current.length);
           headerRef.current = next.header;
           entriesRef.current = next.entries;
           setState((before) => ({
@@ -533,6 +542,7 @@ export function useCanvasSession(
   );
   const pending = useMemo(() => shown?.entries ?? [], [shown]);
   const deletions = shown?.header.deletions ?? [];
+  const creations = shown?.header.creations ?? [];
   const groups = useMemo(() => groupByTurn(pending), [pending]);
   // Grid layouts show the placement their order and spans derive.
   const layout = useMemo(
@@ -582,6 +592,7 @@ export function useCanvasSession(
     /** The staged entries. */
     entries: pending,
     deletions,
+    creations,
     groups,
     rules,
     threads,
@@ -611,10 +622,10 @@ export function useCanvasSession(
       }
     },
     /**
-     * Staged targets counted before their stage settles: the entries plus the
-     * targets of stages in flight that are not staged yet.
+     * Staged records and fields, including targets of field edits in flight.
      */
     stagedCount:
+      creations.length +
       deletions.length +
       new Set([
         ...pending.map(targetKey),
@@ -685,6 +696,9 @@ export function useCanvasSession(
     /** Undo only the deletion in the session snapshot this control rendered. */
     undoDeletion: ({ model_id, record_id }: WorkDeletion) =>
       send({ operation: "unstage_delete", model_id, record_id }, shown?.header.revision),
+    /** Undo only the creation in the session snapshot this control rendered. */
+    undoCreation: ({ model_id, record_id }: WorkCreation) =>
+      send({ operation: "unstage_create", model_id, record_id }, shown?.header.revision),
     /** Discard the agent’s staged field changes when no agent deletions remain. */
     discardAgent: () => edit({ operation: "discard_source", source: "agent" }, touchedPatch),
     ruleCreate: (ruleId: string, rule: WorkRule) =>
@@ -737,8 +751,9 @@ export function useCanvasSession(
       // session moved any other way meanwhile, nothing is saved: it re-reads
       // and the person reviews before saving.
       let at = revision;
+      let reviewedCount = pending.length + creations.length + deletions.length;
       if (edits.current.size > 0) {
-        const own = new Set<number>();
+        const own = new Map<number, number>();
         committed.current.add(own);
         try {
           await Promise.all(edits.current);
@@ -746,8 +761,12 @@ export function useCanvasSession(
           committed.current.delete(own);
         }
         await reading.current?.done;
-        // Advance only through revisions the person's own edits returned.
-        while (own.has(at + 1)) at += 1;
+        // A reviewed creation count proves completeness only at the inspected
+        // revision. Even a local edit requires another look at that list.
+        while (creations.length === 0 && deletions.length === 0 && own.has(at + 1)) {
+          at += 1;
+          reviewedCount += own.get(at)!;
+        }
         const now = headerRef.current?.revision;
         if (now !== undefined && now !== at) {
           // Something else changed the session (an agent, another tab, or
@@ -774,6 +793,10 @@ export function useCanvasSession(
           ...(deletions.length > 0 && shown?.header.revision === revision
             ? { include_deletions: true }
             : {}),
+          ...(creations.length > 0 && shown?.header.revision === revision
+            ? { include_creations: true }
+            : {}),
+          expected_change_count: reviewedCount,
           ...(confirmed_stale.length === 0 ? {} : { confirmed_stale }),
         },
         at,

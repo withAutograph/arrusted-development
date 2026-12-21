@@ -156,6 +156,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
               operation === "kernel_work_session" &&
               (input.operation === "save" ||
                 input.operation === "unstage_delete" ||
+                input.operation === "unstage_create" ||
                 input.operation === "discard_deletions")
             ) {
               if (
@@ -164,7 +165,8 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
               )
                 throw new Error("revision_conflict: session changed");
               const revision = (state.sessionMutationRevision ?? 1) + 1;
-              if (input.operation === "discard_deletions") return { revision };
+              if (input.operation === "discard_deletions" || input.operation === "unstage_create")
+                return { revision };
               return input.operation === "save"
                 ? { revision, change_set: null, cleared: true }
                 : { revision, removed: [{ model_id: input.model_id, record_id: input.record_id }] };
@@ -376,6 +378,12 @@ describe("refusals", () => {
       { operation: "stage", changes: [] },
       {
         operation: "unstage_delete",
+        ...deletionTarget,
+        expected_revision: 3,
+        request_id: requestId,
+      },
+      {
+        operation: "unstage_create",
         ...deletionTarget,
         expected_revision: 3,
         request_id: requestId,
@@ -1194,6 +1202,42 @@ test("the human action forwards guarded deletion Undo, recovery and Save request
   );
 });
 
+test("the human action forwards guarded creation Undo through the existing session route", async () => {
+  const { host, state } = harness();
+  state.sessionMutationRevision = 3;
+  const undo = {
+    operation: "unstage_create",
+    session_id: sessionId,
+    model_id: "item",
+    record_id: deletionTarget.record_id,
+    request_id: requestId,
+  };
+  const inspected = { ...undo, expected_revision: 3 };
+  await expect(host.mutations.session(undo)).resolves.toEqual(
+    refusal("contract_validation_failed"),
+  );
+  await expect(
+    host.mutations.session({ ...inspected, operation: "stage_create", values: {} }),
+  ).resolves.toEqual(refusal("contract_validation_failed"));
+  await expect(reads(host).session(inspected)).resolves.toEqual(
+    refusal("contract_validation_failed"),
+  );
+  expect(state.kernel).toEqual([]);
+
+  const stale = { ...undo, expected_revision: 2 };
+  await expect(host.mutations.session(stale)).resolves.toEqual(refusal("revision_conflict"));
+  await expect(host.mutations.session(inspected)).resolves.toEqual({
+    ok: true,
+    value: { revision: 4 },
+  });
+  expect(state.kernel).toEqual(
+    [stale, inspected].map((input) => ({
+      operation: "kernel_work_session",
+      input: { ...input, schema_version: definition.schemaVersion },
+    })),
+  );
+});
+
 describe("batched reads", () => {
   test("a batch answers each read in order with its own result; one failure fails no other", async () => {
     const { host } = harness();
@@ -1357,10 +1401,20 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     approver: "approver",
     viewer: "viewer",
   });
-  const deletionWrites = ["work_session.stage_delete", "work_session.unstage_delete"];
-  for (const capability of ["work_session.stage", ...deletionWrites])
+  const recordWrites = [
+    "work_session.stage_delete",
+    "work_session.unstage_delete",
+    "work_session.stage_create",
+    "work_session.unstage_create",
+  ];
+  for (const capability of ["work_session.stage", "work_session.read_creations", ...recordWrites])
     await expect(context.authorize(capability)).resolves.toBeUndefined();
-  await expect(context.authorize("work_session.get")).rejects.toThrow("authorization_denied");
+  for (const capability of [
+    "work_session.get",
+    "work_session.save",
+    "drafts.kernel_approve_draft_change_set",
+  ])
+    await expect(context.authorize(capability)).rejects.toThrow("authorization_denied");
   assigned = ["viewer"];
   for (const capability of [
     "item.list",
@@ -1368,12 +1422,13 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     "work_session.create",
     "work_session.get_without_overlay",
     "work_session.read_deletions",
+    "work_session.read_creations",
   ])
     await expect(context.authorize(capability)).resolves.toBeUndefined();
   for (const capability of [
     "work_session.get",
     "work_session.stage",
-    ...deletionWrites,
+    ...recordWrites,
     "work_session.update",
     "work_session.thread_reply",
     "work_session.save_request",
