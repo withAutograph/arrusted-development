@@ -25,7 +25,6 @@ export function CanvasWorkspace({
         {
           canApprove,
           canDraft,
-          authors: false,
           sessions: {
             home: "/",
             href: (id) => `/starter/${id}`,

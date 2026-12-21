@@ -152,6 +152,7 @@ export const canvas = createCanvasHost({
   roles: { viewer: "viewer", member: "member", approver: "approver" },
   data: {
     session: viewer,
+    actorNames: () => getIdentity().actorNames,
     read: async (options, run) => run({ context: await context(true, options) }),
     action: async (_payload, options, run) => {
       const data = await context(false, options);

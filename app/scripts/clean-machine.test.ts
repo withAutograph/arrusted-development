@@ -719,7 +719,10 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: /^Review/ }).click();
   await review.getByRole("radio", { name: /^Published/ }).click();
   const combinedCard = review.locator("[data-card]").filter({ hasText: "Created with the person" });
-  await combinedCard.locator("[data-recorded-decision]").getByText(/Approved.* via agent/).waitFor();
+  await combinedCard
+    .locator("[data-recorded-decision]")
+    .getByText("Approved by Morgan via agent", { exact: true })
+    .waitFor();
 }
 
 async function verifyFirstRun(
@@ -2010,7 +2013,7 @@ browserSuite(
           "utf8",
         ).trim();
       };
-      const password = provision(email, ["--role", approver]);
+      const password = provision(email, ["--name", "Morgan", "--role", approver]);
       const teammate = {
         email: teammateEmail,
         password: provision(teammateEmail),

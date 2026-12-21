@@ -49,6 +49,21 @@ export function createSingleOrganizationAuth(input: SingleOrganizationAuthConfig
     passwordResetEnabled,
     requireMember,
     session,
+    async actorNames({
+      organizationId,
+      actorIds,
+    }: {
+      organizationId: string;
+      actorIds: readonly string[];
+    }) {
+      if (organizationId !== input.organizationId || actorIds.length === 0) return {};
+      const { rows } = await database.query<{ id: string; name: string }>(
+        `select u.id, u.name from "member" m join "user" u on u.id = m."userId"
+         where m."organizationId" = $1 and u.id = any($2::text[])`,
+        [organizationId, actorIds],
+      );
+      return Object.fromEntries(rows.map(({ id, name }) => [id, name]));
+    },
     grant(token: string, kind: "work_session" | "canvas") {
       return requireGrantContext(
         { token, kind, appId: input.appId },
