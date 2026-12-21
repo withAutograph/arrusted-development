@@ -298,7 +298,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' in ('stage','unstage','stage_create','save','rule_create','rule_parameters','rule_remove'), false),
+    coalesce(request->>'operation' in ('stage','unstage','stage_create','save','submit_draft','rule_create','rule_parameters','rule_remove'), false),
     case when request->>'operation' = 'stage_create' then request->'values' end;
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;

@@ -1,0 +1,242 @@
+#[path = "support/work_sessions.rs"]
+mod support;
+use serde_json::{json, Value};
+use support::*;
+
+fn connect(f: &mut Fixture, scope: &str) {
+    f.actor("human");
+    f.client.execute("select set_config('kernel.actor_kind','agent',false),set_config('kernel.turn_id',$1,false),set_config('kernel.agent_grant_scope',$2,false)",&[&uuid::Uuid::new_v4().to_string(),&scope]).unwrap();
+}
+fn stage(f: &mut Fixture, value: &str) {
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{"model_id":"item","record_id":RECORD,"field_id":"score","value":{"type":"number","value":value}}]})));
+}
+fn submit(revision: i64) -> Value {
+    json!({"operation":"submit_draft","request_id":"stable-request","expected_revision":revision})
+}
+
+#[test]
+fn reconnect_replays_only_the_original_submission_and_leaves_new_edits_alone() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    let submitted = f.work(submit(2));
+    assert_ok(&submitted);
+    assert!(submitted["data"]["change_set_id"].is_number());
+    assert_eq!(submitted["data"]["submitted_revision"], 3);
+    connect(&mut f, "first");
+    stage(&mut f, "20");
+    let again = f.work(submit(2));
+    assert_ok(&again);
+    assert_eq!(
+        again["data"]["change_set_id"],
+        submitted["data"]["change_set_id"]
+    );
+    assert_eq!(again["data"]["submitted_revision"], 3);
+    assert_eq!(again["data"]["revision"], 4);
+    assert_eq!(
+        f.work(json!({"operation":"get"}))["data"]["overlay"][0]["value"]["value"],
+        "20"
+    );
+    connect(&mut f, "second");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    let mut other = submit(4);
+    other["request_id"] = json!("other");
+    assert_error(&f.work(other), "authorization_denied");
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let count: i64 = f
+        .client
+        .query_one("select count(*) from change_set where status='draft'", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn human_work_including_overwritten_values_requires_human_save() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    stage(&mut f, "12");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    connect(&mut f, "first");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    stage(&mut f, "15");
+    assert_error(&f.work(submit(3)), "authorization_denied");
+    let read = f.work(json!({"operation":"get"}));
+    assert_eq!(read["data"]["revision"], 3);
+    assert_eq!(
+        read["data"]["overlay"][0]["replaced"]["value"]["value"],
+        "12"
+    );
+}
+
+#[test]
+fn submission_rechecks_policy_even_on_replay() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    let role = |f: &mut Fixture, role: &str| {
+        f.client
+            .batch_execute("reset session authorization")
+            .unwrap();
+        f.client.execute("update kernel_actor_membership set role=$1 where principal_name=$2::text::name and actor_id='human'", &[&role,&f.principal]).unwrap();
+        connect(f, "first");
+    };
+    role(&mut f, "reader");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    role(&mut f, "drafter");
+    let saved = f.work(submit(2));
+    assert_ok(&saved);
+    role(&mut f, "reader");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    assert_error(&outcome(&mut f), "authorization_denied");
+    role(&mut f, "drafter");
+    assert_ok(&outcome(&mut f));
+    assert_eq!(f.work(submit(2)), saved);
+}
+
+#[test]
+fn linked_work_is_one_draft_without_copying_the_private_conversation() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(json!({"operation":"thread_open","thread_id":"t","anchor":{},"expected_revision":1,"request_id":"open"})));
+    connect(&mut f, "first");
+    let new = uuid::Uuid::new_v4().to_string();
+    assert_ok(&f.work(
+        json!({"operation":"stage_create","model_id":"item","record_id":new,
+        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2}),
+    ));
+    assert_ok(&f.work(json!({"operation":"stage","changes":[{"model_id":"item","record_id":RECORD,
+        "field_id":"parent","value":{"type":"relation","value":{"type":"record_id","value":new}}}]})));
+    connect(&mut f, "second");
+    assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":4,"request_id":"del"})));
+    assert_error(&f.work(submit(5)), "authorization_denied");
+    connect(&mut f, "first");
+    assert_error(&f.work(submit(5)), "authorization_denied");
+    connect(&mut f, "second");
+    assert_ok(&f.work(json!({"operation":"unstage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":5,"request_id":"undo"})));
+    connect(&mut f, "first");
+    assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":6,"request_id":"del2"})));
+    let saved = f.work(submit(7));
+    assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    assert_error(
+        &f.call(
+            "kernel_approve_draft_change_set",
+            json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+        ),
+        "authorization_denied",
+    );
+    f.client.batch_execute("reset session authorization; reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope").unwrap();
+    let result:Value=f.client.query_one("select jsonb_build_array(status,actor_id,threads,(select count(*) from item_version where change_set_id=$1)) from change_set where id=$1",&[&id]).unwrap().get(0);
+    assert_eq!(result, json!(["draft", "human", {}, 3]));
+    f.actor("human");
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    ));
+}
+
+fn outcome(f: &mut Fixture) -> Value {
+    f.work(json!({"operation":"submission_outcome","request_id":"stable-request"}))
+}
+
+#[test]
+fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    assert_error(&outcome(&mut f), "authorization_denied");
+    stage(&mut f, "15");
+    let saved = f.work(submit(2));
+    assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    let pending = outcome(&mut f);
+    assert_ok(&pending);
+    assert_eq!(
+        pending["data"],
+        json!({"change_set_id":id,"current_change_set_id":id,"submitted_revision":3,"status":"draft","decision_outcome":null,"decided_at":null})
+    );
+    connect(&mut f, "second");
+    assert_error(&outcome(&mut f), "authorization_denied");
+    f.client
+        .batch_execute(
+            "reset kernel.actor_kind;reset kernel.turn_id; reset kernel.agent_grant_scope",
+        )
+        .unwrap();
+    let replacement=f.call("kernel_replace_draft_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id,"reason":"correct score","replacement":{
+        "actor_id":"human","source_kind":"human","idempotency_key":"revised","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"17"}}}]}}));
+    assert_ok(&replacement);
+    let revised = replacement["data"]["id"].as_i64().unwrap();
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":revised}),
+    ));
+    connect(&mut f, "first");
+    let approved = outcome(&mut f);
+    assert_ok(&approved);
+    assert_eq!(approved["data"]["current_change_set_id"], revised);
+    assert_eq!(approved["data"]["change_set_id"], id);
+    assert_eq!(approved["data"]["decision_outcome"], "approved");
+    assert!(approved["data"]["decided_at"].is_string());
+    assert_eq!(f.work(submit(2)), saved);
+}
+
+#[test]
+fn a_discard_is_a_decision_and_never_an_invitation_to_resubmit() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    let saved = f.work(submit(2));
+    assert_ok(&saved);
+    f.client
+        .batch_execute(
+            "reset kernel.actor_kind;reset kernel.turn_id; reset kernel.agent_grant_scope",
+        )
+        .unwrap();
+    assert_ok(&f.call("kernel_discard_draft_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":saved["data"]["change_set_id"],"reason":"private reason"})));
+    connect(&mut f, "first");
+    let discarded = outcome(&mut f);
+    assert_ok(&discarded);
+    assert_eq!(discarded["data"]["decision_outcome"], "discarded");
+    assert!(!discarded.to_string().contains("private reason"));
+    assert_eq!(f.work(submit(2)), saved);
+}
+
+#[test]
+fn submission_requires_a_bound_connection_and_cannot_confirm_stale_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    assert_error(&f.work(submit(1)), "revision_conflict");
+    connect(&mut f, "");
+    assert_error(&f.work(submit(2)), "authorization_denied");
+    f.client
+        .batch_execute("reset kernel.actor_kind; reset kernel.turn_id")
+        .unwrap();
+    let canonical=f.call("kernel_apply_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"11"}}}]}));
+    assert_ok(&canonical);
+    connect(&mut f, "first");
+    assert_error(&f.work(submit(2)), "stale_base");
+    let mut confirmation = submit(2);
+    confirmation["confirmed_stale"] = json!([]);
+    assert_error(&f.work(confirmation), "contract_validation_failed");
+    let session = f.work(json!({"operation":"get"}));
+    assert_eq!(session["data"]["revision"], 2);
+    assert_eq!(session["data"]["overlay"][0]["value"]["value"], "15");
+}

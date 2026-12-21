@@ -4,7 +4,7 @@ declare
   op text := request->>'operation';
   actor text;
   agent boolean;
-  agent_grant_scope text;
+  grant_scope text;
   schema_json jsonb;
   guard jsonb;
   fingerprint text;
@@ -61,8 +61,57 @@ begin
   -- Trusted membership, never request source, decides human authority; a
   -- context marked as agent is an agent whatever its membership says.
   agent := kernel_request_is_agent(request->>'app_id', request->>'customer_id', actor);
-  if agent and op in ('stage', 'stage_create', 'stage_delete') then
-    agent_grant_scope := nullif(current_setting('kernel.agent_grant_scope', true), '');
+  if agent and op in ('stage', 'stage_create', 'stage_delete', 'submit_draft', 'submission_outcome') then
+    grant_scope := nullif(current_setting('kernel.agent_grant_scope', true), '');
+  end if;
+  if op in ('submit_draft','submission_outcome') then
+    if not kernel_request_marked_agent() or grant_scope is null then
+      raise exception 'authorization_denied: submission requires a connected agent';
+    end if;
+    if request ? 'confirmed_stale' then
+      raise exception 'contract_validation_failed: review changed records before submitting';
+    end if;
+  end if;
+  if op = 'submission_outcome' then
+    declare
+      submitted_id bigint;
+      current_id bigint;
+      decision record;
+      visited bigint[] := '{}';
+    begin
+      work_id := kernel_work_uuid(request->>'session_id');
+      if work_id is null or coalesce(btrim(request->>'request_id'), '') = '' then
+        raise exception 'contract_validation_failed: session and submission request are required';
+      end if;
+      select s.receipts->(request->>'request_id') into receipt from work_session s
+      where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id'
+        and s.id = work_id and s.owner_id = actor;
+      if receipt->>'submitted_by' is distinct from grant_scope then
+        raise exception 'authorization_denied: submission is unavailable';
+      end if;
+      submitted_id := (receipt#>>'{change_set,id}')::bigint;
+      current_id := submitted_id;
+      loop
+        select c.status, c.decision_outcome, c.decided_at, c.replaced_by_change_set_id
+          into decision from change_set c
+          where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.id = current_id;
+        if not found or not coalesce((kernel_policy_change_set_authorize(
+            request->>'app_id', request->>'customer_id', current_id, 'read'
+          )->>'allowed')::boolean, false) then
+          raise exception 'authorization_denied: submission is unavailable';
+        end if;
+        exit when decision.replaced_by_change_set_id is null;
+        visited := array_append(visited, current_id);
+        if decision.replaced_by_change_set_id = any(visited) then
+          raise exception 'revision_conflict: check the replacement chain in Review';
+        end if;
+        current_id := decision.replaced_by_change_set_id;
+      end loop;
+      return jsonb_build_object('ok',true,'data',jsonb_build_object(
+        'change_set_id',submitted_id,'submitted_revision',receipt->'revision',
+        'current_change_set_id',current_id,'status',decision.status,
+        'decision_outcome',decision.decision_outcome,'decided_at',decision.decided_at));
+    end;
   end if;
   -- An agent may start a session for the person it acts for (owned by that
   -- person, like `git checkout -b`), arrange the canvas and move its as-of
@@ -134,6 +183,9 @@ begin
     receipt := case when lww then null else stored.receipts->(request->>'request_id') end;
     session := to_jsonb(stored) - 'receipts';
     if receipt is not null then
+      if op = 'submit_draft' and receipt->>'submitted_by' is distinct from grant_scope then
+        raise exception 'authorization_denied: submission is unavailable';
+      end if;
       -- A replay repeats no effect: it answers from the current state.
       if receipt->>'fingerprint' is distinct from fingerprint then raise exception 'idempotency_conflict: request id was reused'; end if;
       replay := true;
@@ -303,7 +355,7 @@ begin
         values (request->>'app_id', request->>'customer_id', work_id, request->>'model_id',
           (request->>'record_id')::uuid, stored.as_of, case when agent then 'agent' else 'user' end,
           actor, session_user::text, case when agent then 'agent' else 'human' end,
-          case when agent then kernel_request_turn_id() end, agent_grant_scope, clock_timestamp())
+          case when agent then kernel_request_turn_id() end, grant_scope, clock_timestamp())
         on conflict do nothing;
         if not found then raise exception 'revision_conflict: record already staged for creation'; end if;
         select jsonb_agg(jsonb_build_object('model_id', request->>'model_id', 'record_id', request->>'record_id',
@@ -370,7 +422,7 @@ begin
           'source', case when agent then 'agent' else 'user' end, 'actor_id', actor,
           'author_principal', session_user::text, 'author_kind', case when agent then 'agent' else 'human' end,
           'turn_id', case when agent then kernel_request_turn_id() end,
-          'agent_grant_scope', agent_grant_scope,
+          'agent_grant_scope', grant_scope,
           'note', nullif(btrim(coalesce(request->>'note', '')), '')), true);
       end if;
     when 'stage_delete' then
@@ -429,7 +481,7 @@ begin
         request->>'model_id', (request->>'record_id')::uuid, (canonical->>'version_id')::uuid, (session->>'as_of')::date,
         case when agent then 'agent' else 'user' end, actor, session_user::text,
         case when agent then 'agent' else 'human' end,
-        (case when agent then kernel_request_turn_id() end)::uuid, agent_grant_scope,
+        (case when agent then kernel_request_turn_id() end)::uuid, grant_scope,
         nullif(btrim(coalesce(request->>'note', '')), ''),
         clock_timestamp(), clock_timestamp()
       )
@@ -660,7 +712,24 @@ begin
         thread := thread - 'proposal';
       end if;
       session := jsonb_set(session, array['threads', thread_key], thread);
-    when 'save' then
+    when 'save', 'submit_draft' then
+      -- Only a direct, single-connection working set can leave the session
+      -- autonomously. A restorable human edit is still human work.
+      if op = 'submit_draft' and exists (
+        select 1 from work_session_record r
+        where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
+          and (r.agent_grant_scope is distinct from grant_scope or r.replaced is not null)
+        union all
+        select 1 from work_session_creation c
+        where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+          and c.agent_grant_scope is distinct from grant_scope
+        union all
+        select 1 from work_session_deletion d
+        where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+          and d.agent_grant_scope is distinct from grant_scope
+      ) then
+        raise exception 'authorization_denied: ask the person to review and save mixed work in Canvas';
+      end if;
       -- Save always writes one draft; an approver publishes it through draft
       -- approval, which stays a separate human act.
       -- The expected revision identifies the overlay the caller saw; stale and
@@ -794,7 +863,7 @@ begin
         -- fields. Record notes use model:record, field notes model:record:field.
         update change_set c set threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
-          where not coalesce((t.value->>'resolved')::boolean, false)
+          where op = 'save' and not coalesce((t.value->>'resolved')::boolean, false)
             and t.value->>'kind' is distinct from 'save_request'
             and (
               not coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false)
@@ -833,7 +902,8 @@ begin
       rules = session->'rules', threads = session->'threads',
       revision = stored.revision + 1, updated_at = clock_timestamp(),
       receipts = s.receipts || case when lww then '{}'::jsonb else jsonb_build_object(request->>'request_id', jsonb_strip_nulls(jsonb_build_object(
-        'fingerprint', fingerprint, 'revision', stored.revision + 1, 'change_set', change_set))) end
+        'fingerprint', fingerprint, 'revision', stored.revision + 1, 'change_set', change_set,
+        'submitted_by', case when op = 'submit_draft' then grant_scope end))) end
     where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;
     revision := stored.revision + 1;
   end if;
@@ -945,7 +1015,15 @@ begin
       removed := kernel_work_readable(request, session, removed);
     end if;
   end if;
-  if op = 'save' then
+  if op = 'submit_draft' then
+    if change_set->>'id' is null or not coalesce((kernel_policy_change_set_authorize(
+        request->>'app_id', request->>'customer_id', (change_set->>'id')::bigint, 'read'
+      )->>'allowed')::boolean, false) then
+      raise exception 'authorization_denied: submission is unavailable';
+    end if;
+    extra := jsonb_build_object('change_set_id', change_set->'id', 'submitted_revision',
+      case when replay then (receipt->>'revision')::bigint else revision end);
+  elsif op = 'save' then
     -- The draft Save wrote (null when nothing was written).
     extra := jsonb_build_object('change_set', coalesce(change_set, 'null'::jsonb), 'cleared', true);
   elsif op in ('create', 'duplicate') then

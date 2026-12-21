@@ -2598,7 +2598,12 @@ begin
     );
   end if;
 
-  if actor_is_bound_agent then
+  -- Only the internal work-session writer constructs this reserved source.
+  -- The public apply entry points still reject marked agent transactions.
+  if actor_is_bound_agent and not coalesce((
+    kernel_request_marked_agent() and source_kind = 'work_session' and request_mode = 'draft'
+    and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null
+  ), false) then
     if kernel_request_marked_agent() then
       perform kernel_apply_fail(
         'authorization_denied', 'Agent context cannot write canonical data',
