@@ -995,6 +995,7 @@ change_set (
   notes text,
   discard_reason text,
   decided_by_actor_id text,
+  decision_agent_run_id text,
   decision_outcome text,               -- approved | discarded | replaced
   decided_at timestamptz,
   replaced_by_change_set_id bigint,
@@ -1017,6 +1018,7 @@ Rules:
 - `status` is the final lifecycle state of the envelope's model writes.
 - `created_with_mode` is immutable. It records whether the envelope was originally created through a direct-mainline lifecycle path or draft save; approval/discard APIs use it to reject ordinary mainline change_sets. Revert audit change_sets are direct-mainline envelopes distinguished by `source_kind = 'revert'`, not ordinary apply writes.
 - The original draft keeps its proposer (`actor_id`) and source. On the first successful decision the kernel stores `decision_outcome` (`approved`, `discarded` or `replaced`), the transaction time (`decided_at`) and the actor bound by the application (`decided_by_actor_id`). A name in a request alone cannot identify the reviewer. A tenant-only decision can have an unknown reviewer.
+- Nullable `decision_agent_run_id` references the executing run in the `agent_run` ledger for the same app and customer. Existing decisions and human-only decisions have no decision run. The proposal's own source stays attached to the proposal.
 - Replacement records the decision on the old draft and leaves the new one pending. A failed transaction or retry cannot change a recorded decision. Direct writes, reversals, pending drafts and decisions completed before this upgrade have no decision metadata. These storage fields do not change the public response shape.
 - `created_order` / `applied_order` are kernel lifecycle sequence numbers. `applied_order` is the sole causal order for mainline state and is non-null if and only if `status = 'mainline'`; drafts and discarded change sets use `created_order` only for non-causal lifecycle presentation and stale-draft baselines.
 - A direct-mainline change set allocates one value only after the request's complete canonical subject and required relation-target lock set is held and rechecked. It persists `created_order = applied_order` in the same insert, so no mainline/null-order state exists even inside the transaction.
@@ -1235,7 +1237,9 @@ use the reader’s current permissions.
 The kernel accepts `include_decision: true` on a diff request. If the requested
 proposal has a recorded decision, the result includes `decision` with `outcome`,
 `decided_at` and a nullable `actor_id`. The actor is null when unknown or when
-the reader lacks the required `$historyActorId` grants. The object is absent
+the reader lacks the required `$historyActorId` grants. The optional
+`agent_run_id` is present only when the decision has an executing run and the
+deciding actor is visible. The object is absent
 by default and for pending proposals, older decisions without attribution data,
 direct writes and reversals. A reversal never inherits the original approval.
 
@@ -1753,6 +1757,8 @@ Drafts are a per-write mode, not an app-level capability toggle. Under a declare
 Saving a draft validates and reserves its complete write set, locks written subjects and required relation targets canonically, rechecks the ordered mainline baseline, and only then records `created_order`. It writes `stage = 'draft'` version rows and a `status = 'draft'` change set with null `applied_order`; it does **not** close, reopen, supersede, or otherwise mutate mainline version rows. Same-date draft values may overlay the ordered mainline winner, but duplicate ordinary `(change_set_id, record_id, effective_start)` snapshots remain invalid.
 
 A draft that creates a record may also create the record-table identity row so version rows have a stable subject. That record row is not visible without an earlier draft or mainline version, and discard does not delete it. It flips draft version rows and the change set to `discarded` without allocating a mainline order.
+
+An enabled agent acting on a person's instruction can approve one exact draft. The host binds the target, agent connection and turn for the transaction. The kernel checks the person's current authority even on apps without a declared policy, records the executing run separately from the original proposal, and preserves the first decision on retry. A replacement needs its own approval. This delegation grants no authority to revert.
 
 Under a declared authorization policy, approval requires a trusted human actor whose request actor matches the authenticated binding (without one, the actor is not bound yet; follow-up ad.51.5). It loads the complete draft, locks subjects and restored relation dependencies canonically, and performs stale-draft, lifecycle, relation, and unique-field validation before allocating a fresh `applied_order`. It then flips draft rows to `mainline`, sets `applied_at`, closes displaced same-date winners, normalizes timelines, and finalizes the change set as mainline atomically. Approval rejects as stale if a touched record received a mainline version whose owning change set has causal order after the draft's locked creation baseline.
 

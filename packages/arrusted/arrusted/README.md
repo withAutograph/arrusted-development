@@ -451,6 +451,11 @@ const draft = await agentOps.apply({
 
 ## Upgrading to 0.3
 
+- **Decision provenance.** Migration adds a nullable decision run reference.
+  Existing decisions retain their original attribution. A diff requested with
+  `includeDecision: true` can include `decision.agent_run_id` when the decision
+  has a recorded execution run and the reviewer ID is visible to the reader.
+
 - **Lookup uniqueness.** Numbers such as `1` and `1.0` are equal, as are
   datetimes that name the same instant in different time zones. This also
   applies within `unique_together`. If live records collide, migration stops

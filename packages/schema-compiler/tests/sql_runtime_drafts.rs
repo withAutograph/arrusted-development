@@ -153,6 +153,7 @@ fn assert_diff_decision(diff: &Value, stored: &DraftDecision) {
     let decoded: ChangeSetDiff = serde_json::from_value(diff.clone()).expect("strict diff shape");
     let decision = decoded.decision.expect("recorded decision");
     assert_eq!(&decision.actor_id, &stored.0);
+    assert!(diff["decision"].get("agent_run_id").is_none());
     assert_eq!(Some(decision.decided_at), stored.2);
     assert_eq!(
         serde_json::to_value(decision.outcome).unwrap(),
@@ -182,7 +183,20 @@ fn decision_diff_contract_requires_a_boolean_request_and_a_complete_decision() {
         json!({"outcome":"approved","decided_at":"2026-02-03T04:05:06Z","actor_id":null});
     response["decision"] = decision.clone();
     let decoded: ChangeSetDiff = serde_json::from_value(response.clone()).unwrap();
-    assert!(decoded.decision.unwrap().actor_id.is_none());
+    assert!(decoded.decision.as_ref().unwrap().actor_id.is_none());
+    assert_eq!(serde_json::to_value(decoded).unwrap(), response);
+
+    response["decision"]["actor_id"] = json!("bound-reviewer");
+    response["decision"]["agent_run_id"] = json!("run:review-1");
+    let decoded: ChangeSetDiff = serde_json::from_value(response.clone()).unwrap();
+    assert_eq!(
+        decoded.decision.as_ref().unwrap().agent_run_id.as_deref(),
+        Some("run:review-1")
+    );
+    assert_eq!(serde_json::to_value(decoded).unwrap(), response);
+    response["decision"]["actor_id"] = Value::Null;
+    let error = serde_json::from_value::<ChangeSetDiff>(response.clone()).unwrap_err();
+    assert!(error.to_string().contains("visible actor ID"), "{error}");
 
     for field in ["actor_id", "decided_at", "outcome"] {
         let mut incomplete = decision.clone();
@@ -198,6 +212,12 @@ fn decision_diff_contract_requires_a_boolean_request_and_a_complete_decision() {
     ] {
         response["decision"] = decision.clone();
         response["decision"][field] = invalid;
+        assert!(serde_json::from_value::<ChangeSetDiff>(response.clone()).is_err());
+    }
+    for invalid in [Value::Null, json!(123), json!(" ")] {
+        response["decision"] = decision.clone();
+        response["decision"]["actor_id"] = json!("bound-reviewer");
+        response["decision"]["agent_run_id"] = invalid;
         assert!(serde_json::from_value::<ChangeSetDiff>(response.clone()).is_err());
     }
     response["decision"] = Value::Null;

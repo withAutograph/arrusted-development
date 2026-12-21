@@ -939,7 +939,7 @@ function responseChangeSetDecision(
 ): ChangeSetDecision {
   const row = responseObject(operation, path, value);
   const fields = ["outcome", "decided_at", "actor_id"];
-  responseKeys(operation, path, row, fields);
+  responseKeys(operation, path, row, [...fields, "agent_run_id"]);
   for (const field of fields) {
     if (!responseHas(row, field))
       responseFailure(operation, `${path}.${field}`, "present property");
@@ -947,10 +947,23 @@ function responseChangeSetDecision(
   const { outcome, actor_id } = row;
   if (outcome !== "approved" && outcome !== "discarded" && outcome !== "replaced")
     responseFailure(operation, `${path}.outcome`, "change set decision outcome");
+  const actorId =
+    actor_id === null ? null : responseString(operation, `${path}.actor_id`, actor_id);
+  let agentRunId: string | undefined;
+  if (responseHas(row, "agent_run_id")) {
+    agentRunId = responseString(operation, `${path}.agent_run_id`, row.agent_run_id);
+    if (agentRunId.trim() === "" || actorId === null)
+      responseFailure(
+        operation,
+        `${path}.agent_run_id`,
+        "non-blank run ID with a visible actor ID",
+      );
+  }
   return {
     outcome,
     decided_at: responseDateTime(operation, `${path}.decided_at`, row.decided_at),
-    actor_id: actor_id === null ? null : responseString(operation, `${path}.actor_id`, actor_id),
+    actor_id: actorId,
+    ...(agentRunId === undefined ? {} : { agent_run_id: agentRunId }),
   };
 }
 

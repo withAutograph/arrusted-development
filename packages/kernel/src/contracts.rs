@@ -1250,13 +1250,49 @@ pub struct ChangeSetDiff {
     pub decision: Option<ChangeSetDecision>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangeSetDecision {
     pub outcome: ChangeSetDecisionOutcome,
     pub decided_at: DateTime<Utc>,
-    #[serde(deserialize_with = "Option::deserialize")]
     pub actor_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_run_id: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for ChangeSetDecision {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Decision {
+            outcome: ChangeSetDecisionOutcome,
+            decided_at: DateTime<Utc>,
+            #[serde(deserialize_with = "Option::deserialize")]
+            actor_id: Option<String>,
+            #[serde(default, deserialize_with = "deserialize_present_option")]
+            agent_run_id: Option<String>,
+        }
+
+        let Decision {
+            outcome,
+            decided_at,
+            actor_id,
+            agent_run_id,
+        } = Decision::deserialize(deserializer)?;
+        if agent_run_id
+            .as_ref()
+            .is_some_and(|run_id| run_id.trim().is_empty() || actor_id.is_none())
+        {
+            return Err(serde::de::Error::custom(
+                "agent_run_id requires a non-blank run ID and a visible actor ID",
+            ));
+        }
+        Ok(Self {
+            outcome,
+            decided_at,
+            actor_id,
+            agent_run_id,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

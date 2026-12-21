@@ -9,6 +9,7 @@ import {
 import {
   createResponseDecoder,
   DataResponseError,
+  decodeChangeSetDiff,
   decodeRecentActivity,
   responseFieldValue,
 } from "../response-decoder";
@@ -68,6 +69,38 @@ function decodeCount(value: unknown) {
 const responseError = (run: () => unknown): void => {
   expect(run).toThrow(DataResponseError);
 };
+
+test("decision diff decodes a run reference alongside the deciding actor", () => {
+  const legacy = { change_set_id: 1, source_change_set_id: 1, records: [] };
+  const human = {
+    outcome: "approved",
+    decided_at: "2026-09-15T14:23:31.456123Z",
+    actor_id: "reviewer",
+  };
+  const delegated = { ...human, agent_run_id: "run:review-1" };
+  const redacted = { ...human, actor_id: null };
+  for (const response of [
+    legacy,
+    ...[human, delegated, redacted].map((decision) => ({ ...legacy, decision })),
+  ]) {
+    expect(decodeChangeSetDiff(response)).toStrictEqual(response);
+  }
+
+  for (const decision of [
+    { ...human, agent_run_id: null },
+    { ...human, agent_run_id: 123 },
+    { ...human, agent_run_id: " " },
+    { ...delegated, actor_id: null },
+  ]) {
+    expect(() => decodeChangeSetDiff({ ...legacy, decision })).toThrow(
+      expect.objectContaining({
+        name: "DataResponseError",
+        operation: "kernel_change_set_diff",
+        path: "response.decision.agent_run_id",
+      }),
+    );
+  }
+});
 
 describe("response field values", () => {
   test.each([

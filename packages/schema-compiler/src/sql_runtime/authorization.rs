@@ -30,6 +30,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         ),
         ("kernel_request_marked_agent()", KERNEL_REQUEST_MARKED_AGENT),
         (
+            "kernel_actor_is_agent(text,text,text)",
+            KERNEL_ACTOR_IS_AGENT,
+        ),
+        (
             "kernel_request_is_agent(text,text,text)",
             KERNEL_REQUEST_IS_AGENT,
         ),
@@ -188,6 +192,11 @@ begin
   if not kernel_principal_scope_authorized('schema_admin',app,customer,null) then return kernel_authorize_scope('schema_admin',app,customer,null); end if;
   if to_regrole(principal) is null then return kernel_installer_error('contract_validation_failed','Contract validation failed','principal_name','unknown_principal','database principal does not exist'); end if;
   if not pg_has_role(principal,pg_catalog.to_regrole(runtime_role),'MEMBER') then return kernel_installer_error('authorization_denied','Principal lacks runtime capability role','principal_name','runtime_capability_role_missing','bind the generated runtime capability role before binding actor membership'); end if;
+  -- Pair with directed approval even if this actor has no visible rows yet.
+  if active_value and actor_kind_value <> 'human' then
+    perform pg_advisory_xact_lock(hashtextextended(jsonb_build_array(
+      'actor-kind', current_schema(), principal::name, app, customer, actor)::text, 0));
+  end if;
   insert into kernel_actor_membership(principal_name,app_id,customer_id,actor_id,role,active,actor_kind,fence_generation,bound_at) values(principal::name,app,customer,actor,role_name,active_value,actor_kind_value,fence_generation_value,now())
   on conflict on constraint kernel_actor_membership_pkey do update
     set active=excluded.active,
@@ -486,9 +495,20 @@ const KERNEL_REQUEST_IS_AGENT: &str = r#"
 create or replace function kernel_request_is_agent(app text, customer text, actor text)
 returns boolean language plpgsql stable parallel unsafe security invoker set search_path from current
 as $kernel$
+begin
+  return kernel_request_marked_agent() or kernel_actor_is_agent(app, customer, actor);
+end;
+$kernel$;
+"#;
+
+// The underlying actor is checked independently for a directed decision.
+// Never clear the transaction's agent marker to act on the person's behalf.
+const KERNEL_ACTOR_IS_AGENT: &str = r#"
+create or replace function kernel_actor_is_agent(app text, customer text, actor text)
+returns boolean language plpgsql stable parallel unsafe security invoker set search_path from current
+as $kernel$
 declare admission_is_agent boolean;
 begin
-  if kernel_request_marked_agent() then return true; end if;
   if nullif(current_setting('kernel.actor_role',true),'') is null then
     select a.actor_kind<>'human' into admission_is_agent from kernel_actor_access a
       where a.principal_name=session_user::name and a.app_id=app and a.customer_id=customer

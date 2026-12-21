@@ -2437,7 +2437,8 @@ begin
   end loop;
   for metadata_column, normalized_expected in
     values ('replay_subjects', 'jsonb'), ('decided_by_actor_id', 'text'),
-           ('decision_outcome', 'text'), ('decided_at', 'timestamptz')
+           ('decision_agent_run_id', 'text'), ('decision_outcome', 'text'),
+           ('decided_at', 'timestamptz')
   loop
     if not exists (
       select 1
@@ -2455,6 +2456,12 @@ begin
         case when metadata_column = 'replay_subjects' then '' else ' without a default' end);
     end if;
   end loop;
+  drift := kernel_installer_fk_drift(
+    'change_set', 'change_set_decision_agent_run_fk',
+    array['app_id', 'customer_id', 'decision_agent_run_id'],
+    'agent_run', array['app_id', 'customer_id', 'run_id']
+  );
+  if drift is not null then return drift; end if;
   foreach metadata_column in array array[
     'schema_hash', 'materialization_source', 'materialization_git_sha',
     'materialization_vercel_deployment_id', 'materialization_vercel_environment',
