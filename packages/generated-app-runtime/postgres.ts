@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { kernelCall, KernelFailure } from "../kernel-client/postgres";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,7 +19,11 @@ export type PostgresDataContextInput = {
    * caller as an agent and refuses canonical writes; work-session calls rely on
    * session revisions and request IDs.
    */
-  agent?: { turnId: string };
+  agent?: {
+    turnId: string;
+    /** Stable identifier from the host's verified connection, never a tool argument or bearer token. */
+    grantId?: string;
+  };
   appId: string;
   authorize: DataContext["authorize"];
   customerId: string;
@@ -80,6 +84,12 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     )
       throw new Error("The agent turn must be a lowercase UUID");
   }
+  // Keep the provider's identifier out of stored work and transaction settings.
+  const grantId = input.agent?.grantId;
+  if (grantId !== undefined && (typeof grantId !== "string" || !grantId.trim()))
+    throw new Error("An agent grant identifier must be nonempty");
+  const grantScope =
+    grantId === undefined ? "" : createHash("sha256").update(grantId).digest("hex");
   const activeTransaction = new AsyncLocalStorage<DataSession>();
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
@@ -115,8 +125,8 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
             );
           }
           await connection.query(
-            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true)",
-            [agentTurn === undefined ? "" : "agent", agentTurn ?? ""],
+            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true)",
+            [agentTurn === undefined ? "" : "agent", agentTurn ?? "", grantScope],
           );
           let schemaActivationLock: Promise<void> | undefined;
           const session: DataSession = {
