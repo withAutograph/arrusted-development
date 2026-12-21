@@ -1694,7 +1694,10 @@ thread proposals stay in the session, and the session keeps its threads.
 
 `kernel_draft_threads(request)` reads and answers them. `get` takes
 `change_set_id` and returns `{id, status, notes, entry_notes, created_at,
-source_kind, source_ref, threads}` for any status. `by_session` takes
+source_kind, source_ref, threads}` for any status. If the proposal was replaced
+and the caller can currently read its immediate successor, `get` also returns
+`replaced_by_change_set_id`. The status, notes and threads still belong to the
+requested proposal. `by_session` takes
 `session_id` and returns `{id, status, notes, entry_notes, created_at, threads}` for every change set the
 session saved or submitted (pending, approved or rejected), newest first, so the author sees reviewers' replies; only the session's
 owner may list them (as work-session `get`). `reply`

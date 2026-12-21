@@ -1683,7 +1683,7 @@ begin
   begin change_set_id := (request->>'change_set_id')::bigint; exception when others then return kernel_draft_contract_error('change_set_id', 'invalid', 'change_set_id must be an integer'); end;
   if change_set_id is null then return kernel_draft_contract_error('change_set_id', 'required', 'change_set_id is required'); end if;
   if op = 'get' then
-    select c.id, c.status, c.notes, c.discard_reason, c.entry_notes, c.created_at, c.source_kind, c.source_ref, c.threads
+    select c.id, c.status, c.notes, c.discard_reason, c.entry_notes, c.created_at, c.source_kind, c.source_ref, c.threads, c.replaced_by_change_set_id
     into stored
     from change_set c
     where c.id = change_set_id and c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id;
@@ -1701,6 +1701,13 @@ begin
       'source_kind', stored.source_kind, 'source_ref', stored.source_ref,
       'threads', kernel_policy_redact_threads(stored.threads, coalesce((access->>'allow_actor_id')::boolean, false), coalesce((access->>'allow_notes')::boolean, false))
     );
+    -- A revision may touch records or fields outside the original proposal.
+    if stored.replaced_by_change_set_id is not null then
+      access := kernel_policy_change_set_authorize(app_id, customer_id, stored.replaced_by_change_set_id, 'read', policy_snapshot);
+      if coalesce((access->>'allowed')::boolean, false) then
+        result := result || jsonb_build_object('replaced_by_change_set_id', stored.replaced_by_change_set_id);
+      end if;
+    end if;
     return kernel_draft_ok(result);
   end if;
   if coalesce(btrim(request->>'request_id'), '') = '' then return kernel_draft_contract_error('request_id', 'required', 'request_id is required'); end if;
