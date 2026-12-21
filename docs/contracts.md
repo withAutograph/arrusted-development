@@ -2317,6 +2317,13 @@ the same grant. A new grant cannot recover another connection's receipt.
 Keep the original draft ID distinct from the latest replacement ID. A missing
 result does not justify submitting again under a fresh key.
 
+Enabling these tools delegates interpretation of the person’s instructions
+to the connected agent. Arrusted does not see the conversation or verify
+that the person asked for a particular action. A trusted connection can
+exercise its granted actions without another prompt, subject to the person's
+current permissions. Hosts requiring independent confirmation should leave
+those tools disabled or enforce that requirement in their own binding.
+
 Mixed work stays in Unsaved changes for the person to Save. Only when the
 person explicitly asks to submit **everything**, use `whole_session: true`
 on `submit_draft` with a verified `canSubmitWholeSession` grant. Never

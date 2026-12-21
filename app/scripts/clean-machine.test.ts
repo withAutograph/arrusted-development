@@ -562,6 +562,30 @@ async function verifyPackedCreation(
   await page.getByRole("checkbox", { name: "Show drafts" }).uncheck();
   await titleCell(title).waitFor();
 
+  const consentPage = (directed: boolean) => async (url: string) => {
+    const consent = await page.context().newPage();
+    try {
+      await consent.route(redirectUri + "**", (route) => route.fulfill({ body: "Connected" }));
+      await consent.goto(new URL(url, origin).href);
+      await consent
+        .getByText("Submit its own staged changes for Review and check the outcome", {
+          exact: true,
+        })
+        .waitFor();
+      if (directed) {
+        await consent.getByText("Approve and apply any draft you can approve").waitFor();
+        await consent.getByText(/including edits by other people/).waitFor();
+        await consent.getByText(/won’t ask you again for each action/).waitFor();
+      } else {
+        await consent.getByText("Approve drafts", { exact: true }).waitFor();
+      }
+      await consent.getByRole("button", { name: "Allow", exact: true }).click();
+      await consent.waitForURL(redirectUri + "**");
+      return consent.url();
+    } finally {
+      await consent.close();
+    }
+  };
   const allowed = await authorize(realm, {
     clientId,
     cookie,
@@ -570,24 +594,7 @@ async function verifyPackedCreation(
     resource: resource.href,
     scope: "work_session work_session_submit offline_access",
     promptConsent: true,
-    consentInBrowser: async (url) => {
-      const consent = await page.context().newPage();
-      try {
-        await consent.route(redirectUri + "**", (route) => route.fulfill({ body: "Connected" }));
-        await consent.goto(new URL(url, origin).href);
-        await consent
-          .getByText("Submit its own staged changes for Review and check the outcome", {
-            exact: true,
-          })
-          .waitFor();
-        await consent.getByText("Approve drafts", { exact: true }).waitFor();
-        await consent.getByRole("button", { name: "Allow", exact: true }).click();
-        await consent.waitForURL(redirectUri + "**");
-        return consent.url();
-      } finally {
-        await consent.close();
-      }
-    },
+    consentInBrowser: consentPage(false),
   });
   expect(allowed.token?.response.status).toBe(200);
   token = allowed.token?.json?.access_token;
@@ -649,6 +656,7 @@ async function verifyPackedCreation(
     resource: resource.href,
     scope:
       "work_session work_session_submit work_session_submit_all work_session_approve offline_access",
+    consentInBrowser: consentPage(true),
     promptConsent: true,
   });
   expect(directed.token?.response.status).toBe(200);
