@@ -1478,9 +1478,9 @@ with or without a declared policy, direct `kernel_request_marked_agent()` guards
 allow a marked caller's work-session mutations (edits are last-write-wins and
 every other mutation's revision and request ID receipt makes it retry-safe) and
 refuse direct canonical apply, revert, lookup mutation and direct agent-run
-recording. A permitted `submit_draft` call invokes the internal draft
-writer and records its run atomically. Submission grants no approval
-authority. An agent's
+recording. Approval requires the host to bind the exact instructed target and
+the person to have approval rights for the whole draft. A permitted `submit_draft` call invokes the internal draft
+writer and records its run atomically. An agent's
 staged entries, and the outputs of an agent-owned rule restaged by its agent,
 carry the context's turn; request input never sets it, human edits carry none,
 restaging moves an entry to the current turn and duplicate copies none.
@@ -2210,10 +2210,14 @@ registrations can keep staging. A client whose registration does not allow
 the extra scope needs a scope-aware registration and fresh consent before
 it can submit. The starter verifies both token and current consent on use.
 Submission alone never permits approval. The default provider can separately
-authorize `work_session_submit_all` with `work_session_submit` for instructed
-whole-session submission, and `work_session_approve` with `work_session` for
+authorize `work_session_delegate_submit_all` with `work_session_submit` for instructed
+whole-session submission, and `work_session_delegate_approve` with `work_session` for
 instructed approval. The host must also enable and enforce each action. An
 app using another provider can supply verified permissions through its host.
+The earlier development scopes `work_session_submit_all` and
+`work_session_approve` do not grant these actions. Development clients
+using them must request the new scopes and obtain fresh consent.
+
 The trusted composition policy enrolls apps:
 `PLATFORM_GATEWAY_PROTECTED_APPLICATIONS` (or `agentAppIds`). The plugins'
 tables are always part of the realm schema and its runtime privileges, so the
@@ -2316,6 +2320,27 @@ the original submission unchanged. The key survives an MCP reconnect under
 the same grant. A new grant cannot recover another connection's receipt.
 Keep the original draft ID distinct from the latest replacement ID. A missing
 result does not justify submitting again under a fresh key.
+
+Enabling these tools delegates interpretation of the person’s instructions
+to the connected agent. Arrusted does not see the conversation or verify
+that the person asked for a particular action. A trusted connection can
+exercise its granted actions without another prompt, subject to the person's
+current permissions. Hosts requiring independent confirmation should leave
+those tools disabled or enforce that requirement in their own binding.
+
+Mixed work stays in Unsaved changes for the person to Save. Only when the
+person explicitly asks to submit **everything**, use `whole_session: true`
+on `submit_draft` with a verified `canSubmitWholeSession` grant. Never
+escalate a failed submission automatically. The draft keeps its contributors.
+
+Submitting for Review does not authorize approval. With `canApproveDraft`,
+use `approve_draft` only when instructed to approve that exact
+`change_set_id`. If it was replaced, ask about the new proposal. Success
+means the requested draft is approved. A retry cannot change who approved
+it. A delegated decision records the human and the executing connection.
+Hosts must recheck consent for `work_session.submit_all` and `drafts.approve`
+on every call and return the person's current roles. A background agent
+operating independently uses its own permissions.
 
 ### The canvas in a chat (device sign-in and canvas API)
 

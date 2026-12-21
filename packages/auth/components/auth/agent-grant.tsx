@@ -182,16 +182,19 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                     <li>Submit its own staged changes for Review and check the outcome</li>
                   ) : null}
                   {context.requestsWholeSessionSubmission ? (
-                    <li>Send all staged changes in a session to Review when you ask</li>
+                    <li>Send all staged changes to Review, including edits by other people</li>
                   ) : null}
                   {context.requestsDraftApproval ? (
-                    <li>
-                      Approve and apply a specific draft when you ask, if you have permission to
-                      approve it
-                    </li>
+                    <li>Approve and apply any draft you can approve</li>
                   ) : null}
                 </ul>
               </div>
+              {context.requestsWholeSessionSubmission || context.requestsDraftApproval ? (
+                <p className="text-sm">
+                  Only allow an agent you trust. It decides when your instructions call for these
+                  actions. Arrusted checks your permissions but won’t ask you again for each action.
+                </p>
+              ) : null}
               <div className="text-sm">
                 <p className="font-medium">It may not</p>
                 <ul className="list-disc pl-5">

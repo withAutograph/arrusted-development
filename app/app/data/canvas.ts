@@ -170,11 +170,19 @@ export const canvas = createCanvasHost({
           grant: {
             grantId: result.grant.grantId,
             canSubmitDraft: result.grant.canSubmitDraft === true,
+            canSubmitWholeSession: result.grant.canSubmitWholeSession === true,
+            canApproveDraft: result.grant.canApproveDraft === true,
             actorId: result.grant.actor.actorId,
             organizationId: result.grant.organizationId,
           },
           recheck: async (capability) => {
             const grant = await getIdentity().grant(result.token, "work_session");
+            if (capability === "drafts.approve" && !grant.canApproveDraft)
+              throw new Error("authorization_denied: draft approval permission was removed");
+            if (capability === "work_session.submit_all" && !grant.canSubmitWholeSession)
+              throw new Error(
+                "authorization_denied: whole-session submission permission was removed",
+              );
             if (
               (capability === "work_session.submit_draft" ||
                 capability === "work_session.submission_outcome") &&

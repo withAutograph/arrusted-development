@@ -95,6 +95,24 @@ export type WorkSessionToolSpec = {
   inputSchema: schema.JsonSchemaObject;
 };
 
+export function submitDraftInputSchema(wholeSession: boolean) {
+  return guarded(
+    {
+      request_key: submissionKey,
+      ...(wholeSession
+        ? {
+            whole_session: {
+              type: "boolean" as const,
+              description:
+                "Only when explicitly instructed to submit all staged changes, including contributions from others. Never use as an automatic fallback.",
+            },
+          }
+        : {}),
+    },
+    ["request_key"],
+  );
+}
+
 /** Only connected adapters with verified submission authority may offer these. */
 export function requiresSubmission(id: WorkSessionToolId): boolean {
   return id === "submit_draft" || id === "submission_outcome";
@@ -642,8 +660,8 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Submitting staged work for review",
     capability: proposal,
     description:
-      "Send your own complete staged changes to Review as one draft. Use only when asked to submit. Mixed work requires human Save. Retry with the same request_key and original revision after a lost reply.",
-    inputSchema: guarded({ request_key: submissionKey }, ["request_key"]),
+      "Send your own complete staged changes to Review as one draft. Use only when asked to submit. Leave mixed work for human Save unless whole_session is available and the person explicitly asks to submit everything. Retry with the same request_key and original revision after a lost reply.",
+    inputSchema: submitDraftInputSchema(false),
   },
   {
     id: "submission_outcome",
@@ -1656,6 +1674,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
               operation: id,
               session_id,
               request_id,
+              ...(args.whole_session === true ? { whole_session: true as const } : {}),
               expected_revision: integerArg(args, "expected_revision"),
             })
           : await work.request({ operation: id, session_id, request_id });

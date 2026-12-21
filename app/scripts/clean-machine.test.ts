@@ -562,6 +562,30 @@ async function verifyPackedCreation(
   await page.getByRole("checkbox", { name: "Show drafts" }).uncheck();
   await titleCell(title).waitFor();
 
+  const consentPage = (directed: boolean) => async (url: string) => {
+    const consent = await page.context().newPage();
+    try {
+      await consent.route(redirectUri + "**", (route) => route.fulfill({ body: "Connected" }));
+      await consent.goto(new URL(url, origin).href);
+      await consent
+        .getByText("Submit its own staged changes for Review and check the outcome", {
+          exact: true,
+        })
+        .waitFor();
+      if (directed) {
+        await consent.getByText("Approve and apply any draft you can approve").waitFor();
+        await consent.getByText(/including edits by other people/).waitFor();
+        await consent.getByText(/won’t ask you again for each action/).waitFor();
+      } else {
+        await consent.getByText("Approve drafts", { exact: true }).waitFor();
+      }
+      await consent.getByRole("button", { name: "Allow", exact: true }).click();
+      await consent.waitForURL(redirectUri + "**");
+      return consent.url();
+    } finally {
+      await consent.close();
+    }
+  };
   const allowed = await authorize(realm, {
     clientId,
     cookie,
@@ -570,26 +594,7 @@ async function verifyPackedCreation(
     resource: resource.href,
     scope: "work_session work_session_submit offline_access",
     promptConsent: true,
-    consentInBrowser: async (url) => {
-      const consent = await page.context().newPage();
-      try {
-        await consent.route(redirectUri + "**", (route) => route.fulfill({ body: "Connected" }));
-        await consent.goto(new URL(url, origin).href);
-        await consent
-          .getByText("Submit its own staged changes for Review and check the outcome", {
-            exact: true,
-          })
-          .waitFor();
-        await consent
-          .getByText("Approve drafts", { exact: true })
-          .waitFor();
-        await consent.getByRole("button", { name: "Allow", exact: true }).click();
-        await consent.waitForURL(redirectUri + "**");
-        return consent.url();
-      } finally {
-        await consent.close();
-      }
-    },
+    consentInBrowser: consentPage(false),
   });
   expect(allowed.token?.response.status).toBe(200);
   token = allowed.token?.json?.access_token;
@@ -643,6 +648,74 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: "Work", exact: true }).click();
   await page.reload();
   await titleCell(agentTitle).waitFor();
+  const directed = await authorize(realm, {
+    clientId,
+    cookie,
+    organizationId: "notebook",
+    redirectUri,
+    resource: resource.href,
+    scope:
+      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_approve offline_access",
+    consentInBrowser: consentPage(true),
+    promptConsent: true,
+  });
+  expect(directed.token?.response.status).toBe(200);
+  token = directed.token?.json?.access_token;
+  if (typeof token !== "string") throw new Error("No instructed-action token");
+  mcpSessionId = randomUUID();
+  await rpc(40, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "instructed-agent", version: "1.0.0" },
+  });
+  await rpc(null, "notifications/initialized", {});
+  expect((await rpc(41, "tools/list", {}))?.tools?.map((t) => t.name)).toContain("approve_draft");
+  const edited = "Edited by the person";
+  await titleCell(agentTitle).dblclick();
+  const editor = page.getByLabel("Title", { exact: true }).filter({ visible: true }).first();
+  await editor.fill(edited);
+  await editor.press("Enter");
+  await button("Save 1 change").waitFor();
+  const before = await tool<Pending>(42, "read_creations");
+  const extra = await tool<Staged>(
+    43,
+    "stage_create",
+    draftArgs("Created with the person", before.revision),
+  );
+  const combinedKey = { request_key: randomUUID() };
+  const mixed = { ...combinedKey, expected_revision: extra.revision };
+  const refused = await rpc(44, "tools/call", {
+    name: "submit_draft",
+    arguments: { session_id: sessionId, ...mixed },
+  });
+  expect(refused?.isError).toBe(true);
+  const combined = await tool<{ change_set_id: number }>(45, "submit_draft", {
+    ...mixed,
+    whole_session: true,
+  });
+  expect(publishedNote(ownerId, asOf, extra.record_id)).toBeNull();
+  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
+  const decision = await rpc(46, "tools/call", {
+    name: "approve_draft",
+    arguments: { change_set_id: combined.change_set_id },
+  });
+  expect(decision?.isError, JSON.stringify(decision?.content)).not.toBe(true);
+  const replay = await rpc(48, "tools/call", {
+    name: "approve_draft",
+    arguments: { change_set_id: combined.change_set_id },
+  });
+  expect(replay?.content).toEqual(decision?.content);
+  expect(replay?.isError).not.toBe(true);
+  expect(await tool(49, "submission_outcome", combinedKey)).toMatchObject({
+    decision_outcome: "approved",
+    change_set_id: combined.change_set_id,
+  });
+  expect(publishedNote(ownerId, asOf, extra.record_id)).toMatchObject({
+    title: "Created with the person",
+  });
+  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: edited });
+  await page.reload();
+  await titleCell(edited).waitFor();
 }
 
 async function verifyFirstRun(

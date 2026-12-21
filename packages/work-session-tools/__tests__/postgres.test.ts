@@ -666,9 +666,9 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       },
       600_000,
     );
-    test("a read-only connected client can recover its submission but cannot submit", async () => {
+    test("an instructed connection approves only its target and a read-only client recovers the outcome", async () => {
       const app = await install("tools-receipts", true);
-      const connect = (readOnly: boolean) =>
+      const connect = (readOnly: boolean, approveDraftId?: number) =>
         createDataClient(
           app.definition,
           createPostgresDataContext({
@@ -678,14 +678,19 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
             actorId: "person",
             actorBinding: { role: "editor", fenceGeneration: 1 },
             sourceKind: "agent",
-            agent: { turnId: randomUUID(), grantId: "verified-connection", canSubmitDraft: true },
+            agent: {
+              turnId: randomUUID(),
+              grantId: "verified-connection",
+              canSubmitDraft: true,
+              ...(approveDraftId === undefined ? {} : { approveDraftId }),
+            },
             readOnly,
             authorize: async () => {},
             verifyRelease: () => {},
           }),
-        ).workSessions;
+        );
       const session_id = randomUUID();
-      const writer = connect(false);
+      const writer = connect(false).workSessions;
       await writer.request({
         operation: "create",
         session_id,
@@ -706,12 +711,25 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       const key = { session_id, request_id: "submit" };
       const submit = { operation: "submit_draft", ...key, expected_revision: 2 } as const;
       const receipt = await writer.request(submit);
-      const reader = connect(true);
+      const reader = connect(true).workSessions;
       await assert.rejects(reader.request(submit), /Read-only data context/);
       const outcome = await reader.request({ operation: "submission_outcome", ...key });
       assert.equal(outcome.change_set_id, receipt.change_set_id);
       assert.equal(outcome.status, "draft");
       assert.equal(outcome.submitted_revision, receipt.submitted_revision);
+      const id = receipt.change_set_id;
+      await assert.rejects(
+        connect(false).drafts.approve(id),
+        /authorization_denied|Approval requires direction/,
+      );
+      await assert.rejects(
+        connect(false, id + 1).drafts.approve(id),
+        /authorization_denied|Approval requires direction/,
+      );
+      await assert.rejects(connect(true, id).drafts.approve(id), /Read-only data context/);
+      assert.equal((await connect(false, id).drafts.approve(id)).id, id);
+      const approved = await reader.request({ operation: "submission_outcome", ...key });
+      assert.equal(approved.decision_outcome, "approved");
     }, 600_000);
     test("the typed client can find, undo and save private creations", async () => {
       const app = await install("tools-creations", true);

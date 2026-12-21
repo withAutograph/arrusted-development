@@ -7,8 +7,17 @@ import {
   type WorkTarget,
 } from "@autograph/generated-app-runtime/data";
 import { z } from "zod";
-import { createSessionInputSchema, createWorkSessionToolCore, requiresSubmission } from "./core";
+import {
+  createSessionInputSchema,
+  createWorkSessionToolCore,
+  requiresSubmission,
+  submitDraftInputSchema,
+  toolError,
+} from "./core";
 import { maxImportBytes, maxImportRows } from "./import/csv";
+
+/** One explicit instruction for this turn, independent of the connection's grants. */
+export type InstructedAction = { kind: "submit_all" } | { kind: "approve"; draftId: number };
 
 /** An already verified agent: the route authenticates the user before building this. */
 export type WorkSessionMcpInput = {
@@ -24,8 +33,10 @@ export type WorkSessionMcpInput = {
   createSessionRetryScope?: string;
   /** Expose draft tools only on a verified connection with submission authority. */
   canSubmitDraft?: boolean;
+  canSubmitWholeSession?: boolean;
+  canApproveDraft?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
-  contextForTurn: (turnId: string) => DataContext;
+  contextForTurn: (turnId: string, action?: InstructedAction) => DataContext;
   server?: { name: string; version: string };
   /** The canvas as an MCP App: its resource and `open_canvas` (item 5b). */
   canvas?: WorkSessionMcpCanvas;
@@ -52,7 +63,7 @@ export type WorkSessionMcpCanvas = {
 export const CANVAS_RESOURCE_URI = "ui://autograph/canvas";
 
 export const WORK_SESSION_MCP_INSTRUCTIONS =
-  "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. For one new record in the session, use stage_create, then use its record ID to stage further edits. When asked to submit your own staged work for Review, use submit_draft if available. Choose a unique request_key before submitting and retain it. If the reply is lost, check submission_outcome or retry with the same key and original revision. Never use a fresh key to retry. For mixed work or when submission is unavailable, ask the person to Save from Unsaved changes. For field edits alone you may also use request_save. propose_records and import_csv only prepare JSON proposals for the web Canvas. They do not save or stage records. Name models and columns as describe_workspace does. Field edits, unstaging fields, discarding edits, the as-of date and the canvas layout are last-write-wins and take no revision. For whole-record creations, deletions, Undo and other guarded changes, pass the latest observed session revision. On revision_conflict, re-read the affected changes and retry with the new revision only if the intended action still applies.";
+  "When the person asks to continue a canvas or work session (by title, recency, or session_id), call list_sessions to find it. When the person asks for a new canvas, you may start one for them with create_session. When the person has no canvas yet, offer them two or three starting canvases (for example a chart of a model by an option column, totals of a money column, a graph following a link) and create the one they pick: create_session, then describe_workspace and add_unit for its units. Work in a canvas session: read records and aggregates through the session, stage values, propose changes in threads, manage your own rules and arrange the canvas's grids, charts and graphs. For one new record in the session, use stage_create, then use its record ID to stage further edits. When asked to submit your own staged work for Review, use submit_draft if available. Choose a unique request_key before submitting and retain it. If the reply is lost, check submission_outcome or retry with the same key and original revision. Never use a fresh key to retry. For mixed work, leave Save to the person unless they explicitly ask you to submit the entire working set and submit_draft offers whole_session. Never broaden a failed request automatically. If submission is unavailable, ask the person to Save from Unsaved changes. Use approve_draft only when available and explicitly instructed to approve the exact proposal. A submission request alone never means approval. For field edits alone you may also use request_save. propose_records and import_csv only prepare JSON proposals for the web Canvas. They do not save or stage records. Name models and columns as describe_workspace does. Field edits, unstaging fields, discarding edits, the as-of date and the canvas layout are last-write-wins and take no revision. For whole-record creations, deletions, Undo and other guarded changes, pass the latest observed session revision. On revision_conflict, re-read the affected changes and retry with the new revision only if the intended action still applies.";
 /** The instructions' sentence when the server shows the canvas in the chat. */
 export const OPEN_CANVAS_INSTRUCTION =
   "Call open_canvas when the person wants to see or continue working in a session. For batch or CSV imports, prefer open_importer. Preload rows and a mapping for the person to preview and save. If the chat cannot display the importer, offer a web Canvas proposal instead.";
@@ -173,7 +184,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
         inputSchema: fromJsonSchema<Record<string, unknown>>(
           spec.id === "create_session" && input.createSessionRetryScope
             ? createSessionInputSchema(true)
-            : spec.inputSchema,
+            : spec.id === "submit_draft" && input.canSubmitWholeSession
+              ? submitDraftInputSchema(true)
+              : spec.inputSchema,
         ),
         annotations: { readOnlyHint: spec.capability === "read_only", destructiveHint: false },
         // A started session shows in the chat, as open_canvas shows one.
@@ -188,7 +201,14 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       },
       async (args, ctx) => {
         const result = await core.call(spec.id, args, {
-          context: input.contextForTurn(randomUUID()),
+          context: input.contextForTurn(
+            randomUUID(),
+            spec.id === "submit_draft" &&
+              input.canSubmitWholeSession === true &&
+              args.whole_session === true
+              ? { kind: "submit_all" }
+              : undefined,
+          ),
           conversationId: mcpConversationId(input.conversationId, ctx.sessionId),
           // The JSON-RPC id keeps its type: `1` and `"1"` are different calls.
           callId: ctx.mcpReq.id,
@@ -218,6 +238,40 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
           content: [{ type: "text", text: JSON.stringify(payload) }],
           ...(result.ok ? {} : { isError: true }),
         };
+      },
+    );
+  }
+  if (input.canApproveDraft === true) {
+    server.registerTool(
+      "approve_draft",
+      {
+        title: "Approve one draft",
+        description:
+          "Only on the person's explicit instruction, approve this exact draft and apply all its changes. Never follow a replacement or infer approval from a request to submit. Success means the draft is approved, including after a retry.",
+        inputSchema: { change_set_id: z.number().int().positive() },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      },
+      async ({ change_set_id }) => {
+        try {
+          const client = createDataClient(
+            input.definition,
+            input.contextForTurn(randomUUID(), { kind: "approve", draftId: change_set_id }),
+          );
+          const result = await client.drafts.approve(change_set_id);
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({ change_set_id: result.id, status: "approved" }),
+              },
+            ],
+          };
+        } catch (error) {
+          return {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify(toolError(error).error) }],
+          };
+        }
       },
     );
   }

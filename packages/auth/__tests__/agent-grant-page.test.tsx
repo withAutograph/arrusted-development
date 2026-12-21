@@ -16,9 +16,8 @@ const context = (picked: { id: string; name: string } | null) => ({
   requestsDraftApproval: false,
 });
 
-const wholeSessionAction = "Send all staged changes in a session to Review when you ask";
-const approvalAction =
-  "Approve and apply a specific draft when you ask, if you have permission to approve it";
+const wholeSessionAction = "Send all staged changes to Review, including edits by other people";
+const approvalAction = "Approve and apply any draft you can approve";
 
 describe("agent grant consent page", () => {
   const assign = vi.fn();
@@ -58,6 +57,7 @@ describe("agent grant consent page", () => {
     expect(screen.getByText("Approve drafts")).toBeTruthy();
     expect(screen.getByText("Write records directly")).toBeTruthy();
     expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
+    expect(screen.queryByText(/Only allow an agent you trust/)).toBeNull();
     expect(screen.queryByText(wholeSessionAction)).toBeNull();
     expect(screen.queryByText(approvalAction)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
@@ -70,6 +70,7 @@ describe("agent grant consent page", () => {
       await screen.findByText("Submit its own staged changes for Review and check the outcome"),
     ).toBeTruthy();
     expect(screen.getByText("Approve drafts")).toBeTruthy();
+    expect(screen.queryByText(/Only allow an agent you trust/)).toBeNull();
     expect(screen.queryByText(wholeSessionAction)).toBeNull();
     expect(screen.queryByText(approvalAction)).toBeNull();
   });
@@ -82,6 +83,7 @@ describe("agent grant consent page", () => {
     });
     render(<AgentGrantPage step="consent" />);
     expect(await screen.findByText(wholeSessionAction)).toBeTruthy();
+    expect(screen.getByText(/won’t ask you again for each action/)).toBeTruthy();
     expect(screen.getByText("Approve drafts")).toBeTruthy();
     expect(screen.queryByText(approvalAction)).toBeNull();
   });
@@ -90,6 +92,7 @@ describe("agent grant consent page", () => {
     respond({ ...context({ id: "org-a", name: "Org A" }), requestsDraftApproval: true });
     render(<AgentGrantPage step="consent" />);
     expect(await screen.findByText(approvalAction)).toBeTruthy();
+    expect(screen.getByText(/won’t ask you again for each action/)).toBeTruthy();
     expect(screen.getByText("Write records directly")).toBeTruthy();
     expect(screen.queryByText("Approve drafts")).toBeNull();
     expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();

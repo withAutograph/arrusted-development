@@ -57,6 +57,7 @@ beforeAll(async () => {
           'app_id', current_setting('kernel.app_id', true),
           'customer_id', current_setting('kernel.customer_id', true),
           'actor_id', current_setting('kernel.actor_id', true),
+          'approve_draft', current_setting('kernel.agent_approve_draft_id', true),
           'whole_session', current_setting('kernel.agent_submit_whole_session', true),
           'submit_draft', current_setting('kernel.agent_submit_draft', true),
           'grant_scope', current_setting('kernel.agent_grant_scope', true),
@@ -110,6 +111,7 @@ function context(input: {
     grantId?: string;
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
+    approveDraftId?: number;
   };
   authorize?: () => Promise<void>;
 }) {
@@ -267,6 +269,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     grantId?: string;
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
+    approveDraftId?: number;
   }) => {
     const ctx = context({
       appId: "app",
@@ -281,6 +284,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
           grant_scope: string;
           submit_draft: string;
           whole_session: string;
+          approve_draft: string;
           backend_pid: number;
         },
     );
@@ -288,6 +292,20 @@ test("connection scope survives turn changes but never follows a pooled connecti
   const first = await read({ turnId: randomUUID(), grantId: "connection-a", canSubmitDraft: true });
   expect(first.submit_draft).toBe("true");
   expect(first.whole_session).toBe("");
+  expect(first.approve_draft).toBe("");
+  const approval = await read({
+    turnId: randomUUID(),
+    grantId: "connection-a",
+    approveDraftId: 27,
+  });
+  expect(approval.approve_draft).toBe("27");
+  expect(approval.submit_draft).toBe("");
+  await expect(read({ turnId: randomUUID(), approveDraftId: 27 })).rejects.toThrow(
+    "verified connection",
+  );
+  await expect(
+    read({ turnId: randomUUID(), grantId: "connection-a", approveDraftId: 1.5 }),
+  ).rejects.toThrow("positive draft ID");
   const directed = await read({
     turnId: randomUUID(),
     grantId: "connection-a",
@@ -295,6 +313,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     canSubmitWholeSession: true,
   });
   expect(directed.whole_session).toBe("true");
+  expect(directed.approve_draft).toBe("");
   expect(first.grant_scope).toMatch(/^[a-f0-9]{64}$/u);
   const again = await read({ turnId: randomUUID(), grantId: "connection-a" });
   expect(again.submit_draft).toBe("");
@@ -306,6 +325,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     expect(unbound.backend_pid).toBe(other.backend_pid);
     expect(unbound.submit_draft).toBe("");
     expect(unbound.whole_session).toBe("");
+    expect(unbound.approve_draft).toBe("");
     expect(unbound.grant_scope).toBe("");
   }
 });
