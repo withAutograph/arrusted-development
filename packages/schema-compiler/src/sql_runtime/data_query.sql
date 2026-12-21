@@ -675,7 +675,7 @@ begin
     end if;
     -- A new source has no earlier image. Check both halves of the
     -- navigation grant against the same private values.
-    if work_state is not null and source_model_json->>'kind'<>'lookup' then
+    if work_state is not null then
       source_navigation_sql := source_navigation_sql || format($navigation$
         union all
         select candidate.image->'values',candidate.image
@@ -690,9 +690,10 @@ begin
           from work_session_creation n
           where n.app_id=$1 and n.customer_id=$2 and n.model_id=$3 and n.record_id=$10::uuid
             and n.session_id=($13->>'session_id')::uuid and n.as_of=$5
-            and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
+            and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2%s)
         ) candidate
-      $navigation$,source_record_table);
+      $navigation$,source_record_table,
+        case when source_model_json->>'kind'='lookup' then ' and r.model_id=n.model_id' else '' end);
     end if;
     source_navigation_sql := source_navigation_sql || $navigation$
       )
@@ -952,7 +953,7 @@ begin
   end if;
   -- Private records have no canonical version. Check their complete
   -- candidate against the same record predicate as an edited image.
-  if work_state is not null and model_json->>'kind'<>'lookup' then
+  if work_state is not null then
     private_rows_sql := format($private$
       union all
       select jsonb_build_object('record_id',n.record_id,'version_id',null,
@@ -962,8 +963,9 @@ begin
       from work_session_creation n left join overlay_records o on o.record_id=n.record_id and o.is_new
       where n.app_id=$1 and n.customer_id=$2 and n.session_id=($13->>'session_id')::uuid
         and n.model_id=$3 and n.as_of=$5
-        and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2)
-    $private$,record_table);
+        and not exists (select 1 from %I r where r.id=n.record_id and r.app_id=$1 and r.customer_id=$2%s)
+    $private$,record_table,
+      case when model_json->>'kind'='lookup' then ' and r.model_id=n.model_id' else '' end);
   end if;
   source_sql := format($query$
     with overlay_records as materialized (
