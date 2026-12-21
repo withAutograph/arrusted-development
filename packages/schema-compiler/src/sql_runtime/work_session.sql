@@ -204,7 +204,7 @@ begin
         and (op = 'save_request'
           or (op = 'save' and request->'include_deletions' is distinct from 'true'::jsonb)
           or (op = 'update' and request->'patch' ? 'as_of'
-              and request#>>'{patch,as_of}' is distinct from stored.as_of::text)
+              and request#>>'{patch,as_of}' is distinct from to_char(stored.as_of, 'YYYY-MM-DD'))
           or ((not agent or d.author_principal = session_user::text) and (
             (op = 'discard_source' and d.source = request->>'source')
             or (op = 'discard_turn' and d.turn_id = kernel_work_uuid(request->>'turn_id')))))
@@ -215,7 +215,7 @@ begin
     -- paths handle only published targets, even if all initial fields are empty.
     if (op in ('save', 'save_request') or
         (op = 'update' and request->'patch' ? 'as_of'
-          and request#>>'{patch,as_of}' is distinct from stored.as_of::text))
+          and request#>>'{patch,as_of}' is distinct from to_char(stored.as_of, 'YYYY-MM-DD')))
       and exists (
         select 1 from work_session_creation c
         where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
@@ -262,7 +262,7 @@ begin
       -- A new as-of re-reads the session at that date: every rule re-runs, and
       -- staged entries stay as they are; entries whose record moved since
       -- they were staged read as stale and are confirmed at Save.
-      if patch ? 'as_of' and patch->>'as_of' is distinct from stored.as_of::text then
+      if patch ? 'as_of' and patch->>'as_of' is distinct from to_char(stored.as_of, 'YYYY-MM-DD') then
         -- Rule queries read the overlay at the session's stored date.
         update work_session s set as_of = (patch->>'as_of')::date
         where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;

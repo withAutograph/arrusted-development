@@ -305,9 +305,19 @@ fn private_creations_block_date_changes_save_and_duplication_without_losing_work
     };
     assert_ok(&f.create());
     seed_creation(&mut f, NEW, json!({}));
+    // The wire date is ISO even when PostgreSQL displays dates differently.
+    f.client
+        .batch_execute("set datestyle = 'SQL, DMY'")
+        .unwrap();
     let edited =
         f.work(json!({"operation":"update","patch":{"title":"Retitled","as_of":"2026-01-01"}}));
     assert_ok(&edited);
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work":work, "where":[{"field":"$id","op":"eq","value":NEW}]}),
+    );
+    assert_eq!(rows[0]["record_id"], NEW);
     let before = stored_work(&mut f);
     assert_eq!(before["sessions"][0]["title"], "Retitled");
     assert_eq!(before["entries"], Value::Null);
