@@ -298,7 +298,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' in ('stage','unstage','stage_create','rule_create','rule_parameters','rule_remove'), false),
+    coalesce(request->>'operation' in ('stage','unstage','stage_create','save','rule_create','rule_parameters','rule_remove'), false),
     case when request->>'operation' = 'stage_create' then request->'values' end;
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
@@ -622,6 +622,64 @@ begin
   ) then
     raise exception 'authorization_denied: private creation edit is not authorized';
   end if;
+end $kernel$;
+
+-- Resolve links by both destination model and UUID. Declared fields take
+-- precedence over custom definitions, matching working reads and Undo.
+create or replace function kernel_work_destinations(schema_json jsonb)
+returns table(model_id text, field_id text, destination text)
+language sql immutable parallel safe security invoker set search_path from current as $kernel$
+  select distinct on (f.model_id, f.field_id) f.model_id, f.field_id, f.destination
+  from (
+    select m->>'id' model_id, d->>'id' field_id, d->>'target_model' destination, 1 priority
+    from jsonb_array_elements(schema_json->'models') m
+    cross join lateral jsonb_array_elements(m->'fields') d
+    union all
+    select d->>'model_id', d->>'field_id', d->>'target_model_id', 2
+    from jsonb_array_elements(schema_json->'custom_fields') d
+  ) f order by f.model_id, f.field_id, f.priority
+$kernel$;
+
+-- Draft apply sees only targets written earlier. Assign one level at a time
+-- without enumerating paths through a graph of shared targets.
+create or replace function kernel_work_creation_levels(schema_json jsonb, creations text[], live jsonb)
+returns jsonb language plpgsql stable security invoker set search_path from current as $kernel$
+declare
+  pending jsonb;
+  ready text[];
+  levels jsonb := '{}';
+  depth integer := 0;
+begin
+  with dependencies as (
+    select jsonb_build_array(e->>'model_id',e->>'record_id')::text source_key,
+      case when d.destination is not null and e#>>'{value,value,type}' = 'record_id'
+        and pg_input_is_valid(e#>>'{value,value,value}', 'uuid')
+        then jsonb_build_array(d.destination,(e#>>'{value,value,value}')::uuid)::text end target_key
+    from jsonb_array_elements(live) e
+    left join kernel_work_destinations(schema_json) d
+      on d.model_id = e->>'model_id' and d.field_id = e->>'field_id'
+    -- An agent clear can retain a human's previous value for Undo.
+    -- Only current values count toward a nonempty creation.
+    where e->'base_version' = 'null'::jsonb and e->'value' <> 'null'::jsonb
+  ), nodes as (
+    select source_key, coalesce(jsonb_agg(target_key) filter (where target_key is not null),'[]') targets
+    from dependencies group by source_key
+  )
+  select coalesce(jsonb_object_agg(source_key, targets),'{}') into pending from nodes;
+  if not (pending ?& creations) then
+    raise exception 'contract_validation_failed: fill in or undo empty new records before saving';
+  end if;
+  while pending <> '{}'::jsonb loop
+    select array_agg(key) into ready from jsonb_each(pending) node
+    where not exists (select 1 from jsonb_array_elements_text(node.value) t(id) where pending ? t.id);
+    if ready is null then
+      raise exception 'contract_validation_failed: new records form a cycle. Remove a link before saving';
+    end if;
+    levels := levels || (select jsonb_object_agg(id, depth) from unnest(ready) t(id));
+    pending := pending - ready;
+    depth := depth + 1;
+  end loop;
+  return levels;
 end $kernel$;
 
 -- Stage changes as one row per target field. Provenance comes from the caller:
