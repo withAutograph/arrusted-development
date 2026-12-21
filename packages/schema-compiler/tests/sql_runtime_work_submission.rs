@@ -319,3 +319,64 @@ fn a_visible_original_does_not_disclose_a_hidden_replacement() {
     assert_ok(&f.work(submit(2)));
     assert_error(&outcome(&mut f), "authorization_denied");
 }
+
+#[test]
+fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_scope() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    stage(&mut f, "12");
+    connect(&mut f, "first");
+    let new = uuid::Uuid::new_v4().to_string();
+    assert_ok(&f.work(json!({"operation":"stage_create","model_id":"item","record_id":new,
+        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2})));
+    connect(&mut f, "second");
+    assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":3,"request_id":"del"})));
+    let mut directed = submit(4);
+    directed["whole_session"] = json!(true);
+    assert_error(&f.work(directed.clone()), "authorization_denied");
+    f.client
+        .batch_execute("set kernel.agent_submit_whole_session='true'")
+        .unwrap();
+    assert_error(&f.work(submit(4)), "authorization_denied");
+    let mut stale = directed.clone();
+    stale["expected_revision"] = json!(3);
+    assert_error(&f.work(stale), "revision_conflict");
+    let saved = f.work(directed.clone());
+    assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    assert_error(&f.work(submit(4)), "idempotency_conflict");
+    stage(&mut f, "20");
+    let retry = f.work(directed);
+    assert_ok(&retry);
+    assert_eq!(retry["data"]["change_set_id"], id);
+    assert_eq!(retry["data"]["revision"], 6);
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let entries: Value = f
+        .client
+        .query_one(
+            "select r.source_artifacts from change_set c join agent_run r
+         on (c.app_id,c.customer_id,c.source_ref)=(r.app_id,r.customer_id,r.run_id)
+         where c.id=$1 and r.agent_identity_id='second' and r.actor_id='human'",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    let list = entries.as_array().unwrap();
+    assert!(list.iter().any(|e| e["record_id"] == RECORD
+        && e["author_kind"] == "human"
+        && e["actor_id"] == "human"
+        && e["agent_identity_id"].is_null()));
+    assert!(list.iter().any(|e| e["operation"] == "create"
+        && e["record_id"] == new
+        && e["agent_identity_id"] == "first"));
+    assert!(list
+        .iter()
+        .any(|e| e["operation"] == "delete" && e["agent_identity_id"] == "second"));
+    assert!(list
+        .iter()
+        .all(|e| e.get("value").is_none() && e.get("author_principal").is_none()));
+}
