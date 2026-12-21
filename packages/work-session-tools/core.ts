@@ -74,6 +74,8 @@ export type WorkSessionToolId =
   | "set_rule_parameters"
   | "remove_rule"
   | "resolve_thread"
+  | "submit_draft"
+  | "submission_outcome"
   | "request_save"
   | "set_as_of"
   | "add_unit"
@@ -88,10 +90,15 @@ export type WorkSessionToolSpec = {
   /** Generic status line while the tool runs. */
   label: string;
   description: string;
-  /** Reads, or working-state changes a human reviews before Save. */
+  /** Reads, working-state changes or draft submission for Review. */
   capability: "read_only" | "proposal";
   inputSchema: schema.JsonSchemaObject;
 };
+
+/** Only connected adapters with verified submission authority may offer these. */
+export function requiresSubmission(id: WorkSessionToolId): boolean {
+  return id === "submit_draft" || id === "submission_outcome";
+}
 
 /** One tool call. Each call runs as its own short transaction in `context`. */
 export type WorkSessionToolCall = {
@@ -185,6 +192,13 @@ const unitSettings = {
 } as const;
 
 const maxCreateSessionKeyLength = 128;
+const submissionKey = {
+  type: "string",
+  minLength: 1,
+  maxLength: 128,
+  description:
+    "Generate and retain a unique key before submitting. Reuse it for retries and outcome checks.",
+};
 
 export function createSessionInputSchema(keyedRetries: boolean) {
   return schema.object(
@@ -219,8 +233,8 @@ export function createSessionInputSchema(keyedRetries: boolean) {
 /**
  * The tool table. A tool may start a new session for the person (like
  * `git checkout -b`); none duplicates, retitles, rescopes, pins, pulls,
- * approves, publishes or Saves, or changes a setting; the layout tools
- * arrange the session's canvas only.
+ * approves, publishes or changes settings. A connected agent can submit
+ * its own staged work as a draft.
  */
 export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
   {
@@ -235,7 +249,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Starting a session",
     capability: proposal,
     description:
-      "Start a new working session for the person: one grid per model, arranged. It is theirs and private to them; only they Save it. as_of (YYYY-MM-DD) defaults to today. When the person has no canvas yet, first offer them two or three starting canvases and create the one they pick, then add its units with add_unit.",
+      "Start a new working session for the person: one grid per model, arranged. The session is private to them. as_of (YYYY-MM-DD) defaults to today. When the person has no canvas yet, first offer them two or three starting canvases and create the one they pick, then add its units with add_unit.",
     inputSchema: createSessionInputSchema(false),
   },
   {
@@ -446,7 +460,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Staging changes",
     capability: proposal,
     description:
-      'Stage values in the session; a human reviews and Saves them. Staging is last-write-wins: no revision is needed, and the latest value staged on a field stays. You may change any staged value, a human\'s edit too: the human sees that you replaced it and can restore theirs. Pass `rule.description` to say in plain words why (shown as "By rule: …").',
+      'Stage values privately in the session. Staging is last-write-wins: no revision is needed, and the latest value staged on a field stays. You may change any staged value, a human\'s edit too: the human sees that you replaced it and can restore theirs. Pass `rule.description` to say in plain words why (shown as "By rule: …").',
     inputSchema: editing(
       {
         changes: schema.changes,
@@ -484,7 +498,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Staging a new record",
     capability: proposal,
     description:
-      "Stage one new record privately in this session at its as-of date. Enter initial values by column header. Omit unset columns or pass an empty list when allowed. Use the latest observed revision. A note requires initial values. The result identifies the record and revision. Check read_creations for current pending status. The person reviews and Saves from Unsaved changes.",
+      "Stage one new record privately in this session at its as-of date. Enter initial values by column header. Omit unset columns or pass an empty list when allowed. Use the latest observed revision. A note requires initial values. The result identifies the record and revision. Check read_creations for current pending status. The person can inspect, undo and Save in Unsaved changes.",
     inputSchema: guarded(
       {
         model: schema.model,
@@ -622,6 +636,22 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     capability: proposal,
     description: "Mark a thread in the session resolved.",
     inputSchema: guarded({ thread_id: schema.threadId }, ["thread_id"]),
+  },
+  {
+    id: "submit_draft",
+    label: "Submitting staged work for review",
+    capability: proposal,
+    description:
+      "Send your own complete staged changes to Review as one draft. Use only when asked to submit. Mixed work requires human Save. Retry with the same request_key and original revision after a lost reply.",
+    inputSchema: guarded({ request_key: submissionKey }, ["request_key"]),
+  },
+  {
+    id: "submission_outcome",
+    label: "Checking a submitted draft",
+    capability: read,
+    description:
+      "Check the current review outcome, following revisions, using the original session and request_key on the same connection.",
+    inputSchema: editing({ request_key: submissionKey }, ["request_key"]),
   },
   {
     id: "request_save",
@@ -1607,6 +1637,29 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           ...guard(),
           thread_id: text(args, "thread_id"),
         });
+      case "submit_draft":
+      case "submission_outcome": {
+        const key = text(args, "request_key");
+        if (!key.trim() || key.length > 128)
+          fail("request_key must be nonblank and at most 128 characters");
+        const { appId, customerId } = call.context.scope;
+        const scope =
+          call.createSessionRetryScope || fail("Submission is unavailable on this connection");
+        const session_id = text(args, "session_id");
+        const request_id = mintedId(
+          JSON.stringify([appId, customerId, scope, session_id]),
+          key,
+          "draft-submission",
+        );
+        return id === "submit_draft"
+          ? await work.request({
+              operation: id,
+              session_id,
+              request_id,
+              expected_revision: integerArg(args, "expected_revision"),
+            })
+          : await work.request({ operation: id, session_id, request_id });
+      }
       case "request_save": {
         const reason = text(args, "reason").trim();
         if (reason === "" || reason.length > 200) fail("reason must be 1 to 200 characters");

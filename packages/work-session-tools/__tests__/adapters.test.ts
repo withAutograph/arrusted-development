@@ -32,7 +32,11 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     expect(client.getInstructions()).not.toMatch(/open_canvas|open_importer/);
     expect(client.getInstructions()).toContain("web Canvas");
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(workSessionToolSpecs.map((spec) => spec.id));
+    expect(tools.map((tool) => tool.name)).toEqual(
+      workSessionToolSpecs
+        .filter((spec) => spec.id !== "submit_draft" && spec.id !== "submission_outcome")
+        .map((spec) => spec.id),
+    );
     const create = tools.find((tool) => tool.name === "create_session");
     expect(create?.inputSchema.properties).toBeDefined();
     expect(create?.inputSchema.properties).not.toHaveProperty("request_key");
@@ -155,7 +159,9 @@ test("chat: tools run the same core with the turn's context and the call id", as
     context: h.context,
   });
   expect(tools.map((tool) => tool.definition.id)).toEqual(
-    workSessionToolSpecs.map((spec) => spec.id),
+    workSessionToolSpecs
+      .filter((spec) => spec.id !== "submit_draft" && spec.id !== "submission_outcome")
+      .map((spec) => spec.id),
   );
   expect(tools.every((tool) => tool.definition.groupId === "work_session")).toBe(true);
   const stage = tools.find((tool) => tool.definition.id === "resolve_thread")!;
@@ -330,6 +336,14 @@ const validInputs: Record<string, [Record<string, unknown>, string | null]> = {
     { session_id: sessionId, expected_revision: 3, thread_id: "t" },
     "thread_resolve",
   ],
+  submit_draft: [
+    { session_id: sessionId, expected_revision: 3, request_key: "quarterly-update" },
+    "submit_draft",
+  ],
+  submission_outcome: [
+    { session_id: sessionId, request_key: "quarterly-update" },
+    "submission_outcome",
+  ],
   request_save: [
     { session_id: sessionId, expected_revision: 3, reason: "Ready to Save" },
     "save_request",
@@ -348,6 +362,7 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
     workSessionToolSpecs.map((spec) => spec.id).toSorted(),
   );
   const touched = { revision: 4, entries: [], removed: [] };
+  const receipt = { change_set_id: 17, submitted_revision: 4 };
   const h = fakeContext(({ operation, input }) => {
     if (operation === "kernel_data_query")
       return input.kind === "list"
@@ -377,6 +392,16 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
         return { revision: 4 };
       case "create":
         return { revision: 1, session_id: input.session_id };
+      case "submit_draft":
+        return { ...receipt, revision: 4 };
+      case "submission_outcome":
+        return {
+          ...receipt,
+          current_change_set_id: 17,
+          status: "draft",
+          decision_outcome: null,
+          decided_at: null,
+        };
       case "save_request":
         return { revision: 4, thread: { id: input.thread_id, kind: "save_request" } };
       case "thread_open":
@@ -400,6 +425,8 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
   const handler = createWorkSessionMcpHandler({
     definition,
     conversationId: "dispatch",
+    createSessionRetryScope: "verified-grant",
+    canSubmitDraft: true,
     contextForTurn: () => h.context,
   });
   const client = new Client({ name: "tools-test", version: "1.0.0" });
@@ -409,6 +436,16 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
     }),
   );
   try {
+    const { tools } = await client.listTools();
+    for (const [name, readOnlyHint, required] of [
+      ["submit_draft", false, ["expected_revision", "request_key", "session_id"]],
+      ["submission_outcome", true, ["request_key", "session_id"]],
+    ] as const) {
+      const tool = tools.find((item) => item.name === name);
+      expect(tool?.inputSchema.required?.toSorted()).toEqual(required);
+      expect(Object.keys(tool?.inputSchema.properties ?? {}).toSorted()).toEqual(required);
+      expect(tool?.annotations).toMatchObject({ readOnlyHint });
+    }
     for (const [tool, [args, reaches]] of Object.entries(validInputs)) {
       const before = h.calls.length;
       const result = await client.callTool({ name: tool, arguments: args });

@@ -32,7 +32,7 @@ const call = (context: ReturnType<typeof fakeContext>["context"], callId = "call
 const work = (calls: Call[]) => calls.filter((item) => item.operation === "kernel_work_session");
 
 describe("tool table", () => {
-  test("names every tool in the plan and nothing that saves or manages sessions", () => {
+  test("names every work-session tool", () => {
     expect(workSessionToolSpecs.map((spec) => spec.id)).toEqual([
       "list_sessions",
       "create_session",
@@ -62,6 +62,8 @@ describe("tool table", () => {
       "set_rule_parameters",
       "remove_rule",
       "resolve_thread",
+      "submit_draft",
+      "submission_outcome",
       "request_save",
       "set_as_of",
       "add_unit",
@@ -74,6 +76,114 @@ describe("tool table", () => {
     expect(core.tools).toBe(workSessionToolSpecs);
     for (const spec of workSessionToolSpecs) expect(spec.inputSchema.type).toBe("object");
   });
+});
+
+describe("connected draft submission", () => {
+  const requestKey = "quarterly-update";
+  const receipt = { revision: 4, submitted_revision: 4, change_set_id: 17 };
+  const outcome = {
+    submitted_revision: 4,
+    change_set_id: 17,
+    current_change_set_id: 19,
+    status: "mainline",
+    decision_outcome: "approved",
+    decided_at: "2026-12-20T12:00:00Z",
+  };
+
+  test("an exact retry and an outcome lookup share the initial request ID after reconnect", async () => {
+    const h = fakeContext(({ input }) =>
+      input.operation === "submission_outcome" ? outcome : receipt,
+    );
+    const first = { ...call(h.context), createSessionRetryScope: "grant-a" };
+    const reconnected = { ...first, conversationId: "conversation-2", callId: "call-9" };
+    const args = { ...guard, request_key: requestKey };
+
+    for (const connection of [first, reconnected]) {
+      await expect(core.call("submit_draft", args, connection)).resolves.toEqual({
+        ok: true,
+        data: receipt,
+      });
+    }
+    await expect(
+      core.call("submission_outcome", { ...edit, request_key: requestKey }, reconnected),
+    ).resolves.toEqual({ ok: true, data: outcome });
+
+    const [initial, retry, lookup] = work(h.calls).map(({ input }) => input);
+    expect(initial).toMatchObject({
+      ...guard,
+      operation: "submit_draft",
+      request_id: expect.any(String),
+    });
+    expect(initial).not.toHaveProperty("request_key");
+    expect(retry).toEqual(initial);
+    expect(lookup).toEqual({
+      session_id: sessionId,
+      operation: "submission_outcome",
+      request_id: initial!.request_id,
+      schema_version: definition.schemaVersion,
+    });
+    expect(h.capabilities).toEqual([
+      "work_session.submit_draft",
+      "work_session.submit_draft",
+      "work_session.submission_outcome",
+    ]);
+  });
+
+  test("a reused key identifies different submissions under another app, customer, grant, or session", async () => {
+    const h = fakeContext(() => receipt);
+    const connection = { ...call(h.context), createSessionRetryScope: "grant-a" };
+    const args = { ...guard, request_key: requestKey };
+    const otherApp = { ...h.context, scope: { ...h.context.scope, appId: "other-app" } };
+    const otherCustomer = {
+      ...h.context,
+      scope: { ...h.context.scope, customerId: "other-tenant" },
+    };
+    const cases = [
+      [args, connection],
+      [{ ...args, session_id: otherRecordId }, connection],
+      [args, { ...connection, createSessionRetryScope: "grant-b" }],
+      [args, { ...connection, context: otherApp }],
+      [args, { ...connection, context: otherCustomer }],
+    ] as const;
+
+    for (const [input, caller] of cases) {
+      await expect(core.call("submit_draft", input, caller)).resolves.toEqual({
+        ok: true,
+        data: receipt,
+      });
+    }
+    expect(new Set(work(h.calls).map(({ input }) => input.request_id)).size).toBe(cases.length);
+  });
+
+  test.each(["submit_draft", "submission_outcome"])(
+    "%s rejects missing keys and unbound connections before reaching the kernel",
+    async (tool) => {
+      const h = fakeContext(() => receipt);
+      const unbound = call(h.context);
+      const connected = { ...unbound, createSessionRetryScope: "grant-a" };
+      const args = tool === "submit_draft" ? guard : edit;
+
+      for (const input of [args, { ...args, request_key: "  " }]) {
+        await expect(core.call(tool, input, connected)).resolves.toMatchObject({
+          ok: false,
+          error: {
+            code: "contract_validation_failed",
+            message: expect.stringContaining("request_key"),
+          },
+        });
+      }
+      await expect(
+        core.call(tool, { ...args, request_key: requestKey }, unbound),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: {
+          code: "contract_validation_failed",
+          message: "Submission is unavailable on this connection",
+        },
+      });
+      expect(h.calls).toEqual([]);
+    },
+  );
 });
 
 describe("mappings", () => {

@@ -64,6 +64,8 @@ const agentWorkOperations = new Set([
   "thread_open",
   // The agent asks the person to Save; the person answers in the canvas.
   "save_request",
+  "submit_draft",
+  "submission_outcome",
   "thread_reply",
   "thread_resolve",
   "propose",

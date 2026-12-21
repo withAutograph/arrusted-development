@@ -133,6 +133,8 @@ export type CanvasActorNames = (input: {
 export type CanvasAgentSession = {
   /** The OAuth grant (consent) id: the conversation identity. */
   grantId: string;
+  /** The verified connection may submit its own draft and look up the result. */
+  canSubmitDraft?: boolean;
   contextForTurn: (turnId: string, roles?: CanvasRoles) => DataContext;
   /** This binding enforces the supplied roles for every operation. */
   supportsViewer?: true;
@@ -158,12 +160,12 @@ export function createCanvasAgentSession(input: {
   pool: Parameters<typeof createPostgresDataContext>[0]["pool"];
   appId: string;
   definition: Pick<DataDefinition, "models">;
-  grant: { grantId: string; actorId: string; organizationId: string };
+  grant: { grantId: string; actorId: string; organizationId: string; canSubmitDraft?: boolean };
   /** Return the current roles when the host configures a viewer role. */
-  recheck: () => Promise<void | readonly string[]>;
+  recheck: (capability: string) => Promise<void | readonly string[]>;
   verifyRelease: () => void;
 }): CanvasAgentSession {
-  const { grantId, actorId, organizationId } = input.grant;
+  const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
   const contextForTurn = (turnId: string, roles?: CanvasRoles) =>
     createPostgresDataContext({
       pool: input.pool,
@@ -171,11 +173,17 @@ export function createCanvasAgentSession(input: {
       customerId: organizationId,
       actorId,
       sourceKind: "agent",
-      agent: { turnId, grantId },
+      agent: { turnId, grantId, canSubmitDraft },
       authorize: async (capability) => {
         if (!agentCapabilityAllowed(input.definition, capability))
           throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
-        const assigned = await input.recheck();
+        if (
+          !canSubmitDraft &&
+          (capability === "work_session.submit_draft" ||
+            capability === "work_session.submission_outcome")
+        )
+          throw new Error("authorization_denied: this connection cannot submit drafts");
+        const assigned = await input.recheck(capability);
         if (roles === undefined) return;
         const access = assigned === undefined ? undefined : canvasAccess(roles, assigned);
         // An agent update can change the date and rerun rules, staging edits.
@@ -190,6 +198,7 @@ export function createCanvasAgentSession(input: {
     });
   return {
     grantId,
+    canSubmitDraft,
     contextForTurn,
     supportsViewer: true,
     close: async () => {},
@@ -473,6 +482,7 @@ const viewerAgentWorkOperations = new Set([
   "work_session.entries",
   "work_session.read_deletions",
   "work_session.read_creations",
+  "work_session.submission_outcome",
 ]);
 const threadReads = new Set<string>(threadReadOperations);
 const threadWrites = new Set<string>(threadWriteOperations);
@@ -1425,6 +1435,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
                 request.headers.get("mcp-session-id") ?? randomUUID(),
               ]),
               createSessionRetryScope: session.grantId,
+              canSubmitDraft: session.canSubmitDraft === true,
               contextForTurn: (turnId) =>
                 session.contextForTurn(turnId, roles.viewer === undefined ? undefined : roles),
             });

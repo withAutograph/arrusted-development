@@ -1106,6 +1106,14 @@ describe("the canvas view in the MCP route", () => {
     };
   };
 
+  test("an existing custom connection can stage without gaining draft submission", async () => {
+    const { host } = harness({ agent });
+    const tools = (await rpc(host, "tools/list")).result.tools?.map((tool) => tool.name);
+    expect(tools).toContain("stage_create");
+    expect(tools).not.toContain("submit_draft");
+    expect(tools).not.toContain("submission_outcome");
+  });
+
   test("with the built document: the resource and open_canvas's view", async () => {
     const { host } = harness({ agent, chat: chat("<html><head></head><body></body></html>") });
     expect((await rpc(host, "initialize")).result.capabilities?.resources).toBeDefined();
@@ -1392,7 +1400,7 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     pool: {} as Parameters<typeof createCanvasAgentSession>[0]["pool"],
     appId: "canvas-host",
     definition,
-    grant: { grantId: "g", actorId: "person", organizationId: "tenant" },
+    grant: { grantId: "g", actorId: "person", organizationId: "tenant", canSubmitDraft: true },
     recheck: async () => assigned,
     verifyRelease: () => {},
   });
@@ -1402,6 +1410,7 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     viewer: "viewer",
   });
   const recordWrites = [
+    "work_session.submit_draft",
     "work_session.stage_delete",
     "work_session.unstage_delete",
     "work_session.stage_create",
@@ -1423,6 +1432,7 @@ test("the MCP agent rechecks current roles for every operation on an opted-in ho
     "work_session.get_without_overlay",
     "work_session.read_deletions",
     "work_session.read_creations",
+    "work_session.submission_outcome",
   ])
     await expect(context.authorize(capability)).resolves.toBeUndefined();
   for (const capability of [
