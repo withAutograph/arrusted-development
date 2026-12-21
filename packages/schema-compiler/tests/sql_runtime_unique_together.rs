@@ -1625,3 +1625,85 @@ fn lookup_index_upgrade_refuses_collisions_without_replacing_the_old_index() {
         Some(&postgres::error::SqlState::UNIQUE_VIOLATION)
     );
 }
+
+#[test]
+fn populated_legacy_datetime_indexes_upgrade_with_the_full_bundle() {
+    let mut manifest = fixture();
+    let region = manifest["models"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["id"] == "region")
+        .unwrap();
+    region["fields"].as_array_mut().unwrap().extend([
+        json!({"id":"moment","label":"Moment","type":"datetime","is_unique":true}),
+        json!({"id":"start","label":"Start","type":"datetime"}),
+    ]);
+    region["unique_together"] = json!([["rank", "start"], ["name", "start"]]);
+    let Some(mut h) = Harness::with_manifest(manifest.clone()) else {
+        return;
+    };
+    let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
+    let row = |name: &str, rank: &str, start: &str| {
+        json!({"model_id":"region","new_record_id":new_id(),"effective_start":"2026-01-01",
+            "values":{"name":text(name),"rank":{"type":"number","value":rank},
+                      "start":{"type":"datetime","value":start}}})
+    };
+    let result = h.apply(
+        "legacy",
+        json!([
+            row("West", "1", "2026-01-01T10:00:00Z"),
+            row("East", "1.0", "2026-01-02T11:00:00+01:00")
+        ]),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+
+    // Restore the 0.2.1 lookup indexes, including the already numeric composite member.
+    h.client.batch_execute("
+        drop index region_version_moment_live_unique_idx,
+                   region_version_rank_start_live_unique_set_idx,
+                   region_version_name_start_live_unique_set_idx;
+        drop function kernel_unique_key(text,text);
+        create unique index region_version_moment_live_unique_idx on lookup_version
+          (app_id, customer_id, ((values->'moment')->'value'))
+          where model_id='region' and stage='mainline' and effective_end is null
+            and (values->'moment')->'value' is not null;
+        create unique index region_version_rank_start_live_unique_set_idx on lookup_version
+          (app_id, customer_id, (((values->'rank')->>'value')::numeric), ((values->'start')->'value'))
+          where model_id='region' and stage='mainline' and effective_end is null
+            and (values->'rank')->'value' is not null and (values->'start')->'value' is not null;
+        create unique index region_version_name_start_live_unique_set_idx on lookup_version
+          (app_id, customer_id, ((values->'name')->'value'), ((values->'start')->'value'))
+          where model_id='region' and stage='mainline' and effective_end is null
+            and (values->'name')->'value' is not null and (values->'start')->'value' is not null;
+        update lookup_version set values = jsonb_set(values,'{start,value}','\"2026-01-01T11:00:00+01:00\"')
+          where values->'name'->>'value' = 'East';
+    ").unwrap();
+    let records = |client: &mut Client| -> Value {
+        client
+            .query_one("select jsonb_agg(v order by id) from lookup_version v", &[])
+            .unwrap()
+            .get(0)
+    };
+    let before = records(&mut h.client);
+    let err = h.client.batch_execute(&bundle).unwrap_err();
+    let message = err.as_db_error().unwrap().message();
+    assert!(message.contains("region.rank, start"), "{message}");
+    h.client.batch_execute("rollback").unwrap();
+    assert_eq!(records(&mut h.client), before);
+    h.client
+        .batch_execute(
+            r#"update lookup_version set values = jsonb_set(values,'{rank,value}','"2"')
+           where values->'name'->>'value' = 'East'"#,
+        )
+        .unwrap();
+    let corrected = records(&mut h.client);
+    h.client.batch_execute(&bundle).unwrap();
+    assert_eq!(records(&mut h.client), corrected);
+    let validated = h.call(
+        "kernel_validate_materialized_schema_revision",
+        json!({"schema":h.schema,"expected_schema_hash":"1".repeat(64)}),
+    );
+    assert_eq!(validated["ok"], true, "{validated}");
+}
