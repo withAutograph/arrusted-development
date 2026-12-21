@@ -83,11 +83,17 @@ create table lookup_version (
 #[test]
 fn installer_artifacts_are_non_destructive_and_have_stable_public_envelopes() {
     let substrate = installer::substrate_sql().to_ascii_lowercase();
-    // The service-kind upgrade replaces one check constraint in place; it
-    // preserves memberships and fences. No other DROP is an installer operation.
+    // These upgrades replace one membership check and allow private fields
+    // without a published predecessor. Neither removes a column or any data.
     let replaced_check = "alter table kernel_actor_membership drop constraint if exists kernel_actor_membership_actor_kind_check;";
     assert_eq!(substrate.matches(replaced_check).count(), 1);
-    assert!(!substrate.replace(replaced_check, "").contains("drop "));
+    let nullable_version =
+        "alter table work_session_record alter column base_version drop not null;";
+    assert_eq!(substrate.matches(nullable_version).count(), 1);
+    assert!(!substrate
+        .replace(replaced_check, "")
+        .replace(nullable_version, "")
+        .contains("drop "));
     assert_eq!(
         installer::privilege_installation_sql(),
         "select kernel_install_runtime_privileges()"
