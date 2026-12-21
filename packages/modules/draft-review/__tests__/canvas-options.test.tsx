@@ -486,10 +486,11 @@ describe("pending Review decisions", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled());
   });
 
-  it.each(["dialog", "compact"])(
+  it.each(["dialog", "compact", "linked dialog", "linked compact"])(
     "keeps a rejection note during an unresolved %s submission and allows retry",
     async (mode) => {
-      const compact = mode === "compact";
+      const compact = mode.endsWith("compact");
+      const linked = mode.startsWith("linked");
       const client = fakeClient();
       const rejection = Promise.withResolvers<{ ok: true }>();
       const { post } = client;
@@ -497,10 +498,20 @@ describe("pending Review decisions", () => {
         path === "/api/draft/discard" ? rejection.promise : post(path, body),
       );
       mount(client, {
-        config: { cardPerDraft: true, compactActions: compact },
+        config: {
+          cardPerDraft: true,
+          compactActions: compact,
+          proposal: linked
+            ? { id: 1, get: async (id) => ({ ...summary(id, "alice"), status: "draft" as const }) }
+            : undefined,
+        },
         surface: { discardNote: !compact },
       });
       await screen.findByText("m_project:r-1");
+      if (linked) {
+        expect(screen.queryByRole("radio")).toBeNull();
+        expect(screen.getByText("Awaiting review")).toBeVisible();
+      }
       const card = proposalControls(1, true);
       const otherAction = compact ? "Approve draft" : "Publish";
       fireEvent.click(card.getByRole("button", { name: compact ? "Reject draft" : "Discard" }));
@@ -521,7 +532,8 @@ describe("pending Review decisions", () => {
         fireEvent.click(form.getByRole("button", { name: "Hide dialog" }));
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(card.getByRole("button", { name: "Publish" })).toBeDisabled();
-        expect(proposalControls(2, true).getByRole("button", { name: "Publish" })).toBeEnabled();
+        if (!linked)
+          expect(proposalControls(2, true).getByRole("button", { name: "Publish" })).toBeEnabled();
       }
       await act(async () => rejection.reject(new Error("Temporary failure")));
       if (!compact) fireEvent.click(card.getByRole("button", { name: "Discard" }));

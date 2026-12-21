@@ -251,9 +251,9 @@ function useProposal({ client, scope, proposal, historyDecisions }: UseDraftRevi
     });
     return [{ draft, ...diff! }];
   }, [client, appId, customerId, id, includeDecision, names]);
-  const result = useReviewLoad(read, proposal !== undefined);
-  // A failed recheck must not leave the previous proposal actionable.
-  return result.loading || result.error !== null ? { ...result, data: [], loaded: false } : result;
+  // Keep a typed rejection reason during a same-target refresh. A failed
+  // recheck must not leave the old card actionable, even during a retry.
+  return useReviewLoad(read, proposal !== undefined, read, { clearOnError: true });
 }
 
 export function useDraftReview(config: UseDraftReviewConfig): DraftReviewController {

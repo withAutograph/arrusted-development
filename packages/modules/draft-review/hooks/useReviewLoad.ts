@@ -14,6 +14,7 @@ export function useReviewLoad(
   read: () => Promise<ReadonlyArray<DraftWithDiff>>,
   enabled: boolean,
   source: object = read,
+  { clearOnError = false }: { clearOnError?: boolean } = {},
 ): DraftsLoadState {
   const active = useRef<{ read: typeof read; latest: number } | null>(null);
   const [state, setState] = useState<{
@@ -52,7 +53,7 @@ export function useReviewLoad(
     } catch (error) {
       if (active.current === request && request.latest === attempt) {
         setState((previous) => ({
-          ...(previous?.source === source ? previous : EMPTY),
+          ...(!clearOnError && previous?.source === source ? previous : EMPTY),
           source,
           loading: false,
           error,
@@ -61,7 +62,7 @@ export function useReviewLoad(
       // Action handlers distinguish a completed write from a failed refresh.
       throw error;
     }
-  }, [read, source]);
+  }, [read, source, clearOnError]);
 
   useEffect(() => {
     if (enabled) reload().catch(() => {});
