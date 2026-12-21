@@ -17,7 +17,7 @@ fn submit(revision: i64) -> Value {
 fn diff(f: &mut Fixture, change_set_id: i64, include_decision: bool) -> Value {
     let response = f.call(
         "kernel_change_set_diff",
-        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":change_set_id,"include_decision":include_decision}),
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":change_set_id,"include_decision":include_decision,"include_agent_involvement":true}),
     );
     assert_ok(&response);
     serde_json::from_value::<kernel::ChangeSetDiff>(response["data"].clone())
@@ -355,6 +355,12 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
     let saved = f.work(directed.clone());
     assert_ok(&saved);
     let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    let legacy = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    );
+    assert_ok(&legacy);
+    assert!(legacy["data"].get("agent_involvement").is_none());
     let pending = diff(&mut f, id, false);
     assert_eq!(pending["agent_involvement"], "submitted", "{pending}");
     assert!(pending.get("decision").is_none());

@@ -1227,6 +1227,7 @@ pub fn same_day_read_history_and_diff_share_application_order(backend: &mut impl
             change_set_id: change_sets[2].id,
             project: vec![FieldId::from("name")],
             include_decision: false,
+            include_agent_involvement: false,
         })
         .expect("read same-day diff");
     assert_eq!(
@@ -2100,6 +2101,7 @@ fn diff(
             change_set_id,
             project: vec![FieldId::from(project)],
             include_decision: false,
+            include_agent_involvement: false,
         })
         .expect("read custom-field change-set diff")
 }

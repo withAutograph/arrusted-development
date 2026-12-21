@@ -70,6 +70,20 @@ const responseError = (run: () => unknown): void => {
   expect(run).toThrow(DataResponseError);
 };
 
+test("proposal involvement is optional and strictly decoded", () => {
+  const diff = { change_set_id: 1, source_change_set_id: 1, records: [] };
+  expect(decodeChangeSetDiff(diff)).toStrictEqual(diff);
+  for (const agent_involvement of ["submitted", "contributed"]) {
+    const response = { ...diff, agent_involvement };
+    expect(decodeChangeSetDiff(response)).toStrictEqual(response);
+  }
+  for (const agent_involvement of [null, true, "approved", ""]) {
+    expect(() => decodeChangeSetDiff({ ...diff, agent_involvement })).toThrow(
+      expect.objectContaining({ path: "response.agent_involvement" }),
+    );
+  }
+});
+
 test("decision diff decodes a run reference alongside the deciding actor", () => {
   const legacy = { change_set_id: 1, source_change_set_id: 1, records: [] };
   const human = {

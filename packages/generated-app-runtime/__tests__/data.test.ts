@@ -1634,7 +1634,11 @@ test("drafts.diff validates options and forwards the explicit decision flag", as
     actor_id: null,
   };
   const call = vi.fn(async (_operation: string, input: Record<string, unknown>) =>
-    input.include_decision === true ? { ...legacy, decision } : legacy,
+    input.include_agent_involvement === true
+      ? { ...legacy, agent_involvement: "contributed" }
+      : input.include_decision === true
+        ? { ...legacy, decision }
+        : legacy,
   );
   const authorize = vi.fn(async () => {});
   const { drafts } = createOperations({
@@ -1644,21 +1648,27 @@ test("drafts.diff validates options and forwards the explicit decision flag", as
   });
   expect(await drafts.diff(1)).toEqual(legacy);
   expect(await drafts.diff(1, {})).toEqual(legacy);
+  expect(await drafts.diff(1, { includeAgentInvolvement: true })).toEqual({
+    ...legacy,
+    agent_involvement: "contributed",
+  });
   expect(await drafts.diff(1, { includeDecision: false })).toEqual(legacy);
   expect(await drafts.diff(1, { includeDecision: true })).toEqual({ ...legacy, decision });
   expect(call.mock.calls).toEqual([
     ["kernel_change_set_diff", { change_set_id: 1 }],
     ["kernel_change_set_diff", { change_set_id: 1 }],
+    ["kernel_change_set_diff", { change_set_id: 1, include_agent_involvement: true }],
     ["kernel_change_set_diff", { change_set_id: 1, include_decision: false }],
     ["kernel_change_set_diff", { change_set_id: 1, include_decision: true }],
   ]);
-  expect(authorize.mock.calls).toEqual(Array.from({ length: 4 }, () => ["drafts.diff"]));
+  expect(authorize.mock.calls).toEqual(Array.from({ length: 5 }, () => ["drafts.diff"]));
   call.mockClear();
   authorize.mockClear();
 
   for (const options of [
     null,
     [],
+    { includeAgentInvolvement: "true" },
     { includeDecision: "true" },
     { includeDecision: null },
     { includeDecision: 1 },

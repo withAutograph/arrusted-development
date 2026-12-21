@@ -402,6 +402,7 @@ export type ChangeSetDiffRequest = {
   change_set_id: number;
   project?: FieldId[];
   include_decision?: boolean;
+  include_agent_involvement?: boolean;
 };
 
 export type ChangeSetDecisionOutcome = "approved" | "discarded" | "replaced";

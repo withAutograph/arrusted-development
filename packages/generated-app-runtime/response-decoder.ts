@@ -975,12 +975,20 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
     "source_change_set_id",
     "records",
     "decision",
+    "agent_involvement",
   ]);
   for (const property of ["change_set_id", "source_change_set_id", "records"]) {
     if (!responseHas(row, property))
       responseFailure(operation, `response.${property}`, "present property");
   }
   if (!Array.isArray(row.records)) responseFailure(operation, "response.records", "array");
+  const involvement = row.agent_involvement;
+  if (
+    responseHas(row, "agent_involvement") &&
+    involvement !== "submitted" &&
+    involvement !== "contributed"
+  )
+    responseFailure(operation, "response.agent_involvement", "submitted or contributed");
   const decodeFieldDiff = (
     entry: unknown,
     path: string,
@@ -1095,6 +1103,9 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       row.source_change_set_id,
     ),
     records,
+    ...(involvement === "submitted" || involvement === "contributed"
+      ? { agent_involvement: involvement }
+      : {}),
     ...(responseHas(row, "decision")
       ? { decision: responseChangeSetDecision(operation, "response.decision", row.decision) }
       : {}),

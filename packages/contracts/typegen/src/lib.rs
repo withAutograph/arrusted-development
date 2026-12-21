@@ -195,6 +195,7 @@ fn render_contract_wire_types(output: &mut String) {
             field("change_set_id", "number"),
             optional_field("project", "FieldId[]"),
             optional_field("include_decision", "boolean"),
+            optional_field("include_agent_involvement", "boolean"),
         ],
     );
     render_change_set_diff_types(output, "ModelId", "RecordId", "FieldId");
@@ -1777,6 +1778,7 @@ fn assert_contract_shapes() {
             change_set_id: _,
             project: _,
             include_decision: _,
+            include_agent_involvement: _,
         } = value;
     }
     fn change_set_diff(value: &ChangeSetDiff) {

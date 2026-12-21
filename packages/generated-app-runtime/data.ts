@@ -530,6 +530,7 @@ export type RevertOptions = Pick<WriteOptions, "idempotencyKey" | "notes">;
 export type DraftDiffOptions = {
   /** Request the recorded proposal decision through the existing diff read. */
   includeDecision?: boolean;
+  includeAgentInvolvement?: boolean;
 };
 export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
@@ -1868,7 +1869,11 @@ export function createDataClient<const D extends DataDefinition>(
     },
     diff: async (changeSetId, options) => {
       const idValue = positiveChangeSetId(changeSetId);
-      if (options !== undefined) keys(object(options), ["includeDecision"]);
+      if (options !== undefined)
+        keys(object(options), ["includeDecision", "includeAgentInvolvement"]);
+      const includeAgentInvolvement = options?.includeAgentInvolvement;
+      if (includeAgentInvolvement !== undefined && typeof includeAgentInvolvement !== "boolean")
+        invalid("includeAgentInvolvement must be a boolean");
       const includeDecision = options?.includeDecision;
       if (includeDecision !== undefined && typeof includeDecision !== "boolean")
         invalid("includeDecision must be a boolean");
@@ -1877,6 +1882,9 @@ export function createDataClient<const D extends DataDefinition>(
         const wire = decodeChangeSetDiff(
           await db.call("kernel_change_set_diff", {
             change_set_id: idValue,
+            ...(includeAgentInvolvement === undefined
+              ? {}
+              : { include_agent_involvement: includeAgentInvolvement }),
             ...(includeDecision === undefined ? {} : { include_decision: includeDecision }),
           }),
         );

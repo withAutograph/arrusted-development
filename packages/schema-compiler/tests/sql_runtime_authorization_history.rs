@@ -948,7 +948,7 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
         );
 
         // A decision run follows the visibility of the decision actor.
-        let mut decision_diff_req = json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true});
+        let mut decision_diff_req = json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true, "include_agent_involvement": true});
         bind_role(&mut client, "diff_reader", "diff_reader", true)?;
         assume_actor(&mut client, "diff_reader")?;
         let redacted = call(

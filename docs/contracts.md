@@ -1235,8 +1235,9 @@ reversal shows what it restored at its own publication order. Draft previews
 and ordinary as-of reads still reflect the current timeline. All comparisons
 use the reader’s current permissions.
 
-When the reader can see actor identities, a proposal diff can include
-`agent_involvement`. The value `submitted` means an agent submitted the draft.
+A proposal diff requested with `include_agent_involvement: true`
+(`drafts.diff(id, { includeAgentInvolvement: true })`) can include
+`agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.
 The value `contributed` means a human saved work that includes recorded agent
 changes. Absence gives no assurance that all work was human. Direct writes
 and reversals omit this field. Approval by an agent is recorded separately.

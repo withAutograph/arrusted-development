@@ -1225,6 +1225,8 @@ pub struct ChangeSetDiffRequest {
     pub project: Vec<FieldId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_decision: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_agent_involvement: bool,
 }
 
 impl ChangeSetDiffRequest {
