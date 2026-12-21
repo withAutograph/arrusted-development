@@ -2461,6 +2461,9 @@ declare
   candidate record;
   still_declared boolean;
   existing_definition text;
+  index_prefix text;
+  lookup_suffix text;
+  generated_index boolean;
 begin
   perform set_config('kernel.schema_catalog_read', 'on', true);
 
@@ -2535,6 +2538,7 @@ begin
           else kernel_physical_identifier(model.value->>'id' || '_version') end as table_name,
         case when model.value->>'kind' = 'lookup' then field.value->>'id'
           else kernel_physical_identifier(field.value->>'id') end as field_name,
+        field.value->>'type' as field_type,
         retained, coalesce((field.value->>'is_unique')::boolean, false)
           and (coalesce(model.value->>'kind', 'entity') <> 'lookup'
             or coalesce(field.value->>'lifecycle', 'active') = 'active') as declared_unique
@@ -2543,6 +2547,7 @@ begin
       cross join lateral jsonb_array_elements(model.value->'fields') as field(value)
     )
     select table_name, lookup_id, field_name, bool_or(declared_unique) as was_unique,
+      max(field_type) filter (where declared_unique) as unique_type,
       coalesce(lookup_id || '_version', table_name) || '_' || field_name || '_live_unique_idx' as object_name
     from field_indexes
     group by table_name, lookup_id, field_name
@@ -2566,16 +2571,24 @@ begin
       and i.relkind = 'i' and idx.indisunique
       and idx.indrelid = to_regclass(format('%I.%I', current_schema(), candidate.table_name));
     if not found then continue; end if;
-    if existing_definition = (
-      format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
-        candidate.object_name, current_schema(), candidate.table_name)
-      || case when candidate.lookup_id is null then
-        format('%1$I) WHERE ((stage = ''mainline''::text) AND (effective_end IS NULL) AND (%1$I IS NOT NULL))', candidate.field_name)
-      else
-        format('((("values" -> %1$L::text) -> ''value''::text))) WHERE ((model_id = %2$L::text) AND (stage = ''mainline''::text) AND (effective_end IS NULL) AND ((("values" -> %1$L::text) -> ''value''::text) IS NOT NULL))',
-          candidate.field_name, candidate.lookup_id)
-      end
-    ) then
+    index_prefix := format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
+      candidate.object_name, current_schema(), candidate.table_name);
+    if candidate.lookup_id is null then
+      generated_index := existing_definition = index_prefix ||
+        format('%1$I) WHERE ((stage = ''mainline''::text) AND (effective_end IS NULL) AND (%1$I IS NOT NULL))', candidate.field_name);
+    else
+      -- An upgrade may retire the old JSON index directly, or a later
+      -- revision may retire its typed replacement. Match both exactly.
+      lookup_suffix := format(') WHERE ((model_id = %2$L::text) AND (stage = ''mainline''::text) AND (effective_end IS NULL) AND ((("values" -> %1$L::text) -> ''value''::text) IS NOT NULL))',
+        candidate.field_name, candidate.lookup_id);
+      generated_index := existing_definition = index_prefix ||
+        format('((("values" -> %L::text) -> ''value''::text))', candidate.field_name) || lookup_suffix
+        or existing_definition = index_prefix || case candidate.unique_type
+          when 'number' then format('(((("values" -> %L::text) ->> ''value''::text))::numeric)', candidate.field_name)
+          when 'datetime' then format('kernel_unique_key(''datetime''::text, (("values" -> %L::text) ->> ''value''::text))', candidate.field_name)
+        end || lookup_suffix;
+    end if;
+    if generated_index then
       execute format('drop index %I.%I', current_schema(), candidate.object_name);
     elsif candidate.was_unique then
       raise notice 'Preserved unique index %.% on % because its definition differs from the generated one. Inspect it before relying on duplicate values.',

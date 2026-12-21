@@ -1196,24 +1196,25 @@ fn index_exists(client: &mut Client, name: &str) -> bool {
         .get(0)
 }
 
+fn reconciliation(manifest: Value) -> String {
+    let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+    compile_sql_artifact_manifest(&compiled)
+        .unwrap()
+        .artifacts
+        .into_iter()
+        .find(|artifact| {
+            artifact
+                .name
+                .starts_with("kernel_retired_field_artifact_reconciliation.")
+        })
+        .unwrap()
+        .sql
+}
+
 #[test]
 fn reconciliation_drops_only_undeclared_composite_indexes() {
     let Some(mut h) = Harness::new() else {
         return;
-    };
-    let reconciliation = |manifest: Value| {
-        let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
-        compile_sql_artifact_manifest(&compiled)
-            .unwrap()
-            .artifacts
-            .into_iter()
-            .find(|artifact| {
-                artifact
-                    .name
-                    .starts_with("kernel_retired_field_artifact_reconciliation.")
-            })
-            .unwrap()
-            .sql
     };
     // Re-reconciling the declared schema keeps every unique index.
     h.client.batch_execute(&reconciliation(fixture())).unwrap();
@@ -1499,6 +1500,12 @@ fn lookup_unique_fields_use_typed_values_for_live_and_peer_conflicts() {
             Some(&postgres::error::SqlState::UNIQUE_VIOLATION),
             "{field}: {error}"
         );
+    }
+    // A successor that removes the typed constraints must release the keys.
+    h.client.batch_execute(&reconciliation(fixture())).unwrap();
+    for field in ["score", "moment"] {
+        let name = format!("region_version_{field}_live_unique_idx");
+        assert!(!index_exists(&mut h.client, &name), "{name}");
     }
 }
 
