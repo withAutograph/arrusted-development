@@ -489,23 +489,27 @@ begin
       if agent and op = 'rule_remove' and (rule->>'author_kind' <> 'agent' or rule->>'author_principal' <> session_user::text) then
         raise exception 'authorization_denied: agents may remove only their own rules';
       end if;
+      -- Keep the previous targets so the response and the access check use
+      -- the same set of removed outputs. Each rule writes one field per row.
+      select coalesce(jsonb_agg(jsonb_build_object(
+        'model_id', w.model_id, 'record_id', w.record_id, 'field_id', w.field_id)
+        || case when w.base_version is null then '{"base_version":null}'::jsonb else '{}'::jsonb end), '[]')
+      into previous from work_session_record w
+      where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+        and w.rule_id = rule_key;
+      if previous @> '[{"base_version":null}]'::jsonb then
+        images := kernel_work_canonical_map(request, session,
+          (select jsonb_agg(t) from jsonb_array_elements(previous) t where t ? 'base_version'));
+      end if;
       if op = 'rule_remove' then
         session := jsonb_set(session, '{rules}', (session->'rules') - rule_key);
-        with deleted as (
-          delete from work_session_record w
-          where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
-            and w.rule_id = rule_key
-          returning w.model_id, w.record_id, w.field_id
-        )
-        select coalesce(jsonb_agg(to_jsonb(deleted)), '[]') into removed from deleted;
+        delete from work_session_record w
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and w.rule_id = rule_key;
+        removed := previous;
       else
         if op = 'rule_parameters' then rule := rule || jsonb_build_object('parameters', request->'parameters'); end if;
         session := jsonb_set(session, array['rules', rule_key], rule);
-        select coalesce(jsonb_agg(jsonb_build_object('model_id', w.model_id, 'record_id', w.record_id, 'field_id', w.field_id)), '[]')
-        into previous
-        from work_session_record w
-        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
-          and w.rule_id = rule_key;
         extra := kernel_work_rule_evaluate(request, session, rule);
       end if;
     when 'save_request' then
@@ -822,7 +826,21 @@ begin
   -- would show them; the deletion itself reads nothing.
   if op in ('discard_source', 'discard_turn', 'rule_create', 'rule_parameters', 'rule_remove', 'pull')
     and coalesce(removed, '[]'::jsonb) <> '[]'::jsonb then
-    removed := kernel_work_readable(request, session, removed);
+    -- A rule may stop matching a private record. Check the resulting
+    -- creation just as for field Undo, before returning any removed targets.
+    if op in ('rule_parameters', 'rule_remove') and removed @> '[{"base_version":null}]'::jsonb then
+      policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
+      for entry in select value from jsonb_array_elements(removed) where value ? 'base_version' loop
+        canonical := images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text);
+        perform kernel_work_check_creation_edit(policy, entry->>'model_id', canonical->'policy_values',
+          case when canonical->'_archived' ? (entry->>'field_id') then '{}'::jsonb
+            else jsonb_build_object(entry->>'field_id', null) end);
+      end loop;
+      select coalesce(jsonb_agg(t - 'base_version'), '[]') into removed
+      from jsonb_array_elements(kernel_work_readable(request, session, removed)) t;
+    else
+      removed := kernel_work_readable(request, session, removed);
+    end if;
   end if;
   if op = 'save' then
     -- The draft Save wrote (null when nothing was written).

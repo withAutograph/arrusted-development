@@ -799,6 +799,172 @@ fn direct_stage_has_no_receipt_replay_for_private_or_mixed_edits() {
 }
 
 #[test]
+fn rules_apply_to_matching_private_rows_only_when_run() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+
+    let parameters = |minimum: &str, value: &str| {
+        json!({"minimum":{"type":"number","value":minimum},
+               "value":{"type":"number","value":value}})
+    };
+    let output = |f: &mut Fixture, record: &str| {
+        let read = f.work(json!({"operation":"get"}));
+        assert_ok(&read);
+        read["data"]["overlay"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["record_id"] == record && entry["field_id"] == "custom_score")
+            .cloned()
+    };
+
+    let created = f.work(json!({
+        "operation":"rule_create","expected_revision":1,"request_id":"create-rule","rule_id":"r",
+        "rule":{"model_id":"item","field_id":"custom_score",
+            "condition":{"type":"compare","op":"gte","left":{"type":"field","field":"score"},
+                "right":{"type":"parameter","parameter":"minimum"}},
+            "value":{"type":"parameter","parameter":"value"},"parameters":parameters("5", "20")}
+    }));
+    assert_ok(&created);
+    let first = output(&mut f, NEW).unwrap();
+    assert_eq!(first["value"]["value"], "20");
+    assert_eq!(first["rule_id"], "r");
+    assert_eq!(first.get("base_version"), Some(&Value::Null));
+
+    seed_creation(&mut f, HIDDEN, fields("human", "9"));
+    assert!(output(&mut f, HIDDEN).is_none());
+
+    let rerun = f.work(json!({
+        "operation":"rule_parameters","expected_revision":2,"request_id":"rerun","rule_id":"r",
+        "parameters":parameters("8", "30")
+    }));
+    assert_ok(&rerun);
+    assert!(rerun["data"]["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| *t == json!({"model_id":"item","record_id":NEW,"field_id":"custom_score"})));
+    assert!(output(&mut f, NEW).is_none());
+    let later = output(&mut f, HIDDEN).unwrap();
+    assert_eq!(later["value"]["value"], "30");
+    assert_eq!(later["rule_id"], "r");
+    assert_eq!(later.get("base_version"), Some(&Value::Null));
+
+    let removed = f.work(json!({
+        "operation":"rule_remove","expected_revision":3,"request_id":"remove-rule","rule_id":"r"
+    }));
+    assert_ok(&removed);
+    assert!(removed["data"]["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| *t == json!({"model_id":"item","record_id":HIDDEN,"field_id":"custom_score"})));
+    assert!(output(&mut f, HIDDEN).is_none());
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work":work,"where":[{"field":"$id","op":"in","value":[NEW,HIDDEN]}],
+            "order_by":[{"field":"score","direction":"asc"}]}),
+    );
+    assert_eq!(rows[0]["record_id"], NEW);
+    assert_eq!(rows[0]["values"]["score"]["value"], "7");
+    assert_eq!(rows[1]["record_id"], HIDDEN);
+    assert_eq!(rows[1]["values"]["score"]["value"], "9");
+}
+
+#[test]
+fn removing_a_rule_after_losing_private_field_access_is_atomic() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    assert_ok(&f.work(json!({
+        "operation":"rule_create","expected_revision":1,"request_id":"create-rule","rule_id":"r",
+        "rule":{"model_id":"item","field_id":"custom_score","value":{"type":"field","field":"score"}}
+    })));
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update kernel_actor_membership set role='reader' where principal_name=$1::text::name and actor_id='human'",
+        &[&f.principal],
+    ).unwrap();
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(json!({
+            "operation":"rule_remove","expected_revision":2,"request_id":"remove-rule","rule_id":"r"
+        })),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn private_rules_keep_manual_values_from_humans_and_agents() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    seed_creation(&mut f, HIDDEN, fields("human", "9"));
+
+    let stage = |f: &mut Fixture, record: &str, value: &str| {
+        let result = stage_creation_fields(
+            f,
+            &[
+                json!({"model_id":"item","record_id":record,"field_id":"custom_score",
+                "value":{"type":"number","value":value}}),
+            ],
+        );
+        assert_ok(&result);
+    };
+    let fields = |f: &mut Fixture| {
+        let read = f.work(json!({"operation":"get"}));
+        assert_ok(&read);
+        read["data"]["overlay"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                (entry["record_id"] == NEW || entry["record_id"] == HIDDEN)
+                    && entry["field_id"] == "custom_score"
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    stage(&mut f, NEW, "11");
+    let human = fields(&mut f);
+    let created = f.work(json!({
+        "operation":"rule_create","expected_revision":2,"request_id":"create-rule","rule_id":"r",
+        "rule":{"model_id":"item","field_id":"custom_score",
+            "value":{"type":"parameter","parameter":"value"},
+            "parameters":{"value":{"type":"number","value":"20"}}}
+    }));
+    assert_ok(&created);
+    let applied = fields(&mut f);
+    assert_eq!(applied[0], human[0]);
+    assert_eq!(applied[1]["record_id"], HIDDEN);
+    assert_eq!(applied[1]["rule_id"], "r");
+
+    f.actor("agent");
+    stage(&mut f, HIDDEN, "13");
+    f.actor("human");
+    let manual = fields(&mut f);
+    assert_eq!(manual[0], human[0]);
+    assert_eq!(manual[1]["value"]["value"], "13");
+    assert_eq!(manual[1]["author_kind"], "agent");
+    assert!(manual[1].get("rule_id").is_none());
+
+    for request in [
+        json!({"operation":"rule_parameters","expected_revision":4,"request_id":"rerun",
+            "rule_id":"r","parameters":{"value":{"type":"number","value":"30"}}}),
+        json!({"operation":"rule_remove","expected_revision":5,"request_id":"remove-rule","rule_id":"r"}),
+    ] {
+        assert_ok(&f.work(request));
+        assert_eq!(fields(&mut f), manual);
+    }
+}
+
+#[test]
 fn undo_private_required_field_can_leave_an_incomplete_but_accessible_record() {
     let Some(mut f) = Fixture::without_policy() else {
         return;
@@ -875,5 +1041,12 @@ fn undo_private_archived_custom_field_leaves_the_visible_record() {
     assert_ok(&undo_private(&mut f, "custom_score"));
     let after = f.work(json!({"operation":"get"}));
     assert_ok(&after);
-    assert_eq!(after["data"]["overlay"].as_array().unwrap().len(), 2);
+    let mut remaining: Vec<_> = after["data"]["overlay"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["field_id"].as_str().unwrap())
+        .collect();
+    remaining.sort_unstable();
+    assert_eq!(remaining, ["owner", "score"]);
 }

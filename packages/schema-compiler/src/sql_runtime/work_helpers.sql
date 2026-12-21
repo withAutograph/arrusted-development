@@ -167,7 +167,7 @@ begin
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
-      -- Only direct field edits and Undo can change a private record here. A stored marker,
+      -- Direct edits, Undo and rules can target a private record. A stored marker,
       -- never a version supplied by a caller, identifies the new record.
       select t.*, ($12 and exists (
         select 1 from work_session_creation n
@@ -294,7 +294,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' in ('stage','unstage'), false);
+    coalesce(request->>'operation' in ('stage','unstage','rule_create','rule_parameters','rule_remove'), false);
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;
