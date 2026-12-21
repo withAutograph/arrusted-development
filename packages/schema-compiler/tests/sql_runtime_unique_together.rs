@@ -1415,3 +1415,206 @@ fn tenants_cannot_retire_a_field_that_belongs_to_a_set() {
     let allowed = h.call("kernel_dry_run_tenant_schema_revision", allowed_request);
     assert_eq!(allowed["ok"], true, "{allowed}");
 }
+
+#[test]
+fn lookup_unique_fields_use_typed_values_for_live_and_peer_conflicts() {
+    let mut manifest = fixture();
+    let region = manifest["models"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["id"] == "region")
+        .unwrap();
+    for (field, kind) in [
+        ("score", "number"),
+        ("moment", "datetime"),
+        ("start", "datetime"),
+    ] {
+        region["fields"].as_array_mut().unwrap().push(json!({
+            "id":field,"label":field,"type":kind,"is_unique":field!="start"
+        }));
+    }
+    region["unique_together"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(["country", "start"]));
+    let Some(mut h) = Harness::with_manifest(manifest) else {
+        return;
+    };
+    for (field, kind, first, same, next, equivalent) in [
+        ("score", "number", "1", "1.0", "2", "2.00"),
+        (
+            "moment",
+            "datetime",
+            "2026-01-01T10:00:00Z",
+            "2026-01-01T11:00:00+01:00",
+            "2026-01-02T10:00:00Z",
+            "2026-01-02T11:00:00+01:00",
+        ),
+        (
+            "start",
+            "datetime",
+            "2026-01-01T10:00:00Z",
+            "2026-01-01T11:00:00+01:00",
+            "2026-01-02T10:00:00Z",
+            "2026-01-02T11:00:00+01:00",
+        ),
+    ] {
+        let row = |name: &str, value: &str| {
+            json!({"model_id":"region","new_record_id":new_id(),"effective_start":"2026-01-01",
+            "values":{"name":text(&format!("{field} {name}")),"country":text("US"),(field):{"type":kind,"value":value}}})
+        };
+        let live = h.apply(&format!("live-{field}"), json!([row("original", first)]));
+        assert_eq!(live["ok"], true, "{live}");
+        let duplicate = json!([row("duplicate", same)]);
+        let draft = h.draft(&format!("draft-{field}"), json!([row("pending", same)]));
+        let peers = h.draft(
+            &format!("peers-{field}"),
+            json!([row("peer", next), row("other", equivalent)]),
+        );
+        for result in [
+            h.dry_run(&format!("dry-{field}"), duplicate.clone()),
+            h.apply(&format!("direct-{field}"), duplicate),
+            h.approve(&draft),
+            h.approve(&peers),
+        ] {
+            assert_eq!(
+                result["error"]["code"], "unique_field_conflict",
+                "{field}: {result}"
+            );
+        }
+        let distinct = h.apply(&format!("distinct-{field}"), json!([row("distinct", next)]));
+        assert_eq!(distinct["ok"], true, "{distinct}");
+        // Bypass the friendly preflight to exercise the index that arbitrates
+        // concurrent writers, including a datetime member of a composite key.
+        let error = h
+            .client
+            .execute(
+                "update lookup_version set values = jsonb_set(values, array[$1::text,'value'], to_jsonb($2::text)) where change_set_id=$3",
+                &[&field, &same, &distinct["data"]["id"].as_i64().unwrap()],
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            Some(&postgres::error::SqlState::UNIQUE_VIOLATION),
+            "{field}: {error}"
+        );
+    }
+}
+
+#[test]
+fn lookup_index_upgrade_refuses_collisions_without_replacing_the_old_index() {
+    let Some(mut h) = Harness::new() else {
+        return;
+    };
+    let first = new_id();
+    let second = new_id();
+    let row = |id: &str, name: &str, rank: &str| {
+        json!({"model_id":"region","new_record_id":id,"effective_start":"2026-01-01",
+            "values":{"name":text(name),"rank":{"type":"number","value":rank}}})
+    };
+    let result = h.apply(
+        "legacy",
+        json!([row(&first, "West", "1"), row(&second, "East", "1.0")]),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+
+    // Tightening this same field through a tenant revision must also fail.
+    h.client.batch_execute("begin").unwrap();
+    let request = json!({
+        "app_id":APP,"customer_id":"tenant_a","actor_id":"reviewer",
+        "reason":"unique rank","idempotency_key":"unique-rank",
+        "expected_revision_id":h.revision,"expected_effective_hash":"2".repeat(64),
+        "operations":[{"type":"update_field","model_id":"region","field_id":"rank","is_unique":true}]
+    });
+    let refused = h.call("kernel_commit_tenant_schema_revision", request);
+    h.client.batch_execute("rollback").unwrap();
+    assert_eq!(
+        refused["error"]["details"][0]["code"], "unique_field_conflicts",
+        "{refused}"
+    );
+
+    // Reproduce the compiler-owned 0.2 index, which accepted both spellings.
+    let name = "region_version_rank_live_unique_idx";
+    let legacy = format!(
+        "create unique index {name} on lookup_version (app_id, customer_id, ((values->'rank')->'value'))
+         where model_id='region' and stage='mainline' and effective_end is null and (values->'rank')->'value' is not null"
+    );
+    let mut manifest = fixture();
+    let region = manifest["models"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["id"] == "region")
+        .unwrap();
+    let rank = region["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|f| f["id"] == "rank")
+        .unwrap();
+    rank["is_unique"] = json!(true);
+    let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+    let index = compile_sql_artifact_manifest(&compiled)
+        .unwrap()
+        .artifacts
+        .into_iter()
+        .find(|a| a.kind == SqlArtifactKind::Index && a.name == name)
+        .unwrap();
+    // Drift validation normalizes predicates. Replacement must be stricter:
+    // even an index differing only in a model literal is not ours to drop.
+    h.client
+        .batch_execute(&legacy.replace("'region'", "'Region'"))
+        .unwrap();
+    let original: u32 = h
+        .client
+        .query_one("select to_regclass($1)::oid", &[&name])
+        .unwrap()
+        .get(0);
+    h.client.batch_execute(&index.sql).unwrap();
+    let retained: u32 = h
+        .client
+        .query_one("select to_regclass($1)::oid", &[&name])
+        .unwrap()
+        .get(0);
+    assert_eq!(retained, original);
+    h.client
+        .batch_execute(&format!("drop index {name}; {legacy}"))
+        .unwrap();
+    let err = h.client.batch_execute(&index.sql).unwrap_err();
+    let message = err.as_db_error().unwrap().message();
+    for part in ["region.rank", &first, &second, "retry"] {
+        assert!(message.contains(part), "{message}");
+    }
+    let count: i64 = h
+        .client
+        .query_one(
+            "select count(*) from lookup_version where model_id='region' and to_regclass($1) is not null",
+            &[&name],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 2);
+
+    // Correct one live value using a normal write. The old version stays in history.
+    let fixed = h.apply(
+        "correct",
+        json!([{"model_id":"region","record_key":{"type":"record_id","value":second},
+        "effective_start":"2026-02-01","values":{"rank":{"type":"number","value":"2"}}}]),
+    );
+    assert_eq!(fixed["ok"], true, "{fixed}");
+    h.client.batch_execute(&index.sql).unwrap();
+    h.client.batch_execute(&index.sql).unwrap();
+    // Only the index was installed here, not a new active schema revision.
+    let error = h
+        .client
+        .batch_execute(
+            "update lookup_version set values = jsonb_set(values, '{rank,value}', '\"1.00\"')
+         where values->'rank'->>'value' = '2' and effective_end is null",
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        Some(&postgres::error::SqlState::UNIQUE_VIOLATION)
+    );
+}

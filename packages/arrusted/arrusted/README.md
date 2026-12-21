@@ -451,6 +451,12 @@ const draft = await agentOps.apply({
 
 ## Upgrading to 0.3
 
+- **Lookup uniqueness.** Numbers such as `1` and `1.0` are equal, as are
+  datetimes that name the same instant in different time zones. This also
+  applies within `unique_together`. If live records collide, migration stops
+  and lists the lookup, fields and record IDs. Correct the conflicting values
+  in the previous version and retry. Migration never merges records.
+
 - **Import updates require a version.** When a row has a `recordId`, pass
   its effective-date `$version` as `ifVersion`, or preview with
   `applyRecordImport(definition, context, input, { preview: true, mode })`

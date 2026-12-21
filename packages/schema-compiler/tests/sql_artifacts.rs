@@ -346,9 +346,16 @@ fn sql_manifest_and_bundle_are_byte_deterministic() {
         temp_view_preflight < transaction_start,
         "temp-view cleanup must commit before the generated install transaction"
     );
+    let key_function = "-- artifact: function kernel_unique_key(text,text)";
+    let key_start = bundle
+        .find(key_function)
+        .expect("lookup index key function");
+    assert!(key_start < bundle.find("-- artifact: index ").unwrap());
     let function_start = bundle
-        .find("-- artifact: function ")
-        .expect("bundle has generated functions");
+        .match_indices("-- artifact: function ")
+        .map(|(offset, _)| offset)
+        .find(|&offset| offset != key_start)
+        .expect("bundle has generated runtime functions");
     let policy_start = bundle
         .find("-- artifact: policy ")
         .expect("bundle has generated policies");
