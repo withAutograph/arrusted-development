@@ -716,6 +716,10 @@ async function verifyPackedCreation(
   expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: edited });
   await page.reload();
   await titleCell(edited).waitFor();
+  await page.getByRole("radio", { name: /^Review/ }).click();
+  await review.getByRole("radio", { name: /^Published/ }).click();
+  const combinedCard = review.locator("[data-card]").filter({ hasText: "Created with the person" });
+  await combinedCard.locator("[data-recorded-decision]").getByText(/Approved.* via agent/).waitFor();
 }
 
 async function verifyFirstRun(

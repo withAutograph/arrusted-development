@@ -634,6 +634,32 @@ describe("draft-review canvas options", () => {
     expect(document.querySelector("[data-pending]")!.getAttribute("data-pending")).toBe("2");
   });
 
+  it.each([
+    ["Mei", "private-run", "Approved by Mei via agent"],
+    [null, "private-run", "Approved via agent"],
+    ["Mei", undefined, "Approved by Mei"],
+  ] as const)("labels approval with name %s and run %s", async (name, run, expected) => {
+    const client = fakeClient({
+      5: {
+        ...diff(5, "m_project", "f_budget", "500000"),
+        decision: {
+          outcome: "approved",
+          actor_id: "private-actor",
+          decided_at: "2026-10-30T10:00:00Z",
+          ...(run ? { agent_run_id: run } : {}),
+        },
+      },
+    });
+    mount(client, {
+      config: { historyDecisions: {} },
+      surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : name) },
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: "Published (1)" }));
+    const decision = (await screen.findByText(expected)).closest("[data-recorded-decision]")!;
+    expect(decision.textContent).not.toContain("private-");
+    expect(decision.querySelector("time")).toBeTruthy();
+  });
+
   it("keeps the proposal title and rejection reason when standalone Review shows the decision", async () => {
     const client = fakeClient({
       4: {
