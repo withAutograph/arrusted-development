@@ -151,30 +151,28 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
               return schemaActivationLock;
             },
             call: async (operation, payload) => {
-              // Work sessions and draft threads are one entrypoint each; reads
-              // and mutations are told apart by `operation`.
-              const workRead =
-                (operation === "kernel_work_session" &&
-                  ["get", "list", "entries", "submission_outcome"].includes(
-                    String(payload.operation),
-                  )) ||
-                (operation === "kernel_draft_threads" &&
-                  ["get", "by_session"].includes(String(payload.operation)));
-              if (readOnly && !readOperations.has(operation) && !workRead)
-                throw new Error("Read-only data context rejects this operation");
-              if (payload.actor_id !== undefined && payload.actor_id !== actorId)
-                throw new Error("Actor provenance does not match trusted context");
-              if (payload.source_kind !== undefined && payload.source_kind !== sourceKind)
-                throw new Error("Source provenance does not match trusted context");
-              const request = {
+              // Validate the same plain data envelope that will be dispatched.
+              const request: Record<string, unknown> = {
                 ...payload,
                 app_id: appId,
                 customer_id: customerId,
-                ...(operation === "kernel_read_runtime_release_observability"
-                  ? {}
-                  : { actor_id: actorId }),
-                ...(payload.source_kind !== undefined ? { source_kind: sourceKind } : {}),
               };
+              if (typeof request.toJSON === "function")
+                throw new Error("Kernel requests must use a plain data envelope");
+              if (request.actor_id !== undefined && request.actor_id !== actorId)
+                throw new Error("Actor provenance does not match trusted context");
+              if (request.source_kind !== undefined && request.source_kind !== sourceKind)
+                throw new Error("Source provenance does not match trusted context");
+              if (operation !== "kernel_read_runtime_release_observability")
+                request.actor_id = actorId;
+              const action = request.operation;
+              const workRead =
+                typeof action === "string" &&
+                ((operation === "kernel_work_session" &&
+                  ["get", "list", "entries", "submission_outcome"].includes(action)) ||
+                  (operation === "kernel_draft_threads" && ["get", "by_session"].includes(action)));
+              if (readOnly && !readOperations.has(operation) && !workRead)
+                throw new Error("Read-only data context rejects this operation");
               return await kernelCall(connection, operation, request);
             },
           };
