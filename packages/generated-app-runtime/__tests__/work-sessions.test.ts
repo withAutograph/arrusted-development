@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, test, vi } from "vitest";
 import {
   createWorkSessionClient,
+  type WorkCreation,
   type WorkDeletion,
   type WorkReference,
   type WorkSession,
@@ -8,7 +9,13 @@ import {
   type WorkSessionResult,
 } from "../work-sessions";
 import { createArtifactHelpers } from "../artifact-helpers";
-import { createDataClient, readWorkDeletions, type DataContext, type PendingDraft } from "../data";
+import {
+  createDataClient,
+  readWorkCreations,
+  readWorkDeletions,
+  type DataContext,
+  type PendingDraft,
+} from "../data";
 
 vi.mock("../../schema-compiler/src/sql_runtime/app_base_activation.sql", () => ({ default: "" }));
 vi.mock("../../schema-compiler/src/sql_runtime/app_base_continuation.sql", () => ({ default: "" }));
@@ -1052,11 +1059,161 @@ test("get results are a union whenever the request's overlay may be false", () =
     overlay: false;
     include_deletions?: boolean;
   }>;
-  type WithoutEdits = Omit<WorkSession, "overlay" | "deletions">;
+  type WithoutEdits = Omit<WorkSession, "overlay" | "deletions" | "creations">;
   expectTypeOf<Full>().toEqualTypeOf<WorkSession>();
   expectTypeOf<Header>().toEqualTypeOf<WithoutEdits>();
   expectTypeOf<Either>().toEqualTypeOf<WorkSession | WithoutEdits>();
   expectTypeOf<Optional>().toEqualTypeOf<WorkSession | WithoutEdits>();
-  expectTypeOf<WithDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
-  expectTypeOf<OptionalDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
+  expectTypeOf<WithDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay" | "creations">>();
+  expectTypeOf<OptionalDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay" | "creations">>();
+});
+
+const creation = {
+  model_id: entry.model_id,
+  record_id: entry.record_id,
+  as_of: state.as_of,
+  source: "agent",
+  actor_id: "person",
+  author_principal: "agent",
+  author_kind: "agent",
+  turn_id: turnId,
+  created_at: entry.created_at,
+} satisfies WorkCreation;
+
+const getPendingCreations = {
+  operation: "get",
+  session_id: sessionId,
+  overlay: false,
+  include_creations: true,
+} as const;
+
+test("creation projections keep the header revision and return markers without values", async () => {
+  const { overlay: _overlay, ...header } = state;
+  const rawCreation = { ...creation, base_version: null, values: {} };
+  const h = harness({ ...header, creations: [rawCreation] });
+  const projected = await h.client.request(getPendingCreations);
+  expectTypeOf(projected.creations).toEqualTypeOf<WorkCreation[] | undefined>();
+  expectTypeOf<typeof projected>().toEqualTypeOf<Omit<WorkSession, "overlay" | "deletions">>();
+  expect(projected).toEqual({ ...header, creations: [creation] });
+  expect(h.capabilities).toEqual(["work_session.get"]);
+  expect(h.calls[0]?.input).toEqual({ ...getPendingCreations, schema_version: "test-v1" });
+
+  const combined = { ...header, creations: [creation], deletions: [deletion] };
+  const both = await harness(combined).client.request({
+    ...getPendingCreations,
+    include_deletions: true,
+  });
+  expectTypeOf<typeof both>().toEqualTypeOf<Omit<WorkSession, "overlay">>();
+  expect(both).toEqual(combined);
+
+  const full = await harness({ ...state, creations: [rawCreation] }).client.request({
+    operation: "get",
+    session_id: sessionId,
+  });
+  expect(full.creations).toEqual([creation]);
+  await expect(
+    harness({ ...header, creations: [creation] }).client.request({
+      ...getPendingCreations,
+      include_creations: false,
+    }),
+  ).rejects.toThrow();
+
+  await expect(
+    harness({ ...header, creations: [{ ...creation, as_of: "yesterday" }] }).client.request(
+      getPendingCreations,
+    ),
+  ).rejects.toThrow();
+});
+
+test("the narrow creation read uses its own capability and returns only markers and revision", async () => {
+  const { overlay: _overlay, ...header } = state;
+  const h = harness({ ...header, creations: [creation] });
+  const context: DataContext = {
+    ...h.context,
+    authorize: async (capability) => {
+      await h.context.authorize(capability);
+      if (capability !== "work_session.read_creations") throw new Error("denied");
+    },
+  };
+  await expect(readWorkCreations(context, "test-v1", sessionId)).resolves.toEqual({
+    revision: state.revision,
+    creations: [creation],
+  });
+  expect(h.capabilities).toEqual(["work_session.read_creations"]);
+  expect(h.calls).toEqual([
+    {
+      operation: "kernel_work_session",
+      input: { ...getPendingCreations, schema_version: "test-v1" },
+    },
+  ]);
+  await expect(readWorkCreations(harness(header).context, "test-v1", sessionId)).resolves.toEqual({
+    revision: state.revision,
+    creations: [],
+  });
+});
+
+test("creation and undo forward guarded targets and decode revision-only results", async () => {
+  const target = {
+    session_id: sessionId,
+    model_id: creation.model_id,
+    record_id: creation.record_id,
+    expected_revision: 1,
+    request_id: "create-record",
+  };
+  const stage = {
+    ...target,
+    operation: "stage_create",
+    values: { score: { type: "number", value: "7" } },
+    as_of: state.as_of,
+    note: "New record",
+  } as const;
+  const undo = {
+    ...target,
+    operation: "unstage_create",
+    expected_revision: 2,
+    request_id: "undo-create",
+  } as const;
+  const h = harness({ revision: 2, unexpected: true });
+  const staged = await h.client.request(stage);
+  const undone = await h.client.request(undo);
+  expectTypeOf<typeof staged>().toEqualTypeOf<{ revision: number }>();
+  expectTypeOf<typeof undone>().toEqualTypeOf<{ revision: number }>();
+  expect(staged).toEqual({ revision: 2 });
+  expect(undone).toEqual({ revision: 2 });
+  expect(h.capabilities).toEqual(["work_session.stage_create", "work_session.unstage_create"]);
+  expect(h.calls.map(({ input }) => input)).toEqual([
+    { ...stage, schema_version: "test-v1" },
+    { ...undo, schema_version: "test-v1" },
+  ]);
+  await expect(h.client.request({ ...stage, values: {} })).resolves.toEqual({ revision: 2 });
+  for (const invalid of [
+    { ...stage, expected_revision: -1 },
+    { ...stage, values: [] },
+    { ...stage, values: null },
+    { ...stage, as_of: "yesterday" },
+    { ...stage, note: " ".repeat(201) },
+    { ...undo, record_id: "invalid" },
+  ]) {
+    await expect(h.client.request(invalid as unknown as WorkSessionRequest)).rejects.toThrow();
+  }
+  expect(h.calls).toHaveLength(3);
+});
+
+test("creation include flags on get and Save must be booleans", async () => {
+  const h = harness({ revision: 2, cleared: true, change_set: null });
+  const save = {
+    operation: "save",
+    session_id: sessionId,
+    expected_revision: 1,
+    request_id: "save-record",
+    include_creations: true,
+  } as const;
+  for (const request of [save, getPendingCreations]) {
+    await expect(
+      h.client.request({ ...request, include_creations: "true" } as unknown as WorkSessionRequest),
+    ).rejects.toThrow("include_creations must be boolean");
+  }
+  expect(h.calls).toEqual([]);
+  await h.client.request(save);
+  expect(h.calls[0]?.input).toEqual({ ...save, schema_version: "test-v1" });
 });

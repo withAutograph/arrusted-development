@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, describe, test } from "vitest";
-import { createDataClient } from "@autograph/generated-app-runtime/data";
+import { createDataClient, readWorkCreations } from "@autograph/generated-app-runtime/data";
 import { workSessionEventsResponse } from "../../canvas-host/work-session-events";
 import { createWorkSessionToolCore } from "../index";
 import { importRecords } from "../import/integrations";
@@ -665,6 +665,61 @@ describe.skipIf(process.env.WORK_SESSION_TOOLS_POSTGRES !== "1")(
       },
       600_000,
     );
+    test("the typed client can find, undo and save private creations", async () => {
+      const app = await install("tools-creations", true);
+      const context = human(app);
+      const sessions = createDataClient(app.definition, context).workSessions;
+      const session_id = randomUUID();
+      const target = { session_id, model_id: "item", record_id: randomUUID() };
+      const read = () => readWorkCreations(context, app.definition.schemaVersion, session_id);
+      await sessions.request({
+        operation: "create",
+        session_id,
+        title: "Working records",
+        as_of: "2026-01-01",
+        request_id: "start",
+        expected_revision: 0,
+      });
+      const blank = await sessions.request({
+        operation: "stage_create",
+        ...target,
+        values: {},
+        request_id: "blank",
+        expected_revision: 1,
+      });
+      const pending = await read();
+      assert.equal(pending.revision, blank.revision);
+      assert.deepEqual(
+        pending.creations.map((c) => c.record_id),
+        [target.record_id],
+      );
+      const undone = await sessions.request({
+        operation: "unstage_create",
+        ...target,
+        request_id: "undo",
+        expected_revision: blank.revision,
+      });
+      assert.deepEqual(await read(), { revision: undone.revision, creations: [] });
+      const staged = await sessions.request({
+        operation: "stage_create",
+        ...target,
+        values: { owner: { type: "text", value: "person" } },
+        request_id: "filled",
+        expected_revision: undone.revision,
+      });
+      const full = await sessions.request({ operation: "get", session_id });
+      assert.equal(full.creations?.[0]?.record_id, target.record_id);
+      const saved = await sessions.request({
+        operation: "save",
+        session_id,
+        request_id: "save",
+        expected_revision: staged.revision,
+        include_creations: true,
+      });
+      assert.ok(saved.change_set);
+      assert.deepEqual(await read(), { revision: saved.revision, creations: [] });
+    }, 120_000);
+
     test("an agent starts a session for the person and builds its canvas", async () => {
       await agentStartsSession(await install("tools-start", true));
     }, 600_000);
