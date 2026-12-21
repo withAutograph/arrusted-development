@@ -167,9 +167,16 @@ begin
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
-      select kernel_work_uuid(entry->>'record_id') record_id, false is_new,
-        jsonb_build_array('$id', '$version') || coalesce(jsonb_agg(distinct entry->>'field_id') filter (where entry ? 'field_id'), '[]') fields
-      from jsonb_array_elements($1) entry group by 1
+      select t.*, ($12 and exists (
+        select 1 from work_session_creation n
+        where n.app_id=$2 and n.customer_id=$3 and n.session_id=$9
+          and n.model_id=$5->>'id' and n.record_id=t.record_id
+      )) is_new
+      from (
+        select kernel_work_uuid(entry->>'record_id') record_id,
+          jsonb_build_array('$id', '$version') || coalesce(jsonb_agg(distinct entry->>'field_id') filter (where entry ? 'field_id'), '[]') fields
+        from jsonb_array_elements($1) entry group by 1
+      ) t
     $sql$;
     result_sql := $sql$
       select
@@ -284,7 +291,8 @@ begin
     kernel_draft_record_table(model), kernel_draft_model_filter(model,'r'))
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
-    captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets;
+    captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
+    session ? 'editing_creations';
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;
@@ -594,6 +602,10 @@ declare
   grants jsonb;
   issues jsonb;
   draft_kept jsonb;
+  editing_creations boolean;
+  published_edits jsonb;
+  candidate_fields jsonb;
+  candidate record;
 begin
   if jsonb_typeof(changes) is distinct from 'array' or exists (
     select 1 from jsonb_array_elements(changes) c
@@ -601,9 +613,14 @@ begin
   ) then
     raise exception 'contract_validation_failed: invalid staged change';
   end if;
-  -- Canonical images, including the canonical values of every record-grant
-  -- predicate field, authorize writes; staged values never do.
-  images := kernel_work_canonical_map(request, session, changes);
+  -- Only stored creations can use a candidate instead of a published row.
+  -- Never trust a client-supplied version or a flag on a change.
+  editing_creations := request->>'operation' = 'stage' and exists (
+    select 1 from work_session_creation n
+    where n.app_id=request->>'app_id' and n.customer_id=request->>'customer_id' and n.session_id=work_id
+  );
+  images := kernel_work_canonical_map(request, case when editing_creations
+    then session || '{"editing_creations":true}'::jsonb else session end, changes);
   -- The last change to a target wins. Each change carries its field definition
   -- and canonical image; a rule skips targets holding another entry.
   with latest as (
@@ -698,12 +715,35 @@ begin
   if exists (select 1 from jsonb_array_elements(prepared) p where p->'canonical' ? 'gone') then
     raise exception 'record_target_missing: staged target is gone';
   end if;
-  -- The update grant applies to the canonical image and to the staged result.
-  -- Field grants are checked once per field; record grants per record only
-  -- when the grants have record predicates, and against the staged result only
-  -- when the change sets a predicate field.
   policy := kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy';
   if policy is not null and policy <> 'null'::jsonb then
+    published_edits := prepared;
+    if editing_creations then
+      select coalesce(jsonb_agg(p),'[]') into published_edits from jsonb_array_elements(prepared) p
+      where p#>'{canonical,version_id}' <> 'null'::jsonb;
+      -- A private record will be one create. Check its fields together, including
+      -- fields staged earlier, before and after applying this entire batch.
+      for candidate in
+        select p#>>'{change,model_id}' model_id, p#>>'{change,record_id}' record_id,
+          p#>'{canonical,policy_values}' prior_values,
+          jsonb_object_agg(p#>>'{change,field_id}',p#>'{change,value}') patch
+        from jsonb_array_elements(prepared) p where p#>'{canonical,version_id}' = 'null'::jsonb
+        group by 1,2,3
+      loop
+        select jsonb_agg(key) into candidate_fields
+        from jsonb_object_keys(candidate.prior_values || candidate.patch) key;
+        if exists (
+          select 1 from (values (candidate.prior_values), (candidate.prior_values || candidate.patch)) image(vals)
+          where not kernel_policy_record_allowed(policy || '{"draft_context":true}'::jsonb,
+            candidate.model_id, 'create', candidate_fields, image.vals)
+            or not kernel_policy_record_allowed(policy, candidate.model_id, 'read',
+              '["$id","$version"]'::jsonb || candidate_fields, image.vals)
+        )
+        then raise exception 'authorization_denied: private creation edit is not authorized'; end if;
+      end loop;
+    end if;
+    -- Published edits retain the indexed update path. Check field grants once
+    -- per field and record grants only for models with record predicates.
     select jsonb_object_agg(model_id, captured) into grants
     from (
       select model_id, captured || jsonb_build_object('predicates', (
@@ -711,16 +751,16 @@ begin
           where g#>>'{record,kind}' = 'actor_equals_field')) captured
       from (
         select model_id, kernel_policy_capture_grants(policy || '{"draft_context":true}'::jsonb, model_id, 'update') captured
-        from (select distinct p#>>'{change,model_id}' model_id from jsonb_array_elements(prepared) p) models
+        from (select distinct p#>>'{change,model_id}' model_id from jsonb_array_elements(published_edits) p) models
       ) captured_models
     ) models;
     if exists (
       select 1 from (
-        select distinct p#>>'{change,model_id}' model_id, p#>>'{change,field_id}' field_id from jsonb_array_elements(prepared) p
+        select distinct p#>>'{change,model_id}' model_id, p#>>'{change,field_id}' field_id from jsonb_array_elements(published_edits) p
       ) target
       where not kernel_policy_grants_fields_allowed(grants->target.model_id, jsonb_build_array(target.field_id))
     ) or exists (
-      select 1 from jsonb_array_elements(prepared) p
+      select 1 from jsonb_array_elements(published_edits) p
       cross join lateral (select grants->(p#>>'{change,model_id}') captured, jsonb_build_array(p#>>'{change,field_id}') fields) g
       where jsonb_array_length(g.captured->'predicates') > 0
         and (not kernel_policy_grants_record_allowed(g.captured, g.fields, p#>'{canonical,policy_values}')

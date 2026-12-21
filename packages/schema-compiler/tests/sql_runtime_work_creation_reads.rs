@@ -530,3 +530,248 @@ fn bulk_discard_checks_the_creation_and_matching_entries_by_author_and_turn() {
         assert_eq!(stored_work(&mut f), before);
     }
 }
+fn stage_creation_fields(f: &mut Fixture, changes: &[Value]) -> Value {
+    f.work(json!({"operation":"stage","changes":changes}))
+}
+
+fn creation_score_change(record: &str, score: &str) -> Value {
+    json!({"model_id":"item","record_id":record,"field_id":"score",
+        "value":{"type":"number","value":score}})
+}
+
+#[test]
+fn direct_stage_keeps_published_and_private_baselines_in_the_same_batch() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let result = stage_creation_fields(
+        &mut f,
+        &[
+            creation_score_change(RECORD, "12"),
+            creation_score_change(NEW, "8"),
+        ],
+    );
+    assert_ok(&result);
+    let entries = result["data"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{result}");
+    let saved = entries
+        .iter()
+        .find(|entry| entry["record_id"] == RECORD)
+        .unwrap();
+    let private = entries
+        .iter()
+        .find(|entry| entry["record_id"] == NEW)
+        .unwrap();
+    assert_eq!(saved["value"]["value"], "12");
+    assert_eq!(saved["baseline"]["value"], "10");
+    assert!(saved["base_version"].is_string(), "{saved}");
+    assert_eq!(private["value"]["value"], "8");
+    assert_eq!(private.get("baseline"), Some(&Value::Null));
+    assert_eq!(private.get("base_version"), Some(&Value::Null));
+
+    let work = f.work_ref();
+    let filter = json!([{"field":"$id","op":"in","value":[RECORD,NEW]}]);
+    let published = data(&mut f, json!({"where":filter}));
+    assert_eq!(published.as_array().unwrap().len(), 1);
+    assert_eq!(published[0]["values"]["score"]["value"], "10");
+    let working = data(
+        &mut f,
+        json!({"where":filter,"work":work,"order_by":[{"field":"score","direction":"asc"}]}),
+    );
+    assert_eq!(working[0]["record_id"], NEW);
+    assert_eq!(working[0]["values"]["score"]["value"], "8");
+    assert_eq!(working[1]["record_id"], RECORD);
+    assert_eq!(working[1]["values"]["score"]["value"], "12");
+}
+
+#[test]
+fn direct_stage_uses_create_for_private_fields_and_update_for_published_fields() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    for (role, allowed, forbidden) in [("creator", NEW, RECORD), ("drafter", RECORD, NEW)] {
+        f.client
+            .batch_execute("reset session authorization")
+            .unwrap();
+        f.client.execute(
+            "update kernel_actor_membership set role=$1 where principal_name=$2::text::name and actor_id='human'",
+            &[&role, &f.principal],
+        ).unwrap();
+        f.actor("human");
+        assert_ok(&stage_creation_fields(
+            &mut f,
+            &[creation_score_change(allowed, "12")],
+        ));
+        let before = stored_work(&mut f);
+        assert_error(
+            &stage_creation_fields(&mut f, &[creation_score_change(forbidden, "13")]),
+            "authorization_denied",
+        );
+        assert_eq!(stored_work(&mut f), before);
+    }
+}
+
+#[test]
+fn direct_stage_rolls_back_batches_that_hide_a_private_candidate_or_use_invalid_values() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    let before = stored_work(&mut f);
+    let owner_change = json!({"model_id":"item","record_id":NEW,"field_id":"owner",
+        "value":{"type":"text","value":"other"}});
+    assert_error(
+        &stage_creation_fields(
+            &mut f,
+            &[
+                creation_score_change(RECORD, "12"),
+                creation_score_change(NEW, "8"),
+                owner_change,
+            ],
+        ),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+    assert_error(
+        &stage_creation_fields(
+            &mut f,
+            &[
+                creation_score_change(RECORD, "12"),
+                creation_score_change(NEW, "invalid"),
+            ],
+        ),
+        "contract_validation_failed",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn direct_stage_refuses_a_private_uuid_collision_without_updating_the_published_record() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    seed_creation(&mut f, RECORD, fields("human", "77"));
+    let before = stored_work(&mut f);
+    let result = stage_creation_fields(
+        &mut f,
+        &[
+            creation_score_change(NEW, "8"),
+            creation_score_change(RECORD, "12"),
+        ],
+    );
+    assert_eq!(result["ok"], false, "{result}");
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn direct_stage_preserves_the_humans_private_value_for_restore_after_agent_edits() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "8")],
+    ));
+    f.actor("agent");
+    assert_error(
+        &f.work(
+            json!({"operation":"unstage","model_id":"item","record_id":NEW,"field_id":"score"}),
+        ),
+        "authorization_denied",
+    );
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "9")],
+    ));
+    let changed = stage_creation_fields(&mut f, &[creation_score_change(NEW, "11")]);
+    assert_ok(&changed);
+    let entry = &changed["data"]["entries"][0];
+    assert_eq!(entry["author_principal"], f.agent_principal);
+    assert_eq!(entry["value"]["value"], "11");
+    assert_eq!(entry["replaced"]["value"]["value"], "8");
+    assert_eq!(entry["replaced"]["author_principal"], f.principal);
+
+    // Canvas Restore stages the preserved value again as the human.
+    f.actor("human");
+    let restored = stage_creation_fields(
+        &mut f,
+        &[json!({
+            "model_id":"item","record_id":NEW,"field_id":"score","value":entry["replaced"]["value"]
+        })],
+    );
+    assert_ok(&restored);
+    let entry = &restored["data"]["entries"][0];
+    assert_eq!(entry["value"]["value"], "8");
+    assert_eq!(entry["author_kind"], "human");
+    assert_eq!(entry["author_principal"], f.principal);
+    assert_eq!(entry.get("base_version"), Some(&Value::Null));
+    assert!(entry.get("replaced").is_none(), "{entry}");
+}
+
+#[test]
+fn direct_stage_can_fill_then_clear_a_private_field_before_required_fields_are_ready() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, json!({}));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "4")],
+    ));
+    let removed = stage_creation_fields(
+        &mut f,
+        &[json!({"model_id":"item","record_id":NEW,"field_id":"score","value":null})],
+    );
+    assert_ok(&removed);
+    assert_eq!(removed["data"]["entries"], json!([]));
+    assert_eq!(removed["data"]["removed"][0]["field_id"], "score");
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work":work,"where":[{"field":"$id","op":"eq","value":NEW}]}),
+    );
+    assert_eq!(rows[0]["record_id"], NEW);
+    assert_eq!(rows[0]["version_id"], Value::Null);
+    assert_eq!(rows[0]["values"]["score"], Value::Null);
+}
+
+#[test]
+fn direct_stage_requires_access_before_as_well_as_after_an_owner_change() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("other", "9"));
+    let before = stored_work(&mut f);
+    assert_error(
+        &stage_creation_fields(
+            &mut f,
+            &[
+                json!({"model_id":"item","record_id":NEW,"field_id":"owner","value":{"type":"text","value":"human"}}),
+            ],
+        ),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn direct_stage_rechecks_fields_already_on_the_creation_after_grants_change() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let mut candidate = fields("human", "7");
+    candidate["custom_score"] = json!({"type":"number","value":"5"});
+    seed_creation(&mut f, NEW, candidate);
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update kernel_actor_membership set role='creator' where principal_name=$1::text::name and actor_id='human'",
+        &[&f.principal],
+    ).unwrap();
+    f.actor("human");
+    let before = stored_work(&mut f);
+    assert_error(
+        &stage_creation_fields(&mut f, &[creation_score_change(NEW, "8")]),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
