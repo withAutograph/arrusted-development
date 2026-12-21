@@ -1348,3 +1348,261 @@ fn undo_private_archived_custom_field_leaves_the_visible_record() {
     remaining.sort_unstable();
     assert_eq!(remaining, ["owner", "score"]);
 }
+
+fn stage_create_request(record: &str, values: Value, revision: i64, request_id: &str) -> Value {
+    json!({
+        "operation": "stage_create",
+        "model_id": "item",
+        "record_id": record,
+        "values": values,
+        "expected_revision": revision,
+        "request_id": request_id
+    })
+}
+
+#[test]
+fn stage_create_authorizes_the_complete_owner_scoped_image() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let before = stored_work(&mut f);
+    for (request_id, values) in [
+        ("wrong-owner", fields("other", "7")),
+        (
+            "missing-owner",
+            json!({"score":{"type":"number","value":"7"}}),
+        ),
+    ] {
+        assert_error(
+            &f.work(stage_create_request(NEW, values, 1, request_id)),
+            "authorization_denied",
+        );
+        assert_eq!(stored_work(&mut f), before);
+    }
+
+    let result = f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    ));
+    assert_ok(&result);
+    assert_eq!(result["data"], json!({"revision": 2}));
+    let stored = stored_work(&mut f);
+    assert_eq!(stored["changes"], before["changes"]);
+    assert_eq!(stored["creations"].as_array().unwrap().len(), 1);
+    assert_eq!(stored["creations"][0]["author_principal"], f.principal);
+
+    let work = f.work_ref();
+    let filter = json!([{"field":"$id","op":"eq","value":NEW}]);
+    let rows = data(
+        &mut f,
+        json!({"where":filter,"work":work,"select":["$id","$version","owner","score"]}),
+    );
+    assert_eq!(rows[0]["record_id"], NEW);
+    assert_eq!(rows[0].get("version_id"), Some(&Value::Null));
+    assert_eq!(rows[0]["values"]["owner"]["value"], "human");
+    assert_eq!(rows[0]["values"]["score"]["value"], "7");
+    assert_eq!(data(&mut f, json!({"where":filter})), json!([]));
+}
+
+#[test]
+fn stage_create_records_agent_provenance_on_marker_and_fields() {
+    const CREATE_TURN: &str = "00000000-0000-4000-8000-0000000000a1";
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    f.actor("agent");
+    f.client
+        .batch_execute(&format!(
+            "set kernel.actor_kind='agent'; set kernel.turn_id='{CREATE_TURN}'"
+        ))
+        .unwrap();
+    let result = f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "agent-create",
+    ));
+    assert_ok(&result);
+    assert_eq!(result["data"], json!({"revision": 2}));
+
+    f.client
+        .batch_execute("reset kernel.actor_kind; reset kernel.turn_id")
+        .unwrap();
+    let stored = stored_work(&mut f);
+    let marker = &stored["creations"][0];
+    let entries = stored["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    for row in std::iter::once(marker).chain(entries) {
+        assert_eq!(row["record_id"], NEW);
+        assert_eq!(row["source"], "agent");
+        assert_eq!(row["actor_id"], "human");
+        assert_eq!(row["author_kind"], "agent");
+        assert_eq!(row["author_principal"], f.agent_principal);
+        assert_eq!(row["turn_id"], CREATE_TURN);
+    }
+
+    let read = f.work(json!({"operation":"get"}));
+    assert_ok(&read);
+    let overlay = read["data"]["overlay"].as_array().unwrap();
+    assert_eq!(overlay.len(), 2);
+    for entry in overlay {
+        assert_eq!(entry["author_kind"], "agent");
+        assert_eq!(entry["author_principal"], f.agent_principal);
+        assert_eq!(entry.get("base_version"), Some(&Value::Null));
+    }
+}
+
+#[test]
+fn stage_create_retry_returns_the_current_revision_and_preserves_later_edits() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let creation = stage_create_request(NEW, fields("human", "7"), 1, "create-row");
+    assert_ok(&f.work(creation.clone()));
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[creation_score_change(NEW, "8")],
+    ));
+    let edited = stored_work(&mut f);
+
+    let replay = f.work(creation.clone());
+    assert_ok(&replay);
+    assert_eq!(replay["data"], json!({"revision": 3}));
+
+    let mut changed_payload = creation;
+    changed_payload["values"]["score"]["value"] = json!("9");
+    assert_error(&f.work(changed_payload), "idempotency_conflict");
+    assert_error(
+        &f.work(stage_create_request(
+            HIDDEN,
+            fields("human", "6"),
+            2,
+            "stale",
+        )),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), edited);
+}
+
+#[test]
+fn stage_create_allows_accessible_empty_and_incomplete_rows() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, json!({}), 1, "empty")));
+    assert_ok(&f.work(stage_create_request(
+        HIDDEN,
+        json!({"score":{"type":"number","value":"7"}}),
+        2,
+        "incomplete",
+    )));
+
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work":work,"where":[{"field":"$id","op":"in","value":[NEW,HIDDEN]}],
+            "select":["$id","$version","owner","score"]}),
+    );
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let empty = rows.iter().find(|row| row["record_id"] == NEW).unwrap();
+    let incomplete = rows.iter().find(|row| row["record_id"] == HIDDEN).unwrap();
+    assert_eq!(empty.get("version_id"), Some(&Value::Null));
+    assert_eq!(incomplete.get("version_id"), Some(&Value::Null));
+    assert!(empty["values"].get("score").is_none());
+    assert!(incomplete["values"].get("owner").is_none());
+    assert_eq!(incomplete["values"]["score"]["value"], "7");
+}
+
+#[test]
+fn stage_create_rejects_record_collisions_and_malformed_fields_atomically() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    let before = stored_work(&mut f);
+    for (record, request_id) in [(RECORD, "published-id"), (NEW, "private-id")] {
+        let collision = f.work(stage_create_request(
+            record,
+            fields("human", "8"),
+            2,
+            request_id,
+        ));
+        assert_eq!(collision["ok"], false, "{collision}");
+        assert_eq!(stored_work(&mut f), before);
+    }
+    assert_error(
+        &f.work(stage_create_request(
+            HIDDEN,
+            fields("human", "invalid"),
+            2,
+            "bad-score",
+        )),
+        "contract_validation_failed",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
+fn stage_create_links_and_undo_share_the_same_working_records() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let parent = stage_create_request(NEW, fields("human", "7"), 1, "new-parent");
+    assert_ok(&f.work(parent.clone()));
+    let mut child = fields("human", "8");
+    child["parent"] = creation_link(NEW);
+    assert_ok(&f.work(stage_create_request(HIDDEN, child, 2, "new-child")));
+    let work = f.work_ref();
+    let rows = data(
+        &mut f,
+        json!({"work":work,"select":["$id","parent"],
+        "where":[{"field":"$id","op":"eq","value":HIDDEN}]}),
+    );
+    assert_eq!(rows[0]["values"]["parent"], creation_link(NEW));
+    let linked = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 3, "in-use")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), linked);
+    assert_ok(&f.work(undo_creation_request(HIDDEN, 3, "undo-child")));
+    assert_ok(&f.work(undo_creation_request(NEW, 4, "undo-parent")));
+    let cleared = stored_work(&mut f);
+    assert!(cleared["creations"].is_null());
+    assert!(cleared["entries"].is_null());
+    assert_eq!(cleared["changes"], linked["changes"]);
+    let replay = f.work(parent);
+    assert_ok(&replay);
+    assert_eq!(replay["data"], json!({"revision":5}));
+    assert_eq!(stored_work(&mut f), cleared);
+}
+
+#[test]
+fn stage_create_empty_row_still_checks_identity_and_grants() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(stage_create_request(NEW, json!({}), 1, "empty-denied")),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    let Some(mut open) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&open.create());
+    let before = stored_work(&mut open);
+    let collision = open.work(stage_create_request(
+        RECORD,
+        json!({}),
+        1,
+        "empty-collision",
+    ));
+    assert_eq!(collision["ok"], false, "{collision}");
+    assert_eq!(stored_work(&mut open), before);
+}

@@ -277,6 +277,9 @@ begin
       -- Record predicates need a policy image; plain field grants do not.
       cross join lateral (
         select case when $6 is null then null
+          -- Creation has no prior image. The complete set of initial fields
+          -- must satisfy the same predicates as later edits (e.g. owner).
+          when is_new and $13 is not null then $13
           when is_new then (
             select coalesce(jsonb_object_agg(w.field_id,w.value),'{}'::jsonb)
             from work_session_record w
@@ -294,7 +297,8 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' in ('stage','unstage','rule_create','rule_parameters','rule_remove'), false);
+    coalesce(request->>'operation' in ('stage','unstage','stage_create','rule_create','rule_parameters','rule_remove'), false),
+    case when request->>'operation' = 'stage_create' then request->'values' end;
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;

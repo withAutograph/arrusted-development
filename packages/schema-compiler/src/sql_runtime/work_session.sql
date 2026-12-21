@@ -191,7 +191,7 @@ begin
     end if;
     revision := 1;
   else
-    if op in ('stage_delete','unstage_delete','unstage_create') then
+    if op in ('stage_delete','unstage_delete','stage_create','unstage_create') then
       if jsonb_typeof(request->'model_id') is distinct from 'string' or btrim(request->>'model_id') = ''
         or kernel_work_uuid(request->>'record_id') is null then
         raise exception 'contract_validation_failed: model_id and lowercase UUID record_id are required';
@@ -276,9 +276,26 @@ begin
     when 'archive' then
       session := session || jsonb_build_object('status', 'archived');
     when 'unarchive' then session := session || jsonb_build_object('status', 'active');
-    when 'stage', 'unstage' then
+    when 'stage', 'unstage', 'stage_create' then
       if op = 'unstage' then
         patch := jsonb_build_array(jsonb_build_object('model_id', request->'model_id', 'record_id', request->'record_id', 'field_id', request->'field_id'));
+      elsif op = 'stage_create' then
+        if request ? 'as_of' and request->>'as_of' is distinct from session->>'as_of' then
+          raise exception 'contract_validation_failed: creation date must match session as_of';
+        end if;
+        if jsonb_typeof(request->'values') is distinct from 'object' then
+          raise exception 'contract_validation_failed: creation values must be a field map';
+        end if;
+        insert into work_session_creation(app_id, customer_id, session_id, model_id, record_id, as_of,
+          source, actor_id, author_principal, author_kind, turn_id, created_at)
+        values (request->>'app_id', request->>'customer_id', work_id, request->>'model_id',
+          (request->>'record_id')::uuid, stored.as_of, case when agent then 'agent' else 'user' end,
+          actor, session_user::text, case when agent then 'agent' else 'human' end,
+          case when agent then kernel_request_turn_id() end, clock_timestamp())
+        on conflict do nothing;
+        if not found then raise exception 'revision_conflict: record already staged for creation'; end if;
+        select jsonb_agg(jsonb_build_object('model_id', request->>'model_id', 'record_id', request->>'record_id',
+          'field_id', f.key, 'value', f.value)) into patch from jsonb_each(request->'values') f;
       else
         patch := request->'changes';
         if jsonb_typeof(patch) is distinct from 'array' then raise exception 'contract_validation_failed: changes must be an array'; end if;
@@ -327,6 +344,14 @@ begin
         where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
           and w.model_id = request->>'model_id' and w.record_id = kernel_work_uuid(request->>'record_id') and w.field_id = request->>'field_id'
           and (not agent or w.author_kind = 'agent');
+      -- The marker and its initial fields share the session transaction.
+      -- Even a blank row must be new, visible and authorized for creation.
+      elsif op = 'stage_create' and patch is null then
+        perform kernel_work_canonical_map(request, session, jsonb_build_array(jsonb_build_object(
+          'model_id', request->>'model_id', 'record_id', request->>'record_id')));
+        perform kernel_work_check_creation_edit(
+          kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->'policy',
+          request->>'model_id', '{}'::jsonb, '{}'::jsonb);
       else
         -- An agent's staged entries carry its context's turn; human edits none.
         perform kernel_work_stage(request, session, patch, jsonb_build_object(
