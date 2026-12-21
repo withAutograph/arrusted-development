@@ -1777,6 +1777,45 @@ fn save_rejects_blank_and_incomplete_creations_without_clearing_work() {
 }
 
 #[test]
+fn save_rejects_agent_clear_of_the_last_value_without_losing_the_human_edit() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    // No required fields: ordinary missing-field validation cannot catch this.
+    f.client.batch_execute(
+        "reset session authorization;
+         update schema_revision set schema = jsonb_set(schema, '{models,0,fields,0,required}', 'false')",
+    ).unwrap();
+    f.actor("human");
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        json!({"score":{"type":"number","value":"7"}}),
+        1,
+        "initial",
+    )));
+    f.actor("agent");
+    let cleared = stage_creation_fields(
+        &mut f,
+        &[json!({"model_id":"item","record_id":NEW,"field_id":"score","value":null})],
+    );
+    assert_ok(&cleared);
+    assert_eq!(
+        cleared["data"]["entries"][0]["replaced"]["value"]["value"],
+        "7"
+    );
+    f.actor("human");
+    let before = stored_work(&mut f);
+    let result = f.work(save_creations_request(3, "empty-after-clear"));
+    assert_error(&result, "contract_validation_failed");
+    assert!(result["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("empty new records"));
+    assert_eq!(stored_work(&mut f), before);
+}
+
+#[test]
 fn save_rejects_two_way_private_relations_without_clearing_work() {
     let Some(mut f) = Fixture::without_policy() else {
         return;

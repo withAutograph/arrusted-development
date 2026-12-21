@@ -637,7 +637,9 @@ begin
     from jsonb_array_elements(live) e
     left join kernel_work_destinations(schema_json) d
       on d.model_id = e->>'model_id' and d.field_id = e->>'field_id'
-    where e->'base_version' = 'null'::jsonb
+    -- An agent clear can retain a human's previous value for Undo.
+    -- Only current values count toward a nonempty creation.
+    where e->'base_version' = 'null'::jsonb and e->'value' <> 'null'::jsonb
   ), nodes as (
     select source_key, coalesce(jsonb_agg(target_key) filter (where target_key is not null),'[]') targets
     from dependencies group by source_key
