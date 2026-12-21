@@ -151,20 +151,23 @@ begin
   if readable_only then
     target_sql := $sql$
       select kernel_work_uuid(entry->>'record_id') record_id,
+        ((entry->'base_version' = 'null'::jsonb) is true) is_new,
         jsonb_build_array('$id', '$version') || coalesce(jsonb_agg(distinct entry->>'field_id') filter (where entry ? 'field_id'), '[]') fields
-      from jsonb_array_elements($1) entry group by 1
+      from jsonb_array_elements($1) entry group by 1, 2
     $sql$;
     result_sql := $sql$
-      select jsonb_build_object('readable', coalesce(jsonb_agg(entry), '[]'::jsonb)), false
+      select jsonb_build_object('readable', coalesce(jsonb_agg(entry ||
+        case when i.is_new and $7 ? (entry->>'field_id') then '{"gone":"field_archived"}'::jsonb else '{}'::jsonb end), '[]'::jsonb)), false
       from jsonb_array_elements($1) entry
       join record_images i on i.record_id = kernel_work_uuid(entry->>'record_id')
+        and i.is_new = ((entry->'base_version' = 'null'::jsonb) is true)
       where not (i.gone and i.image is null)
         and ($6 is null or kernel_policy_grants_record_allowed($6,
           jsonb_build_array('$id', '$version', entry->>'field_id'), i.policy_values))
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
-      select kernel_work_uuid(entry->>'record_id') record_id,
+      select kernel_work_uuid(entry->>'record_id') record_id, false is_new,
         jsonb_build_array('$id', '$version') || coalesce(jsonb_agg(distinct entry->>'field_id') filter (where entry ? 'field_id'), '[]') fields
       from jsonb_array_elements($1) entry group by 1
     $sql$;
@@ -181,10 +184,10 @@ begin
     $sql$;
   else
     target_sql := $sql$
-      select r.record_id, jsonb_build_array('$id', '$version') || jsonb_agg(r.field_id) fields
+      select r.record_id, r.base_version is null is_new, jsonb_build_array('$id', '$version') || jsonb_agg(r.field_id) fields
       from work_session_record r
       where r.app_id = $2 and r.customer_id = $3 and r.session_id = $9 and r.model_id = $5->>'id'
-      group by r.record_id
+      group by r.record_id, (r.base_version is null)
     $sql$;
     result_sql := $sql$
       select
@@ -206,7 +209,7 @@ begin
           order by r.record_id, r.field_id), '[]'::jsonb),
         coalesce(bool_or(i.denied), false)
       from work_session_record r
-      join record_images i on i.record_id = r.record_id
+      join record_images i on i.record_id = r.record_id and i.is_new = (r.base_version is null)
       cross join lateral (
         select case when i.gone then 'record_gone' when $7 ? r.field_id then 'field_archived' end gone_reason,
           case when i.gone or $7 ? r.field_id then 'null'::jsonb
@@ -245,6 +248,17 @@ begin
         order by (v.effective_end is null or v.effective_end >= $4) desc, v.effective_start desc, cs.applied_order desc, v.id desc
         limit 1
       ) ordinary on true
+      where not t.is_new
+      union all
+      -- Only stored entries can be new. An absent or colliding marker denies
+      -- the entry even when a published row with the same ID is readable.
+      select t.*, '{}'::jsonb record_values, null::uuid live_id, '[]'::jsonb live_custom_fields,
+        n.record_id is null gone, null::jsonb image
+      from targets t
+      left join work_session_creation n on n.app_id=$2 and n.customer_id=$3 and n.session_id=$9
+        and n.model_id=$5->>'id' and n.record_id=t.record_id and n.as_of=$4
+        and not exists (select 1 from %6$I r where r.app_id=$2 and r.customer_id=$3 and r.id=n.record_id%7$s)
+      where t.is_new
     ), record_images as materialized (
       select images.*,
         coalesce(to_jsonb(live_id), image->'id') version_id,
@@ -254,6 +268,11 @@ begin
       -- Record predicates need a policy image; plain field grants do not.
       cross join lateral (
         select case when $6 is null then null
+          when is_new then (
+            select coalesce(jsonb_object_agg(w.field_id,w.value),'{}'::jsonb)
+            from work_session_record w
+            where w.app_id=$2 and w.customer_id=$3 and w.session_id=$9 and w.model_id=$5->>'id'
+              and w.record_id=images.record_id and w.base_version is null and not ($7 ? w.field_id))
           when not gone and $10 then record_values
           else kernel_apply_policy_record_values(
             case when not gone then record_values else kernel_draft_record_values($5, image) end,
@@ -261,7 +280,8 @@ begin
       ) policy
     )
     %5$s
-  $query$, table_name, kernel_draft_model_filter(model, 'v'), values_expression, target_sql, result_sql)
+  $query$, table_name, kernel_draft_model_filter(model, 'v'), values_expression, target_sql, result_sql,
+    kernel_draft_record_table(model), kernel_draft_model_filter(model,'r'))
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets;
@@ -843,9 +863,13 @@ begin
     from jsonb_array_elements(readable) item(e)
   ) ordered
   where ordinal <= page_size;
-  images := kernel_work_canonical_map(request, state, page);
+  -- Private entries have already been authorized against their candidate.
+  -- They have no published predecessor to capture.
+  images := kernel_work_canonical_map(request, state, (
+    select coalesce(jsonb_agg(e), '[]'::jsonb) from jsonb_array_elements(page) e
+    where e->'base_version' <> 'null'::jsonb));
   select coalesce(jsonb_agg(entry
-      || jsonb_build_object('stale', canonical ? 'gone' or canonical->'version_id' is distinct from entry->'base_version',
+      || jsonb_build_object('stale', entry ? 'gone' or canonical ? 'gone' or canonical->'version_id' is distinct from entry->'base_version',
         'current_version', canonical->'version_id',
         'current_value', case when canonical ? 'gone' then 'null'::jsonb else kernel_work_value(canonical, entry->>'field_id') end)
       || case when canonical ? 'gone' then jsonb_build_object('gone', canonical->'gone') else '{}'::jsonb end
@@ -853,7 +877,8 @@ begin
   into annotated
   from (
     select entry, ordinal,
-      kernel_work_canonical_image(images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text), entry) canonical
+      case when entry->'base_version' = 'null'::jsonb then jsonb_build_object('version_id', null)
+        else kernel_work_canonical_image(images->(jsonb_build_array(entry->>'model_id', entry->>'record_id')::text), entry) end canonical
     from jsonb_array_elements(page) with ordinality e(entry, ordinal)
   ) targets;
   return jsonb_build_object('revision', (state->>'revision')::bigint, 'entries', annotated,
