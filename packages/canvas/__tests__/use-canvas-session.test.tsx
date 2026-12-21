@@ -594,6 +594,29 @@ describe("useCanvasSession: staged creations", () => {
     expect(result.current.creations).toHaveLength(1);
   });
 
+  test("Undo waits for a visible incoming link to be removed", async () => {
+    const { client, base, creation, calls } = pendingCreation();
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [
+        {
+          model_id: "m_person",
+          record_id: ids.bo,
+          field_id: "f_manager",
+          value: { type: "relation", value: { type: "record_id", value: creation.record_id } },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, 2" }));
+    const list = within(await screen.findByRole("list", { name: "Pending creations" }));
+    expect(list.getByText(/Remove the unsaved link from .*Manager/u)).toBeVisible();
+    expect(list.getByRole("button", { name: /Undo creation for/u })).toBeDisabled();
+    expect(ops(calls, "unstage_create")).toHaveLength(0);
+  });
+
   test("a Viewer sees the pending creation without an Undo action", async () => {
     const { client } = pendingCreation();
     const user = userEvent.setup();

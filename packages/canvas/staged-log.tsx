@@ -8,6 +8,7 @@ import type {
 import { Button, Modal, Tag, cx, focusRing, useToast } from "@autograph/components";
 import { Undo } from "@autograph/icons";
 import type { CanvasClient } from "./client";
+import { relationKey } from "./record-values";
 import { ImpactStrip } from "./impact-strip";
 import { Provenance, replacedYours, ruleNote } from "./provenance";
 import { useRecordNames as usePublishedRecordNames } from "./record-names";
@@ -25,6 +26,8 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 /** A failed revert as the user reads it; the session was re-read either way. */
 export function revertFailure(outcome: Extract<CanvasOutcome, { ok: false }>): string {
+  if (outcome.code === "revision_conflict" && outcome.message.startsWith("Remove staged links"))
+    return outcome.message;
   if (outcome.code === "revision_conflict")
     return "The session changed while reverting. The log shows it as it is now; try again.";
   if (outcome.code === "outcome_unknown")
@@ -183,6 +186,7 @@ function StagedRecord({
   model,
   record,
   showId,
+  linkedFrom,
   settled,
   focused,
   busy,
@@ -192,6 +196,7 @@ function StagedRecord({
   model: string;
   record: string | undefined;
   showId: boolean;
+  linkedFrom?: string | undefined;
   settled: boolean;
   focused: boolean;
   busy: boolean;
@@ -226,6 +231,9 @@ function StagedRecord({
             As of <time dateTime={change.as_of}>{change.as_of}</time>
           </span>
         </div>
+        {linkedFrom && (
+          <span>Remove the unsaved link from {linkedFrom} before undoing this record.</span>
+        )}
         {deletion?.note ? (
           <span className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
             {deletion?.note}
@@ -240,7 +248,7 @@ function StagedRecord({
       {onUndo === undefined ? null : (
         <Button
           aria-label={`Undo ${deletion ? "deletion" : "creation"} for ${record ?? model} (${change.record_id})`}
-          disabled={busy}
+          disabled={busy || linkedFrom !== undefined}
           intent="ghost"
           leading={<Undo aria-hidden className="size-[var(--size-icon-sm)]" />}
           size="xs"
@@ -306,6 +314,33 @@ export function StagedLog(props: {
   }, [focused, hidden]);
   /** What discarding the agent's changes removes: everything it staged, pulled proposals included. */
   const agentCount = session.entries.filter((entry) => entry.source === "agent").length;
+  // A restored edit can bring back a link too. Only explain visible links.
+  const linkedFrom = new Map<string, string>();
+  if (canDraft && creations.length > 0) {
+    for (const entry of session.entries) {
+      for (const value of [entry.value, entry.replaced?.value]) {
+        if (value?.type !== "relation") continue;
+        const key = relationKey(value.value);
+        const target = names.labels.fieldById(
+          names.labels.modelById(entry.model_id),
+          entry.field_id,
+        )?.target_model;
+        if (
+          !key ||
+          !target ||
+          (target === entry.model_id &&
+            key.value === entry.record_id &&
+            entry.base_version === null)
+        )
+          continue;
+        const label = entryLabel(names, entry);
+        linkedFrom.set(
+          JSON.stringify([target, key.value]),
+          [label.record, label.header].join(" · "),
+        );
+      }
+    }
+  }
   const identifiedCreations = new Set(
     creations
       .filter(
@@ -503,6 +538,7 @@ export function StagedLog(props: {
                     <StagedRecord
                       key={JSON.stringify([model_id, record_id])}
                       change={creation}
+                      linkedFrom={linkedFrom.get(JSON.stringify([model_id, record_id]))}
                       model={model}
                       record={record === model ? "New " + model : record}
                       showId={identifiedCreations.has(JSON.stringify([model_id, record_id]))}
