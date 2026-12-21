@@ -115,6 +115,9 @@ impl Fixture {
             input["authorization"]["grants"].as_array_mut().unwrap().push(json!({"role":"editor","model":"item","operations":["read"],"read_fields":["$id","$version"],"record":{"kind":"all"}}));
         }
         if derived {
+            input["models"][0]["inverse_relations"] =
+                json!([{"id":"children","model":"item","through":"parent"}]);
+            input["authorization"]["grants"][0]["read_relations"] = json!(["children"]);
             input["models"][0]["derived_fields"] = json!([{"id":"double_score","label":"Double score","type":"number",
              "expression":{"type":"add","left":{"type":"field","field":"score"},"right":{"type":"field","field":"score"}}},
              {"id":"parent_score","label":"Parent score","type":"number",
@@ -253,6 +256,9 @@ impl Fixture {
             .as_object_mut()
             .unwrap()
             .extend(patch.as_object().unwrap().clone());
+        if request["kind"] == "aggregate" && patch.get("select").is_none() {
+            request.as_object_mut().unwrap().remove("select");
+        }
         self.call("kernel_data_query", request)
     }
     /// Approves the draft a Save wrote, as the approver's "Save and approve".
