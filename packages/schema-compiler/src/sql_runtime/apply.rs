@@ -2333,6 +2333,7 @@ declare
   existing record;
   change_type jsonb;
   actor_is_bound_agent boolean := false;
+  connected_submission boolean := false;
   allowed_agent_ops jsonb := null;
   write_op text;
   has_mainline_version boolean := false;
@@ -2598,13 +2599,17 @@ begin
     );
   end if;
 
-  -- Only the internal work-session writer constructs this reserved source.
-  -- The public apply entry points still reject marked agent transactions.
-  if actor_is_bound_agent and not coalesce((
-    kernel_request_marked_agent() and source_kind = 'work_session' and request_mode = 'draft'
-    and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null
-  ), false) then
-    if kernel_request_marked_agent() then
+  -- Only the internal session writer can supply this reserved source.
+  -- Receipts handle retries before apply. Never expose a session or grant
+  -- identifier as the public reference of a connected submission.
+  if actor_is_bound_agent then
+    connected_submission := kernel_request_marked_agent() and source_kind = 'work_session'
+      and request_mode = 'draft' and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null;
+    if connected_submission then
+      source_kind := 'agent';
+      source_ref := gen_random_uuid()::text;
+      request := request || jsonb_build_object('source_kind', source_kind, 'source_ref', source_ref);
+    elsif kernel_request_marked_agent() then
       perform kernel_apply_fail(
         'authorization_denied', 'Agent context cannot write canonical data',
         'request', 'agent_canonical_write_forbidden', 'agents stage work-session changes; a human saves'
@@ -2715,6 +2720,13 @@ begin
         end
       );
     end if;
+  end if;
+  if connected_submission then
+    insert into agent_run(app_id, customer_id, run_id, status, schema_revision_id,
+        actor_id, agent_identity_id, execution_profile_id, tool_calls)
+    values(app_id, customer_id, source_ref, 'completed', active_revision,
+        request->>'actor_id', current_setting('kernel.agent_grant_scope'), 'connected_work_session',
+        jsonb_build_array(jsonb_build_object('operation', 'submit_draft', 'turn_id', kernel_request_turn_id())));
   end if;
   if source_kind = 'agent' then
     select schema_revision_id into supplied_revision from agent_run

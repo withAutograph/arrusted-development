@@ -1667,7 +1667,13 @@ begin
       kernel_draft_api.app_id, kernel_draft_api.customer_id, c.id, 'read', policy_snapshot
     ) a
     where c.app_id = kernel_draft_api.app_id and c.customer_id = kernel_draft_api.customer_id
-      and c.source_kind = 'work_session' and c.source_ref = session_key::text
+      and ((c.source_kind = 'work_session' and c.source_ref = session_key::text)
+        or (c.source_kind = 'agent' and c.id in (
+          select (r.value#>>'{change_set,id}')::bigint
+          from work_session s cross join lateral jsonb_each(s.receipts) r
+          where s.app_id = kernel_draft_api.app_id and s.customer_id = kernel_draft_api.customer_id
+            and s.id = session_key and s.owner_id = actor and r.value ? 'submitted_by'
+        )))
       and coalesce((a->>'allowed')::boolean, false);
     return kernel_draft_ok(result);
   end if;

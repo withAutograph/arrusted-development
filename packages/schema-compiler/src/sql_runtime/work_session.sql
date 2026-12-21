@@ -68,7 +68,7 @@ begin
     if not kernel_request_marked_agent() or grant_scope is null then
       raise exception 'authorization_denied: submission requires a connected agent';
     end if;
-    if request ? 'confirmed_stale' then
+    if op = 'submit_draft' and request ? 'confirmed_stale' then
       raise exception 'contract_validation_failed: review changed records before submitting';
     end if;
   end if;

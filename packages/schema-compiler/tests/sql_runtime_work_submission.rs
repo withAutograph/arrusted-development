@@ -115,7 +115,7 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
         json!({"operation":"stage_create","model_id":"item","record_id":new,
         "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2}),
     ));
-    assert_ok(&f.work(json!({"operation":"stage","changes":[{"model_id":"item","record_id":RECORD,
+    assert_ok(&f.work(json!({"operation":"stage","note":"Link new item","changes":[{"model_id":"item","record_id":RECORD,
         "field_id":"parent","value":{"type":"relation","value":{"type":"record_id","value":new}}}]})));
     connect(&mut f, "second");
     assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":4,"request_id":"del"})));
@@ -137,13 +137,41 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
         "authorization_denied",
     );
     f.client.batch_execute("reset session authorization; reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope").unwrap();
-    let result:Value=f.client.query_one("select jsonb_build_array(status,actor_id,threads,(select count(*) from item_version where change_set_id=$1)) from change_set where id=$1",&[&id]).unwrap().get(0);
-    assert_eq!(result, json!(["draft", "human", {}, 3]));
+    let result:Value=f.client.query_one("select jsonb_build_array(status,actor_id,threads,entry_notes,(select count(*) from item_version where change_set_id=$1)) from change_set where id=$1",&[&id]).unwrap().get(0);
+    assert_eq!(
+        result,
+        json!(["draft", "human", {}, {format!("item:{RECORD}:parent"):"Link new item"}, 3])
+    );
     f.actor("human");
     assert_ok(&f.call(
         "kernel_approve_draft_change_set",
         json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
     ));
+    assert_submission_run(&mut f, id);
+}
+
+fn assert_submission_run(f: &mut Fixture, id: i64) {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let row: Value = f.client.query_one(
+        "select jsonb_build_array(c.source_kind, c.actor_id, r.actor_id, r.agent_identity_id,
+             r.execution_profile_id, r.status, r.tool_calls->0->>'operation', r.schema_revision_id=c.schema_revision_id)
+         from change_set c join agent_run r on (c.app_id,c.customer_id,c.source_ref)=(r.app_id,r.customer_id,r.run_id)
+         where c.id=$1", &[&id]).unwrap().get(0);
+    assert_eq!(
+        row,
+        json!([
+            "agent",
+            "human",
+            "human",
+            "first",
+            "connected_work_session",
+            "completed",
+            "submit_draft",
+            true
+        ])
+    );
 }
 
 fn outcome(f: &mut Fixture) -> Value {
@@ -162,6 +190,9 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
     let saved = f.work(submit(2));
     assert_ok(&saved);
     let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    let listed = f.call("kernel_draft_threads", json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"by_session","session_id":f.session_id}));
+    assert_ok(&listed);
+    assert_eq!(listed["data"][0]["id"], id);
     let pending = outcome(&mut f);
     assert_ok(&pending);
     assert_eq!(
@@ -190,6 +221,8 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
     assert_eq!(approved["data"]["change_set_id"], id);
     assert_eq!(approved["data"]["decision_outcome"], "approved");
     assert!(approved["data"]["decided_at"].is_string());
+    assert_submission_run(&mut f, id);
+    connect(&mut f, "first");
     assert_eq!(f.work(submit(2)), saved);
 }
 
@@ -217,26 +250,60 @@ fn a_discard_is_a_decision_and_never_an_invitation_to_resubmit() {
 
 #[test]
 fn submission_requires_a_bound_connection_and_cannot_confirm_stale_work() {
-    let Some(mut f) = Fixture::without_policy() else {
-        return;
-    };
+    for deleted in [false, true] {
+        let Some(mut f) = Fixture::without_policy() else {
+            return;
+        };
+        assert_ok(&f.create());
+        connect(&mut f, "first");
+        stage(&mut f, "15");
+        assert_error(&f.work(submit(1)), "revision_conflict");
+        connect(&mut f, "");
+        assert_error(&f.work(submit(2)), "authorization_denied");
+        f.client
+            .batch_execute("reset kernel.actor_kind; reset kernel.turn_id")
+            .unwrap();
+        let canonical = if deleted {
+            f.call("kernel_apply_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","tombstones_record":true}]}))
+        } else {
+            f.call("kernel_apply_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"11"}}}]}))
+        };
+        assert_ok(&canonical);
+        connect(&mut f, "first");
+        assert_error(&f.work(submit(2)), "stale_base");
+        let mut confirmation = submit(2);
+        confirmation["confirmed_stale"] = json!([]);
+        assert_error(&f.work(confirmation), "contract_validation_failed");
+        let session = f.work(json!({"operation":"get"}));
+        assert_eq!(session["data"]["revision"], 2);
+        assert_eq!(session["data"]["overlay"][0]["value"]["value"], "15");
+    }
+}
+
+#[test]
+fn a_visible_original_does_not_disclose_a_hidden_replacement() {
+    let Some(mut f) = Fixture::new() else { return };
     assert_ok(&f.create());
     connect(&mut f, "first");
     stage(&mut f, "15");
-    assert_error(&f.work(submit(1)), "revision_conflict");
-    connect(&mut f, "");
-    assert_error(&f.work(submit(2)), "authorization_denied");
+    let saved = f.work(submit(2));
+    assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
     f.client
-        .batch_execute("reset kernel.actor_kind; reset kernel.turn_id")
+        .batch_execute(
+            "reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope",
+        )
         .unwrap();
-    let canonical=f.call("kernel_apply_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"11"}}}]}));
-    assert_ok(&canonical);
+    let revised=f.call("kernel_replace_draft_change_set",json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id,"reason":"correct field","replacement":{
+        "actor_id":"human","source_kind":"human","idempotency_key":"different-field","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"rate":{"type":"money_rate","value":{"amount":"200","currency":"USD","period":"annual"}}}}]}}));
+    assert_ok(&revised);
     connect(&mut f, "first");
-    assert_error(&f.work(submit(2)), "stale_base");
-    let mut confirmation = submit(2);
-    confirmation["confirmed_stale"] = json!([]);
-    assert_error(&f.work(confirmation), "contract_validation_failed");
-    let session = f.work(json!({"operation":"get"}));
-    assert_eq!(session["data"]["revision"], 2);
-    assert_eq!(session["data"]["overlay"][0]["value"]["value"], "15");
+    assert_ok(&outcome(&mut f));
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute("update kernel_actor_membership set role='drafter' where principal_name=$1::text::name and actor_id='human'", &[&f.principal]).unwrap();
+    connect(&mut f, "first");
+    assert_ok(&f.work(submit(2)));
+    assert_error(&outcome(&mut f), "authorization_denied");
 }
