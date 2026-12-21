@@ -522,14 +522,13 @@ begin
       -- from the schema because record IDs are unique only within a model.
       if exists (
         select 1 from work_session_record w join kernel_work_destinations(schema_json) d using (model_id, field_id)
-        cross join lateral (values (w.value), (w.replaced->'value')) link(v)
+        cross join lateral (values (w.value), (w.replaced->'value')) staged(value)
+        cross join lateral kernel_work_link_record_ids(staged.value) link(record_id)
         where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
           and d.destination = request->>'model_id'
           and not (w.model_id = request->>'model_id' and w.record_id = (request->>'record_id')::uuid
             and w.base_version is null)
-          and link.v#>>'{value,type}' = 'record_id'
-          and case when pg_input_is_valid(link.v#>>'{value,value}', 'uuid')
-            then (link.v#>>'{value,value}')::uuid end = (request->>'record_id')::uuid
+          and link.record_id = (request->>'record_id')::uuid
       ) then
         raise exception 'revision_conflict: remove staged links to this creation before undoing it';
       end if;

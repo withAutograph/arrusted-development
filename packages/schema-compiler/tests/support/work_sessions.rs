@@ -60,7 +60,10 @@ impl Fixture {
     /// policy, so its sessions Save (Save always drafts).
     #[allow(dead_code)]
     pub fn over_release_bundle(prior: &str) -> Option<Self> {
-        Self::build(false, false, false, false, false, Some(prior))
+        Self::build(false, false, false, false, false, Some(prior), false)
+    }
+    pub fn with_peers() -> Option<Self> {
+        Self::build(false, false, false, false, false, None, true)
     }
     fn with_policy(
         policy: bool,
@@ -76,6 +79,7 @@ impl Fixture {
             predecessor,
             owner_scoped_updates,
             None,
+            false,
         )
     }
     fn build(
@@ -85,6 +89,7 @@ impl Fixture {
         predecessor: bool,
         owner_scoped_updates: bool,
         prior: Option<&str>,
+        peers: bool,
     ) -> Option<Self> {
         let url = std::env::var("KERNEL_TEST_DATABASE_URL").ok()?;
         let mut input = json!({"app_id":APP,"customer_id":CUSTOMER,"version":VERSION,
@@ -103,6 +108,11 @@ impl Fixture {
           {"role":"creator","model":"item","operations":["read","create"],"read_fields":["$id","$version","owner","score"],"write_fields":["owner","score"],
           "record":{"kind":"actor_equals_field","field":"owner"}}]}
         });
+        if peers {
+            input["models"][0]["many_relations"] = json!([
+                {"id":"peers","label":"Peers","target_model":"item"}
+            ]);
+        }
         if owner_scoped_updates {
             input["authorization"]["grants"] = json!([
                 {"role":"editor","model":"item","operations":["read"],

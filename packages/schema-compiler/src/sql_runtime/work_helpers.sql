@@ -11,6 +11,9 @@ create or replace function kernel_work_same_value(a jsonb, b jsonb)
 returns boolean language plpgsql immutable parallel safe as $kernel$
 begin
   if a = b then return true; end if;
+  -- A list starts absent and persists as [] after its first clear.
+  if a = 'null'::jsonb then return b = '{"type":"relation_list","value":[]}'::jsonb; end if;
+  if b = 'null'::jsonb then return a = '{"type":"relation_list","value":[]}'::jsonb; end if;
   if a->>'type' is distinct from b->>'type' then return false; end if;
   if a->>'type' = 'number' then return (a->>'value')::numeric = (b->>'value')::numeric; end if;
   if a->>'type' = 'money_rate' then
@@ -121,6 +124,16 @@ begin
   values_expression := case when model->>'kind' = 'lookup'
     then format('kernel_read_lookup_values(%L::jsonb,live.values,%L::jsonb)', model::text, (fields || predicate_fields)::text)
     else kernel_read_field_values_expression('live', model, fields || predicate_fields) end;
+  -- Stored lists contain UUID strings. Working baselines use the same
+  -- ordered record keys as staged writes, including on conflict checks.
+  if exists (select 1 from jsonb_array_elements(model->'many_relations') r where fields ? (r->>'id')) then
+    values_expression := '(' || values_expression || $lists$) || coalesce((
+      select jsonb_object_agg(rel.key,jsonb_build_object('type','relation_list','value',(
+        select coalesce(jsonb_agg(jsonb_build_object('type','record_id','value',id) order by pos),'[]')
+        from jsonb_array_elements(rel.value) with ordinality ids(id,pos))))
+      from jsonb_each(live.many_relations) rel where t.fields ? rel.key
+    ),'{}'::jsonb)$lists$;
+  end if;
   perform kernel_read_assert_mainline_order(table_name, request->>'app_id', request->>'customer_id');
   -- Archived or inactive custom fields keep their staged entries readable as
   -- gone. A declared field id always means the declared field, never a
@@ -140,7 +153,7 @@ begin
     select 1 from jsonb_array_elements_text(fields) f
     where f not in ('$id', '$version')
       and (exists (select 1 from jsonb_array_elements(coalesce(model->'derived_fields', '[]')) d where d->>'id' = f)
-        or (not exists (select 1 from jsonb_array_elements(model->'fields') d where d->>'id' = f)
+        or (not exists (select 1 from jsonb_array_elements(model->'fields' || coalesce(model->'many_relations', '[]')) d where d->>'id' = f)
           and not exists (
             select 1 from jsonb_array_elements(coalesce(schema_json->'custom_fields', '[]')) d
             where d->>'model_id' = kernel_work_capture.model_id and d->>'field_id' = f
@@ -635,9 +648,27 @@ language sql immutable parallel safe security invoker set search_path from curre
     from jsonb_array_elements(schema_json->'models') m
     cross join lateral jsonb_array_elements(m->'fields') d
     union all
-    select d->>'model_id', d->>'field_id', d->>'target_model_id', 2
+    select m->>'id', d->>'id', d->>'target_model', 2
+    from jsonb_array_elements(schema_json->'models') m
+    cross join lateral jsonb_array_elements(m->'many_relations') d
+    union all
+    select d->>'model_id', d->>'field_id', d->>'target_model_id', 3
     from jsonb_array_elements(schema_json->'custom_fields') d
   ) f order by f.model_id, f.field_id, f.priority
+$kernel$;
+
+-- Only typed record IDs can name a private creation. A value may contain
+-- one key (relation) or an ordered array of keys (relation_list).
+create or replace function kernel_work_link_record_ids(typed_value jsonb)
+returns setof uuid language sql immutable parallel safe security invoker set search_path from current as $kernel$
+  select (key->>'value')::uuid
+  from jsonb_array_elements(case
+    when typed_value->>'type' = 'relation' then jsonb_build_array(typed_value->'value')
+    when typed_value->>'type' = 'relation_list' and jsonb_typeof(typed_value->'value') = 'array'
+      then typed_value->'value'
+    else '[]'::jsonb
+  end) keys(key)
+  where key->>'type' = 'record_id' and pg_input_is_valid(key->>'value', 'uuid')
 $kernel$;
 
 -- Draft apply sees only targets written earlier. Assign one level at a time
@@ -652,12 +683,11 @@ declare
 begin
   with dependencies as (
     select jsonb_build_array(e->>'model_id',e->>'record_id')::text source_key,
-      case when d.destination is not null and e#>>'{value,value,type}' = 'record_id'
-        and pg_input_is_valid(e#>>'{value,value,value}', 'uuid')
-        then jsonb_build_array(d.destination,(e#>>'{value,value,value}')::uuid)::text end target_key
+      case when link.record_id is not null then jsonb_build_array(d.destination,link.record_id)::text end target_key
     from jsonb_array_elements(live) e
     left join kernel_work_destinations(schema_json) d
       on d.model_id = e->>'model_id' and d.field_id = e->>'field_id'
+    left join lateral kernel_work_link_record_ids(e->'value') link(record_id) on d.destination is not null
     -- An agent clear can retain a human's previous value for Undo.
     -- Only current values count toward a nonempty creation.
     where e->'base_version' = 'null'::jsonb and e->'value' <> 'null'::jsonb
@@ -725,7 +755,12 @@ begin
     order by c->>'model_id', c->>'record_id', c->>'field_id', ordinal desc
   ), models as materialized (
     -- Computed once per model, not once per change.
-    select model_id, kernel_derived_environment(schema_json, model_id) environment
+    select model_id, kernel_derived_environment(schema_json, model_id) || coalesce((
+      select jsonb_object_agg(r->>'id', '{"type":"relation_list","source":"relation"}'::jsonb)
+      from jsonb_array_elements(schema_json->'models') m
+      cross join jsonb_array_elements(m->'many_relations') r
+      where m->>'id' = distinct_models.model_id and coalesce(r->>'lifecycle','active') = 'active'
+    ),'{}'::jsonb) environment
     from (select distinct change->>'model_id' model_id from latest) distinct_models
   ), resolved as (
     -- An agent never removes a person's edit: its change back to the
@@ -807,6 +842,16 @@ begin
       and p#>>'{change,value,value,type}' is distinct from 'record_id'
   ) then
     raise exception 'contract_validation_failed: stage relations by immutable record id';
+  end if;
+  -- Working list filters compare text before Save. Keep those keys in
+  -- the same form as the UUIDs stored by apply, with each target once.
+  if exists (
+    select 1 from jsonb_array_elements(prepared) p
+    where p#>>'{field,type}' = 'relation_list' and p#>'{change,value}' <> 'null'::jsonb
+      and (select count(distinct kernel_work_uuid(k->>'value')) <> count(*)
+           from jsonb_array_elements(p#>'{change,value,value}') k)
+  ) then
+    raise exception 'contract_validation_failed: stage relationship lists with distinct lowercase hyphenated record IDs';
   end if;
   if exists (select 1 from jsonb_array_elements(prepared) p where p->'canonical' ? 'gone') then
     raise exception 'record_target_missing: staged target is gone';

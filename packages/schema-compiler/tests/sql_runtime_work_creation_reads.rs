@@ -2119,3 +2119,122 @@ fn save_mixed_create_and_delete_requires_both_and_approves_once() {
     f.approve_saved(&saved);
     assert_eq!(ids(&mut f), [OTHER_RECORD, NEW]);
 }
+
+#[test]
+fn ordered_peer_links_survive_private_staging_save_and_approval() {
+    let Some(mut f) = Fixture::with_peers() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let peers = json!({"type":"relation_list","value":[
+        {"type":"record_id","value":HIDDEN},{"type":"record_id","value":OTHER_RECORD}
+    ]});
+    assert_ok(&f.work(stage_create_request(
+        HIDDEN,
+        fields("human", "8"),
+        1,
+        "target",
+    )));
+    let mut initial = fields("human", "9");
+    initial["peers"] = peers.clone();
+    assert_ok(&f.work(stage_create_request(NEW, initial, 2, "source")));
+    assert_error(
+        &f.work(undo_creation_request(HIDDEN, 3, "in-use")),
+        "revision_conflict",
+    );
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[json!({"model_id":"item","record_id":RECORD,"field_id":"peers","value":peers})],
+    ));
+    let query = json!({"select":["$id","peers"],"where":[{"field":"peers","op":"contains","value":HIDDEN}]});
+    let mut working = query.clone();
+    working["work"] = f.work_ref();
+    let check = |rows: Value| {
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(
+                row["many_relations"]["peers"],
+                json!([HIDDEN, OTHER_RECORD]),
+                "{row}"
+            );
+        }
+    };
+    check(data(&mut f, working));
+    let saved = f.work(save_creations_request(4, "save-links"));
+    assert_ok(&saved);
+    f.approve_saved(&saved);
+    check(data(&mut f, query));
+
+    // A later edit compares against typed keys, not bare stored UUIDs.
+    let change = |value: Value| json!({"model_id":"item","record_id":RECORD,"field_id":"peers","value":value});
+    let previous = stored_work(&mut f);
+    for invalid in [
+        json!({"type":"relation_list","value":[{"type":"external_id","value":"unstable"}]}),
+        json!({"type":"relation_list","value":[{"value":HIDDEN}]}),
+        json!({"type":"relation_list","value":[{"type":"record_id","value":HIDDEN.to_uppercase()}]}),
+        json!({"type":"relation_list","value":[{"type":"record_id","value":HIDDEN},{"type":"record_id","value":HIDDEN}]}),
+        json!({"type":"relation_list","value":[{"type":"record_id","value":"not-a-uuid"}]}),
+        json!({"type":"relation_list","value":[{"type":"record_id"}]}),
+        json!({"type":"relation_list"}),
+        json!({"value":[]}),
+    ] {
+        assert_error(
+            &stage_creation_fields(&mut f, &[change(invalid)]),
+            "contract_validation_failed",
+        );
+        assert_eq!(stored_work(&mut f), previous);
+    }
+    assert_ok(&stage_creation_fields(&mut f, &[change(peers.clone())]));
+    assert_eq!(stored_work(&mut f)["entries"], Value::Null);
+    let clear = stage_creation_fields(&mut f, &[change(Value::Null)]);
+    assert_ok(&clear);
+    assert_eq!(stored_work(&mut f)["entries"][0]["baseline"], peers);
+    let cleared =
+        json!({"select":["$id","peers"],"where":[{"field":"$id","op":"eq","value":RECORD}]});
+    let mut preview = cleared.clone();
+    preview["work"] = f.work_ref();
+    assert_eq!(
+        data(&mut f, preview)[0]["many_relations"]["peers"],
+        json!([])
+    );
+    let saved = f.work(save_creations_request(
+        clear["data"]["revision"].as_i64().unwrap(),
+        "clear-links",
+    ));
+    assert_ok(&saved);
+    f.approve_saved(&saved);
+    assert_eq!(
+        data(&mut f, cleared)[0]["many_relations"]["peers"],
+        json!([])
+    );
+    for value in [Value::Null, json!({"type":"relation_list","value":[]})] {
+        assert_ok(&stage_creation_fields(&mut f, &[change(value)]));
+        assert!(stored_work(&mut f)["entries"].is_null());
+    }
+}
+
+#[test]
+fn undo_keeps_a_target_needed_by_a_restorable_peer_list() {
+    let Some(mut f) = Fixture::with_peers() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, fields("human", "7"), 1, "target")));
+    let change = |keys: &[&str]| {
+        json!({"model_id":"item","record_id":RECORD,"field_id":"peers",
+        "value":{"type":"relation_list","value":keys.iter().map(|id|json!({"type":"record_id","value":id})).collect::<Vec<_>>()}})
+    };
+    assert_ok(&stage_creation_fields(
+        &mut f,
+        &[change(&[OTHER_RECORD, NEW])],
+    ));
+    f.actor("agent");
+    assert_ok(&stage_creation_fields(&mut f, &[change(&[OTHER_RECORD])]));
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(undo_creation_request(NEW, 4, "restorable-peer")),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+}
