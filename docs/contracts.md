@@ -991,6 +991,7 @@ change_set (
   idempotency_key text,
   request_fingerprint text,
   replay_subjects jsonb,                       -- kernel-only identity bindings
+  saved_contributions jsonb,                   -- private authorship for human Save with agent work
   change_type_id text,
   notes text,
   discard_reason text,
@@ -2335,6 +2336,11 @@ Mixed work stays in Unsaved changes for the person to Save. Only when the
 person explicitly asks to submit **everything**, use `whole_session: true`
 on `submit_draft` with a verified `canSubmitWholeSession` grant. Never
 escalate a failed submission automatically. The draft keeps its contributors.
+When a person saves work that includes agent changes, the person remains the
+submitter. The change set retains private authorship for the submitted edits,
+creations and deletions. Whole-session agent submission keeps this evidence
+in its existing run. Neither path records field values or notes in that evidence.
+Older drafts without it have unknown contribution history.
 
 Submitting for Review does not authorize approval. With `canApproveDraft`,
 use `approve_draft` only when instructed to approve that exact

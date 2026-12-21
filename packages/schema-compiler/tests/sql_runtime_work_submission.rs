@@ -326,13 +326,7 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
         return;
     };
     assert_ok(&f.create());
-    stage(&mut f, "12");
-    connect(&mut f, "first");
-    let new = uuid::Uuid::new_v4().to_string();
-    assert_ok(&f.work(json!({"operation":"stage_create","model_id":"item","record_id":new,
-        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2})));
-    connect(&mut f, "second");
-    assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":3,"request_id":"del"})));
+    let new = stage_mixed_contributions(&mut f);
     let mut directed = submit(4);
     directed["whole_session"] = json!(true);
     assert_error(&f.work(directed.clone()), "authorization_denied");
@@ -365,6 +359,21 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
         )
         .unwrap()
         .get(0);
+    assert_contributions(entries, &new);
+}
+
+fn stage_mixed_contributions(f: &mut Fixture) -> String {
+    stage(f, "12");
+    connect(f, "first");
+    let new = uuid::Uuid::new_v4().to_string();
+    assert_ok(&f.work(json!({"operation":"stage_create","model_id":"item","record_id":new,
+        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2})));
+    connect(f, "second");
+    assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":3,"request_id":"del"})));
+    new
+}
+
+fn assert_contributions(entries: Value, new: &str) {
     let list = entries.as_array().unwrap();
     assert!(list.iter().any(|e| e["record_id"] == RECORD
         && e["author_kind"] == "human"
@@ -379,4 +388,41 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
     assert!(list
         .iter()
         .all(|e| e.get("value").is_none() && e.get("author_principal").is_none()));
+}
+
+#[test]
+fn human_save_retains_agent_work_after_retry_and_approval() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let new = stage_mixed_contributions(&mut f);
+    f.client.batch_execute("reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope; reset kernel.agent_submit_draft").unwrap();
+    let save = json!({"operation":"save","request_id":"review","expected_revision":4,
+        "include_creations":true,"include_deletions":true,"expected_change_count":5});
+    let saved = f.work(save.clone());
+    assert_ok(&saved);
+    let id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    assert!(saved["data"]["change_set"]
+        .get("saved_contributions")
+        .is_none());
+    assert_eq!(f.work(save)["data"]["change_set"]["id"], id);
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    ));
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let entries: Value = f
+        .client
+        .query_one(
+            "select saved_contributions from change_set where id=$1
+         and actor_id='human' and source_kind='work_session' and decision_outcome='approved'
+         and decision_agent_run_id is null and not exists (select from agent_run)",
+            &[&id],
+        )
+        .unwrap()
+        .get(0);
+    assert_contributions(entries, &new);
 }
