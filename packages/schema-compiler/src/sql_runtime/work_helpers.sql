@@ -351,7 +351,7 @@ $kernel$;
 -- One stored staged entry (`to_jsonb` of its row) as the wire entry.
 create or replace function kernel_work_entry(stored jsonb)
 returns jsonb language sql immutable parallel safe as $kernel$
-  select stored - array['app_id', 'customer_id', 'session_id']
+  select stored - array['app_id', 'customer_id', 'session_id', 'agent_grant_scope']
     - array_remove(array[
       case when stored->'rule_id' = 'null'::jsonb then 'rule_id' end,
       case when stored->'thread_id' = 'null'::jsonb then 'thread_id' end,
@@ -886,28 +886,29 @@ begin
   -- An entry keeps its first baseline, base version and creation time.
   insert into work_session_record as w (
     app_id, customer_id, session_id, model_id, record_id, field_id, value, baseline, base_version,
-    source, actor_id, author_principal, author_kind, rule_id, thread_id, turn_id, note, created_at, updated_at
+    source, actor_id, author_principal, author_kind, rule_id, thread_id, turn_id, agent_grant_scope, note, created_at, updated_at
   )
   select request->>'app_id', request->>'customer_id', work_id,
     p#>>'{change,model_id}', (p#>>'{change,record_id}')::uuid, p#>>'{change,field_id}', p#>'{change,value}',
     kernel_work_value(p->'canonical', p#>>'{change,field_id}'), (p#>>'{canonical,version_id}')::uuid,
     provenance->>'source', provenance->>'actor_id', provenance->>'author_principal', provenance->>'author_kind',
     output_rule, coalesce(p#>>'{change,thread_id}', provenance->>'thread_id'), (provenance->>'turn_id')::uuid,
-    provenance->>'note', clock_timestamp(), clock_timestamp()
+    provenance->>'agent_grant_scope', provenance->>'note', clock_timestamp(), clock_timestamp()
   from jsonb_array_elements(prepared) p
   where not (p->>'unstage')::boolean
   on conflict (app_id, customer_id, session_id, model_id, record_id, field_id) do update set
     value = excluded.value, source = excluded.source, actor_id = excluded.actor_id,
     author_principal = excluded.author_principal, author_kind = excluded.author_kind,
+    agent_grant_scope = excluded.agent_grant_scope,
     rule_id = excluded.rule_id, thread_id = excluded.thread_id, turn_id = excluded.turn_id, note = excluded.note,
     replaced = case
       when excluded.author_kind = 'human' then null
       when w.author_kind = 'human' then jsonb_build_object('value', w.value, 'author_kind', w.author_kind, 'actor_id', w.actor_id, 'author_principal', w.author_principal)
       else w.replaced end,
     updated_at = excluded.updated_at
-  where (w.value, w.source, w.actor_id, w.author_principal, w.author_kind, w.rule_id, w.thread_id, w.turn_id, w.note)
+  where (w.value, w.source, w.actor_id, w.author_principal, w.author_kind, w.rule_id, w.thread_id, w.turn_id, w.agent_grant_scope, w.note)
     is distinct from (excluded.value, excluded.source, excluded.actor_id, excluded.author_principal,
-      excluded.author_kind, excluded.rule_id, excluded.thread_id, excluded.turn_id, excluded.note);
+      excluded.author_kind, excluded.rule_id, excluded.thread_id, excluded.turn_id, excluded.agent_grant_scope, excluded.note);
 end $kernel$;
 
 -- One page of the session's staged entries in key order (model, record, field),

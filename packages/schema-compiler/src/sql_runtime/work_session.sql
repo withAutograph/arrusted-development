@@ -4,6 +4,7 @@ declare
   op text := request->>'operation';
   actor text;
   agent boolean;
+  agent_grant_scope text;
   schema_json jsonb;
   guard jsonb;
   fingerprint text;
@@ -60,6 +61,9 @@ begin
   -- Trusted membership, never request source, decides human authority; a
   -- context marked as agent is an agent whatever its membership says.
   agent := kernel_request_is_agent(request->>'app_id', request->>'customer_id', actor);
+  if agent and op in ('stage', 'stage_create', 'stage_delete') then
+    agent_grant_scope := nullif(current_setting('kernel.agent_grant_scope', true), '');
+  end if;
   -- An agent may start a session for the person it acts for (owned by that
   -- person, like `git checkout -b`), arrange the canvas and move its as-of
   -- date (an update of layout and as_of only), never retitle or rescope it.
@@ -295,11 +299,11 @@ begin
           raise exception 'contract_validation_failed: retired models cannot accept new records';
         end if;
         insert into work_session_creation(app_id, customer_id, session_id, model_id, record_id, as_of,
-          source, actor_id, author_principal, author_kind, turn_id, created_at)
+          source, actor_id, author_principal, author_kind, turn_id, agent_grant_scope, created_at)
         values (request->>'app_id', request->>'customer_id', work_id, request->>'model_id',
           (request->>'record_id')::uuid, stored.as_of, case when agent then 'agent' else 'user' end,
           actor, session_user::text, case when agent then 'agent' else 'human' end,
-          case when agent then kernel_request_turn_id() end, clock_timestamp())
+          case when agent then kernel_request_turn_id() end, agent_grant_scope, clock_timestamp())
         on conflict do nothing;
         if not found then raise exception 'revision_conflict: record already staged for creation'; end if;
         select jsonb_agg(jsonb_build_object('model_id', request->>'model_id', 'record_id', request->>'record_id',
@@ -343,7 +347,7 @@ begin
         if agent then
           update work_session_record w set value = w.replaced->'value', source = 'user', actor_id = w.replaced->>'actor_id',
             author_principal = coalesce(w.replaced->>'author_principal', w.author_principal), author_kind = 'human',
-            rule_id = null, thread_id = null, turn_id = null, note = null, replaced = null, updated_at = clock_timestamp()
+            rule_id = null, thread_id = null, turn_id = null, agent_grant_scope = null, note = null, replaced = null, updated_at = clock_timestamp()
           where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
             and w.model_id = request->>'model_id' and w.record_id = kernel_work_uuid(request->>'record_id') and w.field_id = request->>'field_id'
             and w.replaced->>'author_kind' = 'human';
@@ -366,6 +370,7 @@ begin
           'source', case when agent then 'agent' else 'user' end, 'actor_id', actor,
           'author_principal', session_user::text, 'author_kind', case when agent then 'agent' else 'human' end,
           'turn_id', case when agent then kernel_request_turn_id() end,
+          'agent_grant_scope', agent_grant_scope,
           'note', nullif(btrim(coalesce(request->>'note', '')), '')), true);
       end if;
     when 'stage_delete' then
@@ -417,14 +422,14 @@ begin
       end if;
       insert into work_session_deletion as d (
         app_id, customer_id, session_id, model_id, record_id, base_version, as_of,
-        source, actor_id, author_principal, author_kind, turn_id, note, created_at, updated_at
+        source, actor_id, author_principal, author_kind, turn_id, agent_grant_scope, note, created_at, updated_at
       )
       values (
         request->>'app_id', request->>'customer_id', work_id,
         request->>'model_id', (request->>'record_id')::uuid, (canonical->>'version_id')::uuid, (session->>'as_of')::date,
         case when agent then 'agent' else 'user' end, actor, session_user::text,
         case when agent then 'agent' else 'human' end,
-        (case when agent then kernel_request_turn_id() end)::uuid,
+        (case when agent then kernel_request_turn_id() end)::uuid, agent_grant_scope,
         nullif(btrim(coalesce(request->>'note', '')), ''),
         clock_timestamp(), clock_timestamp()
       )
@@ -504,7 +509,7 @@ begin
       with updated as (
         update work_session_record w set value = w.replaced->'value', source = 'user', actor_id = w.replaced->>'actor_id',
           author_principal = coalesce(w.replaced->>'author_principal', w.author_principal), author_kind = 'human',
-          rule_id = null, thread_id = null, turn_id = null, note = null, replaced = null, updated_at = clock_timestamp()
+          rule_id = null, thread_id = null, turn_id = null, agent_grant_scope = null, note = null, replaced = null, updated_at = clock_timestamp()
         where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
           and w.author_kind = 'agent' and w.replaced->>'author_kind' = 'human'
           and w.source = request->>'source'
@@ -531,7 +536,7 @@ begin
       with updated as (
         update work_session_record w set value = w.replaced->'value', source = 'user', actor_id = w.replaced->>'actor_id',
           author_principal = coalesce(w.replaced->>'author_principal', w.author_principal), author_kind = 'human',
-          rule_id = null, thread_id = null, turn_id = null, note = null, replaced = null, updated_at = clock_timestamp()
+          rule_id = null, thread_id = null, turn_id = null, agent_grant_scope = null, note = null, replaced = null, updated_at = clock_timestamp()
         where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
           and w.author_kind = 'agent' and w.replaced->>'author_kind' = 'human'
           and w.turn_id = (request->>'turn_id')::uuid
