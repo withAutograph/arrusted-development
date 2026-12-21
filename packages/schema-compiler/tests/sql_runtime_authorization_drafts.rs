@@ -251,6 +251,11 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     assert_ok(&second_draft);
     let second_id = second_draft["data"]["id"].as_i64().unwrap();
 
+    let original = json!({"app_id": APP, "customer_id": CUSTOMER, "operation":"get", "change_set_id":second_id});
+    let pending = f.call("kernel_draft_threads", original.clone());
+    assert_ok(&pending);
+    assert!(pending["data"].get("replaced_by_change_set_id").is_none());
+
     let replaced = f.call(
         "kernel_replace_draft_change_set",
         json!({
@@ -266,7 +271,7 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
                     "model_id": "item",
                     "record_key": {"type": "record_id", "value": RECORD},
                     "effective_start": "2026-01-03",
-                    "values": {"score": {"type": "number", "value": "56"}}
+                    "values": {"rate": {"type":"money_rate","value":{"amount":"200","currency":"USD","period":"annual"}}}
                 }]
             }
         }),
@@ -274,11 +279,32 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     assert_ok(&replaced);
     let replacement_id = replaced["data"]["id"].as_i64().unwrap();
 
+    let linked = f.call("kernel_draft_threads", original.clone());
+    assert_ok(&linked);
+    assert_eq!(linked["data"]["replaced_by_change_set_id"], replacement_id);
+
+    // Creator can still read the original score, but not its replacement rate.
+    f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='creator' where actor_id='human'").unwrap();
+    f.actor("human");
+    let restricted = f.call("kernel_draft_threads", original);
+    assert_ok(&restricted);
+    assert_eq!(restricted["data"]["status"], "discarded");
+    assert!(restricted["data"]
+        .get("replaced_by_change_set_id")
+        .is_none());
+    let successor = json!({
+        "app_id": APP, "customer_id": CUSTOMER, "operation": "get", "change_set_id": replacement_id
+    });
+    assert_error(
+        &f.call("kernel_draft_threads", successor),
+        "authorization_denied",
+    );
+
     // Revoke `human`'s membership -> cannot discard their own draft.
     f.client
         .batch_execute(
             "reset session authorization;
-             update kernel_actor_membership set active = false where actor_id = 'human';",
+             update kernel_actor_membership set role = 'editor', active = false where actor_id = 'human';",
         )
         .unwrap();
     f.actor("human");
