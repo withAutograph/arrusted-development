@@ -3909,7 +3909,8 @@ begin
             where v.app_id=apply_runtime.app_id and v.customer_id=apply_runtime.customer_id
               and v.model_id=apply_runtime.model_id and v.record_id<>apply_runtime.record_id
               and v.stage='mainline' and v.effective_end is null and cs.status='mainline'
-              and cs.applied_order is not null and v.values->field_id->'value'=typed_value->'value'
+              and cs.applied_order is not null and kernel_unique_key(field_type, v.values->field_id->>'value')
+                = kernel_unique_key(field_type, typed_value->>'value')
           ) into unique_conflict;
         else
           query_sql:=format(
@@ -3946,10 +3947,8 @@ begin
               and not exists(
                 select 1 from jsonb_array_elements_text(unique_set) member(field_id)
                 join jsonb_array_elements(model->'fields') member_field(value) on member_field.value->>'id'=member.field_id
-                where case when member_field.value->>'type'='number'
-                  then (v.values->member.field_id->>'value')::numeric is distinct from (snapshot->member.field_id->>'value')::numeric
-                  else v.values->member.field_id->'value' is distinct from snapshot->member.field_id->'value'
-                end
+                where kernel_unique_key(member_field.value->>'type', v.values->member.field_id->>'value')
+                is distinct from kernel_unique_key(member_field.value->>'type', snapshot->member.field_id->>'value')
               )
           ) into unique_conflict;
         else

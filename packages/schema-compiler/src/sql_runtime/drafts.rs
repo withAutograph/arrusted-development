@@ -1081,11 +1081,13 @@ begin
       else 'text'
     end;
     if model->>'kind'='lookup' then
-      execute format(
-        'select %1$s from lookup_version where app_id=$1 and customer_id=$2 and model_id=%2$L and record_id<>$3 and stage=''mainline'' and effective_end is null and %1$s=$4 limit 1',
-        case when field_type='relation' then format('values->%L->''value''->>''value''', field_id) else format('values->%L->>''value''', field_id) end,
-        model->>'id'
-      ) into conflict_value using app_id, customer_id, record_id, value_text;
+      select value_text into conflict_value from lookup_version v
+      where v.app_id=kernel_draft_validate_unique.app_id and v.customer_id=kernel_draft_validate_unique.customer_id
+        and v.model_id=model->>'id' and v.record_id<>kernel_draft_validate_unique.record_id
+        and v.stage='mainline' and v.effective_end is null
+        and kernel_unique_key(field_type, v.values->field_id->>'value')
+          = kernel_unique_key(field_type, row_data->'values'->field_id->>'value')
+      limit 1;
     else
       execute format(
         'select %I::text from %I where app_id=$1 and customer_id=$2 and record_id<>$3 and stage=''mainline'' and effective_end is null and %I = $4::%s limit 1',
@@ -1114,10 +1116,8 @@ begin
           and not exists(
             select 1 from jsonb_array_elements_text(unique_set) member(field_id)
             join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value) on member_field.value->>'id'=member.field_id
-            where case when member_field.value->>'type'='number'
-              then (v.values->member.field_id->>'value')::numeric is distinct from (row_data->'values'->member.field_id->>'value')::numeric
-              else v.values->member.field_id->'value' is distinct from row_data->'values'->member.field_id->'value'
-            end
+            where kernel_unique_key(member_field.value->>'type', v.values->member.field_id->>'value')
+                is distinct from kernel_unique_key(member_field.value->>'type', row_data->'values'->member.field_id->>'value')
           )
       ) into set_conflict;
     else
@@ -1948,15 +1948,14 @@ begin
             where value->'model'->>'id'=peer_model_id and not (value->'row'->>'tombstones_record')::boolean
           ), single_keys as (
             select data, jsonb_build_array(def->>'id') as members,
-              nullif(case when model->>'kind'='lookup' then data->'values'->(def->>'id')
+              nullif(case when model->>'kind'='lookup' then kernel_unique_key(def->>'type', data->'values'->(def->>'id')->>'value')
                 else data->kernel_physical_identifier(def->>'id') end, 'null'::jsonb) as key_value
             from versions cross join jsonb_array_elements(model->'fields') fields(def)
             where coalesce((def->>'is_unique')::boolean,false)
           ), composite_keys as (
             select data, members, (
               select jsonb_agg(
-                case when member_field->>'type'='number' then to_jsonb(member_value::numeric)
-                  else to_jsonb(member_value) end order by ordinal
+                kernel_unique_key(member_field->>'type', member_value) order by ordinal
               )
               from jsonb_array_elements_text(kernel_draft_unique_set_values(model, data, members))
                 with ordinality extracted(member_value, ordinal)
@@ -1995,10 +1994,10 @@ begin
           if other_next_start is not null then continue; end if;
           for field in select value from jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) where coalesce((value->>'is_unique')::boolean,false) loop
             column_name:=kernel_physical_identifier(field->>'id');
-            if (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end) is not null
-              and (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end) <> 'null'::jsonb
-              and (case when model->>'kind'='lookup' then row_data->'values'->(field->>'id') else row_data->column_name end)
-                =(case when model->>'kind'='lookup' then other->'row'->'values'->(field->>'id') else other->'row'->column_name end) then
+            if (case when model->>'kind'='lookup' then
+              kernel_unique_key(field->>'type', row_data->'values'->(field->>'id')->>'value')
+                = kernel_unique_key(field->>'type', other->'row'->'values'->(field->>'id')->>'value')
+            else nullif(row_data->column_name, 'null'::jsonb) = other->'row'->column_name end) then
               value_text:=case
                 when model->>'kind'='lookup' and field->>'type'='relation' then row_data#>>array['values',field->>'id','value','value']
                 when model->>'kind'='lookup' then row_data#>>array['values',field->>'id','value']
@@ -2019,10 +2018,8 @@ begin
                 and not exists(
                   select 1 from jsonb_array_elements_text(unique_set) with ordinality member(field_id, ordinal)
                   join jsonb_array_elements(coalesce(model->'fields','[]'::jsonb)) member_field(value) on member_field.value->>'id'=member.field_id
-                  where case when member_field.value->>'type'='number'
-                    then (set_values->>(member.ordinal::integer - 1))::numeric is distinct from (paired.other_values->>(member.ordinal::integer - 1))::numeric
-                    else (set_values->>(member.ordinal::integer - 1)) is distinct from (paired.other_values->>(member.ordinal::integer - 1))
-                  end
+                  where kernel_unique_key(member_field.value->>'type', set_values->>(member.ordinal::integer - 1))
+                    is distinct from kernel_unique_key(member_field.value->>'type', paired.other_values->>(member.ordinal::integer - 1))
                 )
             ) then
               perform kernel_draft_fail('unique_field_conflict','Unique field value already exists',

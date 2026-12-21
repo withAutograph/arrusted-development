@@ -3,6 +3,10 @@ use super::RuntimeSqlFunction;
 pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
     vec![
         RuntimeSqlFunction {
+            signature: "kernel_unique_key(text,text)",
+            sql: KERNEL_UNIQUE_KEY.trim().to_string(),
+        },
+        RuntimeSqlFunction {
             signature: "kernel_canonical_json(jsonb)",
             sql: KERNEL_CANONICAL_JSON.trim().to_string(),
         },
@@ -28,6 +32,26 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
         },
     ]
 }
+
+// Lookup snapshots preserve submitted spellings. Match the typed columns
+// used by entities without rewriting stored values or conflict details.
+const KERNEL_UNIQUE_KEY: &str = r#"
+create or replace function kernel_unique_key(kind text, scalar text)
+returns jsonb language sql immutable strict parallel safe security invoker
+set search_path = pg_catalog
+as $kernel$
+  select case kind
+    when 'number' then to_jsonb(scalar::numeric)
+    -- Only parse the explicit-offset ISO form accepted by apply. Relative
+    -- inputs such as 'now' must never enter an immutable index expression.
+    when 'datetime' then case
+      when scalar ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+        then to_jsonb(extract(epoch from scalar::timestamptz))
+      else to_jsonb(scalar) end
+    else to_jsonb(scalar)
+  end
+$kernel$;
+"#;
 
 const KERNEL_CANONICAL_JSON: &str = r#"
 create or replace function kernel_canonical_json(value jsonb)

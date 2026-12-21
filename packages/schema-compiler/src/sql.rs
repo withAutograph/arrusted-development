@@ -523,18 +523,15 @@ pub fn render_sql_artifact_bundle(manifest: &SqlArtifactManifest) -> String {
 
     let mut artifacts = manifest.artifacts.iter().collect::<Vec<_>>();
     artifacts.sort_by(|left, right| {
-        install_rank(left.kind)
-            .cmp(&install_rank(right.kind))
-            .then_with(|| {
-                if left.kind == SqlArtifactKind::Function && right.kind == SqlArtifactKind::Function
-                {
-                    function_install_rank(&left.name).cmp(&function_install_rank(&right.name))
-                } else {
-                    left.name
-                        .cmp(&right.name)
-                        .then_with(|| left.sql.cmp(&right.sql))
-                }
-            })
+        install_rank(left).cmp(&install_rank(right)).then_with(|| {
+            if left.kind == SqlArtifactKind::Function && right.kind == SqlArtifactKind::Function {
+                function_install_rank(&left.name).cmp(&function_install_rank(&right.name))
+            } else {
+                left.name
+                    .cmp(&right.name)
+                    .then_with(|| left.sql.cmp(&right.sql))
+            }
+        })
     });
     for artifact in artifacts {
         writeln!(
@@ -1370,6 +1367,85 @@ fn lookup_substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
     }
 }
 
+// Both single and composite lookup constraints use the same typed keys.
+// A same-named 0.2 index would otherwise survive CREATE IF NOT EXISTS.
+// Only replace the exact earlier definition. Leave other drift to validation.
+fn lookup_unique_index(model: &Model, name: &str, ids: &[kernel::FieldId]) -> String {
+    let model_id = quote_literal(model.id.as_str());
+    let mut keys = Vec::new();
+    let mut present = Vec::new();
+    let mut legacy_columns = Vec::new();
+    let mut legacy_present = Vec::new();
+    let mut upgrade = false;
+    for id in ids {
+        let field = model
+            .fields
+            .iter()
+            .find(|f| f.id == *id)
+            .expect("validated unique field");
+        let col = quote_literal(id.as_str());
+        keys.push(match field.field_type {
+            FieldType::Number => format!("(((values->{col})->>'value')::numeric)"),
+            FieldType::Datetime => {
+                format!("kernel_unique_key('datetime', (values->{col})->>'value')")
+            }
+            _ => format!("((values->{col})->'value')"),
+        });
+        present.push(format!("(values->{col})->'value' is not null"));
+
+        // Composite numeric keys already used numeric in 0.2.
+        let legacy = if ids.len() > 1 && field.field_type == FieldType::Number {
+            format!(r#"((("values" -> {col}::text) ->> 'value'::text)::numeric)"#)
+        } else {
+            upgrade |= matches!(field.field_type, FieldType::Number | FieldType::Datetime);
+            format!(r#"(("values" -> {col}::text) -> 'value'::text)"#)
+        };
+        legacy_columns.push(legacy);
+        legacy_present.push(format!(
+            r#"(("values" -> {col}::text) -> 'value'::text) IS NOT NULL"#
+        ));
+    }
+    let replace = if upgrade {
+        let definition = format!(
+            " ON lookup_version USING btree (app_id, customer_id, {}) WHERE model_id = {model_id}::text AND stage = 'mainline'::text AND effective_end IS NULL AND {}",
+            legacy_columns.join(", "), legacy_present.join(" AND ")
+        );
+        format!(
+            "if pg_get_indexdef(to_regclass(format('%I.%I', current_schema(), {name})), 0, true)
+                = 'CREATE UNIQUE INDEX ' || quote_ident({name}) || {definition} then
+              execute format('drop index %I.%I', current_schema(), {name});
+            end if;",
+            name = quote_literal(name),
+            definition = quote_literal(&definition),
+        )
+    } else {
+        String::new()
+    };
+    let keys = keys.join(", ");
+    let filter = format!(
+        "model_id = {model_id} and stage = 'mainline' and effective_end is null and {}",
+        present.join(" and ")
+    );
+    let fields = ids
+        .iter()
+        .map(|id| id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "do $kernel$ declare failing_rows text; begin
+          {replace}
+          create unique index if not exists {index} on lookup_version (app_id, customer_id, {keys}) where {filter};
+        exception when unique_violation then
+          select string_agg(record_id::text, ', ' order by record_id) into failing_rows from (
+            select record_id, count(*) over (partition by app_id, customer_id, {keys}) as duplicates
+            from lookup_version where {filter}
+          ) conflicts where duplicates > 1;
+          raise exception 'Cannot make %.% unique. Give these rows distinct values through ordinary record writes, then retry. Failing rows: %', {model_id}, {fields}, failing_rows;
+        end $kernel$",
+        index=quote_identifier(name), fields=quote_literal(&fields)
+    )
+}
+
 fn lookup_model_artifacts(
     artifacts: &mut Vec<SqlArtifact>,
     model: &Model,
@@ -1403,18 +1479,12 @@ fn lookup_model_artifacts(
             "{}_version_{}_live_unique_idx",
             model.id, field.id
         ));
-        let model_id = quote_literal(model.id.as_str());
-        let field_id = quote_literal(field.id.as_str());
-        push_artifact(artifacts, SqlArtifactKind::Index, &name, format!(
-            "do $kernel$ declare failing_rows text; begin
-              create unique index if not exists {index} on lookup_version (app_id, customer_id, ((values->{field_id})->'value')) where model_id = {model_id} and stage = 'mainline' and effective_end is null and (values->{field_id})->'value' is not null;
-            exception when unique_violation then
-              select string_agg(record_id::text, ', ' order by record_id) into failing_rows from (
-                select record_id, count(*) over (partition by app_id, customer_id, (values->{field_id})->'value') as duplicates
-                from lookup_version where model_id = {model_id} and stage = 'mainline' and effective_end is null and (values->{field_id})->'value' is not null
-              ) conflicts where duplicates > 1;
-              raise exception 'Cannot make %.% unique. Give these rows distinct values through ordinary record writes, then retry. Failing rows: %', {model_id}, {field_id}, failing_rows;
-            end $kernel$", index = quote_identifier(&name)));
+        push_artifact(
+            artifacts,
+            SqlArtifactKind::Index,
+            &name,
+            lookup_unique_index(model, &name, std::slice::from_ref(&field.id)),
+        );
     }
     for set in &model.unique_together {
         let member_columns: Vec<String> = set
@@ -1435,44 +1505,11 @@ fn lookup_model_artifacts(
             version_prefix,
             member_columns.join("_")
         ));
-        let model_id = quote_literal(model.id.as_str());
-        let key_exprs = set
-            .iter()
-            .map(|id| {
-                let is_number = model
-                    .fields
-                    .iter()
-                    .find(|field| field.id == *id)
-                    .is_some_and(|field| matches!(field.field_type, FieldType::Number));
-                if is_number {
-                    format!(
-                        "(((values->{})->>'value')::numeric)",
-                        quote_literal(id.as_str())
-                    )
-                } else {
-                    format!("((values->{})->'value')", quote_literal(id.as_str()))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let not_null = set
-            .iter()
-            .map(|id| {
-                format!(
-                    "(values->{})->'value' is not null",
-                    quote_literal(id.as_str())
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" and ");
         push_artifact(
             artifacts,
             SqlArtifactKind::Index,
             &name,
-            format!(
-                "create unique index if not exists {index} on lookup_version (app_id, customer_id, {key_exprs}) where model_id = {model_id} and stage = 'mainline' and effective_end is null and {not_null}",
-                index = quote_identifier(&name),
-            ),
+            lookup_unique_index(model, &name, set),
         );
     }
     let metadata_expression = model.extensions.record_metadata.as_ref().map_or_else(
@@ -2424,6 +2461,9 @@ declare
   candidate record;
   still_declared boolean;
   existing_definition text;
+  index_prefix text;
+  lookup_suffix text;
+  generated_index boolean;
 begin
   perform set_config('kernel.schema_catalog_read', 'on', true);
 
@@ -2498,6 +2538,7 @@ begin
           else kernel_physical_identifier(model.value->>'id' || '_version') end as table_name,
         case when model.value->>'kind' = 'lookup' then field.value->>'id'
           else kernel_physical_identifier(field.value->>'id') end as field_name,
+        field.value->>'type' as field_type,
         retained, coalesce((field.value->>'is_unique')::boolean, false)
           and (coalesce(model.value->>'kind', 'entity') <> 'lookup'
             or coalesce(field.value->>'lifecycle', 'active') = 'active') as declared_unique
@@ -2506,6 +2547,7 @@ begin
       cross join lateral jsonb_array_elements(model.value->'fields') as field(value)
     )
     select table_name, lookup_id, field_name, bool_or(declared_unique) as was_unique,
+      max(field_type) filter (where declared_unique) as unique_type,
       coalesce(lookup_id || '_version', table_name) || '_' || field_name || '_live_unique_idx' as object_name
     from field_indexes
     group by table_name, lookup_id, field_name
@@ -2529,16 +2571,24 @@ begin
       and i.relkind = 'i' and idx.indisunique
       and idx.indrelid = to_regclass(format('%I.%I', current_schema(), candidate.table_name));
     if not found then continue; end if;
-    if existing_definition = (
-      format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
-        candidate.object_name, current_schema(), candidate.table_name)
-      || case when candidate.lookup_id is null then
-        format('%1$I) WHERE ((stage = ''mainline''::text) AND (effective_end IS NULL) AND (%1$I IS NOT NULL))', candidate.field_name)
-      else
-        format('((("values" -> %1$L::text) -> ''value''::text))) WHERE ((model_id = %2$L::text) AND (stage = ''mainline''::text) AND (effective_end IS NULL) AND ((("values" -> %1$L::text) -> ''value''::text) IS NOT NULL))',
-          candidate.field_name, candidate.lookup_id)
-      end
-    ) then
+    index_prefix := format('CREATE UNIQUE INDEX %I ON %I.%I USING btree (app_id, customer_id, ',
+      candidate.object_name, current_schema(), candidate.table_name);
+    if candidate.lookup_id is null then
+      generated_index := existing_definition = index_prefix ||
+        format('%1$I) WHERE ((stage = ''mainline''::text) AND (effective_end IS NULL) AND (%1$I IS NOT NULL))', candidate.field_name);
+    else
+      -- An upgrade may retire the old JSON index directly, or a later
+      -- revision may retire its typed replacement. Match both exactly.
+      lookup_suffix := format(') WHERE ((model_id = %2$L::text) AND (stage = ''mainline''::text) AND (effective_end IS NULL) AND ((("values" -> %1$L::text) -> ''value''::text) IS NOT NULL))',
+        candidate.field_name, candidate.lookup_id);
+      generated_index := existing_definition = index_prefix ||
+        format('((("values" -> %L::text) -> ''value''::text))', candidate.field_name) || lookup_suffix
+        or existing_definition = index_prefix || case candidate.unique_type
+          when 'number' then format('(((("values" -> %L::text) ->> ''value''::text))::numeric)', candidate.field_name)
+          when 'datetime' then format('kernel_unique_key(''datetime''::text, (("values" -> %L::text) ->> ''value''::text))', candidate.field_name)
+        end || lookup_suffix;
+    end if;
+    if generated_index then
       execute format('drop index %I.%I', current_schema(), candidate.object_name);
     elsif candidate.was_unique then
       raise notice 'Preserved unique index %.% on % because its definition differs from the generated one. Inspect it before relying on duplicate values.',
@@ -4483,17 +4533,19 @@ fn hex_digest(bytes: &[u8]) -> String {
     encoded
 }
 
-fn install_rank(kind: SqlArtifactKind) -> u8 {
-    match kind {
+fn install_rank(artifact: &SqlArtifact) -> u8 {
+    match artifact.kind {
         SqlArtifactKind::Sequence => 0,
         SqlArtifactKind::Table => 1,
         SqlArtifactKind::Column => 2,
         SqlArtifactKind::CheckConstraint => 3,
-        SqlArtifactKind::Index => 4,
-        SqlArtifactKind::ConstraintCatalog | SqlArtifactKind::AuthorizationPolicyCatalog => 6,
-        SqlArtifactKind::ForeignKey => 5,
-        SqlArtifactKind::Function => 7,
-        SqlArtifactKind::Policy => 8,
+        // The datetime lookup index calls this pure function at creation.
+        SqlArtifactKind::Function if artifact.name == "kernel_unique_key(text,text)" => 4,
+        SqlArtifactKind::Index => 5,
+        SqlArtifactKind::ForeignKey => 6,
+        SqlArtifactKind::ConstraintCatalog | SqlArtifactKind::AuthorizationPolicyCatalog => 7,
+        SqlArtifactKind::Function => 8,
+        SqlArtifactKind::Policy => 9,
     }
 }
 

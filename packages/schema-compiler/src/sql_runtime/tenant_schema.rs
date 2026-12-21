@@ -2662,7 +2662,10 @@ begin
         where not version.tombstones_record
           and version.values ? run_preparation.field_id
           and version.values->run_preparation.field_id <> 'null'::jsonb
-        group by version.boundary_date, version.values->run_preparation.field_id
+        group by version.boundary_date, kernel_unique_key(
+          version.values->run_preparation.field_id->>'type',
+          version.values->run_preparation.field_id->>'value'
+        )
         having count(*) > 1
       ) duplicates;
       if invalid_count > 0 then

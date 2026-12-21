@@ -2822,7 +2822,10 @@ begin
         if coalesce((field_value->>'is_unique')::boolean, false) then
           drift := kernel_installer_index_drift('lookup_version',
             kernel_admin_bounded_identifier((model_value->>'id') || '_version_' || (field_value->>'id') || '_live_unique_idx'), true,
-            array['app_id', 'customer_id', format('(("values" -> %L::text) -> ''value''::text)', field_value->>'id')],
+            array['app_id', 'customer_id', case field_value->>'type'
+              when 'number' then format('((("values" -> %L::text) ->> ''value''::text)::numeric)', field_value->>'id')
+              when 'datetime' then format('kernel_unique_key(''datetime''::text, ("values" -> %L::text) ->> ''value''::text)', field_value->>'id')
+              else format('(("values" -> %L::text) -> ''value''::text)', field_value->>'id') end],
             format('model_id = %L::text AND stage = ''mainline''::text AND effective_end IS NULL AND ((values -> %L::text) -> ''value''::text) IS NOT NULL', model_value->>'id', field_value->>'id'));
           if drift is not null then return drift; end if;
         end if;
@@ -2840,6 +2843,8 @@ begin
           array['app_id', 'customer_id'] || array(
             select case when member_field.value->>'type' = 'number'
               then format('((("values" -> %L::text) ->> ''value''::text)::numeric)', member.field_id)
+              when member_field.value->>'type'='datetime'
+              then format('kernel_unique_key(''datetime''::text, ("values" -> %L::text) ->> ''value''::text)', member.field_id)
               else format('(("values" -> %L::text) -> ''value''::text)', member.field_id)
             end
             from jsonb_array_elements_text(unique_field_set) with ordinality as member(field_id, ordinal)
