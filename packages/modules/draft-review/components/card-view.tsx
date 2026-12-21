@@ -162,7 +162,10 @@ function RecordedDecision({
   if (!outcome || !Number.isFinite(time)) return null;
   return (
     <div data-recorded-decision style={DECISION_STYLE}>
-      <span>{displayName ? `${outcome} by ${displayName}` : outcome}</span>
+      <span>
+        {displayName ? `${outcome} by ${displayName}` : outcome}
+        {actorId && decision.agent_run_id ? " via agent" : null}
+      </span>
       <span aria-hidden="true">·</span>
       <time dateTime={decision.decided_at}>{historyTimeFormat.format(time)}</time>
     </div>
