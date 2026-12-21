@@ -52,13 +52,16 @@ import {
 } from "./agent-authorization-writes";
 import {
   AGENT_ACCESS_TOKEN_SECONDS,
+  AGENT_DRAFT_APPROVAL_SCOPE,
   AGENT_DRAFT_SUBMISSION_SCOPE,
   AGENT_GRANT_CONSENT_PAGE,
   AGENT_GRANT_LOGIN_PAGE,
   AGENT_GRANT_ORGANIZATION_PAGE,
   AGENT_GRANT_SCOPE,
   AGENT_GRANT_SCOPES,
+  AGENT_OPTIONAL_SCOPES,
   AGENT_REFRESH_TOKEN_SECONDS,
+  AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
   CANVAS_CLIENT_ID,
   CANVAS_DEVICE_CODE_SECONDS,
   CANVAS_DEVICE_PAGE,
@@ -433,16 +436,21 @@ async function withdrawIssuedTokens(
 /**
  * Each client gets only its own scope: the canvas client only `canvas` (and
  * its refresh), always as a bound JWT; every other client never `canvas`.
- * The claims gate refuses the same on issuance; this holds it for the token
- * response as released, opaque tokens included.
+ * Instructed actions also need an app-bound grant. Check the response here
+ * because opaque tokens do not pass through the JWT claims gate.
  */
-function scopeAllowed(clientId: unknown, response: Record<string, unknown>): boolean {
-  const scopes = typeof response.scope === "string" ? response.scope.split(" ") : [];
-  if (clientId !== CANVAS_CLIENT_ID) return !scopes.includes(CANVAS_GRANT_SCOPE);
+function scopeAllowed(clientId: unknown, scope: unknown, bound: boolean): boolean {
+  const scopes = typeof scope === "string" ? scope.split(" ") : [];
+  if (clientId !== CANVAS_CLIENT_ID) {
+    const needsAppGrant =
+      scopes.includes(AGENT_WHOLE_SESSION_SUBMISSION_SCOPE) ||
+      scopes.includes(AGENT_DRAFT_APPROVAL_SCOPE);
+    return !scopes.includes(CANVAS_GRANT_SCOPE) && (!needsAppGrant || bound);
+  }
   return (
     scopes.includes(CANVAS_GRANT_SCOPE) &&
     scopes.every((scope) => (CANVAS_GRANT_SCOPES as readonly string[]).includes(scope)) &&
-    typeof accessTokenClaims(response.access_token).grant === "string"
+    bound
   );
 }
 
@@ -674,7 +682,7 @@ function agentGrantOrganizationPlugin(
       before: [
         {
           // The provider defaults an omitted scope to all registered client
-          // capabilities. Submitting a draft requires an explicit request.
+          // capabilities. Submitting or approving a draft requires an explicit request.
           matcher: (ctx) => ctx.path === "/oauth2/authorize",
           handler: createAuthMiddleware(async (ctx) => {
             const request = ctx.method === "POST" ? ctx.body : ctx.query;
@@ -942,7 +950,7 @@ function agentGrantOrganizationPlugin(
             const body = (ctx.body ?? {}) as { grant_type?: unknown; client_id?: unknown };
             const claims = accessTokenClaims(returned.access_token);
             const clientId = claims.azp ?? claims.client_id ?? body.client_id;
-            if (!scopeAllowed(clientId, returned))
+            if (!scopeAllowed(clientId, returned.scope, typeof claims.grant === "string"))
               await withdrawIssuedTokens(
                 ctx,
                 config,
@@ -1005,7 +1013,7 @@ function agentGrantOrganizationPlugin(
           if (appId === null) throw new APIError("BAD_REQUEST", { error: "invalid_target" });
           const parameters = new URLSearchParams(query);
           const scopes = parameters.get("scope")?.split(" ") ?? [];
-          requireSubmissionBaseScope(scopes);
+          requireAgentScopeDependencies(scopes);
           const session = ctx.context.session!;
           const organizations = await eligibleOrganizations(config, {
             userId: session.user.id,
@@ -1036,6 +1044,8 @@ function agentGrantOrganizationPlugin(
             organizations,
             picked,
             requestsDraftSubmission: scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE),
+            requestsWholeSessionSubmission: scopes.includes(AGENT_WHOLE_SESSION_SUBMISSION_SCOPE),
+            requestsDraftApproval: scopes.includes(AGENT_DRAFT_APPROVAL_SCOPE),
           });
         },
       ),
@@ -1189,11 +1199,18 @@ async function pickedOrganization(
     : null;
 }
 
-function requireSubmissionBaseScope(scopes: readonly string[]): void {
-  if (scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE) && !scopes.includes(AGENT_GRANT_SCOPE)) {
+const agentScopeDependencies = [
+  [AGENT_DRAFT_SUBMISSION_SCOPE, AGENT_GRANT_SCOPE],
+  [AGENT_WHOLE_SESSION_SUBMISSION_SCOPE, AGENT_DRAFT_SUBMISSION_SCOPE],
+  [AGENT_DRAFT_APPROVAL_SCOPE, AGENT_GRANT_SCOPE],
+] as const;
+
+function requireAgentScopeDependencies(scopes: readonly string[]): void {
+  for (const [scope, required] of agentScopeDependencies) {
+    if (!scopes.includes(scope) || scopes.includes(required)) continue;
     throw new APIError("BAD_REQUEST", {
       error: "invalid_scope",
-      error_description: `The ${AGENT_DRAFT_SUBMISSION_SCOPE} scope requires ${AGENT_GRANT_SCOPE}.`,
+      error_description: `The ${scope} scope requires ${required}.`,
     });
   }
 }
@@ -1247,11 +1264,12 @@ function agentGrantClaims(config: AgentGrantConfig): OAuthProviderExtension {
             resources.length === 1 ? canvasResourceAppId(config.publicOrigin, resources[0]!) : null;
           reference = parseCanvasGrantReference(bound);
         } else {
-          requireSubmissionBaseScope(scopes);
+          requireAgentScopeDependencies(scopes);
           const appIds = resources.map((resource) =>
             agentResourceAppId(config.publicOrigin, resource),
           );
-          if (appIds.length === 0 && !scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE)) return {};
+          if (appIds.length === 0 && !AGENT_OPTIONAL_SCOPES.some((scope) => scopes.includes(scope)))
+            return {};
           appId = appIds.length === 1 ? appIds[0] : null;
           reference = parseAgentGrantReference(bound);
         }
@@ -1299,7 +1317,7 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
       name: appId,
       // `offline_access` must stay in the token's scopes: the refresh token
       // inherits them, and only an `offline_access` refresh token rotates.
-      allowedScopes: [...AGENT_GRANT_SCOPES, AGENT_DRAFT_SUBMISSION_SCOPE],
+      allowedScopes: [...AGENT_GRANT_SCOPES, ...AGENT_OPTIONAL_SCOPES],
       accessTokenTtl: AGENT_ACCESS_TOKEN_SECONDS,
     },
     {
@@ -1313,11 +1331,9 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
   return {
     loginPage: AGENT_GRANT_LOGIN_PAGE,
     consentPage: AGENT_GRANT_CONSENT_PAGE,
-    scopes: [
-      ...new Set([...AGENT_GRANT_SCOPES, AGENT_DRAFT_SUBMISSION_SCOPE, ...CANVAS_GRANT_SCOPES]),
-    ],
+    scopes: [...new Set([...AGENT_GRANT_SCOPES, ...AGENT_OPTIONAL_SCOPES, ...CANVAS_GRANT_SCOPES])],
     clientRegistrationDefaultScopes: [...AGENT_GRANT_SCOPES],
-    clientRegistrationAllowedScopes: [AGENT_DRAFT_SUBMISSION_SCOPE],
+    clientRegistrationAllowedScopes: [...AGENT_OPTIONAL_SCOPES],
     resources,
     // The configured list is the source of truth for enrolled apps.
     resourceSeedMode: "overwrite" as const,
@@ -1349,7 +1365,7 @@ function providerOptions(config: AgentGrantConfig, context: { current?: PluginCo
         user: { id: string };
         scopes: readonly string[];
       }) => {
-        requireSubmissionBaseScope(scopes);
+        requireAgentScopeDependencies(scopes);
         const picked = await pickedOrganization(config, context, session.id, user.id);
         if (picked === null)
           throw new APIError("BAD_REQUEST", {
@@ -1436,6 +1452,10 @@ export type GrantContext = {
   clientId: string;
   /** Present only when the token and its current consent both grant draft submission. */
   canSubmitDraft?: true;
+  /** Present only when both grant whole-session submission. */
+  canSubmitWholeSession?: true;
+  /** Present only when both grant draft approval. */
+  canApproveDraft?: true;
 };
 
 const invalidToken = (message = "The access token is not valid.") =>
@@ -1598,10 +1618,9 @@ export async function requireGrantContext(
     });
     if (grants.length === 0) throw noAccess("An active app role is required.");
   }
-  const canSubmitDraft =
-    input.kind === "work_session" &&
-    scopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE) &&
-    consentScopes.includes(AGENT_DRAFT_SUBMISSION_SCOPE);
+  const hasAgentScope = (scope: string) =>
+    input.kind === "work_session" && scopes.includes(scope) && consentScopes.includes(scope);
+  const canSubmitDraft = hasAgentScope(AGENT_DRAFT_SUBMISSION_SCOPE);
   return Object.freeze({
     kind: input.kind,
     actor: Object.freeze({ actorId: userId }),
@@ -1611,5 +1630,9 @@ export async function requireGrantContext(
     grantId,
     clientId,
     ...(canSubmitDraft ? { canSubmitDraft: true as const } : {}),
+    ...(canSubmitDraft && hasAgentScope(AGENT_WHOLE_SESSION_SUBMISSION_SCOPE)
+      ? { canSubmitWholeSession: true as const }
+      : {}),
+    ...(hasAgentScope(AGENT_DRAFT_APPROVAL_SCOPE) ? { canApproveDraft: true as const } : {}),
   });
 }

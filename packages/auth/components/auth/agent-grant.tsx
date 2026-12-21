@@ -25,6 +25,8 @@ type GrantContext = {
   organizations: { id: string; name: string }[];
   picked: { id: string; name: string } | null;
   requestsDraftSubmission: boolean;
+  requestsWholeSessionSubmission: boolean;
+  requestsDraftApproval: boolean;
 };
 
 export type AgentGrantStep = "organization" | "consent";
@@ -179,16 +181,21 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                   {context.requestsDraftSubmission ? (
                     <li>Submit its own staged changes for Review and check the outcome</li>
                   ) : null}
+                  {context.requestsWholeSessionSubmission ? (
+                    <li>Send all staged changes in a session to Review when you ask</li>
+                  ) : null}
+                  {context.requestsDraftApproval ? (
+                    <li>
+                      Approve and apply a specific draft when you ask, if you have permission to
+                      approve it
+                    </li>
+                  ) : null}
                 </ul>
               </div>
               <div className="text-sm">
                 <p className="font-medium">It may not</p>
                 <ul className="list-disc pl-5">
-                  <li>
-                    {context.requestsDraftSubmission
-                      ? "Save changes directly, publish or approve changes"
-                      : "Save, publish or approve changes"}
-                  </li>
+                  {!context.requestsDraftApproval ? <li>Approve drafts</li> : null}
                   {AGENT_GRANT_DENIED.map((item) => (
                     <li key={item}>{item}</li>
                   ))}

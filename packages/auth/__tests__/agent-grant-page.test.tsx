@@ -12,7 +12,13 @@ const context = (picked: { id: string; name: string } | null) => ({
   ],
   picked,
   requestsDraftSubmission: false,
+  requestsWholeSessionSubmission: false,
+  requestsDraftApproval: false,
 });
+
+const wholeSessionAction = "Send all staged changes in a session to Review when you ask";
+const approvalAction =
+  "Approve and apply a specific draft when you ask, if you have permission to approve it";
 
 describe("agent grant consent page", () => {
   const assign = vi.fn();
@@ -49,8 +55,11 @@ describe("agent grant consent page", () => {
     expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(
       false,
     );
-    expect(screen.getByText("Save, publish or approve changes")).toBeTruthy();
+    expect(screen.getByText("Approve drafts")).toBeTruthy();
+    expect(screen.getByText("Write records directly")).toBeTruthy();
     expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
+    expect(screen.queryByText(wholeSessionAction)).toBeNull();
+    expect(screen.queryByText(approvalAction)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
 
@@ -60,8 +69,31 @@ describe("agent grant consent page", () => {
     expect(
       await screen.findByText("Submit its own staged changes for Review and check the outcome"),
     ).toBeTruthy();
-    expect(screen.getByText("Save changes directly, publish or approve changes")).toBeTruthy();
-    expect(screen.getByText("Write canonical records")).toBeTruthy();
+    expect(screen.getByText("Approve drafts")).toBeTruthy();
+    expect(screen.queryByText(wholeSessionAction)).toBeNull();
+    expect(screen.queryByText(approvalAction)).toBeNull();
+  });
+
+  it("explains that whole-session submission sends work to Review", async () => {
+    respond({
+      ...context({ id: "org-a", name: "Org A" }),
+      requestsDraftSubmission: true,
+      requestsWholeSessionSubmission: true,
+    });
+    render(<AgentGrantPage step="consent" />);
+    expect(await screen.findByText(wholeSessionAction)).toBeTruthy();
+    expect(screen.getByText("Approve drafts")).toBeTruthy();
+    expect(screen.queryByText(approvalAction)).toBeNull();
+  });
+
+  it("explains instructed approval without implying any submission authority", async () => {
+    respond({ ...context({ id: "org-a", name: "Org A" }), requestsDraftApproval: true });
+    render(<AgentGrantPage step="consent" />);
+    expect(await screen.findByText(approvalAction)).toBeTruthy();
+    expect(screen.getByText("Write records directly")).toBeTruthy();
+    expect(screen.queryByText("Approve drafts")).toBeNull();
+    expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
+    expect(screen.queryByText(wholeSessionAction)).toBeNull();
   });
 
   it("names the app and the next step when no organization gives access", async () => {

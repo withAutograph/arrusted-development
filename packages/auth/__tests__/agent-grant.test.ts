@@ -14,7 +14,12 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { createAgentGrantPlugins } from "../agent-grant";
-import { AGENT_DRAFT_SUBMISSION_SCOPE, agentResourceMetadata } from "../agent-grant-policy";
+import {
+  AGENT_DRAFT_APPROVAL_SCOPE,
+  AGENT_DRAFT_SUBMISSION_SCOPE,
+  AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
+  agentResourceMetadata,
+} from "../agent-grant-policy";
 import { emptySetAdapter } from "../empty-set-adapter";
 import { createSingleOrganizationAuth } from "../single-organization";
 import {
@@ -127,11 +132,19 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect(res.json?.registration_endpoint).toBe(`${ORIGIN}/api/auth/oauth2/register`);
     expect(res.json?.code_challenge_methods_supported).toContain("S256");
     expect(res.json?.scopes_supported).toEqual(
-      expect.arrayContaining(["work_session", "offline_access", AGENT_DRAFT_SUBMISSION_SCOPE]),
+      expect.arrayContaining([
+        "work_session",
+        "offline_access",
+        AGENT_DRAFT_SUBMISSION_SCOPE,
+        AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
+        AGENT_DRAFT_APPROVAL_SCOPE,
+      ]),
     );
     expect(agentResourceMetadata(ORIGIN, APP).scopes_supported).toEqual([
       "work_session",
       AGENT_DRAFT_SUBMISSION_SCOPE,
+      AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
+      AGENT_DRAFT_APPROVAL_SCOPE,
     ]);
   });
 
@@ -221,6 +234,133 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect(form.token?.response.status, form.token?.text).toBe(200);
     const formAccess = String(form.token?.json?.access_token);
     expect((await identity.grant(formAccess, "work_session")).canSubmitDraft).toBeUndefined();
+  });
+
+  test("whole-session submission and draft approval narrow independently in the live grant", async () => {
+    const { r, cookie, identity } = await createHarness();
+    const registration = await register(r);
+    expect(registration.response.status, registration.text).toBe(201);
+    const request = {
+      cookie,
+      clientId: String(registration.json?.client_id),
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    };
+    const baseScope = "work_session offline_access";
+    const submissionScope = `${baseScope} ${AGENT_DRAFT_SUBMISSION_SCOPE} ${AGENT_WHOLE_SESSION_SUBMISSION_SCOPE}`;
+    const approvalScope = `${baseScope} ${AGENT_DRAFT_APPROVAL_SCOPE}`;
+
+    const base = await authorize(r, { ...request, scope: null });
+    expect(base.token?.response.status, base.token?.text).toBe(200);
+    expect(base.token?.json?.scope).toBe(baseScope);
+    expect(base.context.json).toMatchObject({
+      requestsWholeSessionSubmission: false,
+      requestsDraftApproval: false,
+    });
+
+    const both = await authorize(r, {
+      ...request,
+      scope: `${submissionScope} ${AGENT_DRAFT_APPROVAL_SCOPE}`,
+    });
+    expect(both.next).toContain("/auth/oauth/consent");
+    expect(both.context.json).toMatchObject({
+      requestsWholeSessionSubmission: true,
+      requestsDraftApproval: true,
+    });
+    expect(both.token?.response.status, both.token?.text).toBe(200);
+    const bothAccess = String(both.token?.json?.access_token);
+    const fullGrant = await identity.grant(bothAccess, "work_session");
+    expect(fullGrant).toMatchObject({
+      canSubmitDraft: true,
+      canSubmitWholeSession: true,
+      canApproveDraft: true,
+    });
+    const baseGrant = await identity.grant(String(base.token?.json?.access_token), "work_session");
+    expect(baseGrant.canSubmitWholeSession).toBeUndefined();
+    expect(baseGrant.canApproveDraft).toBeUndefined();
+
+    const submission = await authorize(r, {
+      ...request,
+      scope: submissionScope,
+      promptConsent: true,
+    });
+    expect(submission.token?.response.status, submission.token?.text).toBe(200);
+    const submissionAccess = String(submission.token?.json?.access_token);
+    const narrowSubmission = await identity.grant(bothAccess, "work_session");
+    expect(narrowSubmission).toMatchObject({
+      grantId: fullGrant.grantId,
+      grants: fullGrant.grants,
+      canSubmitDraft: true,
+      canSubmitWholeSession: true,
+    });
+    expect(narrowSubmission.canApproveDraft).toBeUndefined();
+
+    const approval = await authorize(r, { ...request, scope: approvalScope });
+    expect(approval.next).toContain("/auth/oauth/consent");
+    expect(approval.context.json).toMatchObject({
+      requestsDraftSubmission: false,
+      requestsWholeSessionSubmission: false,
+      requestsDraftApproval: true,
+    });
+    expect(approval.token?.response.status, approval.token?.text).toBe(200);
+    for (const token of [bothAccess, String(approval.token?.json?.access_token)]) {
+      const narrowApproval = await identity.grant(token, "work_session");
+      expect(narrowApproval).toMatchObject({
+        grantId: fullGrant.grantId,
+        grants: fullGrant.grants,
+        canApproveDraft: true,
+      });
+      expect(narrowApproval.canSubmitDraft).toBeUndefined();
+      expect(narrowApproval.canSubmitWholeSession).toBeUndefined();
+    }
+    expect(
+      (await identity.grant(submissionAccess, "work_session")).canApproveDraft,
+    ).toBeUndefined();
+  });
+
+  test("new actions require their base scopes and registrations that support them", async () => {
+    const { r, cookie, identity, pool } = await createHarness();
+    const legacyScopes = ["work_session", "offline_access", AGENT_DRAFT_SUBMISSION_SCOPE];
+    const legacy = await register(r);
+    const legacyRequest = {
+      cookie,
+      clientId: String(legacy.json?.client_id),
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    };
+    expect(legacy.response.status, legacy.text).toBe(201);
+    await pool.query('update "oauthClient" set "scopes" = $1::jsonb where "clientId" = $2', [
+      JSON.stringify(legacyScopes),
+      legacyRequest.clientId,
+    ]);
+    const existing = await authorize(r, { ...legacyRequest, scope: legacyScopes.join(" ") });
+    expect(existing.token?.response.status, existing.token?.text).toBe(200);
+    const existingAccess = String(existing.token?.json?.access_token);
+    for (const scope of [AGENT_WHOLE_SESSION_SUBMISSION_SCOPE, AGENT_DRAFT_APPROVAL_SCOPE]) {
+      const upgrade = await authorize(r, {
+        ...legacyRequest,
+        scope: [...legacyScopes, scope].join(" "),
+      });
+      expect(new URL(upgrade.organizationPage).searchParams.get("error")).toBe("invalid_scope");
+      expect(upgrade.token).toBeNull();
+    }
+    const existingGrant = await identity.grant(existingAccess, "work_session");
+    expect(existingGrant.canSubmitDraft).toBe(true);
+    expect(existingGrant.canSubmitWholeSession).toBeUndefined();
+    expect(existingGrant.canApproveDraft).toBeUndefined();
+
+    const registration = await register(r);
+    expect(registration.response.status, registration.text).toBe(201);
+    const request = { ...legacyRequest, clientId: String(registration.json?.client_id) };
+    for (const scope of [
+      `work_session ${AGENT_WHOLE_SESSION_SUBMISSION_SCOPE}`,
+      `${AGENT_DRAFT_SUBMISSION_SCOPE} ${AGENT_WHOLE_SESSION_SUBMISSION_SCOPE}`,
+      AGENT_DRAFT_APPROVAL_SCOPE,
+    ]) {
+      const invalid = await authorize(r, { ...request, scope });
+      expect(invalid.context.json?.error).toBe("invalid_scope");
+      expect(invalid.token).toBeNull();
+    }
   });
 
   test("registration admits public clients only and strips privileged fields", async () => {
