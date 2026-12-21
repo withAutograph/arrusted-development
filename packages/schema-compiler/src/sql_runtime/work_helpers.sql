@@ -167,7 +167,7 @@ begin
     $sql$;
   elsif targets is not null then
     target_sql := $sql$
-      -- Only direct stage can edit a private record here. A stored marker,
+      -- Only direct field edits and Undo can change a private record here. A stored marker,
       -- never a version supplied by a caller, identifies the new record.
       select t.*, ($12 and exists (
         select 1 from work_session_creation n
@@ -294,7 +294,7 @@ begin
   into captured, denied
   using targets, request->>'app_id', request->>'customer_id', (session->>'as_of')::date, model,
     captured_grants, archived_fields, schema_json, (session->>'id')::uuid, declared_predicates, custom_targets,
-    coalesce(request->>'operation' = 'stage', false);
+    coalesce(request->>'operation' in ('stage','unstage'), false);
   if denied then raise exception 'authorization_denied: staged record is not visible'; end if;
   return captured;
 end $kernel$;
@@ -676,7 +676,9 @@ begin
     ) then
       raise exception 'contract_validation_failed: rule output is not a valid value of its field';
     end if;
-  else
+  -- Removing an initial field leaves the new record incomplete. There is no
+  -- published value to clear. Still check access to the resulting record below.
+  elsif request->>'operation' is distinct from 'unstage' or prepared#>'{0,change,value}' is distinct from 'null'::jsonb then
   issues := kernel_apply_validation_issues(jsonb_build_object(
     'app_id', request->'app_id', 'customer_id', request->'customer_id',
     'writes', (
