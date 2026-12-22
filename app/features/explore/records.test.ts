@@ -163,3 +163,18 @@ test("computed fields use kernel authorization independently of the stored field
   await read(extended, asOf, { query: "" });
   expect(calls).toHaveLength(4);
 });
+
+test("a record visible by ID alone stays available when opened without showing protected fields", async () => {
+  const { context } = fakeContext(({ input }) =>
+    (input.select as string[]).length === 1
+      ? [{ record_id: recordId, values: {} }]
+      : new KernelFailure({ code: "authorization_denied", message: "restricted" }),
+  );
+  const read = exploreReader(definition, context, [editor, { ...viewer, read_fields: ["$id"] }]);
+  const [found] = await read(model, asOf, { query: "" });
+  expect(found?.id).toBe(recordId);
+  const [detail] = await read(model, asOf, { id: recordId });
+  expect(detail).toEqual(found);
+  expect(recordName(model, detail!)).toBe("Name unavailable");
+  expect(detailGroups(model, detail!)).toEqual([]);
+});

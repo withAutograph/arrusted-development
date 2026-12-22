@@ -28,7 +28,7 @@ function projections(
   for (const grant of grants) {
     if (grant.model !== model.id || !grant.operations.includes("read")) continue;
     const selected = fields.filter((field) => grant.read_fields?.includes(field.id));
-    if (selected.length)
+    if (selected.length || grant.read_fields?.includes("$id"))
       selections.set(JSON.stringify(selected.map((field) => field.id)), selected);
   }
   if (!detail) return [...selections.values()];
