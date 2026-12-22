@@ -1676,6 +1676,11 @@ for cells another rule actually held. A null value or a false or null condition
 stages nothing. Re-parameterizing re-evaluates the rule: outputs of records that
 left its match set are deleted, and remaining outputs keep their first baseline.
 Removing the rule deletes its outputs.
+A person who saves outputs of a human-authored rule with parameters last
+changed by an agent gets the existing agent involvement indicator in Review.
+The person still owns the rule and its staged outputs. Review shows involvement
+without exposing the connection or turn. Changing the parameters again as a
+person clears that attribution.
 
 Save always writes one draft; there is no Save mode and a request names
 none. An approver publishes it through ordinary draft approval

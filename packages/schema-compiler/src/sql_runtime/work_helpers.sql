@@ -601,7 +601,9 @@ begin
       end if;
     end if;
   end loop;
-  return state;
+  return jsonb_set(state, '{rules}', (
+    select coalesce(jsonb_object_agg(r.key, r.value - '_agent_retune'), '{}')
+    from jsonb_each(state->'rules') r));
 end $kernel$;
 
 -- A session's threads with every open save request resolved.
