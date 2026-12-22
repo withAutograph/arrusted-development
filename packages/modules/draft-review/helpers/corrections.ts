@@ -65,8 +65,8 @@ export function visibleProposal(card: ProposalCard): ReadonlySet<string> {
 }
 
 /**
- * The proposal's editable cells: a proposed value of a standard type. Deleted
- * and restored rows, inherited cells and every other type stay as submitted.
+ * The kernel accepts proposed fields on non-deletion writes. A later
+ * deletion may make that same edit display as a restoration on refresh.
  */
 export function correctableCells(
   card: ProposalCard,
@@ -74,7 +74,7 @@ export function correctableCells(
 ): ReadonlyMap<string, Field> {
   const cells = new Map<string, Field>();
   for (const row of card.rows) {
-    if (row.operation !== undefined) continue;
+    if (row.operation === "delete") continue;
     for (const [fieldId, diff] of row.diffByField) {
       if (!("proposed" in diff) || diff.proposed !== true) continue;
       const field = fieldFor(row.model_id, fieldId);

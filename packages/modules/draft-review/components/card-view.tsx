@@ -832,7 +832,7 @@ function CardTable(
                   const applies = col.model_id === undefined || col.model_id === row.model_id;
                   const key = cellKey(row, col.field_id);
                   const field =
-                    applies && row.operation === undefined ? editing?.cells.get(key) : undefined;
+                    applies && row.operation !== "delete" ? editing?.cells.get(key) : undefined;
                   return (
                     <td key={columnKey(col)} style={cellStyle}>
                       {applies ? renderCell(col, row, props) : null}

@@ -325,7 +325,7 @@ describe("proposal corrections", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("retains other edits when a proposed record has since been deleted", async () => {
+  it("keeps corrections visible for a since-deleted record until the reviewer drops it", async () => {
     let deleted = false;
     const { client, sent } = host(
       (attempt) => {
@@ -337,7 +337,12 @@ describe("proposal corrections", () => {
     mount({ client });
     await startEditing();
     type(3, "Title", "Corrected 3");
+    type(4, "Title", "Corrected 4");
     fireEvent.click(submit());
+    await screen.findByRole("radio", { name: "Keep the proposed changes" });
+    expect(input(4, "Title")).toHaveValue("Corrected 4");
+    fireEvent.click(row(4).getByRole("button", { name: "Undo" }));
+    expect(input(4, "Title")).toHaveValue("Title 4");
     fireEvent.click(
       await screen.findByRole("radio", { name: "Drop this record from the proposal" }),
     );
