@@ -2520,6 +2520,17 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         );
         assert!(withdrawn.get("after").is_none());
 
+        // JSON null and a SQL clear have the same snapshot representation.
+        let mut literal = proposal[0].clone();
+        literal["values"]["payload"] = json!({"type":"json","value":null});
+        let json_draft = apply(&mut client, "draft", vec![literal])?;
+        let mut clear = proposal[0].clone();
+        clear["clear_fields"] = json!(["payload"]);
+        let cleared = replace(&mut client, json_draft, "clear-json", vec![clear])?;
+        let revision = read(&mut client, cleared, true)?;
+        assert_eq!(revision["replaces_change_set_id"], json_draft);
+        assert!(revision.get("revision_changes").is_none(), "{revision}");
+
         // A readable predecessor remains linked when records, dates, or lifecycle differ.
         let wider = apply(&mut client, "draft", proposal[..2].to_vec())?;
         let narrower = replace(&mut client, wider, "narrower", vec![proposal[0].clone()])?;

@@ -1776,7 +1776,8 @@ begin
                 )
                 select case when not exists(select from pairs where unsupported)
                   and not exists(select from edits where not exists (
-                    select from jsonb_array_elements($5->'fields') f where f->>'id'=k
+                    -- Row snapshots collapse JSON null and a cleared SQL value.
+                    select from jsonb_array_elements($5->'fields') f where f->>'id'=k and f->>'type'<>'json'
                   )) then coalesce(jsonb_agg(jsonb_build_object(
                     'model_id',$5->>'id','record_id',record_id,'effective_start',effective_start,'field_id',k
                   ) || edit
