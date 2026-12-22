@@ -176,7 +176,12 @@ export function ReviewSurface({
       controller.rejected.data,
     ]),
     // Another person's draft is named as published, never by the reviewer's staged values.
-    { overlay: false },
+    // A standalone link has no session generation. A refreshed proposal can
+    // rename a record without changing any of its referenced IDs.
+    {
+      overlay: false,
+      snapshot: session ? undefined : controller[controller.tab].data[0],
+    },
   );
   // A related record by name; while names load a placeholder; never its id.
   const relationLabel: RelationLabelLookup = (fieldId, key, sourceModelId) => {

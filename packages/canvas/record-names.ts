@@ -130,14 +130,14 @@ export function useRecordNames(
   client: CanvasClient,
   session: Pick<CanvasSession, "session" | "generation"> | undefined,
   refs: readonly RecordRef[],
-  { overlay = true }: { overlay?: boolean } = {},
+  { overlay = true, snapshot }: { overlay?: boolean; snapshot?: object } = {},
 ) {
   const wanted = JSON.stringify([...new Set(refs.map((ref) => JSON.stringify(ref)))].toSorted());
   const sessionId = session?.session?.id ?? null;
   const asOf = session?.session?.as_of ?? (session === undefined && !overlay ? localToday() : null);
   const scope = useMemo(
-    () => ({ client, sessionId, asOf, overlay }),
-    [client, sessionId, asOf, overlay],
+    () => ({ client, sessionId, asOf, overlay, snapshot }),
+    [client, sessionId, asOf, overlay, snapshot],
   );
   const [read, setRead] = useState<{
     scope: typeof scope;

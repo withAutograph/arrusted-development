@@ -76,6 +76,32 @@ const threadOf = () =>
   });
 
 describe("Review mode", () => {
+  it("refreshes the published name after approving a rename through a link", async () => {
+    const memory = approveMemory();
+    const id = memory.seedDraft({
+      actorId: authors.ravi,
+      sessionId: "rename",
+      changes: [change(2, "f_name", { type: "text", value: "Renamed project" })],
+    });
+    const read = vi.spyOn(memory.client.session, "request");
+    let pending = true;
+    memory.client.drafts!.get = async () => ({
+      id,
+      actor_id: authors.ravi,
+      created_at: "2026-01-01T00:00:00Z",
+      status: pending ? "draft" : "mainline",
+      notes: null,
+    });
+    render(<ProposalReview client={memory.client} id={id} href={(next) => `/review/${next}`} />);
+    const title = () => document.querySelector(`[data-record-cell="${projectId(2)}"]`);
+    await waitFor(() => expect(title()).toHaveTextContent("Customer portal"));
+    fireEvent.click(screen.getByRole("button", { name: "Approve draft" }));
+    pending = false;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approve" }));
+    await waitFor(() => expect(title()).toHaveTextContent("Renamed project"));
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("keeps a replaced proposal in place without opening anyone's Canvas", async () => {
     const memory = approveMemory(false);
     const id = await seedRejected(memory);
