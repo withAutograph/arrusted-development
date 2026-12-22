@@ -230,7 +230,8 @@ export function CardView(
   const incomplete =
     editing &&
     visible &&
-    [...editing.session.visible, ...editing.session.edits.keys()].some((key) => !visible.has(key));
+    (visible.size !== editing.session.visible.size ||
+      [...editing.session.visible].some((key) => !visible.has(key)));
   const isPublished = card.status === "published";
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
@@ -324,7 +325,7 @@ export function CardView(
         </div>
         {editing && corrections?.replacement?.previousId === editing.id ? (
           <span>Replaced by draft #{corrections.replacement.id}</span>
-        ) : editing && incomplete ? (
+        ) : editing && incomplete && !editing.session.retryKey ? (
           <Button
             intent="ghost"
             size="sm"
@@ -555,7 +556,9 @@ export function CardView(
       ) : null}
       {incomplete ? (
         <p role="alert">
-          Some proposed fields are no longer visible. Cancel edits and reopen the proposal.
+          {editing?.session.retryKey
+            ? "The visible fields changed. Submit again to check the original request with your current permissions."
+            : "The visible fields changed. Cancel edits and reopen the proposal."}
         </p>
       ) : editing ? (
         <CorrectionPanel

@@ -319,7 +319,7 @@ describe("proposal corrections", () => {
     type(3, "Title", "Private correction");
     visible = [note(3, { fields: [inherited] })];
     fireEvent.click(screen.getByRole("button", { name: "Refresh Review" }));
-    await screen.findByText(/Some proposed fields are no longer visible/);
+    await screen.findByText(/The visible fields changed/);
     expect(screen.queryByText("Title 3")).toBeNull();
     expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
     expect(sent).toHaveLength(0);
@@ -350,7 +350,7 @@ describe("proposal corrections", () => {
     });
   });
 
-  it("uses a newly visible proposed value as the baseline for Undo and Clear", async () => {
+  it("reopens on a changed set of visible fields before Undo and Clear", async () => {
     let visible = [note(3, { fields: note(3).fields.slice(0, 1) })];
     const { client, sent } = host(
       () => accepted,
@@ -360,6 +360,10 @@ describe("proposal corrections", () => {
     await startEditing();
     visible = [note(3)];
     fireEvent.click(screen.getByRole("button", { name: "Refresh Review" }));
+    await screen.findByText(/The visible fields changed/);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel edits" }));
+    await startEditing();
     await screen.findByRole("textbox", { name: /Correct Body/ });
     clearBody(3);
     fireEvent.click(row(3).getByRole("button", { name: "Undo" }));
@@ -369,6 +373,30 @@ describe("proposal corrections", () => {
     fireEvent.click(submit());
     await screen.findByText("Submitted draft #43 for review.");
     expect(sent[0]!.corrections).toMatchObject([{ recordId: "note-3", values: { body: null } }]);
+  });
+
+  it("can retry only the original request when visibility changes after a lost reply", async () => {
+    let visible = [note(3)];
+    const { client, sent } = host(
+      (attempt) => {
+        if (attempt === 1) {
+          visible = [note(3, { fields: note(3).fields.slice(0, 1) })];
+          throw new TypeError("Reply lost");
+        }
+        return accepted;
+      },
+      () => visible,
+    );
+    mount({ client });
+    await startEditing();
+    clearBody(3);
+    fireEvent.click(submit());
+    await screen.findByText(/check the original request/);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByRole("button", { name: "Cancel edits" })).toBeDisabled();
+    fireEvent.click(submit());
+    await screen.findByText("Submitted draft #43 for review.");
+    expect(sent[1]).toEqual(sent[0]);
   });
 
   it("keeps edits after a lost reply and retries with the same key", async () => {
