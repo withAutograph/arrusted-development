@@ -7,6 +7,7 @@ import {
   type DataField,
   type DataModel,
 } from "../../../generated-app-runtime/data";
+import type { AppActorBinding } from "../../../generated-app-runtime/actor-binding";
 import { KernelFailure } from "../../../generated-app-runtime/postgres";
 import type { GeneratedAppRuntime } from "../../../generated-app-runtime/server";
 import type {
@@ -91,29 +92,30 @@ function shownModelFields(model: DataModel): DataField[] {
   );
 }
 
-function readableFieldIdsForRole(
+function readableFieldIds(
   grants: readonly SchemaAuthorizationGrant[],
-  role: string,
   modelId: string,
 ): Set<string> | null {
   const matching = grants.filter(
-    (grant) => grant.role === role && grant.model === modelId && grant.operations.includes("read"),
+    (grant) => grant.model === modelId && grant.operations.includes("read"),
   );
   if (matching.length === 0) return null;
-  const unconditional = matching.filter((grant) => !grant.record || grant.record.kind === "all");
-  const effective = unconditional.length > 0 ? unconditional : matching;
-  if (
-    unconditional.length === 0 &&
-    new Set(effective.map((grant) => `${grant.record?.kind ?? "all"}:${grant.record?.field ?? ""}`))
-      .size > 1
-  ) {
-    return null;
-  }
-  const ids = new Set<string>();
-  for (const grant of effective) {
+  // A grid needs one projection across all visible rows. Grants that match
+  // the same rows combine. Other columns must be readable in every group.
+  const groups = new Map<string, Set<string>>();
+  for (const grant of matching) {
+    const predicate =
+      !grant.record || grant.record.kind === "all"
+        ? "all"
+        : `${grant.record.kind}:${grant.record.field ?? ""}`;
+    const ids = groups.get(predicate) ?? new Set<string>();
     for (const fieldId of grant.read_fields ?? []) ids.add(fieldId);
+    groups.set(predicate, ids);
   }
-  return ids;
+  const unconditional = groups.get("all");
+  if (unconditional) return unconditional;
+  const [first, ...rest] = groups.values();
+  return new Set([...first!].filter((id) => rest.every((group) => group.has(id))));
 }
 
 export function gridSchema(
@@ -135,13 +137,22 @@ export function gridSchema(
       details: [],
     });
   }
-  const grants = options?.grants ?? [];
-  const filterByRole = policyEnabled || Boolean(role && options?.grants !== undefined);
+  return projectedSchema(
+    definition,
+    options,
+    role ? options?.grants?.filter((grant) => grant.role === role) : undefined,
+  );
+}
+
+function projectedSchema(
+  definition: DataDefinition,
+  options: Parameters<typeof gridSchema>[1],
+  grants: readonly SchemaAuthorizationGrant[] | undefined,
+): Schema {
   const models: Schema["models"] = [];
 
   for (const model of definition.models) {
-    const readableIds =
-      filterByRole && role ? readableFieldIdsForRole(grants, role, model.id) : undefined;
+    const readableIds = grants ? readableFieldIds(grants, model.id) : undefined;
     if (readableIds === null || (readableIds && !readableIds.has("$id"))) continue;
     const fields = shownModelFields(model)
       .filter((field) => (readableIds ? readableIds.has(field.id) : true))
@@ -280,6 +291,7 @@ export type AppRoutesConfig = {
   /** Canonical public app origin (e.g. https://crm.example.com) allowed on /api/apply CSRF checks; falls back to BETTER_AUTH_URL and request.url origin. */
   origin?: string;
   releaseDirectory?: string;
+  /** Limit the page to this role’s columns. Defaults to the signed-in person’s current roles. */
   role?: string;
   grants?: readonly SchemaAuthorizationGrant[];
   /** Maximum records returned by recordsGET in a single request (default: 5000). */
@@ -316,7 +328,8 @@ export function createAppRoutes(config: AppRoutesConfig) {
     configuredOrigin = parsed.origin;
   }
   const policyEnabled = config.definition.capabilities?.authorization === true;
-  const role = config.role?.trim() || process.env.APP_KERNEL_ROLE?.trim() || undefined;
+  const role =
+    config.role?.trim() || (!policyEnabled && process.env.APP_KERNEL_ROLE?.trim()) || undefined;
   const artifactMeta = loadArtifactMetadata(config.releaseDirectory);
   const resolvedGrants = config.grants ?? artifactMeta?.grants;
   const staticChangeTypeIds =
@@ -327,16 +340,65 @@ export function createAppRoutes(config: AppRoutesConfig) {
     ...staticChangeTypeIds,
   ]);
 
-  const selectForModel = (model: DataModel): string[] | undefined => {
-    if (policyEnabled && (!role || resolvedGrants === undefined)) {
+  const readContext = (actorId: string) =>
+    config.runtime.dataContext({
+      actorId,
+      sourceKind: "human",
+      authorize: async () => {},
+    });
+
+  async function pageGrants(context: ReturnType<typeof readContext>) {
+    const limit = role ? resolvedGrants?.filter((grant) => grant.role === role) : undefined;
+    if (!policyEnabled) return limit;
+    if (resolvedGrants === undefined) {
       throw new KernelFailure({
         code: "authorization_denied",
-        message: "Policy-enabled schemas require role and resolved authorization grants.",
+        message: "Policy-enabled schemas require resolved authorization grants.",
         details: [],
       });
     }
-    if (!role || resolvedGrants === undefined) return undefined;
-    const readableIds = readableFieldIdsForRole(resolvedGrants, role, model.id);
+    if (!resolvedGrants.length) return [];
+
+    // Re-read membership for each request. APP_KERNEL_ROLE is a provisioning default.
+    const candidates = new Set(
+      resolvedGrants
+        .filter((grant) => grant.operations.includes("read"))
+        .map((grant) => grant.role),
+    );
+    return context.transaction(async (db) => {
+      const active = new Set<string>();
+      for (const candidate of candidates) {
+        const binding = (await db.call("kernel_read_actor_binding", {
+          role: candidate,
+        })) as AppActorBinding | null;
+        if (binding?.active && binding.role === candidate) active.add(candidate);
+      }
+      if (!active.size) {
+        throw new KernelFailure({
+          code: "authorization_denied",
+          message: "An active role with read access is required.",
+          details: [],
+        });
+      }
+      const current = resolvedGrants.filter((grant) => active.has(grant.role));
+      if (!limit) return current;
+      // A page can cap the available columns, even for people with a different role.
+      return limit.map((grant) => {
+        const readable = readableFieldIds(current, grant.model);
+        return {
+          ...grant,
+          read_fields: grant.read_fields?.filter((id) => readable?.has(id)) ?? [],
+        };
+      });
+    });
+  }
+
+  const selectForModel = (
+    model: DataModel,
+    grants: readonly SchemaAuthorizationGrant[] | undefined,
+  ): string[] | undefined => {
+    if (!grants) return undefined;
+    const readableIds = readableFieldIds(grants, model.id);
     if (readableIds === null || !readableIds.has("$id")) {
       throw new KernelFailure({
         code: "authorization_denied",
@@ -347,8 +409,8 @@ export function createAppRoutes(config: AppRoutesConfig) {
             code: "grant_not_authorized",
             message:
               readableIds === null
-                ? `no applicable authorization grant permits role '${role}' to read model '${model.id}'`
-                : `read grant for role '${role}' on model '${model.id}' must include '$id'`,
+                ? `no applicable authorization grant permits reading model '${model.id}'`
+                : `read grant on model '${model.id}' must include '$id'`,
           },
         ],
       });
@@ -369,20 +431,22 @@ export function createAppRoutes(config: AppRoutesConfig) {
   return {
     async schemaActiveGET(request: Request): Promise<Response> {
       try {
-        const { customerId } = await config.session(request.headers);
+        const { actorId, customerId } = await config.session(request.headers);
         if (customerId !== config.runtime.customerId) {
           return Response.json(
             { code: "forbidden", message: "Organization scope mismatch.", details: [] },
             { status: 403 },
           );
         }
-        const schema = gridSchema(config.definition, {
-          appId: config.runtime.appId,
-          customerId: config.runtime.customerId,
-          ...(role ? { role } : {}),
-          ...(resolvedGrants !== undefined ? { grants: resolvedGrants } : {}),
-          ...(artifactMeta?.changeTypes ? { changeTypes: artifactMeta.changeTypes } : {}),
-        });
+        const schema = projectedSchema(
+          config.definition,
+          {
+            appId: config.runtime.appId,
+            customerId: config.runtime.customerId,
+            ...(artifactMeta?.changeTypes ? { changeTypes: artifactMeta.changeTypes } : {}),
+          },
+          await pageGrants(readContext(actorId)),
+        );
         return Response.json({ schema });
       } catch (error) {
         return errorResponse(error);
@@ -448,12 +512,7 @@ export function createAppRoutes(config: AppRoutesConfig) {
             { status: 404 },
           );
         }
-        const select = selectForModel(model);
-        const context = config.runtime.dataContext({
-          actorId,
-          sourceKind: "human",
-          authorize: async () => {},
-        });
+        const context = readContext(actorId);
         const client = createDataClient(config.definition, context) as Record<
           string,
           {
@@ -466,6 +525,7 @@ export function createAppRoutes(config: AppRoutesConfig) {
           }
         >;
         const { rows, truncated } = await context.requestTransaction(async () => {
+          const select = selectForModel(model, await pageGrants(context));
           const collected: Record<string, unknown>[] = [];
           let afterId: string | undefined;
           const pageSize = 100;
