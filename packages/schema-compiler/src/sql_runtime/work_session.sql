@@ -956,8 +956,12 @@ begin
         -- session working state. The session keeps its threads.
         -- A deletion covers the whole record, including discussion of its
         -- fields. Record notes use model:record, field notes model:record:field.
-        -- Connected submissions already retain their evidence in the run.
-        update change_set c set saved_contributions = case when op = 'save' then contributions end,
+        -- Connected submissions retain their evidence in the run. Mark direct
+        -- publication here so caller-supplied run evidence cannot claim it.
+        update change_set c set saved_contributions = case
+          when op = 'save' then contributions
+          when publishing then '{"published_via_agent":true}'::jsonb
+        end,
           threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal' - 'private_creation') from jsonb_each(session->'threads') t
           where op = 'save' and not (t.value ? 'creation_draft') and not coalesce((t.value->>'resolved')::boolean, false)

@@ -116,6 +116,7 @@ export type ApprovalCard =
       created_at?: string;
       note?: string | null;
       decision?: ChangeSetDecision;
+      replaced?: boolean;
       agent_involvement?: AgentInvolvement;
     }
   | {
@@ -292,15 +293,17 @@ export function buildDraftCards(args: {
     const authorNotes = isNamedDraft(entry.draft.notes) ? (entry.draft.notes ?? "").trim() : null;
     const hasNoNote = authorNotes === null && rejectionReason === null;
     const decision = cardStatus === "draft" ? undefined : entry.decision;
+    const replaced = isRejected && entry.draft.replaced_by_change_set_id != null;
     const proposal = {
       author_id: entry.draft.actor_id ?? null,
       created_at: entry.draft.created_at,
       ...(decision ? { decision } : {}),
+      ...(replaced ? { replaced } : {}),
       ...(entry.agent_involvement ? { agent_involvement: entry.agent_involvement } : {}),
     };
     if (
       args.cardPerDraft ||
-      (hasNoNote && (records.length > 1 || decision || entry.agent_involvement))
+      (hasNoNote && (records.length > 1 || decision || replaced || entry.agent_involvement))
     ) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
@@ -333,7 +336,7 @@ export function buildDraftCards(args: {
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
-        ...(decision || entry.agent_involvement ? proposal : {}),
+        ...(decision || replaced || entry.agent_involvement ? proposal : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {

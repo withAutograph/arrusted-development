@@ -983,13 +983,17 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
   }
   if (!Array.isArray(row.records)) responseFailure(operation, "response.records", "array");
   const involvement = row.agent_involvement;
-  if (
-    responseHas(row, "agent_involvement") &&
-    involvement !== "submitted" &&
-    involvement !== "contributed" &&
-    involvement !== "prior"
-  )
-    responseFailure(operation, "response.agent_involvement", "submitted, contributed or prior");
+  const validInvolvement =
+    involvement === "submitted" ||
+    involvement === "contributed" ||
+    involvement === "prior" ||
+    involvement === "published";
+  if (responseHas(row, "agent_involvement") && !validInvolvement)
+    responseFailure(
+      operation,
+      "response.agent_involvement",
+      "submitted, contributed, prior or published",
+    );
   const decodeFieldDiff = (
     entry: unknown,
     path: string,
@@ -1104,9 +1108,7 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       row.source_change_set_id,
     ),
     records,
-    ...(involvement === "submitted" || involvement === "contributed" || involvement === "prior"
-      ? { agent_involvement: involvement }
-      : {}),
+    ...(validInvolvement ? { agent_involvement: involvement } : {}),
     ...(responseHas(row, "decision")
       ? { decision: responseChangeSetDecision(operation, "response.decision", row.decision) }
       : {}),

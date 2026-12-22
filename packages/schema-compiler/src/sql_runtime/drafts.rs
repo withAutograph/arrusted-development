@@ -1958,6 +1958,7 @@ begin
     end if;
     select coalesce(jsonb_agg(jsonb_build_object(
       'id', c.id, 'status', c.status,
+      'replaced', coalesce(c.decision_outcome = 'replaced', false),
       'notes', case when coalesce((a->>'allow_notes')::boolean, false) then c.notes else null end,
       'discard_reason', case when coalesce((a->>'allow_notes')::boolean, false) then c.discard_reason else null end,
       'entry_notes', case when coalesce((a->>'allow_notes')::boolean, false) then c.entry_notes else '{}'::jsonb end,

@@ -149,6 +149,7 @@ export type CanvasDraftStatus = "draft" | "mainline" | "discarded";
 export type CanvasSessionDraft = {
   change_set_id: number;
   status: CanvasDraftStatus;
+  replaced?: boolean;
   notes: string | null;
   discard_reason?: string | null;
   threads: CanvasThread[];

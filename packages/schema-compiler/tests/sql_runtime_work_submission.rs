@@ -263,9 +263,13 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
     let saved = f.work(submit(2));
     assert_ok(&saved);
     let id = saved["data"]["change_set_id"].as_i64().unwrap();
-    let listed = f.call("kernel_draft_threads", json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"by_session","session_id":f.session_id}));
+    let by_session = json!({
+        "app_id": APP, "customer_id": CUSTOMER, "operation": "by_session", "session_id": f.session_id
+    });
+    let listed = f.call("kernel_draft_threads", by_session.clone());
     assert_ok(&listed);
     assert_eq!(listed["data"][0]["id"], id);
+    assert_eq!(listed["data"][0]["replaced"], false);
     let pending = outcome(&mut f);
     assert_ok(&pending);
     assert_eq!(
@@ -283,6 +287,12 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
         "actor_id":"human","source_kind":"human","idempotency_key":"revised","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"17"}}}]}}));
     assert_ok(&replacement);
     let revised = replacement["data"]["id"].as_i64().unwrap();
+    let listed = f.call("kernel_draft_threads", by_session);
+    assert_ok(&listed);
+    assert_eq!(listed["data"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["data"][0]["id"], id);
+    assert_eq!(listed["data"][0]["replaced"], true);
+    assert!(listed["data"][0].get("replaced_by_change_set_id").is_none());
     assert_ok(&f.call(
         "kernel_approve_draft_change_set",
         json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":revised}),
@@ -519,7 +529,7 @@ fn human_save_retains_agent_work_after_retry_and_approval() {
 }
 
 #[test]
-fn direct_agent_publication_has_no_proposal_involvement() {
+fn ordinary_agent_mainline_does_not_claim_directed_publication() {
     let Some(mut f) = Fixture::without_policy() else {
         return;
     };
@@ -527,7 +537,8 @@ fn direct_agent_publication_has_no_proposal_involvement() {
     assert_ok(&f.call(
         "kernel_record_agent_run",
         json!({"app_id":APP,"customer_id":CUSTOMER,"run_id":run_id,"actor_id":"human",
-            "agent_identity_id":"fixture","execution_profile_id":"fixture","status":"completed"}),
+            "agent_identity_id":"fixture","execution_profile_id":"connected_work_session","status":"completed",
+            "tool_calls":[{"operation":"publish_staged","turn_id":"caller-supplied"}]}),
     ));
     let applied = f.call(
         "kernel_apply_change_set",
@@ -590,7 +601,14 @@ fn publish_staged_applies_one_mainline_batch_and_replays_without_clearing_new_wo
     }
     let published = diff(&mut f, id, true);
     assert_eq!(published["records"].as_array().unwrap().len(), 3);
+    assert_eq!(published["agent_involvement"], "published", "{published}");
     assert!(published.get("decision").is_none(), "{published}");
+    let ordinary = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    );
+    assert_ok(&ordinary);
+    assert!(ordinary["data"].get("agent_involvement").is_none());
 
     assert_eq!(f.work(request.clone()), saved);
     connect_for_publish(&mut f, "first");

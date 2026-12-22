@@ -1264,6 +1264,7 @@ pub enum AgentInvolvement {
     Submitted,
     Contributed,
     Prior,
+    Published,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

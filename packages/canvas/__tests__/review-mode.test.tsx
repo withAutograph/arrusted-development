@@ -288,6 +288,8 @@ describe("Review mode", () => {
     expect(screen.getByText("Open the previous version to compare these proposals.")).toBeVisible();
     expect(screen.getByText("Split estimate")).toBeVisible();
     expect(cards()).toHaveLength(1);
+    expect(within(cards()[0]!).getByText("Replaced")).toBeVisible();
+    expect(within(cards()[0]!).queryByText("Rejected")).toBeNull();
     expect(get.mock.calls).toEqual([[id]]);
     expect(subscribe).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
@@ -580,12 +582,14 @@ describe("Review mode", () => {
     const hiddenApproval = seedHistory(3, "published");
     const legacy = seedHistory(4, "published");
     const direct = seedHistory(5, "published");
+    const directWithoutName = seedHistory(8, "published");
     const reversal = seedHistory(6, "published");
     const rejected = await seedRejected(memory);
     const replaced = seedHistory(7, "rejected");
     await memory.client.drafts!.kernel.postJson("/api/draft/discard", { change_set_id: replaced });
 
     const approver = "id-of-reviewer";
+    const unknownPublisher = "id-of-unknown-publisher";
     const unresolved = "id-without-a-name";
     const createdAt = "2026-01-01T02:10:00Z";
     const decidedAt = "2026-01-01T10:31:00Z";
@@ -629,9 +633,10 @@ describe("Review mode", () => {
           return (result as RecentActivityEntry[]).map((entry) => ({
             ...entry,
             created_at: createdAt,
+            actor_id: entry.change_set_id === directWithoutName ? unknownPublisher : entry.actor_id,
             source_kind:
-              entry.change_set_id === direct
-                ? "user"
+              entry.change_set_id === direct || entry.change_set_id === directWithoutName
+                ? "agent"
                 : entry.change_set_id === reversal
                   ? "revert"
                   : entry.source_kind,
@@ -639,6 +644,9 @@ describe("Review mode", () => {
         }
         if (path !== "/api/diff") return result;
         const input = body as { change_set_id: number; include_decision?: boolean };
+        if (input.change_set_id === direct || input.change_set_id === directWithoutName) {
+          return { ...(result as ChangeSetDiff), agent_involvement: "published" } as T;
+        }
         const decision = input.include_decision ? decisions.get(input.change_set_id) : undefined;
         return decision ? ({ ...(result as ChangeSetDiff), decision } as T) : result;
       });
@@ -665,7 +673,15 @@ describe("Review mode", () => {
         change_set_id: pending.ravi,
       });
     }
-    const publishedIds = [knownApproval, secondApproval, hiddenApproval, legacy, direct, reversal];
+    const publishedIds = [
+      knownApproval,
+      secondApproval,
+      hiddenApproval,
+      legacy,
+      direct,
+      directWithoutName,
+      reversal,
+    ];
     for (const id of [...publishedIds, rejected, replaced]) expect(requestsFor(id)).toEqual([]);
 
     fireEvent.click(screen.getByRole("radio", { name: "Published" }));
@@ -681,7 +697,17 @@ describe("Review mode", () => {
       decidedAt,
     );
     expect(screen.getByText("Approved", { exact: true })).toBeTruthy();
-    expect(cards()).toHaveLength(6);
+    const directCards = screen
+      .getAllByText("Published via agent")
+      .map((marker) => marker.closest<HTMLElement>("[data-card]")!);
+    expect(directCards).toHaveLength(2);
+    expect(directCards.some((card) => within(card).queryByText("Change by Ravi Patel"))).toBe(true);
+    expect(screen.queryByText(unknownPublisher)).toBeNull();
+    expect(
+      directCards.every((card) => card.querySelector("[data-recorded-decision]") === null),
+    ).toBe(true);
+    expect(within(namedCard).queryByText("Published via agent")).toBeNull();
+    expect(cards()).toHaveLength(7);
     expect(outcomes()).toHaveLength(3);
     expect(loadAuthorNames.mock.calls).toEqual([[[approver]]]);
     for (const id of publishedIds) {
@@ -694,6 +720,7 @@ describe("Review mode", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Rejected" }));
     const replacedLabel = await screen.findByText("Replaced", { exact: true });
     const replacedCard = replacedLabel.closest<HTMLElement>("[data-card]")!;
+    expect(within(replacedCard).queryByText("Rejected")).toBeNull();
     expect(within(replacedCard).getByText(localTime(createdAt))).toBeTruthy();
     expect(within(replacedCard).getByText(localTime(decidedAt))).toBeTruthy();
     expect(replacedLabel.parentElement?.querySelector("time")?.getAttribute("datetime")).toBe(
@@ -1380,25 +1407,40 @@ describe("Draft threads in the author's Comments pane", () => {
     });
   });
 
-  it("shows the author a rejection note on a draft that had no threads", async () => {
-    const memory = approveMemory(false);
-    const id = memory.seedDraft({
-      actorId: "user:local",
-      sessionId,
-      changes: [change(3, "f_estimate", { type: "number", value: "90" })],
-    });
-    const kernel = memory.client.drafts!.kernel;
-    await kernel.postJson("/api/draft/notes", {
-      change_set_id: id,
-      notes: "Split it into two phases.",
-    });
-    await kernel.postJson("/api/draft/discard", { change_set_id: id });
-    mount(memory);
-    const comments = await screen.findByRole("button", { name: /^Comments/ });
-    await act(async () => fireEvent.click(comments));
-    const group = await screen.findByRole("region", { name: "On your drafts" });
-    await within(group).findByText(/Split it into two phases\./);
-  });
+  it.each([false, true])(
+    "shows the saved draft outcome with no threads (replaced: %s)",
+    async (replaced) => {
+      const memory = approveMemory(false);
+      const id = memory.seedDraft({
+        actorId: "user:local",
+        sessionId,
+        changes: [change(3, "f_estimate", { type: "number", value: "90" })],
+      });
+      const kernel = memory.client.drafts!.kernel;
+      await kernel.postJson("/api/draft/notes", {
+        change_set_id: id,
+        notes: "Split it into two phases.",
+      });
+      await kernel.postJson("/api/draft/discard", { change_set_id: id });
+      if (replaced) {
+        const threads = memory.client.drafts!.threads;
+        const forSession = threads.forSession;
+        vi.spyOn(threads, "forSession").mockImplementation(async (session) =>
+          (await forSession(session)).map((draft) => ({
+            ...draft,
+            replaced: true,
+          })),
+        );
+      }
+      mount(memory);
+      const comments = await screen.findByRole("button", { name: /^Comments/ });
+      await act(async () => fireEvent.click(comments));
+      const group = await screen.findByRole("region", { name: "On your drafts" });
+      await within(group).findByText(/Split it into two phases\./);
+      expect(within(group).getByText(replaced ? "Replaced" : "Rejected")).toBeVisible();
+      expect(within(group).queryByText(replaced ? "Rejected" : "Replaced")).toBeNull();
+    },
+  );
 
   it("keeps the latest read of the author's drafts when an older one answers last", async () => {
     const memory = approveMemory(false);

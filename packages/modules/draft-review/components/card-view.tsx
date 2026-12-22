@@ -149,6 +149,12 @@ const decisionOutcome = {
   discarded: "Rejected",
   replaced: "Replaced",
 } as const;
+const agentInvolvementLabel = {
+  submitted: "Submitted via agent",
+  contributed: "Includes agent contributions",
+  prior: "Agent involved in an earlier version",
+  published: "Published via agent",
+} as const;
 const DECISION_STYLE: React.CSSProperties = { ...META_STYLE, flexBasis: "100%", flexWrap: "wrap" };
 const historyTimeFormat = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
@@ -291,13 +297,7 @@ export function CardView(
             {card.kind === "named" && card.agent_involvement ? (
               <>
                 <span>·</span>
-                <span>
-                  {card.agent_involvement === "submitted"
-                    ? "Submitted via agent"
-                    : card.agent_involvement === "prior"
-                      ? "Agent involved in an earlier version"
-                      : "Includes agent contributions"}
-                </span>
+                <span>{agentInvolvementLabel[card.agent_involvement]}</span>
               </>
             ) : null}
             {lifecycle ? (
@@ -312,10 +312,10 @@ export function CardView(
                 <span>{savedAt}</span>
               </>
             ) : null}
-            {card.kind === "named" ? (
+            {card.kind === "named" && decision?.outcome !== "replaced" ? (
               <>
                 <span>·</span>
-                <StatusPillToken status={card.status} />
+                <StatusPillToken status={card.replaced ? "replaced" : card.status} />
               </>
             ) : null}
           </div>
@@ -712,7 +712,8 @@ function recordsCountLabel(card: ApprovalCard): string {
 }
 
 // Status pill — token-only.
-const STATUS_TOKENS: Record<CardStatus, { label: string; bg: string; ink: string }> = {
+type StatusPillStatus = CardStatus | "replaced";
+const STATUS_TOKENS: Record<StatusPillStatus, { label: string; bg: string; ink: string }> = {
   draft: {
     label: "Draft",
     bg: "var(--color-status-warning-bg)",
@@ -728,9 +729,14 @@ const STATUS_TOKENS: Record<CardStatus, { label: string; bg: string; ink: string
     bg: "var(--color-status-danger-bg)",
     ink: "var(--color-status-danger-ink)",
   },
+  replaced: {
+    label: "Replaced",
+    bg: "var(--color-bg-subtle)",
+    ink: "var(--color-text-secondary)",
+  },
 };
 
-function StatusPillToken(props: { status: CardStatus }): ReactNode {
+function StatusPillToken(props: { status: StatusPillStatus }): ReactNode {
   const tokens = STATUS_TOKENS[props.status];
   const style: React.CSSProperties = {
     padding: "var(--space-0-5) var(--space-2)",

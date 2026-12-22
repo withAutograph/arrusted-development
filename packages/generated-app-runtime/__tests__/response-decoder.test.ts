@@ -73,7 +73,7 @@ const responseError = (run: () => unknown): void => {
 test("proposal involvement is optional and strictly decoded", () => {
   const diff = { change_set_id: 1, source_change_set_id: 1, records: [] };
   expect(decodeChangeSetDiff(diff)).toStrictEqual(diff);
-  for (const agent_involvement of ["submitted", "contributed", "prior"]) {
+  for (const agent_involvement of ["submitted", "contributed", "prior", "published"]) {
     const response = { ...diff, agent_involvement };
     expect(decodeChangeSetDiff(response)).toStrictEqual(response);
   }

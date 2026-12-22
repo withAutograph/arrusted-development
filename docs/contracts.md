@@ -1262,14 +1262,16 @@ cleared with `proposed: true`, even when the latest published value now
 matches. Differences caused only by later published edits stay read-only.
 The default diff is unchanged.
 
-A proposal diff requested with `include_agent_involvement: true`
+A change-set diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
 `agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.
 The value `contributed` means a human saved work that includes recorded agent
 changes. The value `prior` means an agent submitted or contributed to an
 earlier proposal in the revision chain. It makes no claim about authorship
-of the current values. Absence gives no assurance that all work was human. Direct writes
-and reversals omit this field. Approval by an agent is recorded separately.
+of the current values. The value `published` identifies a person’s direct
+publication through a connected agent. An independent agent run and a
+reversal do not carry this marker. Absence gives no assurance that all
+work was human. Approval by an agent is recorded separately.
 
 The kernel accepts `include_decision: true` on a diff request. If the requested
 proposal has a recorded decision, the result includes `decision` with `outcome`,

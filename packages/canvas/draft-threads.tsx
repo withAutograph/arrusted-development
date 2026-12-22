@@ -338,11 +338,12 @@ export function useSessionDrafts(
   return { saved, open, reload };
 }
 
-const statusLabel: Record<CanvasSessionDraft["status"], string> = {
-  draft: "Waiting for review",
-  mainline: "Published",
-  discarded: "Rejected",
-};
+const draftStatus = {
+  draft: { label: "Waiting for review", tone: "warning" },
+  mainline: { label: "Published", tone: "success" },
+  discarded: { label: "Rejected", tone: "danger" },
+  replaced: { label: "Replaced", tone: "neutral" },
+} as const;
 
 /**
  * The Comments pane's "On your drafts" group: threads on drafts saved from
@@ -364,8 +365,7 @@ export function SessionDraftThreads({
   unitTitle?: (unitId: string) => string | undefined;
   onChanged: () => Promise<void>;
 }) {
-  // A draft shows when it has threads, or when it was rejected with a reason/note:
-  // the author reads why where they work, not only in Review's Rejected tab.
+  // A draft with a rejection or replacement note stays visible even without threads.
   const draftDisplayNote = (draft: CanvasSessionDraft) => {
     const reason = draft.discard_reason?.trim();
     if (draft.status === "discarded" && reason) return reason;
@@ -400,17 +400,7 @@ export function SessionDraftThreads({
             <span className="font-[var(--font-weight-medium)] text-[var(--color-text-secondary)]">
               Draft {saved.length - saved.indexOf(draft)}
             </span>
-            <StatusPill
-              label={statusLabel[draft.status]}
-              size="xs"
-              tone={
-                draft.status === "draft"
-                  ? "warning"
-                  : draft.status === "mainline"
-                    ? "success"
-                    : "danger"
-              }
-            />
+            <StatusPill size="xs" {...draftStatus[draft.replaced ? "replaced" : draft.status]} />
             {draftDisplayNote(draft) ? (
               <span className="line-clamp-2">“{draftDisplayNote(draft)}”</span>
             ) : null}
