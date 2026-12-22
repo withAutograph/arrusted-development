@@ -3,13 +3,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { SegmentedControl, ToastProvider, Typography } from "@autograph/components";
 import {
   DraftReviewSurface,
+  formatEffectiveDate,
+  type ColumnSpec,
   useDraftReview,
   type CardRow,
   type DraftReviewController,
   type DraftWithDiff,
   type RelationLabelLookup,
 } from "@modules/draft-review";
+import { DiffCell } from "@modules/draft-review/components/diff-cell";
+import type { ReviewRevisionFieldChange } from "@modules/draft-review/helpers/cards";
 import { createLabelIndex, type LabelIndex } from "@autograph/work-session-tools/labels";
+import type { FieldValue } from "@contracts";
 
 import type { CanvasClient, CanvasDrafts } from "./client";
 import { DraftCardThreads } from "./draft-threads";
@@ -129,24 +134,67 @@ export function ReviewSwitch({
 function reviewRefs(
   labels: LabelIndex,
   entries: readonly (readonly DraftWithDiff[])[],
+  corrections: readonly RevisionRow[] | undefined,
 ): RecordRef[] {
   const refs: RecordRef[] = [];
+  function addFieldRefs(
+    modelId: string,
+    field: Pick<ReviewRevisionFieldChange, "field_id" | "before" | "after">,
+  ) {
+    const target = labels.fieldById(labels.modelById(modelId), field.field_id)?.target_model;
+    if (typeof target !== "string") return;
+    for (const value of [field.before, field.after]) {
+      if (value?.type === "relation" || value?.type === "relation_list") {
+        for (const key of relationKeys(value.value)) refs.push([target, key]);
+      }
+    }
+  }
   for (const list of entries)
     for (const entry of list)
       for (const record of entry.records) {
         refs.push([record.model_id, { type: "record_id", value: record.record_id }]);
-        const model = labels.modelById(record.model_id);
-        for (const field of record.fields) {
-          const target = labels.fieldById(model, field.field_id)?.target_model;
-          if (typeof target !== "string") continue;
-          for (const value of [field.before, field.after]) {
-            if (value?.type === "relation" || value?.type === "relation_list") {
-              for (const key of relationKeys(value.value)) refs.push([target, key]);
-            }
-          }
-        }
+        for (const field of record.fields) addFieldRefs(record.model_id, field);
       }
+  for (const { edit } of corrections ?? []) {
+    refs.push([edit.model_id, { type: "record_id", value: edit.record_id }]);
+    addFieldRefs(edit.model_id, edit);
+  }
   return refs;
+}
+
+type RevisionRow = { edit: ReviewRevisionFieldChange; column: ColumnSpec };
+
+function revisionRows(
+  labels: LabelIndex,
+  changes: ReadonlyArray<ReviewRevisionFieldChange> | undefined,
+): RevisionRow[] | undefined {
+  if (changes === undefined) return undefined;
+  const rows: RevisionRow[] = [];
+  for (const edit of changes) {
+    const field = labels.fieldById(labels.modelById(edit.model_id), edit.field_id);
+    // A field absent from this definition has no safe standalone renderer.
+    if (!field || field.aliasOf || field.type === "json") return undefined;
+    for (const [value, audit] of [
+      [edit.before, edit.before_enum],
+      [edit.after, edit.after_enum],
+    ] as const) {
+      if (value?.type === "json" || value?.type === "schema_lifecycle") return undefined;
+      if (value?.type === "relation" && value.value.type !== "record_id") return undefined;
+      if (value?.type === "relation_list" && value.value.some((key) => key.type !== "record_id")) {
+        return undefined;
+      }
+      if (value?.type === "enum" && !audit?.event_label?.trim()) return undefined;
+    }
+    rows.push({
+      edit,
+      column: {
+        field_id: edit.field_id,
+        label: labels.header(edit.model_id, edit.field_id),
+        type: field.type as ColumnSpec["type"],
+      },
+    });
+  }
+  return rows;
 }
 
 /**
@@ -168,14 +216,18 @@ export function ReviewSurface({
 }) {
   const labels = useMemo(() => createLabelIndex(client.definition), [client.definition]);
   const snapshot = session ? undefined : controller[controller.tab].data[0];
+  const hasPrevious = controller.singleProposal && snapshot?.draft.replaces_change_set_id != null;
+  const corrections = hasPrevious
+    ? revisionRows(labels, snapshot.draft.revision_changes)
+    : undefined;
   const recordName = useRecordNames(
     client,
     session,
-    reviewRefs(labels, [
-      controller.drafts.data,
-      controller.published.data,
-      controller.rejected.data,
-    ]),
+    reviewRefs(
+      labels,
+      [controller.drafts.data, controller.published.data, controller.rejected.data],
+      corrections,
+    ),
     // Another person's draft is named as published, never by the reviewer's staged values.
     // A standalone link has no session generation. A refreshed proposal can
     // rename a record without changing any of its referenced IDs.
@@ -200,6 +252,14 @@ export function ReviewSurface({
   };
   return (
     <div className="flex min-h-[var(--space-0)] flex-1 flex-col" data-review-surface>
+      {hasPrevious ? (
+        <RevisionComparison
+          rows={corrections}
+          labels={labels}
+          recordName={recordName}
+          relationLabel={relationLabel}
+        />
+      ) : null}
       <DraftReviewSurface
         authorLabel={(actorId) => drafts.authorName?.(actorId)}
         controller={controller}
@@ -248,13 +308,133 @@ export function ReviewSurface({
   );
 }
 
+function RevisionComparison({
+  rows,
+  labels,
+  recordName,
+  relationLabel,
+}: {
+  rows: readonly RevisionRow[] | undefined;
+  labels: LabelIndex;
+  recordName: RecordName;
+  relationLabel: RelationLabelLookup;
+}) {
+  return (
+    <section aria-label="Changes from previous version" className="mb-[var(--space-3)]">
+      <Typography variant="section-title" className="mb-[var(--space-2)]">
+        Changes from previous version
+      </Typography>
+      {rows === undefined ? (
+        <Typography tone="secondary">
+          Open the previous version to compare these proposals.
+        </Typography>
+      ) : rows.length === 0 ? (
+        <Typography tone="secondary">The visible field edits are unchanged.</Typography>
+      ) : (
+        <div
+          className="max-h-72 overflow-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)]"
+          tabIndex={0}
+          role="group"
+          aria-label="Field corrections"
+        >
+          <table className="w-full border-collapse text-left text-[length:var(--text-body)]">
+            <thead className="sticky top-0 bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
+              <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-[var(--font-weight-medium)]">
+                <th scope="col">Record</th>
+                <th scope="col">Effective date</th>
+                <th scope="col">Field</th>
+                <th scope="col">Previous → revised edit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ edit, column }) => {
+                const label: RelationLabelLookup = (fieldId, key) =>
+                  relationLabel(fieldId, key, edit.model_id);
+                const diffProps = { column, relationLabel: label };
+                return (
+                  <tr
+                    key={`${edit.model_id}:${edit.record_id}:${edit.effective_start}:${edit.field_id}`}
+                    className="border-t border-[var(--color-border-subtle)] [&>td]:px-3 [&>td]:py-2 [&>th]:px-3 [&>th]:py-2"
+                  >
+                    <td>
+                      <RecordCell
+                        modelLabel={labels.modelLabel(edit.model_id)}
+                        recordName={recordName}
+                        row={edit}
+                      />
+                    </td>
+                    <td className="whitespace-nowrap">
+                      <time dateTime={edit.effective_start}>
+                        {formatEffectiveDate(edit.effective_start)}
+                      </time>
+                    </td>
+                    <th scope="row" className="font-[var(--font-weight-medium)]">
+                      {column.label}
+                    </th>
+                    <td>
+                      {edit.before != null && edit.after != null ? (
+                        <DiffCell diff={edit} {...diffProps} />
+                      ) : (
+                        <>
+                          <RevisionValue
+                            value={edit.before}
+                            audit={edit.before_enum}
+                            missing="No previous edit"
+                            {...diffProps}
+                          />
+                          {" → "}
+                          <RevisionValue
+                            value={edit.after}
+                            audit={edit.after_enum}
+                            missing="Withdrawn"
+                            {...diffProps}
+                          />
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function RevisionValue({
+  audit,
+  value,
+  missing,
+  column,
+  relationLabel,
+}: {
+  audit: ReviewRevisionFieldChange["before_enum"];
+  value: FieldValue | null | undefined;
+  missing: string;
+  column: ColumnSpec;
+  relationLabel: RelationLabelLookup;
+}) {
+  if (value === undefined) return missing;
+  if (value === null) return "Cleared";
+  return (
+    <DiffCell
+      diff={{ field_id: column.field_id, before: value, before_enum: audit }}
+      column={column}
+      relationLabel={relationLabel}
+      previousOnly
+    />
+  );
+}
+
 /** A row's record by its title column, with its model's name below. */
 function RecordCell({
   row,
   modelLabel,
   recordName,
 }: {
-  row: CardRow;
+  row: Pick<CardRow, "model_id" | "record_id">;
   modelLabel: string;
   recordName: RecordName;
 }) {

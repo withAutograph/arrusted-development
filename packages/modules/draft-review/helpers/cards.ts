@@ -46,6 +46,13 @@ import type {
 // Public types
 // ---------------------------------------------------------------------------
 
+/** A difference between the recorded field edits of two proposal versions. */
+export type ReviewRevisionFieldChange = FieldDiff & {
+  model_id: ModelId;
+  record_id: RecordId;
+  effective_start: string;
+};
+
 // Activity does not carry a schema revision. A direct proposal read also
 // omits the source kind. Neither is needed to render a card.
 export type DraftWithDiff = {
@@ -55,6 +62,7 @@ export type DraftWithDiff = {
     source_kind?: string;
     status?: "draft" | "discarded" | "mainline";
     replaces_change_set_id?: number;
+    revision_changes?: ReadonlyArray<ReviewRevisionFieldChange>;
     entry_notes?: Readonly<Record<string, string>> | null;
   };
   records: ReadonlyArray<RecordDiff>;

@@ -6,6 +6,7 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { KernelClient } from "@contracts";
 import type { ReviewHistoryDecisions } from "@modules/draft-review";
+import type { ReviewRevisionFieldChange } from "@modules/draft-review/helpers/cards";
 
 import type { CanvasThread } from "./threads";
 
@@ -184,6 +185,7 @@ export type CanvasDrafts = {
     discard_reason?: string | null;
     replaces_change_set_id?: number;
     replaced_by_change_set_id?: number;
+    revision_changes?: ReadonlyArray<ReviewRevisionFieldChange>;
     entry_notes?: Readonly<Record<string, string>> | null;
   }>;
   /**

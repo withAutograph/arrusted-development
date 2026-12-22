@@ -1718,6 +1718,85 @@ begin
       access := kernel_policy_change_set_authorize(app_id, customer_id, stored.replaces_change_set_id, 'read', policy_snapshot);
       if coalesce((access->>'allowed')::boolean, false) then
         result := result || jsonb_build_object('replaces_change_set_id', stored.replaces_change_set_id);
+        -- Approval compares a proposal with published data. A revision instead
+        -- compares the two sets of authored fields, including explicit no-ops.
+        -- Both exact change sets passed the current read policy above.
+        if request->'include_revision_changes' = 'true'::jsonb then
+          <<compare_versions>>
+          declare
+            schema_json jsonb;
+            model jsonb;
+            changes jsonb := '[]';
+            model_changes jsonb;
+            masks jsonb;
+            event_id bigint;
+            active_schema jsonb;
+          begin
+            select sr.schema, sr.id, active.schema, jsonb_build_array(p.written_fields, c.written_fields)
+              into schema_json, event_id, active_schema, masks
+            from change_set c
+            join change_set p on p.app_id=c.app_id and p.customer_id=c.customer_id
+              and p.id=stored.replaces_change_set_id and p.replaced_by_change_set_id=c.id
+              and p.schema_revision_id=c.schema_revision_id
+            join schema_revision sr on sr.id=c.schema_revision_id
+              and sr.app_id=c.app_id and sr.customer_id=c.customer_id
+            join schema_revision active on active.app_id=c.app_id and active.customer_id=c.customer_id
+              and active.activated_at is not null
+            where c.id=stored.id and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id
+              and jsonb_typeof(p.written_fields)='object' and jsonb_typeof(c.written_fields)='object';
+            exit compare_versions when not found;
+            for model in select value from jsonb_array_elements(schema_json->'models')
+              where masks->0 ? (value->>'id') or masks->1 ? (value->>'id')
+            loop
+              exit compare_versions when model->>'kind'='lookup';
+              execute format($compare$
+                with versions as materialized (
+                  select v.record_id, v.effective_start, v.change_set_id,
+                    v.tombstones_record or v.untombstones_record as lifecycle,
+                    v.custom_fields, v.many_relations, v.metadata,
+                    $6 #> array[case when v.change_set_id=$3 then '0' else '1' end,
+                      $5->>'id', v.record_id::text, to_char(v.effective_start,'YYYY-MM-DD')] as mask,
+                    kernel_draft_record_values($5,to_jsonb(v)) as vals
+                  from %I v where v.app_id=$1 and v.customer_id=$2 and v.change_set_id in ($3,$4)
+                ), pairs as (
+                  select record_id, effective_start, a.mask old_keys, b.mask new_keys, a.vals old_vals, b.vals new_vals,
+                    a.lifecycle or b.lifecycle or a.mask is null or b.mask is null
+                      or a.custom_fields is distinct from b.custom_fields
+                      or a.many_relations is distinct from b.many_relations
+                      or a.metadata is distinct from b.metadata as unsupported
+                  from (select * from versions where change_set_id=$3) a
+                  full join (select * from versions where change_set_id=$4) b using(record_id,effective_start)
+                ), edits as (
+                  select record_id,effective_start,k,
+                    (case when old_keys ? k then jsonb_build_object('before',old_vals->k) else '{}'::jsonb end)
+                    || (case when new_keys ? k then jsonb_build_object('after',new_vals->k) else '{}'::jsonb end) as edit
+                  from pairs cross join lateral (
+                    select distinct k from jsonb_array_elements_text(old_keys || new_keys) f(k)
+                  ) fields
+                )
+                select case when not exists(select from pairs where unsupported)
+                  and not exists(select from edits where not exists (
+                    -- Row snapshots collapse JSON null and a cleared SQL value.
+                    select from jsonb_array_elements($5->'fields') f where f->>'id'=k and f->>'type'<>'json'
+                  )) then coalesce(jsonb_agg(jsonb_build_object(
+                    'model_id',$5->>'id','record_id',record_id,'effective_start',effective_start,'field_id',k
+                  ) || edit
+                  || case when edit->'before'->>'type'='enum' then jsonb_build_object('before_enum',
+                    kernel_read_enum_audit_value($7,$8,$5->>'id',k,edit->'before',$9)) else '{}'::jsonb end
+                  || case when edit->'after'->>'type'='enum' then jsonb_build_object('after_enum',
+                    kernel_read_enum_audit_value($7,$8,$5->>'id',k,edit->'after',$9)) else '{}'::jsonb end
+                  order by effective_start,record_id,k) filter (
+                    where edit->'before' is distinct from edit->'after'
+                  ), '[]'::jsonb) end from edits
+              $compare$,kernel_draft_version_table(model))
+              into model_changes using app_id, customer_id, stored.replaces_change_set_id, stored.id, model, masks,
+                active_schema, schema_json, event_id;
+              exit compare_versions when model_changes is null;
+              changes := changes || model_changes;
+            end loop;
+            result := result || jsonb_build_object('revision_changes',changes);
+          end compare_versions;
+        end if;
       end if;
     end if;
     if stored.replaced_by_change_set_id is not null then

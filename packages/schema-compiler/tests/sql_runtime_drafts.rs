@@ -2396,6 +2396,171 @@ fn approval_skips_peer_comparisons_for_models_without_unique_keys() {
     result.unwrap();
 }
 #[test]
+fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_approval() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let ids: Vec<_> = (0..50).map(|_| Uuid::new_v4()).collect();
+        let baseline = |index| json!({"type": "text", "value": format!("Base {index}")});
+        let apply = |client: &mut postgres::Client, mode: &str, writes: Vec<Value>| {
+            let response = call_sql!(
+                client,
+                "kernel_apply_change_set",
+                json!({
+                    "app_id": "draft_app", "customer_id": "tenant_a", "schema_revision_id": revision_id,
+                    "mode": mode, "source_kind": "user", "writes": writes
+                })
+            )?;
+            assert_eq!(response["ok"], true, "{response}");
+            Ok::<_, postgres::Error>(response["data"]["id"].as_i64().unwrap())
+        };
+        let replace = |client: &mut postgres::Client, id, key: &str, writes: Vec<Value>| {
+            let mut request = diff_request(id);
+            request["replacement"] = json!({
+                "schema_revision_id": revision_id, "actor_id": "draft-reviewer", "source_kind": "user",
+                "idempotency_key": key, "writes": writes
+            });
+            let response = call_sql!(client, "kernel_replace_draft_change_set", request)?;
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(response["data"]["discarded_change_set_id"], id);
+            Ok::<_, postgres::Error>(response["data"]["id"].as_i64().unwrap())
+        };
+        let read = |client: &mut postgres::Client, id, include| {
+            let mut request = diff_request(id);
+            request["operation"] = json!("get");
+            request["include_revision_changes"] = json!(include);
+            let response = call_sql!(client, "kernel_draft_threads", request)?;
+            assert_eq!(response["ok"], true, "{response}");
+            Ok::<_, postgres::Error>(response["data"].clone())
+        };
+
+        let seed = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                json!({
+                    "model_id": "company", "new_record_id": id, "effective_start": "2026-01-01",
+                    "values": {"name": baseline(index), "score": {"type": "number", "value": "5"}}
+                })
+            })
+            .collect();
+        apply(&mut client, "mainline", seed)?;
+
+        let mut proposal: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                json!({
+                    "model_id": "company", "record_key": {"type": "record_id", "value": id},
+                    "effective_start": if index % 2 == 0 { "2026-02-01" } else { "2026-03-01" },
+                    "values": {"name": {"type": "text", "value": format!("Proposal {index}")}}
+                })
+            })
+            .collect();
+        proposal[9]["clear_fields"] = json!(["score"]);
+        let original = apply(&mut client, "draft", proposal.clone())?;
+        assert!(read(&mut client, original, true)?
+            .get("revision_changes")
+            .is_none());
+
+        let mut revised = proposal.clone();
+        revised[1]["clear_fields"] = json!(["score"]);
+        revised[9].as_object_mut().unwrap().remove("clear_fields");
+        revised[17]["values"]["name"] = baseline(17);
+        let successor = replace(&mut client, original, "correction", revised)?;
+        let opted_out = read(&mut client, successor, false)?;
+        assert_eq!(opted_out["replaces_change_set_id"], original);
+        assert!(opted_out.get("revision_changes").is_none());
+
+        let expected = [
+            json!({"model_id": "company", "record_id": ids[1], "effective_start": "2026-03-01",
+                   "field_id": "score", "after": null}),
+            json!({"model_id": "company", "record_id": ids[9], "effective_start": "2026-03-01",
+                   "field_id": "score", "before": null}),
+            json!({"model_id": "company", "record_id": ids[17], "effective_start": "2026-03-01",
+                   "field_id": "name", "before": proposal[17]["values"]["name"], "after": baseline(17)}),
+        ];
+        for status in ["draft", "mainline"] {
+            if status == "mainline" {
+                let approved = call_sql!(
+                    client,
+                    "kernel_approve_draft_change_set",
+                    diff_request(successor)
+                )?;
+                assert_eq!(approved["ok"], true, "{approved}");
+            }
+            let revision = read(&mut client, successor, true)?;
+            assert_eq!(revision["status"], status);
+            let changes = revision["revision_changes"]
+                .as_array()
+                .expect("revision changes");
+            assert_eq!(changes.len(), expected.len(), "{revision}");
+            for change in &expected {
+                assert!(changes.contains(change), "missing {change} in {revision}");
+            }
+            let preview = opted_in_diff(&mut client, successor)?;
+            assert_eq!(preview["records"].as_array().unwrap().len(), ids.len());
+        }
+
+        let mut with_status = proposal[0].clone();
+        with_status["values"]["status"] = json!({"type":"enum","value":"active"});
+        let first = apply(&mut client, "draft", vec![with_status])?;
+        let next = replace(
+            &mut client,
+            first,
+            "withdraw-status",
+            vec![proposal[0].clone()],
+        )?;
+        let comparison = read(&mut client, next, true)?;
+        let withdrawn = &comparison["revision_changes"][0];
+        assert_eq!(
+            withdrawn["before_enum"]["event_label"], "Active",
+            "{comparison}"
+        );
+        assert!(withdrawn.get("after").is_none());
+
+        // JSON null and a SQL clear have the same snapshot representation.
+        let mut literal = proposal[0].clone();
+        literal["values"]["payload"] = json!({"type":"json","value":null});
+        let json_draft = apply(&mut client, "draft", vec![literal])?;
+        let mut clear = proposal[0].clone();
+        clear["clear_fields"] = json!(["payload"]);
+        let cleared = replace(&mut client, json_draft, "clear-json", vec![clear])?;
+        let revision = read(&mut client, cleared, true)?;
+        assert_eq!(revision["replaces_change_set_id"], json_draft);
+        assert!(revision.get("revision_changes").is_none(), "{revision}");
+
+        // A readable predecessor remains linked when records, dates, or lifecycle differ.
+        let wider = apply(&mut client, "draft", proposal[..2].to_vec())?;
+        let narrower = replace(&mut client, wider, "narrower", vec![proposal[0].clone()])?;
+        let revision = read(&mut client, narrower, true)?;
+        assert_eq!(revision["replaces_change_set_id"], wider);
+        assert!(revision.get("revision_changes").is_none());
+
+        let mut rescheduled = proposal[0].clone();
+        rescheduled["effective_start"] = json!("2026-02-02");
+        let moved = replace(&mut client, narrower, "new-date", vec![rescheduled.clone()])?;
+        let revision = read(&mut client, moved, true)?;
+        assert_eq!(revision["replaces_change_set_id"], narrower);
+        assert!(revision.get("revision_changes").is_none());
+
+        let mut tombstone = rescheduled;
+        tombstone.as_object_mut().unwrap().remove("values");
+        tombstone["tombstones_record"] = json!(true);
+        let deletion = replace(&mut client, moved, "delete", vec![tombstone])?;
+        let revision = read(&mut client, deletion, true)?;
+        assert_eq!(revision["replaces_change_set_id"], moved);
+        assert!(revision.get("revision_changes").is_none());
+        Ok::<(), postgres::Error>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}
+
+#[test]
 fn published_comparisons_follow_publication_and_reversal_order() {
     let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
         return;

@@ -284,10 +284,25 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     assert_ok(&linked);
     assert_eq!(linked["data"]["replaced_by_change_set_id"], replacement_id);
 
-    let revision = json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"get","change_set_id":replacement_id});
+    let mut revision = json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"get","change_set_id":replacement_id});
     let back = f.call("kernel_draft_threads", revision.clone());
     assert_ok(&back);
     assert_eq!(back["data"]["replaces_change_set_id"], second_id);
+    assert!(back["data"].get("revision_changes").is_none());
+
+    revision["include_revision_changes"] = json!(true);
+    let comparison = f.call("kernel_draft_threads", revision.clone());
+    assert_ok(&comparison);
+    let changes = comparison["data"]["revision_changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "{comparison}");
+    assert!(changes.contains(&json!({
+        "model_id": "item", "record_id": RECORD, "effective_start": "2026-01-03",
+        "field_id": "score", "before": {"type": "number", "value": "55"}
+    })));
+    assert!(changes.contains(&json!({
+        "model_id": "item", "record_id": RECORD, "effective_start": "2026-01-03",
+        "field_id": "rate", "after": {"type":"money_rate","value":{"amount":"200","currency":"USD","period":"annual"}}
+    })));
 
     // Reader can see the new rate but cannot read the original score.
     f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='reader' where actor_id='human'").unwrap();
@@ -295,6 +310,7 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     let limited = f.call("kernel_draft_threads", revision.clone());
     assert_ok(&limited);
     assert!(limited["data"].get("replaces_change_set_id").is_none());
+    assert!(limited["data"].get("revision_changes").is_none());
     assert_error(
         &f.call("kernel_draft_threads", original.clone()),
         "authorization_denied",

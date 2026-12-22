@@ -162,7 +162,11 @@ describe("createCanvasClient", () => {
     });
     expect(drafts.authorName?.("person")).toBe("Pat");
     expect(calls.map((call) => call[3])).toEqual([
-      { read: "threads", operation: "get", input: { change_set_id: 3 } },
+      {
+        read: "threads",
+        operation: "get",
+        input: { change_set_id: 3, include_revision_changes: true },
+      },
       { read: "authors", actor_ids: ["person"] },
     ]);
     await expect(drafts.get!(7)).rejects.toThrow("unavailable");
