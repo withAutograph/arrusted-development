@@ -2290,8 +2290,9 @@ the extra scope needs a scope-aware registration and fresh consent before
 it can submit. The starter verifies both token and current consent on use.
 Submission alone never permits approval. The default provider can separately
 authorize `work_session_delegate_submit_all` with `work_session_submit` for instructed
-whole-session submission, and `work_session_delegate_approve` with `work_session` for
-instructed approval. The host must also enable and enforce each action. An
+whole-session submission. With `work_session`, clients may request
+`work_session_delegate_approve` for instructed approval or
+`work_session_delegate_revise` for instructed corrections independently. The host must also enable and enforce each action. An
 app using another provider can supply verified permissions through its host.
 The earlier development scopes `work_session_submit_all` and
 `work_session_approve` do not grant these actions. Development clients
@@ -2413,6 +2414,20 @@ work-session read access, including for existing connections. Custom hosts
 can set `grant.canInspectDraft` in `createCanvasAgentSession` when their
 `recheck` callback returns the current roles for `drafts.diff`. Leave it
 unset if the callback only verifies the connection.
+
+For an explicitly enabled connection, call `revise_draft` only when asked to
+correct a specific pending draft. Pass its `change_set_id`, a unique
+`request_key` and the same `corrections` as `drafts.replace`. Keep the
+corrections if the tool reports changed records. Ask which proposals to
+keep or drop, then supply those choices as `resolutions`, omitting edits
+for dropped records. Retry a lost response with the same key and input.
+The submission receipt names the original and replacement. Check the
+replacement's Review link for its current status.
+
+A custom host can enable `grant.canReviseDraft` after verifying the
+connection. Recheck `drafts.revise` and return the person's current roles
+on every use. This requires the person's approval and edit rights. The
+connection receives no approval permission through this action.
 
 A custom host can set `grant.canSubmitDraft` in `createCanvasAgentSession`
 for a verified connection. Recheck the current grant on every call, including

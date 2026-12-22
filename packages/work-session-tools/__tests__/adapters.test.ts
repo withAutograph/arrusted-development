@@ -3,7 +3,17 @@ import { expect, test } from "vitest";
 import { createWorkSessionChatTools, workSessionToolLabels } from "../chat";
 import { workSessionRequestId, workSessionToolSpecs } from "../core";
 import { CANVAS_RESOURCE_URI, createWorkSessionMcpHandler, mcpConversationId } from "../mcp";
-import { definition, deletion, entry, fakeContext, header, recordId, sessionId } from "./fixture";
+import { KernelFailure } from "../../kernel-client/postgres";
+import {
+  definition,
+  deletion,
+  entry,
+  fakeContext,
+  header,
+  otherRecordId,
+  recordId,
+  sessionId,
+} from "./fixture";
 
 test("MCP: a verified agent lists and calls the tools over Streamable HTTP", async () => {
   const h = fakeContext(({ input }) =>
@@ -29,7 +39,7 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     }),
   );
   try {
-    expect(client.getInstructions()).not.toMatch(/open_canvas|open_importer/);
+    expect(client.getInstructions()).not.toMatch(/open_canvas|open_importer|revise_draft/);
     expect(client.getInstructions()).toContain("web Canvas");
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(
@@ -38,6 +48,13 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
         .map((spec) => spec.id),
     );
     const create = tools.find((tool) => tool.name === "create_session");
+    await expect(
+      client.callTool({
+        name: "revise_draft",
+        arguments: { change_set_id: 17, request_key: "revision-17", corrections: [] },
+      }),
+    ).rejects.toThrow("Tool revise_draft not found");
+    expect(turns).toEqual([]);
     expect(create?.inputSchema.properties).toBeDefined();
     expect(create?.inputSchema.properties).not.toHaveProperty("request_key");
     expect(tools.find((tool) => tool.name === "list_sessions")?.annotations?.readOnlyHint).toBe(
@@ -684,6 +701,151 @@ test("MCP: inspect_draft reads the authorized diff for just one pending proposal
     });
     expect(h.calls).toHaveLength(4);
     expect(h.capabilities).toEqual(Array(5).fill("drafts.diff"));
+  } finally {
+    await client.close();
+    await handler.close();
+  }
+});
+
+test("MCP: revise_draft forwards exact corrections, conflict choices and retries under live authority", async () => {
+  const changeSetId = 17;
+  const successorId = 27;
+  const conflicts = [
+    { modelId: "item", recordId, observedOrder: 21 },
+    { modelId: "item", recordId: otherRecordId, observedOrder: 23 },
+  ];
+  const h = fakeContext(({ input }) => {
+    const replacement = input.replacement as { resolutions?: unknown };
+    if (replacement.resolutions === undefined) {
+      const details = conflicts.map((conflict) => ({
+        code: "record_changed",
+        message: "Private metadata.",
+        model_id: conflict.modelId,
+        record_id: conflict.recordId,
+        observed_order: conflict.observedOrder,
+      }));
+      return new KernelFailure({ code: "stale_draft", message: "Private error details.", details });
+    }
+    return { id: successorId, discarded_change_set_id: changeSetId, schema_revision_id: 1 };
+  });
+  const turns: string[] = [];
+  let canRevise = true;
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "revise-draft",
+    canReviseDraft: true,
+    contextForTurn: (turnId, action) => {
+      turns.push(turnId);
+      expect(action).toEqual({ kind: "revise", draftId: changeSetId });
+      return {
+        ...h.context,
+        authorize: async (capability) => {
+          await h.context.authorize(capability);
+          if (capability === "drafts.approve" && !canRevise) {
+            throw new Error("authorization_denied: private membership details");
+          }
+        },
+      };
+    },
+    canvas: {
+      webLink: () => {
+        throw new Error("A draft revision must link to standalone Review.");
+      },
+      reviewLink: (id) => `/review?change_set_id=${id}`,
+    },
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  const args = {
+    change_set_id: changeSetId,
+    request_key: "revision-17",
+    corrections: [
+      {
+        modelId: "item",
+        recordId,
+        effectiveStart: "2026-12-17",
+        values: { owner: "Kim", score: null },
+      },
+    ],
+  };
+  const revise = (extra: Record<string, unknown> = {}) =>
+    client.callTool({ name: "revise_draft", arguments: { ...args, ...extra } });
+  const payload = (result: Awaited<ReturnType<typeof revise>>) =>
+    JSON.parse((result.content as { text: string }[])[0]!.text);
+  try {
+    const { tools } = await client.listTools();
+    expect(tools.find((tool) => tool.name === "revise_draft")?.inputSchema.required).toEqual([
+      "change_set_id",
+      "request_key",
+      "corrections",
+    ]);
+    expect(tools.map((tool) => tool.name)).not.toContain("approve_draft");
+    expect(client.getInstructions()).toContain("revise_draft");
+
+    const stale = await revise();
+    expect(stale.isError).toBe(true);
+    expect(payload(stale)).toEqual({
+      code: "stale_draft",
+      message: expect.stringContaining("keep or drop"),
+      conflicts,
+    });
+    const choices = {
+      resolutions: [
+        { ...conflicts[0], choice: "keep" },
+        { ...conflicts[1], choice: "drop" },
+      ],
+    };
+    canRevise = false;
+    const refused = await revise(choices);
+    expect(refused.isError).toBe(true);
+    expect(payload(refused)).toEqual({
+      code: "authorization_denied",
+      message: "The connection cannot revise this draft with the current permissions.",
+    });
+    expect(h.calls).toHaveLength(1);
+
+    canRevise = true;
+    const submitted = await revise(choices);
+    expect(submitted.isError).toBeFalsy();
+    expect(payload(submitted)).toEqual({
+      change_set_id: successorId,
+      discarded_change_set_id: changeSetId,
+      outcome: "submitted",
+      request_key: args.request_key,
+      review_url: `/review?change_set_id=${successorId}`,
+    });
+    const replay = await revise(choices);
+    expect(replay.isError).toBeFalsy();
+    expect(payload(replay)).toEqual(payload(submitted));
+    expect(h.calls[1]).toEqual({
+      operation: "kernel_replace_draft_change_set",
+      input: {
+        change_set_id: changeSetId,
+        replacement: {
+          idempotency_key: args.request_key,
+          actor_id: "human",
+          source_kind: "agent",
+          corrections: [
+            {
+              model_id: "item",
+              record_id: recordId,
+              effective_start: "2026-12-17",
+              values: { owner: { type: "text", value: "Kim" }, score: null },
+            },
+          ],
+          resolutions: [
+            { model_id: "item", record_id: recordId, observed_order: 21, choice: "keep" },
+            { model_id: "item", record_id: otherRecordId, observed_order: 23, choice: "drop" },
+          ],
+        },
+      },
+    });
+    expect(h.calls[2]).toEqual(h.calls[1]);
+    expect(new Set(turns).size).toBe(4);
   } finally {
     await client.close();
     await handler.close();

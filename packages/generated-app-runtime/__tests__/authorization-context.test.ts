@@ -57,6 +57,7 @@ beforeAll(async () => {
           'app_id', current_setting('kernel.app_id', true),
           'customer_id', current_setting('kernel.customer_id', true),
           'actor_id', current_setting('kernel.actor_id', true),
+          'revise_draft', current_setting('kernel.agent_revise_draft_id', true),
           'approve_draft', current_setting('kernel.agent_approve_draft_id', true),
           'whole_session', current_setting('kernel.agent_submit_whole_session', true),
           'submit_draft', current_setting('kernel.agent_submit_draft', true),
@@ -112,6 +113,7 @@ function context(input: {
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
     approveDraftId?: number;
+    reviseDraftId?: number;
   };
   authorize?: () => Promise<void>;
 }) {
@@ -270,6 +272,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
     approveDraftId?: number;
+    reviseDraftId?: number;
   }) => {
     const ctx = context({
       appId: "app",
@@ -285,6 +288,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
           submit_draft: string;
           whole_session: string;
           approve_draft: string;
+          revise_draft: string;
           backend_pid: number;
         },
     );
@@ -299,6 +303,13 @@ test("connection scope survives turn changes but never follows a pooled connecti
     approveDraftId: 27,
   });
   expect(approval.approve_draft).toBe("27");
+  expect(approval.revise_draft).toBe("");
+  const revision = await read({ turnId: randomUUID(), grantId: "connection-a", reviseDraftId: 42 });
+  expect(revision.revise_draft).toBe("42");
+  expect(revision.approve_draft).toBe("");
+  await expect(
+    read({ turnId: randomUUID(), grantId: "connection-a", approveDraftId: 42, reviseDraftId: 42 }),
+  ).rejects.toThrow("one instructed action");
   expect(approval.submit_draft).toBe("");
   await expect(read({ turnId: randomUUID(), approveDraftId: 27 })).rejects.toThrow(
     "verified connection",
@@ -325,6 +336,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     expect(unbound.backend_pid).toBe(other.backend_pid);
     expect(unbound.submit_draft).toBe("");
     expect(unbound.whole_session).toBe("");
+    expect(unbound.revise_draft).toBe("");
     expect(unbound.approve_draft).toBe("");
     expect(unbound.grant_scope).toBe("");
   }

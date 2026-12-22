@@ -140,6 +140,7 @@ export type CanvasAgentSession = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  canReviseDraft?: boolean;
   /** An inspect turn enforces current draft read access using the supplied roles. */
   canInspectDraft?: boolean;
   contextForTurn: (turnId: string, roles?: CanvasRoles, action?: InstructedAction) => DataContext;
@@ -174,6 +175,7 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
     canApproveDraft?: boolean;
+    canReviseDraft?: boolean;
     canInspectDraft?: boolean;
   };
   /** Return current roles for viewer-aware hosts, draft inspection and approval. */
@@ -183,9 +185,12 @@ export function createCanvasAgentSession(input: {
   const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
   const canSubmitWholeSession = canSubmitDraft && input.grant.canSubmitWholeSession === true;
   const canApproveDraft = input.grant.canApproveDraft === true;
+  const canReviseDraft = input.grant.canReviseDraft === true;
   const canInspectDraft = input.grant.canInspectDraft === true;
   const contextForTurn: CanvasAgentSession["contextForTurn"] = (turnId, roles, action) => {
     if (action?.kind === "approve" && !canApproveDraft) throw approverRequired();
+    if (action?.kind === "revise" && !canReviseDraft) throw approverRequired();
+    const reviseDraftId = action?.kind === "revise" ? action.draftId : undefined;
     const approveDraftId = action?.kind === "approve" ? action.draftId : undefined;
     const wholeSession = action?.kind === "submit_all";
     const readsDraft = action?.kind === "inspect";
@@ -205,12 +210,20 @@ export function createCanvasAgentSession(input: {
         grantId,
         canSubmitDraft,
         canSubmitWholeSession: wholeSession,
+        ...(reviseDraftId === undefined ? {} : { reviseDraftId }),
         ...(approveDraftId === undefined ? {} : { approveDraftId }),
       },
       authorize: async (capability) => {
-        if (approveDraftId !== undefined) {
-          if (capability !== "drafts.approve" || !roles) throw approverRequired();
-          const assigned = await input.recheck(capability);
+        if (approveDraftId !== undefined || reviseDraftId !== undefined) {
+          // The correction client checks both replacement and approval authority.
+          // Only the requested action is enabled in the database transaction.
+          const revising = reviseDraftId !== undefined;
+          if (
+            !roles ||
+            (capability !== "drafts.approve" && !(revising && capability === "drafts.replace"))
+          )
+            throw approverRequired();
+          const assigned = await input.recheck(revising ? "drafts.revise" : capability);
           if (!assigned || !canvasAccess(roles, assigned)?.approver) throw approverRequired();
           return;
         }
@@ -249,6 +262,7 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft,
     canSubmitWholeSession,
     canApproveDraft,
+    canReviseDraft,
     canInspectDraft,
     contextForTurn,
     supportsViewer: true,
@@ -1496,12 +1510,14 @@ export function createCanvasHost(config: CanvasHostConfig) {
               createSessionRetryScope: session.grantId,
               canSubmitDraft: session.canSubmitDraft === true,
               canSubmitWholeSession: session.canSubmitWholeSession === true,
+              canReviseDraft: session.canReviseDraft === true,
               canApproveDraft: session.canApproveDraft === true,
               canInspectDraft: session.canInspectDraft === true,
               contextForTurn: (turnId, action) =>
                 session.contextForTurn(
                   turnId,
                   roles.viewer !== undefined ||
+                    action?.kind === "revise" ||
                     action?.kind === "approve" ||
                     action?.kind === "inspect"
                     ? roles

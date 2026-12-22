@@ -29,6 +29,8 @@ export type PostgresDataContextInput = {
     canSubmitWholeSession?: boolean;
     /** Exact draft the host permits this agent to approve on the person's instruction. */
     approveDraftId?: number;
+    /** Exact draft this agent may correct without approving it. */
+    reviseDraftId?: number;
   };
   appId: string;
   authorize: DataContext["authorize"];
@@ -99,13 +101,12 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
   const canSubmitDraft = grantId !== undefined && input.agent?.canSubmitDraft === true;
   const canSubmitWholeSession = canSubmitDraft && input.agent?.canSubmitWholeSession === true;
   const approveDraftId = input.agent?.approveDraftId;
-  if (
-    approveDraftId !== undefined &&
-    (!grantId || !Number.isSafeInteger(approveDraftId) || approveDraftId <= 0)
-  )
-    throw new Error(
-      "An instructed approval requires a verified connection and a positive draft ID",
-    );
+  const reviseDraftId = input.agent?.reviseDraftId;
+  if (reviseDraftId !== undefined && approveDraftId !== undefined)
+    throw new Error("Choose one instructed action per transaction");
+  const draftId = approveDraftId ?? reviseDraftId;
+  if (draftId !== undefined && (!grantId || !Number.isSafeInteger(draftId) || draftId <= 0))
+    throw new Error("An instructed action requires a verified connection and a positive draft ID");
   const activeTransaction = new AsyncLocalStorage<DataSession>();
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
@@ -141,7 +142,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
             );
           }
           await connection.query(
-            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true),set_config('kernel.agent_approve_draft_id',$6,true)",
+            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true),set_config('kernel.agent_approve_draft_id',$6,true),set_config('kernel.agent_revise_draft_id',$7,true)",
             [
               agentTurn === undefined ? "" : "agent",
               agentTurn ?? "",
@@ -149,6 +150,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
               canSubmitDraft ? "true" : "",
               canSubmitWholeSession ? "true" : "",
               approveDraftId?.toString() ?? "",
+              reviseDraftId?.toString() ?? "",
             ],
           );
           let schemaActivationLock: Promise<void> | undefined;
