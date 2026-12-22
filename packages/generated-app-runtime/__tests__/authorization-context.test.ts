@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 import { buildReleaseFixture } from "./release-fixture";
+import type { PostgresDataContextInput } from "../postgres";
 import {
   createGeneratedAppRuntime,
   createPostgresDataContext,
@@ -60,6 +61,7 @@ beforeAll(async () => {
           'revise_draft', current_setting('kernel.agent_revise_draft_id', true),
           'approve_draft', current_setting('kernel.agent_approve_draft_id', true),
           'whole_session', current_setting('kernel.agent_submit_whole_session', true),
+          'publish_session_id', current_setting('kernel.agent_publish_session_id', true),
           'submit_draft', current_setting('kernel.agent_submit_draft', true),
           'grant_scope', current_setting('kernel.agent_grant_scope', true),
           'backend_pid', pg_backend_pid()
@@ -266,14 +268,7 @@ test("rejects a forged source payload before it reaches the kernel", async () =>
 });
 
 test("connection scope survives turn changes but never follows a pooled connection", async () => {
-  const read = async (agent?: {
-    turnId: string;
-    grantId?: string;
-    canSubmitDraft?: boolean;
-    canSubmitWholeSession?: boolean;
-    approveDraftId?: number;
-    reviseDraftId?: number;
-  }) => {
+  const read = async (agent?: PostgresDataContextInput["agent"]) => {
     const ctx = context({
       appId: "app",
       customerId: "customer",
@@ -289,6 +284,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
           whole_session: string;
           approve_draft: string;
           revise_draft: string;
+          publish_session_id: string;
           backend_pid: number;
         },
     );
@@ -325,8 +321,26 @@ test("connection scope survives turn changes but never follows a pooled connecti
   });
   expect(directed.whole_session).toBe("true");
   expect(directed.approve_draft).toBe("");
+  expect(directed.publish_session_id).toBe("");
+  const publishSessionId = randomUUID();
+  const publish = await read({ turnId: randomUUID(), grantId: "connection-a", publishSessionId });
+  expect(publish).toMatchObject({
+    publish_session_id: publishSessionId,
+    submit_draft: "",
+    whole_session: "",
+    approve_draft: "",
+    revise_draft: "",
+  });
+  await expect(read({ turnId: randomUUID(), publishSessionId })).rejects.toThrow(
+    "verified connection",
+  );
+  await expect(
+    read({ turnId: randomUUID(), grantId: "connection-a", publishSessionId: "bad-id" }),
+  ).rejects.toThrow("lowercase session UUID");
   expect(first.grant_scope).toMatch(/^[a-f0-9]{64}$/u);
   const again = await read({ turnId: randomUUID(), grantId: "connection-a" });
+  expect(again.backend_pid).toBe(publish.backend_pid);
+  expect(again.publish_session_id).toBe("");
   expect(again.submit_draft).toBe("");
   expect(again.whole_session).toBe("");
   expect(again.grant_scope).toBe(first.grant_scope);
@@ -338,6 +352,7 @@ test("connection scope survives turn changes but never follows a pooled connecti
     expect(unbound.whole_session).toBe("");
     expect(unbound.revise_draft).toBe("");
     expect(unbound.approve_draft).toBe("");
+    expect(unbound.publish_session_id).toBe("");
     expect(unbound.grant_scope).toBe("");
   }
 });

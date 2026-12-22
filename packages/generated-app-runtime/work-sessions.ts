@@ -111,6 +111,7 @@ export const workEditOperations = [
 export type WorkEditOperation = (typeof workEditOperations)[number];
 export type WorkSessionRequest =
   | (Guard & { operation: "submit_draft"; whole_session?: true })
+  | (Guard & { operation: "publish_staged"; whole_session?: never })
   | { operation: "submission_outcome"; session_id: string; request_id: string }
   | {
       operation: "create";
@@ -254,7 +255,9 @@ export type WorkSessionResult<R extends WorkSessionRequest> = R extends { operat
         ? z.infer<typeof submissionSchema>
         : R extends { operation: "submission_outcome" }
           ? z.infer<typeof outcomeSchema>
-          : WorkMutationResult<R>;
+          : R extends { operation: "publish_staged" }
+            ? z.infer<typeof publicationSchema>
+            : WorkMutationResult<R>;
 type WorkWithoutOverlay<R> = Omit<
   WorkSession,
   | "overlay"
@@ -393,6 +396,7 @@ const receiptSchema = z.object({
   submitted_revision: revisionSchema,
 });
 const submissionSchema = receiptSchema.extend({ revision: revisionSchema });
+const publicationSchema = submissionSchema.extend({ status: z.literal("mainline") });
 const outcomeSchema = receiptSchema.extend({
   current_change_set_id: z.number().int().positive(),
   status: z.string().min(1),
@@ -544,6 +548,8 @@ export function createWorkSessionClient(
         );
       if (input.operation === "submission_outcome" && !input.request_id?.trim())
         throw new Error("contract_validation_failed: submission request identity required");
+      if (input.operation === "publish_staged" && Object.hasOwn(input, "whole_session"))
+        throw new Error("contract_validation_failed: publish_staged does not take whole_session");
       if (input.operation === "save") {
         for (const key of workRecordIncludes) {
           if (input[key] !== undefined && typeof input[key] !== "boolean")
@@ -591,6 +597,7 @@ export function createWorkSessionClient(
 export function decodeWorkResult(input: WorkSessionRequest, result: unknown): unknown {
   const operation = input.operation;
   if (operation === "submit_draft") return submissionSchema.parse(result);
+  if (operation === "publish_staged") return publicationSchema.parse(result);
   if (operation === "submission_outcome") return outcomeSchema.parse(result);
   if (operation === "list")
     return z

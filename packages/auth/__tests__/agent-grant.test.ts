@@ -18,6 +18,7 @@ import {
   AGENT_DRAFT_APPROVAL_SCOPE,
   AGENT_DRAFT_REVISION_SCOPE,
   AGENT_DRAFT_SUBMISSION_SCOPE,
+  AGENT_PUBLICATION_SCOPE,
   AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
   agentResourceMetadata,
 } from "../agent-grant-policy";
@@ -140,6 +141,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
         AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
         AGENT_DRAFT_APPROVAL_SCOPE,
         AGENT_DRAFT_REVISION_SCOPE,
+        AGENT_PUBLICATION_SCOPE,
       ]),
     );
     expect(agentResourceMetadata(ORIGIN, APP).scopes_supported).toEqual([
@@ -148,6 +150,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
       AGENT_DRAFT_APPROVAL_SCOPE,
       AGENT_DRAFT_REVISION_SCOPE,
+      AGENT_PUBLICATION_SCOPE,
     ]);
   });
 
@@ -394,6 +397,74 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect((await identity.grant(revisionAccess, "work_session")).canReviseDraft).toBeUndefined();
   });
 
+  test("publication requires an explicit token scope and remains separate from draft permissions", async () => {
+    const { r, cookie, identity } = await createHarness();
+    const registration = await register(r);
+    expect(registration.response.status, registration.text).toBe(201);
+    const request = {
+      cookie,
+      clientId: String(registration.json?.client_id),
+      organizationId: "team",
+      redirectUri: "http://localhost:33418/callback",
+    };
+    const baseScope = "work_session offline_access";
+
+    const base = await authorize(r, { ...request, scope: null });
+    expect(base.context.json?.requestsStagedPublication).toBe(false);
+    expect(base.token?.response.status, base.token?.text).toBe(200);
+    expect(base.token?.json?.scope).toBe(baseScope);
+    const baseAccess = String(base.token?.json?.access_token);
+
+    const publication = await authorize(r, {
+      ...request,
+      scope: `${baseScope} ${AGENT_PUBLICATION_SCOPE}`,
+    });
+    expect(publication.next).toContain("/auth/oauth/consent");
+    expect(publication.context.json).toMatchObject({
+      requestsStagedPublication: true,
+      requestsDraftSubmission: false,
+      requestsWholeSessionSubmission: false,
+      requestsDraftApproval: false,
+      requestsDraftRevision: false,
+    });
+    expect(publication.token?.response.status, publication.token?.text).toBe(200);
+    const publicationAccess = String(publication.token?.json?.access_token);
+    const publicationGrant = await identity.grant(publicationAccess, "work_session");
+    expect(publicationGrant.canPublishStaged).toBe(true);
+    expect(publicationGrant.canSubmitDraft).toBeUndefined();
+    expect(publicationGrant.canSubmitWholeSession).toBeUndefined();
+    expect(publicationGrant.canApproveDraft).toBeUndefined();
+    expect(publicationGrant.canReviseDraft).toBeUndefined();
+    expect((await identity.grant(baseAccess, "work_session")).canPublishStaged).toBeUndefined();
+
+    const draftActions = await authorize(r, {
+      ...request,
+      scope: [
+        baseScope,
+        AGENT_DRAFT_SUBMISSION_SCOPE,
+        AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
+        AGENT_DRAFT_APPROVAL_SCOPE,
+        AGENT_DRAFT_REVISION_SCOPE,
+      ].join(" "),
+    });
+    expect(draftActions.token?.response.status, draftActions.token?.text).toBe(200);
+    const draftGrant = await identity.grant(
+      String(draftActions.token?.json?.access_token),
+      "work_session",
+    );
+    expect(draftGrant).toMatchObject({
+      grantId: publicationGrant.grantId,
+      canSubmitDraft: true,
+      canSubmitWholeSession: true,
+      canApproveDraft: true,
+      canReviseDraft: true,
+    });
+    expect(draftGrant.canPublishStaged).toBeUndefined();
+    expect(
+      (await identity.grant(publicationAccess, "work_session")).canPublishStaged,
+    ).toBeUndefined();
+  });
+
   test("new actions require their base scopes and registrations that support them", async () => {
     const { r, cookie, identity, pool } = await createHarness();
     const legacyScopes = ["work_session", "offline_access", AGENT_DRAFT_SUBMISSION_SCOPE];
@@ -416,6 +487,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
       AGENT_DRAFT_APPROVAL_SCOPE,
       AGENT_DRAFT_REVISION_SCOPE,
+      AGENT_PUBLICATION_SCOPE,
     ]) {
       const upgrade = await authorize(r, {
         ...legacyRequest,
@@ -429,6 +501,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
     expect(existingGrant.canSubmitWholeSession).toBeUndefined();
     expect(existingGrant.canApproveDraft).toBeUndefined();
     expect(existingGrant.canReviseDraft).toBeUndefined();
+    expect(existingGrant.canPublishStaged).toBeUndefined();
 
     const registration = await register(r);
     expect(registration.response.status, registration.text).toBe(201);
@@ -438,6 +511,7 @@ describe.skipIf(!enabled)("agent-grant credential boundaries (single-organizatio
       `${AGENT_DRAFT_SUBMISSION_SCOPE} ${AGENT_WHOLE_SESSION_SUBMISSION_SCOPE}`,
       AGENT_DRAFT_APPROVAL_SCOPE,
       AGENT_DRAFT_REVISION_SCOPE,
+      AGENT_PUBLICATION_SCOPE,
     ]) {
       const invalid = await authorize(r, { ...request, scope });
       expect(invalid.context.json?.error).toBe("invalid_scope");

@@ -621,6 +621,7 @@ async function verifyPackedCreation(
         await consent
           .getByText("Revise the specific pending draft you name and leave it in Review")
           .waitFor();
+        await consent.getByText(/Publish its own staged changes directly/).waitFor();
         await consent.getByText("Approve and apply any draft you can approve").waitFor();
         await consent.getByText(/including edits by other people/).waitFor();
         await consent.getByText(/won’t ask you again for each action/).waitFor();
@@ -744,7 +745,7 @@ async function verifyPackedCreation(
     redirectUri,
     resource: resource.href,
     scope:
-      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_revise work_session_delegate_approve offline_access",
+      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_revise work_session_delegate_approve work_session_delegate_publish offline_access",
     consentInBrowser: consentPage(true),
     promptConsent: true,
   });
@@ -759,7 +760,7 @@ async function verifyPackedCreation(
   });
   await rpc(null, "notifications/initialized", {});
   expect((await rpc(41, "tools/list", {}))?.tools?.map((t) => t.name)).toEqual(
-    expect.arrayContaining(["revise_draft", "approve_draft"]),
+    expect.arrayContaining(["revise_draft", "approve_draft", "publish_staged"]),
   );
   const edited = "Edited by the person";
   await titleCell(agentTitle).dblclick();
@@ -780,6 +781,11 @@ async function verifyPackedCreation(
     arguments: { session_id: sessionId, ...mixed },
   });
   expect(refused?.isError).toBe(true);
+  const refusedPublication = await rpc(70, "tools/call", {
+    name: "publish_staged",
+    arguments: { session_id: sessionId, ...mixed },
+  });
+  expect(refusedPublication?.isError).toBe(true);
   const combined = await tool<{ change_set_id: number }>(45, "submit_draft", {
     ...mixed,
     whole_session: true,
@@ -840,6 +846,23 @@ async function verifyPackedCreation(
     body: correctedBody,
   });
   expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: edited });
+  // An instructed write publishes staged work without a proposal or decision.
+  const clean = await tool<Pending>(71, "read_creations");
+  const directTitle = "Published directly";
+  const direct = await tool<Staged>(72, "stage_create", draftArgs(directTitle, clean.revision));
+  const publish = { expected_revision: direct.revision, request_key: randomUUID() };
+  const committed = await tool<{ change_set_id: number; status: string }>(
+    73,
+    "publish_staged",
+    publish,
+  );
+  expect(committed.status).toBe("mainline");
+  expect(committed.change_set_id).toBeGreaterThan(saved.change_set_id);
+  expect(await tool(74, "publish_staged", publish)).toEqual(committed);
+  expect(publishedNote(ownerId, asOf, direct.record_id)).toMatchObject({
+    title: directTitle,
+    body,
+  });
   await page.reload();
   await titleCell(edited).waitFor();
   await page.getByRole("radio", { name: /^Review/ }).click();

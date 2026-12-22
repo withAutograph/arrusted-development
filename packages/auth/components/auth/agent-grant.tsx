@@ -28,6 +28,7 @@ type GrantContext = {
   requestsWholeSessionSubmission: boolean;
   requestsDraftApproval: boolean;
   requestsDraftRevision: boolean;
+  requestsStagedPublication: boolean;
 };
 
 export type AgentGrantStep = "organization" | "consent";
@@ -191,11 +192,17 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                   {context.requestsDraftRevision ? (
                     <li>Revise the specific pending draft you name and leave it in Review</li>
                   ) : null}
+                  {context.requestsStagedPublication ? (
+                    <li>
+                      Publish its own staged changes directly, without draft approval, when you ask
+                    </li>
+                  ) : null}
                 </ul>
               </div>
               {context.requestsWholeSessionSubmission ||
               context.requestsDraftApproval ||
-              context.requestsDraftRevision ? (
+              context.requestsDraftRevision ||
+              context.requestsStagedPublication ? (
                 <p className="text-sm">
                   Only allow an agent you trust. It decides when your instructions call for these
                   actions. Arrusted checks your permissions but won’t ask you again for each action.
@@ -209,6 +216,7 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                   {AGENT_GRANT_DENIED.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
+                  {!context.requestsStagedPublication ? <li>Write records directly</li> : null}
                 </ul>
               </div>
             </>

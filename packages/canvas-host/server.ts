@@ -141,6 +141,7 @@ export type CanvasAgentSession = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  canPublishStaged?: boolean;
   canReviseDraft?: boolean;
   /** An inspect turn enforces current draft read access using the supplied roles. */
   canInspectDraft?: boolean;
@@ -176,6 +177,7 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
     canApproveDraft?: boolean;
+    canPublishStaged?: boolean;
     canReviseDraft?: boolean;
     canInspectDraft?: boolean;
   };
@@ -185,12 +187,16 @@ export function createCanvasAgentSession(input: {
 }): CanvasAgentSession {
   const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
   const canSubmitWholeSession = canSubmitDraft && input.grant.canSubmitWholeSession === true;
+  const canPublishStaged = input.grant.canPublishStaged === true;
   const canApproveDraft = input.grant.canApproveDraft === true;
   const canReviseDraft = input.grant.canReviseDraft === true;
   const canInspectDraft = input.grant.canInspectDraft === true;
   const contextForTurn: CanvasAgentSession["contextForTurn"] = (turnId, roles, action) => {
     if (action?.kind === "approve" && !canApproveDraft) throw approverRequired();
     if (action?.kind === "revise" && !canReviseDraft) throw approverRequired();
+    const publishSessionId = action?.kind === "publish" ? action.sessionId : undefined;
+    if (action?.kind === "publish" && !canPublishStaged)
+      throw new Error("authorization_denied: this connection cannot publish staged changes");
     const reviseDraftId = action?.kind === "revise" ? action.draftId : undefined;
     const approveDraftId = action?.kind === "approve" ? action.draftId : undefined;
     const wholeSession = action?.kind === "submit_all";
@@ -211,10 +217,19 @@ export function createCanvasAgentSession(input: {
         grantId,
         canSubmitDraft,
         canSubmitWholeSession: wholeSession,
+        ...(publishSessionId === undefined ? {} : { publishSessionId }),
         ...(reviseDraftId === undefined ? {} : { reviseDraftId }),
         ...(approveDraftId === undefined ? {} : { approveDraftId }),
       },
       authorize: async (capability) => {
+        if (publishSessionId !== undefined) {
+          if (!roles || capability !== "work_session.publish_staged")
+            throw new Error("authorization_denied: only instructed publication is available");
+          const assigned = await input.recheck(capability);
+          if (!assigned || !canvasAccess(roles, assigned)?.approver)
+            throw new Error("authorization_denied: current role cannot publish changes");
+          return;
+        }
         if (approveDraftId !== undefined || reviseDraftId !== undefined) {
           // The correction client checks both replacement and approval authority.
           // Only the requested action is enabled in the database transaction.
@@ -263,6 +278,7 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft,
     canSubmitWholeSession,
     canApproveDraft,
+    canPublishStaged,
     canReviseDraft,
     canInspectDraft,
     contextForTurn,
@@ -1557,6 +1573,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
               createSessionRetryScope: session.grantId,
               canSubmitDraft: session.canSubmitDraft === true,
               canSubmitWholeSession: session.canSubmitWholeSession === true,
+              canPublishStaged: session.canPublishStaged === true,
               canReviseDraft: session.canReviseDraft === true,
               canApproveDraft: session.canApproveDraft === true,
               canInspectDraft: session.canInspectDraft === true,
@@ -1564,6 +1581,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
                 session.contextForTurn(
                   turnId,
                   roles.viewer !== undefined ||
+                    action?.kind === "publish" ||
                     action?.kind === "revise" ||
                     action?.kind === "approve" ||
                     action?.kind === "inspect"

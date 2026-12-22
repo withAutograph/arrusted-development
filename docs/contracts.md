@@ -2323,8 +2323,9 @@ it can submit. The starter verifies both token and current consent on use.
 Submission alone never permits approval. The default provider can separately
 authorize `work_session_delegate_submit_all` with `work_session_submit` for instructed
 whole-session submission. With `work_session`, clients may request
-`work_session_delegate_approve` for instructed approval or
-`work_session_delegate_revise` for instructed corrections independently. The host must also enable and enforce each action. An
+`work_session_delegate_approve` for instructed approval,
+`work_session_delegate_revise` for instructed corrections or
+`work_session_delegate_publish` for direct publication independently. The host must also enable and enforce each action. An
 app using another provider can supply verified permissions through its host.
 The earlier development scopes `work_session_submit_all` and
 `work_session_approve` do not grant these actions. Development clients
@@ -2480,6 +2481,16 @@ that the person asked for a particular action. A trusted connection can
 exercise its granted actions without another prompt, subject to the person's
 current permissions. Hosts requiring independent confirmation should leave
 those tools disabled or enforce that requirement in their own binding.
+
+Expose `publish_staged` only for a connection with `canPublishStaged`
+and a stable retry scope. Recheck `work_session.publish_staged` and the
+person’s current roles at execution. The standard Canvas requires an
+approver and the kernel checks the human’s mainline grants. On explicit
+instruction to publish this connection’s own staged changes directly,
+supply `session_id`, `expected_revision` and a new `request_key`. The
+result reports `status: "mainline"`, `change_set_id` and `submitted_revision`.
+If the reply is lost, repeat those same arguments. Do not submit a draft
+or approve a proposal to emulate publication.
 
 Mixed work stays in Unsaved changes for the person to Save. Only when the
 person explicitly asks to submit **everything**, use `whole_session: true`

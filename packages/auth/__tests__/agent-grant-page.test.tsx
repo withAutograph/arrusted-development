@@ -15,11 +15,14 @@ const context = (picked: { id: string; name: string } | null) => ({
   requestsWholeSessionSubmission: false,
   requestsDraftApproval: false,
   requestsDraftRevision: false,
+  requestsStagedPublication: false,
 });
 
 const wholeSessionAction = "Send all staged changes to Review, including edits by other people";
 const approvalAction = "Approve and apply any draft you can approve";
 const revisionAction = "Revise the specific pending draft you name and leave it in Review";
+const publicationAction =
+  "Publish its own staged changes directly, without draft approval, when you ask";
 
 describe("agent grant consent page", () => {
   const assign = vi.fn();
@@ -66,6 +69,7 @@ describe("agent grant consent page", () => {
     expect(screen.queryByText(wholeSessionAction)).toBeNull();
     expect(screen.queryByText(approvalAction)).toBeNull();
     expect(screen.queryByText(revisionAction)).toBeNull();
+    expect(screen.queryByText(publicationAction)).toBeNull();
     expect(screen.getByText("Revise saved drafts")).toBeTruthy();
     expect(assign).not.toHaveBeenCalled();
   });
@@ -115,6 +119,18 @@ describe("agent grant consent page", () => {
     expect(screen.getByText("Approve drafts")).toBeTruthy();
     expect(screen.queryByText("Revise saved drafts")).toBeNull();
     expect(screen.queryByText(approvalAction)).toBeNull();
+  });
+
+  it("discloses instructed publication and keeps draft permissions separate", async () => {
+    respond({ ...context({ id: "org-a", name: "Org A" }), requestsStagedPublication: true });
+    render(<AgentGrantPage step="consent" />);
+    expect(await screen.findByText(publicationAction)).toBeTruthy();
+    expect(screen.getByText(/won’t ask you again for each action/)).toBeTruthy();
+    expect(screen.getByText("Approve drafts")).toBeTruthy();
+    expect(screen.getByText("Revise saved drafts")).toBeTruthy();
+    expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
+    expect(screen.queryByText(wholeSessionAction)).toBeNull();
+    expect(screen.queryByText("Write records directly")).toBeNull();
   });
 
   it("names the app and the next step when no organization gives access", async () => {
