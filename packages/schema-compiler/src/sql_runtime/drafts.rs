@@ -608,6 +608,33 @@ as $kernel$
   else '' end
 $kernel$;
 
+-- Staleness follows publication order across the whole record, regardless
+-- of effective date. A reversal is a new event even if it restores the baseline.
+create or replace function kernel_draft_record_events(
+  model jsonb, app text, customer text, record_id uuid, draft_id bigint, draft_created_order bigint
+)
+returns table(event_kind text, event_id bigint, event_order bigint)
+language plpgsql stable security invoker set search_path from current
+as $kernel$
+begin
+  return query execute format($events$
+    select 'updated'::text, c.id, c.applied_order
+    from %1$I v join change_set c
+      on c.app_id=v.app_id and c.customer_id=v.customer_id and c.id=v.change_set_id
+    where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%2$s
+      and v.stage='mainline' and v.change_set_id<>$4 and c.applied_order>$5
+    union
+    select 'reverted'::text, r.id, r.applied_order
+    from %1$I v join change_set r
+      on r.app_id=v.app_id and r.customer_id=v.customer_id
+      and r.source_kind='revert' and r.source_ref=v.change_set_id::text
+    where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%2$s
+      and v.stage='reverted' and v.change_set_id<>$4 and r.status='mainline' and r.applied_order>$5
+  $events$, kernel_draft_version_table(model), kernel_draft_model_filter(model,'v'))
+  using record_id, app, customer, draft_id, draft_created_order;
+end
+$kernel$;
+
 create or replace function kernel_draft_record_values(model jsonb, row_data jsonb)
 returns jsonb language sql immutable parallel safe
 as $kernel$
@@ -1887,7 +1914,7 @@ declare
   draft_created_order bigint; applied_order bigint; schema_json jsonb; model jsonb; row_data jsonb;
   version_table text; record_table text; version_filter text; record_filter text; lock_model jsonb;
   draft_rows jsonb := '[]'::jsonb; item jsonb; other jsonb; field jsonb; conflict_id bigint;
-  predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
+  conflict record; predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
   unique_set jsonb; set_values jsonb;
   peer_model_id text; peer_groups_by_version jsonb; peer_groups text[];
@@ -2031,14 +2058,15 @@ begin
   for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id' loop
     model := item->'model'; row_data := item->'row'; version_table := item->>'version_table';
     version_filter:=kernel_draft_model_filter(model,'v');
-    conflict_id := null;
-    execute format('select cs.id from %I v join change_set cs on cs.id=v.change_set_id and cs.app_id=v.app_id and cs.customer_id=v.customer_id where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and v.stage=''mainline'' and v.change_set_id<>$4 and cs.applied_order>$5 order by cs.applied_order, cs.id limit 1', version_table,version_filter)
-      into conflict_id using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, draft_created_order;
-    if conflict_id is not null then stale_details := array_append(stale_details, format('%s:%s updated by change_set `%s`', model->>'id', row_data->>'record_id', conflict_id)); end if;
-    conflict_id := null;
-    execute format('select rcs.id from %I v join change_set rcs on rcs.app_id=v.app_id and rcs.customer_id=v.customer_id and rcs.source_kind=''revert'' and rcs.source_ref=v.change_set_id::text where v.record_id=$1 and v.app_id=$2 and v.customer_id=$3%s and v.stage=''reverted'' and v.change_set_id<>$4 and rcs.status=''mainline'' and rcs.applied_order>$5 order by rcs.applied_order, rcs.id limit 1', version_table,version_filter)
-      into conflict_id using (row_data->>'record_id')::uuid, app_id, customer_id, change_set_id, draft_created_order;
-    if conflict_id is not null then stale_details := array_append(stale_details, format('%s:%s reverted by change_set `%s`', model->>'id', row_data->>'record_id', conflict_id)); end if;
+    for conflict in
+      select distinct on (event_kind) event_kind, event_id
+      from kernel_draft_record_events(model, app_id, customer_id,
+        (row_data->>'record_id')::uuid, change_set_id, draft_created_order)
+      order by event_kind, event_order, event_id
+    loop
+      stale_details := array_append(stale_details, format('%s:%s %s by change_set `%s`',
+        model->>'id', row_data->>'record_id', conflict.event_kind, conflict.event_id));
+    end loop;
     if (row_data->>'tombstones_record')::boolean and exists(
       select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and (later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date
     ) then perform kernel_draft_fail('timeline_conflict', format('draft tombstone for `%s:%s` at %s would precede a later draft version', model->>'id', row_data->>'record_id', row_data->>'effective_start')); end if;
