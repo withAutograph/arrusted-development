@@ -18,6 +18,7 @@ a {
   color: inherit;
 }
 .site-header {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 24px;
@@ -26,6 +27,7 @@ a {
   border-bottom: 1px solid var(--color-border-subtle);
 }
 .site-header nav {
+  flex-wrap: wrap;
   display: flex;
   gap: 20px;
   flex: 1;

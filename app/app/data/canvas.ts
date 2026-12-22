@@ -89,6 +89,9 @@ async function viewer(options?: CanvasDataOptions) {
     throw new Error("authorization_denied: role changed");
   return { scope, roles };
 }
+export function publishedContext() {
+  return context(true);
+}
 async function context(readOnly: boolean, options?: CanvasDataOptions) {
   const initial = await currentScope();
   return createPostgresDataContext({
