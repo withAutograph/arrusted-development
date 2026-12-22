@@ -570,6 +570,8 @@ export type DraftCorrectionConflict = {
   modelId: string;
   recordId: string;
   observedOrder: number;
+  /** A proposed edit falls on a date when this record was deleted. */
+  deleted?: true;
 };
 export type DraftCorrectionResolution = DraftCorrectionConflict & { choice: "keep" | "drop" };
 export type CorrectDraftInput = Pick<WriteOptions, "idempotencyKey"> &
@@ -605,6 +607,7 @@ export function getDraftCorrectionConflicts(error: unknown): DraftCorrectionConf
         modelId: detail.model_id,
         recordId: detail.record_id,
         observedOrder: detail.observed_order,
+        ...("deleted" in detail && detail.deleted === true ? { deleted: true as const } : {}),
       },
     ];
   });
@@ -1821,7 +1824,8 @@ export function createDataClient<const D extends DataDefinition>(
       return { model_id: modelId, record_id: recordId, effective_start: effectiveStart, values };
     });
     const resolutions = input.resolutions?.map((resolution: DraftCorrectionResolution) => {
-      keys(object(resolution), ["modelId", "recordId", "observedOrder", "choice"]);
+      // A caller may spread the returned conflict. Send only the decision fields.
+      keys(object(resolution), ["modelId", "recordId", "observedOrder", "choice", "deleted"]);
       const { modelId, recordId, observedOrder, choice } = resolution;
       if (!models.has(modelId)) invalid(`unknown model ${modelId}`);
       id(recordId);

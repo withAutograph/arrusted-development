@@ -18,7 +18,12 @@ export type CorrectionEdit = {
 };
 
 /** A record that changed after the proposal was submitted. */
-export type RecordConflict = { modelId: ModelId; recordId: RecordId; observedOrder: number };
+export type RecordConflict = {
+  modelId: ModelId;
+  recordId: RecordId;
+  observedOrder: number;
+  deleted?: boolean;
+};
 export type ConflictChoice = "keep" | "drop";
 
 export type CorrectionSession = {
@@ -113,8 +118,7 @@ export function mergeConflicts(
   const next = new Map(
     previous.map((conflict) => [recordKey(conflict.modelId, conflict.recordId), conflict]),
   );
-  for (const { modelId, recordId, observedOrder } of found)
-    next.set(recordKey(modelId, recordId), { modelId, recordId, observedOrder });
+  for (const conflict of found) next.set(recordKey(conflict.modelId, conflict.recordId), conflict);
   return [...next.values()];
 }
 
@@ -143,9 +147,11 @@ export function correctionChanges(
 ): { blocked: string } | { blocked: null; changes: CorrectionChanges } {
   const dropped = droppedRecords(session);
   const resolutions: NonNullable<CorrectionChanges["resolutions"]> = [];
-  for (const { choice, ...conflict } of session.conflicts) {
+  for (const { modelId, recordId, observedOrder, choice, deleted } of session.conflicts) {
+    if (deleted && choice !== "drop")
+      return { blocked: "Drop the deleted record or cancel edits." };
     if (!choice) return { blocked: "Choose whether to keep or drop each changed record." };
-    resolutions.push({ ...conflict, choice });
+    resolutions.push({ modelId, recordId, observedOrder, choice });
   }
   const isDropped = (modelId: ModelId, recordId: RecordId) =>
     dropped.has(recordKey(modelId, recordId));

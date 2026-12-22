@@ -187,7 +187,7 @@ export function CorrectionPanel({
             }
             description="Your edits are kept. Choose what to do with each changed record, then submit again."
           />
-          {conflicts.map(({ modelId, recordId, observedOrder, choice }) => {
+          {conflicts.map(({ modelId, recordId, observedOrder, choice, deleted }) => {
             const key = recordKey(modelId, recordId);
             const row = rows.find((item) => recordKey(item.model_id, item.record_id) === key);
             return (
@@ -200,7 +200,13 @@ export function CorrectionPanel({
                 <legend className="p-[var(--space-0)]">
                   {row ? renderPrimaryCell(row) : "A changed record"}
                 </legend>
-                {(["keep", "drop"] as const).map((option) => (
+                {deleted ? (
+                  <p>
+                    This record was deleted on or before a proposed edit. Drop it to submit the
+                    other changes, or cancel and restore the record before trying again.
+                  </p>
+                ) : null}
+                {(deleted ? (["drop"] as const) : (["keep", "drop"] as const)).map((option) => (
                   <label key={option} className="flex items-center gap-[var(--space-1-5)]">
                     <input
                       type="radio"

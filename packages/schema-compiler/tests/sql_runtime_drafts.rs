@@ -13,7 +13,8 @@ use support::connect_postgres;
 use uuid::Uuid;
 
 macro_rules! install_fixture {
-    () => {{
+    () => { install_fixture!(compiled_schema()) };
+    ($fixture:expr) => {{
         match std::env::var("KERNEL_TEST_DATABASE_URL") {
             Err(std::env::VarError::NotPresent) => {
                 eprintln!("skipping generated draft SQL test: KERNEL_TEST_DATABASE_URL is absent");
@@ -21,7 +22,8 @@ macro_rules! install_fixture {
             }
             Err(error) => panic!("KERNEL_TEST_DATABASE_URL is invalid: {error}"),
             Ok(database_url) => {
-                let manifest = compile_sql_artifact_manifest(&compiled_schema()).unwrap();
+                let fixture = $fixture;
+                let manifest = compile_sql_artifact_manifest(&fixture).unwrap();
                 let bundle = render_sql_artifact_bundle(&manifest);
                 let mut client = connect_postgres(&database_url).expect("connect to PostgreSQL");
                 let schema_name = format!("kernel_drafts_{}", Uuid::new_v4().simple());
@@ -30,7 +32,7 @@ macro_rules! install_fixture {
                         "create schema \"{schema_name}\"; set search_path to \"{schema_name}\"; {bundle}"
                     ))
                     .expect("install generated bundle");
-                let schema_json = serde_json::to_value(&compiled_schema().schema).unwrap();
+                let schema_json = serde_json::to_value(&fixture.schema).unwrap();
                 let revision_id: i64 = client
                     .query_one(
                         "insert into schema_revision(app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at) values('draft_app','tenant_a','fixture',$1,'{}',$1,now()) returning id",
@@ -2534,7 +2536,16 @@ fn approval_skips_peer_comparisons_for_models_without_unique_keys() {
 }
 #[test]
 fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_approval() {
-    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+    let mut fixture = compiled_schema();
+    fixture.schema.models[0].extensions.record_metadata = Some(kernel::RecordMetadataLimits {
+        max_bytes: 512,
+        max_depth: 3,
+        max_keys: 12,
+        max_key_bytes: 32,
+        max_scalar_bytes: 64,
+        max_array_items: 4,
+    });
+    let Some((mut client, schema_name, revision_id)) = install_fixture!(fixture) else {
         return;
     };
     let result = (|| {
@@ -2572,7 +2583,7 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
             Ok::<_, postgres::Error>(response["data"].clone())
         };
 
-        let seed = ids
+        let mut seed: Vec<_> = ids
             .iter()
             .enumerate()
             .map(|(index, id)| {
@@ -2582,6 +2593,8 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
                 })
             })
             .collect();
+        // The dropped record inherits this value. It is not a proposed edit.
+        seed[49]["metadata_patch"] = json!({"set":{"source":"seed"}});
         apply(&mut client, "mainline", seed)?;
 
         let mut proposal: Vec<_> = ids
@@ -2670,7 +2683,17 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
 
         // A readable predecessor remains linked when records, dates, or lifecycle differ.
         let wider = apply(&mut client, "draft", proposal[..2].to_vec())?;
-        let narrower = replace(&mut client, wider, "narrower", vec![proposal[0].clone()])?;
+        let mut manual = diff_request(wider);
+        manual["replacement"] = json!({
+            "schema_revision_id": revision_id, "actor_id": "draft-reviewer", "source_kind": "user",
+            "idempotency_key": "narrower", "writes": [proposal[0]],
+            "revision_input": {"corrections": [], "resolutions": [{
+                "model_id": "company", "record_id": ids[1], "observed_order": 1, "choice": "drop"
+            }]}
+        });
+        let narrowed = call_sql!(client, "kernel_replace_draft_change_set", manual)?;
+        assert_eq!(narrowed["ok"], true, "{narrowed}");
+        let narrower = narrowed["data"]["id"].as_i64().unwrap();
         let revision = read(&mut client, narrower, true)?;
         assert_eq!(revision["replaces_change_set_id"], wider);
         assert!(revision.get("revision_changes").is_none());
@@ -2840,6 +2863,8 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         let mut another_date = dated[49].clone();
         another_date["record_key"]["value"] = json!(ids[49].to_string().to_uppercase());
         another_date["effective_start"] = json!("2026-06-01");
+        another_date["values"] = json!({"name": {"type": "text", "value": "June draft"}});
+        another_date["clear_fields"] = json!(["score"]);
         dated.push(another_date);
         let original = apply(&mut client, "draft", dated)?;
         let resolution_key = "resolved-authored-corrections";
@@ -2882,11 +2907,46 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         let amended = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
         assert_eq!(amended["ok"], true, "{amended}");
         assert_eq!(amended["data"]["discarded_change_set_id"], original);
-        assert_corrected(
-            &mut client,
-            amended["data"]["id"].as_i64().unwrap(),
-            Some(49),
-        )?;
+        let successor = amended["data"]["id"].as_i64().unwrap();
+        assert_corrected(&mut client, successor, Some(49))?;
+        let revision = read(&mut client, successor, true)?;
+        assert_eq!(revision["status"], "draft");
+        assert_eq!(revision["replaces_change_set_id"], original);
+        let changes = revision["revision_changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 7, "{revision}");
+        for &index in &corrected_indices {
+            assert!(
+                changes.contains(&json!({
+                    "model_id": "company", "record_id": ids[index], "field_id": "name",
+                    "effective_start": proposal[index]["effective_start"],
+                    "before": proposal[index]["values"]["name"],
+                    "after": {"type": "text", "value": format!("Corrected {index}")}
+                })),
+                "{revision}"
+            );
+        }
+        for (date, field, before) in [
+            ("2026-05-01", "name", proposal[49]["values"]["name"].clone()),
+            (
+                "2026-05-01",
+                "score",
+                proposal[49]["values"]["score"].clone(),
+            ),
+            (
+                "2026-06-01",
+                "name",
+                json!({"type": "text", "value": "June draft"}),
+            ),
+            ("2026-06-01", "score", Value::Null),
+        ] {
+            assert!(
+                changes.contains(&json!({
+                    "model_id": "company", "record_id": ids[49], "field_id": field,
+                    "effective_start": date, "before": before
+                })),
+                "{revision}"
+            );
+        }
         let replay = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
         assert_eq!(replay, amended);
         request["replacement"]["resolutions"][0]["observed_order"] = json!(0);
@@ -2920,6 +2980,56 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
             call_sql!(client, "kernel_replace_draft_change_set", keep)?,
             kept
         );
+
+        let drafted = apply(&mut client, "draft", proposal[46..48].to_vec())?;
+        let deletions = [(46, "2026-04-01"), (47, "2026-06-01")]
+            .into_iter()
+            .map(|(index, date)| {
+                json!({
+                    "model_id": "company", "record_key": {"type": "record_id", "value": ids[index]},
+                    "effective_start": date, "tombstones_record": true
+                })
+            })
+            .collect();
+        apply(&mut client, "mainline", deletions)?;
+        let mut resolve = correction_request(drafted, "resolve-deleted-record");
+        resolve["replacement"]["corrections"] = json!([]);
+        let conflict = call_sql!(client, "kernel_replace_draft_change_set", resolve.clone())?;
+        assert_eq!(conflict["error"]["code"], "stale_draft", "{conflict}");
+        let details = conflict["error"]["details"].as_array().unwrap();
+        assert_eq!(details.len(), 2, "{conflict}");
+        let same_date = details
+            .iter()
+            .find(|row| row["record_id"] == json!(ids[46]))
+            .unwrap();
+        let later = details
+            .iter()
+            .find(|row| row["record_id"] == json!(ids[47]))
+            .unwrap();
+        assert_eq!(same_date["deleted"], true, "{conflict}");
+        assert!(later.get("deleted").is_none(), "{conflict}");
+        resolve["replacement"]["resolutions"] = json!([
+            {"model_id": "company", "record_id": ids[46], "observed_order": same_date["observed_order"], "choice": "keep"},
+            {"model_id": "company", "record_id": ids[47], "observed_order": later["observed_order"], "choice": "keep"}
+        ]);
+        let blocked = call_sql!(client, "kernel_replace_draft_change_set", resolve.clone())?;
+        assert_eq!(blocked["ok"], false, "{blocked}");
+        assert_pending(&mut client, drafted, "resolve-deleted-record")?;
+        resolve["replacement"]["resolutions"][0]["choice"] = json!("drop");
+        let accepted = call_sql!(client, "kernel_replace_draft_change_set", resolve)?;
+        assert_eq!(accepted["ok"], true, "{accepted}");
+        let successor = accepted["data"]["id"].as_i64().unwrap();
+        let revision = read(&mut client, successor, true)?;
+        assert_eq!(revision["status"], "draft");
+        let kept: Vec<Uuid> = client
+            .query(
+                "select record_id from company_version where change_set_id=$1 and stage='draft'",
+                &[&successor],
+            )?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(kept, vec![ids[47]]);
         Ok::<(), postgres::Error>(())
     })();
     client

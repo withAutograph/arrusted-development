@@ -1536,8 +1536,10 @@ begin
     where c.id=draft_id and c.app_id=scope_app and c.customer_id=scope_customer;
   inputs := original.request_fingerprint::jsonb->'writes';
   for subject in
-    select distinct w->>'model_id' as model_id, coalesce(w->>'new_record_id',w#>>'{record_key,value}')::uuid as rid
-    from jsonb_array_elements(inputs) w order by 1,2
+    select w->>'model_id' as model_id, coalesce(w->>'new_record_id',w#>>'{record_key,value}')::uuid as rid,
+      array_agg((w->>'effective_start')::date) filter (where w->>'new_record_id' is null
+        and not coalesce((w->>'untombstones_record')::boolean,false)) as proposed_dates
+    from jsonb_array_elements(inputs) w group by 1,2 order by 1,2
   loop
     select value into model from jsonb_array_elements(schema_json->'models') where value->>'id'=subject.model_id;
     -- Dropped records are absent from apply's lock set. On the final check
@@ -1559,8 +1561,15 @@ begin
         where value->>'model_id'=subject.model_id and (value->>'record_id')::uuid=subject.rid;
       if choice->>'observed_order' is distinct from latest::text
          or coalesce(choice->>'choice','') not in ('keep','drop') then
-        conflicts := conflicts || jsonb_build_object('code','record_changed','message','Record changed after submission','model_id',subject.model_id,
-          'record_id',subject.rid,'observed_order',latest);
+        conflicts := conflicts || (jsonb_build_object('code','record_changed','message','Record changed after submission','model_id',subject.model_id,
+          'record_id',subject.rid,'observed_order',latest)
+          -- A future deletion does not prevent an earlier edit. Check the
+          -- same dated baseline that apply will use, only on a conflict.
+          || case when exists (
+            select 1 from unnest(subject.proposed_dates) d
+            where kernel_apply_read_baseline(scope_app,scope_customer,subject.model_id,
+              subject.rid,d,model->>'kind'='lookup')->>'tombstones_record'='true'
+          ) then '{"deleted":true}'::jsonb else '{}'::jsonb end);
       end if;
       resolved := resolved + 1;
     end if;
@@ -1796,7 +1805,8 @@ begin
     )->>'allowed')::boolean, false) then
     perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
   end if;
-  apply_request := (case when directed then replacement - 'source_ref' else replacement end) || jsonb_build_object(
+  -- Only kernel_correct_draft can record validated correction choices.
+  apply_request := (case when directed then replacement - 'source_ref' else replacement end) - 'revision_input' || jsonb_build_object(
     'app_id', app_id,
     'customer_id', customer_id,
     'mode', 'draft'
@@ -2022,11 +2032,17 @@ begin
             changes jsonb := '[]';
             model_changes jsonb;
             masks jsonb;
+            drop_choices jsonb;
+            metadata_writes jsonb;
             event_id bigint;
             active_schema jsonb;
           begin
-            select sr.schema, sr.id, active.schema, jsonb_build_array(p.written_fields, c.written_fields)
-              into schema_json, event_id, active_schema, masks
+            select sr.schema, sr.id, active.schema, jsonb_build_array(p.written_fields, c.written_fields),
+              case when jsonb_typeof(c.request_fingerprint::jsonb#>'{revision_input,corrections}')='array'
+                and jsonb_typeof(c.request_fingerprint::jsonb#>'{revision_input,resolutions}')='array'
+              then c.request_fingerprint::jsonb#>'{revision_input,resolutions}' else '[]'::jsonb end,
+              jsonb_path_query_array(p.request_fingerprint::jsonb, '$.writes[*] ? (@.metadata_patch != null)')
+              into schema_json, event_id, active_schema, masks, drop_choices, metadata_writes
             from change_set c
             join change_set p on p.app_id=c.app_id and p.customer_id=c.customer_id
               and p.id=stored.replaces_change_set_id and p.replaced_by_change_set_id=c.id
@@ -2053,10 +2069,27 @@ begin
                   from %I v where v.app_id=$1 and v.customer_id=$2 and v.change_set_id in ($3,$4)
                 ), pairs as (
                   select record_id, effective_start, a.mask old_keys, b.mask new_keys, a.vals old_vals, b.vals new_vals,
-                    a.lifecycle or b.lifecycle or a.mask is null or b.mask is null
-                      or a.custom_fields is distinct from b.custom_fields
-                      or a.many_relations is distinct from b.many_relations
-                      or a.metadata is distinct from b.metadata as unsupported
+                    a.lifecycle or coalesce(b.lifecycle,false) or a.mask is null or case
+                      -- Only a validated Drop accounts for every missing date of a record.
+                      when b.change_set_id is null and exists (
+                        select from jsonb_array_elements($10) c
+                        where c->>'choice'='drop' and c->>'model_id'=$5->>'id'
+                          and case when pg_input_is_valid(c->>'record_id','uuid')
+                            then (c->>'record_id')::uuid end=a.record_id
+                      ) and not exists (
+                        select from versions v where v.change_set_id=$4 and v.record_id=a.record_id
+                      ) then exists (
+                        -- The mask below catches authored custom and list fields.
+                        -- Metadata patches are absent from it. Inherited values
+                        -- alone must not suppress the other records' corrections.
+                        select from jsonb_array_elements($11) w where w->>'model_id'=$5->>'id'
+                          and coalesce(w->>'new_record_id',w#>>'{record_key,value}')::uuid=a.record_id
+                      )
+                      else b.mask is null
+                        or a.custom_fields is distinct from b.custom_fields
+                        or a.many_relations is distinct from b.many_relations
+                        or a.metadata is distinct from b.metadata
+                    end as unsupported
                   from (select * from versions where change_set_id=$3) a
                   full join (select * from versions where change_set_id=$4) b using(record_id,effective_start)
                 ), edits as (
@@ -2064,8 +2097,11 @@ begin
                     (case when old_keys ? k then jsonb_build_object('before',old_vals->k) else '{}'::jsonb end)
                     || (case when new_keys ? k then jsonb_build_object('after',new_vals->k) else '{}'::jsonb end) as edit
                   from pairs cross join lateral (
-                    select distinct k from jsonb_array_elements_text(old_keys || new_keys) f(k)
+                    select distinct k from jsonb_array_elements_text(
+                      coalesce(old_keys,'[]'::jsonb) || coalesce(new_keys,'[]'::jsonb)
+                    ) f(k)
                   ) fields
+                  where not unsupported
                 )
                 select case when not exists(select from pairs where unsupported)
                   and not exists(select from edits where not exists (
@@ -2083,7 +2119,7 @@ begin
                   ), '[]'::jsonb) end from edits
               $compare$,kernel_draft_version_table(model))
               into model_changes using app_id, customer_id, stored.replaces_change_set_id, stored.id, model, masks,
-                active_schema, schema_json, event_id;
+                active_schema, schema_json, event_id, drop_choices, metadata_writes;
               exit compare_versions when model_changes is null;
               changes := changes || model_changes;
             end loop;
