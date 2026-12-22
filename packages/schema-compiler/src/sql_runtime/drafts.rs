@@ -1550,7 +1550,7 @@ declare
   key_id text; field text; proposed jsonb;
 begin
   if replacement ? 'notes' or replacement ? 'change_type_id' then
-    perform kernel_draft_fail('contract_validation_failed','Corrections retain notes and change type. Use update_notes to edit notes.');
+    perform kernel_draft_fail('contract_validation_failed','Notes stay on the original proposal. Corrections retain the change type.');
   end if;
   if replacement ? 'writes' or jsonb_typeof(patches) is distinct from 'array'
      or jsonb_typeof(choices) is distinct from 'array'
@@ -1574,7 +1574,7 @@ begin
     select c.request_fingerprint::jsonb->'writes' into result from change_set c
       where c.id=original.replaced_by_change_set_id and c.app_id=original.app_id and c.customer_id=original.customer_id;
     return (replacement - 'corrections' - 'resolutions') || jsonb_build_object(
-      'writes',result,'change_type_id',original.change_type_id,'notes',original.notes);
+      'writes',result,'change_type_id',original.change_type_id);
   end if;
 
   schema_json := kernel_draft_active_schema(original.app_id, original.customer_id, original.schema_revision_id);
@@ -1625,7 +1625,7 @@ begin
     perform kernel_draft_fail('contract_validation_failed','Match each correction once and keep at least one proposed change');
   end if;
   return (replacement - 'corrections' - 'resolutions') || jsonb_build_object(
-    'writes',result,'change_type_id',original.change_type_id,'notes',original.notes);
+    'writes',result,'change_type_id',original.change_type_id);
 end
 $kernel$;
 

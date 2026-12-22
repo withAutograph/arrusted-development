@@ -1795,8 +1795,10 @@ For targeted corrections, supply `replacement.idempotency_key` and
 `replacement.corrections` instead of `replacement.writes`. Each correction
 identifies an ordinary proposed snapshot by `model_id`, `record_id` and
 `effective_start`. Its `values` object maps previously proposed fields to
-typed values or JSON null to clear. Other writes, notes and the change type
-carry forward. Omit `notes` and `change_type_id`. Use `update_notes` for notes.
+typed values or JSON null to clear. Other writes and the change type
+carry forward. Notes stay on the original proposal under its original access
+rules because the replacement may have different readers. Omit `notes` and
+`change_type_id`. Use `update_notes` to add notes to the replacement.
 The original writes must have explicit record IDs. Neither the original nor
 the corrections may use `lookup_or_create`.
 

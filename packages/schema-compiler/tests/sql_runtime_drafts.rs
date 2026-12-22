@@ -2789,6 +2789,10 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         assert_eq!(count, 2);
 
         let clean = apply(&mut client, "draft", proposal.clone())?;
+        let mut note = diff_request(clean);
+        note["notes"] = json!("Private to the original");
+        let noted = call_sql!(client, "kernel_update_draft_notes", note)?;
+        assert_eq!(noted["ok"], true, "{noted}");
         let clean_key = "three-authored-corrections";
         let request = correction_request(clean, clean_key);
         let mut notes = request.clone();
@@ -2814,6 +2818,14 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         let amended = call_sql!(client, "kernel_replace_draft_change_set", request)?;
         assert_eq!(amended["ok"], true, "{amended}");
         assert_eq!(amended["data"]["discarded_change_set_id"], clean);
+        let notes: Value = client
+            .query_one(
+                "select jsonb_build_array(a.notes,b.notes) from change_set a join change_set b
+             on b.id=a.replaced_by_change_set_id where a.id=$1",
+                &[&clean],
+            )?
+            .get(0);
+        assert_eq!(notes, json!(["Private to the original", null]));
         assert_corrected(&mut client, amended["data"]["id"].as_i64().unwrap(), None)?;
 
         let original = apply(&mut client, "draft", proposal.clone())?;
