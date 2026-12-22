@@ -541,7 +541,7 @@ pub fn compile_with_predecessors(
     let mut manifest = json!({"formatVersion":1,"appId":schema["app_id"],"schemaVersion":schema["version"],"models":models,"staticIds":static_ids,
         "writeApiVersion":2,"capabilities":capabilities,"authorization":authorization,"relationInputs":["generated_record","pending_create_in_same_batch","canonical_record_key"],
         "customFields":active_custom_fields,"constraints":constraints,
-        "limits":{"pageSize":100,"defaultPageSize":50,"maxOffset":10000,"filters":20,"orderFields":5,"groups":100,"batchSize":100,"payloadBytes":1048576},
+        "limits":{"pageSize":100,"defaultPageSize":50,"maxOffset":10000,"filters":20,"orderFields":5,"groups":100,"batchSize":500,"payloadBytes":1048576},
         "operators":["eq","ne","lt","lte","gt","gte","contains","isNull"],
         "derivedFields":compiled.extras.derived_fields,
         "unsupportedCapabilities":unsupported_capabilities});

@@ -82,7 +82,7 @@ export const definition = {
   derivedFields: [],
   formatVersion: 1,
   limits: {
-    batchSize: 100,
+    batchSize: 500,
     defaultPageSize: 50,
     filters: 20,
     groups: 100,

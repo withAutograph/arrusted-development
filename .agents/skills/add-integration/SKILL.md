@@ -59,7 +59,7 @@ import { importRecords } from "arrusted/import/server";
 const result = await importRecords(definition, context, {
   table: "contact",
   source: "stripe_customers",
-  records: batch, // 1..100 raw source objects per batch
+  records: batch, // 1..500 raw source objects per batch
   mapping: savedMapping.mapping, // use a stable unique match field for updates
   requestId: deterministicBatchUuid, // optional UUID derived per batch (e.g. UUIDv5 of runId + batchIndex), never shared across batches
   mode: "mainline", // or "draft" if a human must approve every sync batch
@@ -71,7 +71,7 @@ const result = await importRecords(definition, context, {
   direct publication. For direct writes pass the configured `changeTypeId`
   to `importRecords()`. Check that `agent_writes.allow_mainline` covers its
   operations. Keep the run ID and change type stable across retries.
-- **Per-batch `requestId`:** `requestId` is the idempotency key and seeds generated record IDs, so multi-batch syncs (> 100 rows) MUST derive a distinct deterministic UUID per batch (e.g. UUIDv5 of `runId + ":" + batchIndex`), never reuse one UUID across batches.
+- **Atomic delivery.** Submit up to 500 rows together within the payload limit. Never split a delivery automatically. If the operator or integration explicitly chooses separate submissions, each has its own receipt and can succeed or fail independently. Derive a distinct, stable `requestId` for each submission and reuse it only for that submission's exact retry.
 
 When logging the one-off result in `sync_log`, include `run_key`, `source`, `target_model`, `ran_at` and `status` in every entry.
 
