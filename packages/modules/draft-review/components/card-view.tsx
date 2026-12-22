@@ -797,14 +797,12 @@ function CardTable(
           {card.rows.map((row, idx) => {
             const pending = props.pendingDecisions.get(row.change_set_id);
             const isLast = idx === card.rows.length - 1;
-            const description =
+            const effectLabel =
               row.operation === "delete"
                 ? "Delete record"
                 : row.operation === "restore"
                   ? "Restore record"
-                  : row.diffByField.size === 0
-                    ? "No visible field differences"
-                    : null;
+                  : row.recordEffectLabel;
             const cellStyle: React.CSSProperties = isLast
               ? { ...TD_STYLE, borderBottom: "none" }
               : TD_STYLE;
@@ -818,11 +816,16 @@ function CardTable(
               >
                 <td id={editing ? `${tableId}-record-${idx}` : undefined} style={cellStyle}>
                   {props.renderPrimaryCell(row)}
-                  {description && (
+                  {effectLabel ? (
                     <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
-                      {description}
+                      {effectLabel}
                     </div>
-                  )}
+                  ) : null}
+                  {row.operation === undefined && row.diffByField.size === 0 ? (
+                    <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
+                      No visible field differences
+                    </div>
+                  ) : null}
                 </td>
                 <td id={editing ? `${tableId}-date-${idx}` : undefined} style={cellStyle}>
                   <span style={EFFECTIVE_DATE_STYLE}>

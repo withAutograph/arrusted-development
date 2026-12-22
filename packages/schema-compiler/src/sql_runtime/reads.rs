@@ -1028,6 +1028,9 @@ begin
   if request ? 'include_agent_involvement' and jsonb_typeof(request->'include_agent_involvement') <> 'boolean' then
     raise exception 'contract_validation_failed: include_agent_involvement must be a boolean';
   end if;
+  if request ? 'include_record_effect' and jsonb_typeof(request->'include_record_effect') <> 'boolean' then
+    raise exception 'contract_validation_failed: include_record_effect must be a boolean';
+  end if;
   if request ? 'include_proposed_fields' and jsonb_typeof(request->'include_proposed_fields') <> 'boolean' then
     raise exception 'contract_validation_failed: include_proposed_fields must be a boolean';
   end if;
@@ -1140,6 +1143,26 @@ begin
       select
         v.id version_id, v.change_set_id, v.record_id, v.stage,
         v.effective_start, v.effective_end, v.tombstones_record, v.untombstones_record,
+        -- Review labels the record once. Effective order chooses that row,
+        -- but only publication order distinguishes a creation from a backfill.
+        case when $9 and not $8 and v.stage <> 'discarded'
+          and not v.tombstones_record and not v.untombstones_record
+          and row_number() over (partition by v.record_id order by
+            v.effective_start, v.tombstones_record, v.untombstones_record, v.id) = 1
+        then case
+          when p.change_set_id <> v.change_set_id or exists (
+            select 1
+            from %I candidate
+            join change_set earlier on earlier.id = candidate.change_set_id
+              and earlier.app_id = candidate.app_id and earlier.customer_id = candidate.customer_id
+            where candidate.app_id = v.app_id and candidate.customer_id = v.customer_id
+              and candidate.record_id = v.record_id and candidate.change_set_id <> v.change_set_id
+              %s
+              and candidate.stage in ('mainline','reverted') and earlier.status = 'mainline'
+              and earlier.applied_order is not null
+              and (v.stage = 'draft' or earlier.applied_order < vcs.applied_order)
+          ) then 'update' else 'create'
+        end end as record_effect,
         p.id is not null previous_exists,
         coalesce(p.tombstones_record, false) previous_tombstones_record,
         (%s) version_values, (%s) previous_values,
@@ -1209,12 +1232,18 @@ begin
         case when v.stage in ('mainline', 'reverted') then vcs.applied_order else vcs.created_order end,
         v.id
       $query$,
+      version_table,candidate_filter,
       values_expression,previous_values_expression,
       version_many_expression,previous_many_expression,
       version_availability_expression,previous_availability_expression,
       version_table,record_table,record_join_filter,version_table,candidate_filter,version_filter,record_filter
     );
-    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id, model_json, event_order, source_is_revert loop
+    for version_row in execute query_sql using app_id, customer_id, source_change_set_id, schema_json, model_id, model_json, event_order,
+      source_is_revert, request->'include_record_effect' = 'true'::jsonb and (
+        -- An empty snapshot only matches unfiltered history grants. Use the
+        -- same gate for new and existing records, even for backdated edits.
+        policy is null or kernel_policy_record_allowed(policy, model_id, 'history', '[]'::jsonb, '{}'::jsonb)
+      ) loop
       if source_is_revert then
         before_values := coalesce(version_row.version_values, '{}'::jsonb);
         after_values := coalesce(version_row.previous_values, '{}'::jsonb);
@@ -1416,7 +1445,8 @@ begin
         'after_untombstones_record', case when source_is_revert then false else version_row.untombstones_record end,
         'fields', fields_json,
         'custom_fields', custom_json
-      ));
+      ) || case when version_row.record_effect in ('create','update')
+        then jsonb_build_object('record_effect', version_row.record_effect) else '{}'::jsonb end);
     end loop;
   end loop;
   select coalesce(jsonb_agg(record.value order by

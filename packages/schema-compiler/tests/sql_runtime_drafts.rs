@@ -3127,3 +3127,113 @@ fn published_comparisons_follow_publication_and_reversal_order() {
         .unwrap();
     result.unwrap();
 }
+#[test]
+fn review_effect_follows_publication_order_across_revision_and_backdating() {
+    let Some((mut client, schema_name, revision)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let record = Uuid::new_v4();
+        let create = |name: &str| {
+            json!({
+                "model_id":"company","new_record_id":record,"effective_start":"2026-03-01",
+                "values":{"name":{"type":"text","value":name}}
+            })
+        };
+        let edit = |date: &str| {
+            json!({
+                "model_id":"company","record_key":{"type":"record_id","value":record},"effective_start":date,
+                "values":{"name":{"type":"text","value":"Updated"}}
+            })
+        };
+        let submit = |client: &mut postgres::Client, key: &str, writes: Value| {
+            let response = call_sql!(
+                client,
+                "kernel_apply_change_set",
+                json!({
+                    "app_id":"draft_app","customer_id":"tenant_a","schema_revision_id":revision,
+                    "source_kind":"user","mode":"draft","idempotency_key":key,"writes":writes
+                })
+            )?;
+            assert_eq!(response["ok"], true, "{response}");
+            Ok::<_, postgres::Error>(response["data"]["id"].as_i64().unwrap())
+        };
+        let effects = |client: &mut postgres::Client, id: i64| {
+            let mut request = diff_request(id);
+            request["include_record_effect"] = json!(true);
+            let diff = call_sql!(client, "kernel_change_set_diff", request)?;
+            assert_eq!(diff["ok"], true, "{diff}");
+            Ok::<_, postgres::Error>(
+                diff["data"]["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row["record_effect"].clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let original = submit(&mut client, "first", json!([create("New")]))?;
+        let legacy = call_sql!(client, "kernel_change_set_diff", diff_request(original))?;
+        assert!(legacy["data"]["records"][0].get("record_effect").is_none());
+        assert_eq!(effects(&mut client, original)?, [json!("create")]);
+        let mut later = create("Later");
+        later["effective_start"] = json!("2026-04-01");
+        let replaced = call_sql!(
+            client,
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id":"draft_app","customer_id":"tenant_a","change_set_id":original,
+                "reason":"Correct the name","replacement":{
+                    "schema_revision_id":revision,"source_kind":"user","actor_id":"draft-reviewer",
+                    "idempotency_key":"replace-first","writes":[create("Revised"),later]
+                }
+            })
+        )?;
+        assert_eq!(replaced["ok"], true, "{replaced}");
+        let revised = replaced["data"]["id"].as_i64().unwrap();
+        assert_eq!(
+            effects(&mut client, revised)?,
+            [json!("create"), Value::Null]
+        );
+        let approve = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            diff_request(revised)
+        )?;
+        assert_eq!(approve["ok"], true, "{approve}");
+        let backdated = submit(&mut client, "earlier", json!([edit("2026-01-01")]))?;
+        assert_eq!(effects(&mut client, backdated)?, [json!("update")]);
+        let approve = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            diff_request(backdated)
+        )?;
+        assert_eq!(approve["ok"], true, "{approve}");
+        assert_eq!(effects(&mut client, backdated)?, [json!("update")]);
+        assert_eq!(
+            effects(&mut client, revised)?,
+            [json!("create"), Value::Null]
+        );
+        assert_eq!(effects(&mut client, original)?, [Value::Null]);
+        let latest = submit(&mut client, "latest", json!([edit("2026-05-01")]))?;
+        let published = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            diff_request(latest)
+        )?;
+        assert_eq!(published["ok"], true, "{published}");
+        let mut undo = diff_request(latest);
+        undo["idempotency_key"] = json!("undo-latest");
+        let reverted = call_sql!(client, "kernel_revert_change_set", undo)?;
+        assert_eq!(reverted["ok"], true, "{reverted}");
+        assert_eq!(
+            effects(&mut client, reverted["data"]["id"].as_i64().unwrap())?,
+            [Value::Null]
+        );
+        Ok::<_, postgres::Error>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .unwrap();
+    result.unwrap();
+}

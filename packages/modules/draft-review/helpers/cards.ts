@@ -53,6 +53,10 @@ export type ReviewRevisionFieldChange = FieldDiff & {
   effective_start: string;
 };
 
+type ReviewRecordDiff = RecordDiff & {
+  record_effect?: "create" | "update";
+};
+
 // Activity does not carry a schema revision. A direct proposal read also
 // omits the source kind. Neither is needed to render a card.
 export type DraftWithDiff = {
@@ -65,7 +69,7 @@ export type DraftWithDiff = {
     revision_changes?: ReadonlyArray<ReviewRevisionFieldChange>;
     entry_notes?: Readonly<Record<string, string>> | null;
   };
-  records: ReadonlyArray<RecordDiff>;
+  records: ReadonlyArray<ReviewRecordDiff>;
   decision?: ChangeSetDecision;
   agent_involvement?: AgentInvolvement;
 };
@@ -80,6 +84,7 @@ export type CardRow = {
   effective_start: string;
   effective_end?: string | null;
   operation?: "delete" | "restore";
+  recordEffectLabel?: string;
   // The change_set id that owns THIS row. For named-bulk cards every row
   // shares the same id (the bulk's id); for unnamed type-group cards each
   // row has its own (one row = one whole change_set).
@@ -254,6 +259,8 @@ export function buildDraftCards(args: {
   const isRejected = cardStatus === "rejected";
   const modelsById = new Map(models?.map((model) => [model.id, model]));
   if (primaryModel) modelsById.set(primaryModel.id, primaryModel);
+  const rowFor = (record: ReviewRecordDiff, draft: DraftWithDiff["draft"]): CardRow =>
+    buildCardRow(record, draft.id, draft.entry_notes, modelsById.get(record.model_id)?.label);
   const fieldsByModel = new Map(
     Array.from(modelsById, ([id, model]) => [id, new Map(model.fields.map((f) => [f.id, f]))]),
   );
@@ -279,7 +286,10 @@ export function buildDraftCards(args: {
   for (const ct of changeTypes) changeTypeById.set(ct.id, ct);
 
   const named: ApprovalCard[] = [];
-  const unnamedByType = new Map<string, { draft: DraftWithDiff["draft"]; record: RecordDiff }[]>();
+  const unnamedByType = new Map<
+    string,
+    { draft: DraftWithDiff["draft"]; record: ReviewRecordDiff }[]
+  >();
 
   for (const entry of drafts) {
     const draftId = entry.draft.id;
@@ -316,9 +326,7 @@ export function buildDraftCards(args: {
         title: isRejected && authorNotes ? authorNotes : modelsTitle(records, models),
         status: cardStatus,
         columns: columnsFor(ct, records),
-        rows: records
-          .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
-          .sort(compareRows),
+        rows: records.map((r) => rowFor(r, entry.draft)).sort(compareRows),
         ...proposal,
         note: isRejected ? rejectionReason : authorNotes,
       });
@@ -334,7 +342,7 @@ export function buildDraftCards(args: {
         status: cardStatus,
         columns: columnsFor(ct, records),
         rows: records
-          .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
+          .map((r) => rowFor(r, entry.draft))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
         ...(decision || replaced || entry.agent_involvement ? proposal : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
@@ -358,9 +366,7 @@ export function buildDraftCards(args: {
   for (const [ctId, entries] of unnamedByType.entries()) {
     const ct = changeTypeById.get(ctId) ?? null;
     const allRecords = entries.map(({ record }) => record);
-    const rows = entries.map(({ draft, record }) =>
-      buildCardRow(record, draft.id, draft.entry_notes),
-    );
+    const rows = entries.map(({ draft, record }) => rowFor(record, draft));
     unnamed.push({
       kind: "unnamed-by-type",
       key: `unnamed:${ctId}`,
@@ -394,9 +400,10 @@ export function buildPublishedCards(args: {
 }
 
 function buildCardRow(
-  record: RecordDiff,
+  record: ReviewRecordDiff,
   change_set_id: number,
   entryNotes?: Readonly<Record<string, string>> | null,
+  modelLabel?: string,
 ): CardRow {
   const m = new Map<string, FieldDiff>();
   for (const f of record.fields) m.set(f.field_id, f);
@@ -420,6 +427,11 @@ function buildCardRow(
         : undefined,
     change_set_id,
     diffByField: m,
+    ...(record.record_effect === "create"
+      ? { recordEffectLabel: `Create ${modelLabel || "record"}` }
+      : record.record_effect === "update"
+        ? { recordEffectLabel: `Update ${modelLabel || "record"}` }
+        : {}),
     ...(ruleNotes.size > 0 ? { ruleNotes } : {}),
   };
 }

@@ -947,10 +947,38 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
             "all-snapshot actor_id and owner-scoped notes combine independently per snapshot: {mixed_scope_response}"
         );
 
+        // A backfill with no earlier effective version is an update. A reader
+        // without history must not infer a creation or learn the hidden history.
+        client
+            .batch_execute("reset session authorization")
+            .map_err(|e| e.to_string())?;
+        let backfill: i64 = client.query_one(&format!(r#"
+            with draft as (
+              insert into change_set (app_id,customer_id,schema_revision_id,created_with_mode,status,source_kind,created_order)
+              values ('{app_id}','{CUSTOMER_ID}',{revision_id},'draft','draft','ui',5) returning id
+            )
+            insert into work_item_version (id,record_id,app_id,customer_id,stage,effective_start,change_set_id,owner,summary)
+            select gen_random_uuid(),'{record_id}','{app_id}','{CUSTOMER_ID}','draft','2025-12-01',id,'actor_a','earlier' from draft
+            returning change_set_id"#), &[]).map_err(|e|e.to_string())?.get(0);
+        client.batch_execute(&format!(r#"
+            with created as (
+              insert into work_item_record (id,app_id,customer_id) values
+                (gen_random_uuid(),'{app_id}','{CUSTOMER_ID}') returning id
+            )
+            insert into work_item_version (id,record_id,app_id,customer_id,stage,effective_start,change_set_id,owner,summary)
+            select gen_random_uuid(),id,'{app_id}','{CUSTOMER_ID}','draft','2025-12-01',{backfill},'actor_a','new'
+            from created"#)).map_err(|e|e.to_string())?;
+        let review = json!({"app_id":app_id,"customer_id":CUSTOMER_ID,"change_set_id":backfill,"include_record_effect":true});
+
         // A decision run follows the visibility of the decision actor.
         let mut decision_diff_req = json!({"app_id": app_id, "customer_id": CUSTOMER_ID, "change_set_id": approved_id, "include_decision": true, "include_agent_involvement": true});
         bind_role(&mut client, "diff_reader", "diff_reader", true)?;
         assume_actor(&mut client, "diff_reader")?;
+        let limited = call(&mut client, "kernel_change_set_diff", review.clone())?;
+        assert_ok(&limited);
+        let records = limited["data"]["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|row| row.get("record_effect").is_none()));
         let redacted = call(
             &mut client,
             "kernel_change_set_diff",
@@ -964,6 +992,18 @@ fn history_metadata_grants_disclose_actor_id_and_notes_independently_per_snapsho
         // 6. Combined read+history grant keeps data queries working and rejects metadata tokens as selectable fields.
         bind_role(&mut client, "actor_combined", "combined_read_history", true)?;
         assume_actor(&mut client, "actor_combined")?;
+        let full = call(&mut client, "kernel_change_set_diff", review)?;
+        assert_ok(&full);
+        let records = full["data"]["records"].as_array().unwrap();
+        assert_eq!(records.len(), 2);
+        for row in records {
+            let effect = if row["record_id"] == record_id {
+                "update"
+            } else {
+                "create"
+            };
+            assert_eq!(row["record_effect"], effect);
+        }
         let diff = call(
             &mut client,
             "kernel_change_set_diff",
