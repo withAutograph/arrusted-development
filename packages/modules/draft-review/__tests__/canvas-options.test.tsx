@@ -88,7 +88,7 @@ const diff = (id: number, model: string, field: string, after: string): ChangeSe
 
 function fakeClient(overrides: Record<number, ChangeSetDiff> = {}) {
   const drafts = [summary(1, "ravi"), summary(2, "mei"), summary(3, "mei")];
-  const rejected = [summary(4, "ravi", "Too big for this quarter.")];
+  const rejected = [{ ...summary(4, "ravi"), discard_reason: "Too big for this quarter." }];
   const diffs: Record<number, ChangeSetDiff> = {
     1: diff(1, "m_project", "f_budget", "120000"),
     2: diff(2, "m_project", "f_budget", "90000"),
@@ -579,6 +579,39 @@ describe("pending Review decisions", () => {
 });
 
 describe("draft-review canvas options", () => {
+  it.each([true, false])(
+    "keeps agent credit with the human author and separate from approval (per draft %s)",
+    async (cardPerDraft) => {
+      const client = fakeClient({
+        1: { ...diff(1, "m_project", "f_budget", "50"), agent_involvement: "contributed" },
+        2: { ...diff(2, "m_project", "f_budget", "60"), agent_involvement: "submitted" },
+        5: {
+          ...diff(5, "m_project", "f_budget", "70"),
+          agent_involvement: "contributed",
+          decision: {
+            outcome: "approved",
+            actor_id: "mei",
+            decided_at: "2026-10-28T12:00:00Z",
+            agent_run_id: "private-run",
+          },
+        },
+      });
+      mount(client, {
+        config: { cardPerDraft, historyDecisions: {} },
+        surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : "Mei") },
+      });
+      await screen.findByText("Includes agent contributions");
+      expect(proposalControls(1, true).getByText("Draft by Ravi")).toBeVisible();
+      expect(proposalControls(2, true).getByText("Submitted via agent")).toBeVisible();
+      expect(screen.queryByText(/Approved by/)).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+      expect(await screen.findByText("Approved by Mei via agent")).toBeVisible();
+      expect(screen.getByText("Includes agent contributions")).toBeVisible();
+      expect(screen.getByText("Change by Ravi")).toBeVisible();
+      expect(screen.queryByText(/private-run/)).toBeNull();
+    },
+  );
+
   it("has no Rejected tab and never reads rejected drafts unless asked", async () => {
     const client = fakeClient();
     mount(client);
@@ -700,28 +733,39 @@ describe("draft-review canvas options", () => {
     expect(decision.querySelector("time")).toBeTruthy();
   });
 
-  it("keeps the proposal title and rejection reason when standalone Review shows the decision", async () => {
-    const client = fakeClient({
-      4: {
-        ...diff(4, "m_project", "f_budget", "500000"),
-        decision: { outcome: "discarded", actor_id: "mei", decided_at: "2026-10-30T10:00:00Z" },
-      },
-    });
-    client.getJson.mockImplementation(async (path: string) =>
-      path === "/api/drafts/rejected"
-        ? [{ ...summary(4, "ravi", "New equipment"), discard_reason: "Over budget" }]
-        : [],
-    );
-    mount(client, {
-      config: { rejected: true, historyDecisions: {} },
-      surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : "Mei") },
-    });
-    fireEvent.click(await screen.findByRole("radio", { name: "Rejected (1)" }));
-    const card = (await screen.findByText("Rejected by Mei")).closest("[data-card]")!;
-    expect(card.textContent).toContain("New equipment");
-    expect(card.textContent).toContain("Rejection note: Over budget");
-    expect(card.textContent).toContain("Draft by Ravi");
-  });
+  it.each([
+    [false, "Over budget"],
+    [false, null],
+    [true, "Over budget"],
+    [true, null],
+  ] as const)(
+    "keeps author and rejection notes separate (cardPerDraft %s, reason %s)",
+    async (cardPerDraft, reason) => {
+      const client = fakeClient({
+        4: {
+          ...diff(4, "m_project", "f_budget", "500000"),
+          agent_involvement: "contributed",
+          decision: { outcome: "discarded", actor_id: "mei", decided_at: "2026-10-30T10:00:00Z" },
+        },
+      });
+      client.getJson.mockImplementation(async (path: string) =>
+        path === "/api/drafts/rejected"
+          ? [{ ...summary(4, "ravi", "New equipment"), discard_reason: reason }]
+          : [],
+      );
+      mount(client, {
+        config: { cardPerDraft, rejected: true, historyDecisions: {} },
+        surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : "Mei") },
+      });
+      fireEvent.click(await screen.findByRole("radio", { name: "Rejected (1)" }));
+      const card = (await screen.findByText("Rejected by Mei")).closest("[data-card]")!;
+      expect(card.textContent).toContain("New equipment");
+      expect(card.textContent).toContain("Includes agent contributions");
+      if (reason) expect(card.textContent).toContain("Rejection note: Over budget");
+      else expect(card.textContent).not.toContain("Rejection note:");
+      expect(card.textContent).toContain("Draft by Ravi");
+    },
+  );
 
   it("shows rejected drafts read-only with their note on the Rejected tab", async () => {
     mount(fakeClient(), { config: { cardPerDraft: true, rejected: true } });

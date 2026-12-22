@@ -382,7 +382,7 @@ async function verifyPackedCreation(
   origin: string,
   ownerId: string,
   publishedNote: (ownerId: string, asOf: string, recordId: string) => unknown,
-  reviewLink: (id: number, title: string) => Promise<void>,
+  reviewLink: (address: string, title: string) => Promise<void>,
 ) {
   const resource = new URL("/notebook/api/mcp", origin);
   const redirectUri = "http://localhost:33418/callback";
@@ -551,6 +551,7 @@ async function verifyPackedCreation(
   const review = page.locator("[data-review-surface]");
   await review.locator(`[data-record-cell="${final.record_id}"]`).first().waitFor();
   await review.getByText(title, { exact: true }).first().waitFor();
+  await review.getByText("Includes agent contributions", { exact: true }).waitFor();
   await review.getByText(body, { exact: true }).first().waitFor();
   expect(publishedNote(ownerId, asOf, final.record_id)).toBeNull();
   expect((await tool<Pending>(19, "read_creations")).creations).toEqual([]);
@@ -619,12 +620,13 @@ async function verifyPackedCreation(
   const own = await tool<Staged>(21, "stage_create", draftArgs(agentTitle, ready.revision));
   const key = { request_key: randomUUID() };
   const submission = { ...key, expected_revision: own.revision };
-  const receipt = await tool<{ change_set_id: number; submitted_revision: number }>(
-    22,
-    "submit_draft",
-    submission,
-  );
+  const receipt = await tool<{
+    change_set_id: number;
+    submitted_revision: number;
+    review_url: string;
+  }>(22, "submit_draft", submission);
   expect(receipt.change_set_id).toBeGreaterThan(0);
+  expect(receipt.review_url).toBe(`${origin}/review/${receipt.change_set_id}`);
   mcpSessionId = randomUUID();
   await rpc(30, "initialize", {
     protocolVersion: "2025-06-18",
@@ -635,17 +637,20 @@ async function verifyPackedCreation(
   expect(await tool(31, "submit_draft", submission)).toEqual(receipt);
   expect(await tool(32, "submission_outcome", key)).toMatchObject({
     current_change_set_id: receipt.change_set_id,
+    review_url: receipt.review_url,
     status: "draft",
     decision_outcome: null,
   });
   expect(publishedNote(ownerId, asOf, own.record_id)).toBeNull();
   await page.reload();
   await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
+  await review.getByText("Submitted via agent", { exact: true }).waitFor();
   await review.getByText(agentTitle, { exact: true }).first().waitFor();
-  await reviewLink(receipt.change_set_id, agentTitle);
+  await reviewLink(receipt.review_url, agentTitle);
   await page.getByText("Drafts (0)", { exact: true }).filter({ visible: true }).waitFor();
   expect(await tool(33, "submission_outcome", key)).toMatchObject({
     current_change_set_id: receipt.change_set_id,
+    review_url: receipt.review_url,
     decision_outcome: "approved",
   });
   expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
@@ -723,6 +728,12 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: /^Review/ }).click();
   await review.getByRole("radio", { name: /^Published/ }).click();
   const combinedCard = review.locator("[data-card]").filter({ hasText: "Created with the person" });
+  await combinedCard.getByText("Submitted via agent", { exact: true }).waitFor();
+  await review
+    .locator("[data-card]")
+    .filter({ hasText: title })
+    .getByText("Includes agent contributions", { exact: true })
+    .waitFor();
   await combinedCard
     .locator("[data-recorded-decision]")
     .getByText(/Approved.* via agent/)
@@ -801,10 +812,9 @@ async function verifyFirstRun(
       origin,
       await notebookOwnerId(page, email),
       publishedNote,
-      async (id, title) => {
+      async (address, title) => {
         // An agent's receipt can be opened by a teammate without the author's Canvas.
         teammate.setRole("viewer");
-        const address = `${origin}/review/${id}`;
         await teammatePage.goto(address);
         await enterCredentials(teammatePage, teammate.email, teammate.password);
         await teammatePage.waitForURL(address);
@@ -822,6 +832,7 @@ async function verifyFirstRun(
         await published.waitFor();
         await teammatePage.reload();
         await published.getByText(title, { exact: true }).first().waitFor();
+        await published.getByText("Submitted via agent", { exact: true }).waitFor();
         teammate.setRole("member");
         await teammatePage.goto(origin);
       },

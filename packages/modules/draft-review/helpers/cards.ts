@@ -26,6 +26,7 @@
 // load at module-eval time.
 import { formatField, formatIsoDateLong } from "../../../engines/format/index";
 import type {
+  AgentInvolvement,
   ChangeSetDecision,
   ChangeType,
   ChangeTypeId,
@@ -57,6 +58,7 @@ export type DraftWithDiff = {
   };
   records: ReadonlyArray<RecordDiff>;
   decision?: ChangeSetDecision;
+  agent_involvement?: AgentInvolvement;
 };
 
 // One row in a card.
@@ -105,6 +107,7 @@ export type ApprovalCard =
       created_at?: string;
       note?: string | null;
       decision?: ChangeSetDecision;
+      agent_involvement?: AgentInvolvement;
     }
   | {
       kind: "unnamed-by-type";
@@ -284,8 +287,12 @@ export function buildDraftCards(args: {
       author_id: entry.draft.actor_id ?? null,
       created_at: entry.draft.created_at,
       ...(decision ? { decision } : {}),
+      ...(entry.agent_involvement ? { agent_involvement: entry.agent_involvement } : {}),
     };
-    if (args.cardPerDraft || (hasNoNote && (records.length > 1 || decision))) {
+    if (
+      args.cardPerDraft ||
+      (hasNoNote && (records.length > 1 || decision || entry.agent_involvement))
+    ) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",
@@ -294,14 +301,14 @@ export function buildDraftCards(args: {
         change_type_id: ctId,
         // No pill for a change type the schema does not declare.
         change_type_label: ct ? ct.label : "",
-        title: modelsTitle(records, models),
+        title: isRejected && authorNotes ? authorNotes : modelsTitle(records, models),
         status: cardStatus,
         columns: columnsFor(ct, records),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
         ...proposal,
-        note: rejectionReason ?? authorNotes,
+        note: isRejected ? rejectionReason : authorNotes,
       });
     } else if (!hasNoNote) {
       const ct = changeTypeById.get(ctId) ?? null;
@@ -317,7 +324,7 @@ export function buildDraftCards(args: {
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
-        ...(decision ? proposal : {}),
+        ...(decision || entry.agent_involvement ? proposal : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {

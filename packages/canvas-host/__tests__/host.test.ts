@@ -619,7 +619,7 @@ describe("reads and mutations keep to their own surfaces", () => {
     expect(state.kernel).toEqual([{ operation: "kernel_recent_activity", input }]);
   });
 
-  test("diff reads forward only the change set ID, projection, and optional decision flag", async () => {
+  test("Review requests agent involvement independently of the decision flag", async () => {
     const { host, state } = harness();
     const read = reads(host);
     await expect(read.drafts("/api/diff", { change_set_id: 1 })).resolves.toMatchObject({
@@ -635,10 +635,18 @@ describe("reads and mutations keep to their own surfaces", () => {
       }),
     ).resolves.toMatchObject({ ok: true });
     expect(state.kernel).toEqual([
-      { operation: "kernel_change_set_diff", input: { change_set_id: 1 } },
       {
         operation: "kernel_change_set_diff",
-        input: { change_set_id: 1, project: ["owner"], include_decision: true },
+        input: { change_set_id: 1, include_agent_involvement: true },
+      },
+      {
+        operation: "kernel_change_set_diff",
+        input: {
+          change_set_id: 1,
+          project: ["owner"],
+          include_decision: true,
+          include_agent_involvement: true,
+        },
       },
     ]);
     const readsOpened = state.calls.length;

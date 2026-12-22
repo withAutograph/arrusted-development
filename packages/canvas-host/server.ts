@@ -885,6 +885,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
             operation: "kernel_change_set_diff",
             payload: {
               change_set_id,
+              include_agent_involvement: true,
               ...(project === undefined ? {} : { project }),
               ...(include_decision === undefined ? {} : { include_decision }),
             },
@@ -1462,6 +1463,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
                             read: async () =>
                               canvasResourceContents(chat, { appId, definition }, document),
                           }),
+                      reviewLink: chat.reviewLink,
                       webLink: (sessionId: string) =>
                         `${new URL(chat.publicOrigin).origin}/${appId}/${encodeURIComponent(sessionId)}`,
                     },

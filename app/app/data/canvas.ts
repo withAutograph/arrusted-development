@@ -211,6 +211,7 @@ export const canvas = createCanvasHost({
     chat: async () => ({
       publicOrigin: requiredEnv("BETTER_AUTH_URL"),
       title: "Starter canvas",
+      reviewLink: (id) => new URL(`/review/${id}`, requiredEnv("BETTER_AUTH_URL")).href,
       claudeDomain: claudeFrameDomain(
         agentResourceIdentifier(requiredEnv("BETTER_AUTH_URL"), appId),
       ),

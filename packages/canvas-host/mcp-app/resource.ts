@@ -17,6 +17,8 @@ export const CANVAS_FRAME_CLIENT_ID = "autograph-canvas";
 export type CanvasChat = {
   /** The exact public origin the app, its MCP route and the realm share. */
   publicOrigin: string;
+  /** Web destination for submitted proposals when the app offers one. */
+  reviewLink?(changeSetId: number): string;
   /** The app as people name it, e.g. "Comp canvas". */
   title: string;
   /** Claude's frame domain for this app's exact MCP endpoint. */
