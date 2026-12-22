@@ -2334,6 +2334,7 @@ declare
   change_type jsonb;
   actor_is_bound_agent boolean := false;
   connected_submission boolean := false;
+  directed_revision boolean := false;
   allowed_agent_ops jsonb := null;
   write_op text;
   has_mainline_version boolean := false;
@@ -2599,16 +2600,23 @@ begin
     );
   end if;
 
-  -- Only the internal session writer can supply this reserved source.
-  -- Receipts handle retries before apply. Never expose a session or grant
-  -- identifier as the public reference of a connected submission.
+  -- Only internal kernel writers can supply these reserved sources.
+  -- Receipts or idempotency handle retries before apply. Never expose a
+  -- session or grant identifier as the public reference of a connected write.
   if actor_is_bound_agent then
     connected_submission := kernel_request_marked_agent() and source_kind = 'work_session'
       and request_mode = 'draft' and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null;
+    directed_revision := kernel_request_marked_agent() and source_kind = 'directed_revision'
+      and request_mode = 'draft'
+      and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null
+      and pg_input_is_valid(coalesce(current_setting('kernel.agent_revise_draft_id', true), ''), 'bigint');
     if connected_submission then
       source_kind := 'agent';
       source_ref := gen_random_uuid()::text;
       request := request || jsonb_build_object('source_kind', source_kind, 'source_ref', source_ref);
+    elsif directed_revision then
+      source_kind := 'agent';
+      request := request || jsonb_build_object('source_kind', source_kind);
     elsif kernel_request_marked_agent() then
       perform kernel_apply_fail(
         'authorization_denied', 'Agent context cannot write canonical data',
@@ -2728,6 +2736,14 @@ begin
         request->>'actor_id', current_setting('kernel.agent_grant_scope'), 'connected_work_session',
         coalesce(request->'contributions', '[]'::jsonb),
         jsonb_build_array(jsonb_build_object('operation', 'submit_draft', 'turn_id', kernel_request_turn_id())));
+  elsif directed_revision then
+    insert into agent_run(app_id, customer_id, run_id, status, schema_revision_id,
+        actor_id, agent_identity_id, execution_profile_id, tool_calls)
+    values(app_id, customer_id, source_ref, 'completed', active_revision,
+        request->>'actor_id', current_setting('kernel.agent_grant_scope'), 'connected_work_session',
+        jsonb_build_array(jsonb_build_object('operation', 'revise_draft',
+          'change_set_id', current_setting('kernel.agent_revise_draft_id')::bigint,
+          'turn_id', kernel_request_turn_id())));
   end if;
   if source_kind = 'agent' then
     select schema_revision_id into supplied_revision from agent_run
@@ -3311,6 +3327,12 @@ begin
       raise exception using errcode='40001', message='record apply dependency drift';
     end if;
   end loop;
+  -- A revision may need different roles for the corrected values and the
+  -- original draft. Hold the same membership through both checks, after
+  -- waiting on the affected records.
+  if directed_revision then
+    perform kernel_draft_lock_human(app_id, customer_id, request->>'actor_id');
+  end if;
   -- Compare every guarded baseline first. This must precede generic drift
   -- checks so an unguarded sibling cannot hide a stale guarded write.
   for write, write_index in select value, ordinal - 1 from jsonb_array_elements(writes) with ordinality item(value, ordinal) loop
@@ -4106,8 +4128,8 @@ begin
   -- session's owner lists it with its threads. Only work-session Save writes
   -- this provenance, through the revoked internal executor; every public
   -- apply path comes through here.
-  if lower(btrim(coalesce(request->>'source_kind', ''))) = 'work_session' then
-    perform kernel_apply_fail('reserved_source_kind', 'Source kind is reserved for a kernel API', 'source_kind', 'reserved_source_kind', 'work_session');
+  if lower(btrim(coalesce(request->>'source_kind', ''))) in ('work_session', 'directed_revision') then
+    perform kernel_apply_fail('reserved_source_kind', 'Source kind is reserved for a kernel API', 'source_kind', 'reserved_source_kind', lower(btrim(request->>'source_kind')));
   end if;
   -- kernel_apply_prepare_lookup_or_create(request,active_schema) is enforced by the revoked internal executor.
   return kernel_apply_execute_internal(request,is_dry_run,synthetic_order,null,false);

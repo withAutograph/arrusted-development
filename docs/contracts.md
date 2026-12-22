@@ -1839,6 +1839,13 @@ Saving a draft validates and reserves its complete write set, locks written subj
 
 A draft that creates a record may also create the record-table identity row so version rows have a stable subject. That record row is not visible without an earlier draft or mainline version, and discard does not delete it. It flips draft version rows and the change set to `discarded` without allocating a mainline order.
 
+For instructed correction, the host binds one exact pending proposal to
+the connection and turn with `kernel.agent_revise_draft_id`. The agent may
+submit targeted corrections under the person's current authority. The
+replacement remains pending. The original decision and the new proposal
+refer to the same agent run, and an identical retry preserves that run.
+This action grants no standalone discard, approval or direct publication.
+
 An enabled agent acting on a person's instruction can approve one exact draft. The host binds the target, agent connection and turn for the transaction. The kernel checks the person's current authority even on apps without a declared policy, records the executing run separately from the original proposal, and preserves the first decision on retry. A replacement needs its own approval. This delegation grants no authority to revert.
 
 Under a declared authorization policy, approval requires a trusted human actor whose request actor matches the authenticated binding (without one, the actor is not bound yet; follow-up ad.51.5). It loads the complete draft, locks subjects and restored relation dependencies canonically, and performs stale-draft, lifecycle, relation, and unique-field validation before allocating a fresh `applied_order`. It then flips draft rows to `mainline`, sets `applied_at`, closes displaced same-date winners, normalizes timelines, and finalizes the change set as mainline atomically. Approval rejects as stale if a touched record received a mainline version whose owning change set has causal order after the draft's locked creation baseline.
