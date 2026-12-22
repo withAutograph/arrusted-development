@@ -29,6 +29,7 @@ export function SectionShell({ children, reviewId }: SectionProps) {
         </Link>
         <nav aria-label="Main">
           <Link href="/">Tables</Link>
+          <Link href="/explore">Explore</Link>
           {definition.models.map((model) => (
             <Link key={model.id} href={`/tables/${model.id}`}>
               {tableLabel(model)}
