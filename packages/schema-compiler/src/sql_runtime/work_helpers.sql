@@ -445,6 +445,7 @@ declare
   state jsonb;
   overlay jsonb := '[]'::jsonb;
   creations jsonb;
+  creation_count bigint;
   schema_json jsonb;
   deletions jsonb;
   subject record;
@@ -517,15 +518,21 @@ begin
   -- A blank creation has no field entry. Keep record identities alongside
   -- the revision, independent of the field-page cursor and its filters.
   if state ? 'overlay' or request->'include_creations' = 'true'::jsonb then
-    select jsonb_agg(kernel_work_entry(to_jsonb(c)) || '{"base_version":null}'::jsonb)
-    into creations from work_session_creation c
+    select count(*), jsonb_agg(kernel_work_entry(to_jsonb(c)) || '{"base_version":null}'::jsonb)
+      filter (where exists (select 1 from jsonb_array_elements(schema_json->'models') m where m->>'id' = c.model_id))
+    into creation_count, creations from work_session_creation c
     where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
-      and c.session_id = (state->>'id')::uuid
-      and exists (select 1 from jsonb_array_elements(schema_json->'models') m where m->>'id' = c.model_id);
+      and c.session_id = (state->>'id')::uuid;
     if creations is not null then
       select jsonb_agg(m - 'base_version' order by m->>'model_id', m->>'record_id') into creations
       from jsonb_array_elements(kernel_work_readable(request, state, creations)) m;
       if creations is not null then state := state || jsonb_build_object('creations', creations); end if;
+    end if;
+    -- Only the owner needs the Save warning. Do not disclose missing targets or counts.
+    if request->'include_creations' = 'true'::jsonb
+       and creation_count > coalesce(jsonb_array_length(creations), 0)
+       and not kernel_request_is_agent(request->>'app_id', request->>'customer_id', actor) then
+      state := state || '{"has_unavailable_creations":true}'::jsonb;
     end if;
   end if;
   -- A paged reader needs the header to reopen unrelated edits. Omit the

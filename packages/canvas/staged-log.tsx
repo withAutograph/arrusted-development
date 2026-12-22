@@ -455,10 +455,21 @@ export function StagedLog(props: {
           </span>
         </div>
       ) : null}
-      {count === 0 ? (
-        <p className="m-[var(--space-0)] px-[var(--space-4)] py-[var(--space-4)] text-[length:var(--text-control-sm)] text-[var(--color-text-muted)]">
-          No unsaved changes. Edits you or the agent make show here until you Save.
+      {session.session?.has_unavailable_creations ? (
+        <p
+          role="status"
+          className="px-[var(--space-4)] py-[var(--space-2)] text-[length:var(--text-control-sm)] text-[var(--color-status-warning-ink)]"
+        >
+          Some new records are unavailable. Your changes are still here. Ask an administrator to
+          check your access, then reload before saving.
         </p>
+      ) : null}
+      {count === 0 ? (
+        session.session?.has_unavailable_creations ? null : (
+          <p className="m-[var(--space-0)] px-[var(--space-4)] py-[var(--space-4)] text-[length:var(--text-control-sm)] text-[var(--color-text-muted)]">
+            No unsaved changes. Edits you or the agent make show here until you Save.
+          </p>
+        )
       ) : (
         <div
           className="max-h-[min(32rem,60vh)] overflow-y-auto px-[var(--space-4)] pb-[var(--space-2)]"

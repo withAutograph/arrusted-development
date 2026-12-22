@@ -124,6 +124,7 @@ export function SaveBar(props: {
   }
   const saveDisabled =
     draftsUnsupported ||
+    session.session?.has_unavailable_creations ||
     emptyCreations.size > 0 ||
     count === 0 ||
     saving ||
@@ -280,6 +281,7 @@ export function SaveBar(props: {
             </Button>
             <Button
               intent="primary"
+              disabled={saveDisabled}
               loading={saving}
               size="sm"
               onClick={() => {

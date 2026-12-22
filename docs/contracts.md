@@ -2331,6 +2331,14 @@ someone later used Undo. Use `unstage_create` with the current revision to
 remove a pending creation. A person can inspect all changes and Save from
 Unsaved changes in Canvas.
 
+For a recovery check, the human owner requests `get` with `overlay: false`
+and `include_creations: true`. A full overlay read can fail with
+`authorization_denied` while loading unavailable entries. If a staged
+creation cannot be shown, the response includes `has_unavailable_creations: true`.
+The warning gives no count or identifiers. Canvas blocks Save until a fresh
+read can show all remaining creations. A change in permissions can clear
+the warning without changing the session revision.
+
 A custom host can set `grant.canSubmitDraft` in `createCanvasAgentSession`
 for a verified connection. Recheck the current grant on every call, including
 `work_session.submit_draft` and `work_session.submission_outcome`. Omit the

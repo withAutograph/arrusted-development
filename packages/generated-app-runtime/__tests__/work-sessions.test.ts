@@ -1059,13 +1059,20 @@ test("get results are a union whenever the request's overlay may be false", () =
     overlay: false;
     include_deletions?: boolean;
   }>;
-  type WithoutEdits = Omit<WorkSession, "overlay" | "deletions" | "creations">;
+  type WithoutEdits = Omit<
+    WorkSession,
+    "overlay" | "deletions" | "creations" | "has_unavailable_creations"
+  >;
   expectTypeOf<Full>().toEqualTypeOf<WorkSession>();
   expectTypeOf<Header>().toEqualTypeOf<WithoutEdits>();
   expectTypeOf<Either>().toEqualTypeOf<WorkSession | WithoutEdits>();
   expectTypeOf<Optional>().toEqualTypeOf<WorkSession | WithoutEdits>();
-  expectTypeOf<WithDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay" | "creations">>();
-  expectTypeOf<OptionalDeletions>().toEqualTypeOf<Omit<WorkSession, "overlay" | "creations">>();
+  expectTypeOf<WithDeletions>().toEqualTypeOf<
+    Omit<WorkSession, "overlay" | "creations" | "has_unavailable_creations">
+  >();
+  expectTypeOf<OptionalDeletions>().toEqualTypeOf<
+    Omit<WorkSession, "overlay" | "creations" | "has_unavailable_creations">
+  >();
 });
 
 const creation = {
@@ -1089,6 +1096,11 @@ const getPendingCreations = {
 
 test("creation projections keep the header revision and return markers without values", async () => {
   const { overlay: _overlay, ...header } = state;
+  const blocked = { ...header, has_unavailable_creations: true };
+  expect(await harness(blocked).client.request(getPendingCreations)).toEqual(blocked);
+  await expect(
+    harness(blocked).client.request({ ...getPendingCreations, include_creations: false }),
+  ).rejects.toThrow();
   const rawCreation = { ...creation, base_version: null, values: {} };
   const h = harness({ ...header, creations: [rawCreation] });
   const projected = await h.client.request(getPendingCreations);

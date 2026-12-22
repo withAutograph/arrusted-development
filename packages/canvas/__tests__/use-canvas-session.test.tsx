@@ -435,7 +435,7 @@ describe("useCanvasSession: layout", () => {
 });
 
 /** A creation projection shares the existing memory client's revision. */
-function pendingCreation(recordIds?: string[]) {
+function pendingCreation(recordIds?: string[], unavailable = false) {
   const scenario = memory({ drafts: true, canApprove: false });
   const base = scenario.client;
   const creation: WorkCreation = {
@@ -460,7 +460,11 @@ function pendingCreation(recordIds?: string[]) {
               envelope: { code: "authorization_denied" },
             });
           const header = await base.session.request(input);
-          return { ...header, creations } as WorkSessionResult<R>;
+          return {
+            ...header,
+            creations,
+            ...(unavailable ? { has_unavailable_creations: true } : {}),
+          } as WorkSessionResult<R>;
         }
         if (input.operation === "unstage_create") {
           const result = await base.session.request({
@@ -486,6 +490,10 @@ function pendingCreation(recordIds?: string[]) {
     ...recorded,
     base,
     creation,
+    restoreAccess: () => {
+      unavailable = false;
+      scenario.removeRecord("m_person", ids.cy);
+    },
     revealAnother: () => {
       creations = [...creations, { ...creation, record_id: ids.bo }];
       scenario.removeRecord("m_person", ids.cy);
@@ -495,6 +503,31 @@ function pendingCreation(recordIds?: string[]) {
 }
 
 describe("useCanvasSession: staged creations", () => {
+  test("explains a hidden creation and blocks Save without losing visible edits", async () => {
+    const { client, base, calls, restoreAccess } = pendingCreation([], true);
+    await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.ada, "71")] });
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    expect(await screen.findByRole("button", { name: "Save 1 change" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /Unsaved changes/ }));
+    expect(await screen.findByText(/Some new records are unavailable/)).toBeVisible();
+    await act(async () => restoreAccess());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save 1 change" })).toBeEnabled(),
+    );
+    expect(screen.queryByText(/Some new records are unavailable/)).toBeNull();
+    expect(ops(calls, "save")).toHaveLength(0);
+  });
+
+  test("a hidden creation alone never looks like an empty session", async () => {
+    const { client } = pendingCreation([], true);
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, Save blocked" }));
+    expect(await screen.findByText(/Some new records are unavailable/)).toBeVisible();
+    expect(screen.queryByText(/No unsaved changes/)).toBeNull();
+  });
+
   test("Save explains a blank new row and Unsaved changes still lets the person undo it", async () => {
     const { client, calls, creation } = pendingCreation();
     const user = userEvent.setup();
