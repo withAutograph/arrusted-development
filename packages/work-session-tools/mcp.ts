@@ -11,6 +11,7 @@ import { z } from "zod";
 import {
   createSessionInputSchema,
   createWorkSessionToolCore,
+  mintedId,
   requiresSubmission,
   submitDraftInputSchema,
   toolError,
@@ -20,6 +21,7 @@ import { maxImportBytes, maxImportRows } from "./import/csv";
 /** The requested operation when a turn needs a narrower context. */
 export type InstructedAction =
   | { kind: "submit_all" }
+  | { kind: "publish"; sessionId: string }
   | { kind: "approve"; draftId: number }
   | { kind: "revise"; draftId: number }
   | { kind: "inspect" };
@@ -40,6 +42,8 @@ export type WorkSessionMcpInput = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  /** Publish this connection's staged changes only on the person's instruction. */
+  canPublishStaged?: boolean;
   /** Expose revision only on a verified connection explicitly allowed to revise drafts. */
   canReviseDraft?: boolean;
   /** The turn context enforces the person's current draft read access. */
@@ -135,8 +139,15 @@ const reviseDraftInput = z.strictObject({
     ),
 });
 
+// Canvas host refusals carry a typed code without a prefix in the message.
+function instructedErrorCode(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "authorization_denied"
+    ? "authorization_denied"
+    : toolError(error).error.code;
+}
+
 function draftRevisionError(error: unknown) {
-  const { code } = toolError(error).error;
+  const code = instructedErrorCode(error);
   const copy: Record<string, string> = {
     authorization_denied: "The connection cannot revise this draft with the current permissions.",
     record_target_missing: "The requested draft or a record in it is unavailable.",
@@ -210,6 +221,7 @@ export function mcpConversationId(conversationId: string, sessionId: string | un
 /** One MCP server exposing the work-session tools to a verified agent. */
 export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServer {
   const core = createWorkSessionToolCore(input.definition);
+  const publicationScope = input.canPublishStaged === true && input.createSessionRetryScope;
   const showsCanvas = input.canvas?.read !== undefined;
   const server = new McpServer(
     input.server ?? { name: "autograph-work-session", version: "1.0.0" },
@@ -221,6 +233,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       },
       instructions: [
         WORK_SESSION_MCP_INSTRUCTIONS,
+        publicationScope
+          ? "Use publish_staged only when explicitly asked to publish your own staged work directly. Never infer publication from a request to save or submit for review. If the reply is lost, repeat the exact request with the original key and revision."
+          : "",
         input.canInspectDraft === true
           ? "When asked what a specific saved draft would change, call inspect_draft with its exact change_set_id."
           : "",
@@ -388,6 +403,79 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
               : "tool_failed",
             "The requested draft could not be inspected.",
           );
+        }
+      },
+    );
+  }
+  if (publicationScope) {
+    server.registerTool(
+      "publish_staged",
+      {
+        title: "Publish staged changes",
+        description:
+          "On explicit instruction only, apply all changes you staged in this session directly, including deletions. This skips Review. Leave mixed work for human Save. Never use as a fallback for a failed submission.",
+        inputSchema: z.strictObject({
+          session_id: z.guid(),
+          expected_revision: z.number().int().nonnegative(),
+          request_key: z
+            .string()
+            .min(1)
+            .max(128)
+            .regex(/\S/)
+            .describe(
+              "Choose a unique key before publishing. Retry only with this key and the original revision.",
+            ),
+        }),
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      },
+      async ({ session_id, expected_revision, request_key }) => {
+        try {
+          const context = input.contextForTurn(randomUUID(), {
+            kind: "publish",
+            sessionId: session_id,
+          });
+          const { appId, customerId } = context.scope;
+          const { change_set_id, submitted_revision, status } = await createDataClient(
+            input.definition,
+            context,
+          ).workSessions.request({
+            operation: "publish_staged",
+            session_id,
+            expected_revision,
+            request_id: mintedId(
+              JSON.stringify([appId, customerId, publicationScope, session_id]),
+              request_key,
+              "publish-staged",
+            ),
+          });
+          return {
+            content: [
+              { type: "text", text: JSON.stringify({ change_set_id, submitted_revision, status }) },
+            ],
+          };
+        } catch (error) {
+          const code = instructedErrorCode(error);
+          const messages: Record<string, string> = {
+            authorization_denied:
+              "Cannot publish. Check current permissions and leave mixed changes for human Save.",
+            stale_base: "A staged record changed. Review it before publishing.",
+            version_conflict: "A staged record changed. Review it before publishing.",
+            revision_conflict: "Review the current session before publishing.",
+            idempotency_conflict:
+              "The key was already used. Check the original request before proceeding.",
+            contract_validation_failed: "Check the staged changes before publishing.",
+          };
+          const refusal = Object.hasOwn(messages, code)
+            ? { code, message: messages[code] }
+            : {
+                code: "tool_failed",
+                message:
+                  "Publication was not confirmed. Retry only with the same key and original revision.",
+              };
+          return {
+            isError: true,
+            content: [{ type: "text", text: JSON.stringify(refusal) }],
+          };
         }
       },
     );

@@ -175,6 +175,7 @@ export const canvas = createCanvasHost({
             canSubmitWholeSession: result.grant.canSubmitWholeSession === true,
             canReviseDraft: result.grant.canReviseDraft === true,
             canApproveDraft: result.grant.canApproveDraft === true,
+            canPublishStaged: result.grant.canPublishStaged === true,
             actorId: result.grant.actor.actorId,
             organizationId: result.grant.organizationId,
           },
@@ -184,6 +185,8 @@ export const canvas = createCanvasHost({
               throw new Error("authorization_denied: draft revision permission was removed");
             if (capability === "drafts.approve" && !grant.canApproveDraft)
               throw new Error("authorization_denied: draft approval permission was removed");
+            if (capability === "work_session.publish_staged" && !grant.canPublishStaged)
+              throw new Error("authorization_denied: staged publication permission was removed");
             if (capability === "work_session.submit_all" && !grant.canSubmitWholeSession)
               throw new Error(
                 "authorization_denied: whole-session submission permission was removed",

@@ -61,6 +61,7 @@ import {
   AGENT_GRANT_SCOPE,
   AGENT_GRANT_SCOPES,
   AGENT_OPTIONAL_SCOPES,
+  AGENT_PUBLICATION_SCOPE,
   AGENT_REFRESH_TOKEN_SECONDS,
   AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
   CANVAS_CLIENT_ID,
@@ -446,7 +447,8 @@ function scopeAllowed(clientId: unknown, scope: unknown, bound: boolean): boolea
     const needsAppGrant =
       scopes.includes(AGENT_WHOLE_SESSION_SUBMISSION_SCOPE) ||
       scopes.includes(AGENT_DRAFT_APPROVAL_SCOPE) ||
-      scopes.includes(AGENT_DRAFT_REVISION_SCOPE);
+      scopes.includes(AGENT_DRAFT_REVISION_SCOPE) ||
+      scopes.includes(AGENT_PUBLICATION_SCOPE);
     return !scopes.includes(CANVAS_GRANT_SCOPE) && (!needsAppGrant || bound);
   }
   return (
@@ -684,7 +686,7 @@ function agentGrantOrganizationPlugin(
       before: [
         {
           // The provider defaults an omitted scope to all registered client
-          // capabilities. Optional draft actions require an explicit request.
+          // capabilities. Optional agent actions require an explicit request.
           matcher: (ctx) => ctx.path === "/oauth2/authorize",
           handler: createAuthMiddleware(async (ctx) => {
             const request = ctx.method === "POST" ? ctx.body : ctx.query;
@@ -1049,6 +1051,7 @@ function agentGrantOrganizationPlugin(
             requestsWholeSessionSubmission: scopes.includes(AGENT_WHOLE_SESSION_SUBMISSION_SCOPE),
             requestsDraftApproval: scopes.includes(AGENT_DRAFT_APPROVAL_SCOPE),
             requestsDraftRevision: scopes.includes(AGENT_DRAFT_REVISION_SCOPE),
+            requestsStagedPublication: scopes.includes(AGENT_PUBLICATION_SCOPE),
           });
         },
       ),
@@ -1207,6 +1210,7 @@ const agentScopeDependencies = [
   [AGENT_WHOLE_SESSION_SUBMISSION_SCOPE, AGENT_DRAFT_SUBMISSION_SCOPE],
   [AGENT_DRAFT_APPROVAL_SCOPE, AGENT_GRANT_SCOPE],
   [AGENT_DRAFT_REVISION_SCOPE, AGENT_GRANT_SCOPE],
+  [AGENT_PUBLICATION_SCOPE, AGENT_GRANT_SCOPE],
 ] as const;
 
 function requireAgentScopeDependencies(scopes: readonly string[]): void {
@@ -1462,6 +1466,8 @@ export type GrantContext = {
   canApproveDraft?: true;
   /** Present only when the token and its current consent both grant draft revision. */
   canReviseDraft?: true;
+  /** Present only when the token and its current consent both grant instructed publication. */
+  canPublishStaged?: true;
 };
 
 const invalidToken = (message = "The access token is not valid.") =>
@@ -1641,5 +1647,6 @@ export async function requireGrantContext(
       : {}),
     ...(hasAgentScope(AGENT_DRAFT_APPROVAL_SCOPE) ? { canApproveDraft: true as const } : {}),
     ...(hasAgentScope(AGENT_DRAFT_REVISION_SCOPE) ? { canReviseDraft: true as const } : {}),
+    ...(hasAgentScope(AGENT_PUBLICATION_SCOPE) ? { canPublishStaged: true as const } : {}),
   });
 }

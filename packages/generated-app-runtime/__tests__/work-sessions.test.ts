@@ -1257,3 +1257,51 @@ test("submission retry and outcome lookup share a request id but have separate c
     harness({ ...state, decision_outcome: "unrecognized" }).client.request(lookup),
   ).rejects.toThrow();
 });
+
+test("publication replays the guarded request and returns a mainline receipt", async () => {
+  const request = {
+    operation: "publish_staged",
+    session_id: sessionId,
+    expected_revision: 3,
+    request_id: "publish-1",
+  } as const;
+  const receipt = { revision: 4, submitted_revision: 4, change_set_id: 19, status: "mainline" };
+  const h = harness({ ...receipt, internal: "hidden" });
+  const result = await h.client.request(request);
+  expectTypeOf(result).toEqualTypeOf<{
+    revision: number;
+    submitted_revision: number;
+    change_set_id: number;
+    status: "mainline";
+  }>();
+  expect(result).toEqual(receipt);
+  expect(await h.client.request(request)).toEqual(receipt);
+  const dispatch = {
+    operation: "kernel_work_session",
+    input: { ...request, schema_version: "test-v1" },
+  };
+  expect(h.calls).toEqual([dispatch, dispatch]);
+  expect(h.capabilities).toEqual(["work_session.publish_staged", "work_session.publish_staged"]);
+  await expect(harness({ ...receipt, status: "draft" }).client.request(request)).rejects.toThrow();
+});
+
+test("publication requires revision and request identity and refuses whole-session scope", async () => {
+  const request = {
+    operation: "publish_staged",
+    session_id: sessionId,
+    expected_revision: 3,
+    request_id: "publish-1",
+  } as const;
+  const h = harness();
+  for (const input of [
+    { ...request, expected_revision: undefined },
+    { ...request, request_id: " " },
+    { ...request, whole_session: true },
+  ]) {
+    await expect(h.client.request(input as WorkSessionRequest)).rejects.toThrow(
+      "contract_validation_failed",
+    );
+  }
+  expect(h.capabilities).toEqual([]);
+  expect(h.calls).toEqual([]);
+});

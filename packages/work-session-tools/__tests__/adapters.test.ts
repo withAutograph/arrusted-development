@@ -2,7 +2,12 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { expect, test } from "vitest";
 import { createWorkSessionChatTools, workSessionToolLabels } from "../chat";
 import { workSessionRequestId, workSessionToolSpecs } from "../core";
-import { CANVAS_RESOURCE_URI, createWorkSessionMcpHandler, mcpConversationId } from "../mcp";
+import {
+  CANVAS_RESOURCE_URI,
+  createWorkSessionMcpHandler,
+  mcpConversationId,
+  type InstructedAction,
+} from "../mcp";
 import { KernelFailure } from "../../kernel-client/postgres";
 import {
   definition,
@@ -39,7 +44,9 @@ test("MCP: a verified agent lists and calls the tools over Streamable HTTP", asy
     }),
   );
   try {
-    expect(client.getInstructions()).not.toMatch(/open_canvas|open_importer|revise_draft/);
+    expect(client.getInstructions()).not.toMatch(
+      /open_canvas|open_importer|revise_draft|publish_staged/,
+    );
     expect(client.getInstructions()).toContain("web Canvas");
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(
@@ -707,6 +714,108 @@ test("MCP: inspect_draft reads the authorized diff for just one pending proposal
   }
 });
 
+test("MCP: an explicit publication stays bound to its session and replays across connections", async () => {
+  const receipt = { change_set_id: 17, submitted_revision: 4, status: "mainline" };
+  const h = fakeContext(({ input }) => {
+    if (input.operation === "publish_staged") return { ...receipt, revision: 4 };
+    if (input.operation === "save_request")
+      return { revision: 4, thread: { id: input.thread_id, kind: "save_request" } };
+    return { revision: 4, entries: [], removed: [] };
+  });
+  const actions: (InstructedAction | undefined)[] = [];
+  let canPublish = true;
+  const handlerFor = (conversationId: string) =>
+    createWorkSessionMcpHandler({
+      definition,
+      conversationId,
+      createSessionRetryScope: "verified-grant",
+      canPublishStaged: true,
+      contextForTurn: (_turnId, action) => {
+        actions.push(action);
+        return {
+          ...h.context,
+          authorize: async (capability) => {
+            await h.context.authorize(capability);
+            if (capability === "work_session.publish_staged" && !canPublish) {
+              throw new KernelFailure({
+                code: "authorization_denied",
+                message: "Private role details",
+                details: [{ code: "denied", message: "Private record details" }],
+              });
+            }
+          },
+        };
+      },
+    });
+  const original = handlerFor("first-connection");
+  const reconnect = handlerFor("second-connection");
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  const retryClient = new Client({ name: "tools-test", version: "1.0.0" });
+  const connect = (target: Client, handler: typeof original) =>
+    target.connect(
+      new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+        fetch: (url, init) => handler.fetch(new Request(url, init)),
+      }),
+    );
+  const publish = (target: Client) =>
+    target.callTool({
+      name: "publish_staged",
+      arguments: { session_id: sessionId, expected_revision: 3, request_key: "publish-once" },
+    });
+  const payload = (result: Awaited<ReturnType<typeof publish>>) =>
+    JSON.parse((result.content as { text: string }[])[0]!.text);
+  try {
+    await connect(client, original);
+    const { tools } = await client.listTools();
+    expect(
+      tools.find((tool) => tool.name === "publish_staged")?.inputSchema.required?.toSorted(),
+    ).toEqual(["expected_revision", "request_key", "session_id"]);
+    for (const name of ["approve_draft", "revise_draft", "submit_draft", "submission_outcome"])
+      expect(tools.some((tool) => tool.name === name)).toBe(false);
+    expect(client.getInstructions()).toContain("publish_staged only when explicitly asked");
+    for (const name of ["stage_changes", "request_save"] as const) {
+      const result = await client.callTool({ name, arguments: validInputs[name]![0] });
+      expect(result.isError).toBeFalsy();
+    }
+    expect(h.calls.map(({ input }) => input.operation)).toEqual(["stage", "save_request"]);
+    expect(actions).toEqual([undefined, undefined]);
+
+    const first = await publish(client);
+    expect(first.isError).toBeFalsy();
+    expect(payload(first)).toEqual(receipt);
+    await connect(retryClient, reconnect);
+    const replay = await publish(retryClient);
+    expect(replay.isError).toBeFalsy();
+    expect(payload(replay)).toEqual(receipt);
+    expect(h.calls[2]).toEqual({
+      operation: "kernel_work_session",
+      input: {
+        operation: "publish_staged",
+        session_id: sessionId,
+        expected_revision: 3,
+        request_id: expect.any(String),
+        schema_version: definition.schemaVersion,
+      },
+    });
+    expect(h.calls[3]).toEqual(h.calls[2]);
+
+    canPublish = false;
+    const refused = await publish(retryClient);
+    expect(refused.isError).toBe(true);
+    expect(payload(refused)).toEqual({
+      code: "authorization_denied",
+      message: "Cannot publish. Check current permissions and leave mixed changes for human Save.",
+    });
+    expect(h.calls).toHaveLength(4);
+    expect(actions.slice(2)).toEqual(Array(3).fill({ kind: "publish", sessionId }));
+  } finally {
+    await client.close();
+    await retryClient.close();
+    await original.close();
+    await reconnect.close();
+  }
+});
+
 test("MCP: revise_draft forwards exact corrections, conflict choices and retries under live authority", async () => {
   const changeSetId = 17;
   const successorId = 27;
@@ -742,7 +851,9 @@ test("MCP: revise_draft forwards exact corrections, conflict choices and retries
         authorize: async (capability) => {
           await h.context.authorize(capability);
           if (capability === "drafts.approve" && !canRevise) {
-            throw new Error("authorization_denied: private membership details");
+            throw Object.assign(new Error("private membership details"), {
+              code: "authorization_denied",
+            });
           }
         },
       };
