@@ -1058,6 +1058,10 @@ fn substrate_artifacts(artifacts: &mut Vec<SqlArtifact>) {
             "create index if not exists change_set_pending_draft_idx on change_set (app_id, customer_id) where status = 'draft' and applied_order is null",
         ),
         (
+            "change_set_replacement_idx",
+            "create index if not exists change_set_replacement_idx on change_set (replaced_by_change_set_id) where replaced_by_change_set_id is not null",
+        ),
+        (
             "agent_run_tenant_id_idx",
             "create unique index if not exists agent_run_tenant_id_idx on agent_run (id, app_id, customer_id)",
         ),

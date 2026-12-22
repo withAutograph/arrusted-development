@@ -58,6 +58,7 @@ type ThreadedDraft = {
   status: "draft" | "mainline" | "discarded";
   actor_id?: string | null;
   created_at: string;
+  replaces_change_set_id?: number;
   replaced_by_change_set_id?: number;
   notes: string | null;
   discard_reason?: string | null;
@@ -764,6 +765,7 @@ function canvasClientOver(
         notes: draft.notes,
         discard_reason: draft.discard_reason,
         entry_notes: draft.entry_notes,
+        replaces_change_set_id: draft.replaces_change_set_id,
         replaced_by_change_set_id: draft.replaced_by_change_set_id,
       };
     },

@@ -284,6 +284,22 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     assert_ok(&linked);
     assert_eq!(linked["data"]["replaced_by_change_set_id"], replacement_id);
 
+    let revision = json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"get","change_set_id":replacement_id});
+    let back = f.call("kernel_draft_threads", revision.clone());
+    assert_ok(&back);
+    assert_eq!(back["data"]["replaces_change_set_id"], second_id);
+
+    // Reader can see the new rate but cannot read the original score.
+    f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='reader' where actor_id='human'").unwrap();
+    f.actor("human");
+    let limited = f.call("kernel_draft_threads", revision.clone());
+    assert_ok(&limited);
+    assert!(limited["data"].get("replaces_change_set_id").is_none());
+    assert_error(
+        &f.call("kernel_draft_threads", original.clone()),
+        "authorization_denied",
+    );
+
     // Creator can still read the original score, but not its replacement rate.
     f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='creator' where actor_id='human'").unwrap();
     f.actor("human");
@@ -293,11 +309,8 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     assert!(restricted["data"]
         .get("replaced_by_change_set_id")
         .is_none());
-    let successor = json!({
-        "app_id": APP, "customer_id": CUSTOMER, "operation": "get", "change_set_id": replacement_id
-    });
     assert_error(
-        &f.call("kernel_draft_threads", successor),
+        &f.call("kernel_draft_threads", revision),
         "authorization_denied",
     );
 

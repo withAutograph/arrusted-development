@@ -305,9 +305,16 @@ function ProposalCard({
   href: (id: number) => string;
 }) {
   const controller = useReview(client, drafts, undefined, [], { id, get });
-  const next = controller.rejected.data[0]?.draft.replaced_by_change_set_id;
+  const proposal = controller[controller.tab].data[0]?.draft;
+  const previous = proposal?.replaces_change_set_id;
+  const next = proposal?.replaced_by_change_set_id;
   return (
     <>
+      {previous != null && (
+        <p>
+          <a href={href(previous)}>View previous version</a>
+        </p>
+      )}
       {next != null && (
         <p>
           This proposal was replaced. <a href={href(next)}>View its revision</a>
