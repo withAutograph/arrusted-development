@@ -946,7 +946,7 @@ begin
     -- A staged value replaces a draft's: that field no longer comes from it
     -- (and a row left naming no draft carries no `pending_draft`).
     draft_overlay_sql := $overlay$ || case when c.r ? 'pending_draft' then jsonb_build_object('pending_draft',
-            (c.r->'pending_draft')||jsonb_build_object('fields',((c.r#>'{pending_draft,fields}')-o.base_keys)-coalesce(o.custom_keys,'{}'::text[])))
+            (c.r->'pending_draft')||jsonb_build_object('fields',(c.r#>'{pending_draft,fields}')-o.staged_keys))
             else '{}'::jsonb end$overlay$;
   else
     draft_ctes := '';
@@ -959,7 +959,7 @@ begin
       select jsonb_build_object('record_id',n.record_id,'version_id',null,
           'effective_start',to_char(n.as_of,'YYYY-MM-DD'),'effective_end',null,
           'values',coalesce(o.base_set,'{}'::jsonb),'custom_fields',coalesce(o.custom_set,'[]'::jsonb),
-          'metadata','{}'::jsonb,'many_relations','{}'::jsonb),true
+          'metadata','{}'::jsonb,'many_relations',coalesce(o.relation_set,'{}'::jsonb)),true
       from work_session_creation n left join overlay_records o on o.record_id=n.record_id and o.is_new
       where n.app_id=$1 and n.customer_id=$2 and n.session_id=($13->>'session_id')::uuid
         and n.model_id=$3 and n.as_of=$5
@@ -976,15 +976,22 @@ begin
         coalesce(jsonb_object_agg(w.field_id,w.value) filter (where f.source='base' and w.value<>'null'::jsonb),'{}'::jsonb) base_set,
         coalesce(array_agg(w.field_id) filter (where f.source='base'),'{}'::text[]) base_keys,
         coalesce(jsonb_agg(w.value||jsonb_build_object('field_id',w.field_id)) filter (where f.source='custom' and w.value<>'null'::jsonb),'[]'::jsonb) custom_set,
-        array_agg(w.field_id) filter (where f.source='custom') custom_keys
+        coalesce(jsonb_object_agg(w.field_id,jsonb_path_query_array(w.value,'$.value[*].value'))
+          filter (where f.source='relation'),'{}'::jsonb) relation_set,
+        array_agg(w.field_id) filter (where f.source='custom') custom_keys,
+        array_agg(w.field_id) staged_keys
       from work_session_record w
       join (
         select field.key field_id,field.value->>'source' source from jsonb_each($15) field
         where field.value->>'source' in ('base','custom') and not field.value ? 'expression'
+        union all
+        select r->>'id','relation' from jsonb_array_elements($4->'models') m
+        cross join jsonb_array_elements(m->'many_relations') r
+        where m->>'id'=$3 and coalesce(r->>'lifecycle','active')='active'
       ) f on f.field_id=w.field_id
       where $13::jsonb is not null and w.app_id=$1 and w.customer_id=$2 and w.session_id=($13->>'session_id')::uuid
         and w.model_id=$3 and coalesce(w.rule_id<>$13->>'exclude_rule_id',true)
-        and ($16::jsonb is null or $16 ? w.field_id)
+        and (f.source='relation' or $16::jsonb is null or $16 ? w.field_id)
       group by w.record_id,(w.base_version is null)
     )%s, canonical_source as materialized (
     select r.id record_id,jsonb_build_object('record_id',r.id,'version_id',v.id,
@@ -1006,6 +1013,7 @@ begin
       select case when o.record_id is null then c.r
         else %s(c.r||jsonb_build_object(
           'values',((c.r->'values')-o.base_keys)||o.base_set,
+          'many_relations',coalesce(c.r->'many_relations','{}'::jsonb)||o.relation_set,
           'custom_fields',case when o.custom_keys is null then c.r->'custom_fields'
             else coalesce((select jsonb_agg(item) from jsonb_array_elements(c.r->'custom_fields') item
               where not (item->>'field_id'=any(o.custom_keys))),'[]'::jsonb)||o.custom_set end)%s) end as r,

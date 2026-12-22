@@ -2315,7 +2315,11 @@ a real MCP client.
 
 To create one record in a private session, call `stage_create` with the
 observed revision, model and initial values. Use its record ID for later
-edits. Check `read_creations` alongside `read_entries` and `read_deletions`
+edits. Stage a `relation_list` with ordered, distinct record ID keys using
+lowercase, hyphenated UUIDs. Save creates private targets before records
+linking to them. Undo refuses to remove a target while a current or
+restorable link still needs it.
+Check `read_creations` alongside `read_entries` and `read_deletions`
 when resuming. A creation receipt identifies the original operation even if
 someone later used Undo. Use `unstage_create` with the current revision to
 remove a pending creation. A person can inspect all changes and Save from

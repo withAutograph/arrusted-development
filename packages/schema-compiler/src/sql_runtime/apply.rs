@@ -1186,15 +1186,15 @@ begin
                   'path',write_path || '.values.' || field_id,'code','retired_many_relation',
                   'message','many relation `' || field_id || '` is retired and cannot accept new values'
                 ));
-              elsif jsonb_typeof(typed_value)<>'object'
-                or typed_value->>'type'<>'relation_list'
-                or jsonb_typeof(typed_value->'value')<>'array'
+              elsif jsonb_typeof(typed_value) is distinct from 'object'
+                or typed_value->>'type' is distinct from 'relation_list'
+                or jsonb_typeof(typed_value->'value') is distinct from 'array'
                 or exists(
-                  select 1 from jsonb_array_elements(coalesce(typed_value->'value','[]'::jsonb)) target(value)
-                  where jsonb_typeof(value)<>'object'
-                    or value->>'type' <> 'record_id'
-                    or jsonb_typeof(value->'value')<>'string'
-                    or btrim(value->>'value')=''
+                  select 1 from jsonb_array_elements(case when jsonb_typeof(typed_value->'value')='array'
+                    then typed_value->'value' else '[]'::jsonb end) target(value)
+                  where value->>'type' is distinct from 'record_id'
+                    or jsonb_typeof(value->'value') is distinct from 'string'
+                    or not pg_input_is_valid(value->>'value','uuid')
                 )
               then
                 issues := issues || jsonb_build_array(jsonb_build_object(
