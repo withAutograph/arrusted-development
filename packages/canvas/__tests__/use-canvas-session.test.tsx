@@ -485,6 +485,25 @@ function pendingCreation(
           );
           return result as WorkSessionResult<R>;
         }
+        if (input.operation === "discard_unavailable_creations") {
+          const visible = creations.map(({ model_id, record_id }) => ({ model_id, record_id }));
+          if (JSON.stringify(input.visible_creations) !== JSON.stringify(visible))
+            throw Object.assign(new Error("Visible creations changed"), {
+              envelope: {
+                code: "revision_conflict",
+                message: "Visible new records changed. Check Pending changes and try again.",
+              },
+            });
+          const result = await base.session.request({
+            operation: "pin",
+            session_id: input.session_id,
+            expected_revision: input.expected_revision,
+            request_id: input.request_id,
+            pinned: false,
+          });
+          unavailable = false;
+          return result as WorkSessionResult<R>;
+        }
         const result = await base.session.request(input);
         if (input.operation === "save" && input.include_creations) creations = [];
         return result;
@@ -530,6 +549,73 @@ const commentThread = (
 });
 
 describe("useCanvasSession: staged creations", () => {
+  const discardUnavailable = "Discard unavailable new records";
+
+  test("discards unavailable creations only after confirmation and keeps visible work", async () => {
+    const { client, base, calls } = pendingCreation([ids.ada], {}, true);
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [score(ids.ada, "71"), score(ids.bo, "83")],
+    });
+    const { revision } = await base.session.request({ operation: "get", session_id: ids.session });
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    expect(await screen.findByRole("button", { name: "Save 3 changes" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Unsaved changes, Save blocked, 3" }));
+    const discard = screen.getByRole("button", { name: discardUnavailable });
+    await user.click(discard);
+    const dialog = within(screen.getByRole("dialog", { name: discardUnavailable + "?" }));
+    expect(dialog.getByText(/permanently removes/u)).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(ops(calls, "discard_unavailable_creations")).toEqual([]);
+
+    await user.click(discard);
+    await user.click(
+      within(screen.getByRole("dialog", { name: discardUnavailable + "?" })).getByRole("button", {
+        name: discardUnavailable,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save 3 changes" })).toBeEnabled(),
+    );
+    expect(ops(calls, "discard_unavailable_creations")).toEqual([
+      {
+        operation: "discard_unavailable_creations",
+        session_id: ids.session,
+        expected_revision: revision,
+        request_id: expect.any(String),
+        visible_creations: [{ model_id: "m_person", record_id: ids.ada }],
+      },
+    ]);
+    expect(screen.queryByText(/Some new records are unavailable/u)).toBeNull();
+    expect(screen.getByRole("list", { name: "Pending creations" })).toBeVisible();
+    expect(screen.getByText("71")).toBeVisible();
+    expect(screen.getByText("83")).toBeVisible();
+    expect(ops(calls, "save")).toEqual([]);
+  });
+
+  test("does not retry a discard when the visible creation set changes at the same revision", async () => {
+    const { client, calls, revealAnother } = pendingCreation([ids.ada], {}, true);
+    const user = userEvent.setup();
+    render(<Canvas client={{ ...client, subscribe: () => () => {} }} sessionId={ids.session} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Unsaved changes, Save blocked, 1" }),
+    );
+    await user.click(screen.getByRole("button", { name: discardUnavailable }));
+    const dialog = within(screen.getByRole("dialog", { name: discardUnavailable + "?" }));
+    await act(async () => revealAnother());
+    await user.click(dialog.getByRole("button", { name: discardUnavailable }));
+
+    expect(await screen.findByText(/Visible new records changed/u)).toBeVisible();
+    expect(ops(calls, "discard_unavailable_creations")).toMatchObject([
+      { visible_creations: [{ model_id: "m_person", record_id: ids.ada }] },
+    ]);
+    const list = within(screen.getByRole("list", { name: "Pending creations" }));
+    expect(list.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Save 2 changes" })).toBeDisabled();
+  });
+
   test("explains a hidden creation and blocks Save without losing visible edits", async () => {
     const { client, base, calls, restoreAccess } = pendingCreation([], {}, true);
     await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.ada, "71")] });
@@ -765,28 +851,33 @@ describe("useCanvasSession: staged creations", () => {
     expect(result.current.creations).toHaveLength(1);
   });
 
-  test("Undo waits for a visible incoming link to be removed", async () => {
-    const { client, base, creation, calls } = pendingCreation();
-    await base.session.request({
-      operation: "stage",
-      ...edit(),
-      changes: [
-        {
-          model_id: "m_person",
-          record_id: ids.bo,
-          field_id: "f_manager",
-          value: { type: "relation", value: { type: "record_id", value: creation.record_id } },
-        },
-      ],
-    });
-    const user = userEvent.setup();
-    render(<Canvas client={client} sessionId={ids.session} />);
-    await user.click(await screen.findByRole("button", { name: "Unsaved changes, 2" }));
-    const list = within(await screen.findByRole("list", { name: "Pending creations" }));
-    expect(list.getByText(/Remove the unsaved link from .*Manager/u)).toBeVisible();
-    expect(list.getByRole("button", { name: /Undo creation for/u })).toBeDisabled();
-    expect(ops(calls, "unstage_create")).toHaveLength(0);
-  });
+  test.each(["relation", "relation_list"] as const)(
+    "Undo waits for a visible incoming %s link to be removed",
+    async (relationType) => {
+      const { client, base, creation, calls } = pendingCreation();
+      const key = { type: "record_id", value: creation.record_id } as const;
+      await base.session.request({
+        operation: "stage",
+        ...edit(),
+        changes: [
+          {
+            model_id: "m_person",
+            record_id: ids.bo,
+            ...(relationType === "relation"
+              ? { field_id: "f_manager", value: { type: relationType, value: key } }
+              : { field_id: "f_reviewers", value: { type: relationType, value: [key] } }),
+          },
+        ],
+      });
+      const user = userEvent.setup();
+      render(<Canvas client={client} sessionId={ids.session} />);
+      await user.click(await screen.findByRole("button", { name: "Unsaved changes, 2" }));
+      const list = within(await screen.findByRole("list", { name: "Pending creations" }));
+      expect(list.getByText(/Remove the unsaved link from .*(Manager|Reviewers)/u)).toBeVisible();
+      expect(list.getByRole("button", { name: /Undo creation for/u })).toBeDisabled();
+      expect(ops(calls, "unstage_create")).toHaveLength(0);
+    },
+  );
 
   test("a Viewer sees the pending creation without an Undo action", async () => {
     const { client } = pendingCreation();

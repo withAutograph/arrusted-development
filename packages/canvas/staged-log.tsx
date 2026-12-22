@@ -9,7 +9,7 @@ import { Button, Modal, Tag, cx, focusRing, useToast } from "@autograph/componen
 import { Undo } from "@autograph/icons";
 import type { CanvasClient } from "./client";
 import { threadAnchor } from "./comment-mode";
-import { relationKey } from "./record-values";
+import { relationKeys } from "./record-values";
 import { ImpactStrip } from "./impact-strip";
 import { Provenance, replacedYours, ruleNote } from "./provenance";
 import { useRecordNames as usePublishedRecordNames } from "./record-names";
@@ -48,6 +48,12 @@ export function entryProblem(entry: WorkChange): string | null {
 type Confirming =
   | { kind: "turn"; group: StagedGroup; number: number }
   | { kind: "agent" }
+  | {
+      kind: "unavailable-creations";
+      visibleCreations: Pick<WorkCreation, "model_id" | "record_id">[];
+      sessionId: string;
+      revision: number;
+    }
   | {
       kind: "creation";
       creation: WorkCreation;
@@ -291,7 +297,9 @@ export function StagedLog(props: {
 }) {
   const { client, session, onShow, focus, hidden = 0, impact = false } = props;
   const canDraft = client.drafts?.canDraft !== false;
-  const { deletions, creations } = session;
+  const { deletions, creations, revision } = session;
+  const sessionId = session.session?.id;
+  const hasUnavailableCreations = session.session?.has_unavailable_creations === true;
   const count = session.entries.length + deletions.length + creations.length;
   const hasBlockedDeletion = deletions.some((deletion) => deletion.stale || deletion.gone);
   const toast = useToast();
@@ -329,25 +337,25 @@ export function StagedLog(props: {
   if (canDraft && creations.length > 0) {
     for (const entry of session.entries) {
       for (const value of [entry.value, entry.replaced?.value]) {
-        if (value?.type !== "relation") continue;
-        const key = relationKey(value.value);
+        if (value?.type !== "relation" && value?.type !== "relation_list") continue;
         const target = names.labels.fieldById(
           names.labels.modelById(entry.model_id),
           entry.field_id,
         )?.target_model;
-        if (
-          !key ||
-          !target ||
-          (target === entry.model_id &&
+        if (!target) continue;
+        for (const key of relationKeys(value.value)) {
+          if (
+            target === entry.model_id &&
             key.value === entry.record_id &&
-            entry.base_version === null)
-        )
-          continue;
-        const label = entryLabel(names, entry);
-        linkedFrom.set(
-          JSON.stringify([target, key.value]),
-          [label.record, label.header].join(" · "),
-        );
+            entry.base_version === null
+          )
+            continue;
+          const label = entryLabel(names, entry);
+          linkedFrom.set(
+            JSON.stringify([target, key.value]),
+            [label.record, label.header].join(" · "),
+          );
+        }
       }
     }
   }
@@ -381,13 +389,15 @@ export function StagedLog(props: {
       ? !protectedTurns.has(confirming.group.turn_id ?? undefined)
       : confirming.kind === "agent"
         ? canDiscardAgent
-        : confirming.sessionId === session.session?.id &&
-          confirming.revision === session.revision &&
-          creations.some(
-            (creation) =>
-              creation.model_id === confirming.creation.model_id &&
-              creation.record_id === confirming.creation.record_id,
-          ));
+        : confirming.sessionId === sessionId &&
+          confirming.revision === revision &&
+          (confirming.kind === "unavailable-creations"
+            ? hasUnavailableCreations
+            : creations.some(
+                (creation) =>
+                  creation.model_id === confirming.creation.model_id &&
+                  creation.record_id === confirming.creation.record_id,
+              )));
   if (confirming !== null && !canConfirm) setConfirming(null);
   const groups = useMemo(() => {
     let turns = 0;
@@ -402,11 +412,15 @@ export function StagedLog(props: {
     }));
   }, [session.groups, names]);
 
-  const run = async (action: () => Promise<CanvasOutcome>, success?: string) => {
+  const run = async (
+    action: () => Promise<CanvasOutcome>,
+    success?: string,
+    describeFailure = revertFailure,
+  ) => {
     setBusy(true);
     try {
       const outcome = await action();
-      if (!outcome.ok) toast.warning(revertFailure(outcome));
+      if (!outcome.ok) toast.warning(describeFailure(outcome));
       else if (success !== undefined) toast.success(success);
       return outcome;
     } finally {
@@ -414,8 +428,6 @@ export function StagedLog(props: {
     }
   };
   const undoCreation = (creation: WorkCreation, record: string) => {
-    const sessionId = session.session?.id;
-    const revision = session.revision;
     if (sessionId === undefined || revision === null) return;
     const hasComments = session.threads.some((thread) => {
       const anchor = threadAnchor(thread);
@@ -430,6 +442,15 @@ export function StagedLog(props: {
   };
   const confirm = async () => {
     if (confirming === null || !canConfirm) return;
+    if (confirming.kind === "unavailable-creations") {
+      setConfirming(null);
+      await run(
+        () => session.discardUnavailableCreations(confirming.visibleCreations, confirming.revision),
+        "Discarded unavailable new records",
+        (outcome) => outcome.message,
+      );
+      return;
+    }
     if (confirming.kind === "creation") {
       setConfirming(null);
       await run(
@@ -499,17 +520,39 @@ export function StagedLog(props: {
           </span>
         </div>
       ) : null}
-      {session.session?.has_unavailable_creations ? (
-        <p
-          role="status"
-          className="px-[var(--space-4)] py-[var(--space-2)] text-[length:var(--text-control-sm)] text-[var(--color-status-warning-ink)]"
-        >
-          Some new records are unavailable. Your changes are still here. Ask an administrator to
-          check your access, then reload before saving.
-        </p>
+      {hasUnavailableCreations ? (
+        <div className="flex flex-wrap items-center gap-[var(--space-2)] px-[var(--space-4)] py-[var(--space-2)]">
+          <p
+            role="status"
+            className="m-[var(--space-0)] text-[length:var(--text-control-sm)] text-[var(--color-status-warning-ink)]"
+          >
+            Some new records are unavailable. Ask an administrator to restore access if you need to
+            keep them.
+          </p>
+          {canDraft && sessionId !== undefined && revision !== null ? (
+            <Button
+              disabled={busy}
+              intent="secondary"
+              size="xs"
+              onClick={() =>
+                setConfirming({
+                  kind: "unavailable-creations",
+                  visibleCreations: creations.map(({ model_id, record_id }) => ({
+                    model_id,
+                    record_id,
+                  })),
+                  sessionId,
+                  revision,
+                })
+              }
+            >
+              Discard unavailable new records
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {count === 0 ? (
-        session.session?.has_unavailable_creations ? null : (
+        hasUnavailableCreations ? null : (
           <p className="m-[var(--space-0)] px-[var(--space-4)] py-[var(--space-4)] text-[length:var(--text-control-sm)] text-[var(--color-text-muted)]">
             No unsaved changes. Edits you or the agent make show here until you Save.
           </p>
@@ -681,7 +724,9 @@ export function StagedLog(props: {
                 ? "Revert turn"
                 : confirming?.kind === "creation"
                   ? "Undo creation"
-                  : "Discard the agent's changes"}
+                  : confirming?.kind === "unavailable-creations"
+                    ? "Discard unavailable new records"
+                    : "Discard the agent's changes"}
             </Button>
           </div>
         }
@@ -692,7 +737,9 @@ export function StagedLog(props: {
             ? `Revert agent turn ${confirming.number}?`
             : confirming?.kind === "creation"
               ? `Undo creation of ${confirming.record}?`
-              : "Discard all of the agent's changes?"
+              : confirming?.kind === "unavailable-creations"
+                ? "Discard unavailable new records?"
+                : "Discard all of the agent's changes?"
         }
         onClose={() => setConfirming(null)}
       >
@@ -701,7 +748,9 @@ export function StagedLog(props: {
             ? `This removes the ${plural(confirming.group.entries.length, "unsaved value")} this turn set. It does not bring back values that an earlier turn or you had set in the same cells before it.`
             : confirming?.kind === "creation"
               ? "This removes the new record, its unsaved edits, and all comments and suggestions on the record and its fields."
-              : `This removes all ${plural(agentCount, "unsaved value")} the agent has set in this session${pulledCount > 0 ? `, including ${pulledCount} you pulled from a thread` : ""}. Your own edits stay. It does not bring back values the agent replaced.`}
+              : confirming?.kind === "unavailable-creations"
+                ? "This permanently removes the unavailable new records and their unsaved edits. It keeps visible changes and published records."
+                : `This removes all ${plural(agentCount, "unsaved value")} the agent has set in this session${pulledCount > 0 ? `, including ${pulledCount} you pulled from a thread` : ""}. Your own edits stay. It does not bring back values the agent replaced.`}
         </p>
       </Modal>
     </section>

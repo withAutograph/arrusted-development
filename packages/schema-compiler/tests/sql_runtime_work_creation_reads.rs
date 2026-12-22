@@ -2535,3 +2535,72 @@ fn private_record_discussion_requires_confirmation_for_a_suggestion_without_mess
     undo["discard_comments"] = json!(true);
     assert_ok(&f.work(undo));
 }
+
+fn discard_unavailable(revision: i64, visible: Value) -> Value {
+    json!({"operation":"discard_unavailable_creations","expected_revision":revision,
+        "request_id":"discard-unavailable","visible_creations":visible})
+}
+
+#[test]
+fn discard_unavailable_keeps_visible_work_and_requires_the_reviewed_snapshot() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    seed_creation(&mut f, NEW, fields("human", "7"));
+    seed_creation(&mut f, HIDDEN, fields("other", "8"));
+    let before = stored_work(&mut f);
+    let discard = discard_unavailable(1, json!([{"model_id":"item","record_id":NEW}]));
+    f.actor("agent");
+    assert_error(&f.work(discard.clone()), "authorization_denied");
+    f.actor("human");
+    assert_error(
+        &f.work(discard_unavailable(1, json!([]))),
+        "revision_conflict",
+    );
+    assert_eq!(stored_work(&mut f), before);
+    let result = f.work(discard.clone());
+    assert_ok(&result);
+    assert_eq!(result["data"], json!({"revision":2}));
+    assert_eq!(f.work(discard), result);
+    let header = f.work(json!({"operation":"get","overlay":false,"include_creations":true}));
+    assert_eq!(header["data"]["creations"][0]["record_id"], NEW);
+    assert!(header["data"].get("has_unavailable_creations").is_none());
+    assert_ok(&f.work(save_creations_request(2, "save-visible")));
+}
+
+#[test]
+fn discard_unavailable_rolls_back_for_links_and_preserves_private_comments() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(NEW, fields("human", "7"), 1, "new")));
+    comment_on_creation(&mut f);
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update work_session_record set value='{\"type\":\"text\",\"value\":\"other\"}'
+         where record_id=$1::text::uuid and field_id='owner'",
+            &[&NEW],
+        )
+        .unwrap();
+    f.actor("human");
+    let before = stored_work(&mut f);
+    assert_error(
+        &f.work(discard_unavailable(4, json!([]))),
+        "authorization_denied",
+    );
+    assert_eq!(stored_work(&mut f), before);
+
+    let Some(mut linked) = Fixture::new() else {
+        return;
+    };
+    assert_ok(&linked.create());
+    seed_creation(&mut linked, HIDDEN, fields("other", "8"));
+    let mut candidate = fields("human", "7");
+    candidate["parent"] = creation_link(HIDDEN);
+    seed_creation(&mut linked, NEW, candidate);
+    let before = stored_work(&mut linked);
+    let discard = discard_unavailable(1, json!([{"model_id":"item","record_id":NEW}]));
+    assert_error(&linked.work(discard), "revision_conflict");
+    assert_eq!(stored_work(&mut linked), before);
+}

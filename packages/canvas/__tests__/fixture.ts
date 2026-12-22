@@ -58,6 +58,15 @@ export const definition = {
           readOnly: false,
         },
         {
+          id: "f_reviewers",
+          name: "reviewers",
+          label: "Reviewers",
+          type: "relation_list",
+          target_model: "m_person",
+          required: false,
+          readOnly: false,
+        },
+        {
           id: "f_notes",
           name: "notes",
           label: "Notes",
