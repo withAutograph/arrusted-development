@@ -128,6 +128,7 @@ impl Fixture {
                 change_set_id,
                 project: vec![],
                 include_decision: false,
+                include_agent_involvement: false,
             },
         )
         .expect("read generated SQL change-set diff")

@@ -1,14 +1,14 @@
 use kernel::{
-    ActiveSchemaRevision, AgentRunLedgerEntry, AgentRunStatus, AgentRunStatusUpdate, Aggregate,
-    App, AppId, AppIdentity, AppliedChangeSet, ApplyChangeSet, ApplyMode, AtomicApplyDryRunRequest,
-    ChangeSetDecision, ChangeSetDecisionOutcome, ChangeSetDiff, ChangeSetDiffRequest,
-    ChangeSetStatus, ChangeType, ChangeTypeId, Comparison, ConstraintExpr, CustomFieldDefinition,
-    CustomFieldDefinitionId, CustomFieldDiff, CustomFieldEntry, CustomFieldType, CustomFieldValue,
-    CustomerId, DerivedExpr, DraftRecord, DraftSummary, EntityExtensionCapabilities,
-    EnumAuditHydratedValue, EnumOption, ErrorDetail, ErrorEnvelope, Field, FieldDiff,
-    FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType, FieldValue,
-    InstallerPrincipalScopeBindingRequest, InstallerPrincipalScopeBindingResult, KernelErrorDto,
-    LookupAliasTransferRequest, LookupHydrateRequest, LookupHydratedReference,
+    ActiveSchemaRevision, AgentInvolvement, AgentRunLedgerEntry, AgentRunStatus,
+    AgentRunStatusUpdate, Aggregate, App, AppId, AppIdentity, AppliedChangeSet, ApplyChangeSet,
+    ApplyMode, AtomicApplyDryRunRequest, ChangeSetDecision, ChangeSetDecisionOutcome,
+    ChangeSetDiff, ChangeSetDiffRequest, ChangeSetStatus, ChangeType, ChangeTypeId, Comparison,
+    ConstraintExpr, CustomFieldDefinition, CustomFieldDefinitionId, CustomFieldDiff,
+    CustomFieldEntry, CustomFieldType, CustomFieldValue, CustomerId, DerivedExpr, DraftRecord,
+    DraftSummary, EntityExtensionCapabilities, EnumAuditHydratedValue, EnumOption, ErrorDetail,
+    ErrorEnvelope, Field, FieldDiff, FieldHistoryEntry, FieldHistoryRequest, FieldId, FieldType,
+    FieldValue, InstallerPrincipalScopeBindingRequest, InstallerPrincipalScopeBindingResult,
+    KernelErrorDto, LookupAliasTransferRequest, LookupHydrateRequest, LookupHydratedReference,
     LookupHydrationReference, LookupLabelSnapshot, LookupListRequest, LookupPageCursor,
     LookupRecordView, LookupReferenceCount, LookupReferenceCountRequest, LookupResolveBatchRequest,
     LookupResolvedRecord, LookupSetAvailabilityRequest, LookupSetAvailabilityResult,
@@ -195,6 +195,7 @@ fn render_contract_wire_types(output: &mut String) {
             field("change_set_id", "number"),
             optional_field("project", "FieldId[]"),
             optional_field("include_decision", "boolean"),
+            optional_field("include_agent_involvement", "boolean"),
         ],
     );
     render_change_set_diff_types(output, "ModelId", "RecordId", "FieldId");
@@ -700,6 +701,7 @@ fn render_change_set_diff_types(
             optional_field("agent_run_id", "string"),
         ],
     );
+    render_inline_string_union(output, "AgentInvolvement", &["submitted", "contributed"]);
     render_object_type(
         output,
         "ChangeSetDiff",
@@ -708,6 +710,7 @@ fn render_change_set_diff_types(
             field("source_change_set_id", "number"),
             field("records", "RecordDiff[]"),
             optional_field("decision", "ChangeSetDecision"),
+            optional_field("agent_involvement", "AgentInvolvement"),
         ],
     );
     render_object_type(
@@ -1775,6 +1778,7 @@ fn assert_contract_shapes() {
             change_set_id: _,
             project: _,
             include_decision: _,
+            include_agent_involvement: _,
         } = value;
     }
     fn change_set_diff(value: &ChangeSetDiff) {
@@ -1783,7 +1787,13 @@ fn assert_contract_shapes() {
             source_change_set_id: _,
             records: _,
             decision: _,
+            agent_involvement: _,
         } = value;
+    }
+    fn agent_involvement(value: &AgentInvolvement) {
+        match value {
+            AgentInvolvement::Submitted | AgentInvolvement::Contributed => {}
+        }
     }
     fn change_set_decision(value: &ChangeSetDecision) {
         let ChangeSetDecision {
@@ -2519,6 +2529,7 @@ fn assert_contract_shapes() {
     let _ = change_set_status as fn(&ChangeSetStatus);
     let _ = change_set_diff_request as fn(&ChangeSetDiffRequest);
     let _ = change_set_diff as fn(&ChangeSetDiff);
+    let _ = agent_involvement as fn(&AgentInvolvement);
     let _ = change_set_decision as fn(&ChangeSetDecision);
     let _ = change_set_decision_outcome as fn(&ChangeSetDecisionOutcome);
     let _ = record_diff as fn(&RecordDiff);

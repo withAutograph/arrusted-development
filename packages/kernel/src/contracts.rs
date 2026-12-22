@@ -1225,6 +1225,8 @@ pub struct ChangeSetDiffRequest {
     pub project: Vec<FieldId>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_decision: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_agent_involvement: bool,
 }
 
 impl ChangeSetDiffRequest {
@@ -1248,6 +1250,19 @@ pub struct ChangeSetDiff {
         deserialize_with = "deserialize_present_option"
     )]
     pub decision: Option<ChangeSetDecision>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_option"
+    )]
+    pub agent_involvement: Option<AgentInvolvement>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentInvolvement {
+    Submitted,
+    Contributed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

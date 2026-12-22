@@ -14,6 +14,17 @@ fn submit(revision: i64) -> Value {
     json!({"operation":"submit_draft","request_id":"stable-request","expected_revision":revision})
 }
 
+fn diff(f: &mut Fixture, change_set_id: i64, include_decision: bool) -> Value {
+    let response = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":change_set_id,"include_decision":include_decision,"include_agent_involvement":true}),
+    );
+    assert_ok(&response);
+    serde_json::from_value::<kernel::ChangeSetDiff>(response["data"].clone())
+        .expect("strict diff shape");
+    response["data"].clone()
+}
+
 #[test]
 fn reconnect_replays_only_the_original_submission_and_leaves_new_edits_alone() {
     let Some(mut f) = Fixture::without_policy() else {
@@ -106,6 +117,10 @@ fn submission_rechecks_policy_even_on_replay() {
     role(&mut f, "drafter");
     let saved = f.work(submit(2));
     assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    let hidden = diff(&mut f, id, false);
+    assert_eq!(hidden["records"].as_array().unwrap().len(), 1);
+    assert!(hidden.get("agent_involvement").is_none(), "{hidden}");
     role(&mut f, "reader");
     assert_error(&f.work(submit(2)), "authorization_denied");
     assert_error(&outcome(&mut f), "authorization_denied");
@@ -340,6 +355,15 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
     let saved = f.work(directed.clone());
     assert_ok(&saved);
     let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    let legacy = f.call(
+        "kernel_change_set_diff",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    );
+    assert_ok(&legacy);
+    assert!(legacy["data"].get("agent_involvement").is_none());
+    let pending = diff(&mut f, id, false);
+    assert_eq!(pending["agent_involvement"], "submitted", "{pending}");
+    assert!(pending.get("decision").is_none());
     assert_error(&f.work(submit(4)), "idempotency_conflict");
     stage(&mut f, "20");
     let retry = f.work(directed);
@@ -360,6 +384,19 @@ fn instructed_submission_preserves_each_contributor_and_binds_the_receipt_to_sco
         .unwrap()
         .get(0);
     assert_contributions(entries, &new);
+    f.client
+        .batch_execute("reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope; reset kernel.agent_submit_draft; reset kernel.agent_submit_whole_session")
+        .unwrap();
+    f.actor("other");
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
+    ));
+    let approved = diff(&mut f, id, true);
+    assert_eq!(approved["agent_involvement"], "submitted", "{approved}");
+    assert_eq!(approved["decision"]["outcome"], "approved");
+    assert_eq!(approved["decision"]["actor_id"], "other");
+    assert!(approved["decision"].get("agent_run_id").is_none());
 }
 
 fn stage_mixed_contributions(f: &mut Fixture) -> String {
@@ -407,10 +444,18 @@ fn human_save_retains_agent_work_after_retry_and_approval() {
         .get("saved_contributions")
         .is_none());
     assert_eq!(f.work(save)["data"]["change_set"]["id"], id);
+    let pending = diff(&mut f, id, false);
+    assert_eq!(pending["agent_involvement"], "contributed", "{pending}");
+    assert!(pending.get("decision").is_none());
     assert_ok(&f.call(
         "kernel_approve_draft_change_set",
         json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
     ));
+    let approved = diff(&mut f, id, true);
+    assert_eq!(approved["agent_involvement"], "contributed", "{approved}");
+    assert_eq!(approved["decision"]["outcome"], "approved");
+    assert_eq!(approved["decision"]["actor_id"], "human");
+    assert!(approved["decision"].get("agent_run_id").is_none());
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
@@ -425,4 +470,28 @@ fn human_save_retains_agent_work_after_retry_and_approval() {
         .unwrap()
         .get(0);
     assert_contributions(entries, &new);
+}
+
+#[test]
+fn direct_agent_publication_has_no_proposal_involvement() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let run_id = "direct-run";
+    assert_ok(&f.call(
+        "kernel_record_agent_run",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"run_id":run_id,"actor_id":"human",
+            "agent_identity_id":"fixture","execution_profile_id":"fixture","status":"completed"}),
+    ));
+    let applied = f.call(
+        "kernel_apply_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"mode":"mainline","actor_id":"human",
+            "source_kind":"agent","source_ref":run_id,"idempotency_key":"direct-agent",
+            "writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},
+                "effective_start":"2026-01-01","values":{"score":{"type":"number","value":"12"}}}]}),
+    );
+    assert_ok(&applied);
+    let published = diff(&mut f, applied["data"]["id"].as_i64().unwrap(), true);
+    assert!(published.get("agent_involvement").is_none(), "{published}");
+    assert!(published.get("decision").is_none(), "{published}");
 }

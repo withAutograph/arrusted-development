@@ -154,6 +154,7 @@ impl GeneratedReadFixture {
                 change_set_id,
                 project,
                 include_decision: false,
+                include_agent_involvement: false,
             },
         )
         .expect("generated SQL change-set diff")
@@ -579,6 +580,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
             change_set_id: create.id,
             project: vec![],
             include_decision: false,
+            include_agent_involvement: false,
         },
     )
     .expect_err("cross-tenant change-set diff must fail closed");
