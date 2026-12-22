@@ -287,6 +287,15 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
         "actor_id":"human","source_kind":"human","idempotency_key":"revised","writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01","values":{"score":{"type":"number","value":"17"}}}]}}));
     assert_ok(&replacement);
     let revised = replacement["data"]["id"].as_i64().unwrap();
+    // Older replacements retain the link even if decision attribution is absent.
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute(
+        "update change_set set decided_by_actor_id=null, decision_outcome=null, decided_at=null where id=$1",
+        &[&id],
+    ).unwrap();
+    f.actor("human");
     let listed = f.call("kernel_draft_threads", by_session);
     assert_ok(&listed);
     assert_eq!(listed["data"].as_array().unwrap().len(), 1);
