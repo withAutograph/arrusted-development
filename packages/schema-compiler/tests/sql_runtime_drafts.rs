@@ -2791,6 +2791,10 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         let clean = apply(&mut client, "draft", proposal.clone())?;
         let clean_key = "three-authored-corrections";
         let request = correction_request(clean, clean_key);
+        let mut notes = request.clone();
+        notes["replacement"]["notes"] = json!("Do not silently ignore");
+        let rejected = call_sql!(client, "kernel_replace_draft_change_set", notes)?;
+        assert_eq!(rejected["error"]["code"], "contract_validation_failed");
         let mut lookup = request.clone();
         lookup["replacement"]["corrections"][0]["values"]["name"] = json!({
             "type":"relation","value":{"type":"lookup_or_create","value":{"label":"New"}}

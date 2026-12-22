@@ -1549,6 +1549,9 @@ declare
   seen int := 0;
   key_id text; field text; proposed jsonb;
 begin
+  if replacement ? 'notes' or replacement ? 'change_type_id' then
+    perform kernel_draft_fail('contract_validation_failed','Corrections retain notes and change type. Use update_notes to edit notes.');
+  end if;
   if replacement ? 'writes' or jsonb_typeof(patches) is distinct from 'array'
      or jsonb_typeof(choices) is distinct from 'array'
      or nullif(replacement->>'idempotency_key','') is null then

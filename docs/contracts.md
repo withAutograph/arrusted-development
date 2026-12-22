@@ -1791,11 +1791,29 @@ mismatched statuses fail with `draft_status_conflict`, and reusing an
 `idempotency_key` owned by another change set fails with
 `idempotency_conflict`.
 
+For targeted corrections, supply `replacement.idempotency_key` and
+`replacement.corrections` instead of `replacement.writes`. Each correction
+identifies an ordinary proposed snapshot by `model_id`, `record_id` and
+`effective_start`. Its `values` object maps previously proposed fields to
+typed values or JSON null to clear. Other writes, notes and the change type
+carry forward. Omit `notes` and `change_type_id`. Use `update_notes` for notes.
+The original writes must have explicit record IDs. Neither the original nor
+the corrections may use `lookup_or_create`.
+
+A publication or reversal affecting any proposed record after submission
+returns `stale_draft` with a `record_changed` detail per affected record.
+Copy each detail's `model_id`, `record_id` and `observed_order` into
+`replacement.resolutions` with `choice` set to `keep` to apply the proposed
+edits against the current baseline or `drop` to omit that record at all
+dates. Omit corrections for dropped records. At least one write must remain.
+A newer change invalidates the choice. Keep the same corrections and choices
+when retrying a completed request.
+
 Drafts are a per-write mode, not an app-level capability toggle. Under a declared authorization policy, the runtime enforces a monotonic permission hierarchy (`approve ⊂ write ⊆ read`):
 
 - **Write & replay authority:** Every mainline or draft write (`apply` and idempotent replay), draft management operation (`update_notes`, `discard`, `replace`), approval (`approve`), and revert (`revert`) derives authority from existing `create`, `update`, and `delete` model+field+record grants (no separate draft CUE verbs) **and** requires `read` grants on written/changed fields (plus `$id`, or all non-null predecessor fields on `delete`) against before- and after-images.
 - **Draft-only writes:** A grant with `draft_only: true` contributes writes only to staging, submitting a draft and managing the caller's own draft. Managing another author's draft, approving, reverting and writing directly require unrestricted writes on every affected model. Read and history access are unchanged. Other active roles can still supply unrestricted grants. Omitting the option preserves existing behavior.
-- **Draft management:** `update_notes`, `discard`, and `replace` require current write+read grants on every write in the draft **and** either original draft authorship (`cs.actor_id = request_actor`) or human authority (no revoked-author bypass; non-author agents are refused).
+- **Draft management:** `update_notes`, `discard`, and `replace` require current write+read grants on every write in the draft **and** either original draft authorship (`cs.actor_id = request_actor`) or human authority (no revoked-author bypass; non-author agents are refused). Targeted corrections additionally require approval access to the original proposal and write access for the replacement.
 - **Read visibility, projection & uniform metadata disclosure:** `list_drafts`, `read_draft`, `draft_threads`, `change_set_diff`, and `recent_activity` authorize on touched fields (`written_fields` for drafts; before/after diff for mainline), project `read_draft` and `change_set_diff` per field by caller `read` grants (tombstone rows return empty payloads), and uniformly withhold `actor_id` and free-text notes (`notes`, `discard_reason`, `entry_notes`, thread messages/authors) unless matching `$historyActorId` / `$historyNotes` grants allow them across all statuses.
 - **Approve & revert:** Require human authority, re-authorize after acquiring canonical `FOR UPDATE` locks, and re-authorize relation targets on approve.
 - **Agent runs:** `kernel_record_agent_run` and `kernel_update_agent_run_status` require active membership, reject turn-marked agents, and bind `actor_id` to the current trusted actor.
