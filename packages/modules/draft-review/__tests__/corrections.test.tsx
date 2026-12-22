@@ -1,6 +1,6 @@
 // Correcting a pending proposal in Review: selected values, conflict choices
 // and the replacement, without approving anything.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ToastProvider } from "@autograph/components";
@@ -266,6 +266,38 @@ describe("proposal corrections", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.getByRole("button", { name: "Approve draft" })).toBeEnabled();
     expect(paths()).not.toContain("/api/draft/approve");
+  });
+
+  it("waits for the newest comparison when a reload overtakes the conflict read", async () => {
+    const { client } = host(() => conflict(7));
+    mount({ client });
+    await startEditing();
+    type(3, "Title", "Corrected 3");
+    const get = vi.mocked(client.getJson);
+    const read = get.getMockImplementation()!;
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    get.mockClear();
+    get.mockImplementationOnce(async (...args) => {
+      await first.promise;
+      return read(...args);
+    });
+    get.mockImplementationOnce(async (...args) => {
+      await second.promise;
+      return read(...args);
+    });
+    fireEvent.click(submit());
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Review" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      first.resolve();
+    });
+    expect(screen.queryByRole("radio", { name: "Keep the proposed changes" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
+    second.resolve();
+    await screen.findByRole("radio", { name: "Keep the proposed changes" });
+    expect(input(3, "Title")).toHaveValue("Corrected 3");
   });
 
   it("withholds conflict choices until the latest values load", async () => {

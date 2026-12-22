@@ -707,7 +707,16 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
       : controller.tab === "published"
         ? controller.published
         : controller.rejected;
-  const isLoading = active.loading && active.data.length === 0;
+  // An event can supersede the read started by Submit. Only the active
+  // loader knows whether the latest comparison is ready for a decision.
+  const isLoading =
+    active.loading &&
+    (active.data.length === 0 ||
+      (controller.tab === "drafts" &&
+        controller.corrections &&
+        [...controller.corrections.sessions.values()].some(
+          (session) => session.conflicts.length > 0,
+        )));
   const loadError = active.error;
   const emptyState =
     controller.tab === "drafts"
