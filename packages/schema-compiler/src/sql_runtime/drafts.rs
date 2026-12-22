@@ -1431,11 +1431,38 @@ $kernel$;
 "#;
 
 const DISCARD_DRAFT_CHANGE_SET: &str = r#"
+create or replace function kernel_draft_discard_locked(
+  scope_app text,
+  scope_customer text,
+  draft_id bigint,
+  revision_id bigint,
+  reason text
+)
+returns void language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare schema_json jsonb; model jsonb; version_table text; version_filter text;
+begin
+  schema_json := kernel_draft_active_schema(scope_app, scope_customer, revision_id);
+  for model in select value from jsonb_array_elements(schema_json->'models') loop
+    version_table := kernel_draft_version_table(model);
+    version_filter := kernel_draft_model_filter(model,'');
+    execute format('update %I set stage=''discarded'' where change_set_id=$1 and app_id=$2 and customer_id=$3 and stage=''draft''%s', version_table, version_filter) using draft_id, scope_app, scope_customer;
+  end loop;
+  -- Keep the proposer intact. A tenant-only request can lack a bound reviewer.
+  update change_set set status='discarded', discard_reason=reason,
+    decision_outcome='discarded', decided_at=now(),
+    decided_by_actor_id=nullif(current_setting('kernel.actor_id', true), '')
+  where id=draft_id and change_set.app_id=scope_app and change_set.customer_id=scope_customer and status='draft';
+  -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
+  perform pg_notify('kernel_canonical', scope_app || ':' || scope_customer);
+end
+$kernel$;
+
 create or replace function kernel_discard_draft_change_set(request jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
 <<kernel_draft_api>>
-declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; replacement_id bigint; reason text; schema_json jsonb; model jsonb; version_table text; record_table text; version_filter text; record_filter text;
+declare app_id text; customer_id text; change_set_id bigint; revision_id bigint; current_status text; replacement_id bigint; reason text;
 begin
   if kernel_request_marked_agent() then
     return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
@@ -1461,19 +1488,7 @@ begin
   end if;
   if current_status = 'discarded' then return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id)); end if;
   if current_status <> 'draft' then perform kernel_draft_fail('draft_status_conflict', format('cannot discard change_set `%s` with status `%s`', change_set_id, current_status)); end if;
-  schema_json := kernel_draft_active_schema(app_id, customer_id, revision_id);
-  for model in select value from jsonb_array_elements(schema_json->'models') loop
-    version_table := kernel_draft_version_table(model); record_table := kernel_draft_record_table(model);
-    version_filter := kernel_draft_model_filter(model,''); record_filter := kernel_draft_model_filter(model,'r');
-    execute format('update %I set stage=''discarded'' where change_set_id=$1 and app_id=$2 and customer_id=$3 and stage=''draft''%s', version_table, version_filter) using change_set_id, app_id, customer_id;
-  end loop;
-  -- Keep the proposer intact. A tenant-only request can lack a bound reviewer.
-  update change_set set status='discarded', discard_reason=reason,
-    decision_outcome='discarded', decided_at=now(),
-    decided_by_actor_id=nullif(current_setting('kernel.actor_id', true), '')
-  where id=change_set_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id and status='draft';
-  -- Open review surfaces re-read the scope's drafts; delivered on commit, no data.
-  perform pg_notify('kernel_canonical', kernel_draft_api.app_id || ':' || kernel_draft_api.customer_id);
+  perform kernel_draft_discard_locked(app_id, customer_id, change_set_id, revision_id, reason);
   return kernel_draft_ok(jsonb_build_object('id', change_set_id, 'schema_revision_id', revision_id));
 exception
   when serialization_failure then
@@ -1650,9 +1665,14 @@ declare
   change_set_id bigint;
   reason text;
   replacement jsonb;
+  original_revision_id bigint;
   current_status text;
   existing_discard_reason text;
   existing_replaced_by bigint;
+  replay boolean := false;
+  existing_decision_run text;
+  existing_replacement_source_kind text;
+  existing_replacement_source_ref text;
   prior_agent boolean;
   replacement_key text;
   discard_request jsonb;
@@ -1661,10 +1681,15 @@ declare
   apply_result jsonb;
   replacement_id bigint;
   replacement_revision_id bigint;
+  directed boolean := kernel_request_marked_agent();
+  request_actor text;
+  rechecked_actor text;
+  revision_run text;
+  caught_state text;
+  caught_message text;
+  caught_constraint text;
+  caught_table text;
 begin
-  if kernel_request_marked_agent() then
-    return kernel_installer_error('authorization_denied','Agent context cannot write canonical data','request','agent_canonical_write_forbidden','agents stage work-session changes; a human saves');
-  end if;
   if request is null or jsonb_typeof(request) <> 'object' then
     return kernel_draft_contract_error('request', 'invalid_request', 'request must be a JSON object');
   end if;
@@ -1696,90 +1721,180 @@ begin
   perform kernel_draft_require_scope(app_id, customer_id);
   perform set_config('kernel.app_id', app_id, true);
   perform set_config('kernel.customer_id', customer_id, true);
+  -- A host instruction is bound to one exact proposal in this transaction,
+  -- and may only apply corrections (never full replacement).
+  if directed and (change_set_id is null
+      or nullif(current_setting('kernel.agent_revise_draft_id', true), '') is distinct from change_set_id::text
+      or nullif(current_setting('kernel.agent_grant_scope', true), '') is null
+      or kernel_request_turn_id() is null
+      or not (replacement ? 'corrections')
+      or replacement ? 'writes') then
+    return kernel_installer_error(
+      'authorization_denied',
+      'Revision requires direction for corrections to this draft',
+      'request',
+      'agent_canonical_write_forbidden',
+      'the connection is not authorized to revise this proposal'
+    );
+  end if;
   if replacement_key is not null then
     perform pg_advisory_xact_lock(hashtext('idempotency:' || app_id || ':' || customer_id || ':' || replacement_key)::bigint);
   end if;
-  apply_request := replacement || jsonb_build_object(
-    'app_id', app_id,
-    'customer_id', customer_id,
-    'mode', 'draft'
-  );
-  select status, discard_reason, replaced_by_change_set_id,
+  -- Check the live actor after any wait for another decision on this draft.
+  select schema_revision_id, status, discard_reason, replaced_by_change_set_id,
+    decision_agent_run_id,
     source_kind = 'agent' or saved_contributions is not null
-  into current_status, existing_discard_reason, existing_replaced_by, prior_agent
+  into original_revision_id, current_status, existing_discard_reason, existing_replaced_by,
+    existing_decision_run, prior_agent
   from change_set
   where id = change_set_id
     and change_set.app_id = kernel_draft_api.app_id
     and change_set.customer_id = kernel_draft_api.customer_id
   for update;
-  if not found then
+  if directed then
+    begin
+      request_actor := kernel_policy_request_actor(app_id, customer_id);
+    exception when raise_exception then
+      if sqlerrm like 'authorization_denied:%' then
+        perform kernel_draft_fail('authorization_denied', 'A trusted actor binding is required');
+      end if;
+      raise;
+    end;
+    if nullif(replacement->>'actor_id', '') is distinct from request_actor
+      or (request ? 'actor_id' and nullif(request->>'actor_id', '') is distinct from request_actor)
+      or kernel_actor_is_agent(app_id, customer_id, request_actor) then
+      perform kernel_draft_fail('authorization_denied', 'Draft revision requires human authority');
+    end if;
+    if replacement ? 'source_kind' and replacement->>'source_kind' is distinct from 'agent' then
+      perform kernel_draft_fail('authorization_denied', 'Agent writes require agent-run provenance');
+    end if;
+    if replacement ? 'source_ref' and replacement->'source_ref' <> 'null'::jsonb then
+      perform kernel_draft_fail('contract_validation_failed', 'Directed draft revision assigns its own agent run reference');
+    end if;
+  end if;
+  if current_status is null then
     perform kernel_draft_fail('record_target_missing', format('change_set `%s` did not resolve', change_set_id));
   end if;
-  if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'manage')->>'allowed')::boolean, false) then
+  if not coalesce((kernel_policy_change_set_authorize(
+      app_id, customer_id, change_set_id, case when directed then 'approve' else 'manage' end
+    )->>'allowed')::boolean, false) then
     perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
   end if;
+  apply_request := (case when directed then replacement - 'source_ref' else replacement end) || jsonb_build_object(
+    'app_id', app_id,
+    'customer_id', customer_id,
+    'mode', 'draft'
+  ) || case when directed then jsonb_build_object('source_kind', 'agent') else '{}'::jsonb end;
   if replacement ? 'corrections' then
     apply_request := kernel_correct_draft(app_id,customer_id,change_set_id,apply_request);
   elsif replacement ? 'resolutions' then
     perform kernel_draft_fail('contract_validation_failed','Conflict choices require corrections');
   end if;
-  if current_status = 'discarded'
-     and existing_replaced_by is not null
-     and replacement_key is not null
-     and existing_discard_reason is not distinct from reason
-     and exists (
-       select 1 from change_set r
-       where r.id = existing_replaced_by
-         and r.app_id = kernel_draft_api.app_id
-         and r.customer_id = kernel_draft_api.customer_id
-         and r.idempotency_key = replacement_key
-     ) then
-    apply_result := kernel_apply_change_set(apply_request);
-    if coalesce((apply_result->>'ok')::boolean, false)
-       and (apply_result->'data'->>'id')::bigint = existing_replaced_by then
-      return kernel_draft_ok(jsonb_build_object(
-        'id', existing_replaced_by,
-        'schema_revision_id', (apply_result->'data'->>'schema_revision_id')::bigint,
-        'discarded_change_set_id', change_set_id
-      ));
-    end if;
-    if not coalesce((apply_result->>'ok')::boolean, false) then
-      raise exception using errcode = 'AR001', message = apply_result::text;
-    end if;
-    perform kernel_draft_fail('draft_status_conflict', format('cannot replace change_set `%s` with status `%s`', change_set_id, current_status));
+  -- A retry uses the original run and the same apply path. Never substitute
+  -- the current connection for the one that submitted the replacement.
+  if current_status = 'discarded' and existing_replaced_by is not null
+     and replacement_key is not null and existing_discard_reason is not distinct from reason then
+    select r.source_kind, r.source_ref
+    into existing_replacement_source_kind, existing_replacement_source_ref
+    from change_set r
+    where r.id = existing_replaced_by and r.app_id = kernel_draft_api.app_id
+      and r.customer_id = kernel_draft_api.customer_id and r.idempotency_key = replacement_key;
+    replay := found;
   end if;
-  if current_status <> 'draft' then
+  if replay then
+    if directed and (existing_decision_run is null
+       or existing_replacement_source_kind is distinct from 'agent'
+       or existing_replacement_source_ref is distinct from existing_decision_run) then
+      perform kernel_draft_fail('idempotency_conflict', 'This key belongs to another change set');
+    end if;
+    revision_run := existing_decision_run;
+  elsif current_status <> 'draft' then
     perform kernel_draft_fail('draft_status_conflict', format('cannot replace change_set `%s` with status `%s`', change_set_id, current_status));
-  end if;
-  if replacement_key is not null and exists (
-    select 1 from change_set c
-    where c.app_id = kernel_draft_api.app_id
-      and c.customer_id = kernel_draft_api.customer_id
-      and c.idempotency_key = replacement_key
+  elsif replacement_key is not null and exists (
+    select 1 from change_set c where c.app_id = kernel_draft_api.app_id
+      and c.customer_id = kernel_draft_api.customer_id and c.idempotency_key = replacement_key
   ) then
     perform kernel_draft_fail('idempotency_conflict', format('idempotency_key `%s` is already used by another change_set', replacement_key));
+  elsif directed then
+    perform kernel_draft_discard_locked(app_id, customer_id, change_set_id, original_revision_id, reason);
+    revision_run := gen_random_uuid()::text;
+  else
+    discard_request := jsonb_build_object(
+      'app_id', app_id,
+      'customer_id', customer_id,
+      'change_set_id', change_set_id
+    ) || case when reason is null then '{}'::jsonb else jsonb_build_object('reason', reason) end;
+    discard_result := kernel_discard_draft_change_set(discard_request);
+    if not coalesce((discard_result->>'ok')::boolean, false) then
+      raise exception using errcode = 'AR001', message = discard_result::text;
+    end if;
   end if;
-  discard_request := jsonb_build_object(
-    'app_id', app_id,
-    'customer_id', customer_id,
-    'change_set_id', change_set_id
-  ) || case when reason is null then '{}'::jsonb else jsonb_build_object('reason', reason) end;
-  discard_result := kernel_discard_draft_change_set(discard_request);
-  if not coalesce((discard_result->>'ok')::boolean, false) then
-    raise exception using errcode = 'AR001', message = discard_result::text;
+
+  if directed then
+    apply_request := apply_request || jsonb_build_object(
+      'source_kind', 'directed_revision',
+      'source_ref', revision_run
+    );
+    begin
+      apply_result := jsonb_build_object('ok', true, 'data',
+        kernel_apply_execute_internal(apply_request, false, null, null, false));
+    exception
+      when serialization_failure then
+        raise;
+      when others then
+        get stacked diagnostics caught_state = returned_sqlstate, caught_message = message_text,
+          caught_constraint = constraint_name, caught_table = table_name;
+        apply_result := jsonb_build_object('ok', false, 'error',
+          kernel_apply_error_envelope_v2(caught_state, caught_message, caught_constraint, caught_table, apply_request));
+    end;
+  else
+    apply_result := kernel_apply_change_set(apply_request);
   end if;
-  apply_result := kernel_apply_change_set(apply_request);
   if not coalesce((apply_result->>'ok')::boolean, false) then
     raise exception using errcode = 'AR001', message = apply_result::text;
   end if;
-  if replacement ? 'corrections' then
-    perform kernel_check_correction_choices(c.app_id,c.customer_id,c.id,coalesce(replacement->'resolutions','[]'::jsonb),
-      kernel_draft_active_schema(c.app_id,c.customer_id,c.schema_revision_id))
-    from change_set c where c.id=kernel_draft_api.change_set_id
-      and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id;
-  end if;
   replacement_id := (apply_result->'data'->>'id')::bigint;
   replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
+  if replay and replacement_id is distinct from existing_replaced_by then
+    perform kernel_draft_fail('draft_status_conflict', 'The replacement does not match the original decision');
+  end if;
+  if not replay and replacement ? 'corrections' then
+    perform kernel_check_correction_choices(app_id,customer_id,change_set_id,coalesce(replacement->'resolutions','[]'::jsonb),
+      kernel_draft_active_schema(app_id,customer_id,original_revision_id));
+  end if;
+  -- Stabilize the actor's full live role set after subject waits, matching
+  -- directed approval so concurrent role revocation or nonhuman bindings cannot
+  -- race past the initial human check.
+  if directed then
+    if not pg_try_advisory_xact_lock_shared(hashtextextended(jsonb_build_array(
+        'actor-kind', current_schema(), session_user::name, app_id, customer_id, request_actor)::text, 0)) then
+      perform kernel_draft_fail('authorization_denied', 'Actor classification is changing');
+    end if;
+    perform 1 from kernel_actor_membership m
+    where m.principal_name = session_user::name and m.app_id = kernel_draft_api.app_id
+      and m.customer_id = kernel_draft_api.customer_id and m.actor_id = request_actor
+      and m.active order by m.role for share of m;
+    begin
+      rechecked_actor := kernel_policy_request_actor(app_id, customer_id);
+    exception when raise_exception then
+      if sqlerrm like 'authorization_denied:%' then
+        perform kernel_draft_fail('authorization_denied', 'A trusted actor binding is required');
+      end if;
+      raise;
+    end;
+    if rechecked_actor is distinct from request_actor
+       or kernel_actor_is_agent(app_id, customer_id, request_actor) then
+      perform kernel_draft_fail('authorization_denied', 'Draft revision requires human authority');
+    end if;
+    if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false)
+       or not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, replacement_id, 'approve')->>'allowed')::boolean, false) then
+      perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
+    end if;
+  end if;
+  if replay then
+    return kernel_draft_ok(jsonb_build_object('id', replacement_id,
+      'schema_revision_id', replacement_revision_id, 'discarded_change_set_id', change_set_id));
+  end if;
   -- Revisions preserve history without claiming authorship of the new values.
   if prior_agent then
     update change_set set saved_contributions = '{"prior_agent":true}'::jsonb
@@ -1788,7 +1903,9 @@ begin
   end if;
   update change_set
   -- Discard already captured the reviewer and time in this transaction.
-  set replaced_by_change_set_id = replacement_id, decision_outcome = 'replaced'
+  set replaced_by_change_set_id = replacement_id,
+      decision_outcome = 'replaced',
+      decision_agent_run_id = case when directed then revision_run else decision_agent_run_id end
   where id = change_set_id
     and change_set.app_id = kernel_draft_api.app_id
     and change_set.customer_id = kernel_draft_api.customer_id;
