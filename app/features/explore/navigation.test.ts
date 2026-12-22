@@ -82,11 +82,38 @@ test("history groups fields and distinguishes a hidden value, deletion and resto
       withheld: true,
       value: null,
     },
+    {
+      ...field,
+      version_id: recordId,
+      effective_start: "2026-01-02",
+      field_id: "stage",
+      value: { type: "enum", value: "draft" },
+    },
     { ...field, version_id: otherRecordId, tombstones_record: true, value: null },
-    { ...field, untombstones_record: true },
+    { ...field, untombstones_record: true, value: null },
+    { ...field, field_id: "score", untombstones_record: true, value: null },
+    { ...field, field_id: "stage", untombstones_record: true, value: null },
+    {
+      ...field,
+      version_id: "00000000-0000-4000-8000-000000000009",
+      effective_start: "2026-01-04",
+      field_id: "stage",
+      value: { type: "enum", value: "done" },
+    },
+    // The owner is unchanged across the restoration. The score was withheld
+    // before deletion, so the new score cannot be labeled a change.
+    { ...field, version_id: "00000000-0000-4000-8000-000000000009", effective_start: "2026-01-04" },
+    {
+      ...field,
+      version_id: "00000000-0000-4000-8000-000000000009",
+      effective_start: "2026-01-04",
+      field_id: "score",
+      value: { type: "number", value: "3" },
+    },
   ]);
   const events = await recordEvents(definition, context, model, recordId);
   expect(events?.map((e) => e.label)).toEqual([
+    "Updated Stage",
     "Restored",
     "Deleted",
     "Updated Owner",

@@ -100,7 +100,14 @@ export async function recordEvents(
   const versions = [...snapshots.values()].reverse();
   return versions.map((snapshot, index) => {
     const event = snapshot[0]!;
-    const previous = versions.slice(index + 1).find((rows) => rows[0]!.stage !== "reverted");
+    // Deletion and restoration are markers with empty business fields.
+    // Compare against the last populated version that still applies.
+    const previous = versions
+      .slice(index + 1)
+      .find(
+        ([row]) =>
+          row && row.stage !== "reverted" && !row.tombstones_record && !row.untombstones_record,
+      );
     const before = new Map(previous?.map((row) => [row.field_id, row]));
     const changed = snapshot.flatMap((row) => {
       const prior = before.get(row.field_id);
