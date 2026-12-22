@@ -610,7 +610,10 @@ target model's `get` operation.
 - `count` and `countBy` build count metrics through the same SQL aggregate path.
   Group, bin, and metric fields participate in field authorization, and row
   grants filter before aggregation. Denied fields fail the whole query.
-- At most 100 atomic writes and a 1 MiB serialized write payload.
+- For generated client submissions, we recommend 500 source records.
+  Larger submissions may take longer or time out. Creating related records
+  does not change the recommendation. The full batch is submitted atomically
+  and must fit within the 1 MiB serialized payload limit.
 - Shared PostgreSQL contexts use 10-second statement and five-second lock
   timeouts. Offset pages are deterministic for a stable dataset, not snapshots
   across separate concurrent requests.
@@ -794,6 +797,9 @@ The caller holds the same database transaction through `kernel_apply_change_set`
 which remains the sole lifecycle, authorization, audit and idempotency authority.
 Resolver output is server-only and never a UI DTO. Provider normalization and
 recipe/field selection remain outside the kernel.
+
+This internal resolver has a separate 100-entry request limit. The public
+generated client and `arrusted/import/server` do not use this resolver.
 
 Source identity evidence is reserved to administrator-provisioned `service`
 actors. Human memberships cannot seed the source index or elevate themselves.

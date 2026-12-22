@@ -1,4 +1,10 @@
-export { maxImportBytes, maxImportRows, readImportCsv } from "./csv";
+export {
+  largeImportWarning,
+  maxImportBytes,
+  maxImportRows,
+  recommendedImportRows,
+  readImportCsv,
+} from "./csv";
 
 export {
   applyImportMapping,

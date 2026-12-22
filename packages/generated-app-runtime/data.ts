@@ -1656,9 +1656,6 @@ export function createDataClient<const D extends DataDefinition>(
       invalid("idempotencyKey must be a non-empty string");
     if (!Array.isArray(input.writes) || input.writes.length < 1)
       invalid("writes must be a non-empty array");
-    const maxWrites = 100;
-    if (input.writes.length > maxWrites)
-      invalid(`requested ${input.writes.length} writes, exceeding the limit of ${maxWrites}`);
     const intents = input.writes.map((write) => {
       const intent = preparedWrites.get(write);
       if (

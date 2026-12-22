@@ -340,6 +340,94 @@ test("batches unique text matches with the same temporal and policy results as s
   expect(queries.splice(0)).toHaveLength(1);
 }, 90_000);
 
+test("imports 501 updates atomically with a single retryable receipt", async () => {
+  const context = human(app);
+  const versionReadSizes: number[] = [];
+  const expectedPageSizes = [100, 100, 100, 100, 100, 1];
+  const observed: DataContext = {
+    ...context,
+    transaction: (run) =>
+      context.transaction((db) =>
+        run({
+          ...db,
+          call: (operation, request) => {
+            if (
+              operation === "kernel_data_query" &&
+              Array.isArray(request.select) &&
+              request.select.includes("$version")
+            ) {
+              versionReadSizes.push(Number(request.limit));
+            }
+            return db.call(operation, request);
+          },
+        }),
+      ),
+  };
+  const prefix = randomUUID();
+  const codes = Array.from({ length: 501 }, (_, index) => `${prefix}-${index}`);
+  const seed = {
+    model: "item",
+    asOf: "2026-12-01",
+    requestId: randomUUID(),
+    rows: codes.map((code) => ({ values: { code, owner: prefix, score: "1" } })),
+  };
+  await applyRecordImport(app.definition, context, seed);
+  const recordIds = prepareRecordImport(app.definition, seed).writes.map(
+    (write) => write.new_record_id!,
+  );
+
+  const preview = (rows: RecordImportRow[], matchBy?: string) =>
+    applyRecordImport(
+      app.definition,
+      observed,
+      { ...seed, requestId: randomUUID(), rows, matchBy },
+      { preview: true },
+    );
+  const matched = await preview(
+    codes.map((code) => ({ values: { code, score: "2" } })),
+    "code",
+  );
+  expect(matched.input.rows.map((row) => row.recordId)).toEqual(recordIds);
+  expect(versionReadSizes.splice(0)).toEqual(expectedPageSizes);
+
+  const last = matched.input.rows.at(-1)!;
+  await applyRecordImport(app.definition, context, {
+    ...seed,
+    requestId: randomUUID(),
+    rows: [{ recordId: last.recordId, ifVersion: last.ifVersion, values: { score: "3" } }],
+  });
+  const save = ({ input, schemaRevisionId }: typeof matched) =>
+    applyRecordImport(app.definition, context, input, { schemaRevisionId });
+  await expect(save(matched)).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+
+  const fresh = await preview(recordIds.map((recordId) => ({ recordId, values: { score: "2" } })));
+  expect(versionReadSizes).toEqual(expectedPageSizes);
+  expect(fresh.input.rows.slice(0, -1).map((row) => row.ifVersion)).toEqual(
+    matched.input.rows.slice(0, -1).map((row) => row.ifVersion),
+  );
+  expect(fresh.input.rows.at(-1)?.ifVersion).not.toBe(last.ifVersion);
+  const saved = await save(fresh);
+  expect(saved.count).toBe(501);
+  expect(await save(fresh)).toEqual(saved);
+  const data = createDataClient(app.definition, context) as unknown as {
+    item: { count(input: unknown): Promise<string> };
+  };
+  expect(
+    await data.item.count({
+      asOf: seed.asOf,
+      where: [
+        { field: "owner", op: "eq", value: prefix },
+        { field: "score", op: "eq", value: "2" },
+      ],
+    }),
+  ).toBe("501");
+  const receipts = await app.owner.query<{ idempotency_key: string }>(
+    "select idempotency_key from change_set where idempotency_key = any($1::text[])",
+    [[matched.input.requestId, fresh.input.requestId]],
+  );
+  expect(receipts.rows).toEqual([{ idempotency_key: fresh.input.requestId }]);
+}, 90_000);
+
 test.each(["mainline", "draft"] as const)(
   "%s refuses the whole import if a matched or explicit update changed since preview",
   async (mode) => {

@@ -7,7 +7,6 @@ import {
   type RecordImportRow,
 } from "../records";
 import { WorkSessionToolInputError } from "../labels";
-import { maxImportRows } from "./csv";
 import { readExactMatches, readTextMatches } from "./matches";
 import {
   applyImportMapping,
@@ -192,10 +191,9 @@ export async function previewMappedImport(
   if (
     !Array.isArray(input.rows) ||
     input.rows.length < 1 ||
-    input.rows.length > maxImportRows ||
     input.rows.some((row) => !isPlainRecord(row))
   ) {
-    throw new WorkSessionToolInputError(`Import between 1 and ${maxImportRows} valid rows.`);
+    throw new WorkSessionToolInputError("Include at least one valid row.");
   }
   if (new TextEncoder().encode(JSON.stringify(input)).length > maxPreviewPayloadBytes) {
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");

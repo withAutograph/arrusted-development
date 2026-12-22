@@ -5,6 +5,7 @@ export {
   INTEGRATION_MODELS_CUE_TEMPLATE,
   maxImportBytes,
   maxImportRows,
+  recommendedImportRows,
   readImportCsv,
   suggestImportMapping,
   SYNC_LOG_CUE_MODEL,

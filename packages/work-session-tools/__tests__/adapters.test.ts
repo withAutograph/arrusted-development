@@ -560,6 +560,16 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
       rows: [{ Owner: "Ada" }],
       save_mode: "draft",
     });
+    const largeRows = Array.from({ length: 501 }, (_, i) => ({ Owner: String(i) }));
+    const large = await client.callTool({
+      name: "open_importer",
+      arguments: { model: "item", rows: largeRows },
+    });
+    expect(large.isError).toBeFalsy();
+    expect(large.structuredContent).toMatchObject({ rows: largeRows });
+    expect(large.content).toMatchObject([
+      { type: "text", text: expect.stringContaining("may take longer") },
+    ]);
     const { resources } = await client.listResources();
     expect(resources.map((resource) => resource.uri)).toEqual([CANVAS_RESOURCE_URI]);
     const contents = (await client.readResource({ uri: CANVAS_RESOURCE_URI })).contents[0]!;

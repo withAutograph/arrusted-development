@@ -6,7 +6,6 @@ import type {
   DataModel,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
-import { maxImportRows } from "./import/csv";
 import { ImportRowError } from "./import/mapping";
 import { readExactMatches, readTextMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
@@ -114,12 +113,9 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     !/^[a-zA-Z0-9-]{16,128}$/.test(input.requestId) ||
     !Array.isArray(input.rows) ||
     !input.rows.length ||
-    input.rows.length > maxImportRows ||
     (input.matchBy !== undefined && (typeof input.matchBy !== "string" || !input.matchBy.trim()))
   )
-    throw new WorkSessionToolInputError(
-      "Invalid record import; choose a valid date and 1–100 rows.",
-    );
+    throw new WorkSessionToolInputError("Choose a valid date and include at least one row.");
   if (new TextEncoder().encode(JSON.stringify(input)).length > 768 * 1024)
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
   const labels = createLabelIndex(definition);
@@ -363,8 +359,7 @@ export async function applyRecordImport(
       const pending = resolvedRows.flatMap((row, index) =>
         row.recordId && !row.ifVersion ? [{ id: row.recordId, index }] : [],
       );
-      const readVersions = async (batch: typeof pending, field?: DataField) => {
-        if (!batch.length) return;
+      const readVersionPage = async (batch: typeof pending, field?: DataField) => {
         // Scalar lookups keep the kernel's equality rules (e.g. 12 and 12.0).
         const textKey = field?.type === "text" && !field.aliasOf;
         const where: { field: string; op: string; value: unknown }[] = [
@@ -397,11 +392,17 @@ export async function applyRecordImport(
           writes[index]!.expected_version_id = row.version_id;
         }
       };
+      // The kernel accepts at most 100 IDs per read. Only reads are paged.
+      const readVersions = async (rows: typeof pending, field?: DataField) => {
+        const pageSize = 100;
+        for (let start = 0; start < rows.length; start += pageSize)
+          await readVersionPage(rows.slice(start, start + pageSize), field);
+      };
       await readVersions(pending.filter(({ index }) => preparedInput.rows[index]!.recordId));
       const matched = pending.filter(({ index }) => !preparedInput.rows[index]!.recordId);
       if (matchField?.type === "text" && !matchField.aliasOf)
         await readVersions(matched, matchField);
-      else for (const row of matched) await readVersions([row], matchField);
+      else for (const row of matched) await readVersionPage([row], matchField);
     }
     const request = {
       schema_revision_id: schemaRevisionId,
