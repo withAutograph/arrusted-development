@@ -81,8 +81,12 @@ database.
 
 If you know the target UUID, pass it as `RecordImportRow.recordId` to
 `applyRecordImport` from `arrusted/import/server`. Updates also require
-`ifVersion`. Call with `{ preview: true }` to resolve missing versions, then
-submit the returned `input` and reuse it unchanged on retry. The mapped APIs
+`ifVersion`. Call with `{ preview: true }` to resolve missing versions.
+Save with the returned `input` and pass the returned `schemaRevisionId` in
+the options. For a [retry](#retry-a-scheduled-delivery), repeat that save
+with the same input, options (including mode and change type) and caller.
+
+The mapped APIs
 `importRecords` and `previewMappedImport` use field values for matching.
 When you can choose a match field, prefer a stable, unique text key. For an existing
 numeric key, keep the schema’s numeric type and measure preview against your
