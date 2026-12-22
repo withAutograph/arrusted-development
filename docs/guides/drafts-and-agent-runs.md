@@ -171,9 +171,10 @@ const replacementDiff = await reviewerOps.drafts.diff(replacement.id);
 ```
 
 Targeted correction requires proposals with explicit record IDs and fixed
-`YYYY-MM-DD` effective dates. Use declared field IDs already present in
-the proposal. Supply application
-values, such as a boolean, a decimal string for a number, or a record ID
+`YYYY-MM-DD` effective dates. Use writable standard fields already present in
+the proposal. To edit a custom field, supply the full replacement through
+`drafts.replace` with `writes`. For targeted corrections, use application
+values such as a boolean, a decimal string for a number, or a record ID
 key such as `{ type: "record_id", value: companyId }` for a relation.
 Use `null` to clear an optional field. Targeted corrections carry forward
 the original change type and custom fields. The original proposal retains

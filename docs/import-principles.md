@@ -77,8 +77,14 @@ lookups, which can make preview sensitive to database round-trip time. In
 one hosted PostgreSQL comparison of 500 existing records, numeric preview
 took about 55 seconds and 1,003 database calls. The comparable text preview
 took about 5 seconds and 18 calls. Both clients ran remotely from the
-database. Use explicit record UUIDs when you already know them. When you
-can choose a match field, prefer a stable, unique text key. For an existing
+database.
+
+If you know the target UUID, pass it as `RecordImportRow.recordId` to
+`applyRecordImport` from `arrusted/import/server`. Updates also require
+`ifVersion`. Call with `{ preview: true }` to resolve missing versions, then
+submit the returned `input` and reuse it unchanged on retry. The mapped APIs
+`importRecords` and `previewMappedImport` use field values for matching.
+When you can choose a match field, prefer a stable, unique text key. For an existing
 numeric key, keep the schema’s numeric type and measure preview against your
 database before relying on it in an interactive workflow.
 
