@@ -1049,9 +1049,91 @@ describe("routes", () => {
       }),
     );
     expect(listed.status).toBe(200);
-    expect(await listed.text()).toContain("stage_changes");
+    const listedTools = await listed.text();
+    expect(listedTools).toContain("stage_changes");
+    expect(listedTools).not.toContain("inspect_draft");
     expect(opened).toEqual(["Bearer a.b.c", "Bearer a.b.c", "closed"]);
   });
+
+  test.each([undefined, "viewer"])(
+    "the MCP draft inspection checks current read access with viewer role %s",
+    async (viewer) => {
+      let assigned: readonly string[] = [viewer ?? "member"];
+      const version = {
+        model_id: "item",
+        record_id: deletionTarget.record_id,
+        version_id: requestId,
+        change_set_id: 17,
+        stage: "draft",
+        effective_start: "2026-12-17",
+        before_tombstones_record: false,
+        after_tombstones_record: true,
+        before_untombstones_record: false,
+        after_untombstones_record: false,
+        fields: [],
+        custom_fields: [],
+      };
+      const kernelRead = vi.fn();
+      const connection = {
+        query: async (sql: string, args: string[] = []) => {
+          if (!sql.startsWith("with response")) return { rows: [] };
+          kernelRead(sql, JSON.parse(args[0]!));
+          return {
+            rows: [
+              {
+                result: {
+                  ok: true,
+                  data: { change_set_id: 17, source_change_set_id: 17, records: [version] },
+                },
+              },
+            ],
+          };
+        },
+        release: () => {},
+      };
+      const recheck = vi.fn(async () => assigned);
+      const session = createCanvasAgentSession({
+        pool: {
+          connect: async () => connection,
+        } as unknown as Parameters<typeof createCanvasAgentSession>[0]["pool"],
+        appId: "canvas-host",
+        definition,
+        grant: { grantId: "g", actorId: "person", organizationId: "tenant", canInspectDraft: true },
+        recheck,
+        verifyRelease: () => {},
+      });
+      const { host } = harness({ viewer, agent: { open: async () => session } });
+      const inspect = async () => {
+        const response = await host.routes.mcp(
+          new Request("https://zone.test/canvas-host/api/mcp", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "inspect_draft", arguments: { change_set_id: 17 } },
+            }),
+          }),
+        );
+        expect(response.status).toBe(200);
+        return await response.text();
+      };
+      expect(await inspect()).toContain("after_tombstones_record");
+      expect(kernelRead).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("kernel_change_set_diff"),
+        { app_id: "canvas-host", customer_id: "tenant", actor_id: "person", change_set_id: 17 },
+      );
+      assigned = [];
+      expect(await inspect()).toContain("authorization_denied");
+      expect(kernelRead).toHaveBeenCalledOnce();
+      expect(recheck.mock.calls).toEqual([["drafts.diff"], ["drafts.diff"]]);
+    },
+  );
 });
 
 describe("the canvas view in the MCP route", () => {
@@ -1479,6 +1561,11 @@ test("an instructed approval requires live approver access and the ordinary cont
   };
   const limited = createCanvasAgentSession(options);
   expect(limited.canApproveDraft).toBe(false);
+  const legacy = createCanvasAgentSession({ ...options, recheck: async () => {} });
+  expect(legacy.canInspectDraft).toBe(false);
+  expect(() => legacy.contextForTurn(requestId, roles, { kind: "inspect" })).toThrow(
+    "authorization_denied",
+  );
   const instruction = { kind: "approve", draftId: 12 } as const;
   expect(() => limited.contextForTurn(requestId, roles, instruction)).toThrow("Only an approver");
   expect(() => limited.contextForTurn(requestId, roles, { kind: "submit_all" })).toThrow(

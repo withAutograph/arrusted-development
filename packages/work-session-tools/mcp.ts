@@ -16,8 +16,11 @@ import {
 } from "./core";
 import { maxImportBytes, maxImportRows } from "./import/csv";
 
-/** One explicit instruction for this turn, independent of the connection's grants. */
-export type InstructedAction = { kind: "submit_all" } | { kind: "approve"; draftId: number };
+/** The requested operation when a turn needs a narrower context. */
+export type InstructedAction =
+  | { kind: "submit_all" }
+  | { kind: "approve"; draftId: number }
+  | { kind: "inspect" };
 
 /** An already verified agent: the route authenticates the user before building this. */
 export type WorkSessionMcpInput = {
@@ -35,6 +38,8 @@ export type WorkSessionMcpInput = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  /** The turn context enforces the person's current draft read access. */
+  canInspectDraft?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
   contextForTurn: (turnId: string, action?: InstructedAction) => DataContext;
   server?: { name: string; version: string };
@@ -137,6 +142,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       },
       instructions: [
         WORK_SESSION_MCP_INSTRUCTIONS,
+        input.canInspectDraft === true
+          ? "When asked what a specific saved draft would change, call inspect_draft with its exact change_set_id."
+          : "",
         showsCanvas ? OPEN_CANVAS_INSTRUCTION : WEB_IMPORT_INSTRUCTION,
         input.canvas && !showsCanvas ? "Call open_canvas for a web link to the session." : "",
       ]
@@ -251,6 +259,54 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
           content: [{ type: "text", text: JSON.stringify(payload) }],
           ...(result.ok ? {} : { isError: true }),
         };
+      },
+    );
+  }
+  if (input.canInspectDraft === true) {
+    server.registerTool(
+      "inspect_draft",
+      {
+        title: "Inspect one saved draft",
+        description:
+          "Read the permitted changes in one pending draft by its exact change_set_id. A replacement must be requested by its own ID.",
+        inputSchema: { change_set_id: z.number().int().positive() },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+      },
+      async ({ change_set_id }) => {
+        const failure = (code: string, message: string) => ({
+          isError: true,
+          content: [{ type: "text" as const, text: JSON.stringify({ code, message }) }],
+        });
+        try {
+          const client = createDataClient(
+            input.definition,
+            input.contextForTurn(randomUUID(), { kind: "inspect" }),
+          );
+          const diff = await client.drafts.diff(change_set_id);
+          if (
+            diff.change_set_id !== change_set_id ||
+            diff.source_change_set_id !== change_set_id ||
+            diff.records.length === 0 ||
+            diff.records.some((record) => record.stage !== "draft")
+          )
+            return failure(
+              "draft_status_conflict",
+              "No pending changes are available for the requested draft.",
+            );
+          return {
+            content: [
+              { type: "text", text: JSON.stringify({ change_set_id, records: diff.records }) },
+            ],
+          };
+        } catch (error) {
+          const { code } = toolError(error).error;
+          return failure(
+            code === "authorization_denied" || code === "record_target_missing"
+              ? code
+              : "tool_failed",
+            "The requested draft could not be inspected.",
+          );
+        }
       },
     );
   }

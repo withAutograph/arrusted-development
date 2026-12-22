@@ -505,6 +505,7 @@ async function verifyPackedCreation(
   expect(tools).toEqual(
     expect.arrayContaining(["read_creations", "stage_create", "unstage_create"]),
   );
+  expect(tools).toContain("inspect_draft");
   expect(tools).not.toContain("submit_draft");
   expect(tools).not.toContain("submission_outcome");
   expect(tools?.filter((name) => /approve|publish/u.test(name))).toEqual([]);
@@ -684,7 +685,33 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
   await review.getByText("Submitted via agent", { exact: true }).waitFor();
   await review.getByText(agentTitle, { exact: true }).first().waitFor();
+  // This connection can submit but cannot approve. Inspect the saved proposal
+  // by its exact ID without a session ID or access to any browser state.
+  expect(granted).not.toContain("approve_draft");
+  const inspect = (id: number, change_set_id: number) =>
+    rpc(id, "tools/call", { name: "inspect_draft", arguments: { change_set_id } });
+  const expectBody = (result: RpcResult | undefined, change_set_id: number, value: string) => {
+    expect(result?.isError).not.toBe(true);
+    expect(JSON.parse(result?.content?.[0]?.text ?? "null")).toMatchObject({
+      change_set_id,
+      records: [
+        {
+          record_id: own.record_id,
+          fields: expect.arrayContaining([
+            expect.objectContaining({ after: expect.objectContaining({ value }) }),
+          ]),
+        },
+      ],
+    });
+  };
+  expectBody(await inspect(57, receipt.change_set_id), receipt.change_set_id, body);
   const successor = revise(ownerId, receipt.change_set_id, asOf, own.record_id, agentTitle);
+  const superseded = await inspect(59, receipt.change_set_id);
+  expect(superseded?.isError).toBe(true);
+  expect(JSON.parse(superseded?.content?.[0]?.text ?? "null")).toMatchObject({
+    code: "draft_status_conflict",
+  });
+  expectBody(await inspect(58, successor), successor, "Corrected by reviewer");
   const revised = await tool<{ review_url: string }>(55, "submission_outcome", key);
   expect(revised).toMatchObject({
     change_set_id: receipt.change_set_id,

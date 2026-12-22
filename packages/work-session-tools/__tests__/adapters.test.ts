@@ -590,6 +590,106 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
   }
 });
 
+test("MCP: inspect_draft reads the authorized diff for just one pending proposal", async () => {
+  const changeSetId = 17;
+  const record = {
+    model_id: "item",
+    record_id: recordId,
+    version_id: "00000000-0000-4000-8000-000000000012",
+    change_set_id: changeSetId,
+    stage: "draft",
+    effective_start: "2026-12-17",
+    before_tombstones_record: false,
+    after_tombstones_record: false,
+    before_untombstones_record: false,
+    after_untombstones_record: false,
+    fields: [{ field_id: "owner", before: null, after: { type: "text", value: "Pat" } }],
+    custom_fields: [],
+  };
+  let diff: unknown = {
+    change_set_id: changeSetId,
+    source_change_set_id: changeSetId,
+    records: [record],
+  };
+  let canRead = true;
+  const h = fakeContext(() => diff);
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "read-draft",
+    canInspectDraft: true,
+    contextForTurn: (_turnId, action) => {
+      expect(action).toEqual({ kind: "inspect" });
+      return {
+        ...h.context,
+        authorize: async (capability) => {
+          await h.context.authorize(capability);
+          if (!canRead) throw new Error("authorization_denied: private membership details");
+        },
+      };
+    },
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  const inspect = () =>
+    client.callTool({
+      name: "inspect_draft",
+      arguments: { change_set_id: changeSetId },
+    });
+  const payload = (result: Awaited<ReturnType<typeof inspect>>) =>
+    JSON.parse((result.content as { text: string }[])[0]!.text);
+  try {
+    const { tools } = await client.listTools();
+    const inspectTool = tools.find((tool) => tool.name === "inspect_draft");
+    expect(inspectTool?.annotations?.readOnlyHint).toBe(true);
+    expect(inspectTool?.inputSchema.required).toEqual(["change_set_id"]);
+    expect(tools.map((tool) => tool.name)).not.toContain("approve_draft");
+    expect(tools.map((tool) => tool.name)).not.toContain("submit_draft");
+    const opened = await inspect();
+    expect(opened.isError).toBeFalsy();
+    expect(payload(opened)).toMatchObject({ change_set_id: changeSetId, records: [record] });
+    expect(h.calls).toEqual([
+      { operation: "kernel_change_set_diff", input: { change_set_id: changeSetId } },
+    ]);
+
+    // A decision on this ID does not expose a replacement or another diff.
+    for (const stage of ["discarded", "mainline"]) {
+      diff = {
+        change_set_id: changeSetId,
+        source_change_set_id: changeSetId,
+        records: [{ ...record, stage }],
+      };
+      const decided = await inspect();
+      expect(decided.isError).toBe(true);
+      expect(payload(decided)).toEqual({
+        code: "draft_status_conflict",
+        message: "No pending changes are available for the requested draft.",
+      });
+    }
+    diff = { change_set_id: changeSetId, source_change_set_id: changeSetId, records: [] };
+    const empty = await inspect();
+    expect(empty.isError).toBe(true);
+    expect(payload(empty)).toMatchObject({ code: "draft_status_conflict" });
+    expect(h.calls.map(({ input }) => input.change_set_id)).toEqual([17, 17, 17, 17]);
+
+    canRead = false;
+    const refused = await inspect();
+    expect(refused.isError).toBe(true);
+    expect(payload(refused)).toEqual({
+      code: "authorization_denied",
+      message: "The requested draft could not be inspected.",
+    });
+    expect(h.calls).toHaveLength(4);
+    expect(h.capabilities).toEqual(Array(5).fill("drafts.diff"));
+  } finally {
+    await client.close();
+    await handler.close();
+  }
+});
+
 test("MCP: without a built view, open_canvas answers in text and no resource is offered", async () => {
   const h = fakeContext(({ input }) =>
     input.operation === "list"
