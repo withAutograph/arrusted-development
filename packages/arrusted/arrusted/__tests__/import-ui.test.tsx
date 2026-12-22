@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataModel } from "../../../generated-app-runtime/data";
-import { DataImporter } from "../src/import/ui";
+import { DataImporter, type DataImporterProps } from "../src/import/ui";
 import type { ImportMappingIssue } from "../src/import/index";
 
 afterEach(() => {
@@ -144,6 +144,193 @@ describe("DataImporter UI", () => {
     );
     const more = alert.getByText("Show more issues").closest("details")!;
     expect(within(more).getByText(extra.message)).toBeTruthy();
+  });
+
+  const warehouseModel: DataModel = {
+    ...noteModel,
+    id: "warehouse",
+    name: "Warehouse",
+    display_field_id: "title",
+  };
+  const shipmentModel: DataModel = {
+    ...noteModel,
+    id: "shipment",
+    name: "Shipment",
+    fields: [
+      ...noteModel.fields,
+      {
+        id: "warehouse",
+        name: "warehouse",
+        label: "Warehouse",
+        type: "relation",
+        target_model: "warehouse",
+        required: true,
+        readOnly: false,
+      },
+    ],
+  };
+  const shipmentMapping = {
+    model: "shipment",
+    columns: { Title: "title", Warehouse: "warehouse" },
+    relationLookup: { warehouse: "title" },
+  };
+
+  it("submits one corrected 92-row proposal, replays it, and keeps only the eight held rows", async () => {
+    const heldNumbers = [14, 25, 36, 47, 58, 69, 80, 91];
+    const rows = Array.from({ length: 100 }, (_, index) => ({
+      Title: `Shipment ${index + 1}`,
+      Warehouse:
+        index < 12
+          ? "East Warehouse"
+          : heldNumbers.includes(index + 1)
+            ? "West Annex"
+            : "North Depot",
+    }));
+    const warehouses = new Map([
+      ["North Depot", "00000000-0000-4000-8000-0000000000a1"],
+      ["East Depot", "00000000-0000-4000-8000-0000000000a2"],
+      ["West Depot", "00000000-0000-4000-8000-0000000000a3"],
+    ]);
+    const frozen: unknown[] = [];
+    const onPreview = vi.fn<DataImporterProps["onPreview"]>(async ({ rows: proposed }) => {
+      const issues = proposed.flatMap(({ Warehouse }, index) =>
+        warehouses.has(Warehouse!)
+          ? []
+          : [relationIssue(index + 1, "unresolved_relation", Warehouse!, "warehouse", "Warehouse")],
+      );
+      if (issues.length) return { ok: false, error: issues[0]!.message, issues };
+      const previewRows = proposed.map(({ Title, Warehouse }) => ({
+        values: { title: Title, warehouse: warehouses.get(Warehouse!) },
+      }));
+      const frozenInput = {
+        model: "shipment",
+        requestId: `delivery-${frozen.length + 1}`,
+        rows: previewRows,
+      };
+      frozen.push(frozenInput);
+      return { ok: true, schemaRevisionId: "9", rows: previewRows, frozenInput };
+    });
+    const onSave = vi
+      .fn<DataImporterProps["onSave"]>()
+      .mockRejectedValueOnce(new Error("Delivery reply lost"))
+      .mockResolvedValueOnce({ ok: true, count: 92, changeSetId: 105 })
+      .mockRejectedValueOnce(new Error("Row 1: Delivery reply lost"))
+      .mockResolvedValueOnce({ ok: true, count: 8, changeSetId: 106 });
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        initialMapping={shipmentMapping}
+        initialSource={{ fileName: "shipments.csv", headers: ["Title", "Warehouse"], rows }}
+        mode="draft"
+        model={shipmentModel}
+        models={[shipmentModel, warehouseModel]}
+        onPreview={onPreview}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await screen.findByRole("button", { name: "Leave out 20 and preview 80 rows" });
+    fireEvent.change(screen.getByLabelText("Correct Warehouse value East Warehouse"), {
+      target: { value: "East Depot" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply corrections and recheck" }));
+    const previewReady = await screen.findByRole("button", {
+      name: "Leave out 8 and preview 92 rows",
+    });
+    const corrected = rows.map((row, index) =>
+      index < 12 ? { ...row, Warehouse: "East Depot" } : row,
+    );
+    expect(onPreview.mock.calls.map(([request]) => request.rows)).toEqual([rows, corrected]);
+
+    fireEvent.click(previewReady);
+    const preview = within(await screen.findByTestId("import-preview"));
+    expect(
+      preview.getByText(new RegExp(`8 rows left out\\. Data rows: ${heldNumbers.join(", ")}`)),
+    ).toBeTruthy();
+    expect(onPreview.mock.lastCall?.[0].rows).toEqual(
+      corrected.filter(({ Warehouse }) => Warehouse !== "West Annex"),
+    );
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(preview.getByRole("button", { name: "Save drafts" }));
+    const retry = await preview.findByRole("button", { name: "Retry same save" });
+    expect(screen.getByRole("alert").textContent).toContain("Delivery reply lost");
+    expect(
+      (preview.getByRole("button", { name: "Back to corrections" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(retry);
+    expect((await screen.findByRole("status")).textContent).toMatch(
+      /92 rows saved.*8 rows not submitted/u,
+    );
+    expect(onPreview).toHaveBeenCalledTimes(3);
+    expect(onSave.mock.calls).toEqual([
+      [{ input: frozen[0], schemaRevisionId: "9", mode: "draft" }],
+      [{ input: frozen[0], schemaRevisionId: "9", mode: "draft" }],
+    ]);
+    expect(onSave.mock.calls[1]?.[0].input).toBe(onSave.mock.calls[0]?.[0].input);
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    const heldAlert = within(await screen.findByRole("alert"));
+    expect(heldAlert.getByText(`Data rows: ${heldNumbers.join(", ")}`)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Correct Warehouse value West Annex"), {
+      target: { value: "West Depot" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply corrections and recheck" }));
+    const remaining = within(await screen.findByTestId("import-preview"));
+    const rowNumbers = remaining
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(rowNumbers).toEqual(heldNumbers.map(String));
+    expect(onPreview.mock.lastCall?.[0]).toEqual({
+      mapping: shipmentMapping,
+      asOf: "2026-12-17",
+      mode: "draft",
+      rows: heldNumbers.map((number) => ({ Title: `Shipment ${number}`, Warehouse: "West Depot" })),
+    });
+    fireEvent.click(remaining.getByRole("button", { name: "Save drafts" }));
+    const retryRemaining = await remaining.findByRole("button", { name: "Retry same save" });
+    expect(screen.getByRole("alert").textContent).toContain("Row 14: Delivery reply lost");
+    fireEvent.click(retryRemaining);
+    expect((await screen.findByRole("status")).textContent).toContain("8 rows saved");
+    expect(onSave).toHaveBeenCalledTimes(4);
+    expect(onSave.mock.lastCall).toEqual(onSave.mock.calls[2]);
+    expect(onSave.mock.lastCall?.[0].input).toBe(frozen[1]);
+  });
+
+  it("withholds the ready-rows action when a file-wide error accompanies a row issue", async () => {
+    const onSave = vi.fn();
+    const error = "Warehouse lookup is unavailable for this file.";
+    render(
+      <DataImporter
+        asOf="2026-12-17"
+        mode="draft"
+        model={shipmentModel}
+        models={[shipmentModel, warehouseModel]}
+        initialMapping={shipmentMapping}
+        initialSource={{
+          fileName: "shipments.csv",
+          headers: ["Title", "Warehouse"],
+          rows: [
+            { Title: "Shipment 1", Warehouse: "North Depot" },
+            { Title: "Shipment 2", Warehouse: "West Annex" },
+          ],
+        }}
+        onPreview={async () => ({
+          ok: false,
+          error,
+          issues: [
+            relationIssue(2, "unresolved_relation", "West Annex", "warehouse", "Warehouse"),
+            { code: "invalid_relation_lookup", message: error },
+          ],
+        })}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(error);
+    expect(screen.queryByRole("button", { name: /leave out|save drafts/iu })).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("guides file upload -> enum remap -> preview (creates + updates) -> save with host lock lifecycle", async () => {
