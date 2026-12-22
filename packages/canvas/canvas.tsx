@@ -831,9 +831,11 @@ function CanvasView({
       label="Unsaved changes"
       open={pane === "staged"}
       pill={
-        session.stagedCount === 0
-          ? "No unsaved changes"
-          : plural(session.stagedCount, "unsaved change")
+        session.session?.has_unavailable_creations
+          ? "Save blocked"
+          : session.stagedCount === 0
+            ? "No unsaved changes"
+            : plural(session.stagedCount, "unsaved change")
       }
       pulse={pulse}
       onOpenChange={paneOpen("staged")}

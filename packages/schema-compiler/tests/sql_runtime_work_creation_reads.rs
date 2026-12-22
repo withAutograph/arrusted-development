@@ -374,6 +374,11 @@ fn creation_headers_use_current_record_grants_and_do_not_borrow_published_visibi
     let hidden = f.work(header.clone());
     assert_ok(&hidden);
     assert!(hidden["data"].get("creations").is_none());
+    assert_eq!(hidden["data"]["has_unavailable_creations"], true);
+    f.actor("agent");
+    let connected = f.work(header.clone());
+    assert_ok(&connected);
+    assert!(connected["data"].get("has_unavailable_creations").is_none());
     f.actor("other");
     assert_error(&f.work(header), "authorization_denied");
 }
@@ -2339,4 +2344,39 @@ fn retired_list_on_a_private_creation_can_be_omitted_without_losing_the_new_reco
         json!({"select":["score"],"where":[{"field":"$id","op":"eq","value":NEW}]}),
     );
     assert_eq!(result[0]["values"]["score"]["value"], "9", "{result}");
+}
+#[test]
+fn creation_warning_tracks_access_without_disclosing_hidden_rows() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "visible",
+    )));
+    seed_creation(&mut f, HIDDEN, fields("other", "87654321"));
+    let header = json!({"operation":"get","overlay":false,"include_creations":true});
+    for (role, blocked) in [("reader", true), ("drafter", false), ("reader", true)] {
+        f.client
+            .batch_execute("reset session authorization")
+            .unwrap();
+        f.client.execute("update kernel_actor_membership set role=$1 where principal_name=$2::text::name and actor_id='human'", &[&role,&f.principal]).unwrap();
+        f.actor("human");
+        let result = f.work(header.clone());
+        assert_ok(&result);
+        let data = &result["data"];
+        assert_eq!(data["revision"], 2);
+        assert_eq!(data["creations"][0]["record_id"], NEW);
+        assert_eq!(data.to_string().contains(HIDDEN), !blocked);
+        assert!(!data.to_string().contains("87654321"));
+        assert_eq!(
+            data.get("has_unavailable_creations"),
+            blocked.then_some(&Value::Bool(true))
+        );
+    }
+    assert_ok(&f.work(undo_creation_request(HIDDEN, 2, "undo")));
+    let result = f.work(header);
+    assert_ok(&result);
+    assert!(result["data"].get("has_unavailable_creations").is_none());
 }

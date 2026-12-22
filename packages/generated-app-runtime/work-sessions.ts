@@ -85,6 +85,8 @@ export type WorkSession = {
   deletions?: WorkDeletion[];
   /** Omitted when there are no staged creations. */
   creations?: WorkCreation[];
+  /** Human session owner only. Details of unavailable rows stay private. */
+  has_unavailable_creations?: true;
   rules: Record<string, WorkRule & { author_principal: string; author_kind: "human" | "agent" }>;
   threads: Record<string, WorkJson>;
   /** On `get`: the owner's selection in the canvas (presence), or null before any. */
@@ -240,7 +242,10 @@ export type WorkEntriesPage = {
   next: WorkTarget | null;
 };
 export type WorkSessionResult<R extends WorkSessionRequest> = R extends { operation: "list" }
-  ? Omit<WorkSession, "overlay" | "deletions" | "creations" | "rules" | "threads">[]
+  ? Omit<
+      WorkSession,
+      "overlay" | "deletions" | "creations" | "has_unavailable_creations" | "rules" | "threads"
+    >[]
   : R extends { operation: "get" }
     ? WorkGetResult<R>
     : R extends { operation: "entries" }
@@ -254,7 +259,9 @@ type WorkWithoutOverlay<R> = Omit<
   WorkSession,
   | "overlay"
   | (true extends R["include_deletions" & keyof R] ? never : "deletions")
-  | (true extends R["include_creations" & keyof R] ? never : "creations")
+  | (true extends R["include_creations" & keyof R]
+      ? never
+      : "creations" | "has_unavailable_creations")
 >;
 /** A request whose `overlay` may be false gets the corresponding union. */
 type WorkGetResult<R> = R extends { overlay: false }
@@ -413,6 +420,7 @@ const sessionSchema = z
     overlay: z.array(changeSchema),
     deletions: z.array(deletionSchema).optional(),
     creations: z.array(creationSchema).optional(),
+    has_unavailable_creations: z.literal(true).optional(),
     rules: z.record(z.string(), z.unknown()),
     threads: z.record(z.string(), z.unknown()),
   })
@@ -591,6 +599,7 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
           overlay: true,
           deletions: true,
           creations: true,
+          has_unavailable_creations: true,
           rules: true,
           threads: true,
         }),
@@ -604,6 +613,10 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
           input.include_deletions === true ? sessionSchema.shape.deletions : z.never().optional(),
         creations:
           input.include_creations === true ? sessionSchema.shape.creations : z.never().optional(),
+        has_unavailable_creations:
+          input.include_creations === true
+            ? sessionSchema.shape.has_unavailable_creations
+            : z.never().optional(),
       })
       .parse(result);
   }
