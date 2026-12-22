@@ -2689,6 +2689,237 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         let revision = read(&mut client, deletion, true)?;
         assert_eq!(revision["replaces_change_set_id"], moved);
         assert!(revision.get("revision_changes").is_none());
+
+        for (index, write) in proposal.iter_mut().enumerate() {
+            write["effective_start"] = json!(if index % 2 == 0 {
+                "2026-04-01"
+            } else {
+                "2026-05-01"
+            });
+            write["values"]["name"]["value"] = json!(format!("Original {index}"));
+            if index != 9 {
+                write["values"]["score"] = json!({"type": "number", "value": "7"});
+            }
+        }
+        let corrected_indices = [1, 9, 17];
+        let corrections: Vec<_> = corrected_indices
+            .iter()
+            .map(|&index| {
+                json!({
+                    "model_id": "company", "record_id": ids[index],
+                    "effective_start": proposal[index]["effective_start"],
+                    "values": {"name": {"type": "text", "value": format!("Corrected {index}")}}
+                })
+            })
+            .collect();
+        let correction_request = |id, key: &str| {
+            let mut request = diff_request(id);
+            request["replacement"] = json!({
+                "actor_id": "draft-reviewer", "source_kind": "user", "mode": "draft",
+                "idempotency_key": key, "corrections": corrections
+            });
+            request
+        };
+        let assert_corrected = |client: &mut postgres::Client, id, dropped| {
+            let rows: Vec<(Uuid, String, String, Option<String>)> = client
+                .query(
+                    "select record_id, effective_start::text, name, score::text
+                     from company_version where change_set_id=$1 and stage='draft' order by record_id",
+                    &[&id],
+                )?
+                .into_iter()
+                .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)))
+                .collect();
+            let mut expected: Vec<_> = ids
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| Some(*index) != dropped)
+                .map(|(index, &id)| {
+                    let date = proposal[index]["effective_start"].as_str().unwrap();
+                    let name = if corrected_indices.contains(&index) {
+                        format!("Corrected {index}")
+                    } else {
+                        format!("Original {index}")
+                    };
+                    (
+                        id,
+                        date.to_owned(),
+                        name,
+                        (index != 9).then(|| "7".to_owned()),
+                    )
+                })
+                .collect();
+            expected.sort_by_key(|row| row.0);
+            assert_eq!(rows, expected);
+            Ok::<(), postgres::Error>(())
+        };
+        let assert_pending = |client: &mut postgres::Client, original, key: &str| {
+            let state: Value = client
+                .query_one(
+                    "select jsonb_build_array(status, replaced_by_change_set_id, decision_outcome,
+                        not exists (select 1 from change_set where idempotency_key=$2))
+                     from change_set where id=$1",
+                    &[&original, &key],
+                )?
+                .get(0);
+            assert_eq!(state, json!(["draft", null, null, true]));
+            Ok::<(), postgres::Error>(())
+        };
+
+        let mut relative = proposal.clone();
+        relative[0]["effective_start"] = json!("today");
+        let relative_id = apply(&mut client, "draft", relative)?;
+        let dated = correction_request(relative_id, "relative-date");
+        let denied = call_sql!(client, "kernel_replace_draft_change_set", dated)?;
+        assert_eq!(denied["error"]["code"], "draft_status_conflict", "{denied}");
+        assert_pending(&mut client, relative_id, "relative-date")?;
+
+        let mut paired = proposal.clone();
+        paired[1]["values"] = Value::Null;
+        paired[1]["clear_fields"] = json!(["score"]);
+        paired.push(json!({
+            "model_id":"company","record_key":{"type":"record_id","value":ids[1]},
+            "effective_start":"2026-05-01","tombstones_record":true
+        }));
+        let pair_id = apply(&mut client, "draft", paired)?;
+        let mut pair_request = correction_request(pair_id, "correct-before-delete");
+        pair_request["replacement"]["corrections"][0]["values"] =
+            json!({"score":{"type":"number","value":"42"}});
+        let pair = call_sql!(client, "kernel_replace_draft_change_set", pair_request)?;
+        assert_eq!(pair["ok"], true, "{pair}");
+        let count: i64 = client
+            .query_one(
+                "select count(*) from company_version where change_set_id=$1 and record_id=$2
+             and (tombstones_record or score=42)",
+                &[&pair["data"]["id"].as_i64().unwrap(), &ids[1]],
+            )?
+            .get(0);
+        assert_eq!(count, 2);
+
+        let clean = apply(&mut client, "draft", proposal.clone())?;
+        let mut note = diff_request(clean);
+        note["notes"] = json!("Private to the original");
+        let noted = call_sql!(client, "kernel_update_draft_notes", note)?;
+        assert_eq!(noted["ok"], true, "{noted}");
+        let clean_key = "three-authored-corrections";
+        let request = correction_request(clean, clean_key);
+        let mut notes = request.clone();
+        notes["replacement"]["notes"] = json!("Do not silently ignore");
+        let rejected = call_sql!(client, "kernel_replace_draft_change_set", notes)?;
+        assert_eq!(rejected["error"]["code"], "contract_validation_failed");
+        let mut lookup = request.clone();
+        lookup["replacement"]["corrections"][0]["values"]["name"] = json!({
+            "type":"relation","value":{"type":"lookup_or_create","value":{"label":"New"}}
+        });
+        let blocked = call_sql!(client, "kernel_replace_draft_change_set", lookup)?;
+        assert_eq!(
+            blocked["error"]["code"], "draft_status_conflict",
+            "{blocked}"
+        );
+        assert_pending(&mut client, clean, clean_key)?;
+        let mut invalid = request.clone();
+        invalid["replacement"]["corrections"][0]["values"]["name"] =
+            json!({"type": "number", "value": "7"});
+        let failed = call_sql!(client, "kernel_replace_draft_change_set", invalid)?;
+        assert_eq!(failed["ok"], false, "{failed}");
+        assert_pending(&mut client, clean, clean_key)?;
+        let amended = call_sql!(client, "kernel_replace_draft_change_set", request)?;
+        assert_eq!(amended["ok"], true, "{amended}");
+        assert_eq!(amended["data"]["discarded_change_set_id"], clean);
+        let notes: Value = client
+            .query_one(
+                "select jsonb_build_array(a.notes,b.notes) from change_set a join change_set b
+             on b.id=a.replaced_by_change_set_id where a.id=$1",
+                &[&clean],
+            )?
+            .get(0);
+        assert_eq!(notes, json!(["Private to the original", null]));
+        assert_corrected(&mut client, amended["data"]["id"].as_i64().unwrap(), None)?;
+
+        let mut dated = proposal.clone();
+        let mut another_date = dated[49].clone();
+        another_date["record_key"]["value"] = json!(ids[49].to_string().to_uppercase());
+        another_date["effective_start"] = json!("2026-06-01");
+        dated.push(another_date);
+        let original = apply(&mut client, "draft", dated)?;
+        let resolution_key = "resolved-authored-corrections";
+        let mut request = correction_request(original, resolution_key);
+        let mut later_write = proposal[49].clone();
+        later_write["effective_start"] = json!("2026-07-01");
+        later_write["values"]["name"]["value"] = json!("July publication");
+        let later = apply(&mut client, "mainline", vec![later_write])?;
+        let conflict = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
+        assert_eq!(conflict["error"]["code"], "stale_draft", "{conflict}");
+        assert_pending(&mut client, original, resolution_key)?;
+
+        assert_eq!(conflict["error"]["details"].as_array().unwrap().len(), 1);
+        request["replacement"]["resolutions"] = json!([{
+            "model_id": "company", "record_id": ids[49].to_string().to_uppercase(),
+            "observed_order": conflict["error"]["details"][0]["observed_order"], "choice": "drop"
+        }]);
+        let mut reversal_request = diff_request(later);
+        reversal_request["idempotency_key"] = json!("reverse-before-correction");
+        let reversed = call_sql!(client, "kernel_revert_change_set", reversal_request)?;
+        assert_eq!(reversed["ok"], true, "{reversed}");
+        let conflict = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
+        assert_eq!(conflict["error"]["code"], "stale_draft", "{conflict}");
+        assert_pending(&mut client, original, resolution_key)?;
+
+        assert_eq!(conflict["error"]["details"][0]["record_id"], json!(ids[49]));
+        request["replacement"]["resolutions"][0]["observed_order"] =
+            conflict["error"]["details"][0]["observed_order"].clone();
+        let mut peer =
+            connect_postgres(&std::env::var("KERNEL_TEST_DATABASE_URL").unwrap()).unwrap();
+        let mut lock = peer.transaction()?;
+        lock.query_one(
+            &format!("select id from {schema_name}.company_record where id=$1 for update"),
+            &[&ids[49]],
+        )?;
+        let busy = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
+        assert_eq!(busy["error"]["code"], "stale_draft", "{busy}");
+        assert_pending(&mut client, original, resolution_key)?;
+        lock.rollback()?;
+        let amended = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
+        assert_eq!(amended["ok"], true, "{amended}");
+        assert_eq!(amended["data"]["discarded_change_set_id"], original);
+        assert_corrected(
+            &mut client,
+            amended["data"]["id"].as_i64().unwrap(),
+            Some(49),
+        )?;
+        let replay = call_sql!(client, "kernel_replace_draft_change_set", request.clone())?;
+        assert_eq!(replay, amended);
+        request["replacement"]["resolutions"][0]["observed_order"] = json!(0);
+        let mismatch = call_sql!(client, "kernel_replace_draft_change_set", request)?;
+        assert_eq!(
+            mismatch["error"]["code"], "idempotency_conflict",
+            "{mismatch}"
+        );
+
+        let version: Uuid = client.query_one(
+            "select id from company_version where record_id=$1 and stage='mainline' order by effective_start desc limit 1",
+            &[&ids[48]],
+        )?.get(0);
+        let mut guarded = proposal.clone();
+        guarded[48]["expected_version_id"] = json!(version);
+        let guarded_id = apply(&mut client, "draft", guarded)?;
+        let mut earlier = proposal[48].clone();
+        earlier["effective_start"] = json!("2026-01-20");
+        earlier["values"]["name"]["value"] = json!("Updated predecessor");
+        apply(&mut client, "mainline", vec![earlier])?;
+        let mut keep = correction_request(guarded_id, "keep-changed-record");
+        let changed = call_sql!(client, "kernel_replace_draft_change_set", keep.clone())?;
+        assert_eq!(changed["error"]["code"], "stale_draft", "{changed}");
+        keep["replacement"]["resolutions"] = json!([{
+            "model_id":"company","record_id":ids[48],"choice":"keep",
+            "observed_order":changed["error"]["details"][0]["observed_order"]
+        }]);
+        let kept = call_sql!(client, "kernel_replace_draft_change_set", keep.clone())?;
+        assert_eq!(kept["ok"], true, "{kept}");
+        assert_eq!(
+            call_sql!(client, "kernel_replace_draft_change_set", keep)?,
+            kept
+        );
         Ok::<(), postgres::Error>(())
     })();
     client

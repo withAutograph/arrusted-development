@@ -2657,7 +2657,7 @@ begin
         'source_ref', request->'source_ref', 'idempotency_key', request->'idempotency_key',
         'change_type_id', request->'change_type_id', 'notes', request->'notes',
         'mode', request_mode, 'writes', writes
-      ));
+      ) || case when request ? 'revision_input' then jsonb_build_object('revision_input',request->'revision_input') else '{}'::jsonb end);
       if existing.request_fingerprint is distinct from fingerprint then
         perform kernel_apply_fail(
           'idempotency_conflict', 'Idempotency key was reused for a different request',
@@ -3352,7 +3352,7 @@ begin
     'source_ref', request->'source_ref', 'idempotency_key', request->'idempotency_key',
     'change_type_id', request->'change_type_id', 'notes', request->'notes',
     'mode', request_mode, 'writes', original_writes
-  ));
+  ) || case when request ? 'revision_input' then jsonb_build_object('revision_input',request->'revision_input') else '{}'::jsonb end);
   if is_dry_run then
     lifecycle_order := synthetic_order;
     change_set_id := -(floor(random() * 4503599627370495)::bigint + 1);

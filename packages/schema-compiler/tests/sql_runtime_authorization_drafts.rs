@@ -340,6 +340,23 @@ fn policy_draft_lifecycle_enforces_write_subset_read_management_and_projection()
     f.actor("human");
     assert_error(
         &f.call(
+            "kernel_replace_draft_change_set",
+            json!({
+                "app_id": APP, "customer_id": CUSTOMER, "change_set_id": replacement_id,
+                "reason": "correct rate", "replacement": {
+                    "actor_id": "human", "source_kind": "human",
+                    "idempotency_key": "revoked-correction",
+                    "corrections": [{
+                        "model_id": "item", "record_id": RECORD,
+                        "effective_start": "2026-01-03", "values": {"rate": null}
+                    }]
+                }
+            }),
+        ),
+        "authorization_denied",
+    );
+    assert_error(
+        &f.call(
             "kernel_discard_draft_change_set",
             json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": replacement_id}),
         ),
