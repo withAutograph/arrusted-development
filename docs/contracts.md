@@ -1235,6 +1235,20 @@ reversal shows what it restored at its own publication order. Draft previews
 and ordinary as-of reads still reflect the current timeline. All comparisons
 use the reader’s current permissions.
 
+To correct a pending proposal, call
+`drafts.replace(id, { idempotencyKey, corrections })`. Each correction uses
+`modelId`, `recordId`, `effectiveStart` and a `values` map keyed by declared
+field ID. Supply application values or `null` to clear an optional field.
+Custom fields carry forward unchanged. The host must authorize both
+`drafts.replace` and `drafts.approve`. The kernel checks every reconstructed
+write. This operation submits a replacement for review without approving it.
+
+If `getDraftCorrectionConflicts(error)` returns changed records, retain the
+edits and let the reviewer choose `keep` or `drop` for each one. Pass the
+returned objects with their `choice` added as `resolutions`, omitting edits
+for dropped records. If no records are returned, handle the original error.
+Retry an uncertain submission with exactly the same input and key.
+
 A proposal diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
 `agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.

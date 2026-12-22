@@ -20,7 +20,7 @@ import {
   verifyCheckedRelease,
 } from "../server";
 import { createOperations, definition } from "./asset-operations.generated";
-import { createDataClient } from "../data";
+import { createDataClient, getDraftCorrectionConflicts } from "../data";
 
 const root = path.resolve(testDirectory, "../../..");
 const directory = mkdtempSync(path.join(tmpdir(), "data-plane-proof-"));
@@ -1868,6 +1868,85 @@ test("drafts.diff returns typed and labeled changes and drafts.replace atomicall
   expect(finalAsset?.title).toBe("Corrected Laptop");
   expect(finalAsset?.status).toBe("assigned");
   expect(finalAsset?.owner).toEqual(ownerKey);
+});
+
+test("drafts.replace corrects submitted fields with live authority and explicit conflict choices", async () => {
+  const key = { type: "record_id" as const, value: randomUUID() };
+  let canApprove = true;
+  const reviewer = createOperations(
+    runtime.dataContext({
+      actorId: "test-reviewer",
+      sourceKind: "human",
+      authorize: async (capability) => {
+        if (capability === "drafts.approve" && !canApprove)
+          throw new Error("approval access removed");
+      },
+    }),
+  );
+  await operations.asset.create(
+    { title: "Published title", cost: "10", status: "available" },
+    { ...options("correct-baseline"), id: key.value },
+  );
+  const draft = await operations.apply({
+    ...options("correct-original"),
+    mode: "draft",
+    notes: "Original proposal notes",
+    writes: [
+      operations.asset.writes.update(key.value, {
+        title: "Proposed title",
+        cost: "20",
+        status: "assigned",
+      }),
+    ],
+  });
+  await operations.asset.update(key.value, { cost: "12" }, options("correct-concurrent-edit"));
+  const input = {
+    idempotencyKey: "correct-replacement",
+    corrections: [
+      {
+        modelId: "asset",
+        recordId: key.value,
+        effectiveStart: asOf,
+        values: { title: "Corrected title", cost: null },
+      },
+    ],
+  };
+  const stale = await reviewer.drafts.replace(draft.id, input).catch((error: unknown) => error);
+  expect(stale).toBeInstanceOf(KernelFailure);
+  const conflicts = getDraftCorrectionConflicts(stale);
+  expect(conflicts).toEqual([
+    {
+      modelId: "asset",
+      recordId: key.value,
+      observedOrder: expect.any(Number),
+    },
+  ]);
+  const resolved = { ...input, resolutions: [{ ...conflicts[0]!, choice: "keep" as const }] };
+  canApprove = false;
+  await expect(reviewer.drafts.replace(draft.id, resolved)).rejects.toThrow(
+    "approval access removed",
+  );
+  expect((await operations.drafts.list()).some((entry) => entry.id === draft.id)).toBe(true);
+  canApprove = true;
+  const successor = await reviewer.drafts.replace(draft.id, resolved);
+  expect(successor.discarded_change_set_id).toBe(draft.id);
+  expect(successor.id).not.toBe(draft.id);
+  expect(await reviewer.drafts.replace(draft.id, resolved)).toEqual(successor);
+
+  const { records } = await reviewer.drafts.diff(successor.id);
+  const values = Object.fromEntries(
+    records[0]!.fields.map((field) => [field.field_id, field.after]),
+  );
+  expect(values).toMatchObject({
+    title: { type: "text", value: "Corrected title" },
+    cost: null,
+    status: { type: "enum", value: "assigned" },
+  });
+  expect(await operations.asset.get({ key, asOf })).toMatchObject({
+    title: "Published title",
+    cost: "12",
+    status: "available",
+  });
 });
 
 test("agent dataContext requires sourceRef at creation and carries it on create, update, delete, and apply with per-call override", async () => {
