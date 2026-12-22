@@ -330,6 +330,14 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     expect(
       (await pool.query('select count(*)::int as count from "organization"')).rows[0].count,
     ).toBe(1);
+    const lookup = { organizationId: "team", actorIds: [actorId, "missing"] };
+    expect(await identity.actorNames(lookup)).toEqual({ [actorId]: "Member" });
+    expect(await identity.actorNames({ ...lookup, organizationId: "other" })).toEqual({});
+    for (const name of [" ", actorId, "member0@example.test"]) {
+      await pool.query('update "user" set name = $1 where id = $2', [name, actorId]);
+      expect(await identity.actorNames(lookup)).toEqual({});
+    }
+    await pool.query('update "user" set name = $1 where id = $2', ["Member", actorId]);
     expect((await identity.session(new Headers({ cookie }))).customerId).toBe("team");
     await expect(identity.session(new Headers())).rejects.toMatchObject({ status: 401 });
     expect(
@@ -908,6 +916,7 @@ describe.skipIf(!postgresEnabled)("single-organization sign-in and OAuth", () =>
     expect((await identity.grant(token, "work_session")).actor.actorId).toBe(actorId);
     await expect(identity.grant(token, "canvas")).rejects.toMatchObject({ status: 401 });
     await pool.query('delete from "member" where "userId" = $1', [actorId]);
+    expect(await identity.actorNames({ organizationId: "team", actorIds: [actorId] })).toEqual({});
     await expect(identity.session(new Headers({ cookie }))).rejects.toMatchObject({ status: 403 });
     await expect(identity.grant(token, "work_session")).rejects.toMatchObject({ status: 403 });
     await pool.query(

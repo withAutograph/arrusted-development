@@ -49,6 +49,27 @@ export function createSingleOrganizationAuth(input: SingleOrganizationAuthConfig
     passwordResetEnabled,
     requireMember,
     session,
+    async actorNames({
+      organizationId,
+      actorIds,
+    }: {
+      organizationId: string;
+      actorIds: readonly string[];
+    }) {
+      if (organizationId !== input.organizationId || actorIds.length === 0) return {};
+      const { rows } = await database.query<{ id: string; name: string }>(
+        `select u.id, u.name from "member" m join "user" u on u.id = m."userId"
+         where m."organizationId" = $1 and u.id = any($2::text[])`,
+        [organizationId, actorIds],
+      );
+      // Some identity sources store an email or the actor ID in place of a name.
+      const names = new Map<string, string>();
+      for (const { id, name } of rows) {
+        const label = name.trim();
+        if (label && label !== id && !/\S+@\S+/.test(label)) names.set(id, label);
+      }
+      return Object.fromEntries(names);
+    },
     grant(token: string, kind: "work_session" | "canvas") {
       return requireGrantContext(
         { token, kind, appId: input.appId },

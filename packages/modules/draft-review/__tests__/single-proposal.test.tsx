@@ -43,12 +43,15 @@ function diff(id: number): ChangeSetDiff {
   };
 }
 
-function setup(get = vi.fn(async (id: number) => summary(id))) {
+function setup(
+  get = vi.fn(async (id: number) => summary(id)),
+  decision?: ChangeSetDiff["decision"],
+) {
   const getJson = vi.fn(async (path: string) => {
     throw new Error(`Unexpected GET ${path}`);
   });
   const postJson = vi.fn(async (path: string, body: { change_set_id: number }) => {
-    if (path === "/api/diff") return diff(body.change_set_id);
+    if (path === "/api/diff") return { ...diff(body.change_set_id), decision };
     if (path === "/api/draft/approve" || path === "/api/draft/discard") return { ok: true };
     throw new Error(`Unexpected POST ${path}`);
   });
@@ -62,6 +65,7 @@ function setup(get = vi.fn(async (id: number) => summary(id))) {
         primaryModel: "equipment",
         defaultChangeTypeId: "update",
         rejected: true,
+        ...(decision ? { historyDecisions: {} } : {}),
         proposal: { id, get: (target) => get(target) },
       }),
     { initialProps: { id: 42 }, wrapper: ToastProvider },
@@ -71,6 +75,19 @@ function setup(get = vi.fn(async (id: number) => summary(id))) {
 }
 
 describe("single-proposal Review", () => {
+  it("refreshes a pending summary if the diff already records a decision", async () => {
+    const get = vi.fn(async (id: number) => summary(id, "mainline"));
+    get.mockResolvedValueOnce(summary(42));
+    const { result } = setup(get, {
+      actor_id: "jamie",
+      decided_at: "2026-01-02T00:00:00Z",
+      outcome: "approved",
+    });
+    await waitFor(() => expect(result.current.cards).toHaveLength(1));
+    expect(result.current.cards[0]?.status).toBe("published");
+    expect(get.mock.calls).toEqual([[42], [42]]);
+  });
+
   it.each([
     ["onPublish", "/api/draft/approve", "mainline", "published"],
     ["onDiscard", "/api/draft/discard", "discarded", "rejected"],

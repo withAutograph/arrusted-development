@@ -240,7 +240,7 @@ function useProposal({ client, scope, proposal, historyDecisions }: UseDraftRevi
   const read = useCallback(async () => {
     const get = getter.current;
     if (!get || id === undefined) return [];
-    const draft = await get(id);
+    let draft = await get(id);
     if (draft.id !== id) throw new Error("Could not load the requested proposal.");
     const [diff] = await readReviewDiffs({
       client,
@@ -249,6 +249,14 @@ function useProposal({ client, scope, proposal, historyDecisions }: UseDraftRevi
       includeDecision,
       loadAuthorNames: names.current,
     });
+    // A teammate can decide the proposal between the summary and diff.
+    // Refresh its reason and replacement link before showing any actions.
+    if (draft.status === "draft" && diff?.decision) {
+      draft = await get(id);
+      if (draft.id !== id || draft.status === "draft") {
+        throw new Error("The proposal changed during review. Reload to see the decision.");
+      }
+    }
     return [{ draft, ...diff! }];
   }, [client, appId, customerId, id, includeDecision, names]);
   // Keep a typed rejection reason during a same-target refresh. A failed
