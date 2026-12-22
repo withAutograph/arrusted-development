@@ -777,6 +777,13 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
             tone="danger"
             role="alert"
             title={`Could not load: ${describeError(loadError)}`}
+            actions={
+              controller.singleProposal ? (
+                <Button intent="secondary" size="sm" onClick={() => void controller.reload()}>
+                  Retry loading proposal
+                </Button>
+              ) : undefined
+            }
           />
         ) : controller.cards.length === 0 ? (
           <EmptyState

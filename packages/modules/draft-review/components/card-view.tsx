@@ -25,7 +25,6 @@ import {
   cellKey,
   columnKey,
   correctableCells,
-  correctionCard,
   droppedRecords,
   proposedValue,
   recordKey,
@@ -220,14 +219,17 @@ export function CardView(
       ? card
       : null;
   const session = proposal ? corrections?.sessions.get(proposal.change_set_id) : undefined;
-  const cells =
-    proposal && corrections
-      ? correctableCells(session?.card ?? proposal, corrections.fieldFor)
-      : null;
+  const cells = proposal && corrections ? correctableCells(proposal, corrections.fieldFor) : null;
   const editing =
     proposal && corrections && session && cells
       ? { id: proposal.change_set_id, session, corrections, cells }
       : undefined;
+  // Never fill missing values from the old comparison after a permission change.
+  const incomplete =
+    editing &&
+    [...correctableCells(editing.session.card, editing.corrections.fieldFor).keys()].some(
+      (key) => !editing.cells.has(key),
+    );
   const isPublished = card.status === "published";
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
@@ -321,6 +323,10 @@ export function CardView(
         </div>
         {editing && corrections?.replacement?.previousId === editing.id ? (
           <span>Replaced by draft #{corrections.replacement.id}</span>
+        ) : editing && incomplete ? (
+          <Button intent="ghost" size="sm" onClick={() => editing.corrections.cancel(editing.id)}>
+            Cancel edits
+          </Button>
         ) : editing ? (
           <CorrectionActions
             id={editing.id}
@@ -541,7 +547,11 @@ export function CardView(
           {note}
         </p>
       ) : null}
-      {editing ? (
+      {incomplete ? (
+        <p role="alert">
+          Some proposed fields are no longer visible. Cancel edits and reopen the proposal.
+        </p>
+      ) : editing ? (
         <CorrectionPanel
           id={editing.id}
           session={editing.session}
@@ -550,8 +560,8 @@ export function CardView(
         />
       ) : null}
       <CardTable
-        card={proposal && editing ? correctionCard(editing.session.card, proposal) : card}
-        editing={editing}
+        card={card}
+        editing={incomplete ? undefined : editing}
         renderPrimaryCell={props.renderPrimaryCell}
         renderDiffCell={props.renderDiffCell}
         primaryColumnHeader={props.primaryColumnHeader}

@@ -61,6 +61,7 @@ export function correctableCells(
   for (const row of card.rows) {
     if (row.operation !== undefined) continue;
     for (const [fieldId, diff] of row.diffByField) {
+      if (!("proposed" in diff) || diff.proposed !== true) continue;
       const field = fieldFor(row.model_id, fieldId);
       if (!field || !EDITABLE_TYPES.has(field.type)) continue;
       if (diff.after != null && diff.after.type !== field.type) continue;
@@ -84,33 +85,6 @@ export function correctionProblem({ field, value }: CorrectionEdit): string | nu
   if (field.type === "number" && value !== null && !/^-?\d+(\.\d+)?$/u.test(String(value)))
     return "Enter a number, such as 1250.50.";
   return null;
-}
-
-/**
- * The card to edit: the rows and cells editing began with, compared against the
- * latest read. A cell that left the diff now matches the published value.
- */
-export function correctionCard(started: ProposalCard, live: ProposalCard): ProposalCard {
-  const rowKey = (row: CardRow) => cellKey(row, row.operation ?? "");
-  const liveRows = new Map(live.rows.map((row) => [rowKey(row), row]));
-  const columns = new Set(started.columns.map(columnKey));
-  return {
-    ...live,
-    columns: [
-      ...started.columns,
-      ...live.columns.filter((column) => !columns.has(columnKey(column))),
-    ],
-    rows: started.rows.map((row) => {
-      const current = liveRows.get(rowKey(row));
-      if (!current) return row;
-      const diffByField = new Map(current.diffByField);
-      for (const [fieldId, diff] of row.diffByField) {
-        if (!diffByField.has(fieldId))
-          diffByField.set(fieldId, { ...diff, before: diff.after, before_enum: diff.after_enum });
-      }
-      return { ...current, diffByField };
-    }),
-  };
 }
 
 /**

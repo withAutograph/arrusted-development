@@ -308,6 +308,12 @@ describe("Review mode", () => {
     let next: number | undefined;
     const original = drafts.kernel.postJson;
     const post = vi.fn(async (path: string, body: unknown) => {
+      if (path === "/api/diff") {
+        const diff = await original<ChangeSetDiff>(path, body);
+        for (const row of diff.records)
+          for (const field of row.fields) Object.assign(field, { proposed: true });
+        return diff;
+      }
       if (path !== "/api/draft/correct") return original(path, body);
       await original("/api/draft/discard", { change_set_id: id });
       next = seed("Corrected client");

@@ -646,7 +646,7 @@ describe("reads and mutations keep to their own surfaces", () => {
     expect(state.kernel).toEqual([
       {
         operation: "kernel_change_set_diff",
-        input: { change_set_id: 1, include_agent_involvement: true },
+        input: { change_set_id: 1, include_agent_involvement: true, include_proposed_fields: true },
       },
       {
         operation: "kernel_change_set_diff",
@@ -655,6 +655,7 @@ describe("reads and mutations keep to their own surfaces", () => {
           project: ["owner"],
           include_decision: true,
           include_agent_involvement: true,
+          include_proposed_fields: true,
         },
       },
     ]);

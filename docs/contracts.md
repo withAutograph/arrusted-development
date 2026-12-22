@@ -1256,6 +1256,12 @@ record changed, choose whether to keep its proposed changes or drop the
 whole record from the proposal. **Submit for review** links the original
 proposal to its replacement. Approval is a separate action.
 
+Canvas requests `include_proposed_fields` on the kernel diff. For a pending
+draft, this marks visible declared fields the proposal explicitly set or
+cleared with `proposed: true`, even when the latest published value now
+matches. Differences caused only by later published edits stay read-only.
+The default diff is unchanged.
+
 A proposal diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
 `agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.

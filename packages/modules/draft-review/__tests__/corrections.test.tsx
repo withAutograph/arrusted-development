@@ -79,7 +79,7 @@ const replacement = note(3, {
 
 type CorrectionBody = { idempotencyKey: string; corrections: unknown[]; resolutions?: unknown[] };
 
-function host(correct: (attempt: number) => unknown) {
+function host(correct: (attempt: number) => unknown, visible = () => proposal) {
   let id = 42;
   const sent: CorrectionBody[] = [];
   const summary = (): DraftSummary => ({
@@ -97,7 +97,10 @@ function host(correct: (attempt: number) => unknown) {
       return {
         change_set_id: id,
         source_change_set_id: id,
-        records: id === 42 ? proposal : [replacement],
+        records: (id === 42 ? visible() : [replacement]).map((record) => ({
+          ...record,
+          fields: record.fields.map((field) => ({ proposed: true, ...field })),
+        })),
       };
     if (path === "/api/activity") return [];
     if (path === "/api/draft/correct") {
@@ -297,6 +300,31 @@ describe("proposal corrections", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("shows intervening changes read-only and never fills in missing fields after refresh", async () => {
+    const inherited = {
+      field_id: "body",
+      before: text("Published later"),
+      after: text("Old body"),
+      proposed: false,
+    };
+    let visible = [note(3, { fields: [note(3).fields[0]!, inherited] })];
+    const { client, sent } = host(
+      () => accepted,
+      () => visible,
+    );
+    mount({ client });
+    await startEditing();
+    expect(row(3).getByText("Published later")).toBeVisible();
+    expect(row(3).queryByLabelText(/Correct Body/)).toBeNull();
+    type(3, "Title", "Private correction");
+    visible = [note(3, { fields: [inherited] })];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Review" }));
+    await screen.findByText(/Some proposed fields are no longer visible/);
+    expect(screen.queryByText("Title 3")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+
   it("keeps edits after a lost reply and retries with the same key", async () => {
     const { client, sent } = host((attempt) => {
       if (attempt === 1) throw new TypeError("Reply lost");
@@ -350,6 +378,39 @@ describe("proposal corrections", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel edits" }));
     expect(screen.getByRole("button", { name: "Approve draft" })).toBeEnabled();
     expect(sent).toEqual([]);
+  });
+
+  it("restores standalone edits through the load error and keeps the lost reply key", async () => {
+    const { client, sent } = host((attempt) => {
+      if (attempt === 1) throw new TypeError("Reply lost");
+      return accepted;
+    });
+    const get = vi.fn<NonNullable<UseDraftReviewConfig["proposal"]>["get"]>(async (id) => ({
+      id,
+      status: sent.length === 2 ? "discarded" : "draft",
+      created_at: "2026-01-01T00:00:00Z",
+    }));
+    mount({ client, config: { proposal: { id: 42, get } } });
+    await startEditing();
+    type(3, "Title", "Corrected 3");
+    get.mockRejectedValueOnce(new Error("Offline"));
+    fireEvent.click(submit());
+
+    const loadError = within(await screen.findByRole("alert", { name: "" }));
+    expect(loadError.getByRole("heading", { name: "Could not load: Offline" })).toBeVisible();
+    expect(screen.queryByText("note-3")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Approve|Reject|Submit for review/ })).toBeNull();
+    fireEvent.click(loadError.getByRole("button", { name: "Retry loading proposal" }));
+
+    const submitAgain = await screen.findByRole("button", { name: "Submit for review" });
+    expect(input(3, "Title")).toHaveValue("Corrected 3");
+    expect(sent).toHaveLength(1);
+    expect(get.mock.calls).toEqual([[42], [42], [42]]);
+
+    fireEvent.click(submitAgain);
+    await screen.findByText("Submitted draft #43 for review.");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
   });
 
   it.each<[string, Omit<Parameters<typeof Review>[0], "client">]>([

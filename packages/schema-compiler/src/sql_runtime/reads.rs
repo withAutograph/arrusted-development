@@ -954,6 +954,8 @@ declare
   customer_id text;
   requested_change_set_id bigint;
   include_decision boolean;
+  written_fields jsonb;
+  proposed boolean;
   decision_outcome text;
   decided_at timestamptz;
   decided_by_actor_id text;
@@ -1026,6 +1028,9 @@ begin
   if request ? 'include_agent_involvement' and jsonb_typeof(request->'include_agent_involvement') <> 'boolean' then
     raise exception 'contract_validation_failed: include_agent_involvement must be a boolean';
   end if;
+  if request ? 'include_proposed_fields' and jsonb_typeof(request->'include_proposed_fields') <> 'boolean' then
+    raise exception 'contract_validation_failed: include_proposed_fields must be a boolean';
+  end if;
   include_decision := coalesce((request->>'include_decision')::boolean, false);
   if app_id is null or btrim(app_id) = '' or customer_id is null or btrim(customer_id) = '' then
     raise exception 'contract_validation_failed: app_id and customer_id are required';
@@ -1048,6 +1053,8 @@ begin
     schema_revision_id, change_set.source_kind, change_set.source_ref, change_set.applied_order,
     change_set.decision_outcome, change_set.decided_at, change_set.decided_by_actor_id,
     change_set.decision_agent_run_id,
+    case when request->'include_proposed_fields' = 'true'::jsonb and change_set.status = 'draft'
+      then change_set.written_fields end,
     case when request->'include_agent_involvement' = 'true'::jsonb and change_set.created_with_mode = 'draft' then
       case when change_set.source_kind = 'agent' then 'submitted'
         when change_set.source_kind = 'work_session' and jsonb_typeof(change_set.saved_contributions) = 'array' then 'contributed'
@@ -1056,7 +1063,7 @@ begin
     end
   into
     source_schema_revision_id, source_kind, source_ref, event_order, decision_outcome,
-    decided_at, decided_by_actor_id, decision_agent_run_id, agent_involvement
+    decided_at, decided_by_actor_id, decision_agent_run_id, written_fields, agent_involvement
   from change_set
   where id = requested_change_set_id
     and change_set.app_id = read_diff.app_id
@@ -1266,7 +1273,11 @@ begin
         end if;
         before_value := before_values->field_id;
         after_value := after_values->field_id;
-        if before_value is distinct from after_value then
+        -- Only flag readable, projected fields. A saved draft can also differ
+        -- from today's baseline in a field the proposer never touched.
+        proposed := version_row.stage = 'draft' and
+          (written_fields #> array[model_id, version_row.record_id::text, to_char(version_row.effective_start,'YYYY-MM-DD')]) ? field_id;
+        if proposed or before_value is distinct from after_value then
           before_enum := kernel_read_enum_audit_value(
             active_schema_json, schema_json, model_id, field_id, before_value, source_schema_revision_id
           );
@@ -1275,6 +1286,7 @@ begin
           );
           fields_json := fields_json || jsonb_build_array(
             jsonb_build_object('field_id', field_id, 'before', before_value, 'after', after_value)
+            || case when proposed then '{"proposed":true}'::jsonb else '{}'::jsonb end
             || case when before_enum is null then '{}'::jsonb else jsonb_build_object('before_enum', before_enum) end
             || case when after_enum is null then '{}'::jsonb else jsonb_build_object('after_enum', after_enum) end
           );
