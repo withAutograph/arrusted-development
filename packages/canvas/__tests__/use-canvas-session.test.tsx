@@ -523,7 +523,7 @@ describe("useCanvasSession: staged creations", () => {
     const { client } = pendingCreation([], true);
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
-    await user.click(await screen.findByText("Save blocked"));
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, Save blocked" }));
     expect(await screen.findByText(/Some new records are unavailable/)).toBeVisible();
     expect(screen.queryByText(/No unsaved changes/)).toBeNull();
   });

@@ -828,7 +828,11 @@ function CanvasView({
       count={session.stagedCount}
       icon={ClipboardDocumentList}
       id="staged"
-      label="Unsaved changes"
+      label={
+        session.session?.has_unavailable_creations
+          ? "Unsaved changes, Save blocked"
+          : "Unsaved changes"
+      }
       open={pane === "staged"}
       pill={
         session.session?.has_unavailable_creations
