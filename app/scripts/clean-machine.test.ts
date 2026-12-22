@@ -736,7 +736,7 @@ async function verifyPackedCreation(
     .waitFor();
   await combinedCard
     .locator("[data-recorded-decision]")
-    .getByText(/Approved.* via agent/)
+    .getByText("Approved by Morgan via agent", { exact: true })
     .waitFor();
 }
 
@@ -2059,7 +2059,7 @@ browserSuite(
           "utf8",
         ).trim();
       };
-      const password = provision(email, ["--role", approver]);
+      const password = provision(email, ["--name", "Morgan", "--role", approver]);
       const teammate = {
         email: teammateEmail,
         password: provision(teammateEmail),

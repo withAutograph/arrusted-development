@@ -16,7 +16,6 @@ function useClient({ definition, canApprove, canDraft }: Access) {
         {
           canApprove,
           canDraft,
-          authors: false,
           sessions: {
             home: "/",
             href: (id) => `/starter/${id}`,
