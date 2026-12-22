@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] — Prepared for verification, unpublished
+
 ### Added
 - Explore published records, follow relationships and inspect changes at an effective date.
 - Stage new records, edits and deletions with a connected agent. Inspect saved drafts and grant separate permissions to submit, revise, approve or publish.

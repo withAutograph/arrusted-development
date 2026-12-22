@@ -6,11 +6,11 @@
 
 ---
 
-## Current State (`0.2.1` Published, `0.3.0-alpha.1` In Repository)
+## Current State (`0.2.1` Published, `0.3.0` In Repository)
 
-The repository packages are versioned `0.3.0-alpha.1` and have not been published.
-Changes since `0.2.1` are listed under Unreleased in the [changelog](../CHANGELOG.md).
-To try them, use the [repository quick start](../README.md#quick-start). The
+The repository packages are versioned `0.3.0` and have not been published.
+Changes since `0.2.1` are listed under 0.3.0 in the [changelog](../CHANGELOG.md).
+To try them, use the [source setup](../README.md#working-from-source). The
 completed items below record what each change delivered at the time. Use the
 [contracts](contracts.md) for current behavior, including agent permissions.
 

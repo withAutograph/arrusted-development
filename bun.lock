@@ -82,7 +82,7 @@
     },
     "packages/arrusted/arrusted": {
       "name": "arrusted",
-      "version": "0.3.0-alpha.1",
+      "version": "0.3.0",
       "bin": {
         "arrusted": "./bin/arrusted.mjs",
       },
@@ -147,11 +147,11 @@
     },
     "packages/arrusted/cli-darwin-arm64": {
       "name": "@arrusted/cli-darwin-arm64",
-      "version": "0.3.0-alpha.1",
+      "version": "0.3.0",
     },
     "packages/arrusted/cli-linux-x64": {
       "name": "@arrusted/cli-linux-x64",
-      "version": "0.3.0-alpha.1",
+      "version": "0.3.0",
     },
     "packages/auth": {
       "name": "@autograph/auth",
