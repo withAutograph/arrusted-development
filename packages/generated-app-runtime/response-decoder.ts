@@ -986,9 +986,10 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
   if (
     responseHas(row, "agent_involvement") &&
     involvement !== "submitted" &&
-    involvement !== "contributed"
+    involvement !== "contributed" &&
+    involvement !== "prior"
   )
-    responseFailure(operation, "response.agent_involvement", "submitted or contributed");
+    responseFailure(operation, "response.agent_involvement", "submitted, contributed or prior");
   const decodeFieldDiff = (
     entry: unknown,
     path: string,
@@ -1103,7 +1104,7 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       row.source_change_set_id,
     ),
     records,
-    ...(involvement === "submitted" || involvement === "contributed"
+    ...(involvement === "submitted" || involvement === "contributed" || involvement === "prior"
       ? { agent_involvement: involvement }
       : {}),
     ...(responseHas(row, "decision")

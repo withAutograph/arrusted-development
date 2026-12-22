@@ -701,7 +701,11 @@ fn render_change_set_diff_types(
             optional_field("agent_run_id", "string"),
         ],
     );
-    render_inline_string_union(output, "AgentInvolvement", &["submitted", "contributed"]);
+    render_inline_string_union(
+        output,
+        "AgentInvolvement",
+        &["submitted", "contributed", "prior"],
+    );
     render_object_type(
         output,
         "ChangeSetDiff",
@@ -1792,7 +1796,9 @@ fn assert_contract_shapes() {
     }
     fn agent_involvement(value: &AgentInvolvement) {
         match value {
-            AgentInvolvement::Submitted | AgentInvolvement::Contributed => {}
+            AgentInvolvement::Submitted
+            | AgentInvolvement::Contributed
+            | AgentInvolvement::Prior => {}
         }
     }
     fn change_set_decision(value: &ChangeSetDecision) {

@@ -495,3 +495,197 @@ fn direct_agent_publication_has_no_proposal_involvement() {
     assert!(published.get("agent_involvement").is_none(), "{published}");
     assert!(published.get("decision").is_none(), "{published}");
 }
+
+#[test]
+fn human_rewrite_preserves_history_after_mixed_save() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "12");
+    f.client
+        .batch_execute(concat!(
+            "reset kernel.actor_kind; reset kernel.turn_id; ",
+            "reset kernel.agent_grant_scope; reset kernel.agent_submit_draft"
+        ))
+        .unwrap();
+    assert_ok(&f.work(json!({
+        "operation": "stage",
+        "changes": [{
+            "model_id": "item",
+            "record_id": OTHER_RECORD,
+            "field_id": "score",
+            "value": {"type": "number", "value": "21"}
+        }]
+    })));
+    let saved = f.work(json!({
+        "operation": "save",
+        "request_id": "review",
+        "expected_revision": 3,
+        "expected_change_count": 2
+    }));
+    assert_ok(&saved);
+    let original = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    let saved_diff = diff(&mut f, original, false);
+    assert_eq!(
+        saved_diff["agent_involvement"], "contributed",
+        "{saved_diff}"
+    );
+
+    let replacement = f.call(
+        "kernel_replace_draft_change_set",
+        human_score_revision(original, "revised", "13", "22"),
+    );
+    assert_ok(&replacement);
+    let successor = replacement["data"]["id"].as_i64().unwrap();
+    assert_ne!(original, successor);
+    let pending = diff(&mut f, successor, false);
+
+    assert_eq!(pending["agent_involvement"], "prior", "{pending}");
+}
+
+#[test]
+fn human_revision_retains_connected_agent_credit_across_replacements_and_retry() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let submitted = submit_agent_score_for_human_revision(&mut f);
+    let original = submitted["data"]["change_set_id"].as_i64().unwrap();
+    let first_request = human_score_revision(original, "revise-first", "15", "901");
+    let first = f.call("kernel_replace_draft_change_set", first_request.clone());
+    assert_ok(&first);
+    let first_id = first["data"]["id"].as_i64().unwrap();
+    assert_ne!(first_id, original);
+    let first_diff = diff(&mut f, first_id, false);
+    assert_eq!(first_diff["agent_involvement"], "prior", "{first_diff}");
+
+    let second_request = human_score_revision(first_id, "revise-second", "18", "902");
+    let second = f.call("kernel_replace_draft_change_set", second_request.clone());
+    assert_ok(&second);
+    let second_id = second["data"]["id"].as_i64().unwrap();
+    assert_ne!(second_id, first_id);
+    assert_ne!(second_id, original);
+    assert_eq!(
+        f.call("kernel_replace_draft_change_set", first_request),
+        first
+    );
+    assert_eq!(
+        f.call("kernel_replace_draft_change_set", second_request),
+        second
+    );
+    let pending = diff(&mut f, second_id, false);
+    assert_eq!(pending["agent_involvement"], "prior", "{pending}");
+
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "change_set_id": second_id}),
+    ));
+    let approved = diff(&mut f, second_id, true);
+    assert_eq!(approved["decision"]["outcome"], "approved", "{approved}");
+    assert_eq!(approved["agent_involvement"], "prior", "{approved}");
+    let replaced = diff(&mut f, original, true);
+    assert_eq!(replaced["decision"]["outcome"], "replaced", "{replaced}");
+    assert_eq!(replaced["agent_involvement"], "submitted", "{replaced}");
+
+    connect(&mut f, "first");
+    assert_eq!(f.work(submit(2)), submitted);
+    let receipt = outcome(&mut f);
+    assert_ok(&receipt);
+    assert_eq!(receipt["data"]["change_set_id"], original);
+    assert_eq!(receipt["data"]["current_change_set_id"], second_id);
+    assert_eq!(receipt["data"]["decision_outcome"], "approved");
+}
+
+fn submit_agent_score_for_human_revision(f: &mut Fixture) -> Value {
+    assert_ok(&f.create());
+    connect(f, "first");
+    stage(f, "15");
+    let submitted = f.work(submit(2));
+    assert_ok(&submitted);
+    f.client
+        .batch_execute(concat!(
+            "reset kernel.actor_kind; reset kernel.turn_id; ",
+            "reset kernel.agent_grant_scope; reset kernel.agent_submit_draft"
+        ))
+        .unwrap();
+    let original = submitted["data"]["change_set_id"].as_i64().unwrap();
+    let original_diff = diff(f, original, false);
+    assert_eq!(
+        original_diff["agent_involvement"], "submitted",
+        "{original_diff}"
+    );
+    submitted
+}
+
+fn human_score_revision(
+    change_set_id: i64,
+    idempotency_key: &str,
+    agent_record_score: &str,
+    other_record_score: &str,
+) -> Value {
+    let write = |record_id, score| {
+        json!({
+            "model_id": "item",
+            "record_key": {"type": "record_id", "value": record_id},
+            "effective_start": "2026-01-01",
+            "values": {"score": {"type": "number", "value": score}}
+        })
+    };
+    json!({
+        "app_id": APP,
+        "customer_id": CUSTOMER,
+        "change_set_id": change_set_id,
+        "reason": "Revise proposal scores",
+        "replacement": {
+            "actor_id": "human",
+            "source_kind": "human",
+            "idempotency_key": idempotency_key,
+            "writes": [write(RECORD, agent_record_score), write(OTHER_RECORD, other_record_score)]
+        }
+    })
+}
+
+#[test]
+fn background_agent_draft_keeps_its_history_when_a_human_revises_another_score() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.call(
+        "kernel_record_agent_run",
+        json!({
+            "app_id":APP,"customer_id":CUSTOMER,"run_id":"background","actor_id":"human",
+            "agent_identity_id":"fixture","execution_profile_id":"fixture","status":"completed"
+        }),
+    ));
+    let applied = f.call(
+        "kernel_apply_change_set",
+        json!({
+            "app_id":APP,"customer_id":CUSTOMER,"mode":"draft","actor_id":"human",
+            "source_kind":"agent","source_ref":"background","idempotency_key":"background-draft",
+            "writes":[{"model_id":"item","record_key":{"type":"record_id","value":RECORD},
+                "effective_start":"2026-01-01","values":{"score":{"type":"number","value":"12"}}}]
+        }),
+    );
+    assert_ok(&applied);
+    let original = applied["data"]["id"].as_i64().unwrap();
+    assert_eq!(
+        diff(&mut f, original, false)["agent_involvement"],
+        "submitted"
+    );
+    let revised = f.call(
+        "kernel_replace_draft_change_set",
+        human_score_revision(original, "revise-background", "12", "901"),
+    );
+    assert_ok(&revised);
+    let successor = revised["data"]["id"].as_i64().unwrap();
+    let pending = diff(&mut f, successor, false);
+    assert_eq!(pending["agent_involvement"], "prior", "{pending}");
+    assert_ok(&f.call(
+        "kernel_approve_draft_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":successor}),
+    ));
+    let approved = diff(&mut f, successor, true);
+    assert_eq!(approved["decision"]["outcome"], "approved");
+    assert_eq!(approved["agent_involvement"], pending["agent_involvement"]);
+}

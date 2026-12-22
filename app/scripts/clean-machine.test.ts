@@ -250,6 +250,27 @@ try {
 }
 `;
 
+const reviseNoteFixture = `${notebookRuntime}
+try {
+  const context = runtime.dataContext({
+    actorId: process.env.REVIEW_OWNER_ID,
+    sourceKind: "user",
+    authorize: async () => {},
+  });
+  const ops = createOperations(context);
+  const { original, asOf, recordId, title } = JSON.parse(process.env.REVISION);
+  const replacement = await ops.drafts.replace(original, {
+    effectiveStart: asOf,
+    idempotencyKey: randomUUID(),
+    reason: "Correct the body",
+    writes: [ops.note.writes.create({ title, body: "Corrected by reviewer" }, { id: recordId })],
+  });
+  process.stdout.write(JSON.stringify(replacement.id));
+} finally {
+  await runtime.close();
+}
+`;
+
 const publishedNoteFixture = `${notebookRuntime}
 try {
   const context = runtime.dataContext({
@@ -382,7 +403,14 @@ async function verifyPackedCreation(
   origin: string,
   ownerId: string,
   publishedNote: (ownerId: string, asOf: string, recordId: string) => unknown,
-  reviewLink: (address: string, title: string) => Promise<void>,
+  revise: (
+    ownerId: string,
+    original: number,
+    asOf: string,
+    recordId: string,
+    title: string,
+  ) => number,
+  reviewLink: (address: string, title: string, revision: string) => Promise<void>,
 ) {
   const resource = new URL("/notebook/api/mcp", origin);
   const redirectUri = "http://localhost:33418/callback";
@@ -646,14 +674,26 @@ async function verifyPackedCreation(
   await page.getByRole("radio", { name: "Review, 1 draft waiting", exact: true }).click();
   await review.getByText("Submitted via agent", { exact: true }).waitFor();
   await review.getByText(agentTitle, { exact: true }).first().waitFor();
-  await reviewLink(receipt.review_url, agentTitle);
+  const successor = revise(ownerId, receipt.change_set_id, asOf, own.record_id, agentTitle);
+  const revised = await tool<{ review_url: string }>(55, "submission_outcome", key);
+  expect(revised).toMatchObject({
+    change_set_id: receipt.change_set_id,
+    current_change_set_id: successor,
+    review_url: `${origin}/review/${successor}`,
+    status: "draft",
+  });
+  expect(await tool(56, "submit_draft", submission)).toEqual(receipt);
+  await reviewLink(receipt.review_url, agentTitle, revised.review_url);
   await page.getByText("Drafts (0)", { exact: true }).filter({ visible: true }).waitFor();
   expect(await tool(33, "submission_outcome", key)).toMatchObject({
-    current_change_set_id: receipt.change_set_id,
-    review_url: receipt.review_url,
+    current_change_set_id: successor,
+    review_url: revised.review_url,
     decision_outcome: "approved",
   });
-  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
+  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({
+    title: agentTitle,
+    body: "Corrected by reviewer",
+  });
   await page.getByRole("radio", { name: "Work", exact: true }).click();
   await page.reload();
   await titleCell(agentTitle).waitFor();
@@ -751,6 +791,7 @@ async function verifyFirstRun(
   },
   seedReview: (actorId: string) => void,
   publishedNote: Parameters<typeof verifyPackedCreation>[3],
+  revise: Parameters<typeof verifyPackedCreation>[4],
 ): Promise<void> {
   const browser = await chromium.launch({ channel: firstRunBrowser });
   try {
@@ -812,7 +853,8 @@ async function verifyFirstRun(
       origin,
       await notebookOwnerId(page, email),
       publishedNote,
-      async (address, title) => {
+      revise,
+      async (address, title, revision) => {
         // An agent's receipt can be opened by a teammate without the author's Canvas.
         teammate.setRole("viewer");
         await teammatePage.goto(address);
@@ -824,6 +866,12 @@ async function verifyFirstRun(
         expect(await card.count()).toBe(1);
         const approve = teammatePage.getByRole("button", { name: "Approve draft" });
         expect(await approve.count()).toBe(0);
+        await card.getByText("Submitted via agent", { exact: true }).waitFor();
+        await teammatePage.getByRole("link", { name: "View its revision" }).click();
+        await teammatePage.waitForURL(revision);
+        await card.getByText("Corrected by reviewer", { exact: true }).first().waitFor();
+        await card.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
+        expect(await approve.count()).toBe(0);
         teammate.setRole("approver");
         await teammatePage.reload();
         await approve.click();
@@ -832,7 +880,7 @@ async function verifyFirstRun(
         await published.waitFor();
         await teammatePage.reload();
         await published.getByText(title, { exact: true }).first().waitFor();
-        await published.getByText("Submitted via agent", { exact: true }).waitFor();
+        await published.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
         teammate.setRole("member");
         await teammatePage.goto(origin);
       },
@@ -2123,6 +2171,17 @@ browserSuite(
                   REVIEW_OWNER_ID: actorId,
                   NOTE_AS_OF: asOf,
                   NOTE_ID: recordId,
+                },
+              }),
+            ),
+          (actorId, original, asOf, recordId, title) =>
+            JSON.parse(
+              runClean("bun", ["-e", reviseNoteFixture], {
+                cwd: notebook,
+                env: {
+                  ...runtimeEnv,
+                  REVIEW_OWNER_ID: actorId,
+                  REVISION: JSON.stringify({ original, asOf, recordId, title }),
                 },
               }),
             ),

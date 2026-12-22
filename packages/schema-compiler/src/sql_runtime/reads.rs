@@ -1050,7 +1050,8 @@ begin
     change_set.decision_agent_run_id,
     case when request->'include_agent_involvement' = 'true'::jsonb and change_set.created_with_mode = 'draft' then
       case when change_set.source_kind = 'agent' then 'submitted'
-        when change_set.source_kind = 'work_session' and change_set.saved_contributions is not null then 'contributed'
+        when change_set.source_kind = 'work_session' and jsonb_typeof(change_set.saved_contributions) = 'array' then 'contributed'
+        when change_set.saved_contributions is not null then 'prior'
       end
     end
   into

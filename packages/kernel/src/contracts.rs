@@ -1263,6 +1263,7 @@ pub struct ChangeSetDiff {
 pub enum AgentInvolvement {
     Submitted,
     Contributed,
+    Prior,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

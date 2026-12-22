@@ -258,7 +258,9 @@ export function CardView(
                 <span>
                   {card.agent_involvement === "submitted"
                     ? "Submitted via agent"
-                    : "Includes agent contributions"}
+                    : card.agent_involvement === "prior"
+                      ? "Agent involved in an earlier version"
+                      : "Includes agent contributions"}
                 </span>
               </>
             ) : null}

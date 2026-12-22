@@ -1472,6 +1472,7 @@ declare
   current_status text;
   existing_discard_reason text;
   existing_replaced_by bigint;
+  prior_agent boolean;
   replacement_key text;
   discard_request jsonb;
   discard_result jsonb;
@@ -1522,8 +1523,9 @@ begin
     'customer_id', customer_id,
     'mode', 'draft'
   );
-  select status, discard_reason, replaced_by_change_set_id
-  into current_status, existing_discard_reason, existing_replaced_by
+  select status, discard_reason, replaced_by_change_set_id,
+    source_kind = 'agent' or saved_contributions is not null
+  into current_status, existing_discard_reason, existing_replaced_by, prior_agent
   from change_set
   where id = change_set_id
     and change_set.app_id = kernel_draft_api.app_id
@@ -1586,6 +1588,12 @@ begin
   end if;
   replacement_id := (apply_result->'data'->>'id')::bigint;
   replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
+  -- Revisions preserve history without claiming authorship of the new values.
+  if prior_agent then
+    update change_set set saved_contributions = '{"prior_agent":true}'::jsonb
+    where id = replacement_id and change_set.app_id = kernel_draft_api.app_id
+      and change_set.customer_id = kernel_draft_api.customer_id;
+  end if;
   update change_set
   -- Discard already captured the reviewer and time in this transaction.
   set replaced_by_change_set_id = replacement_id, decision_outcome = 'replaced'
