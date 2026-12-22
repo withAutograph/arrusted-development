@@ -537,6 +537,121 @@ fn human_save_retains_agent_work_after_retry_and_approval() {
     assert_contributions(entries, &new);
 }
 
+fn human_parameterized_rule(f: &mut Fixture) -> Value {
+    assert_ok(&f.create());
+    let created = f.work(json!({
+        "operation":"rule_create","rule_id":"raise","expected_revision":1,"request_id":"rule",
+        "rule":{"model_id":"item","field_id":"score","value":{"type":"parameter","parameter":"score"},
+            "parameters":{"score":{"type":"number","value":"12"}}}
+    }));
+    assert_ok(&created);
+    created["data"]["rule"].clone()
+}
+
+fn retune_rule(revision: i64, score: &str) -> Value {
+    json!({"operation":"rule_parameters","rule_id":"raise","expected_revision":revision,
+        "request_id":format!("retune-{revision}"),"parameters":{"score":{"type":"number","value":score}}})
+}
+
+#[test]
+fn human_save_credits_agent_retune_without_changing_rule_or_entry_owner() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    let mut rule = human_parameterized_rule(&mut f);
+    assert_eq!(rule["author_kind"], "human");
+    connect(&mut f, "retuning-connection");
+    let turn: String = f
+        .client
+        .query_one("select current_setting('kernel.turn_id')", &[])
+        .unwrap()
+        .get(0);
+    let tune = retune_rule(2, "13");
+    rule["parameters"] = tune["parameters"].clone();
+    for _ in 0..2 {
+        let result = f.work(tune.clone());
+        assert_ok(&result);
+        assert_eq!(result["data"]["rule"], rule);
+        let entry = &result["data"]["entries"][0];
+        assert_eq!(entry["author_kind"], "human");
+        assert_eq!(entry["value"]["value"], "13");
+        assert!(entry.get("turn_id").is_none());
+    }
+    assert_error(&f.work(submit(3)), "authorization_denied");
+    f.client.batch_execute("reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope; reset kernel.agent_submit_draft").unwrap();
+    let current = f.work(json!({"operation":"get","overlay":false}));
+    assert_ok(&current);
+    assert_eq!(current["data"]["rules"]["raise"], rule);
+
+    let copy = uuid::Uuid::new_v4().to_string();
+    assert_ok(&f.work(
+        json!({"operation":"duplicate","session_id":copy,"source_session_id":f.session_id,
+        "expected_revision":0,"request_id":"copy","title":"Copy"}),
+    ));
+    let save = json!({"operation":"save","request_id":"review","expected_revision":3});
+    let saved = f.work(save.clone());
+    assert_ok(&saved);
+    let id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+    assert_eq!(f.work(save)["data"]["change_set"]["id"], id);
+    let pending = diff(&mut f, id, false);
+    assert_eq!(pending["agent_involvement"], "contributed");
+    assert!(!pending.to_string().contains("retuning-connection"));
+    assert!(!pending.to_string().contains(turn.as_str()));
+
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    let contribution: Value = f.client.query_one(
+        "select e.value from change_set c cross join lateral jsonb_array_elements(c.saved_contributions) e
+         where c.id=$1 and e.value->>'record_id'=$2",
+        &[&id, &RECORD],
+    ).unwrap().get(0);
+    assert_eq!(contribution["author_kind"], "human");
+    assert_eq!(contribution["rule_id"], "raise");
+    assert_eq!(
+        contribution["agent_retune"],
+        json!({
+            "actor_id":"human","agent_identity_id":"retuning-connection","turn_id":turn
+        })
+    );
+    let copied_retune: Value = f
+        .client
+        .query_one(
+            "select rules#>'{raise,_agent_retune}' from work_session where id=$1::text::uuid",
+            &[&copy],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(copied_retune, json!({"actor_id":"human"}));
+}
+
+#[test]
+fn human_save_omits_retune_attribution_when_superseded_or_removed() {
+    for keep_rule in [true, false] {
+        let Some(mut f) = Fixture::without_policy() else {
+            return;
+        };
+        human_parameterized_rule(&mut f);
+        connect(&mut f, "retuning-connection");
+        assert_ok(&f.work(retune_rule(2, "13")));
+        f.client.batch_execute("reset kernel.actor_kind; reset kernel.turn_id; reset kernel.agent_grant_scope; reset kernel.agent_submit_draft").unwrap();
+        let revision = if keep_rule {
+            assert_ok(&f.work(retune_rule(3, "14")));
+            4
+        } else {
+            assert_ok(&f.work(json!({"operation":"rule_remove","rule_id":"raise",
+                "expected_revision":3,"request_id":"remove"})));
+            stage(&mut f, "14");
+            5
+        };
+        let saved =
+            f.work(json!({"operation":"save","request_id":"review","expected_revision":revision}));
+        assert_ok(&saved);
+        let id = saved["data"]["change_set"]["id"].as_i64().unwrap();
+        assert!(diff(&mut f, id, false).get("agent_involvement").is_none());
+    }
+}
+
 #[test]
 fn ordinary_agent_mainline_does_not_claim_directed_publication() {
     let Some(mut f) = Fixture::without_policy() else {

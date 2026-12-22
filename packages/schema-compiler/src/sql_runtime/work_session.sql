@@ -252,13 +252,16 @@ begin
       values (request->>'app_id', request->>'customer_id', work_id, actor, request->>'title', (request->>'as_of')::date,
         coalesce(request->'scope', '{}'), coalesce(request->'layout', '{}'), receipt);
     else
-      -- A scenario is a copy of a session's metadata, rules and staged entries;
-      -- threads stay with their session. The source's mutation lock makes both
-      -- copies come from one source revision.
+      -- A scenario copies the session's metadata, rules and staged entries.
+      -- Threads stay with their session. The source's mutation lock makes both
+      -- copies come from one source revision. Copied rules retain participation
+      -- without carrying over the source connection or turn.
       perform pg_advisory_xact_lock(hashtextextended((request->>'app_id') || ':' || (request->>'customer_id') || ':work:'
         || ((request->>'source_session_id')::uuid)::text, 0));
       insert into work_session(app_id, customer_id, id, owner_id, title, as_of, scope, layout, rules, receipts)
-      select s.app_id, s.customer_id, work_id, s.owner_id, request->>'title', s.as_of, s.scope, s.layout, s.rules, receipt
+      select s.app_id, s.customer_id, work_id, s.owner_id, request->>'title', s.as_of, s.scope, s.layout,
+        (select coalesce(jsonb_object_agg(r.key, r.value #- '{_agent_retune,agent_identity_id}' #- '{_agent_retune,turn_id}'), '{}')
+         from jsonb_each(s.rules) r), receipt
       from work_session s
       where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id'
         and s.id = (request->>'source_session_id')::uuid and s.owner_id = actor;
@@ -363,7 +366,7 @@ begin
         update work_session s set as_of = (patch->>'as_of')::date
         where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;
         for rule in select value from jsonb_each(session->'rules') order by key loop
-          perform kernel_work_rule_evaluate(request, session, rule);
+          perform kernel_work_rule_evaluate(request, session, rule - '_agent_retune');
         end loop;
       end if;
     when 'pin' then
@@ -697,9 +700,21 @@ begin
           and w.rule_id = rule_key;
         removed := previous;
       else
-        if op = 'rule_parameters' then rule := rule || jsonb_build_object('parameters', request->'parameters'); end if;
+        if op = 'rule_parameters' then
+          if request->'parameters' is distinct from coalesce(rule->'parameters', '{}'::jsonb) then
+            -- Keep the source of the active parameter change separate from the rule's owner.
+            rule := rule - '_agent_retune';
+            if agent and rule->>'author_kind' = 'human' then
+              rule := rule || jsonb_build_object('_agent_retune', jsonb_strip_nulls(jsonb_build_object(
+                'actor_id', actor, 'agent_identity_id', nullif(current_setting('kernel.agent_grant_scope', true), ''),
+                'turn_id', kernel_request_turn_id())));
+            end if;
+          end if;
+          rule := rule || jsonb_build_object('parameters', request->'parameters');
+        end if;
         session := jsonb_set(session, array['rules', rule_key], rule);
-        extra := kernel_work_rule_evaluate(request, session, rule);
+        extra := kernel_work_rule_evaluate(request, session,
+          case when op = 'rule_parameters' then rule - '_agent_retune' else rule end);
       end if;
     when 'save_request' then
       -- The agent asks the person to Save: a thread of kind save_request,
@@ -907,21 +922,22 @@ begin
           select jsonb_agg(jsonb_strip_nulls(to_jsonb(contributor)))
           into contributions from (
             select 'edit' as operation, r.model_id, r.record_id, r.field_id, r.author_kind, r.actor_id,
-              r.turn_id, r.agent_grant_scope as agent_identity_id, r.rule_id, r.replaced->>'actor_id' as replaced_actor_id
+              r.turn_id, r.agent_grant_scope as agent_identity_id, r.rule_id, r.replaced->>'actor_id' as replaced_actor_id,
+              case when op = 'save' and r.rule_id is not null then session#>array['rules', r.rule_id, '_agent_retune'] end as agent_retune
             from work_session_record r
             join jsonb_to_recordset(live) submitted(model_id text, record_id uuid, field_id text)
               using (model_id, record_id, field_id)
             where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
             union all
-            select 'create', c.model_id, c.record_id, null, c.author_kind, c.actor_id, c.turn_id, c.agent_grant_scope, null, null
+            select 'create', c.model_id, c.record_id, null, c.author_kind, c.actor_id, c.turn_id, c.agent_grant_scope, null, null, null
             from work_session_creation c
             where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
             union all
-            select 'delete', d.model_id, d.record_id, null, d.author_kind, d.actor_id, d.turn_id, d.agent_grant_scope, null, null
+            select 'delete', d.model_id, d.record_id, null, d.author_kind, d.actor_id, d.turn_id, d.agent_grant_scope, null, null, null
             from work_session_deletion d
             where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
           ) contributor
-          having whole_session or bool_or(contributor.author_kind = 'agent');
+          having whole_session or bool_or(contributor.author_kind = 'agent' or contributor.agent_retune is not null);
           if whole_session then
             apply_request := apply_request || jsonb_build_object('contributions', contributions);
           end if;
@@ -1047,7 +1063,7 @@ begin
     end if;
     -- A replay does not re-evaluate, so it reports no overlaps.
     extra := jsonb_build_object('overlaps', coalesce(extra->'overlaps', '[]'::jsonb))
-      || jsonb_build_object('rule', session->'rules'->coalesce(request->>'rule_id', request#>>'{rule,id}'));
+      || jsonb_build_object('rule', (session->'rules'->coalesce(request->>'rule_id', request#>>'{rule,id}')) - '_agent_retune');
   elsif op in ('discard_source', 'discard_turn') then
     -- Entries put back to the human's value are touched as they now stand,
     -- answered only where a fresh authorized read would show them.
