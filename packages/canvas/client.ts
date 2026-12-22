@@ -182,6 +182,7 @@ export type CanvasDrafts = {
     created_at: string;
     notes: string | null;
     discard_reason?: string | null;
+    replaces_change_set_id?: number;
     replaced_by_change_set_id?: number;
     entry_notes?: Readonly<Record<string, string>> | null;
   }>;

@@ -54,6 +54,7 @@ export type DraftWithDiff = {
   draft: Omit<DraftSummary, "schema_revision_id" | "source_kind"> & {
     source_kind?: string;
     status?: "draft" | "discarded" | "mainline";
+    replaces_change_set_id?: number;
     entry_notes?: Readonly<Record<string, string>> | null;
   };
   records: ReadonlyArray<RecordDiff>;

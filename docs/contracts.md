@@ -1710,7 +1710,9 @@ created_at, source_kind, source_ref, threads}` for any status. The author is
 null without history actor visibility. The Canvas client’s `drafts.get(id)`
 reads one proposal summary without exposing the private source session. If the proposal was replaced
 and the caller can currently read its immediate successor, `get` also returns
-`replaced_by_change_set_id`. The status, notes and threads still belong to the
+`replaced_by_change_set_id`. For a revision, `get` returns `replaces_change_set_id`
+only if the caller can currently read its immediate predecessor. The two
+links are independent. The status, notes and threads still belong to the
 requested proposal. `by_session` takes
 `session_id` and returns `{id, status, notes, entry_notes, created_at, threads}` for every change set the
 session saved or submitted (pending, approved or rejected), newest first, so the author sees reviewers' replies; only the session's

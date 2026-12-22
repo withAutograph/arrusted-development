@@ -2628,6 +2628,7 @@ begin
       {"table":"change_set","name":"change_set_tenant_id_idx","unique":true,"columns":["id","app_id","customer_id"]},
       {"table":"change_set","name":"change_set_idempotency_idx","unique":true,"columns":["app_id","customer_id","idempotency_key"],"predicate":"idempotency_key IS NOT NULL"},
       {"table":"change_set","name":"change_set_pending_draft_idx","unique":false,"columns":["app_id","customer_id"],"predicate":"status = ''draft''::text AND applied_order IS NULL"},
+      {"table":"change_set","name":"change_set_replacement_idx","unique":false,"columns":["replaced_by_change_set_id"],"predicate":"replaced_by_change_set_id IS NOT NULL"},
       {"table":"agent_run","name":"agent_run_tenant_id_idx","unique":true,"columns":["id","app_id","customer_id"]}
     ]'::jsonb)
   loop

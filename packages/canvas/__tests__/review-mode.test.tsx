@@ -130,6 +130,7 @@ describe("Review mode", () => {
       created_at: "2026-01-01T00:00:00Z",
       notes: "Previous estimate",
       discard_reason: "Split estimate",
+      replaces_change_set_id: 13,
       replaced_by_change_set_id: 99,
     }));
     client.drafts!.get = get;
@@ -137,6 +138,10 @@ describe("Review mode", () => {
     expect(await screen.findByRole("link", { name: "View its revision" })).toHaveAttribute(
       "href",
       "/review/99",
+    );
+    expect(screen.getByRole("link", { name: "View previous version" })).toHaveAttribute(
+      "href",
+      "/review/13",
     );
     expect(screen.getByText("Split estimate")).toBeVisible();
     expect(cards()).toHaveLength(1);

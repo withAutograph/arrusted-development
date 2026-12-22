@@ -880,7 +880,13 @@ async function verifyFirstRun(
         await published.waitFor();
         await teammatePage.reload();
         await published.getByText(title, { exact: true }).first().waitFor();
-        await published.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
+        await published
+          .getByText("Agent involved in an earlier version", { exact: true })
+          .waitFor();
+        await teammatePage.getByRole("link", { name: "View previous version" }).click();
+        await teammatePage.waitForURL(address);
+        await card.getByText("Submitted via agent", { exact: true }).waitFor();
+        expect(await approve.count()).toBe(0);
         teammate.setRole("member");
         await teammatePage.goto(origin);
       },
