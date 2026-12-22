@@ -183,9 +183,9 @@ and approve its ID only after a separate decision.
 
 If `drafts.replace` fails, use `getDraftCorrectionConflicts(error)` from
 `arrusted/data` to read any changed records. Let the reviewer choose
-`keep` or `drop` for each record. Add those choices to the returned conflict
-objects and pass them as `resolutions` on the same request. Omit edits for
-dropped records and retain at least one proposed write. If no conflicts
+`keep` or `drop` for each record. For each entry in `resolutions`, pass only
+`modelId`, `recordId`, `observedOrder` from the conflict and the reviewer’s
+`choice`. Omit edits for dropped records and retain at least one proposed write. If no conflicts
 are returned, handle the original error. After a lost response, retry
 with the same key and the exact input, including any resolutions you sent.
 

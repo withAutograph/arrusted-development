@@ -302,9 +302,9 @@ mount the optional CRUD handlers below.
 For a policy-enabled app, `createAppRoutes` reads the signed-in person’s
 current roles for the schema and records on each request. Set `role` to
 limit a page to that role’s columns within the person’s existing access.
-The grid needs one set of columns for all rows. If different rules cover
-different rows, it shows the fields they share. The database still checks
-each row. Use the generated data client for more specific projections.
+The grid needs one set of columns for all rows. It uses fields
+readable on every row. If all read grants have conditions, it uses the
+fields shared across those conditions. The database still checks each row. Use the generated data client for more specific projections.
 
 #### Better Auth with connected agents
 
