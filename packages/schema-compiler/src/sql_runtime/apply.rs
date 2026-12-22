@@ -3327,6 +3327,12 @@ begin
       raise exception using errcode='40001', message='record apply dependency drift';
     end if;
   end loop;
+  -- A revision may need different roles for the corrected values and the
+  -- original draft. Hold the same membership through both checks, after
+  -- waiting on the affected records.
+  if directed_revision then
+    perform kernel_draft_lock_human(app_id, customer_id, request->>'actor_id');
+  end if;
   -- Compare every guarded baseline first. This must precede generic drift
   -- checks so an unguarded sibling cannot hide a stale guarded write.
   for write, write_index in select value, ordinal - 1 from jsonb_array_elements(writes) with ordinality item(value, ordinal) loop

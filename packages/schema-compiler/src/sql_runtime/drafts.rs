@@ -1842,7 +1842,7 @@ begin
       apply_result := jsonb_build_object('ok', true, 'data',
         kernel_apply_execute_internal(apply_request, false, null, null, false));
     exception
-      when serialization_failure then
+      when serialization_failure or sqlstate 'AR001' then
         raise;
       when others then
         get stacked diagnostics caught_state = returned_sqlstate, caught_message = message_text,
@@ -1868,7 +1868,8 @@ begin
   -- Match a human correction: approval rights on the original proposal,
   -- ordinary write checks on the reconstructed replacement during apply.
   if directed then
-    perform kernel_draft_lock_human(app_id, customer_id, request_actor);
+    -- A replay returns before apply takes its record and membership locks.
+    if replay then perform kernel_draft_lock_human(app_id, customer_id, request_actor); end if;
     if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false) then
       perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
     end if;
