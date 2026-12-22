@@ -1486,6 +1486,146 @@ $kernel$;
 "#;
 
 const REPLACE_DRAFT_CHANGE_SET: &str = r#"
+-- Check once for useful feedback and again after apply takes the combined
+-- subject and relationship locks. Never lock a subset ahead of apply.
+create or replace function kernel_check_correction_choices(original change_set, choices jsonb, schema_json jsonb)
+returns void language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare
+  inputs jsonb := original.request_fingerprint::jsonb->'writes';
+  model jsonb; subject record; latest bigint; choice jsonb;
+  conflicts jsonb := '[]'; resolved int := 0;
+begin
+  for subject in
+    select distinct w->>'model_id' as model_id, coalesce(w->>'new_record_id',w#>>'{record_key,value}') as rid
+    from jsonb_array_elements(inputs) w order by 1,2
+  loop
+    select value into model from jsonb_array_elements(schema_json->'models') where value->>'id'=subject.model_id;
+    -- Dropped records are absent from apply's lock set. On the final check
+    -- protect them through commit without waiting out of lock order.
+    if original.status='discarded' and exists (select 1 from jsonb_array_elements(choices) c
+       where c->>'choice'='drop' and c->>'model_id'=subject.model_id and c->>'record_id'=subject.rid) then
+      begin
+        execute format('select 1 from %I where app_id=$1 and customer_id=$2 and id=$3%s for update nowait',
+          kernel_draft_record_table(model),kernel_draft_model_filter(model,''))
+          using original.app_id,original.customer_id,subject.rid::uuid;
+      exception when lock_not_available then
+        perform kernel_draft_fail('stale_draft','A changed record is being updated. Retry your corrections.');
+      end;
+    end if;
+    select max(event_order) into latest from kernel_draft_record_events(model,original.app_id,
+      original.customer_id,subject.rid::uuid,original.id,original.created_order);
+    if latest is not null then
+      select value into choice from jsonb_array_elements(choices)
+        where value->>'model_id'=subject.model_id and value->>'record_id'=subject.rid;
+      if choice->>'observed_order' is distinct from latest::text
+         or coalesce(choice->>'choice','') not in ('keep','drop') then
+        conflicts := conflicts || jsonb_build_object('code','record_changed','message','Record changed after submission','model_id',subject.model_id,
+          'record_id',subject.rid,'observed_order',latest);
+      end if;
+      resolved := resolved + 1;
+    end if;
+  end loop;
+  if conflicts <> '[]'::jsonb then
+    perform kernel_draft_fail('stale_draft','Review the records that changed before submitting corrections',conflicts);
+  end if;
+  if resolved<>jsonb_array_length(choices) then
+    perform kernel_draft_fail('contract_validation_failed','Choose once for each changed record');
+  end if;
+end
+$kernel$;
+
+-- Rebuild from submitted inputs, never the display diff: that diff may omit
+-- unchanged fields or an explicit clear. The caller holds the original set lock.
+create or replace function kernel_correct_draft(original change_set, replacement jsonb)
+returns jsonb language plpgsql volatile security invoker set search_path from current
+as $kernel$
+declare
+  inputs jsonb := original.request_fingerprint::jsonb->'writes';
+  patches jsonb := replacement->'corrections';
+  choices jsonb := coalesce(replacement->'resolutions','[]'::jsonb);
+  schema_json jsonb; model jsonb;
+  patch jsonb; item jsonb; result jsonb := '[]';
+  seen int := 0;
+  key_id text; field text; proposed jsonb;
+begin
+  if replacement ? 'writes' or jsonb_typeof(patches) is distinct from 'array'
+     or jsonb_typeof(choices) is distinct from 'array'
+     or nullif(replacement->>'idempotency_key','') is null then
+    perform kernel_draft_fail('contract_validation_failed','Supply corrections, a retry key and optional conflict choices instead of writes');
+  end if;
+  if jsonb_typeof(inputs) is distinct from 'array' or jsonb_array_length(inputs)=0
+     or exists (select 1 from jsonb_array_elements(inputs) w
+       where (w->>'new_record_id' is null and (w#>>'{record_key,type}') is distinct from 'record_id')
+     ) or jsonb_path_exists(inputs || patches,'$.** ? (@.type == "lookup_or_create")') then
+    perform kernel_draft_fail('draft_status_conflict','Cannot identify the original records for correction. The draft is unchanged.');
+  end if;
+  if not coalesce((kernel_policy_change_set_authorize(original.app_id, original.customer_id, original.id, 'approve')->>'allowed')::boolean,false) then
+    perform kernel_draft_fail('authorization_denied','Correcting this draft requires approval access');
+  end if;
+
+  -- Replay the exact guarded writes accepted on first submission. The apply
+  -- fingerprint also compares the original corrections and conflict choices.
+  replacement := replacement || jsonb_build_object('revision_input',replacement);
+  if original.status='discarded' and original.replaced_by_change_set_id is not null then
+    select c.request_fingerprint::jsonb->'writes' into result from change_set c
+      where c.id=original.replaced_by_change_set_id and c.app_id=original.app_id and c.customer_id=original.customer_id;
+    return (replacement - 'corrections' - 'resolutions') || jsonb_build_object(
+      'writes',result,'change_type_id',original.change_type_id,'notes',original.notes);
+  end if;
+
+  schema_json := kernel_draft_active_schema(original.app_id, original.customer_id, original.schema_revision_id);
+  perform kernel_check_correction_choices(original,choices,schema_json);
+
+  for item in select value from jsonb_array_elements(inputs) loop
+    key_id := coalesce(item->>'new_record_id',item#>>'{record_key,value}');
+    if exists (select 1 from jsonb_array_elements(choices) c where c->>'model_id'=item->>'model_id'
+      and c->>'record_id'=key_id and c->>'choice'='drop') then continue; end if;
+    -- A keep choice acknowledges the record's current history.
+    -- Refresh its guard at the proposed date, preserving delete/restore checks.
+    if item->>'expected_version_id' is not null and exists (
+      select 1 from jsonb_array_elements(choices) c where c->>'model_id'=item->>'model_id'
+        and c->>'record_id'=key_id and c->>'choice'='keep') then
+      select value into model from jsonb_array_elements(schema_json->'models') where value->>'id'=item->>'model_id';
+      proposed := kernel_apply_read_baseline(original.app_id,original.customer_id,item->>'model_id',
+        key_id::uuid,(item->>'effective_start')::date,model->>'kind'='lookup');
+      if proposed->>'id' is null then
+        perform kernel_draft_fail('stale_draft','The proposed record no longer has a version at this date');
+      end if;
+      item := jsonb_set(item,'{expected_version_id}',proposed->'id');
+    end if;
+    select value into patch from jsonb_array_elements(patches)
+      where not coalesce((item->>'tombstones_record')::boolean,false)
+        and value->>'model_id'=item->>'model_id' and value->>'record_id'=key_id
+        and value->>'effective_start'=item->>'effective_start';
+    if found then
+      if jsonb_typeof(patch->'values') is distinct from 'object' or patch->'values'='{}'::jsonb then
+        perform kernel_draft_fail('contract_validation_failed','Supply a corrected field value');
+      end if;
+      for field,proposed in select * from jsonb_each(patch->'values') loop
+        if not (coalesce(nullif(item->'values','null'::jsonb),'{}') ? field or coalesce(nullif(item->'clear_fields','null'::jsonb),'[]') ? field) then
+          perform kernel_draft_fail('contract_validation_failed','Only fields in the original proposal can be corrected');
+        end if;
+        item := item || jsonb_build_object('values',coalesce(nullif(item->'values','null'::jsonb),'{}') - field,
+          'clear_fields',coalesce(nullif(item->'clear_fields','null'::jsonb),'[]') - field);
+        if proposed='null'::jsonb then
+          item := jsonb_set(item,'{clear_fields}',(item->'clear_fields') || to_jsonb(field));
+        else
+          item := jsonb_set(item,array['values',field],proposed);
+        end if;
+      end loop;
+      seen := seen + 1;
+    end if;
+    result := result || item;
+  end loop;
+  if seen<>jsonb_array_length(patches) or (seen=0 and choices='[]'::jsonb) or result='[]'::jsonb then
+    perform kernel_draft_fail('contract_validation_failed','Match each correction once and keep at least one proposed change');
+  end if;
+  return (replacement - 'corrections' - 'resolutions') || jsonb_build_object(
+    'writes',result,'change_type_id',original.change_type_id,'notes',original.notes);
+end
+$kernel$;
+
 create or replace function kernel_replace_draft_change_set(request jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
@@ -1564,6 +1704,13 @@ begin
   if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'manage')->>'allowed')::boolean, false) then
     perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
   end if;
+  if replacement ? 'corrections' then
+    select kernel_correct_draft(c, apply_request) into apply_request
+    from change_set c where c.id=kernel_draft_api.change_set_id
+      and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id;
+  elsif replacement ? 'resolutions' then
+    perform kernel_draft_fail('contract_validation_failed','Conflict choices require corrections');
+  end if;
   if current_status = 'discarded'
      and existing_replaced_by is not null
      and replacement_key is not null
@@ -1612,6 +1759,12 @@ begin
   apply_result := kernel_apply_change_set(apply_request);
   if not coalesce((apply_result->>'ok')::boolean, false) then
     raise exception using errcode = 'AR001', message = apply_result::text;
+  end if;
+  if replacement ? 'corrections' then
+    perform kernel_check_correction_choices(c,coalesce(replacement->'resolutions','[]'::jsonb),
+      kernel_draft_active_schema(c.app_id,c.customer_id,c.schema_revision_id))
+    from change_set c where c.id=kernel_draft_api.change_set_id
+      and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id;
   end if;
   replacement_id := (apply_result->'data'->>'id')::bigint;
   replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
