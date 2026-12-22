@@ -1,12 +1,18 @@
 # Arrusted Roadmap
 
-> **Single source of truth** for Arrusted's `0.2` / `0.3` / `1.0` roadmap and
-> package keep/hold/cut posture. Mirrors open GitHub Issues & Milestones in
-> `withAutograph/arrusted-development`.
+> This page records package decisions and release history. See the
+> [changelog](../CHANGELOG.md) for changes and [contracts](contracts.md)
+> for current behavior.
 
 ---
 
-## Current State (`0.2.1` Shipped)
+## Current State (`0.2.1` Published, `0.3.0-alpha.1` In Repository)
+
+The repository packages are versioned `0.3.0-alpha.1` and have not been published.
+Changes since `0.2.1` are listed under Unreleased in the [changelog](../CHANGELOG.md).
+To try them, use the [repository quick start](../README.md#quick-start). The
+completed items below record what each change delivered at the time. Use the
+[contracts](contracts.md) for current behavior, including agent permissions.
 
 - **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**
   - `arrusted@0.2.1` (consolidated unscoped package: core, auth, UI, Canvas, MCP)

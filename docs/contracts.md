@@ -1,6 +1,12 @@
 # Contracts
 
-The root `app/` single-deployment starter is scoped separately; historical multi-app deployment rules below do not describe that starter.
+The root `app/` starter and apps made with `arrusted create` are single
+deployments. Passages about HC, Vendor, Builder, the Gateway or managed
+Production signup describe an earlier multi-app platform and do not apply to
+them. For setup, use the [starter guide](../app/README.md) and
+[package guide](../packages/arrusted/arrusted/README.md). For what a connected
+agent may do, see [agent sign-in](#mcp-agent-sign-in-oauth-grants) and
+[connected staging and submission](#connected-staging-and-submission).
 
 The target ownership model
 records the selected Auth, app, resource, and versioned-interface boundaries.
@@ -878,6 +884,8 @@ Relation fields must declare `target_model`. Logical model, field, and change-ty
 
 `number` and `money_rate.amount` use decimal values, not binary floating point. Decimal values serialize as JSON strings to preserve precision across Rust and TypeScript. `money_rate.currency` validates against the same pinned ISO 4217 tender-currency list as `iso_currency`; `money_rate.period` is one of `hourly`, `daily`, `weekly`, `monthly`, or `annual`.
 
+Store a one-off amount such as an invoice total or deal value as a `number` field with a separate `iso_currency` field. Use `money_rate` for an amount that recurs over a period. The kernel does not link the two one-off fields, so mark both required when a record always has an amount. Group sums by the currency field. The ungrouped total of a `number` metric adds every currency together.
+
 `money_rate` materializes to typed component columns: `<field>_amount numeric`, `<field>_currency text`, and `<field>_period text`. Those generated component names participate in physical-column collision checks.
 
 `change_type_id`, when supplied on a write, must reference the active schema revision. The kernel does not enforce change-type `touches` or `required` sets at apply time in V0; those drive forms, UX, and audit labels.
@@ -1124,7 +1132,7 @@ Tombstone and untombstone writes carry none of these value operations.
 
 The app/import/agent compiler may start from any product input. Kernel apply sees only row-version writes. Direct-mainline preparation resolves or reserves every subject, builds one request-local address-to-UUID map, and validates the complete planned effective-date/lifecycle state before physical version insertion. A direct-mainline relation may therefore target a planned explicit-UUID or external-key record regardless of request position, but only when that target is visible and non-tombstoned as of the referring write. Within a direct-mainline envelope, planned timelines are materialized deterministically by subject, effective date, and lifecycle; this is not a general dependency topological sort and request order is not a causal tiebreak.
 
-Draft writes retain envelope-order relation visibility. A target version must be written earlier in the draft before a later source may reference it; reserving the target record row alone does not make it visible. Dry runs follow the relation rule for the requested mode. Anonymous creates have no caller-addressable subject. If `provenance` is supplied, it is stored on the emitted version row.
+Draft writes retain envelope-order relation visibility. A target version must be written earlier in the draft before a later source may reference it; reserving the target record row alone does not make it visible. To create a parent with dependent records, put the parent first in one `operations.apply` batch. That order works in both modes, and the whole batch commits or fails together. See the [package example](../packages/arrusted/arrusted/README.md#create-a-parent-and-its-dependent-records-together). Dry runs follow the relation rule for the requested mode. Anonymous creates have no caller-addressable subject. If `provenance` is supplied, it is stored on the emitted version row.
 
 An existing-record update or deletion may supply `expected_version_id` in either mode. The kernel compares it with the mainline version visible at `effective_start` under the record locks and returns `version_conflict` when that version changed, is missing, or is a tombstone. A declared policy must authorize the write before the kernel discloses a conflict. If the record ID does not resolve in the tenant, a declared policy returns `authorization_denied` because there is no subject to authorize. A draft guard compares with mainline even when an earlier write in the same envelope supplies the draft's predecessor.
 
@@ -1686,8 +1694,8 @@ person clears that attribution.
 
 Save always writes one draft; there is no Save mode and a request names
 none. An approver publishes it through ordinary draft approval
-(`kernel_approve_draft_change_set`), which refuses any context marked as an
-agent. A canvas approver's "Save and approve" is that Save followed by that
+(`kernel_approve_draft_change_set`), which refuses a context marked as an
+agent unless the host has bound that exact draft for an instructed approval. A canvas approver's "Save and approve" is that Save followed by that
 approval of the draft it wrote, through the host's approve route (approvers
 only); a refused approval leaves the draft pending in Review. Under a declared
 authorization policy, Save routes through canonical draft apply, which enforces
@@ -2068,10 +2076,11 @@ Application idempotency keys require equivalent canonical writes across retries.
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
 All canonical write RPCs retain their direct `kernel_request_marked_agent()`
-guards so agent-marked transactions remain restricted at the kernel boundary to
-working sessions and draft thread replies/resolutions (`thread_resolve`), while
-app and grant layers further restrict agent capabilities (e.g., no `thread_resolve`
-from MCP agent grants).
+guards. By default, agent-marked transactions are limited to working sessions and
+draft thread replies and resolutions. Submission, revision, approval and staged
+publication each need their own [host permission](#connected-staging-and-submission).
+Revision, approval and publication are also bound to one exact draft or session
+for the transaction.
 
 ### Runtime release verification & Next.js tracing
 
@@ -2400,8 +2409,11 @@ the exact consent row the token names (`grant`, for this user, client, app
 and organization), the organization membership and app, and the app
 assignment on every call. A deleted grant refuses an unexpired token, and
 granting the same app and organization again (a new row) never revives it; a removed membership,
-app or assignment answers 403. Agent limits are those of the platform agent
-context: no Save, resolve, publish, approval, revert or canonical write.
+app or assignment answers 403. With only `work_session`, an agent can read,
+stage and discuss work, including resolving session threads. It cannot Save,
+submit, revise, approve or publish. The optional scopes above enable submission,
+revision, approval and staged publication separately. No scope permits human
+Save, revert or standalone discard of a saved draft.
 
 For a single-organization deployment, completing a hosted password reset with
 OAuth/Canvas enabled or running `people reset-password` revokes the member's

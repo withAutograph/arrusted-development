@@ -1,31 +1,34 @@
 # arrusted
 
-Build a real business app (a CRM, a stock tracker, an order book) by talking to
-your own coding agent (Claude Code, Codex or Cursor) on your own machine.
+Build apps where people and agents maintain records together. Arrusted keeps
+the history behind the current answer. You can see what changed, who proposed
+it, who approved it and what was true on a particular date.
 
-You describe what you want. The agent edits a small CUE schema and a Next.js
-app, and arrusted compiles the schema into a safe Postgres data layer. That
-layer comes with:
-- auth;
-- audit history;
-- CSV import;
-- safe migrations;
-- one-step undo.
-
-When you're ready, the agent deploys it to your own Vercel account and Postgres (Neon).
-
-There is no hosted builder and no account to create with us. Your code, your
-data, your agent.
-
-> **Status: pre-release.** This repository was just split out of an internal
-> codebase. It works end to end for the apps we've tested (see
-> [docs/release-plan.md](docs/release-plan.md)), but expect rough edges, large
-> packages that are still being pruned, and breaking changes before 1.0.
+Describe the app to your coding agent. It edits a CUE schema and a Next.js app
+on your machine. Arrusted compiles the schema into PostgreSQL tables and
+operations for access control, private edits, review and publication.
+You choose where to run the app. The deployment guide uses Vercel and Neon.
 
 ## Quick start
 
-Requirements: [mise](https://mise.jdx.dev), which pins Bun, Node, Rust and the
-other tools, plus a local PostgreSQL 16+ for development.
+With the 0.3 package installed, run the following in an empty parent directory.
+
+```sh
+arrusted create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+cd inventory
+```
+
+Open the project in your coding agent. Ask it to follow `BRIEF.md` and
+`AGENTS.md`, then follow the generated README to create a dedicated PostgreSQL
+database, compile, migrate and provision your first approver. Use
+`--agent claude` or `--agent cursor` for a different coding agent.
+
+### Working from source
+
+Until 0.3 is published, the npm release is 0.2.1. To try the new features
+from this checkout, use the repository starter. You need
+[mise](https://mise.jdx.dev), which pins Bun, Node, Rust and the other tools,
+and a local PostgreSQL 16+ server with `pg_dump` on your PATH.
 
 ```sh
 mise trust
@@ -33,12 +36,30 @@ mise install
 mise exec -- bun install --frozen-lockfile
 ```
 
-Then open the repo in your coding agent and describe your app.
-- The starter app lives in [`app/`](app/README.md).
-- The agent skills that guide the build (`design-app`, `add-section`, `deploy`)
-  live in [`.agents/skills`](.agents/skills) (symlinked at `.claude/skills` for Claude Code).
+1. Follow the [starter guide](app/README.md) to set up its database, sign in and
+   add a sample Note.
+2. Open the repo in your coding agent and describe what your business needs to
+   track. Ask it to follow
+   [`design-app`](.agents/skills/design-app/SKILL.md). You review a clickable
+   prototype before it becomes real tables.
+3. Use [`add-section`](.agents/skills/add-section/SKILL.md) for later tables,
+   fields and pages, and [`deploy`](.agents/skills/deploy/SKILL.md) when you
+   are ready to go live.
 
-Run checks and tests with `mise run check` and `mise run test`.
+Claude Code finds the same skills at `.claude/skills`. Run checks and tests
+with `mise run check` and `mise run test`.
+
+## Who can do what
+
+- **Your coding agent** edits the app's source on your machine.
+- **People** sign in to the app. A scaffolded app starts with Viewer, Drafter
+  and Approver roles. Drafters submit changes for review. Approvers can also
+  publish directly and decide drafts.
+- **Connected agents** use the running app over MCP on behalf of a signed-in
+  person. By default they read and stage private changes, and a person saves
+  the work for an approver. Submitting, revising, approving and publishing are separate
+  permissions the person can grant. See
+  [agent permissions](app/README.md#connect-an-agent).
 
 ## What's inside
 
@@ -58,5 +79,6 @@ Architecture and rules:
 
 ## License
 
-[MIT](LICENSE). Some UI packages currently depend on AG Grid and AG Charts
-Enterprise, which are commercially licensed; see the release plan.
+[MIT](LICENSE). The default grid and charts use the MIT Community editions of
+AG Grid and AG Charts. The optional Enterprise features need a commercial
+license from AG Grid.

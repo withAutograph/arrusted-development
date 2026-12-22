@@ -6,6 +6,10 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 Use PostgreSQL 16 or newer. The installer checks the server version before applying changes.
 
+With the 0.3 CLI installed, start a new app with `arrusted create`. It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Then open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`.
+
+To add Arrusted to an existing app, install the package. Check the installed version before using the 0.3 examples below.
+
 ```bash
 bun add arrusted
 ```
@@ -57,17 +61,21 @@ manifest: #AppManifest & {
           {id: "sent", label: "Sent"},
           {id: "paid", label: "Paid"},
         ]},
+        {id: "amount", label: "Amount", type: "number", required: true},
+        {id: "currency", label: "Currency", type: "iso_currency", required: true},
       ]
     },
   ]
 }
 ```
 
+Store a one-off amount as a `number` with a separate `iso_currency` field, as above. Use `money_rate` for an amount per period, such as a salary. When you sum one-off amounts, group by currency and read each group. The overall total adds different currencies together.
+
 > **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on `$id` plus every written or changed field — and on all non-null predecessor fields for `delete` — in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* ensure every write-capable role includes `$id` and all written fields in `read_fields` (plus all readable fields needed for `delete`) before running `arrusted compile && arrusted migrate`.
 
 ### 2. Compile and migrate
 
-Choose your sign-in path before the first migration.
+Choose your sign-in path before the first migration, and give each app its own database. App-managed identity requires that database to be empty. With either path, migration refuses to change the installed `app_id` or `customer_id`. Several frontends can share one database only when they share the same schema and IDs. With Better Auth, each frontend then needs its own `AUTH_SCHEMA` and restricted login.
 
 - **Existing login.** Follow [the existing-app recipe](#use-your-existing-sign-in-to-submit-and-review-a-draft). It covers the migration and how to submit and review a draft from your own routes.
 - **Starter with Better Auth.** Set `MIGRATION_DATABASE_URL` to the database-owner login and `APP_DATABASE_URL` to the restricted runtime login. Run the commands below, then [wire Next.js, CSS, and routes](#3-wire-nextjs-config-css-and-routes).
@@ -327,8 +335,15 @@ The MCP binding verifies the bearer token with
 `createCanvasAgentSession` from `arrusted/canvas/server`. Pass the verified
 connection ID, actor, organization, and enabled capabilities. In `recheck`,
 verify the grant again, require current consent for the requested action,
-and return the person’s current roles. Revision, approval, and direct
-publication each have a separate permission.
+and return the person’s current roles.
+
+By default a connected agent reads and stages private changes. The person
+Saves them as a draft and an approver decides it in Review. Submission,
+whole-session submission, revision, approval, and direct publication of the
+agent’s own staged work are separate opt-in permissions. The agent may use a
+granted action only when the person asks for it. Arrusted checks current
+permissions but does not see the conversation or ask for confirmation each
+time. See the [scope list](https://github.com/withAutograph/arrusted-development/blob/main/app/README.md#connect-an-agent).
 [Starter Canvas binding](https://github.com/withAutograph/arrusted-development/blob/main/app/app/data/canvas.ts)
 
 ## Subpath Exports
@@ -365,6 +380,8 @@ publication each have a separate permission.
 | `arrusted/canvas/protocol` | Canvas wire protocol types and path helpers |
 | `arrusted/canvas/charts-advanced` | Optional AG Charts Enterprise bootstrap (`bootstrapAdvancedCharts`) for `heatmap`, `range_marker`, and `waterfall` charts |
 | `arrusted/canvas/mcp-app` | Packaged MIT community Canvas MCP App HTML bundle (`readCanvasMcpAppHtml`) and resource constants (supports both Canvas sessions and `open_importer`) |
+| `arrusted/currency` | Exchange-rate conversion helpers (`convertCurrency`, `resolveCurrencyRate`) |
+| `arrusted/currency/server` | Exchange-rate storage (`createCurrencyRateStore`) |
 | `arrusted/import` | Universal CSV parsing, `ImportMapping`, `suggestImportMapping`, `applyImportMapping`, and opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, `INTEGRATION_MODELS_CUE_TEMPLATE`) |
 | `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
 | `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
@@ -451,6 +468,28 @@ your choice. These preparations and read checks are operator steps. Use
   2. Revoke the old login's privileges on `<authSchema>` and its Better Auth tables (`REVOKE ALL ON ALL TABLES IN SCHEMA "<authSchema>" FROM "<old_role>";` and `REVOKE ALL ON SCHEMA "<authSchema>" FROM "<old_role>";`, plus any `ALTER DEFAULT PRIVILEGES` grants if applicable).
   3. Update only the connection URL(s) for the role(s) you are changing: if `AUTH_DATABASE_URL` is set to a separate auth login and only the runtime role changed, update `APP_DATABASE_URL` and leave `AUTH_DATABASE_URL` unchanged (if `AUTH_DATABASE_URL` is unset, it falls back to `APP_DATABASE_URL` and moves to the new login as well); if only the auth role changed, update `AUTH_DATABASE_URL` and leave `APP_DATABASE_URL` unchanged; update both to one login only when intentionally switching to a shared login. Then run `arrusted migrate` (which provisions the new login if absent, grants runtime/auth privileges, and recreates the `arrusted_member_sync` trigger for the new login).
   4. Redeploy the app with the updated URLs, and drop the retired login only once traffic has drained and neither `APP_DATABASE_URL` nor `AUTH_DATABASE_URL` still uses it.
+
+## Create a parent and its dependent records together
+
+Build the parent first, pass it to each dependent record, and send them in one `apply` call. The batch commits or fails as a whole. This uses the Company and Invoice models above.
+
+```ts
+const company = operations.company.writes.create({ name: "Acme" }, { id: companyId });
+const receipt = await operations.apply({
+  writes: [
+    company,
+    operations.invoice.writes.create(
+      { number: "INV-1", company, status: "draft", amount: "1250.00", currency: "USD" },
+      { id: invoiceId },
+    ),
+  ],
+  mode: "draft",
+  effectiveStart: "2026-01-15",
+  idempotencyKey,
+});
+```
+
+`mode: "draft"` sends the whole batch to Review as one proposal. Omit it to publish directly where the actor may do so. Drafts need the parent before its dependents. Choose the UUIDs and key before the first attempt and reuse them, with the same input, on every retry. Under an authorization policy, the actor needs create and read grants on both models.
 
 ## Typed Drafts & Agent Runs
 

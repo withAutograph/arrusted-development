@@ -2,6 +2,11 @@
 
 Substrate areas where implementation revealed subtle edge cases. Each entry names the area, the specific edge case, and what to watch for in future changes. These are not permission to add compatibility layers or duplicate authorities.
 
+Entries about HC, Vendor, the Gateway, `packages/rust-auth`, `packages/domain-libs`
+and the CSV workspace concern code that is no longer in this repository. They are
+kept as design history. See [contracts](contracts.md) for current behavior and
+[import principles](import-principles.md) for current imports.
+
 ## Shared Vite Configuration Loading
 
 Vite Plus 0.2.2 transpiles workspace `vite.config.ts` files but loads the
@@ -84,6 +89,15 @@ editor) becomes `clear_fields` or `clear_custom_fields` at Save, and clearing a
 cell whose saved value is already empty is no change. An emptied optional text
 cell is therefore cleared rather than saved as `""`. Required fields refuse the
 clear in the cell ("This field can't be cleared.") and in `stageBulkUpdate`.
+
+### Watch: one-off amounts keep currency in a separate field
+
+Use a `number` field and an `iso_currency` field for an invoice total or deal
+value. `money_rate` always carries a period, so it suits salaries and recurring
+prices. Nothing converts or separates currencies when you sum a `number` field.
+Group by the currency field and read the per-currency groups. The aggregate's
+overall `total` mixes them. Field types are immutable, so choose the shape before
+the first migration.
 
 ### Watch: tenant schema operations retire enum options; they do not delete them
 
