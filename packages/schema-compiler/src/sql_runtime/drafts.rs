@@ -2032,14 +2032,16 @@ begin
             model_changes jsonb;
             masks jsonb;
             drop_choices jsonb;
+            metadata_writes jsonb;
             event_id bigint;
             active_schema jsonb;
           begin
             select sr.schema, sr.id, active.schema, jsonb_build_array(p.written_fields, c.written_fields),
               case when jsonb_typeof(c.request_fingerprint::jsonb#>'{revision_input,corrections}')='array'
                 and jsonb_typeof(c.request_fingerprint::jsonb#>'{revision_input,resolutions}')='array'
-              then c.request_fingerprint::jsonb#>'{revision_input,resolutions}' else '[]'::jsonb end
-              into schema_json, event_id, active_schema, masks, drop_choices
+              then c.request_fingerprint::jsonb#>'{revision_input,resolutions}' else '[]'::jsonb end,
+              jsonb_path_query_array(p.request_fingerprint::jsonb, '$.writes[*] ? (@.metadata_patch != null)')
+              into schema_json, event_id, active_schema, masks, drop_choices, metadata_writes
             from change_set c
             join change_set p on p.app_id=c.app_id and p.customer_id=c.customer_id
               and p.id=stored.replaces_change_set_id and p.replaced_by_change_set_id=c.id
@@ -2075,7 +2077,13 @@ begin
                             then (c->>'record_id')::uuid end=a.record_id
                       ) and not exists (
                         select from versions v where v.change_set_id=$4 and v.record_id=a.record_id
-                      ) then a.custom_fields <> '[]'::jsonb or a.many_relations <> '{}'::jsonb or a.metadata <> '{}'::jsonb
+                      ) then exists (
+                        -- The mask below catches authored custom and list fields.
+                        -- Metadata patches are absent from it. Inherited values
+                        -- alone must not suppress the other records' corrections.
+                        select from jsonb_array_elements($11) w where w->>'model_id'=$5->>'id'
+                          and coalesce(w->>'new_record_id',w#>>'{record_key,value}')::uuid=a.record_id
+                      )
                       else b.mask is null
                         or a.custom_fields is distinct from b.custom_fields
                         or a.many_relations is distinct from b.many_relations
@@ -2110,7 +2118,7 @@ begin
                   ), '[]'::jsonb) end from edits
               $compare$,kernel_draft_version_table(model))
               into model_changes using app_id, customer_id, stored.replaces_change_set_id, stored.id, model, masks,
-                active_schema, schema_json, event_id, drop_choices;
+                active_schema, schema_json, event_id, drop_choices, metadata_writes;
               exit compare_versions when model_changes is null;
               changes := changes || model_changes;
             end loop;

@@ -13,7 +13,8 @@ use support::connect_postgres;
 use uuid::Uuid;
 
 macro_rules! install_fixture {
-    () => {{
+    () => { install_fixture!(compiled_schema()) };
+    ($fixture:expr) => {{
         match std::env::var("KERNEL_TEST_DATABASE_URL") {
             Err(std::env::VarError::NotPresent) => {
                 eprintln!("skipping generated draft SQL test: KERNEL_TEST_DATABASE_URL is absent");
@@ -21,7 +22,8 @@ macro_rules! install_fixture {
             }
             Err(error) => panic!("KERNEL_TEST_DATABASE_URL is invalid: {error}"),
             Ok(database_url) => {
-                let manifest = compile_sql_artifact_manifest(&compiled_schema()).unwrap();
+                let fixture = $fixture;
+                let manifest = compile_sql_artifact_manifest(&fixture).unwrap();
                 let bundle = render_sql_artifact_bundle(&manifest);
                 let mut client = connect_postgres(&database_url).expect("connect to PostgreSQL");
                 let schema_name = format!("kernel_drafts_{}", Uuid::new_v4().simple());
@@ -30,7 +32,7 @@ macro_rules! install_fixture {
                         "create schema \"{schema_name}\"; set search_path to \"{schema_name}\"; {bundle}"
                     ))
                     .expect("install generated bundle");
-                let schema_json = serde_json::to_value(&compiled_schema().schema).unwrap();
+                let schema_json = serde_json::to_value(&fixture.schema).unwrap();
                 let revision_id: i64 = client
                     .query_one(
                         "insert into schema_revision(app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at) values('draft_app','tenant_a','fixture',$1,'{}',$1,now()) returning id",
@@ -2534,7 +2536,16 @@ fn approval_skips_peer_comparisons_for_models_without_unique_keys() {
 }
 #[test]
 fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_approval() {
-    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+    let mut fixture = compiled_schema();
+    fixture.schema.models[0].extensions.record_metadata = Some(kernel::RecordMetadataLimits {
+        max_bytes: 512,
+        max_depth: 3,
+        max_keys: 12,
+        max_key_bytes: 32,
+        max_scalar_bytes: 64,
+        max_array_items: 4,
+    });
+    let Some((mut client, schema_name, revision_id)) = install_fixture!(fixture) else {
         return;
     };
     let result = (|| {
@@ -2572,7 +2583,7 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
             Ok::<_, postgres::Error>(response["data"].clone())
         };
 
-        let seed = ids
+        let mut seed: Vec<_> = ids
             .iter()
             .enumerate()
             .map(|(index, id)| {
@@ -2582,6 +2593,8 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
                 })
             })
             .collect();
+        // The dropped record inherits this value. It is not a proposed edit.
+        seed[49]["metadata_patch"] = json!({"set":{"source":"seed"}});
         apply(&mut client, "mainline", seed)?;
 
         let mut proposal: Vec<_> = ids
