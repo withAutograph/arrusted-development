@@ -108,7 +108,7 @@ export function exploreReader(
   };
 }
 
-function titleField(model: DataModel) {
+export function titleField(model: DataModel) {
   const fields = activeFields(model);
   const text = fields.filter((field) => field.type === "text");
   return (
