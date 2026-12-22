@@ -60,7 +60,9 @@ test("human previews create values and retries the exact save payload after an u
   expect(mocks.save.mock.calls[0]).toEqual(mocks.save.mock.calls[1]);
   expect(mocks.preview).toHaveBeenCalledOnce();
   expect(mocks.refresh).toHaveBeenCalledOnce();
-  expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(false);
+  await waitFor(() => {
+    expect(screen.getByLabelText("Effective date").closest("fieldset")?.disabled).toBe(false);
+  });
 });
 test("CSV column mapping previews mapped fields and optional is_unique matchBy without external key", async () => {
   const modelsWithUnique = [
