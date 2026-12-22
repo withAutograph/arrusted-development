@@ -2585,9 +2585,11 @@ fn discard_unavailable_rolls_back_for_links_and_preserves_private_comments() {
         .unwrap();
     f.actor("human");
     let before = stored_work(&mut f);
-    assert_error(
-        &f.work(discard_unavailable(4, json!([]))),
-        "authorization_denied",
+    let blocked = f.work(discard_unavailable(4, json!([])));
+    assert_error(&blocked, "revision_conflict");
+    assert_eq!(
+        blocked["error"]["message"],
+        "Restore access to comments before removing unavailable records."
     );
     assert_eq!(stored_work(&mut f), before);
 

@@ -547,7 +547,7 @@ begin
         and not (visible @> jsonb_build_array(jsonb_build_object('model_id',c.model_id,'record_id',c.record_id)));
       if exists (select 1 from jsonb_each(session->'threads') t where t.value ? 'private_creation'
         and jsonb_build_array(t.value#>>'{anchor,model_id}',t.value#>>'{anchor,record_id}')::text = any(creations)) then
-        raise exception 'authorization_denied: restore access to comments before removing unavailable records';
+        raise exception 'revision_conflict: Restore access to comments before removing unavailable records.';
       end if;
       -- Check links after removing the private entries so links wholly
       -- inside the discarded set do not block recovery. Failure rolls back both.
