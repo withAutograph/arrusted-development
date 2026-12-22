@@ -9,6 +9,7 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { CanvasClient } from "../client";
 import type { CanvasLayout } from "@autograph/work-session-tools/layout";
+import type { CanvasThread } from "../threads";
 import { connectGraceMs, useCanvasSession } from "../use-canvas-session";
 import { guard, ids, memory, num, recording, text, edit } from "./fixture";
 
@@ -435,7 +436,11 @@ describe("useCanvasSession: layout", () => {
 });
 
 /** A creation projection shares the existing memory client's revision. */
-function pendingCreation(recordIds?: string[], unavailable = false) {
+function pendingCreation(
+  recordIds?: string[],
+  threads: Readonly<Record<string, CanvasThread>> = {},
+  unavailable = false,
+) {
   const scenario = memory({ drafts: true, canApprove: false });
   const base = scenario.client;
   const creation: WorkCreation = {
@@ -459,10 +464,11 @@ function pendingCreation(recordIds?: string[], unavailable = false) {
             throw Object.assign(new Error("Creation read refused"), {
               envelope: { code: "authorization_denied" },
             });
-          const header = await base.session.request(input);
+          const header = await base.session.request({ ...input, operation: "get" });
           return {
             ...header,
             creations,
+            threads: { ...header.threads, ...threads },
             ...(unavailable ? { has_unavailable_creations: true } : {}),
           } as WorkSessionResult<R>;
         }
@@ -502,9 +508,30 @@ function pendingCreation(recordIds?: string[], unavailable = false) {
   };
 }
 
+const commentThread = (
+  id: string,
+  anchor: CanvasThread["anchor"],
+  { empty = false, resolved = false } = {},
+): CanvasThread => ({
+  id,
+  anchor,
+  resolved,
+  messages: empty
+    ? []
+    : [
+        {
+          id: id + "-message",
+          actor_id: "person",
+          author_kind: "human",
+          message: "Can we keep this?",
+          created_at: "2026-10-01T12:00:00Z",
+        },
+      ],
+});
+
 describe("useCanvasSession: staged creations", () => {
   test("explains a hidden creation and blocks Save without losing visible edits", async () => {
-    const { client, base, calls, restoreAccess } = pendingCreation([], true);
+    const { client, base, calls, restoreAccess } = pendingCreation([], {}, true);
     await base.session.request({ operation: "stage", ...edit(), changes: [score(ids.ada, "71")] });
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
@@ -520,7 +547,7 @@ describe("useCanvasSession: staged creations", () => {
   });
 
   test("a hidden creation alone never looks like an empty session", async () => {
-    const { client } = pendingCreation([], true);
+    const { client } = pendingCreation([], {}, true);
     const user = userEvent.setup();
     render(<Canvas client={client} sessionId={ids.session} />);
     await user.click(await screen.findByRole("button", { name: "Unsaved changes, Save blocked" }));
@@ -545,6 +572,117 @@ describe("useCanvasSession: staged creations", () => {
     );
     expect(ops(calls, "unstage_create")).toHaveLength(1);
     expect(ops(calls, "save")).toHaveLength(0);
+  });
+
+  test.each([
+    { target: "suggestion", fieldId: null, resolved: false },
+    { target: "row", fieldId: null, resolved: false },
+    { target: "field", fieldId: "f_score", resolved: true },
+  ])(
+    "warns about $target comments before Undo (resolved: $resolved)",
+    async ({ target, fieldId, resolved }) => {
+      const anchor = {
+        model_id: "m_person",
+        record_id: ids.ada,
+        ...(fieldId === null ? {} : { field_id: fieldId }),
+      };
+      const { client, base, calls } = pendingCreation([ids.ada], {
+        discussion: {
+          ...commentThread("discussion", anchor, { resolved, empty: target === "suggestion" }),
+          ...(target === "suggestion"
+            ? {
+                proposal: {
+                  id: "suggestion",
+                  changes: [score(ids.bo, "20")],
+                  actor_id: "person",
+                  author_kind: "human" as const,
+                  author_principal: "person",
+                  created_at: "2026-10-01T12:00:00Z",
+                },
+              }
+            : {}),
+        },
+      });
+      const { revision } = await base.session.request({
+        operation: "get",
+        session_id: ids.session,
+      });
+      const user = userEvent.setup();
+      render(<Canvas client={client} sessionId={ids.session} />);
+      await user.click(await screen.findByRole("button", { name: "Unsaved changes, 1" }));
+      const undo = await screen.findByRole("button", { name: /Undo creation for/u });
+      await user.click(undo);
+      const dialog = screen.getByRole("dialog", { name: /Undo creation of/u });
+      expect(dialog).toHaveTextContent("all comments and suggestions on the record and its fields");
+      expect(ops(calls, "unstage_create")).toHaveLength(0);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(undo).toBeVisible();
+      expect(ops(calls, "unstage_create")).toHaveLength(0);
+
+      await user.click(undo);
+      await user.click(
+        within(screen.getByRole("dialog", { name: /Undo creation of/u })).getByRole("button", {
+          name: "Undo creation",
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("list", { name: "Pending creations" })).toBeNull(),
+      );
+      expect(ops(calls, "unstage_create")).toMatchObject([
+        {
+          model_id: anchor.model_id,
+          record_id: anchor.record_id,
+          expected_revision: revision,
+          discard_comments: true,
+        },
+      ]);
+    },
+  );
+
+  test("undoes immediately when only empty and unrelated threads exist", async () => {
+    const { client, calls } = pendingCreation([ids.ada], {
+      empty: commentThread("empty", { model_id: "m_person", record_id: ids.ada }, { empty: true }),
+      otherModel: commentThread("otherModel", { model_id: "m_project", record_id: ids.ada }),
+      otherRow: commentThread("otherRow", { model_id: "m_person", record_id: ids.bo }),
+      unit: commentThread("unit", { unit_id: "u1", model_id: "m_person" }),
+    });
+    const user = userEvent.setup();
+    render(<Canvas client={client} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, 1" }));
+    await user.click(await screen.findByRole("button", { name: /Undo creation for/u }));
+    expect(screen.queryByRole("dialog", { name: /Undo creation of/u })).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByRole("list", { name: "Pending creations" })).toBeNull(),
+    );
+    expect(ops(calls, "unstage_create")).toHaveLength(1);
+    expect(ops(calls, "unstage_create")[0]).not.toHaveProperty("discard_comments");
+  });
+
+  test("does not retry confirmed Undo when the reviewed revision has changed", async () => {
+    const { client, base, calls } = pendingCreation([ids.ada], {
+      discussion: commentThread("discussion", { model_id: "m_person", record_id: ids.ada }),
+    });
+    const { revision } = await base.session.request({ operation: "get", session_id: ids.session });
+    const user = userEvent.setup();
+    render(<Canvas client={{ ...client, subscribe: () => () => {} }} sessionId={ids.session} />);
+    await user.click(await screen.findByRole("button", { name: "Unsaved changes, 1" }));
+    await user.click(await screen.findByRole("button", { name: /Undo creation for/u }));
+    const dialog = screen.getByRole("dialog", { name: /Undo creation of/u });
+    await base.session.request({
+      operation: "stage",
+      ...edit(),
+      changes: [score(ids.bo, "17")],
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Undo creation" }));
+    await screen.findByText(/session changed while reverting/u);
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Pending creations" })).toBeVisible();
+    expect(ops(calls, "unstage_create")).toMatchObject([
+      {
+        expected_revision: revision,
+        discard_comments: true,
+      },
+    ]);
   });
 
   test("requires another review when access reveals a creation without a revision bump", async () => {

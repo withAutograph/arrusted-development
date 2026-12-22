@@ -537,11 +537,11 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     label: "Undoing a pending creation",
     capability: proposal,
     description:
-      "Undo one creation you staged, using the latest observed session revision. The kernel preserves other authors' work and checks pending links.",
-    inputSchema: guarded({ model: schema.model, record_id: schema.recordId }, [
-      "model",
-      "record_id",
-    ]),
+      "Undo one creation you staged, using the latest observed session revision. Warn before discarding comments and set discard_comments only with explicit permission. Human replies and pending links are protected.",
+    inputSchema: guarded(
+      { model: schema.model, record_id: schema.recordId, discard_comments: { type: "boolean" } },
+      ["model", "record_id"],
+    ),
   },
   {
     id: "unstage",
@@ -1534,6 +1534,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
       case "unstage_create":
         return await work.request({
           operation: "unstage_create",
+          ...(args.discard_comments === true ? { discard_comments: true as const } : {}),
           ...guard(),
           model_id: labels.model(text(args, "model")).id,
           record_id: text(args, "record_id"),

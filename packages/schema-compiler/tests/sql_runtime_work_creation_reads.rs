@@ -2380,3 +2380,158 @@ fn creation_warning_tracks_access_without_disclosing_hidden_rows() {
     assert_ok(&result);
     assert!(result["data"].get("has_unavailable_creations").is_none());
 }
+
+fn creation_thread_request() -> Value {
+    json!({"operation":"thread_open","expected_revision":2,"thread_id":"new-score",
+        "request_id":"open","anchor":{"model_id":"item","record_id":NEW,"field_id":"score"}})
+}
+
+fn comment_on_creation(f: &mut Fixture) -> Value {
+    let open = creation_thread_request();
+    assert_ok(&f.work(open.clone()));
+    let reply = json!({"operation":"thread_reply","expected_revision":3,
+        "thread_id":"new-score","request_id":"reply","message":"Check this score"});
+    assert_ok(&f.work(reply.clone()));
+    assert_ok(&f.work(open));
+    reply
+}
+
+#[test]
+fn private_record_discussion_moves_to_review_on_save() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    let reply = comment_on_creation(&mut f);
+    for overlay in [false, true] {
+        let read = f.work(json!({"operation":"get","overlay":overlay}));
+        assert_ok(&read);
+        let thread = &read["data"]["threads"]["new-score"];
+        assert_eq!(thread["anchor"]["record_id"], NEW);
+        assert!(thread["anchor"].get("gone").is_none());
+        assert!(thread.get("private_creation").is_none());
+    }
+    let saved = f.work(save_creations_request(4, "save"));
+    assert_ok(&saved);
+    let id = &saved["data"]["change_set"]["id"];
+    let review = f.call(
+        "kernel_draft_threads",
+        json!({"app_id":APP,"customer_id":CUSTOMER,"operation":"get","change_set_id":id}),
+    );
+    assert_ok(&review);
+    assert_eq!(
+        review["data"]["threads"]["new-score"]["anchor"]["record_id"],
+        NEW
+    );
+    let pending = f.work(json!({"operation":"get"}));
+    assert_ok(&pending);
+    assert_eq!(pending["data"]["threads"], json!({}));
+    assert_error(&f.work(reply), "record_target_missing");
+    f.approve_saved(&saved);
+    let published = f.work(json!({"operation":"get"}));
+    assert_ok(&published);
+    assert_eq!(
+        published["data"]["threads"]["new-score"]["anchor"]["record_id"],
+        NEW
+    );
+}
+
+#[test]
+fn private_record_discussion_requires_confirmation_and_never_follows_reused_ids() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    comment_on_creation(&mut f);
+    let mut undo = undo_creation_request(NEW, 4, "undo");
+    assert_error(&f.work(undo.clone()), "revision_conflict");
+    undo["discard_comments"] = json!(true);
+    assert_ok(&f.work(undo.clone()));
+    assert_ok(&f.work(undo));
+    assert_ok(&f.work(stage_create_request(NEW, fields("human", "31"), 5, "again")));
+    let mut reopen = creation_thread_request();
+    assert_error(&f.work(reopen.clone()), "revision_conflict");
+    reopen["expected_revision"] = json!(6);
+    reopen["request_id"] = json!("another-open");
+    assert_error(&f.work(reopen.clone()), "revision_conflict");
+    let read = f.work(json!({"operation":"get"}));
+    assert_ok(&read);
+    assert_eq!(read["data"]["threads"], json!({}));
+    reopen["thread_id"] = json!("another-thread");
+    assert_ok(&f.work(reopen));
+    assert_error(&f.work(creation_thread_request()), "revision_conflict");
+}
+
+#[test]
+fn private_record_discussion_rechecks_field_visibility_for_read_reply_retry_and_undo() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    let reply = comment_on_creation(&mut f);
+    f.client.batch_execute("reset session authorization; update kernel_actor_membership set role='reader' where actor_id='human'").unwrap();
+    f.actor("human");
+    let header = f.work(json!({"operation":"get","overlay":false}));
+    assert_ok(&header);
+    assert_eq!(header["data"]["threads"], json!({}));
+    assert_error(&f.work(reply.clone()), "record_target_missing");
+    let mut fresh = reply;
+    fresh["request_id"] = json!("later");
+    fresh["expected_revision"] = json!(4);
+    assert_error(&f.work(fresh), "record_target_missing");
+    let mut undo = undo_creation_request(NEW, 4, "undo");
+    undo["discard_comments"] = json!(true);
+    assert_error(&f.work(undo), "authorization_denied");
+}
+
+#[test]
+fn private_record_discussion_preserves_human_replies_on_agent_undo() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    f.actor("agent");
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    f.actor("human");
+    comment_on_creation(&mut f);
+    f.actor("agent");
+    let mut undo = undo_creation_request(NEW, 4, "undo");
+    undo["discard_comments"] = json!(true);
+    assert_error(&f.work(undo), "authorization_denied");
+}
+
+#[test]
+fn private_record_discussion_requires_confirmation_for_a_suggestion_without_messages() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    assert_ok(&f.work(stage_create_request(
+        NEW,
+        fields("human", "7"),
+        1,
+        "create-row",
+    )));
+    assert_ok(&f.work(creation_thread_request()));
+    assert_ok(&f.work(json!({"operation":"propose","thread_id":"new-score","expected_revision":3,"request_id":"proposal",
+        "changes":[{"model_id":"item","record_id":RECORD,"field_id":"score","value":{"type":"number","value":"18"}}]})));
+    let mut undo = undo_creation_request(NEW, 4, "undo");
+    assert_error(&f.work(undo.clone()), "revision_conflict");
+    undo["discard_comments"] = json!(true);
+    assert_ok(&f.work(undo));
+}

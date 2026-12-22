@@ -135,13 +135,13 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
         return;
     };
     assert_ok(&f.create());
-    assert_ok(&f.work(json!({"operation":"thread_open","thread_id":"t","anchor":{},"expected_revision":1,"request_id":"open"})));
     connect(&mut f, "first");
     let new = uuid::Uuid::new_v4().to_string();
     assert_ok(&f.work(
         json!({"operation":"stage_create","model_id":"item","record_id":new,
-        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":2}),
+        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},"request_id":"new","expected_revision":1}),
     ));
+    assert_ok(&f.work(json!({"operation":"thread_open","thread_id":"t","anchor":{"model_id":"item","record_id":new},"expected_revision":2,"request_id":"open"})));
     assert_ok(&f.work(json!({"operation":"stage","note":"Link new item","changes":[{"model_id":"item","record_id":RECORD,
         "field_id":"parent","value":{"type":"relation","value":{"type":"record_id","value":new}}}]})));
     connect(&mut f, "second");
@@ -155,6 +155,9 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
     assert_ok(&f.work(json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,"expected_revision":6,"request_id":"del2"})));
     let saved = f.work(submit(7));
     assert_ok(&saved);
+    let session = f.work(json!({"operation":"get"}));
+    assert_ok(&session);
+    assert_eq!(session["data"]["threads"], json!({}));
     let id = saved["data"]["change_set_id"].as_i64().unwrap();
     assert_error(
         &f.call(
@@ -174,6 +177,35 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
         "kernel_approve_draft_change_set",
         json!({"app_id":APP,"customer_id":CUSTOMER,"change_set_id":id}),
     ));
+    let session = f.work(json!({"operation":"get"}));
+    assert_ok(&session);
+    assert_eq!(session["data"]["threads"]["t"]["anchor"]["record_id"], new);
+
+    // A later human Save must not forward the original private conversation.
+    assert_ok(&f.work(
+        json!({"operation":"thread_reply","thread_id":"t","message":"Private follow-up",
+        "expected_revision":session["data"]["revision"],"request_id":"follow-up"}),
+    ));
+    let edit = f.work(
+        json!({"operation":"stage","changes":[{"model_id":"item","record_id":new,
+        "field_id":"score","value":{"type":"number","value":"8"}}]}),
+    );
+    assert_ok(&edit);
+    let later = f.work(json!({"operation":"save","expected_revision":edit["data"]["revision"],"request_id":"later"}));
+    assert_ok(&later);
+    let review = f.call(
+        "kernel_draft_threads",
+        json!({"operation":"get","app_id":APP,"customer_id":CUSTOMER,
+        "change_set_id":later["data"]["change_set"]["id"]}),
+    );
+    assert_ok(&review);
+    assert_eq!(review["data"]["threads"], json!({}));
+    let reopened = f.work(json!({"operation":"get"}));
+    assert_ok(&reopened);
+    assert_eq!(
+        reopened["data"]["threads"]["t"]["messages"][0]["message"],
+        "Private follow-up"
+    );
     assert_submission_run(&mut f, id);
 }
 
