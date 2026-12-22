@@ -1560,8 +1560,9 @@ begin
   if jsonb_typeof(inputs) is distinct from 'array' or jsonb_array_length(inputs)=0
      or exists (select 1 from jsonb_array_elements(inputs) w
        where (w->>'new_record_id' is null and (w#>>'{record_key,type}') is distinct from 'record_id')
+          or coalesce(w->>'effective_start','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
      ) or jsonb_path_exists(inputs || patches,'$.** ? (@.type == "lookup_or_create")') then
-    perform kernel_draft_fail('draft_status_conflict','Cannot identify the original records for correction. The draft is unchanged.');
+    perform kernel_draft_fail('draft_status_conflict','Corrections require explicit record IDs, fixed dates and resolved lookups. The draft is unchanged.');
   end if;
   if not coalesce((kernel_policy_change_set_authorize(original.app_id, original.customer_id, original.id, 'approve')->>'allowed')::boolean,false) then
     perform kernel_draft_fail('authorization_denied','Correcting this draft requires approval access');

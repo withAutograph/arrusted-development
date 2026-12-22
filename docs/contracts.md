@@ -1799,7 +1799,8 @@ typed values or JSON null to clear. Other writes and the change type
 carry forward. Notes stay on the original proposal under its original access
 rules because the replacement may have different readers. Omit `notes` and
 `change_type_id`. Use `update_notes` to add notes to the replacement.
-The original writes must have explicit record IDs. Neither the original nor
+The original writes must have explicit record IDs and fixed `YYYY-MM-DD` dates.
+Neither the original nor
 the corrections may use `lookup_or_create`.
 
 A publication or reversal affecting any proposed record after submission

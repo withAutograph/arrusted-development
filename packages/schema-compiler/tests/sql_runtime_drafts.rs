@@ -2766,6 +2766,14 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
             Ok::<(), postgres::Error>(())
         };
 
+        let mut relative = proposal.clone();
+        relative[0]["effective_start"] = json!("today");
+        let relative_id = apply(&mut client, "draft", relative)?;
+        let dated = correction_request(relative_id, "relative-date");
+        let denied = call_sql!(client, "kernel_replace_draft_change_set", dated)?;
+        assert_eq!(denied["error"]["code"], "draft_status_conflict", "{denied}");
+        assert_pending(&mut client, relative_id, "relative-date")?;
+
         let mut paired = proposal.clone();
         paired[1]["values"] = Value::Null;
         paired[1]["clear_fields"] = json!(["score"]);
