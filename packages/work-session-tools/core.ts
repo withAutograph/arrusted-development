@@ -42,7 +42,7 @@ import {
   type CanvasUnit,
 } from "./layout";
 import * as schema from "./schemas";
-import { mapImportCsv } from "./import/csv";
+import { mapImportCsv, maxImportRows } from "./import/csv";
 import { prepareRecordImport } from "./records";
 
 export type WorkSessionToolId =
@@ -445,7 +445,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
         rows: {
           type: "array",
           minItems: 1,
-          maxItems: 100,
+          maxItems: maxImportRows,
           items: schema.object(
             {
               values: { type: "object", additionalProperties: schema.cellValue },
@@ -461,8 +461,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     id: "import_csv",
     label: "Preparing a CSV import",
     capability: proposal,
-    description:
-      "Map CSV headings to model column headers/ids, optionally passing match_by (an is_unique field) for repeat-import matching. Empty cells leave existing values unchanged; duplicate match_by values within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. For manual transfer, the person can preview and save via Add records or import CSV → Claude proposal. Up to 100 rows and 512 KiB.",
+    description: `Map CSV headings to model column headers/ids, optionally passing match_by (an is_unique field) for repeat-import matching. Empty cells leave existing values unchanged; duplicate match_by values within a file are refused. Returns a human-review JSON proposal only: no records or session drafts are persisted. For manual transfer, the person can preview and save via Add records or import CSV → Claude proposal. Up to ${maxImportRows} rows and 512 KiB.`,
     inputSchema: editing(
       {
         model: schema.model,

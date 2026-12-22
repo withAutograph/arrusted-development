@@ -946,24 +946,28 @@ test("checks generated write request limits before opening a database transactio
     authorize,
     transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
   });
-  const writes = Array.from({ length: 101 }, (_, index) =>
-    ops.asset.writes.create({ title: `Boundary asset ${index}` }),
-  );
+  const owner = ops.employee.writes.create({ name: "Boundary owner" });
+  const writes = [
+    owner,
+    ...Array.from({ length: 500 }, (_, index) =>
+      ops.asset.writes.create({ title: `Boundary asset ${index}`, owner }),
+    ),
+  ];
   await expect(
-    ops.apply({ ...options("at-limit"), writes: writes.slice(0, 100) }),
+    ops.apply({ ...options("at-limit"), writes: writes.slice(0, 500) }),
   ).resolves.toEqual(receipt);
   expect(call.mock.calls.map(([operation]) => operation)).toEqual([
     "kernel_read_active_schema_revision",
     "kernel_apply_change_set",
   ]);
-  expect(call.mock.calls[1]?.[1].writes).toHaveLength(100);
+  expect(call.mock.calls[1]?.[1].writes).toHaveLength(500);
   call.mockClear();
   authorize.mockClear();
 
   const keyError = "idempotencyKey must be a non-empty string";
   const writesError = "writes must be a non-empty array";
   for (const [request, message] of [
-    [{ ...options("over-limit"), writes }, "requested 101 writes, exceeding the limit of 100"],
+    [{ ...options("over-limit"), writes }, "requested 501 writes, exceeding the limit of 500"],
     [{ effectiveStart: asOf, writes }, keyError],
     [{ ...options("   "), writes }, keyError],
     [{ ...options("missing-writes") }, writesError],

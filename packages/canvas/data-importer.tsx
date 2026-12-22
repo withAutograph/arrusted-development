@@ -5,6 +5,7 @@ import { Badge, Button, cx } from "@autograph/components";
 import type { DataModel } from "@autograph/generated-app-runtime/data";
 import {
   maxImportBytes,
+  maxImportRows,
   readImportCsv,
   type SavedImportMapping,
 } from "@autograph/work-session-tools/import";
@@ -843,8 +844,8 @@ export function DataImporter({
               : "Choose a CSV file"}
           </span>
           <span className="mt-1 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-            Up to 100 rows / 512 KiB · Blank cells are omitted (existing values stay unchanged on
-            updates)
+            Up to {maxImportRows} rows / 512 KiB · Blank cells are omitted (existing values stay
+            unchanged on updates)
           </span>
         </label>
       </div>

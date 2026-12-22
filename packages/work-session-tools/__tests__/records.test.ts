@@ -268,7 +268,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined]);
   });
 
-  test("refuses legacy externalKey, non-unique matchBy, duplicate and empty match values, duplicate destinations, malformed dates, oversized imports", () => {
+  test("refuses legacy externalKey, non-unique matchBy, duplicate and empty match values, duplicate destinations and malformed dates", () => {
     expect(() =>
       prepareRecordImport(uniqueDefinition, {
         ...input,
@@ -297,11 +297,15 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       }),
     ).toThrow(/empty/i);
     expect(() => mapImportCsv("one,two\na,b", { one: "owner", two: "owner" })).toThrow(/only once/);
-    expect(() => readImportCsv("name\n" + "Jane\n".repeat(101))).toThrow();
     expect(() => prepareRecordImport(definition, { ...input, asOf: "2026-02-30" })).toThrow();
     expect(() =>
       prepareRecordImport(definition, { ...input, rows: [{ values: { Owner: "a", owner: "b" } }] }),
     ).toThrow(/more than once/);
+  });
+  test("accepts 500 CSV rows and refuses 501", () => {
+    const csv = "name\n" + "Jane\n".repeat(500);
+    expect(readImportCsv(csv).rows).toHaveLength(500);
+    expect(() => readImportCsv(csv + "Joe\n")).toThrow(/500/);
   });
   test("preview and apply share writes, actor and reviewed schema; input never supplies trusted scope", async () => {
     const fake = fakeContext(({ operation }) =>

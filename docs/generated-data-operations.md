@@ -610,7 +610,8 @@ target model's `get` operation.
 - `count` and `countBy` build count metrics through the same SQL aggregate path.
   Group, bin, and metric fields participate in field authorization, and row
   grants filter before aggregation. Denied fields fail the whole query.
-- At most 100 atomic writes and a 1 MiB serialized write payload.
+- A single atomic submission accepts at most 500 writes and a 1 MiB serialized
+  write payload. Each related record creation counts toward the same limit.
 - Shared PostgreSQL contexts use 10-second statement and five-second lock
   timeouts. Offset pages are deterministic for a stable dataset, not snapshots
   across separate concurrent requests.

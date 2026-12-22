@@ -5,7 +5,7 @@
 Starter `app/` and downstream apps import CSV and integration ingestion primitives
 from the public `arrusted` package rather than private `@autograph/*` workspaces:
 
-- **`arrusted/import`** (universal pure TS): `readImportCsv` (up to 100 rows /
+- **`arrusted/import`** (universal pure TS): `readImportCsv` (up to 500 rows /
   512 KiB), `ImportMapping`, `suggestImportMapping` (2-pass bidirectional
   unambiguous header auto-match, create-only `matchBy: undefined` by default),
   `applyImportMapping` (explicit user enum overrides + unambiguous enum matching,
@@ -17,7 +17,10 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   `WorkSessionToolInputError`, `previewMappedImport` (validates request bounds
   before querying, resolves non-UUID scalar relation text lookups, generates or
   validates `requestId`, and runs canonical dry-run validation), and
-  `importRecords()` for one-off sends. Preview batches unique text
+  `importRecords()` for one-off sends. Mapped imports accept up to 500 rows.
+  The 768 KiB limit on prepared input still applies. Version reads use pages
+  of at most 100 IDs. Save submits the entire preview in one atomic operation
+  and never splits a large request automatically. Preview batches unique text
   keys for import targets and related records in bounded reads of the caller's
   authorized records at the import effective date. Preview uses exact lookups
   capped at two matches for nonunique relation fields and keys whose batches

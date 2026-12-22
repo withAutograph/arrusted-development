@@ -16,7 +16,7 @@ export type ImportRecordsInput = {
   table: string;
   /** Logical source identifier (e.g. `"stripe_customers"`, `"monthly_payroll_csv"`). */
   source: string;
-  /** Raw source records (1..100 per batch). */
+  /** Raw source records, up to maxImportRows per submission. */
   records: readonly Record<string, unknown>[];
   /** Saved or proposed `ImportMapping` for `table`. */
   mapping: ImportMapping;
