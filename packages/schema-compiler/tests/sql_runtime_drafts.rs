@@ -1088,7 +1088,10 @@ fn draft_record_events_find_later_publications_and_reversals() {
             json!([update(company, "2026-07-01", "July company")]),
         )?;
         let first_event = ("updated".to_owned(), first);
-        assert_eq!(events(&mut client, company)?, [first_event.clone()]);
+        assert_eq!(
+            events(&mut client, company)?,
+            std::slice::from_ref(&first_event)
+        );
         let second = apply(
             &mut client,
             "mainline",
