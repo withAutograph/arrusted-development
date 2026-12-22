@@ -5,7 +5,7 @@
  * One authorization server (the realm's Better Auth at `<origin>/api/auth`)
  * issues every token, of two kinds. An MCP agent's token (item 3b) is for an
  * app's MCP route, `<origin>/<appId>/api/mcp`, with scope `work_session` and
- * optional scopes for submitting and approving drafts. The
+ * optional scopes for submitting, revising and approving drafts. The
  * canvas in a chat (item 5b) acts as the person on its own device sign-in:
  * one static public client, `autograph-canvas`, whose token is for the app's
  * canvas API, `<origin>/<appId>/api/canvas`, with scope `canvas`. Neither
@@ -20,10 +20,13 @@ export const AGENT_DRAFT_SUBMISSION_SCOPE = "work_session_submit";
 export const AGENT_WHOLE_SESSION_SUBMISSION_SCOPE = "work_session_delegate_submit_all";
 /** Opt-in permission to approve a specific draft on instruction. */
 export const AGENT_DRAFT_APPROVAL_SCOPE = "work_session_delegate_approve";
+/** Opt-in permission to revise a specific pending draft on instruction. */
+export const AGENT_DRAFT_REVISION_SCOPE = "work_session_delegate_revise";
 export const AGENT_OPTIONAL_SCOPES = [
   AGENT_DRAFT_SUBMISSION_SCOPE,
   AGENT_WHOLE_SESSION_SUBMISSION_SCOPE,
   AGENT_DRAFT_APPROVAL_SCOPE,
+  AGENT_DRAFT_REVISION_SCOPE,
 ] as const;
 /** `offline_access` only asks for a refresh token. */
 export const AGENT_GRANT_SCOPES = [AGENT_GRANT_SCOPE, "offline_access"] as const;

@@ -173,12 +173,15 @@ export const canvas = createCanvasHost({
             canInspectDraft: true,
             canSubmitDraft: result.grant.canSubmitDraft === true,
             canSubmitWholeSession: result.grant.canSubmitWholeSession === true,
+            canReviseDraft: result.grant.canReviseDraft === true,
             canApproveDraft: result.grant.canApproveDraft === true,
             actorId: result.grant.actor.actorId,
             organizationId: result.grant.organizationId,
           },
           recheck: async (capability) => {
             const grant = await getIdentity().grant(result.token, "work_session");
+            if (capability === "drafts.revise" && !grant.canReviseDraft)
+              throw new Error("authorization_denied: draft revision permission was removed");
             if (capability === "drafts.approve" && !grant.canApproveDraft)
               throw new Error("authorization_denied: draft approval permission was removed");
             if (capability === "work_session.submit_all" && !grant.canSubmitWholeSession)

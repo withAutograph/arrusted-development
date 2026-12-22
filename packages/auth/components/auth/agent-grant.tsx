@@ -27,6 +27,7 @@ type GrantContext = {
   requestsDraftSubmission: boolean;
   requestsWholeSessionSubmission: boolean;
   requestsDraftApproval: boolean;
+  requestsDraftRevision: boolean;
 };
 
 export type AgentGrantStep = "organization" | "consent";
@@ -187,9 +188,14 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                   {context.requestsDraftApproval ? (
                     <li>Approve and apply any draft you can approve</li>
                   ) : null}
+                  {context.requestsDraftRevision ? (
+                    <li>Revise the specific pending draft you name and leave it in Review</li>
+                  ) : null}
                 </ul>
               </div>
-              {context.requestsWholeSessionSubmission || context.requestsDraftApproval ? (
+              {context.requestsWholeSessionSubmission ||
+              context.requestsDraftApproval ||
+              context.requestsDraftRevision ? (
                 <p className="text-sm">
                   Only allow an agent you trust. It decides when your instructions call for these
                   actions. Arrusted checks your permissions but won’t ask you again for each action.
@@ -199,6 +205,7 @@ export function AgentGrantPage({ step }: { step: AgentGrantStep }) {
                 <p className="font-medium">It may not</p>
                 <ul className="list-disc pl-5">
                   {!context.requestsDraftApproval ? <li>Approve drafts</li> : null}
+                  {!context.requestsDraftRevision ? <li>Revise saved drafts</li> : null}
                   {AGENT_GRANT_DENIED.map((item) => (
                     <li key={item}>{item}</li>
                   ))}

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import {
   createDataClient,
+  getDraftCorrectionConflicts,
   type DataContext,
   type DataDefinition,
   type WorkTarget,
@@ -20,6 +21,7 @@ import { maxImportBytes, maxImportRows } from "./import/csv";
 export type InstructedAction =
   | { kind: "submit_all" }
   | { kind: "approve"; draftId: number }
+  | { kind: "revise"; draftId: number }
   | { kind: "inspect" };
 
 /** An already verified agent: the route authenticates the user before building this. */
@@ -38,6 +40,8 @@ export type WorkSessionMcpInput = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  /** Expose revision only on a verified connection explicitly allowed to revise drafts. */
+  canReviseDraft?: boolean;
   /** The turn context enforces the person's current draft read access. */
   canInspectDraft?: boolean;
   /** Opens the platform agent context for one turn (one turn per tool call). */
@@ -92,6 +96,81 @@ const openCanvasInput = z.object({
     .describe("The session to show: its session_id, or its title."),
 });
 
+const reviseDraftInput = z.strictObject({
+  change_set_id: z.number().int().positive().describe("Exact saved draft ID named by the person."),
+  request_key: z
+    .string()
+    .refine((key) => key.trim().length > 0, "Choose a nonblank request key.")
+    .describe(
+      "Unique key for this revision. Retain it and replay the exact request after a lost reply.",
+    ),
+  corrections: z
+    .array(
+      z.strictObject({
+        modelId: z.string().min(1).describe("model_id from the draft diff."),
+        recordId: z.guid().describe("record_id from the draft diff."),
+        effectiveStart: z.iso.date().describe("effective_start from the draft diff."),
+        values: z
+          .record(z.string().min(1), z.unknown())
+          .describe(
+            "Corrected values keyed by existing proposed field_id. Use null to clear an optional field.",
+          ),
+      }),
+    )
+    .describe(
+      "Field corrections to the original proposal. Use [] to resolve conflicts without field edits.",
+    ),
+  resolutions: z
+    .array(
+      z.strictObject({
+        modelId: z.string().min(1),
+        recordId: z.guid(),
+        observedOrder: z.number().int().positive(),
+        choice: z.enum(["keep", "drop"]),
+      }),
+    )
+    .optional()
+    .describe(
+      "Copy each conflict's modelId, recordId and observedOrder. Choose keep to retain the proposed changes with your corrections, or drop to exclude that record's proposed changes.",
+    ),
+});
+
+function draftRevisionError(error: unknown) {
+  const { code } = toolError(error).error;
+  const copy: Record<string, string> = {
+    authorization_denied: "The connection cannot revise this draft with the current permissions.",
+    record_target_missing: "The requested draft or a record in it is unavailable.",
+    draft_status_conflict: "The exact draft cannot be revised. Check its current status in Review.",
+    contract_validation_failed:
+      "Use the original proposal's model, record, date and field IDs. Supply each correction or conflict choice once and retain at least one proposed change.",
+    idempotency_conflict:
+      "This request key was used for a different request. A retry must match the original request.",
+    stale_draft: "The draft has changed records. Check the current proposal in Review.",
+  };
+  const conflicts = getDraftCorrectionConflicts(error);
+  const failure = Object.hasOwn(copy, code)
+    ? { code, message: copy[code] }
+    : { code: "tool_failed", message: "The requested draft could not be revised." };
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(
+          conflicts.length === 0
+            ? failure
+            : {
+                code,
+                message:
+                  "Keep your corrections, request key and choices for other records. Use the person's instructions on which changed records to keep or drop. Ask for any missing choices, then retry with the latest observed orders.",
+                conflicts,
+              },
+        ),
+      },
+    ],
+  };
+}
+
 const openImporterInput = z.object({
   model: z.string().min(1).max(200).describe("Target table id or name to import records into."),
   as_of: z.iso.date().optional().describe("Effective date (YYYY-MM-DD). Defaults to today."),
@@ -144,6 +223,9 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
         WORK_SESSION_MCP_INSTRUCTIONS,
         input.canInspectDraft === true
           ? "When asked what a specific saved draft would change, call inspect_draft with its exact change_set_id."
+          : "",
+        input.canReviseDraft === true
+          ? "Use revise_draft only when instructed to correct the exact saved draft. If it returns conflicts, retain your corrections and request_key and resolve them using the person's keep or drop choices. Use the returned Review link for current status."
           : "",
         showsCanvas ? OPEN_CANVAS_INSTRUCTION : WEB_IMPORT_INSTRUCTION,
         input.canvas && !showsCanvas ? "Call open_canvas for a web link to the session." : "",
@@ -340,6 +422,56 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             isError: true,
             content: [{ type: "text", text: JSON.stringify(toolError(error).error) }],
           };
+        }
+      },
+    );
+  }
+  if (input.canReviseDraft === true) {
+    server.registerTool(
+      "revise_draft",
+      {
+        title: "Revise one saved draft",
+        description:
+          "On the person's instruction, correct fields in this exact saved draft and submit its replacement for Review. The replacement requires its own decision. After a lost reply, retry the exact original request with the same request_key.",
+        inputSchema: reviseDraftInput,
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      },
+      async ({ change_set_id, request_key, corrections, resolutions }) => {
+        try {
+          const client = createDataClient(
+            input.definition,
+            input.contextForTurn(randomUUID(), { kind: "revise", draftId: change_set_id }),
+          );
+          const result = await client.drafts.replace(change_set_id, {
+            idempotencyKey: request_key,
+            corrections,
+            ...(resolutions === undefined ? {} : { resolutions }),
+          });
+          const receipt = {
+            change_set_id: result.id,
+            discarded_change_set_id: result.discarded_change_set_id,
+            outcome: "submitted",
+            request_key,
+          };
+          let reviewUrl: string | undefined;
+          try {
+            reviewUrl = input.canvas?.reviewLink?.(result.id);
+          } catch {
+            // A host link error must not hide a successful write.
+          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  ...receipt,
+                  ...(reviewUrl === undefined ? {} : { review_url: reviewUrl }),
+                }),
+              },
+            ],
+          };
+        } catch (error) {
+          return draftRevisionError(error);
         }
       },
     );
