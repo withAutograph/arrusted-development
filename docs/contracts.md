@@ -2373,7 +2373,8 @@ before acting on it. The connected person must still be able to read it,
 and the host can restrict that access. Inspection requires neither submission
 nor approval authority. It does not follow a replacement, read a private
 working buffer or include discussions. Check the current proposal separately
-if the original was replaced. The starter enables inspection. Custom hosts
+if the original was replaced. In the starter, inspection is part of standard
+work-session read access, including for existing connections. Custom hosts
 can set `grant.canInspectDraft` in `createCanvasAgentSession` when their
 `recheck` callback returns the current roles for `drafts.diff`. Leave it
 unset if the callback only verifies the connection.

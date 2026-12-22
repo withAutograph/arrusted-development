@@ -54,7 +54,9 @@ describe("agent grant consent page", () => {
     expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(
       false,
     );
-    expect(screen.getByText("Inspect saved drafts you can read in Review")).toBeTruthy();
+    expect(
+      screen.getByText("Inspect saved drafts you can read in Review if the app allows it"),
+    ).toBeTruthy();
     expect(screen.getByText("Approve drafts")).toBeTruthy();
     expect(screen.getByText("Write records directly")).toBeTruthy();
     expect(screen.queryByText(/Submit its own staged changes/u)).toBeNull();
