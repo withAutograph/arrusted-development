@@ -1699,10 +1699,17 @@ decision available to retry.
 
 ### Draft threads
 
-A Save copies the session's open threads onto
+A human Save copies the session's eligible open threads onto
 the new change set in the same transaction, in the session's thread shape, so
 the workspace reads the discussion of every sent change. Resolved threads and
 thread proposals stay in the session, and the session keeps its threads.
+
+A session discussion can target a visible unsaved row or field. On Save or
+agent submission, the session hides that discussion until the original draft
+is approved. It cannot follow another creation with the same ID. An agent
+submission never copies private session discussions into Review. After approval,
+the original session thread and replies to it stay private on later Saves.
+Start a new thread to include a comment with a later proposal.
 
 `kernel_draft_threads(request)` reads and answers them. `get` takes
 `change_set_id` and returns `{id, status, actor_id, notes, discard_reason, entry_notes,
@@ -2328,7 +2335,11 @@ restorable link still needs it.
 Check `read_creations` alongside `read_entries` and `read_deletions`
 when resuming. A creation receipt identifies the original operation even if
 someone later used Undo. Use `unstage_create` with the current revision to
-remove a pending creation. A person can inspect all changes and Save from
+remove a pending creation. Undo also removes its discussions. If they contain
+messages or a proposal, warn the person first and pass `discard_comments: true` only with
+their agreement at that revision. Agents cannot remove a person's replies.
+Discarded thread IDs cannot be reused in that session.
+A person can inspect all changes and Save from
 Unsaved changes in Canvas.
 
 For a recovery check, the human owner requests `get` with `overlay: false`

@@ -8,6 +8,7 @@ import type {
 import { Button, Modal, Tag, cx, focusRing, useToast } from "@autograph/components";
 import { Undo } from "@autograph/icons";
 import type { CanvasClient } from "./client";
+import { threadAnchor } from "./comment-mode";
 import { relationKey } from "./record-values";
 import { ImpactStrip } from "./impact-strip";
 import { Provenance, replacedYours, ruleNote } from "./provenance";
@@ -44,7 +45,16 @@ export function entryProblem(entry: WorkChange): string | null {
 }
 
 /** What the confirmation shows. */
-type Confirming = { kind: "turn"; group: StagedGroup; number: number } | { kind: "agent" };
+type Confirming =
+  | { kind: "turn"; group: StagedGroup; number: number }
+  | { kind: "agent" }
+  | {
+      kind: "creation";
+      creation: WorkCreation;
+      record: string;
+      sessionId: string;
+      revision: number;
+    };
 
 /** An entry's cell, as a key. */
 export const entryKey = (entry: WorkTarget) =>
@@ -369,7 +379,15 @@ export function StagedLog(props: {
     confirming !== null &&
     (confirming.kind === "turn"
       ? !protectedTurns.has(confirming.group.turn_id ?? undefined)
-      : canDiscardAgent);
+      : confirming.kind === "agent"
+        ? canDiscardAgent
+        : confirming.sessionId === session.session?.id &&
+          confirming.revision === session.revision &&
+          creations.some(
+            (creation) =>
+              creation.model_id === confirming.creation.model_id &&
+              creation.record_id === confirming.creation.record_id,
+          ));
   if (confirming !== null && !canConfirm) setConfirming(null);
   const groups = useMemo(() => {
     let turns = 0;
@@ -395,8 +413,34 @@ export function StagedLog(props: {
       setBusy(false);
     }
   };
+  const undoCreation = (creation: WorkCreation, record: string) => {
+    const sessionId = session.session?.id;
+    const revision = session.revision;
+    if (sessionId === undefined || revision === null) return;
+    const hasComments = session.threads.some((thread) => {
+      const anchor = threadAnchor(thread);
+      return (
+        (thread.messages.length > 0 || thread.proposal !== undefined) &&
+        anchor.model_id === creation.model_id &&
+        anchor.record_id === creation.record_id
+      );
+    });
+    if (hasComments) setConfirming({ kind: "creation", creation, record, sessionId, revision });
+    else void run(() => session.undoCreation(creation), "Undid the new record");
+  };
   const confirm = async () => {
     if (confirming === null || !canConfirm) return;
+    if (confirming.kind === "creation") {
+      setConfirming(null);
+      await run(
+        () =>
+          session.undoCreation(confirming.creation, {
+            discardCommentsAtRevision: confirming.revision,
+          }),
+        "Undid the new record",
+      );
+      return;
+    }
     const outcome =
       confirming.kind === "turn"
         ? await run(
@@ -544,24 +588,20 @@ export function StagedLog(props: {
                 {creations.map((creation) => {
                   const { model_id, record_id } = creation;
                   const model = names.labels.modelLabel(model_id);
-                  const record = names.recordName(creation);
+                  const name = names.recordName(creation);
+                  const record = name === model ? "New " + model : name;
                   return (
                     <StagedRecord
                       key={JSON.stringify([model_id, record_id])}
                       change={creation}
                       linkedFrom={linkedFrom.get(JSON.stringify([model_id, record_id]))}
                       model={model}
-                      record={record === model ? "New " + model : record}
+                      record={record}
                       showId={identifiedCreations.has(JSON.stringify([model_id, record_id]))}
                       settled
                       busy={busy}
                       focused={hidden > 0}
-                      onUndo={
-                        canDraft
-                          ? () =>
-                              void run(() => session.undoCreation(creation), "Undid the new record")
-                          : undefined
-                      }
+                      onUndo={canDraft ? () => undoCreation(creation, record) : undefined}
                     />
                   );
                 })}
@@ -637,7 +677,11 @@ export function StagedLog(props: {
               Cancel
             </Button>
             <Button intent="danger" loading={busy} size="sm" onClick={() => void confirm()}>
-              {confirming?.kind === "turn" ? "Revert turn" : "Discard the agent's changes"}
+              {confirming?.kind === "turn"
+                ? "Revert turn"
+                : confirming?.kind === "creation"
+                  ? "Undo creation"
+                  : "Discard the agent's changes"}
             </Button>
           </div>
         }
@@ -646,14 +690,18 @@ export function StagedLog(props: {
         title={
           confirming?.kind === "turn"
             ? `Revert agent turn ${confirming.number}?`
-            : "Discard all of the agent's changes?"
+            : confirming?.kind === "creation"
+              ? `Undo creation of ${confirming.record}?`
+              : "Discard all of the agent's changes?"
         }
         onClose={() => setConfirming(null)}
       >
         <p className="m-[var(--space-0)] text-[length:var(--text-body)] leading-[var(--leading-prose)] text-[var(--color-text-secondary)]">
           {confirming?.kind === "turn"
             ? `This removes the ${plural(confirming.group.entries.length, "unsaved value")} this turn set. It does not bring back values that an earlier turn or you had set in the same cells before it.`
-            : `This removes all ${plural(agentCount, "unsaved value")} the agent has set in this session${pulledCount > 0 ? `, including ${pulledCount} you pulled from a thread` : ""}. Your own edits stay. It does not bring back values the agent replaced.`}
+            : confirming?.kind === "creation"
+              ? "This removes the new record, its unsaved edits, and all comments and suggestions on the record and its fields."
+              : `This removes all ${plural(agentCount, "unsaved value")} the agent has set in this session${pulledCount > 0 ? `, including ${pulledCount} you pulled from a thread` : ""}. Your own edits stay. It does not bring back values the agent replaced.`}
         </p>
       </Modal>
     </section>

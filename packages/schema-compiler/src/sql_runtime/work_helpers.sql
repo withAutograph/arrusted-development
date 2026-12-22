@@ -454,6 +454,8 @@ declare
   anchor_image jsonb;
   discussion_targets jsonb;
   hidden_threads text[];
+  thread_map jsonb;
+  private_anchors jsonb;
 begin
   perform pg_advisory_xact_lock_shared(hashtextextended((request->>'app_id') || ':' || (request->>'customer_id') || ':work:'
     || ((request->>'session_id')::uuid)::text, 0));
@@ -538,15 +540,24 @@ begin
   -- A paged reader needs the header to reopen unrelated edits. Omit the
   -- entire discussion if even one target is unreadable. Do not change the
   -- stored discussion, strict full reads or explicit operation replies.
-  -- Discussions currently target published records only. Anchor metadata
-  -- cannot mark one as a private creation in the paged visibility check.
-  select coalesce(jsonb_agg((target - 'base_version') || jsonb_build_object('_thread', t.key)), '[]')
+  -- A submitted row is absent from the overlay. Only its own approval
+  -- can turn its session discussion into a published-record discussion.
+  select coalesce(jsonb_object_agg(t.key, t.value - 'creation_draft'), '{}'::jsonb)
+  into thread_map from jsonb_each(state->'threads') t
+  where not (t.value ? 'creation_draft') or exists (
+    select 1 from change_set c where c.app_id=request->>'app_id' and c.customer_id=request->>'customer_id'
+      and c.id=(t.value->>'creation_draft')::bigint and c.status='mainline'
+  );
+  state := jsonb_set(state, '{threads}', thread_map);
+  -- Only the server stamps private anchors. Never use a caller's version hint.
+  select coalesce(jsonb_agg((target - 'base_version') || jsonb_build_object('_thread', t.key)
+    || case when is_private then '{"base_version":null}'::jsonb else '{}'::jsonb end), '[]')
   into discussion_targets
   from jsonb_each(state->'threads') t
   cross join lateral (
-    select e.value target from jsonb_array_elements(t.value#>'{proposal,changes}') e
+    select e.value target, false is_private from jsonb_array_elements(t.value#>'{proposal,changes}') e
     union all
-    select t.value->'anchor' where t.value->'anchor' ?& array['model_id', 'record_id']
+    select t.value->'anchor', t.value ? 'private_creation' where t.value->'anchor' ?& array['model_id', 'record_id']
   ) refs;
   if request->'overlay' = 'false'::jsonb and discussion_targets <> '[]'::jsonb then
     select array_agg(missing.key) into hidden_threads from (
@@ -560,6 +571,14 @@ begin
       from jsonb_array_elements(discussion_targets) target where not (target->>'_thread' = any(hidden_threads));
     end if;
   end if;
+  if exists (select 1 from jsonb_array_elements(discussion_targets) e where e ? 'base_version') then
+    select coalesce(jsonb_agg(e), '[]') into private_anchors from jsonb_array_elements(discussion_targets) e where e ? 'base_version';
+    if request->'overlay' is distinct from 'false'::jsonb and
+        jsonb_array_length(kernel_work_readable(request, state, private_anchors)) <> jsonb_array_length(private_anchors) then
+      raise exception 'authorization_denied: staged record is not visible';
+    end if;
+    select coalesce(jsonb_agg(e), '[]') into discussion_targets from jsonb_array_elements(discussion_targets) e where not (e ? 'base_version');
+  end if;
   images := kernel_work_canonical_map(request, state, discussion_targets);
   for thread in select key, value from jsonb_each(state->'threads') loop
     if thread.value ? 'proposal' then
@@ -572,7 +591,9 @@ begin
           from jsonb_array_elements(coalesce(thread.value#>'{proposal,changes}', '[]')) with ordinality e(entry, ordinal)
         ) annotated));
     end if;
-    if thread.value->'anchor' ?& array['model_id', 'record_id'] then
+    if thread.value ? 'private_creation' then
+      state := state #- array['threads', thread.key, 'private_creation'];
+    elsif thread.value->'anchor' ?& array['model_id', 'record_id'] then
       anchor_image := kernel_work_canonical_image(
         images->(jsonb_build_array(thread.value#>>'{anchor,model_id}', thread.value#>>'{anchor,record_id}')::text), thread.value->'anchor');
       if anchor_image ? 'gone' then

@@ -180,7 +180,7 @@ export type WorkSessionRequest =
       /** Plain text, at most 200 characters. */
       note?: string;
     } & WorkRecordTarget)
-  | (Guard & { operation: "unstage_create" } & WorkRecordTarget)
+  | (Guard & { operation: "unstage_create"; discard_comments?: true } & WorkRecordTarget)
   | (Edit & { operation: "discard_source"; source: "user" | "agent" })
   /** Removes one agent turn's entries; an agent removes only its own. */
   | (Edit & { operation: "discard_turn"; turn_id: string })

@@ -696,9 +696,20 @@ export function useCanvasSession(
     /** Undo only the deletion in the session snapshot this control rendered. */
     undoDeletion: ({ model_id, record_id }: WorkDeletion) =>
       send({ operation: "unstage_delete", model_id, record_id }, shown?.header.revision),
-    /** Undo only the creation in the session snapshot this control rendered. */
-    undoCreation: ({ model_id, record_id }: WorkCreation) =>
-      send({ operation: "unstage_create", model_id, record_id }, shown?.header.revision),
+    /** Undo the rendered creation, discarding comments only at the confirmed revision. */
+    undoCreation: (
+      { model_id, record_id }: WorkCreation,
+      confirmed?: { discardCommentsAtRevision: number },
+    ) =>
+      send(
+        {
+          operation: "unstage_create",
+          model_id,
+          record_id,
+          ...(confirmed === undefined ? {} : { discard_comments: true }),
+        },
+        confirmed?.discardCommentsAtRevision ?? shown?.header.revision,
+      ),
     /** Discard the agent’s staged field changes when no agent deletions remain. */
     discardAgent: () => edit({ operation: "discard_source", source: "agent" }, touchedPatch),
     ruleCreate: (ruleId: string, rule: WorkRule) =>

@@ -550,6 +550,15 @@ async function verifyPackedCreation(
   const undoTitle = "Note undone in the Canvas";
   const browserUndo = await tool<Staged>(15, "stage_create", draftArgs(undoTitle, undone.revision));
   expect(browserUndo.record_id).not.toBe(first.record_id);
+  const discussion = await tool<{ revision: number; thread_id: string }>(150, "open_thread", {
+    expected_revision: browserUndo.revision,
+    anchor: { model, record_id: browserUndo.record_id, column: "Title" },
+  });
+  await tool(151, "reply", {
+    expected_revision: discussion.revision,
+    thread_id: discussion.thread_id,
+    message: "Check this title before saving.",
+  });
   await page.reload();
   await titleCell(undoTitle).waitFor();
   await button("Unsaved changes, 3").click();
@@ -558,6 +567,7 @@ async function verifyPackedCreation(
   await pendingList
     .getByRole("button", { name: `Undo creation for ${undoTitle} (${browserUndo.record_id})` })
     .click();
+  await button("Undo creation").click();
   await pendingList.waitFor({ state: "hidden" });
   await titleCell(undoTitle).waitFor({ state: "hidden" });
   const afterUndo = await tool<Pending>(16, "read_creations");

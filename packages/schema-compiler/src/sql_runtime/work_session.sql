@@ -17,6 +17,8 @@ declare
   result jsonb;
   patch jsonb;
   thread_key text;
+  creation_threads text[];
+  visible_threads jsonb;
   thread jsonb;
   rule_key text;
   rule jsonb;
@@ -204,6 +206,22 @@ begin
     end if;
   elsif op not in ('create', 'duplicate') then
     raise exception 'authorization_denied: session is unavailable';
+  end if;
+
+  -- Undo removes the conversation. Keep its ID retired so an old retry
+  -- cannot return another discussion, even if the record ID is reused.
+  if op in ('thread_open', 'save_request') and exists (
+    select 1 from jsonb_each(stored.receipts) r where r.value->'retired_threads' ? (request->>'thread_id')
+  ) then
+    raise exception 'revision_conflict: discussion removed, use a new thread id';
+  end if;
+
+  -- Fresh actions and replies to retries must still be visible in the owner's session.
+  if op in ('thread_open','thread_reply','thread_resolve','propose','dismiss','pull')
+      and session#>array['threads',request->>'thread_id'] ?| array['private_creation','creation_draft'] then
+    if not (kernel_work_read(request || '{"overlay":false}'::jsonb)->'threads' ? (request->>'thread_id')) then
+      raise exception 'record_target_missing: thread unavailable';
+    end if;
   end if;
 
   if replay then
@@ -517,6 +535,27 @@ begin
           )) then
         raise exception 'authorization_denied: agents may undo only their own creations and edits';
       end if;
+      select array_agg(t.key) into creation_threads from jsonb_each(session->'threads') t
+      where t.value ? 'private_creation' and t.value#>>'{anchor,model_id}' = request->>'model_id'
+        and t.value#>>'{anchor,record_id}' = request->>'record_id';
+      if creation_threads is not null then
+        visible_threads := kernel_work_read(request || '{"overlay":false}'::jsonb)->'threads';
+        for thread in select value from jsonb_each(session->'threads') where key = any(creation_threads) loop
+          if agent and (thread ? 'proposal' or exists (
+            select 1 from jsonb_array_elements(thread->'messages') m where m->>'author_kind' <> 'agent'
+          )) then
+            raise exception 'authorization_denied: only the person can discard this discussion';
+          end if;
+          continue when thread->'messages' = '[]'::jsonb and not (thread ? 'proposal');
+          if not (visible_threads ? (thread->>'id')) then
+            raise exception 'authorization_denied: restore access to comments before removing this record';
+          end if;
+          if request->'discard_comments' is distinct from 'true'::jsonb then
+            raise exception 'revision_conflict: confirm removing this record and its comments together';
+          end if;
+        end loop;
+        session := jsonb_set(session, '{threads}', (session->'threads') - creation_threads);
+      end if;
       -- A link can be pending now or come back when a human edit is restored.
       -- Self-links disappear with the creation. Resolve the destination model
       -- from the schema because record IDs are unique only within a model.
@@ -667,12 +706,21 @@ begin
     when 'thread_open' then
       thread_key := request->>'thread_id';
       if coalesce(thread_key, '') = '' or session->'threads' ? thread_key then raise exception 'revision_conflict: thread exists or id missing'; end if;
+      thread := jsonb_build_object('id', thread_key, 'anchor', request->'anchor', 'resolved', false, 'messages', '[]'::jsonb);
       if request->'anchor' ?& array['model_id', 'record_id'] then
-        perform kernel_work_canonical_map(request, session, jsonb_build_array(request->'anchor'));
+        if exists (select 1 from work_session_creation c where c.session_id = work_id
+          and c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id'
+          and c.model_id = request#>>'{anchor,model_id}' and c.record_id = kernel_work_uuid(request#>>'{anchor,record_id}')) then
+          if kernel_work_readable(request, session, jsonb_build_array((request->'anchor') || '{"base_version":null}'::jsonb)) = '[]'::jsonb then
+            raise exception 'authorization_denied: staged record is not visible';
+          end if;
+          thread := thread || '{"private_creation":true}'::jsonb;
+        else
+          perform kernel_work_canonical_map(request, session, jsonb_build_array(request->'anchor'));
+        end if;
       end if;
-      session := jsonb_set(session, array['threads', thread_key],
-        jsonb_build_object('id', thread_key, 'anchor', request->'anchor', 'resolved', false, 'messages', '[]'::jsonb));
-      extra := jsonb_build_object('thread', session->'threads'->thread_key);
+      session := jsonb_set(session, array['threads', thread_key], thread);
+      extra := jsonb_build_object('thread', thread - 'private_creation');
     when 'thread_reply', 'thread_resolve', 'propose', 'dismiss', 'pull' then
       thread_key := request->>'thread_id';
       thread := session->'threads'->thread_key;
@@ -894,8 +942,8 @@ begin
         -- Connected submissions already retain their evidence in the run.
         update change_set c set saved_contributions = case when op = 'save' then contributions end,
           threads = coalesce((
-          select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
-          where op = 'save' and not coalesce((t.value->>'resolved')::boolean, false)
+          select jsonb_object_agg(t.key, t.value - 'proposal' - 'private_creation') from jsonb_each(session->'threads') t
+          where op = 'save' and not (t.value ? 'creation_draft') and not coalesce((t.value->>'resolved')::boolean, false)
             and t.value->>'kind' is distinct from 'save_request'
             and (
               not coalesce((kernel_policy_active_snapshot(request->>'app_id', request->>'customer_id')->>'declared')::boolean, false)
@@ -916,6 +964,15 @@ begin
           and c.id = (change_set->>'id')::bigint;
       end if;
       extra := jsonb_build_object('cleared', true);
+      -- A pending creation no longer belongs to this overlay. Keep its private
+      -- discussion bound to the submitted draft, even if a record ID is reused.
+      if creations is not null then
+        session := jsonb_set(session, '{threads}', coalesce((
+          select jsonb_object_agg(t.key, case when t.value ? 'private_creation'
+            then (t.value - 'private_creation') || jsonb_build_object('creation_draft', change_set->'id')
+            else t.value end) from jsonb_each(session->'threads') t
+        ), '{}'::jsonb));
+      end if;
       -- Save answers the agent's request to Save, in the same transaction; a
       -- failed Save rolls back with it and leaves the request open.
       session := jsonb_set(session, '{threads}', kernel_work_resolve_save_requests(session->'threads'));
@@ -935,7 +992,7 @@ begin
       revision = stored.revision + 1, updated_at = clock_timestamp(),
       receipts = s.receipts || case when lww then '{}'::jsonb else jsonb_build_object(request->>'request_id', jsonb_strip_nulls(jsonb_build_object(
         'fingerprint', fingerprint, 'revision', stored.revision + 1, 'change_set', change_set,
-        'submitted_by', case when op = 'submit_draft' then grant_scope end))) end
+        'retired_threads', creation_threads, 'submitted_by', case when op = 'submit_draft' then grant_scope end))) end
     where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;
     revision := stored.revision + 1;
   end if;
@@ -996,7 +1053,7 @@ begin
   if replay then
     removed := case when touched is null then '[]'::jsonb else removed end;
     extra := case op
-      when 'thread_open' then jsonb_build_object('thread', session->'threads'->(request->>'thread_id'))
+      when 'thread_open' then jsonb_build_object('thread', (session->'threads'->(request->>'thread_id')) - 'private_creation' - 'creation_draft')
       when 'save_request' then jsonb_build_object('thread', session->'threads'->(request->>'thread_id'))
       when 'thread_reply' then jsonb_build_object('message', (
         select m from jsonb_array_elements(session#>array['threads', request->>'thread_id', 'messages']) m
@@ -1021,6 +1078,7 @@ begin
       || coalesce(extra#>'{proposal,changes}', '[]'::jsonb)
       || coalesce(extra#>'{thread,proposal,changes}', '[]'::jsonb)
       || case when extra#>'{thread,anchor}' ?& array['model_id', 'record_id']
+        and not (session#>array['threads',request->>'thread_id'] ? 'private_creation')
         then jsonb_build_array(extra#>'{thread,anchor}') else '[]'::jsonb end
       || case when jsonb_typeof(extra->'deletion') = 'object'
         then jsonb_build_array(jsonb_build_object('model_id', extra#>>'{deletion,model_id}', 'record_id', extra#>>'{deletion,record_id}'))

@@ -856,6 +856,9 @@ describe("pending record creations", () => {
       expected_revision: 3,
     });
 
+    expect(work(h.calls)[0]?.input).not.toHaveProperty("discard_comments");
+    await core.call("unstage_create", { ...args, discard_comments: true }, call(h.context));
+    expect(work(h.calls)[1]?.input).toMatchObject({ discard_comments: true });
     const message = "Agents may undo only their own creations and edits";
     const refused = fakeContext(() =>
       Object.assign(new Error(message), {
