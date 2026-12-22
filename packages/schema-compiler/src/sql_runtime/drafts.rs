@@ -1472,16 +1472,13 @@ declare
   current_status text;
   existing_discard_reason text;
   existing_replaced_by bigint;
+  prior_agent boolean;
   replacement_key text;
   discard_request jsonb;
   discard_result jsonb;
   apply_request jsonb;
   apply_result jsonb;
   replacement_id bigint;
-  previous_credit jsonb;
-  retained_credit jsonb := '[]'::jsonb;
-  model_credit jsonb;
-  model jsonb;
   replacement_revision_id bigint;
 begin
   if kernel_request_marked_agent() then
@@ -1526,8 +1523,9 @@ begin
     'customer_id', customer_id,
     'mode', 'draft'
   );
-  select status, discard_reason, replaced_by_change_set_id, saved_contributions
-  into current_status, existing_discard_reason, existing_replaced_by, previous_credit
+  select status, discard_reason, replaced_by_change_set_id,
+    source_kind = 'agent' or saved_contributions is not null
+  into current_status, existing_discard_reason, existing_replaced_by, prior_agent
   from change_set
   where id = change_set_id
     and change_set.app_id = kernel_draft_api.app_id
@@ -1590,42 +1588,11 @@ begin
   end if;
   replacement_id := (apply_result->'data'->>'id')::bigint;
   replacement_revision_id := (apply_result->'data'->>'schema_revision_id')::bigint;
-  -- A revision has its own author. Copy only agent work that the reviser
-  -- explicitly kept, never a value inherited from the published baseline.
-  -- Match on effective date too: later revisions can add dates for the same row.
-  if previous_credit is not null then
-    for model in select m from jsonb_array_elements(
-      kernel_draft_active_schema(app_id, customer_id, replacement_revision_id)->'models') m
-      where exists (select from jsonb_array_elements(previous_credit) c where c->>'model_id'=m->>'id' and c->>'author_kind'='agent')
-    loop
-      execute format($credit$
-        select jsonb_agg(c || jsonb_build_object('effective_start',a.effective_start))
-        from jsonb_array_elements($1) c
-        join %1$I a on a.record_id=(c->>'record_id')::uuid and a.change_set_id=$2 and a.stage='discarded'%2$s
-        join %1$I b on b.record_id=a.record_id and b.effective_start=a.effective_start
-          and b.change_set_id=$3 and b.stage='draft'%3$s
-        join change_set n on n.id=b.change_set_id
-        where c->>'author_kind'='agent' and c->>'model_id'=$4->>'id'
-          and (not c ? 'effective_start' or c->'effective_start'=to_jsonb(a.effective_start))
-          and a.app_id=$5 and a.customer_id=$6 and b.app_id=$5 and b.customer_id=$6
-          and case c->>'operation'
-            when 'delete' then a.tombstones_record and b.tombstones_record
-            when 'create' then not b.tombstones_record and not b.untombstones_record
-            when 'edit' then not a.tombstones_record and not b.tombstones_record
-              and n.written_fields #> array[c->>'model_id',c->>'record_id',to_char(b.effective_start,'YYYY-MM-DD')] ? (c->>'field_id')
-              and (kernel_apply_policy_record_values(kernel_apply_snapshot(to_jsonb(a),$4),
-                a.custom_fields,a.metadata,a.many_relations)->(c->>'field_id')) is not distinct from
-                  (kernel_apply_policy_record_values(kernel_apply_snapshot(to_jsonb(b),$4),
-                b.custom_fields,b.metadata,b.many_relations)->(c->>'field_id'))
-          end
-      $credit$, kernel_draft_version_table(model), kernel_draft_model_filter(model,'a'), kernel_draft_model_filter(model,'b'))
-      into model_credit using previous_credit,change_set_id,replacement_id,model,app_id,customer_id;
-      retained_credit := retained_credit || coalesce(model_credit,'[]'::jsonb);
-    end loop;
-    if retained_credit <> '[]'::jsonb then
-      update change_set set saved_contributions=retained_credit
-      where id=replacement_id and change_set.app_id=kernel_draft_api.app_id and change_set.customer_id=kernel_draft_api.customer_id;
-    end if;
+  -- Revisions preserve history without claiming authorship of the new values.
+  if prior_agent then
+    update change_set set saved_contributions = '{"prior_agent":true}'::jsonb
+    where id = replacement_id and change_set.app_id = kernel_draft_api.app_id
+      and change_set.customer_id = kernel_draft_api.customer_id;
   end if;
   update change_set
   -- Discard already captured the reviewer and time in this transaction.

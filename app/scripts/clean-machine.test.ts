@@ -870,7 +870,7 @@ async function verifyFirstRun(
         await teammatePage.getByRole("link", { name: "View its revision" }).click();
         await teammatePage.waitForURL(revision);
         await card.getByText("Corrected by reviewer", { exact: true }).first().waitFor();
-        await card.getByText("Includes agent contributions", { exact: true }).waitFor();
+        await card.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
         expect(await approve.count()).toBe(0);
         teammate.setRole("approver");
         await teammatePage.reload();
@@ -880,7 +880,7 @@ async function verifyFirstRun(
         await published.waitFor();
         await teammatePage.reload();
         await published.getByText(title, { exact: true }).first().waitFor();
-        await published.getByText("Includes agent contributions", { exact: true }).waitFor();
+        await published.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
         teammate.setRole("member");
         await teammatePage.goto(origin);
       },
