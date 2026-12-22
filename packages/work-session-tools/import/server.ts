@@ -238,10 +238,6 @@ export async function previewMappedImport(
     mapping: input.mapping,
     resolvedRelations,
   });
-  if (transform.issues.length > 0) {
-    return { ok: false, transform };
-  }
-
   const recordImport: RecordImport = {
     model: model.id,
     asOf: input.asOf,
@@ -249,6 +245,17 @@ export async function previewMappedImport(
     ...(input.mapping.matchBy ? { matchBy: input.mapping.matchBy } : {}),
     rows: transform.rows,
   };
+  if (transform.issues.length > 0) {
+    // A ready subset could hide a duplicate split across it and the held rows.
+    // Check the full file with the same key encoding as Save, before offering a subset.
+    if (
+      recordImport.matchBy &&
+      !transform.issues.some((issue) => issue.fieldId === recordImport.matchBy)
+    ) {
+      prepareRecordImport(definition, recordImport);
+    }
+    return { ok: false, transform };
+  }
   const preview = await applyRecordImport(definition, context, recordImport, {
     preview: true,
     mode: input.mode ?? "mainline",

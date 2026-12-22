@@ -71,7 +71,14 @@ export function checkRowIssues(
     if (!Object.hasOwn(sourceRow, column) || sourceRow[column]?.trim() !== value) return [];
     return [{ code, column, rawValue: value, row: originalRow }];
   });
-  return { rowIssues, canLeaveOut: issues.length > 0 && rowIssues.length === issues.length };
+  return {
+    rowIssues,
+    // A missing relationship used as the match key leaves the row identity unknown.
+    canLeaveOut:
+      issues.length > 0 &&
+      rowIssues.length === issues.length &&
+      !issues.some((issue) => issue.fieldId === mapping.matchBy),
+  };
 }
 
 export function groupRowIssues(rowIssues: readonly RowIssue[]): CorrectionGroup[] {

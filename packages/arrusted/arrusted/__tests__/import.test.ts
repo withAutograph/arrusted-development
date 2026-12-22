@@ -350,6 +350,29 @@ describe("arrusted/import/server previewMappedImport", () => {
     }
   });
 
+  it("rejects a match key shared by a ready row and a row with a missing relation", async () => {
+    const context = {
+      authorize: async () => {},
+      transaction: async (run: (db: unknown) => Promise<unknown>) =>
+        run({ actorId: "test", sourceKind: "human", call: async () => [] }),
+    } as unknown as DataContext;
+    await expect(
+      previewMappedImport(testDefinition, context, {
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name", Email: "email", Company: "company" },
+          relationLookup: { company: "name" },
+          matchBy: "email",
+        },
+        rows: [
+          { Name: "Ada", Email: "same@example.test", Company: "" },
+          { Name: "Ben", Email: "same@example.test", Company: "Missing" },
+        ],
+        asOf: "2026-12-17",
+      }),
+    ).rejects.toThrow(/duplicate Email value in this file/);
+  });
+
   it("skips relation queries when all cells are UUIDs and validates bounds/types before querying", async () => {
     const existingUuid = "11111111-1111-4111-8111-111111111111";
     const authorize = vi.fn(async () => {});
