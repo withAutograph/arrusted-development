@@ -842,7 +842,7 @@ export function createMemoryCanvasClient(options: {
           // As the kernel: Save always writes one draft; approval publishes it.
           if (s.entries.size === 0) fail("contract_validation_failed", "nothing to Save");
           const confirmed = (input.confirmed_stale ?? []) as (WorkTarget & {
-            current_version: string;
+            current_version: string | null;
             gone?: string;
           })[];
           const live: Entry[] = [];

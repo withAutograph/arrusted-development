@@ -783,7 +783,9 @@ export function useCanvasSession(
         .filter((entry) => entry.stale || entry.gone)
         .map((entry) => ({
           ...target(entry),
-          ...(entry.current_version == null ? {} : { current_version: entry.current_version }),
+          ...(entry.current_version === undefined
+            ? {}
+            : { current_version: entry.current_version }),
           ...(entry.gone ? { gone: entry.gone } : {}),
         }));
       let saved: { change_set?: { id?: unknown } | null } = {};

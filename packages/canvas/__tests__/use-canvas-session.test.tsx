@@ -661,6 +661,35 @@ describe("useCanvasSession: staged creations", () => {
     expect(result.current.entries[0]?.record_id).toBe(ids.ada);
   });
 
+  test("confirms a retired field on a creation with an explicit null version", async () => {
+    const { client, calls, creation } = pendingCreation();
+    const { result } = await mount(client);
+    await act(() =>
+      result.current.save(result.current.revision!, [
+        {
+          ...creation,
+          field_id: "peers",
+          value: null,
+          baseline: null,
+          base_version: null,
+          current_version: null,
+          gone: "field_archived",
+          updated_at: creation.created_at,
+        },
+      ]),
+    );
+    expect(ops(calls, "save")[0]).toMatchObject({
+      confirmed_stale: [
+        {
+          record_id: creation.record_id,
+          field_id: "peers",
+          current_version: null,
+          gone: "field_archived",
+        },
+      ],
+    });
+  });
+
   test("only acknowledges creations on Save from their reviewed snapshot", async () => {
     const { client, base, calls, saves } = pendingCreation();
     const { result } = await mount(client);
