@@ -13,6 +13,7 @@ import {
   type CorrectionSession,
   type CorrectionValue,
 } from "../helpers/corrections";
+import type { CardRow } from "../helpers/cards";
 import type { ProposalCorrections } from "../hooks/useCorrections";
 import type { RenderPrimaryCell } from "./card-view";
 
@@ -150,6 +151,7 @@ export function CorrectionActions({
 }
 
 export function CorrectionPanel({
+  rows,
   id,
   session,
   corrections,
@@ -158,6 +160,7 @@ export function CorrectionPanel({
   id: number;
   session: CorrectionSession;
   corrections: ProposalCorrections;
+  rows: readonly CardRow[];
   renderPrimaryCell: RenderPrimaryCell;
 }): ReactNode {
   const name = useId();
@@ -186,9 +189,7 @@ export function CorrectionPanel({
           />
           {conflicts.map(({ modelId, recordId, observedOrder, choice }) => {
             const key = recordKey(modelId, recordId);
-            const row = session.card.rows.find(
-              (item) => recordKey(item.model_id, item.record_id) === key,
-            );
+            const row = rows.find((item) => recordKey(item.model_id, item.record_id) === key);
             return (
               <fieldset
                 key={`${key}:${observedOrder}`}

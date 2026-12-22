@@ -28,6 +28,7 @@ import {
   droppedRecords,
   proposedValue,
   recordKey,
+  visibleProposal,
   type CorrectionSession,
 } from "../helpers/corrections";
 import type { ProposalCorrections } from "../hooks/useCorrections";
@@ -225,11 +226,11 @@ export function CardView(
       ? { id: proposal.change_set_id, session, corrections, cells }
       : undefined;
   // Never fill missing values from the old comparison after a permission change.
+  const visible = editing && proposal ? visibleProposal(proposal) : null;
   const incomplete =
     editing &&
-    [...correctableCells(editing.session.card, editing.corrections.fieldFor).keys()].some(
-      (key) => !editing.cells.has(key),
-    );
+    visible &&
+    [...editing.session.visible, ...editing.session.edits.keys()].some((key) => !visible.has(key));
   const isPublished = card.status === "published";
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
@@ -324,7 +325,12 @@ export function CardView(
         {editing && corrections?.replacement?.previousId === editing.id ? (
           <span>Replaced by draft #{corrections.replacement.id}</span>
         ) : editing && incomplete ? (
-          <Button intent="ghost" size="sm" onClick={() => editing.corrections.cancel(editing.id)}>
+          <Button
+            intent="ghost"
+            size="sm"
+            disabled={editing.session.submitting}
+            onClick={() => editing.corrections.cancel(editing.id)}
+          >
             Cancel edits
           </Button>
         ) : editing ? (
@@ -553,6 +559,7 @@ export function CardView(
         </p>
       ) : editing ? (
         <CorrectionPanel
+          rows={card.rows}
           id={editing.id}
           session={editing.session}
           corrections={editing.corrections}

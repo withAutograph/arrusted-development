@@ -325,6 +325,52 @@ describe("proposal corrections", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("retains other edits when a proposed record has since been deleted", async () => {
+    let deleted = false;
+    const { client, sent } = host(
+      (attempt) => {
+        deleted = true;
+        return attempt === 1 ? conflict(7) : accepted;
+      },
+      () => [note(3), note(4, { before_tombstones_record: deleted })],
+    );
+    mount({ client });
+    await startEditing();
+    type(3, "Title", "Corrected 3");
+    fireEvent.click(submit());
+    fireEvent.click(
+      await screen.findByRole("radio", { name: "Drop this record from the proposal" }),
+    );
+    expect(input(3, "Title")).toHaveValue("Corrected 3");
+    fireEvent.click(submit());
+    await screen.findByText("Submitted draft #43 for review.");
+    expect(sent[1]).toMatchObject({
+      corrections: [{ recordId: "note-3", values: { title: "Corrected 3" } }],
+      resolutions: [{ recordId: "note-4", choice: "drop" }],
+    });
+  });
+
+  it("uses a newly visible proposed value as the baseline for Undo and Clear", async () => {
+    let visible = [note(3, { fields: note(3).fields.slice(0, 1) })];
+    const { client, sent } = host(
+      () => accepted,
+      () => visible,
+    );
+    mount({ client });
+    await startEditing();
+    visible = [note(3)];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Review" }));
+    await screen.findByRole("textbox", { name: /Correct Body/ });
+    clearBody(3);
+    fireEvent.click(row(3).getByRole("button", { name: "Undo" }));
+    expect(input(3, "Body")).toHaveValue("Body 3");
+    expect(submit()).toBeDisabled();
+    clearBody(3);
+    fireEvent.click(submit());
+    await screen.findByText("Submitted draft #43 for review.");
+    expect(sent[0]!.corrections).toMatchObject([{ recordId: "note-3", values: { body: null } }]);
+  });
+
   it("keeps edits after a lost reply and retries with the same key", async () => {
     const { client, sent } = host((attempt) => {
       if (attempt === 1) throw new TypeError("Reply lost");

@@ -22,8 +22,9 @@ export type RecordConflict = { modelId: ModelId; recordId: RecordId; observedOrd
 export type ConflictChoice = "keep" | "drop";
 
 export type CorrectionSession = {
-  /** The proposal as it was when editing began. */
-  card: ProposalCard;
+  /** Only identities are retained across refreshes, never old comparison values. */
+  records: ReadonlySet<string>;
+  visible: ReadonlySet<string>;
   edits: ReadonlyMap<string, CorrectionEdit>;
   conflicts: ReadonlyArray<RecordConflict & { choice?: ConflictChoice }>;
   submitting: boolean;
@@ -49,9 +50,23 @@ export const cellKey = (
   fieldId: string,
 ) => JSON.stringify([row.model_id, row.record_id, row.effective_start, fieldId]);
 
+/** A deletion can change a row's presentation without hiding its proposed fields. */
+export function visibleProposal(card: ProposalCard): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const row of card.rows) {
+    keys.add(
+      JSON.stringify([row.model_id, row.record_id, row.effective_start, row.version_id, "row"]),
+    );
+    for (const [fieldId, diff] of row.diffByField) {
+      if ("proposed" in diff && diff.proposed === true) keys.add(cellKey(row, fieldId));
+    }
+  }
+  return keys;
+}
+
 /**
  * The proposal's editable cells: a proposed value of a standard type. Deleted
- * and restored rows, unchanged cells and every other type stay as submitted.
+ * and restored rows, inherited cells and every other type stay as submitted.
  */
 export function correctableCells(
   card: ProposalCard,
@@ -134,7 +149,7 @@ export function correctionChanges(
   }
   const isDropped = (modelId: ModelId, recordId: RecordId) =>
     dropped.has(recordKey(modelId, recordId));
-  if (session.card.rows.every((row) => isDropped(row.model_id, row.record_id)))
+  if ([...session.records].every((key) => dropped.has(key)))
     return { blocked: "Keep at least one record, or cancel and reject the proposal." };
 
   // A dropped record leaves the replacement, so its corrections go with it.

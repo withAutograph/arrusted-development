@@ -9,6 +9,8 @@ import {
   correctionChanges,
   mergeConflicts,
   proposedValue,
+  recordKey,
+  visibleProposal,
   type ConflictChoice,
   type CorrectionSession,
   type CorrectionValue,
@@ -184,7 +186,8 @@ export function useCorrections({
     dismissReplacement: () => write({ replacement: null }),
     start: (card) =>
       setSession(card.change_set_id, {
-        card,
+        records: new Set(card.rows.map((row) => recordKey(row.model_id, row.record_id))),
+        visible: visibleProposal(card),
         edits: new Map(),
         conflicts: [],
         submitting: false,
@@ -198,10 +201,7 @@ export function useCorrections({
       if (!session) return;
       const key = cellKey(row, field.id);
       const edits = new Map(session.edits);
-      const started = session.card.rows.find(
-        (item) => item.operation === undefined && cellKey(item, field.id) === key,
-      );
-      if (value === proposedValue(started?.diffByField.get(field.id))) edits.delete(key);
+      if (value === proposedValue(row.diffByField.get(field.id))) edits.delete(key);
       else
         edits.set(key, {
           modelId: row.model_id,
