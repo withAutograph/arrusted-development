@@ -2616,10 +2616,7 @@ begin
       request := request || jsonb_build_object('source_kind', source_kind, 'source_ref', source_ref);
     elsif directed_revision then
       source_kind := 'agent';
-      if source_ref is null or btrim(source_ref) = '' then
-        source_ref := gen_random_uuid()::text;
-      end if;
-      request := request || jsonb_build_object('source_kind', source_kind, 'source_ref', source_ref);
+      request := request || jsonb_build_object('source_kind', source_kind);
     elsif kernel_request_marked_agent() then
       perform kernel_apply_fail(
         'authorization_denied', 'Agent context cannot write canonical data',

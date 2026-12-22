@@ -1431,6 +1431,27 @@ $kernel$;
 "#;
 
 const DISCARD_DRAFT_CHANGE_SET: &str = r#"
+-- After subject waits, stabilize all active roles before a directed
+-- decision. An in-flight nonhuman binding may have no visible row to lock.
+-- Roleless access is already locked by kernel_policy_request_actor.
+create or replace function kernel_draft_lock_human(scope_app text, scope_customer text, actor text)
+returns void language plpgsql volatile security invoker set search_path from current
+as $kernel$
+begin
+  if not pg_try_advisory_xact_lock_shared(hashtextextended(jsonb_build_array(
+      'actor-kind', current_schema(), session_user::name, scope_app, scope_customer, actor)::text, 0)) then
+    perform kernel_draft_fail('authorization_denied', 'Actor classification is changing');
+  end if;
+  perform 1 from kernel_actor_membership m
+  where m.principal_name=session_user::name and m.app_id=scope_app
+    and m.customer_id=scope_customer and m.actor_id=actor
+    and m.active order by m.role for share of m;
+  if kernel_actor_is_agent(scope_app, scope_customer, actor) then
+    perform kernel_draft_fail('authorization_denied', 'Draft decision requires human authority');
+  end if;
+end
+$kernel$;
+
 create or replace function kernel_draft_discard_locked(
   scope_app text,
   scope_customer text,
@@ -1671,19 +1692,14 @@ declare
   existing_replaced_by bigint;
   replay boolean := false;
   existing_decision_run text;
-  existing_replacement_source_kind text;
-  existing_replacement_source_ref text;
   prior_agent boolean;
   replacement_key text;
-  discard_request jsonb;
-  discard_result jsonb;
   apply_request jsonb;
   apply_result jsonb;
   replacement_id bigint;
   replacement_revision_id bigint;
   directed boolean := kernel_request_marked_agent();
   request_actor text;
-  rechecked_actor text;
   revision_run text;
   caught_state text;
   caught_message text;
@@ -1794,17 +1810,14 @@ begin
   -- the current connection for the one that submitted the replacement.
   if current_status = 'discarded' and existing_replaced_by is not null
      and replacement_key is not null and existing_discard_reason is not distinct from reason then
-    select r.source_kind, r.source_ref
-    into existing_replacement_source_kind, existing_replacement_source_ref
-    from change_set r
-    where r.id = existing_replaced_by and r.app_id = kernel_draft_api.app_id
-      and r.customer_id = kernel_draft_api.customer_id and r.idempotency_key = replacement_key;
-    replay := found;
+    replay := exists (
+      select 1 from change_set r
+      where r.id = existing_replaced_by and r.app_id = kernel_draft_api.app_id
+        and r.customer_id = kernel_draft_api.customer_id and r.idempotency_key = replacement_key
+    );
   end if;
   if replay then
-    if directed and (existing_decision_run is null
-       or existing_replacement_source_kind is distinct from 'agent'
-       or existing_replacement_source_ref is distinct from existing_decision_run) then
+    if directed and existing_decision_run is null then
       perform kernel_draft_fail('idempotency_conflict', 'This key belongs to another change set');
     end if;
     revision_run := existing_decision_run;
@@ -1815,19 +1828,9 @@ begin
       and c.customer_id = kernel_draft_api.customer_id and c.idempotency_key = replacement_key
   ) then
     perform kernel_draft_fail('idempotency_conflict', format('idempotency_key `%s` is already used by another change_set', replacement_key));
-  elsif directed then
-    perform kernel_draft_discard_locked(app_id, customer_id, change_set_id, original_revision_id, reason);
-    revision_run := gen_random_uuid()::text;
   else
-    discard_request := jsonb_build_object(
-      'app_id', app_id,
-      'customer_id', customer_id,
-      'change_set_id', change_set_id
-    ) || case when reason is null then '{}'::jsonb else jsonb_build_object('reason', reason) end;
-    discard_result := kernel_discard_draft_change_set(discard_request);
-    if not coalesce((discard_result->>'ok')::boolean, false) then
-      raise exception using errcode = 'AR001', message = discard_result::text;
-    end if;
+    perform kernel_draft_discard_locked(app_id, customer_id, change_set_id, original_revision_id, reason);
+    if directed then revision_run := gen_random_uuid()::text; end if;
   end if;
 
   if directed then
@@ -1862,32 +1865,11 @@ begin
     perform kernel_check_correction_choices(app_id,customer_id,change_set_id,coalesce(replacement->'resolutions','[]'::jsonb),
       kernel_draft_active_schema(app_id,customer_id,original_revision_id));
   end if;
-  -- Stabilize the actor's full live role set after subject waits, matching
-  -- directed approval so concurrent role revocation or nonhuman bindings cannot
-  -- race past the initial human check.
+  -- Match a human correction: approval rights on the original proposal,
+  -- ordinary write checks on the reconstructed replacement during apply.
   if directed then
-    if not pg_try_advisory_xact_lock_shared(hashtextextended(jsonb_build_array(
-        'actor-kind', current_schema(), session_user::name, app_id, customer_id, request_actor)::text, 0)) then
-      perform kernel_draft_fail('authorization_denied', 'Actor classification is changing');
-    end if;
-    perform 1 from kernel_actor_membership m
-    where m.principal_name = session_user::name and m.app_id = kernel_draft_api.app_id
-      and m.customer_id = kernel_draft_api.customer_id and m.actor_id = request_actor
-      and m.active order by m.role for share of m;
-    begin
-      rechecked_actor := kernel_policy_request_actor(app_id, customer_id);
-    exception when raise_exception then
-      if sqlerrm like 'authorization_denied:%' then
-        perform kernel_draft_fail('authorization_denied', 'A trusted actor binding is required');
-      end if;
-      raise;
-    end;
-    if rechecked_actor is distinct from request_actor
-       or kernel_actor_is_agent(app_id, customer_id, request_actor) then
-      perform kernel_draft_fail('authorization_denied', 'Draft revision requires human authority');
-    end if;
-    if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false)
-       or not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, replacement_id, 'approve')->>'allowed')::boolean, false) then
+    perform kernel_draft_lock_human(app_id, customer_id, request_actor);
+    if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false) then
       perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
     end if;
   end if;
@@ -2307,24 +2289,8 @@ begin
       using (item->>'record_id')::uuid, app_id, customer_id;
   end loop;
 
-  -- A role binding only locks the selected role. Human classification
-  -- depends on every active role, so stabilize that set after subject waits
-  -- and use the same classification as the initial check. Roleless access
-  -- is already locked by kernel_policy_request_actor.
   if directed then
-    -- An in-flight nonhuman binding may not have a visible row to lock.
-    -- Do not wait for a writer that may need our existing role lock.
-    if not pg_try_advisory_xact_lock_shared(hashtextextended(jsonb_build_array(
-        'actor-kind', current_schema(), session_user::name, app_id, customer_id, request_actor)::text, 0)) then
-      perform kernel_draft_fail('authorization_denied', 'Actor classification is changing');
-    end if;
-    perform 1 from kernel_actor_membership m
-    where m.principal_name=session_user::name and m.app_id=kernel_draft_api.app_id
-      and m.customer_id=kernel_draft_api.customer_id and m.actor_id=request_actor
-      and m.active order by m.role for share of m;
-    if kernel_actor_is_agent(app_id, customer_id, request_actor) then
-      perform kernel_draft_fail('authorization_denied', 'Draft approval requires human authority');
-    end if;
+    perform kernel_draft_lock_human(app_id, customer_id, request_actor);
   end if;
 
   if not coalesce((kernel_policy_change_set_authorize(app_id, customer_id, change_set_id, 'approve')->>'allowed')::boolean, false) then
