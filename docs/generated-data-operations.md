@@ -529,8 +529,10 @@ draft decision. The background agent cannot approve drafts or revert mainline.
 If a reviewer corrects a proposal, [follow the replacement](guides/drafts-and-agent-runs.md#follow-a-replacement-after-a-restart)
 from the original receipt. The new proposal may have a different author.
 
-Connected agents can inspect saved drafts and stage changes in a private
-Canvas session. By default a person saves the staged changes. Separate
+Connected agents can stage changes in a private Canvas session. The starter
+enables inspection of saved drafts the person can read. Custom hosts must
+enable `canInspectDraft` and recheck access. By default a person saves
+the staged changes. Separate
 [connection permissions](../app/README.md#connect-an-agent) enable submission,
 revision, approval and direct publication under the person's current access.
 

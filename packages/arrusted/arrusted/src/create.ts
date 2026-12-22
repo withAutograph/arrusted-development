@@ -363,7 +363,7 @@ function buildStarterReadme(name: string, appId: string): string {
     `   bun run people add <owner-email> --org ${appId} --role approver`,
     "   bun run dev",
     "   ```",
-    "4. Keep `APP_ALLOW_SIGN_UP=false` in production and create accounts with:",
+    "4. Keep `APP_ALLOW_SIGN_UP=false` in production. Skip the owner command if that account already exists in the target database:",
     "   ```sh",
     `   bun run people add <owner-email> --org ${appId} --role approver`,
     `   bun run people add <teammate-email> --org ${appId}`,
