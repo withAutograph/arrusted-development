@@ -26,6 +26,7 @@
 // load at module-eval time.
 import { formatField, formatIsoDateLong } from "../../../engines/format/index";
 import type {
+  AgentInvolvement,
   ChangeSetDecision,
   ChangeType,
   ChangeTypeId,
@@ -57,6 +58,7 @@ export type DraftWithDiff = {
   };
   records: ReadonlyArray<RecordDiff>;
   decision?: ChangeSetDecision;
+  agent_involvement?: AgentInvolvement;
 };
 
 // One row in a card.
@@ -105,6 +107,7 @@ export type ApprovalCard =
       created_at?: string;
       note?: string | null;
       decision?: ChangeSetDecision;
+      agent_involvement?: AgentInvolvement;
     }
   | {
       kind: "unnamed-by-type";
@@ -284,8 +287,13 @@ export function buildDraftCards(args: {
       author_id: entry.draft.actor_id ?? null,
       created_at: entry.draft.created_at,
       ...(decision ? { decision } : {}),
+      ...(entry.agent_involvement ? { agent_involvement: entry.agent_involvement } : {}),
     };
-    if (args.cardPerDraft || (hasNoNote && (records.length > 1 || decision))) {
+    if (
+      args.cardPerDraft ||
+      entry.agent_involvement ||
+      (hasNoNote && (records.length > 1 || decision))
+    ) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
         kind: "named",

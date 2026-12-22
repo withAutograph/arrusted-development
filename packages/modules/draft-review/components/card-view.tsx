@@ -252,6 +252,16 @@ export function CardView(
               </>
             ) : null}
             <span>{recordsCountLabel(card)}</span>
+            {card.kind === "named" && card.agent_involvement ? (
+              <>
+                <span>·</span>
+                <span>
+                  {card.agent_involvement === "submitted"
+                    ? "Submitted via agent"
+                    : "Includes agent contributions"}
+                </span>
+              </>
+            ) : null}
             {lifecycle ? (
               <>
                 <span>·</span>

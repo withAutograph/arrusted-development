@@ -30,7 +30,7 @@ export async function readReviewDiffs({
   ids: readonly number[];
   includeDecision: boolean;
   loadAuthorNames?: ReviewHistoryDecisions["loadAuthorNames"];
-}): Promise<Pick<DraftWithDiff, "records" | "decision">[]> {
+}): Promise<Pick<DraftWithDiff, "records" | "decision" | "agent_involvement">[]> {
   const diffs = await Promise.all(
     ids.map((id) =>
       client.postJson<ChangeSetDiff>("/api/diff", {
@@ -54,7 +54,8 @@ export async function readReviewDiffs({
       }
     }
   }
-  return diffs.map(({ records, decision }) => ({
+  return diffs.map(({ records, decision, agent_involvement }) => ({
+    ...(agent_involvement ? { agent_involvement } : {}),
     records,
     ...(includeDecision && decision ? { decision } : {}),
   }));

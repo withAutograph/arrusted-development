@@ -579,6 +579,39 @@ describe("pending Review decisions", () => {
 });
 
 describe("draft-review canvas options", () => {
+  it.each([true, false])(
+    "keeps agent credit with the human author and separate from approval (per draft %s)",
+    async (cardPerDraft) => {
+      const client = fakeClient({
+        1: { ...diff(1, "m_project", "f_budget", "50"), agent_involvement: "contributed" },
+        2: { ...diff(2, "m_project", "f_budget", "60"), agent_involvement: "submitted" },
+        5: {
+          ...diff(5, "m_project", "f_budget", "70"),
+          agent_involvement: "contributed",
+          decision: {
+            outcome: "approved",
+            actor_id: "mei",
+            decided_at: "2026-10-28T12:00:00Z",
+            agent_run_id: "private-run",
+          },
+        },
+      });
+      mount(client, {
+        config: { cardPerDraft, historyDecisions: {} },
+        surface: { authorLabel: (id) => (id === "ravi" ? "Ravi" : "Mei") },
+      });
+      await screen.findByText("Includes agent contributions");
+      expect(proposalControls(1, true).getByText("Draft by Ravi")).toBeVisible();
+      expect(proposalControls(2, true).getByText("Submitted via agent")).toBeVisible();
+      expect(screen.queryByText(/Approved by/)).toBeNull();
+      fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
+      expect(await screen.findByText("Approved by Mei via agent")).toBeVisible();
+      expect(screen.getByText("Includes agent contributions")).toBeVisible();
+      expect(screen.getByText("Change by Ravi")).toBeVisible();
+      expect(screen.queryByText(/private-run/)).toBeNull();
+    },
+  );
+
   it("has no Rejected tab and never reads rejected drafts unless asked", async () => {
     const client = fakeClient();
     mount(client);

@@ -57,6 +57,8 @@ export type WorkSessionMcpCanvas = {
   }>;
   /** The web canvas address of one session, for clients without views. */
   webLink(sessionId: string): string;
+  /** Optional standalone Review address. Never link the author's session as a fallback. */
+  reviewLink?(changeSetId: number): string;
 };
 
 /** The canvas's MCP Apps resource URI; `open_canvas` names it. */
@@ -214,7 +216,18 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
           callId: ctx.mcpReq.id,
           createSessionRetryScope: input.createSessionRetryScope,
         });
-        const payload = result.ok ? result.data : result.error;
+        let payload = result.ok ? result.data : result.error;
+        if (result.ok && requiresSubmission(spec.id) && input.canvas?.reviewLink) {
+          const receipt = result.data as { change_set_id: number; current_change_set_id?: number };
+          const id = receipt.current_change_set_id ?? receipt.change_set_id;
+          // Link formatting happens after a successful write. A host error
+          // must never make that write look unsuccessful to a caller.
+          try {
+            payload = { ...receipt, review_url: input.canvas.reviewLink(id) };
+          } catch {
+            // Return the unmodified receipt.
+          }
+        }
         if (spec.id === "create_session" && result.ok) {
           const created = result.data as { session_id: string; title: string; as_of: string };
           // Keyed calls can return a session that already exists.

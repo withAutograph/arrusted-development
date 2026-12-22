@@ -397,7 +397,7 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
       case "submission_outcome":
         return {
           ...receipt,
-          current_change_set_id: 17,
+          current_change_set_id: 19,
           status: "draft",
           decision_outcome: null,
           decided_at: null,
@@ -425,6 +425,10 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
   const handler = createWorkSessionMcpHandler({
     definition,
     conversationId: "dispatch",
+    canvas: {
+      webLink: (id) => `https://apps.test/canvas/${id}`,
+      reviewLink: (id) => `https://apps.test/review/${id}`,
+    },
     createSessionRetryScope: "verified-grant",
     canSubmitDraft: true,
     contextForTurn: () => h.context,
@@ -450,6 +454,15 @@ test("MCP: every tool's schema-valid input passes validation and dispatches", as
       const before = h.calls.length;
       const result = await client.callTool({ name: tool, arguments: args });
       expect(result.isError, `${tool}: ${JSON.stringify(result.content)}`).toBeFalsy();
+      if (tool === "submit_draft" || tool === "submission_outcome") {
+        const target = tool === "submit_draft" ? 17 : 19;
+        const content = result.content as { text: string }[];
+        expect(JSON.parse(content[0]!.text)).toMatchObject({
+          ...receipt,
+          ...(tool === "submission_outcome" ? { current_change_set_id: 19 } : {}),
+          review_url: `https://apps.test/review/${target}`,
+        });
+      }
       const made = h.calls.slice(before);
       if (reaches === null) expect(made, tool).toEqual([]);
       else
@@ -785,3 +798,48 @@ test("chat history keeps event labels and restoration facts without exposing wit
   expect(h.calls).toHaveLength(1);
   expect(h.capabilities).toEqual(["item.history"]);
 });
+
+test.each(["missing", "throwing"])(
+  "MCP: a %s link builder preserves a successful receipt",
+  async (mode) => {
+    const receipt = { change_set_id: 17, submitted_revision: 4 };
+    const h = fakeContext(() => ({ ...receipt, revision: 4 }));
+    const handler = createWorkSessionMcpHandler({
+      definition,
+      conversationId: "receipt",
+      canvas: {
+        webLink: (id) => `https://apps.test/canvas/${id}`,
+        ...(mode === "throwing"
+          ? {
+              reviewLink() {
+                throw new Error("unconfigured");
+              },
+            }
+          : {}),
+      },
+      createSessionRetryScope: "verified-grant",
+      canSubmitDraft: true,
+      contextForTurn: () => h.context,
+    });
+    const client = new Client({ name: "tools-test", version: "1.0.0" });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+          fetch: (url, init) => handler.fetch(new Request(url, init)),
+        }),
+      );
+      const result = await client.callTool({
+        name: "submit_draft",
+        arguments: validInputs.submit_draft![0],
+      });
+      expect(result.isError).toBeFalsy();
+      expect(JSON.parse((result.content as { text: string }[])[0]!.text)).toEqual({
+        ...receipt,
+        revision: 4,
+      });
+    } finally {
+      await client.close();
+      await handler.close();
+    }
+  },
+);
