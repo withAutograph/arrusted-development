@@ -447,6 +447,8 @@ declare
   images jsonb;
   thread record;
   anchor_image jsonb;
+  discussion_targets jsonb;
+  hidden_threads text[];
 begin
   perform pg_advisory_xact_lock_shared(hashtextextended((request->>'app_id') || ':' || (request->>'customer_id') || ':work:'
     || ((request->>'session_id')::uuid)::text, 0));
@@ -522,14 +524,32 @@ begin
       if creations is not null then state := state || jsonb_build_object('creations', creations); end if;
     end if;
   end if;
-  -- Proposals and anchors are few; they use the same capture by target.
-  images := kernel_work_canonical_map(request, state, (
-    select coalesce(jsonb_agg(target), '[]'::jsonb) from (
-      select e.value target from jsonb_each(state->'threads') t
-        cross join lateral jsonb_array_elements(coalesce(t.value#>'{proposal,changes}', '[]')) e
-      union all
-      select t.value->'anchor' from jsonb_each(state->'threads') t where t.value->'anchor' ?& array['model_id', 'record_id']
-    ) targets));
+  -- A paged reader needs the header to reopen unrelated edits. Omit the
+  -- entire discussion if even one target is unreadable. Do not change the
+  -- stored discussion, strict full reads or explicit operation replies.
+  -- Discussions currently target published records only. Anchor metadata
+  -- cannot mark one as a private creation in the paged visibility check.
+  select coalesce(jsonb_agg((target - 'base_version') || jsonb_build_object('_thread', t.key)), '[]')
+  into discussion_targets
+  from jsonb_each(state->'threads') t
+  cross join lateral (
+    select e.value target from jsonb_array_elements(t.value#>'{proposal,changes}') e
+    union all
+    select t.value->'anchor' where t.value->'anchor' ?& array['model_id', 'record_id']
+  ) refs;
+  if request->'overlay' = 'false'::jsonb and discussion_targets <> '[]'::jsonb then
+    select array_agg(missing.key) into hidden_threads from (
+      select target->>'_thread' as key from jsonb_array_elements(discussion_targets) target
+      except all
+      select target->>'_thread' from jsonb_array_elements(kernel_work_readable(request,state,discussion_targets)) target
+    ) missing;
+    if hidden_threads is not null then
+      state := jsonb_set(state, '{threads}', (state->'threads') - hidden_threads);
+      select coalesce(jsonb_agg(target), '[]') into discussion_targets
+      from jsonb_array_elements(discussion_targets) target where not (target->>'_thread' = any(hidden_threads));
+    end if;
+  end if;
+  images := kernel_work_canonical_map(request, state, discussion_targets);
   for thread in select key, value from jsonb_each(state->'threads') loop
     if thread.value ? 'proposal' then
       state := jsonb_set(state, array['threads', thread.key, 'proposal', 'changes'], (

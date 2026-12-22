@@ -1386,7 +1386,9 @@ data it touched and authorized. Targets the server discovers (discard, rule
 removal, rule outputs that left the match set, pull) are deleted regardless but
 reported in `removed` only where a fresh authorized read would show them. Get authorizes every target under current
 grants; `get` with `overlay: false` returns the header, rules and threads and
-skips the entry capture. Full reads also return `deletions` when a record is
+skips the entry capture. A header omits a discussion if its record anchor
+or any proposed edit is unreadable. The stored discussion returns with
+access. A full read still requires access to all targets. Full reads also return `deletions` when a record is
 staged for removal. A client paging through field edits can request the same
 list with `overlay: false, include_deletions: true`. Through the session client this requires
 `work_session.get` access. The narrower agent read described below returns

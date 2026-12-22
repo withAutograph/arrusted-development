@@ -2608,3 +2608,53 @@ fn paged_header_can_request_deletions_without_loading_field_edits() {
     f.actor("other");
     assert_error(&f.work(request), "authorization_denied");
 }
+
+#[test]
+fn paged_headers_keep_other_threads_after_losing_a_discussion_target() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.make_other_record_visible();
+    assert_ok(&f.create());
+    let header = json!({"operation":"get","overlay":false});
+    for (index, (id, anchor)) in [
+        (
+            "visible",
+            json!({"model_id":"item","record_id":RECORD,"base_version":null}),
+        ),
+        (
+            "hidden",
+            json!({"model_id":"item","record_id":OTHER_RECORD}),
+        ),
+        ("mixed", json!({})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_ok(&f.work(
+            json!({"operation":"thread_open","thread_id":id,"anchor":anchor,
+            "expected_revision":index+1,"request_id":format!("open-{id}")}),
+        ));
+    }
+    let mut other = change("30");
+    other["record_id"] = json!(OTHER_RECORD);
+    assert_ok(&f.work(
+        json!({"operation":"propose","thread_id":"mixed","expected_revision":4,
+        "request_id":"propose","changes":[change("18"),other]}),
+    ));
+    let before = f.work(header.clone());
+    assert_ok(&before);
+    assert_eq!(before["data"]["threads"].as_object().unwrap().len(), 3);
+    f.client.batch_execute(&format!("reset session authorization;update item_version set owner='other' where record_id='{OTHER_RECORD}'")).unwrap();
+    for actor in ["human", "agent"] {
+        f.actor(actor);
+        let page = f.work(header.clone());
+        assert_ok(&page);
+        assert_eq!(
+            page["data"]["threads"],
+            json!({"visible":before["data"]["threads"]["visible"]})
+        );
+        assert_eq!(page["data"]["revision"], 5);
+        assert_error(&f.work(json!({"operation":"get"})), "authorization_denied");
+    }
+    f.make_other_record_visible();
+    assert_eq!(f.work(header)["data"]["threads"], before["data"]["threads"]);
+}
