@@ -559,6 +559,51 @@ export type ReplaceDraftInput = WriteOptions & {
   reason?: string;
   changeTypeId?: string;
 };
+export type DraftCorrection = {
+  modelId: string;
+  recordId: string;
+  effectiveStart: string;
+  /** Standard field IDs from the proposal, with null to clear an optional field. */
+  values: Readonly<Record<string, unknown>>;
+};
+export type DraftCorrectionConflict = {
+  modelId: string;
+  recordId: string;
+  observedOrder: number;
+};
+export type DraftCorrectionResolution = DraftCorrectionConflict & { choice: "keep" | "drop" };
+export type CorrectDraftInput = Pick<WriteOptions, "idempotencyKey"> &
+  DraftDiscardOptions & {
+    corrections: readonly DraftCorrection[];
+    resolutions?: readonly DraftCorrectionResolution[];
+  };
+
+/** Return changed records from the canonical stale-draft error. */
+export function getDraftCorrectionConflicts(error: unknown): DraftCorrectionConflict[] {
+  if (!(error instanceof KernelFailure) || error.envelope.code !== "stale_draft") return [];
+  return (error.envelope.details ?? []).flatMap((detail) => {
+    if (
+      detail.code !== "record_changed" ||
+      !("model_id" in detail) ||
+      typeof detail.model_id !== "string" ||
+      !("record_id" in detail) ||
+      typeof detail.record_id !== "string" ||
+      !("observed_order" in detail) ||
+      typeof detail.observed_order !== "number" ||
+      !Number.isSafeInteger(detail.observed_order) ||
+      detail.observed_order <= 0
+    )
+      return [];
+    return [
+      {
+        modelId: detail.model_id,
+        recordId: detail.record_id,
+        observedOrder: detail.observed_order,
+      },
+    ];
+  });
+}
+
 export type DraftsClient<ModelId extends string = string> = {
   recentActivity(input?: RecentActivityInput<ModelId>): Promise<RecentActivityEntry[]>;
   revert(changeSetId: number, options: RevertOptions): Promise<AppliedChangeSet>;
@@ -568,7 +613,10 @@ export type DraftsClient<ModelId extends string = string> = {
   discard(changeSetId: number, options?: DraftDiscardOptions): Promise<AppliedChangeSet>;
   updateNotes(changeSetId: number, notes: string | null): Promise<void>;
   /** Atomically discards a pending draft and stages a replacement draft in one transaction. */
-  replace(changeSetId: number, input: ReplaceDraftInput): Promise<ReplacedDraftChangeSet>;
+  replace(
+    changeSetId: number,
+    input: ReplaceDraftInput | CorrectDraftInput,
+  ): Promise<ReplacedDraftChangeSet>;
 };
 export type RecordAgentRunInput = {
   runId?: string;
@@ -1742,6 +1790,59 @@ export function createDataClient<const D extends DataDefinition>(
     };
     return { capabilities, buildRequest };
   };
+  const prepareDraftCorrections = (input: CorrectDraftInput) => {
+    keys(object(input), ["idempotencyKey", "reason", "corrections", "resolutions"]);
+    if (typeof input.idempotencyKey !== "string" || !input.idempotencyKey.trim())
+      invalid("idempotencyKey must be a non-empty string");
+    if (!Array.isArray(input.corrections)) invalid("corrections must be an array");
+    if (input.resolutions !== undefined && !Array.isArray(input.resolutions))
+      invalid("resolutions must be an array");
+    const corrections = input.corrections.map((correction: DraftCorrection) => {
+      keys(object(correction), ["modelId", "recordId", "effectiveStart", "values"]);
+      const { modelId, recordId, effectiveStart } = correction;
+      id(recordId);
+      date(effectiveStart);
+      const fields = fieldsByModel.get(modelId);
+      if (!fields) invalid(`unknown model ${modelId}`);
+      const entries = Object.entries(object(correction.values));
+      if (entries.length === 0) invalid("supply a corrected field value");
+      const values = Object.fromEntries(
+        entries.map(([fieldId, value]) => {
+          const field = fields.get(fieldId);
+          if (!field || !writable(field) || field.storage === "custom")
+            invalid(`field cannot be corrected: ${fieldId}`);
+          if (value === null && field.required) invalid(`field cannot be cleared: ${fieldId}`);
+          return [fieldId, value === null ? null : encode(field, value)];
+        }),
+      );
+      return { model_id: modelId, record_id: recordId, effective_start: effectiveStart, values };
+    });
+    const resolutions = input.resolutions?.map((resolution: DraftCorrectionResolution) => {
+      keys(object(resolution), ["modelId", "recordId", "observedOrder", "choice"]);
+      const { modelId, recordId, observedOrder, choice } = resolution;
+      if (!models.has(modelId)) invalid(`unknown model ${modelId}`);
+      id(recordId);
+      if (!Number.isSafeInteger(observedOrder) || observedOrder <= 0)
+        invalid("observedOrder must be a positive integer");
+      if (choice !== "keep" && choice !== "drop") invalid("choice must be keep or drop");
+      return { model_id: modelId, record_id: recordId, observed_order: observedOrder, choice };
+    });
+    const buildRequest = async (db: DataSession) => {
+      const request = {
+        idempotency_key: input.idempotencyKey,
+        actor_id: db.actorId,
+        source_kind: db.sourceKind,
+        ...(db.sourceRef === undefined ? {} : { source_ref: db.sourceRef }),
+        corrections,
+        ...(resolutions === undefined ? {} : { resolutions }),
+      };
+      if (new TextEncoder().encode(JSON.stringify(request)).length > 1048576)
+        invalid("payload exceeds 1 MiB");
+      return request;
+    };
+    // The kernel reconstructs and authorizes all proposal writes, including retained edits.
+    return { capabilities: ["drafts.approve"], buildRequest };
+  };
   const apply = async (
     input: ApplyOptions & { writes: readonly DataWrite[] },
   ): Promise<AppliedChangeSet> => {
@@ -1939,18 +2040,23 @@ export function createDataClient<const D extends DataDefinition>(
     },
     replace: async (changeSetId, input) => {
       const idValue = positiveChangeSetId(changeSetId);
-      keys(object(input), [
-        "effectiveStart",
-        "idempotencyKey",
-        "notes",
-        "writes",
-        "sourceRef",
-        "changeTypeId",
-        "reason",
-      ]);
+      object(input);
       if (input.reason !== undefined && typeof input.reason !== "string")
         invalid("reason must be a string");
-      const { capabilities, buildRequest } = prepareApplyIntents(input, "draft");
+      const prepareFullReplacement = (full: ReplaceDraftInput) => {
+        keys(object(full), [
+          "effectiveStart",
+          "idempotencyKey",
+          "notes",
+          "writes",
+          "sourceRef",
+          "changeTypeId",
+          "reason",
+        ]);
+        return prepareApplyIntents(full, "draft");
+      };
+      const { capabilities, buildRequest } =
+        "corrections" in input ? prepareDraftCorrections(input) : prepareFullReplacement(input);
       await Promise.all([
         context.authorize("drafts.replace"),
         ...[...capabilities].map((capability) => context.authorize(capability)),
