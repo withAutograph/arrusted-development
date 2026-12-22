@@ -22,9 +22,8 @@ There is one Next.js app at the app root (`app/` inside the monorepo). Run comma
 
 - `schema/app.cue`: the tables (models). Each table automatically gets a
   navigation link and a Canvas page at `/tables/<model>`; nothing to add.
-- `app/(sections)/`: signed-in pages. `layout.tsx` holds the navigation;
-  a custom section is a folder here (the example is `overview/page.tsx`) plus a
-  `<Link>` added by hand in `layout.tsx`.
+- `app/(sections)/`: signed-in pages. A custom section is a folder here (the example is `overview/page.tsx`) plus a
+  `<Link>` added by hand in `app/workspace/section-shell.tsx`.
 - `features/<section>/`: the section's code outside the page. The starter
   table pages use the schema-driven entry panel and server actions in
   `features/records/`.
@@ -69,7 +68,7 @@ full data model, integrations, permissions or delivery choices.
 Where it lives (use Overview as the example of a custom route):
 
 - Pages in `app/(sections)/<section>/`, with a link added to the
-  navigation in `app/(sections)/layout.tsx`, so the builder sees it in
+  navigation in `app/workspace/section-shell.tsx`, so the builder sees it in
   context. Do not use the `/tables` path; that belongs to Canvas.
 - Sample data in `features/<section>/sample-data.ts`: realistic,
   internally consistent, typed with plain TypeScript types written next to it.

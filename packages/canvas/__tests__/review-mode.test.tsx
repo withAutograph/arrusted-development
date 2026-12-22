@@ -27,6 +27,7 @@ import type {
 } from "@contracts";
 
 import { Canvas } from "../canvas";
+import { ProposalReview } from "../review-mode";
 import { useSessionDrafts } from "../draft-threads";
 import type { CanvasSessionDraft } from "../client";
 import { createMemoryCanvasClient, type MemoryCanvas } from "../memory-client";
@@ -75,6 +76,75 @@ const threadOf = () =>
   });
 
 describe("Review mode", () => {
+  it("refreshes the published name after approving a rename through a link", async () => {
+    const memory = approveMemory();
+    const id = memory.seedDraft({
+      actorId: authors.ravi,
+      sessionId: "rename",
+      changes: [change(2, "f_name", { type: "text", value: "Renamed project" })],
+    });
+    const read = vi.spyOn(memory.client.session, "request");
+    memory.client.drafts!.threads.list = async () => ({
+      threads: [],
+      canResolve: false,
+      ruleNotes: { [`m_project:${projectId(2)}:f_budget`]: "Check estimate" },
+    });
+    let pending = true;
+    memory.client.drafts!.get = async () => ({
+      id,
+      actor_id: authors.ravi,
+      created_at: "2026-01-01T00:00:00Z",
+      status: pending ? "draft" : "mainline",
+      notes: null,
+    });
+    render(<ProposalReview client={memory.client} id={id} href={(next) => `/review/${next}`} />);
+    const title = () => document.querySelector(`[data-record-cell="${projectId(2)}"]`);
+    await waitFor(() => expect(title()).toHaveTextContent("Customer portal"));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Notes behind these changes" })).toHaveTextContent(
+        "Customer portal · Budget",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Approve draft" }));
+    pending = false;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approve" }));
+    await waitFor(() => expect(title()).toHaveTextContent("Renamed project"));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Notes behind these changes" })).toHaveTextContent(
+        "Renamed project · Budget",
+      ),
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("keeps a replaced proposal in place without opening anyone's Canvas", async () => {
+    const memory = approveMemory(false);
+    const id = await seedRejected(memory);
+    const client = memory.client;
+    const subscribe = vi.spyOn(client, "subscribe");
+    const read = vi.spyOn(client.session, "request");
+    const get = vi.fn(async (target: number) => ({
+      id: target,
+      status: "discarded" as const,
+      actor_id: authors.ravi,
+      created_at: "2026-01-01T00:00:00Z",
+      notes: "Previous estimate",
+      discard_reason: "Split estimate",
+      replaced_by_change_set_id: 99,
+    }));
+    client.drafts!.get = get;
+    render(<ProposalReview client={client} id={id} href={(next) => `/review/${next}`} />);
+    expect(await screen.findByRole("link", { name: "View its revision" })).toHaveAttribute(
+      "href",
+      "/review/99",
+    );
+    expect(screen.getByText("Split estimate")).toBeVisible();
+    expect(cards()).toHaveLength(1);
+    expect(get.mock.calls).toEqual([[id]]);
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("has no Work/Review toggle without a drafts client", async () => {
     mount(canvasMemory(typicalLayout));
     await screen.findByRole("button", { name: /^Unsaved changes/ });

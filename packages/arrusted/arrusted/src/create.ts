@@ -57,6 +57,7 @@ const reservedAppRouteIds = new Set([
   "auth",
   "data",
   "overview",
+  "review",
   "settings",
   "tables",
   "workspace",
@@ -425,7 +426,7 @@ function personalizeStarterRoutesAndIdentity(targetDir: string, appId: string, n
   replaceInFile(path.join(targetDir, "app/layout.tsx"), [
     ['title: "Starter",', `title: ${JSON.stringify(name)},`],
   ]);
-  replaceInFile(path.join(targetDir, "app/(sections)/layout.tsx"), [
+  replaceInFile(path.join(targetDir, "app/workspace/section-shell.tsx"), [
     ["<strong>Starter</strong>", `<strong>{${JSON.stringify(name)}}</strong>`],
   ]);
   replaceInFile(path.join(targetDir, "app/(sections)/page.tsx"), [

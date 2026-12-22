@@ -109,7 +109,13 @@ export {
 } from "./graph-unit";
 export { StagedLog } from "./staged-log";
 export { PaneButton, PaneHeader, PaneList, TopBarIconButton } from "./top-bar-pane";
-export { ReviewSurface, ReviewSwitch, useReview, type CanvasMode } from "./review-mode";
+export {
+  ProposalReview,
+  ReviewSurface,
+  ReviewSwitch,
+  useReview,
+  type CanvasMode,
+} from "./review-mode";
 export { DraftCardThreads, DraftThread, SessionDraftThreads } from "./draft-threads";
 export { outsideChanges, useOutsideChanges, type OutsideChange } from "./outside-changes";
 export { SaveBar } from "./save-bar";

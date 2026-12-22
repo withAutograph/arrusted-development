@@ -535,7 +535,7 @@ function queryRuntimeModelState(
 
 export function installAcceptanceCustomSection(appDir: string, scenario: AcceptanceScenario): void {
   const sectionsDir = path.join(appDir, "app/(sections)");
-  const layoutPath = path.join(sectionsDir, "layout.tsx");
+  const layoutPath = path.join(appDir, "app/workspace/section-shell.tsx");
   const layout = readFileSync(layoutPath, "utf8");
   const { customSectionRoute, customSectionLabel, customSectionPageTsx } = scenario;
   const link = `<Link href="/${customSectionRoute}">${customSectionLabel}</Link>`;

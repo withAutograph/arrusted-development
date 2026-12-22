@@ -58,7 +58,7 @@ app, you can replace the example models in `schema/app.cue` before the first
 migration, then run `bun run compile && bun run check`. Overview and the table
 pages use the compiled schema. To start a custom section, use
 `app/(sections)/overview/page.tsx` as a route example and add navigation for your
-new page in `app/(sections)/layout.tsx`.
+new page in `app/workspace/section-shell.tsx`.
 
 Connect an MCP client to `/starter/api/mcp` using the existing OAuth PKCE flow.
 Discovery is at `/.well-known/oauth-protected-resource/starter/api/mcp` and

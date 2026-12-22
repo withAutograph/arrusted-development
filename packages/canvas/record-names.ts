@@ -17,6 +17,7 @@ import {
 } from "./record-values";
 import type { CanvasThread } from "./threads";
 import type { CanvasSession } from "./use-canvas-session";
+import { localToday } from "./session-start";
 
 /** A record to name: its model and its key. */
 export type RecordRef = readonly [modelId: string, key: RelationKey];
@@ -127,16 +128,16 @@ export function threadRefs(
  */
 export function useRecordNames(
   client: CanvasClient,
-  session: Pick<CanvasSession, "session" | "generation">,
+  session: Pick<CanvasSession, "session" | "generation"> | undefined,
   refs: readonly RecordRef[],
-  { overlay = true }: { overlay?: boolean } = {},
+  { overlay = true, snapshot }: { overlay?: boolean; snapshot?: object } = {},
 ) {
   const wanted = JSON.stringify([...new Set(refs.map((ref) => JSON.stringify(ref)))].toSorted());
-  const sessionId = session.session?.id ?? null;
-  const asOf = session.session?.as_of ?? null;
+  const sessionId = session?.session?.id ?? null;
+  const asOf = session?.session?.as_of ?? (session === undefined && !overlay ? localToday() : null);
   const scope = useMemo(
-    () => ({ client, sessionId, asOf, overlay }),
-    [client, sessionId, asOf, overlay],
+    () => ({ client, sessionId, asOf, overlay, snapshot }),
+    [client, sessionId, asOf, overlay, snapshot],
   );
   const [read, setRead] = useState<{
     scope: typeof scope;
@@ -145,7 +146,7 @@ export function useRecordNames(
   }>();
   useEffect(() => {
     const { client, sessionId, asOf, overlay } = scope;
-    if (sessionId === null || asOf === null) return;
+    if (asOf === null || (overlay && sessionId === null)) return;
     const parsed = (JSON.parse(wanted) as string[]).map(
       (ref) => JSON.parse(ref) as [string, RelationKey],
     );
@@ -153,7 +154,7 @@ export function useRecordNames(
     let live = true;
     void readRecordNames(
       client,
-      { asOf, ...(overlay ? { work: { sessionId } } : {}) },
+      { asOf, ...(overlay && sessionId !== null ? { work: { sessionId } } : {}) },
       parsed,
     ).then((found) => {
       if (!live) return;
@@ -166,7 +167,7 @@ export function useRecordNames(
     return () => {
       live = false;
     };
-  }, [scope, wanted, session.generation]);
+  }, [scope, wanted, session?.generation]);
   // Retain names during refreshes within the same scope. A new scope starts loading on render.
   const current = read?.scope === scope ? read : undefined;
   return useMemo(

@@ -114,7 +114,7 @@ describe("deterministic custom sections", () => {
   function withLayout(layout: string, run: (appDir: string, layoutPath: string) => void): void {
     const appDir = mkdtempSync(path.join(tmpdir(), "arrusted-acceptance-section-"));
     try {
-      const layoutPath = path.join(appDir, "app/(sections)/layout.tsx");
+      const layoutPath = path.join(appDir, "app/workspace/section-shell.tsx");
       mkdirSync(path.dirname(layoutPath), { recursive: true });
       writeFileSync(layoutPath, layout, "utf8");
       run(appDir, layoutPath);
@@ -129,7 +129,7 @@ describe("deterministic custom sections", () => {
   ] as const)("installs the %s page and its main navigation link", (id, route, label) => {
     const scenario = getAcceptanceScenario(id)!;
     const starterLayout = readFileSync(
-      new URL("../../../../app/app/(sections)/layout.tsx", import.meta.url),
+      new URL("../../../../app/app/workspace/section-shell.tsx", import.meta.url),
       "utf8",
     );
     withLayout(starterLayout, (appDir, layoutPath) => {

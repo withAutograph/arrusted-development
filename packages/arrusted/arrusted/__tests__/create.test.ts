@@ -34,6 +34,7 @@ describe("arrusted create", () => {
   it("slugifies app IDs and package names and validates GitHub repo identifiers", () => {
     expect(slugifyAppId("Two-Shop Bakery Tracker")).toBe("two_shop_bakery_tracker");
     expect(slugifyAppId("123 Ops")).toBe("app_123_ops");
+    expect(slugifyAppId("Review")).toBe("app_review");
     expect(slugifyAppId("Settings")).toBe("app_settings");
     expect(slugifyAppId("API")).toBe("app_api");
     expect(slugifyAppId("!!!")).toBe("starter");

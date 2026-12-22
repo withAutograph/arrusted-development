@@ -195,11 +195,13 @@ export function DraftCardThreads({
   client,
   drafts,
   session,
+  snapshot,
   changeSetId,
 }: {
   client: CanvasClient;
   drafts: CanvasDrafts;
-  session: NamesSession;
+  session: NamesSession | undefined;
+  snapshot?: object;
   changeSetId: number;
 }) {
   const [found, setFound] = useState<CanvasDraftThreads | null>(null);
@@ -221,7 +223,7 @@ export function DraftCardThreads({
   useEffect(() => {
     void load();
   }, [load]);
-  useLiveReload(client, session.session?.id, load);
+  useLiveReload(client, session?.session?.id, load);
   const ruleNotes = Object.entries(found?.ruleNotes ?? {}).flatMap(([key, note]) => {
     const [model_id, record_id, field_id, extra] = key.split(":");
     return model_id && record_id && field_id !== "" && extra === undefined
@@ -238,7 +240,7 @@ export function DraftCardThreads({
           [model_id, { type: "record_id", value: record_id }] as const satisfies RecordRef,
       ),
     ],
-    { overlay: false },
+    { overlay: false, snapshot },
   );
   if (failed)
     return (
