@@ -17,13 +17,9 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   `WorkSessionToolInputError`, `previewMappedImport` (validates request bounds
   before querying, resolves non-UUID scalar relation text lookups, generates or
   validates `requestId`, and runs canonical dry-run validation), and
-  `importRecords()` for one-off sends. Recommend 500 source records
-  per submission (`recommendedImportRows`). Larger imports may take longer
-  or time out. Count the original records once, even when creating related
-  records. The CSV parser guard (`maxImportRows`) applies only to files.
-  The 768 KiB limit on prepared input still applies. Version reads use pages
-  of at most 100 IDs. Save submits the entire preview in one atomic operation
-  and never splits a large request automatically. Preview batches unique text
+  `importRecords()` for one-off sends. See [size guidance](#size-and-matching-cost)
+  for payload limits. Version reads use pages of at most 100 IDs. Save submits
+  the confirmed rows in one atomic operation. Preview batches unique text
   keys for import targets and related records in bounded reads of the caller's
   authorized records at the import effective date. Preview uses exact lookups
   capped at two matches for nonunique relation fields and keys whose batches
@@ -67,6 +63,24 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
 
 Legacy `packages/csv-workspace` and `packages/modules/source-import` were removed
 in `#125` after `arrusted/import*` (`#31`) and `importRecords()` (`#32`) shipped.
+
+## Size and matching cost
+
+We recommend 500 source records per submission (`recommendedImportRows`).
+Larger requests may take longer or time out. Count each source record once.
+Related creations count toward the serialized request size. The CSV parser
+limit is 512 KiB and 10,000 data rows. Prepared import input is limited to
+768 KiB. The generated client limits serialized write requests to 1 MiB.
+
+Preview batches matches on unique text keys. Numeric match keys use exact
+lookups, which can make preview sensitive to database round-trip time. In
+one hosted PostgreSQL comparison of 500 existing records, numeric preview
+took about 55 seconds and 1,003 database calls. The comparable text preview
+took about 5 seconds and 18 calls. Both clients ran remotely from the
+database. Use explicit record UUIDs when you already know them. When you
+can choose a match field, prefer a stable, unique text key. For an existing
+numeric key, keep the schema’s numeric type and measure preview against your
+database before relying on it in an interactive workflow.
 
 ## Retry a scheduled delivery
 
