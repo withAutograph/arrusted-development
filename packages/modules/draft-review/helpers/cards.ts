@@ -291,8 +291,7 @@ export function buildDraftCards(args: {
     };
     if (
       args.cardPerDraft ||
-      entry.agent_involvement ||
-      (hasNoNote && (records.length > 1 || decision))
+      (hasNoNote && (records.length > 1 || decision || entry.agent_involvement))
     ) {
       const ct = changeTypeById.get(ctId) ?? null;
       named.push({
@@ -302,14 +301,14 @@ export function buildDraftCards(args: {
         change_type_id: ctId,
         // No pill for a change type the schema does not declare.
         change_type_label: ct ? ct.label : "",
-        title: modelsTitle(records, models),
+        title: isRejected && authorNotes ? authorNotes : modelsTitle(records, models),
         status: cardStatus,
         columns: columnsFor(ct, records),
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort(compareRows),
         ...proposal,
-        note: rejectionReason ?? authorNotes,
+        note: isRejected ? rejectionReason : authorNotes,
       });
     } else if (!hasNoNote) {
       const ct = changeTypeById.get(ctId) ?? null;
@@ -325,7 +324,7 @@ export function buildDraftCards(args: {
         rows: records
           .map((r) => buildCardRow(r, draftId, entry.draft.entry_notes))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
-        ...(decision ? proposal : {}),
+        ...(decision || entry.agent_involvement ? proposal : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {
