@@ -635,6 +635,7 @@ describe("mappings", () => {
           includes_persisted_session_edits: true,
         },
         records: [{ record_id: recordId, values: { Score: "5" } }],
+        has_more: false,
       },
     });
     expect(h.calls[1]!.input).toMatchObject({
@@ -646,7 +647,7 @@ describe("mappings", () => {
       include_pending_drafts: true,
       where: [{ field: "stage", op: "eq", value: "done" }],
       select: ["$id", "score"],
-      limit: 10,
+      limit: 11,
     });
     const aggregated = await core.call(
       "aggregate",

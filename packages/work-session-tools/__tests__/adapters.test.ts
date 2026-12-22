@@ -826,6 +826,169 @@ test("MCP: an explicit publication stays bound to its session and replays across
   }
 });
 
+test("MCP: find_records reports the boundary for the same filtered session view", async () => {
+  const ids = Array.from(
+    { length: 101 },
+    (_, index) => `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+  );
+  let matchCount = 0;
+  const h = fakeContext(({ operation, input }) => {
+    if (operation === "kernel_work_session") return header;
+    const offset = Number(input.offset ?? 0);
+    return ids.slice(offset, Math.min(matchCount, offset + Number(input.limit))).map((id) => ({
+      record_id: id,
+      values: { score: { type: "number", value: "5" } },
+    }));
+  });
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "mcp-find-records",
+    contextForTurn: () => h.context,
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  try {
+    // An exact page and a truncated page return the same records.
+    const pages = [
+      { matches: 26, offset: 1, limit: undefined, count: 25, more: false },
+      { matches: 27, offset: 1, limit: undefined, count: 25, more: true },
+      { matches: 99, offset: 0, limit: 100, count: 99, more: false },
+      { matches: 100, offset: 0, limit: 100, count: 100, more: null },
+      { matches: 101, offset: 0, limit: 100, count: 100, more: null },
+    ];
+    for (const { matches, offset, limit, count, more } of pages) {
+      matchCount = matches;
+      const reply = await client.callTool({
+        name: "find_records",
+        arguments: {
+          session_id: sessionId,
+          model: "Item",
+          include_pending_drafts: false,
+          columns: ["Score"],
+          where: [{ column: "Stage", op: "eq", value: "Done" }],
+          order_by: [{ column: "Score", direction: "desc" }],
+          search: { query: "a", columns: ["Owner"] },
+          offset,
+          ...(limit === undefined ? {} : { limit }),
+        },
+      });
+      expect(reply.isError).toBeFalsy();
+      expect(JSON.parse((reply.content as { text: string }[])[0]!.text)).toMatchObject({
+        view: { include_pending_drafts: false },
+        records: ids.slice(offset, offset + count).map((id) => ({
+          record_id: id,
+          values: { Score: "5" },
+        })),
+        has_more: more,
+      });
+      expect(h.calls.at(-1)).toMatchObject({
+        operation: "kernel_data_query",
+        input: {
+          as_of: header.as_of,
+          work: { session_id: sessionId },
+          include_pending_drafts: false,
+          select: ["$id", "score"],
+          search: { query: "a", fields: ["owner"] },
+          where: [{ field: "stage", op: "eq", value: "done" }],
+          order_by: [{ field: "score", direction: "desc" }],
+          offset,
+          limit: limit ?? 26,
+        },
+      });
+    }
+    expect(h.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(
+      pages.length,
+    );
+  } finally {
+    await client.close();
+    await handler.close();
+  }
+});
+
+test("MCP: publication distinguishes a confirmed refusal from an uncertain outcome", async () => {
+  let failure: Error;
+  const h = fakeContext(() => failure);
+  const handler = createWorkSessionMcpHandler({
+    definition,
+    conversationId: "mcp-publication-outcomes",
+    createSessionRetryScope: "verified-grant",
+    canPublishStaged: true,
+    canApproveDraft: true,
+    canInspectDraft: true,
+    contextForTurn: () => h.context,
+  });
+  const client = new Client({ name: "tools-test", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://app.test/mcp"), {
+      fetch: (url, init) => handler.fetch(new Request(url, init)),
+    }),
+  );
+  try {
+    const { tools } = await client.listTools();
+    expect(tools.find((tool) => tool.name === "approve_draft")?.description).toContain(
+      "Use inspect_draft on the same change_set_id",
+    );
+    const unique = "unique_field_conflict";
+    const cases = [
+      {
+        error: new KernelFailure({
+          code: "contract_validation_failed",
+          message: "Contract validation failed",
+          details: [
+            {
+              path: "writes[0].values.owner",
+              code: "required_field_missing",
+              message: "private write diagnostics",
+            },
+          ],
+        }),
+        code: "contract_validation_failed",
+        guidance: "missing required fields and invalid values",
+      },
+      {
+        error: new KernelFailure({
+          code: unique,
+          message: "Unique field value already exists",
+          details: [
+            { path: "model", code: unique, message: "item" },
+            { path: "field", code: unique, message: "owner" },
+            { path: "field", code: unique, message: "score" },
+            { path: "value", code: unique, message: "hidden record value" },
+          ],
+        }),
+        code: unique,
+        guidance: "Item (Owner, Score)",
+      },
+      {
+        error: new Error("connection reset while returning receipt from internal database"),
+        code: "tool_failed",
+        guidance:
+          "Publication was not confirmed. Retry only with the same key and original revision.",
+      },
+    ];
+    for (const { error, code, guidance } of cases) {
+      failure = error;
+      const reply = await client.callTool({
+        name: "publish_staged",
+        arguments: { session_id: sessionId, expected_revision: 3, request_key: "publish-once" },
+      });
+      const content = (reply.content as { text: string }[])[0]!.text;
+      expect(reply.isError).toBe(true);
+      expect(JSON.parse(content)).toEqual({ code, message: expect.stringContaining(guidance) });
+      expect(content).not.toMatch(
+        /private write diagnostics|hidden record value|internal database/u,
+      );
+    }
+  } finally {
+    await client.close();
+    await handler.close();
+  }
+});
+
 test("MCP: revise_draft forwards exact corrections, conflict choices and retries under live authority", async () => {
   const changeSetId = 17;
   const successorId = 27;

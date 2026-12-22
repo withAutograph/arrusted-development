@@ -136,6 +136,7 @@ export type WorkSessionToolResult =
 
 const read = "read_only" as const;
 const proposal = "proposal" as const;
+const maxFindRecords = 100;
 const includePendingDraftsInput = {
   type: "boolean",
   description:
@@ -319,8 +320,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
     id: "find_records",
     label: "Finding records",
     capability: read,
-    description:
-      "Find records of one model at the session's as-of date. Include saved pending drafts by default (the latest saved wins per column), then apply persisted session edits. The answer reports the view used. Filter, search and sort by column header; 1 to 100 records per page.",
+    description: `Find records of one model at the session's as-of date. Include saved pending drafts by default (the latest saved wins per column), then apply persisted session edits. The answer reports the view used. Filter, search and sort by column header, with 1 to ${maxFindRecords} records per page. has_more is true when more matches exist, false at the end, and null when a full ${maxFindRecords}-record page may have more matches. Use a smaller limit if you need to check.`,
     inputSchema: schema.object(
       {
         ...schema.sessionOnly,
@@ -343,7 +343,7 @@ export const workSessionToolSpecs: readonly WorkSessionToolSpec[] = [
             "direction",
           ]),
         },
-        limit: { type: "integer", minimum: 1, maximum: 100 },
+        limit: { type: "integer", minimum: 1, maximum: maxFindRecords },
         offset: { type: "integer", minimum: 0 },
       },
       ["session_id", "model"],
@@ -1299,6 +1299,9 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
         const model = labels.model(text(args, "model"));
         const sessionId = text(args, "session_id");
         const includePendingDrafts = readPendingDrafts(args);
+        const limit = optionalInteger(args, "limit") ?? 25;
+        if (limit < 1 || limit > maxFindRecords)
+          fail(`limit must be between 1 and ${maxFindRecords}`);
         const columns =
           args.columns === undefined
             ? undefined
@@ -1336,7 +1339,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
                     };
                   }),
                 }),
-            limit: optionalInteger(args, "limit") ?? 25,
+            limit: Math.min(limit + 1, maxFindRecords),
             ...(args.offset === undefined ? {} : { offset: integerArg(args, "offset") }),
             ...(columns === undefined
               ? {}
@@ -1345,7 +1348,9 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
           return {
             as_of: session.as_of,
             view: readView(session, includePendingDrafts),
-            records: rows.map((row) => views.record(model, row)),
+            records: rows.slice(0, limit).map((row) => views.record(model, row)),
+            has_more:
+              limit === maxFindRecords && rows.length === limit ? null : rows.length > limit,
           };
         });
       }

@@ -17,6 +17,7 @@ import {
   toolError,
 } from "./core";
 import { largeImportWarning, maxImportBytes, recommendedImportRows } from "./import/csv";
+import { fieldHeader, modelLabel } from "./labels";
 
 /** The requested operation when a turn needs a narrower context. */
 export type InstructedAction =
@@ -144,6 +145,61 @@ function instructedErrorCode(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "authorization_denied"
     ? "authorization_denied"
     : toolError(error).error.code;
+}
+
+const publicationEnvelope = z.object({
+  code: z.string(),
+  details: z
+    .array(z.object({ code: z.string(), path: z.string().optional(), message: z.string() }))
+    .optional()
+    .catch(undefined),
+});
+
+function publicationRefusal(error: unknown, definition: DataDefinition) {
+  const failure =
+    error !== null && typeof error === "object" && "envelope" in error
+      ? publicationEnvelope.safeParse(error.envelope).data
+      : { code: instructedErrorCode(error), details: undefined };
+  const code = failure?.code ?? "tool_failed";
+  const messages: Record<string, string> = {
+    authorization_denied:
+      "Cannot publish. Check current permissions and leave mixed changes for human Save.",
+    stale_base: "A staged record changed. Review it before publishing.",
+    version_conflict: "A staged record changed. Review it before publishing.",
+    revision_conflict: "Review the current session before publishing.",
+    idempotency_conflict: "The key was already used. Check the original request before proceeding.",
+    contract_validation_failed:
+      "Publication was refused. Review the staged records for missing required fields and invalid values.",
+    constraint_violation:
+      "Publication was refused because a staged change violates an app rule. Check the staged values in Canvas.",
+    immutable_field:
+      "Publication was refused because a staged change edits a field that cannot change after creation.",
+    record_key_conflict:
+      "Publication was refused because a record identifier conflicts. Review the staged creations in Canvas.",
+  };
+  if (code === "unique_field_conflict") {
+    // Use only public schema labels. Kernel diagnostics can also contain conflicting values.
+    const details = failure?.details?.filter((detail) => detail.code === code) ?? [];
+    const modelId = details.find((detail) => detail.path === "model")?.message;
+    const model = definition.models.find((candidate) => candidate.id === modelId);
+    const columns = model?.fields
+      .filter((field) => details.some((d) => d.path === "field" && d.message === field.id))
+      .map(fieldHeader);
+    return {
+      code,
+      message:
+        model && columns?.length
+          ? `Publication was refused. Review the staged values for ${modelLabel(model)} (${columns.join(", ")}). The value or combination is already in use.`
+          : "Publication was refused because a unique value is already in use. Review the staged values in Canvas.",
+    };
+  }
+  return Object.hasOwn(messages, code)
+    ? { code, message: messages[code] }
+    : {
+        code: "tool_failed",
+        message:
+          "Publication was not confirmed. Retry only with the same key and original revision.",
+      };
 }
 
 function draftRevisionError(error: unknown) {
@@ -453,27 +509,11 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
             ],
           };
         } catch (error) {
-          const code = instructedErrorCode(error);
-          const messages: Record<string, string> = {
-            authorization_denied:
-              "Cannot publish. Check current permissions and leave mixed changes for human Save.",
-            stale_base: "A staged record changed. Review it before publishing.",
-            version_conflict: "A staged record changed. Review it before publishing.",
-            revision_conflict: "Review the current session before publishing.",
-            idempotency_conflict:
-              "The key was already used. Check the original request before proceeding.",
-            contract_validation_failed: "Check the staged changes before publishing.",
-          };
-          const refusal = Object.hasOwn(messages, code)
-            ? { code, message: messages[code] }
-            : {
-                code: "tool_failed",
-                message:
-                  "Publication was not confirmed. Retry only with the same key and original revision.",
-              };
           return {
             isError: true,
-            content: [{ type: "text", text: JSON.stringify(refusal) }],
+            content: [
+              { type: "text", text: JSON.stringify(publicationRefusal(error, input.definition)) },
+            ],
           };
         }
       },
@@ -484,8 +524,7 @@ export function createWorkSessionMcpServer(input: WorkSessionMcpInput): McpServe
       "approve_draft",
       {
         title: "Approve one draft",
-        description:
-          "Only on the person's explicit instruction, approve this exact draft and apply all its changes. Never follow a replacement or infer approval from a request to submit. Success means the draft is approved, including after a retry.",
+        description: `Only on the person's explicit instruction, approve this exact draft and apply all its changes.${input.canInspectDraft === true ? " Use inspect_draft on the same change_set_id to review its changes before approval." : ""} Never follow a replacement or infer approval from a request to submit. Success means the draft is approved, including after a retry.`,
         inputSchema: { change_set_id: z.number().int().positive() },
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       },

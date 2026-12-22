@@ -1641,6 +1641,10 @@ header's Show drafts, view state), and so do the agent's `find_records`,
 `aggregate` and `describe_workspace` selection reads. These tools accept the
 optional boolean `include_pending_drafts`. Pass `false` to hide saved drafts
 awaiting approval. Persisted session edits still apply under current grants.
+`find_records` returns up to 25 matches by default. Its `has_more` flag is
+true when another match exists and false at the end. A full page at the
+100-record maximum returns null because the query cannot look past that
+page. Continue with the next offset before treating those results as complete.
 The `view` in each successful answer reports `session_id`, `as_of`,
 `include_pending_drafts` and `includes_persisted_session_edits`. Draft inclusion
 describes the read scope even when no draft contributes. The tools use the
@@ -2498,6 +2502,11 @@ that the person asked for a particular action. A trusted connection can
 exercise its granted actions without another prompt, subject to the person's
 current permissions. Hosts requiring independent confirmation should leave
 those tools disabled or enforce that requirement in their own binding.
+
+A duplicate value or a validation refusal from `publish_staged` requires
+correcting the staged changes. The agent receives safe guidance and, for
+recognized unique conflicts, the affected schema labels. If the outcome
+is uncertain, retry with the same key and original revision.
 
 Expose `publish_staged` only for a connection with `canPublishStaged`
 and a stable retry scope. Recheck `work_session.publish_staged` and the
