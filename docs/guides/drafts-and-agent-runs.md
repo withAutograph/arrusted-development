@@ -10,10 +10,10 @@ approve the proposal, replace it or discard it.
 
 ## Immutable Draft Replacement Model
 
-Pending drafts are **immutable** in their writes so every proposal remains auditable:
+A pending draft’s writes are immutable so the original proposal remains auditable.
 
 - You can update a pending draft's review notes with `ops.drafts.updateNotes(changeSetId, notes)`.
-- To change a pending draft's writes before approval, **replace** it with `ops.drafts.replace(changeSetId, { writes, reason, notes, effectiveStart, idempotencyKey })`.
+- Use [targeted corrections](#correct-one-field-in-a-saved-proposal) to change previously proposed fields while carrying forward the rest of the writes. Use `ops.drafts.replace(changeSetId, { writes, effectiveStart, idempotencyKey })` when you need to supply the entire replacement proposal.
 - Under the hood, `kernel_replace_draft_change_set` runs in a single atomic transaction:
   1. Discards the original draft, preserving its `notes`, recording `discard_reason`, and linking `replaced_by_change_set_id` to the new draft.
   2. Stages the replacement draft with `mode: "draft"`.
@@ -69,11 +69,14 @@ with just the intended writes and the original effective dates, then
 review the replacement before approval. If intent is unclear, leave the
 draft pending until the author confirms it.
 
-## End-to-End Example: Agent Proposes, Person Reviews & Approves
+## Example using the starter’s Note model
+
+Supply your app’s server runtime and authorizers, a readable existing
+note ID, and the current reviewer.
 
 ```ts
 import { randomUUID } from "node:crypto";
-import { createOperations } from "./.generated/data-operations";
+import { createOperations } from "./.generated/release/data-operations";
 import { runtime } from "./runtime";
 
 const asOf = new Date().toISOString().slice(0, 10);
@@ -98,20 +101,22 @@ const run = await agentOps.agentRuns.record({
   sourceArtifacts: [{ messageId: "msg-123" }],
 });
 
-const existingOrder = await agentOps.order.get({
-  key: { type: "record_id", value: orderId },
+const existingNote = await agentOps.note.get({
+  key: { type: "record_id", value: noteId },
   asOf,
 });
+if (!existingNote) throw new Error("Note unavailable");
 
 const draft = await agentOps.apply({
   writes: [
-    agentOps.order.writes.update(existingOrder!, {
-      status: "confirmed",
+    agentOps.note.writes.update(existingNote, {
+      title: "Delivery confirmed",
+      body: "Delivery confirmed for Tuesday",
     }),
   ],
   mode: "draft",
   sourceRef: run.run_id,
-  notes: "Customer confirmed via message msg-123",
+  notes: "Delivery confirmed via message msg-123",
   effectiveStart: asOf,
   idempotencyKey: `agent-draft-${runId}`,
 });
@@ -138,31 +143,79 @@ const pending = await reviewerOps.drafts.list({ sourceKind: "agent" });
 const diff = await reviewerOps.drafts.diff(draft.id);
 // Returns the canonical snake_case ChangeSetDiff enriched with enum
 // `before_label`/`after_label` and relation `target_model`.
-
-// 3. Choose one review outcome for the pending draft:
-
-// Option A — Approve as-is:
-await reviewerOps.drafts.approve(draft.id);
 ```
+
+For an unchanged proposal, call `reviewerOps.drafts.approve(draft.id)`
+after review. To discard it, call
+`reviewerOps.drafts.discard(draft.id, { reason: "Wrong note" })`.
+
+## Correct one field in a saved proposal
+
+After reviewing the draft above, use its model ID, record ID, effective
+start, and field ID to correct the body. The proposed title carries forward.
 
 ```ts
-// Option B — Atomically replace with corrected writes before approving:
-const replaced = await reviewerOps.drafts.replace(draft.id, {
-  writes: [
-    reviewerOps.order.writes.update(existingOrder!, {
-      status: "confirmed",
-      notes: "Confirmed with updated delivery date",
-    }),
-  ],
-  reason: "Added delivery note",
-  notes: "Reviewed and adjusted by operator",
-  effectiveStart: asOf,
-  idempotencyKey: `replace-${draft.id}`,
-});
-await reviewerOps.drafts.approve(replaced.id);
+import type { CorrectDraftInput } from "arrusted/data";
+
+const correction: CorrectDraftInput = {
+  idempotencyKey: `correct-body-${draft.id}`,
+  corrections: [{
+    modelId: "note",
+    recordId: existingNote.id,
+    effectiveStart: asOf,
+    values: { body: "Delivery confirmed for Wednesday" },
+  }],
+};
+const replacement = await reviewerOps.drafts.replace(draft.id, correction);
+const replacementDiff = await reviewerOps.drafts.diff(replacement.id);
 ```
 
-```ts
-// Option C — Discard with a reason (preserving the agent's original `notes`):
-await reviewerOps.drafts.discard(draft.id, { reason: "Wrong customer record" });
+Targeted correction requires proposals with explicit record IDs and fixed
+`YYYY-MM-DD` effective dates. Use writable standard fields already present in
+the proposal. To edit a custom field, supply the full replacement through
+`drafts.replace` with `writes`. For targeted corrections, use application
+values such as a boolean, a decimal string for a number, or a record ID
+key such as `{ type: "record_id", value: companyId }` for a relation.
+Use `null` to clear an optional field. Targeted corrections carry forward
+the original change type and custom fields. The original proposal retains
+its notes. The host authorizes both `drafts.replace` and `drafts.approve`,
+and the kernel checks all reconstructed writes. Review the replacement
+and approve its ID only after a separate decision.
+
+If `drafts.replace` fails, use `getDraftCorrectionConflicts(error)` from
+`arrusted/data` to read any changed records. Let the reviewer choose
+`keep` or `drop` for each record. For each entry in `resolutions`, pass only
+`modelId`, `recordId`, `observedOrder` from the conflict and the reviewer’s
+`choice`. Omit edits for dropped records and retain at least one proposed write. If no conflicts
+are returned, handle the original error. After a lost response, retry
+with the same key and the exact input, including any resolutions you sent.
+
+### Correct a proposal through MCP
+
+On an explicit instruction to revise an exact pending proposal, a connection
+with revision permission can use the discovered `revise_draft` tool.
+Pass the saved proposal ID and a new request key. For a proposal with this
+Note record and date, the tool arguments look like this.
+
+```json
+{
+  "change_set_id": 42,
+  "request_key": "correct-body-42",
+  "corrections": [
+    {
+      "modelId": "note",
+      "recordId": "912cf278-f14e-4e78-8814-28ad6704f0ea",
+      "effectiveStart": "2026-01-15",
+      "values": { "body": "Delivery confirmed for Wednesday" }
+    }
+  ]
+}
 ```
+
+If the tool returns conflicts, use the person’s `keep` or `drop` choices
+and pass each conflict’s `modelId`, `recordId`, and `observedOrder` with
+its `choice` in `resolutions`. After a lost response, retry the exact
+arguments with the same `request_key`. The receipt gives the replacement
+`change_set_id` and, when the host supplies it, a Review link. The
+replacement is pending. Delegated approval requires separate permission
+and a separate instruction for that proposal.

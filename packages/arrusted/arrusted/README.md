@@ -287,16 +287,49 @@ Import `arrusted/ui/styles.css` in your global stylesheet:
 @import "arrusted/ui/styles.css";
 ```
 
-Standard Next.js App Router route map:
+The starter provides auth, Canvas, and MCP routes. Custom apps can also
+mount the optional CRUD handlers below.
 
 | Route | Handler |
 | --- | --- |
-| `app/api/auth/[...all]/route.ts` | `toNextJsHandler(appAuth.auth)` from `arrusted/auth/server` |
+| `app/api/auth/[...all]/route.ts` | For sign-in only, use `toNextJsHandler(appAuth.auth)` from `arrusted/auth/server`. For connected agents, follow the starter’s OAuth handler below. |
 | `app/api/schema/active/route.ts` | `routes.schemaActiveGET` from `createAppRoutes` (`arrusted/routes`) |
 | `app/api/records/route.ts` | `routes.recordsGET` |
 | `app/api/apply/route.ts` | `routes.applyPOST` |
 | `app/api/canvas/read/route.ts` & `events/[sessionId]/route.ts` | `createCanvasHost` (`arrusted/canvas/server`) |
-| `app/api/mcp/route.ts` | Canvas MCP session handler (`arrusted/canvas/server` + `arrusted/canvas/mcp-app`) |
+| `app/starter/api/mcp/route.ts` | The starter mounts `canvas.routes.mcp` under its app ID. |
+
+For a policy-enabled app, `createAppRoutes` reads the signed-in person’s
+current roles for the schema and records on each request. Set `role` to
+limit a page to that role’s columns within the person’s existing access.
+The grid needs one set of columns for all rows. It uses fields
+readable on every row. If all read grants have conditions, it uses the
+fields shared across those conditions. The database still checks each row. Use the generated data client for more specific projections.
+
+#### Better Auth with connected agents
+
+For sign-in only, create `appAuth` with `createAppAuth` from
+`arrusted/auth/server`. To add connected agents, use
+`createSingleOrganizationAuth` from `arrusted/auth/agent`. It provides
+sign-in, OAuth consent, and `identity.grant(token, kind)` for verifying
+connections. The starter uses the OAuth-aware `agentAuthClient` and
+`AgentGrantPage` from `arrusted/auth/ui`.
+
+Pass OAuth requests to `identity.auth.handler` and limit Canvas frame CORS
+to the configured auth endpoints. Expose authorization server metadata
+and the protected-resource metadata for your app’s MCP URL.
+[Starter auth handler](https://github.com/withAutograph/arrusted-development/blob/main/app/app/api/auth/%5B...all%5D/route.ts) ·
+[Authorization server metadata](https://github.com/withAutograph/arrusted-development/blob/main/app/app/.well-known/oauth-authorization-server/api/auth/route.ts) ·
+[Protected-resource metadata](https://github.com/withAutograph/arrusted-development/blob/main/app/app/.well-known/oauth-protected-resource/starter/api/mcp/route.ts)
+
+The MCP binding verifies the bearer token with
+`identity.grant(token, "work_session")` before opening a
+`createCanvasAgentSession` from `arrusted/canvas/server`. Pass the verified
+connection ID, actor, organization, and enabled capabilities. In `recheck`,
+verify the grant again, require current consent for the requested action,
+and return the person’s current roles. Revision, approval, and direct
+publication each have a separate permission.
+[Starter Canvas binding](https://github.com/withAutograph/arrusted-development/blob/main/app/app/data/canvas.ts)
 
 ## Subpath Exports
 
@@ -304,7 +337,7 @@ Standard Next.js App Router route map:
 | --- | --- |
 | `arrusted` | Core runtime, compiler, migration, and restore-point APIs |
 | `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
-| `arrusted/data` | Typed data client (`createDataClient`, `WriteOptions`, `ApplyOptions`) |
+| `arrusted/data` | Typed data client, including `createDataClient`, `CorrectDraftInput`, `DraftCorrection`, `DraftCorrectionResolution`, and `getDraftCorrectionConflicts` |
 | `arrusted/routes` | Next.js CRUD & `/api/apply` route handlers (`createAppRoutes`, `gridSchema`) |
 | `arrusted/next` | Next.js integration helpers (`nextAppConfig`) |
 | `arrusted/client` | Client-side runtime helpers (`"use client"`) |
@@ -448,6 +481,19 @@ const draft = await agentOps.apply({
   idempotencyKey: `draft-${run.run_id}`,
 });
 ```
+
+Use the [draft correction guide](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#correct-one-field-in-a-saved-proposal)
+to edit a saved proposal from the generated client or a connected agent.
+The replacement returns to Review for its own decision.
+
+## Import size and matching
+
+We recommend 500 source records per submission. Larger imports can
+continue together and may take longer or time out. The CSV parser allows up
+to 512 KiB and 10,000 data rows. Prepared imports must fit within 768 KiB,
+and generated client writes must fit within a 1 MiB serialized request.
+See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
+for the measured difference between text and numeric match keys.
 
 ## Upgrading to 0.3
 
