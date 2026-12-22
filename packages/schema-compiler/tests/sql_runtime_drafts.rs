@@ -2836,7 +2836,12 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         assert_eq!(notes, json!(["Private to the original", null]));
         assert_corrected(&mut client, amended["data"]["id"].as_i64().unwrap(), None)?;
 
-        let original = apply(&mut client, "draft", proposal.clone())?;
+        let mut dated = proposal.clone();
+        let mut another_date = dated[49].clone();
+        another_date["record_key"]["value"] = json!(ids[49].to_string().to_uppercase());
+        another_date["effective_start"] = json!("2026-06-01");
+        dated.push(another_date);
+        let original = apply(&mut client, "draft", dated)?;
         let resolution_key = "resolved-authored-corrections";
         let mut request = correction_request(original, resolution_key);
         let mut later_write = proposal[49].clone();
@@ -2847,8 +2852,9 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
         assert_eq!(conflict["error"]["code"], "stale_draft", "{conflict}");
         assert_pending(&mut client, original, resolution_key)?;
 
+        assert_eq!(conflict["error"]["details"].as_array().unwrap().len(), 1);
         request["replacement"]["resolutions"] = json!([{
-            "model_id": "company", "record_id": ids[49],
+            "model_id": "company", "record_id": ids[49].to_string().to_uppercase(),
             "observed_order": conflict["error"]["details"][0]["observed_order"], "choice": "drop"
         }]);
         let mut reversal_request = diff_request(later);
