@@ -100,7 +100,16 @@ const assignments: Record<string, string[]> = {
   "elsewhere:outsider": ["editor"],
 };
 /** Issued agent tokens: the grant and the user it acts for. */
-const agentTokens: Record<string, { grantId: string; actorId: string; customerId: string }> = {
+const agentTokens: Record<
+  string,
+  { grantId: string; actorId: string; customerId: string; canReviseDraft?: boolean }
+> = {
+  "revision-token": {
+    grantId: "grant-revision",
+    actorId: "boss",
+    customerId: "tenant",
+    canReviseDraft: true,
+  },
   "legacy-agent-token": { grantId: "grant-legacy", actorId: "person", customerId: "tenant" },
 };
 const denied = (code: string, status: number) => Object.assign(new Error(code), { code, status });
@@ -168,6 +177,7 @@ function appData(
           grant: {
             grantId: grant.grantId,
             canSubmitDraft: true,
+            canReviseDraft: grant.canReviseDraft === true,
             actorId: grant.actorId,
             organizationId: grant.customerId,
           },
@@ -761,7 +771,6 @@ async function roundTrip(app: InstalledApp) {
 
   // The MCP route requires the app's agent bearer. A browser session is refused.
   const mcpPath = `/${app.app}/api/mcp`;
-  const agentAuthor: Who = author;
   let mcpSession: string | null = null;
   type RpcBody = {
     result?: { content: { text: string }[]; isError?: boolean; tools?: { name: string }[] };
@@ -772,12 +781,10 @@ async function roundTrip(app: InstalledApp) {
     id: number | null,
     method: string,
     params: unknown,
-    who: Who | "human" = agentAuthor,
+    who: "legacy-agent-token" | "revision-token" | "human" = "legacy-agent-token",
   ): Promise<{ status: number; body: RpcBody; headers: Headers }> => {
     const body = JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, params });
-    const headers = new Headers(
-      who === "human" ? {} : { authorization: "Bearer legacy-agent-token" },
-    );
+    const headers = new Headers(who === "human" ? {} : { authorization: `Bearer ${who}` });
     state.who = who === "human" ? author : null;
     headers.set("content-type", "application/json");
     headers.set("accept", "application/json, text/event-stream");
@@ -1087,13 +1094,44 @@ async function roundTrip(app: InstalledApp) {
     host.mutations.drafts("/api/draft/approve", { change_set_id: bossDraft }),
     "authorization_denied",
   );
+  // A revision-only grant replaces the named draft once, even across MCP turns.
+  // The human still has to approve the successor.
+  const correction = {
+    change_set_id: bossDraft,
+    request_key: randomUUID(),
+    corrections: [
+      {
+        modelId: "item",
+        recordId: rows[1]!.id,
+        effectiveStart: "2026-01-01",
+        values: { score: "26" },
+      },
+    ],
+  };
+  const revise = async () => {
+    const { body } = await rpcStatus(
+      rpcId++,
+      "tools/call",
+      {
+        name: "revise_draft",
+        arguments: correction,
+      },
+      "revision-token",
+    );
+    assert.ok(body?.result && !body.result.isError, JSON.stringify(body));
+    return JSON.parse(body.result.content[0]!.text);
+  };
+  const successor = await revise();
+  assert.equal(successor.discarded_change_set_id, bossDraft);
+  assert.equal(successor.outcome, "submitted");
+  assert.deepEqual(await revise(), successor);
   as(boss);
-  await ok(host.mutations.drafts("/api/draft/approve", { change_set_id: bossDraft }));
+  await ok(host.mutations.drafts("/api/draft/approve", { change_set_id: successor.change_set_id }));
   as(colleague);
   const approved = await ok<{ id: string; score: string }[]>(
     reads.list("item", { asOf: "2026-01-01", select: ["id", "score"] }),
   );
-  assert.equal(approved.find((row) => row.id === rows[1]!.id)?.score, "25");
+  assert.equal(approved.find((row) => row.id === rows[1]!.id)?.score, "26");
 
   // The agent context refuses Save and canonical writes before any
   // kernel call, whatever the tool surface.
