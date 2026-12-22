@@ -738,7 +738,10 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 ? "Awaiting review"
                 : controller.tab === "published"
                   ? "Published"
-                  : "Discarded"
+                  : active.data[0]?.decision?.outcome === "replaced" ||
+                      active.data[0]?.draft.replaced_by_change_set_id != null
+                    ? "Replaced"
+                    : "Discarded"
               : "Review"}
           </Typography>
         ) : (

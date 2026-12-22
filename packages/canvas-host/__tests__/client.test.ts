@@ -214,6 +214,30 @@ describe("createCanvasClient", () => {
     });
   });
 
+  test("preserves the replacement status in session draft discussions", async () => {
+    const { transport: t, options } = transport({
+      reads: {
+        threads: () => ({
+          ok: true,
+          value: [
+            { id: 3, status: "discarded", replaced: true, notes: null, threads: { t1: thread } },
+          ],
+        }),
+      },
+    });
+    const client = createCanvasClient(t, definition, { canApprove: false, ...options });
+    expect(await client.drafts!.threads.forSession("s")).toEqual([
+      {
+        change_set_id: 3,
+        status: "discarded",
+        replaced: true,
+        notes: null,
+        discard_reason: null,
+        threads: [thread],
+      },
+    ]);
+  });
+
   test("reads go to the read route, mutations to their actions", async () => {
     const { transport: t, calls, options } = transport();
     const client = createCanvasClient(t, definition, { canApprove: true, ...options });

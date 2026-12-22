@@ -306,7 +306,7 @@ export function ReviewSurface({
         }}
         emptyStatePublished={{
           title: "No published changes",
-          body: "Published drafts show here.",
+          body: "Direct publications and approved proposals show here.",
         }}
         emptyStateRejected={{
           title: "No rejected drafts",

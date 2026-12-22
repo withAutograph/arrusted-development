@@ -414,7 +414,7 @@ export type ChangeSetDecision = {
   agent_run_id?: string;
 };
 
-export type AgentInvolvement = "submitted" | "contributed" | "prior";
+export type AgentInvolvement = "submitted" | "contributed" | "prior" | "published";
 
 export type ChangeSetDiff = {
   change_set_id: number;

@@ -704,7 +704,7 @@ fn render_change_set_diff_types(
     render_inline_string_union(
         output,
         "AgentInvolvement",
-        &["submitted", "contributed", "prior"],
+        &["submitted", "contributed", "prior", "published"],
     );
     render_object_type(
         output,
@@ -1798,7 +1798,8 @@ fn assert_contract_shapes() {
         match value {
             AgentInvolvement::Submitted
             | AgentInvolvement::Contributed
-            | AgentInvolvement::Prior => {}
+            | AgentInvolvement::Prior
+            | AgentInvolvement::Published => {}
         }
     }
     fn change_set_decision(value: &ChangeSetDecision) {

@@ -56,6 +56,7 @@ async function unwrap<T>(result: Promise<CanvasActionResult<unknown>>): Promise<
 type ThreadedDraft = {
   id: number;
   status: "draft" | "mainline" | "discarded";
+  replaced?: boolean;
   actor_id?: string | null;
   created_at: string;
   replaces_change_set_id?: number;
@@ -797,6 +798,7 @@ function canvasClientOver(
         ).map((draft) => ({
           change_set_id: draft.id,
           status: draft.status,
+          ...(draft.replaced === true ? { replaced: true } : {}),
           notes: draft.notes,
           discard_reason: draft.discard_reason ?? null,
           threads: threadList(draft.threads),
