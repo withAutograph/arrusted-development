@@ -84,6 +84,11 @@ describe("Review mode", () => {
       changes: [change(2, "f_name", { type: "text", value: "Renamed project" })],
     });
     const read = vi.spyOn(memory.client.session, "request");
+    memory.client.drafts!.threads.list = async () => ({
+      threads: [],
+      canResolve: false,
+      ruleNotes: { [`m_project:${projectId(2)}:f_budget`]: "Check estimate" },
+    });
     let pending = true;
     memory.client.drafts!.get = async () => ({
       id,
@@ -95,10 +100,20 @@ describe("Review mode", () => {
     render(<ProposalReview client={memory.client} id={id} href={(next) => `/review/${next}`} />);
     const title = () => document.querySelector(`[data-record-cell="${projectId(2)}"]`);
     await waitFor(() => expect(title()).toHaveTextContent("Customer portal"));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Notes behind these changes" })).toHaveTextContent(
+        "Customer portal · Budget",
+      ),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Approve draft" }));
     pending = false;
     fireEvent.click(screen.getByRole("button", { name: "Confirm approve" }));
     await waitFor(() => expect(title()).toHaveTextContent("Renamed project"));
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Notes behind these changes" })).toHaveTextContent(
+        "Renamed project · Budget",
+      ),
+    );
     expect(read).not.toHaveBeenCalled();
   });
 

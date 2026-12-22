@@ -167,6 +167,7 @@ export function ReviewSurface({
   controller: DraftReviewController;
 }) {
   const labels = useMemo(() => createLabelIndex(client.definition), [client.definition]);
+  const snapshot = session ? undefined : controller[controller.tab].data[0];
   const recordName = useRecordNames(
     client,
     session,
@@ -180,7 +181,7 @@ export function ReviewSurface({
     // rename a record without changing any of its referenced IDs.
     {
       overlay: false,
-      snapshot: session ? undefined : controller[controller.tab].data[0],
+      snapshot,
     },
   );
   // A related record by name; while names load a placeholder; never its id.
@@ -231,6 +232,7 @@ export function ReviewSurface({
               client={client}
               drafts={drafts}
               session={session}
+              snapshot={snapshot}
             />
           ) : null
         }

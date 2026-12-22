@@ -195,11 +195,13 @@ export function DraftCardThreads({
   client,
   drafts,
   session,
+  snapshot,
   changeSetId,
 }: {
   client: CanvasClient;
   drafts: CanvasDrafts;
   session: NamesSession | undefined;
+  snapshot?: object;
   changeSetId: number;
 }) {
   const [found, setFound] = useState<CanvasDraftThreads | null>(null);
@@ -238,7 +240,7 @@ export function DraftCardThreads({
           [model_id, { type: "record_id", value: record_id }] as const satisfies RecordRef,
       ),
     ],
-    { overlay: false },
+    { overlay: false, snapshot },
   );
   if (failed)
     return (
