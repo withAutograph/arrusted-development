@@ -14,6 +14,20 @@ fn submit(revision: i64) -> Value {
     json!({"operation":"submit_draft","request_id":"stable-request","expected_revision":revision})
 }
 
+fn publish(revision: i64) -> Value {
+    json!({"operation":"publish_staged","request_id":"publish","expected_revision":revision})
+}
+
+fn connect_for_publish(f: &mut Fixture, scope: &str) {
+    connect(f, scope);
+    f.client
+        .execute(
+            "select set_config('kernel.agent_publish_session_id',$1,false)",
+            &[&f.session_id],
+        )
+        .unwrap();
+}
+
 fn diff(f: &mut Fixture, change_set_id: i64, include_decision: bool) -> Value {
     let response = f.call(
         "kernel_change_set_diff",
@@ -206,10 +220,10 @@ fn linked_work_is_one_draft_without_copying_the_private_conversation() {
         reopened["data"]["threads"]["t"]["messages"][0]["message"],
         "Private follow-up"
     );
-    assert_submission_run(&mut f, id);
+    assert_connected_run(&mut f, id, "submit_draft");
 }
 
-fn assert_submission_run(f: &mut Fixture, id: i64) {
+fn assert_connected_run(f: &mut Fixture, id: i64, operation: &str) {
     f.client
         .batch_execute("reset session authorization")
         .unwrap();
@@ -227,7 +241,7 @@ fn assert_submission_run(f: &mut Fixture, id: i64) {
             "first",
             "connected_work_session",
             "completed",
-            "submit_draft",
+            operation,
             true
         ])
     );
@@ -280,7 +294,7 @@ fn outcome_follows_the_reviewed_replacement_without_reissuing_the_original_write
     assert_eq!(approved["data"]["change_set_id"], id);
     assert_eq!(approved["data"]["decision_outcome"], "approved");
     assert!(approved["data"]["decided_at"].is_string());
-    assert_submission_run(&mut f, id);
+    assert_connected_run(&mut f, id, "submit_draft");
     connect(&mut f, "first");
     assert_eq!(f.work(submit(2)), saved);
 }
@@ -526,6 +540,157 @@ fn direct_agent_publication_has_no_proposal_involvement() {
     let published = diff(&mut f, applied["data"]["id"].as_i64().unwrap(), true);
     assert!(published.get("agent_involvement").is_none(), "{published}");
     assert!(published.get("decision").is_none(), "{published}");
+}
+
+#[test]
+fn publish_staged_applies_one_mainline_batch_and_replays_without_clearing_new_work() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    let new = uuid::Uuid::new_v4().to_string();
+    assert_ok(&f.work(
+        json!({"operation":"stage_create","model_id":"item","record_id":new,
+        "values":{"owner":{"type":"text","value":"human"},"score":{"type":"number","value":"7"}},
+        "request_id":"create-record","expected_revision":2}),
+    ));
+    assert_ok(&f.work(
+        json!({"operation":"stage_delete","model_id":"item","record_id":OTHER_RECORD,
+        "request_id":"delete-record","expected_revision":3}),
+    ));
+
+    let request = publish(4);
+    let staged = f.work(json!({"operation":"get"}));
+    assert_error(&f.work(request.clone()), "authorization_denied");
+    f.client
+        .execute(
+            "select set_config('kernel.agent_publish_session_id',$1,false)",
+            &[&uuid::Uuid::new_v4().to_string()],
+        )
+        .unwrap();
+    assert_error(&f.work(request.clone()), "authorization_denied");
+    assert_eq!(f.work(json!({"operation":"get"})), staged);
+
+    connect_for_publish(&mut f, "first");
+    assert_error(&f.work(publish(3)), "revision_conflict");
+    let saved = f.work(request.clone());
+    assert_ok(&saved);
+    let id = saved["data"]["change_set_id"].as_i64().unwrap();
+    assert_eq!(saved["data"]["submitted_revision"], 5);
+    assert_eq!(saved["data"]["status"], "mainline");
+    let mainline = f.query(json!({"kind":"list"}));
+    assert_ok(&mainline);
+    let rows = mainline["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (record, score) in [(RECORD, "15"), (new.as_str(), "7")] {
+        let row = rows.iter().find(|row| row["record_id"] == record).unwrap();
+        assert_eq!(row["values"]["score"]["value"], score);
+    }
+    let published = diff(&mut f, id, true);
+    assert_eq!(published["records"].as_array().unwrap().len(), 3);
+    assert!(published.get("decision").is_none(), "{published}");
+
+    assert_eq!(f.work(request.clone()), saved);
+    connect_for_publish(&mut f, "first");
+    stage(&mut f, "20");
+    let fresh = f.work(json!({"operation":"get"}));
+    let retry = f.work(request);
+    assert_ok(&retry);
+    assert_eq!(retry["data"]["change_set_id"], id);
+    assert_eq!(retry["data"]["submitted_revision"], 5);
+    assert_eq!(retry["data"]["status"], "mainline");
+    assert_eq!(fresh["data"]["revision"], 6);
+    assert_eq!(fresh["data"]["overlay"][0]["value"]["value"], "20");
+    assert_eq!(f.work(json!({"operation":"get"})), fresh);
+    assert_eq!(f.query(json!({"kind":"list"})), mainline);
+
+    assert_connected_run(&mut f, id, "publish_staged");
+    let count: i64 = f
+        .client
+        .query_one(
+            "select count(*) from change_set where source_kind='agent'",
+            &[],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn publish_staged_leaves_mixed_contributions_intact() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    stage_mixed_contributions(&mut f);
+    connect_for_publish(&mut f, "second");
+    let staged = f.work(json!({"operation":"get"}));
+    let mainline = f.query(json!({"kind":"list"}));
+    assert_error(&f.work(publish(4)), "authorization_denied");
+    assert_eq!(f.work(json!({"operation":"get"})), staged);
+    assert_eq!(f.query(json!({"kind":"list"})), mainline);
+}
+
+#[test]
+fn publish_staged_rejects_a_stale_base_without_applying_the_creation() {
+    let Some(mut f) = Fixture::without_policy() else {
+        return;
+    };
+    assert_ok(&f.create());
+    connect(&mut f, "first");
+    stage(&mut f, "15");
+    assert_ok(&f.work(json!({"operation":"stage_create","model_id":"item",
+        "record_id":uuid::Uuid::new_v4().to_string(),"values":{"owner":{"type":"text","value":"human"}},
+        "request_id":"create-record","expected_revision":2})));
+    f.client
+        .batch_execute("reset kernel.actor_kind; reset kernel.turn_id")
+        .unwrap();
+    assert_ok(&f.call(
+        "kernel_apply_change_set",
+        json!({"app_id":APP,"customer_id":CUSTOMER,
+        "actor_id":"human","source_kind":"fixture","mode":"mainline","writes":[{"model_id":"item",
+        "record_key":{"type":"record_id","value":RECORD},"effective_start":"2026-01-01",
+        "values":{"score":{"type":"number","value":"11"}}}]}),
+    ));
+    connect_for_publish(&mut f, "first");
+    let staged = f.work(json!({"operation":"get"}));
+    let mainline = f.query(json!({"kind":"list"}));
+    assert_error(&f.work(publish(3)), "stale_base");
+    assert_eq!(f.work(json!({"operation":"get"})), staged);
+    assert_eq!(f.query(json!({"kind":"list"})), mainline);
+}
+
+#[test]
+fn publish_staged_checks_live_mainline_and_replay_permissions() {
+    let Some(mut f) = Fixture::new() else { return };
+    assert_ok(&f.create());
+    connect_for_publish(&mut f, "first");
+    stage(&mut f, "15");
+    let role = |f: &mut Fixture, role: &str| {
+        f.client
+            .batch_execute("reset session authorization")
+            .unwrap();
+        f.client.execute("update kernel_actor_membership set role=$1 where principal_name=$2::text::name and actor_id='human'", &[&role,&f.principal]).unwrap();
+        connect_for_publish(f, "first");
+    };
+    role(&mut f, "reader");
+    assert_error(&f.work(publish(2)), "authorization_denied");
+    role(&mut f, "drafter");
+    assert_error(&f.work(publish(2)), "authorization_denied");
+    role(&mut f, "editor");
+    let saved = f.work(publish(2));
+    assert_ok(&saved);
+    assert_eq!(saved["data"]["status"], "mainline");
+    role(&mut f, "drafter");
+    assert_eq!(f.work(publish(2)), saved);
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client.execute("delete from kernel_actor_membership where principal_name=$1::text::name and actor_id='human'", &[&f.principal]).unwrap();
+    connect_for_publish(&mut f, "first");
+    assert_error(&f.work(publish(2)), "authorization_denied");
 }
 
 #[test]

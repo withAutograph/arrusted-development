@@ -273,13 +273,16 @@ client/domain model state must enter the same apply lifecycle. Do not add
 parallel save hooks, direct import apply endpoints, agent save endpoints,
 compatibility translators, or alternate data-write envelopes.
 
-A connected Canvas agent stages changes. A person reviews them and saves under
-their own identity. That agent context cannot submit a canonical write or
-decide a draft. A server can separately bind an agent with its own membership
-and run provenance. Such agents default to drafts. Direct publication requires
-an allowed change type and operations under `agent_writes.allow_mainline`,
-along with applicable grants. Permission to publish a write does not authorize
-deciding a pending draft. See the [compiler guide](schema-compiler.md).
+A connected Canvas agent stages changes by default. An app can separately
+enable submission for Review, correction, approval or direct publication.
+An instructed action uses the person's current permissions and records
+both identities. Publishing a connection's own staged changes does not
+grant authority to decide an existing proposal.
+
+A background agent uses its own membership and run provenance. Such agents
+default to drafts. Direct publication requires an allowed change type and
+operations under `agent_writes.allow_mainline`, along with applicable grants.
+See the [compiler guide](schema-compiler.md).
 
 The interactive CSV workspace's exact pending-Save recovery receipt is not a
 second write path or durable import session. It retains the same request for

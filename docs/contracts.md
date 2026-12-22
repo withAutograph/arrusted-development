@@ -1933,6 +1933,18 @@ It returns the original ID and submission revision plus `current_change_set_id`,
 An unavailable outcome does not establish that the submission failed.
 This operation grants no direct publication or approval authority.
 
+On explicit instruction, an enabled connection can use `publish_staged`
+with the same session and revision guards. The host binds
+`kernel.agent_publish_session_id` to this session for the transaction.
+Only this connection's own changes qualify. Mixed work, stale records
+and draft-only permissions leave the working set intact. The current
+human's mainline grants apply to every write. The change set links to
+the connected agent run and records no draft decision. A successful
+receipt contains `status: "mainline"`, `change_set_id`, `submitted_revision`
+and the current session `revision`. After a lost reply repeat the same
+request, including its original revision and request ID. A retry never
+publishes newer edits.
+
 A registered background agent uses
 the [Agent Run Ledger](#agent-run-ledger) and the
 [generated background-job operations](generated-data-operations.md#background-jobs-that-submit-drafts-or-publish).

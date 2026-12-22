@@ -2334,6 +2334,7 @@ declare
   change_type jsonb;
   actor_is_bound_agent boolean := false;
   connected_submission boolean := false;
+  directed_publication boolean := false;
   directed_revision boolean := false;
   allowed_agent_ops jsonb := null;
   write_op text;
@@ -2604,8 +2605,12 @@ begin
   -- Receipts or idempotency handle retries before apply. Never expose a
   -- session or grant identifier as the public reference of a connected write.
   if actor_is_bound_agent then
+    directed_publication := kernel_request_marked_agent() and source_kind = 'work_session'
+      and request_mode = 'mainline' and kernel_request_turn_id() is not null
+      and nullif(current_setting('kernel.agent_publish_session_id', true), '') = source_ref;
     connected_submission := kernel_request_marked_agent() and source_kind = 'work_session'
-      and request_mode = 'draft' and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null;
+      and (request_mode = 'draft' or directed_publication)
+      and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null;
     directed_revision := kernel_request_marked_agent() and source_kind = 'directed_revision'
       and request_mode = 'draft'
       and nullif(current_setting('kernel.agent_grant_scope', true), '') is not null
@@ -2709,7 +2714,9 @@ begin
       'Supplied schema_revision_id is ' || supplied_revision || '; active schema_revision_id is ' || active_revision
     );
   end if;
-  if actor_is_bound_agent and request_mode = 'mainline' then
+  -- Only autonomous agents need an allowed change type. A directed
+  -- publication uses the person's ordinary mainline grants.
+  if actor_is_bound_agent and request_mode = 'mainline' and not connected_submission then
     if change_type_id is not null and jsonb_typeof(active_schema->'agent_writes'->'allow_mainline') = 'array' then
       select jsonb_agg(distinct op.value) into allowed_agent_ops
       from jsonb_array_elements(active_schema->'agent_writes'->'allow_mainline') rule(value)
@@ -2735,7 +2742,9 @@ begin
     values(app_id, customer_id, source_ref, 'completed', active_revision,
         request->>'actor_id', current_setting('kernel.agent_grant_scope'), 'connected_work_session',
         coalesce(request->'contributions', '[]'::jsonb),
-        jsonb_build_array(jsonb_build_object('operation', 'submit_draft', 'turn_id', kernel_request_turn_id())));
+        jsonb_build_array(jsonb_build_object('operation',
+          case when directed_publication then 'publish_staged' else 'submit_draft' end,
+          'turn_id', kernel_request_turn_id())));
   elsif directed_revision then
     insert into agent_run(app_id, customer_id, run_id, status, schema_revision_id,
         actor_id, agent_identity_id, execution_profile_id, tool_calls)
@@ -3017,7 +3026,7 @@ begin
         execute format('insert into %s (id,app_id,customer_id) values ($1,$2,$3)', record_table) using record_id, app_id, customer_id;
       end if;
     end if;
-    if actor_is_bound_agent and request_mode = 'mainline' then
+    if allowed_agent_ops is not null then
       if tombstone then
         write_op := 'delete';
       elsif (write ? 'new_record_id' and write->'new_record_id' <> 'null'::jsonb) or record_key is null then
@@ -3330,7 +3339,7 @@ begin
   -- A revision may need different roles for the corrected values and the
   -- original draft. Hold the same membership through both checks, after
   -- waiting on the affected records.
-  if directed_revision then
+  if directed_revision or directed_publication then
     perform kernel_draft_lock_human(app_id, customer_id, request->>'actor_id');
   end if;
   -- Compare every guarded baseline first. This must precede generic drift
