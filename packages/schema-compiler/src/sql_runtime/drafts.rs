@@ -1488,14 +1488,17 @@ $kernel$;
 const REPLACE_DRAFT_CHANGE_SET: &str = r#"
 -- Check once for useful feedback and again after apply takes the combined
 -- subject and relationship locks. Never lock a subset ahead of apply.
-create or replace function kernel_check_correction_choices(original change_set, choices jsonb, schema_json jsonb)
+create or replace function kernel_check_correction_choices(scope_app text, scope_customer text, draft_id bigint, choices jsonb, schema_json jsonb)
 returns void language plpgsql volatile security invoker set search_path from current
 as $kernel$
 declare
-  inputs jsonb := original.request_fingerprint::jsonb->'writes';
+  original record; inputs jsonb;
   model jsonb; subject record; latest bigint; choice jsonb;
   conflicts jsonb := '[]'; resolved int := 0;
 begin
+  select * into strict original from change_set c
+    where c.id=draft_id and c.app_id=scope_app and c.customer_id=scope_customer;
+  inputs := original.request_fingerprint::jsonb->'writes';
   for subject in
     select distinct w->>'model_id' as model_id, coalesce(w->>'new_record_id',w#>>'{record_key,value}')::uuid as rid
     from jsonb_array_elements(inputs) w order by 1,2
@@ -1537,11 +1540,11 @@ $kernel$;
 
 -- Rebuild from submitted inputs, never the display diff: that diff may omit
 -- unchanged fields or an explicit clear. The caller holds the original set lock.
-create or replace function kernel_correct_draft(original change_set, replacement jsonb)
+create or replace function kernel_correct_draft(scope_app text, scope_customer text, draft_id bigint, replacement jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path from current
 as $kernel$
 declare
-  inputs jsonb := original.request_fingerprint::jsonb->'writes';
+  original record; inputs jsonb;
   patches jsonb := replacement->'corrections';
   choices jsonb := coalesce(replacement->'resolutions','[]'::jsonb);
   schema_json jsonb; model jsonb;
@@ -1549,6 +1552,9 @@ declare
   seen int := 0;
   key_id uuid; field text; proposed jsonb;
 begin
+  select * into strict original from change_set c
+    where c.id=draft_id and c.app_id=scope_app and c.customer_id=scope_customer;
+  inputs := original.request_fingerprint::jsonb->'writes';
   if replacement ? 'notes' or replacement ? 'change_type_id' then
     perform kernel_draft_fail('contract_validation_failed','Notes stay on the original proposal. Corrections retain the change type.');
   end if;
@@ -1583,7 +1589,7 @@ begin
   end if;
 
   schema_json := kernel_draft_active_schema(original.app_id, original.customer_id, original.schema_revision_id);
-  perform kernel_check_correction_choices(original,choices,schema_json);
+  perform kernel_check_correction_choices(scope_app,scope_customer,draft_id,choices,schema_json);
 
   for item in select value from jsonb_array_elements(inputs) loop
     key_id := coalesce(item->>'new_record_id',item#>>'{record_key,value}')::uuid;
@@ -1713,9 +1719,7 @@ begin
     perform kernel_draft_fail('authorization_denied', 'Replacing draft is not authorized by the current policy');
   end if;
   if replacement ? 'corrections' then
-    select kernel_correct_draft(c, apply_request) into apply_request
-    from change_set c where c.id=kernel_draft_api.change_set_id
-      and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id;
+    apply_request := kernel_correct_draft(app_id,customer_id,change_set_id,apply_request);
   elsif replacement ? 'resolutions' then
     perform kernel_draft_fail('contract_validation_failed','Conflict choices require corrections');
   end if;
@@ -1769,7 +1773,7 @@ begin
     raise exception using errcode = 'AR001', message = apply_result::text;
   end if;
   if replacement ? 'corrections' then
-    perform kernel_check_correction_choices(c,coalesce(replacement->'resolutions','[]'::jsonb),
+    perform kernel_check_correction_choices(c.app_id,c.customer_id,c.id,coalesce(replacement->'resolutions','[]'::jsonb),
       kernel_draft_active_schema(c.app_id,c.customer_id,c.schema_revision_id))
     from change_set c where c.id=kernel_draft_api.change_set_id
       and c.app_id=kernel_draft_api.app_id and c.customer_id=kernel_draft_api.customer_id;
