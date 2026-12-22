@@ -19,6 +19,18 @@ import {
   type ImportMapping,
   type ImportMappingIssue,
 } from "@autograph/work-session-tools/import/mapping";
+import {
+  applyCorrections,
+  checkRowIssues,
+  filterSourceRows,
+  groupRowIssues,
+  ImportCorrections,
+  rowCount,
+  withOriginalRow,
+  withOriginalRows,
+  type ImportCheck,
+  type LoadedCsvSource,
+} from "./import-corrections";
 
 export type DataImporterSource = {
   fileName: string;
@@ -99,13 +111,11 @@ export type DataImporterProps = {
   className?: string;
 };
 
-type LoadedCsvSource = {
-  fileName: string;
-  headers: string[];
-  rows: Record<string, string>[];
-};
-
 type PreviewState = {
+  /** Original data row numbers submitted to this preview, in order. */
+  rowNumbers: number[];
+  /** Original data row numbers the person chose to leave out. */
+  leftOutRows: number[];
   schemaRevisionId: string;
   rows: DataImporterPreviewRow[];
   frozenInput: unknown;
@@ -290,6 +300,7 @@ export function DataImporter({
           fileName: initialSource.fileName,
           headers: [...initialSource.headers],
           rows: initialSource.rows.map((row) => ({ ...row })),
+          rowNumbers: initialSource.rows.map((_, index) => index + 1),
         }
       : null,
   );
@@ -334,6 +345,8 @@ export function DataImporter({
     return "";
   });
   const [issues, setIssues] = useState<ImportMappingIssue[]>([]);
+  const [check, setCheck] = useState<ImportCheck | null>(null);
+  const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [statusMessage, setStatusMessage] = useState("");
 
   const loadGenRef = useRef(0);
@@ -404,6 +417,8 @@ export function DataImporter({
     setPreviewing(false);
     setError("");
     setIssues([]);
+    setCheck(null);
+    setCorrections({});
     setStatusMessage("");
   }, [model.id, saving, saveUncertain]);
 
@@ -416,6 +431,8 @@ export function DataImporter({
     previewGenRef.current += 1;
     setPreviewState(null);
     setPreviewing(false);
+    // Which rows are ready can differ in the new context, so require a full recheck.
+    setCheck((current) => current && { ...current, canLeaveOut: false });
   }, [asOf, mode, saving, saveUncertain]);
 
   function invalidatePreview() {
@@ -424,7 +441,19 @@ export function DataImporter({
     setPreviewing(false);
     setError("");
     setIssues([]);
+    setCheck(null);
+    setCorrections({});
     setStatusMessage("");
+  }
+
+  function leavePreview() {
+    if (!previewState?.leftOutRows.length) {
+      invalidatePreview();
+      return;
+    }
+    // Return to the issues and corrections this partial preview was chosen from.
+    setPreviewState(null);
+    setError("");
   }
 
   async function handleFile(file: File | undefined) {
@@ -467,6 +496,7 @@ export function DataImporter({
         fileName: file.name,
         headers: parsed.headers,
         rows: parsed.rows,
+        rowNumbers: parsed.rows.map((_, index) => index + 1),
       });
       setMapping(suggested);
     } catch (err) {
@@ -561,29 +591,47 @@ export function DataImporter({
     });
   }
 
-  async function handlePreview() {
-    if (!loadedSource || !mapping || locked) return;
+  async function handlePreview(source = loadedSource, leftOutRows: number[] = []) {
+    if (!source || !mapping || locked) return;
     const gen = ++previewGenRef.current;
+    const partial = leftOutRows.length > 0;
+    const submitted = partial
+      ? filterSourceRows(source, (rowNumber) => !leftOutRows.includes(rowNumber))
+      : source;
     setPreviewing(true);
     setError("");
-    setIssues([]);
     setStatusMessage("");
+    // A partial preview keeps the issues it leaves out, so going back or failing loses nothing.
+    if (!partial) {
+      setIssues([]);
+      setCheck(null);
+    }
 
     try {
       const result = await onPreview({
         mapping,
-        rows: loadedSource.rows,
+        rows: submitted.rows,
         asOf,
         mode,
       });
       if (previewGenRef.current !== gen) return;
       setPreviewing(false);
       if (!result.ok) {
-        setError(result.error);
-        setIssues(result.issues ?? []);
+        const found = result.issues ?? [];
+        const nextIssues = withOriginalRows(found, submitted.rowNumbers);
+        const nextCheck = checkRowIssues(submitted, mapping, found);
+        setError(withOriginalRow(result.error, submitted.rowNumbers));
+        setIssues((current) => (partial ? [...nextIssues, ...current] : nextIssues));
+        setCheck((current) =>
+          partial && current
+            ? { ...nextCheck, rowIssues: [...nextCheck.rowIssues, ...current.rowIssues] }
+            : nextCheck,
+        );
         return;
       }
       setPreviewState({
+        rowNumbers: submitted.rowNumbers,
+        leftOutRows,
         schemaRevisionId: result.schemaRevisionId,
         rows: result.rows,
         frozenInput: result.frozenInput,
@@ -593,8 +641,20 @@ export function DataImporter({
     } catch (err) {
       if (previewGenRef.current !== gen) return;
       setPreviewing(false);
-      setError(err instanceof Error ? err.message : "Preview failed. Check your values.");
+      setError(
+        err instanceof Error
+          ? withOriginalRow(err.message, submitted.rowNumbers)
+          : "Preview failed. Check your values.",
+      );
     }
+  }
+
+  function handleApplyCorrections() {
+    if (!loadedSource || locked) return;
+    const corrected = applyCorrections(loadedSource, correctionGroups, corrections);
+    setLoadedSource(corrected);
+    setCorrections({});
+    void handlePreview(corrected);
   }
 
   async function handleSave() {
@@ -614,25 +674,38 @@ export function DataImporter({
         // The kernel checks for an existing receipt before testing versions.
         // A stale replay settles a lost reply. A permissions failure cannot.
         if (result.stale) setSaveUncertain(false);
-        setError(result.error);
+        setError(withOriginalRow(result.error, previewState.rowNumbers));
         return;
       }
+      const { leftOutRows } = previewState;
       setSaveUncertain(false);
       setStatusMessage(
-        `${result.count} row${result.count === 1 ? "" : "s"} ${
+        `${rowCount(result.count)} ${
           previewState.mode === "draft" ? "saved as drafts for review" : "saved"
-        }${result.changeSetId !== undefined ? `. Change ${result.changeSetId}` : ""}.`,
+        }${result.changeSetId !== undefined ? `. Change ${result.changeSetId}` : ""}.${
+          leftOutRows.length > 0
+            ? ` ${rowCount(leftOutRows.length)} not submitted and still here to correct.`
+            : ""
+        }`,
       );
       setPreviewState(null);
-      setLoadedSource(null);
-      setMapping(null);
-      setSelectedSavedId("");
-      setSaveMappingName("");
+      if (leftOutRows.length > 0) {
+        // Keep the mapping, issues and original numbering for the rows that were not submitted.
+        setLoadedSource(
+          (current) =>
+            current && filterSourceRows(current, (rowNumber) => leftOutRows.includes(rowNumber)),
+        );
+      } else {
+        setLoadedSource(null);
+        setMapping(null);
+        setSelectedSavedId("");
+        setSaveMappingName("");
+      }
       completed = { count: result.count, changeSetId: result.changeSetId };
     } catch (err) {
       setSaving(false);
       setSaveUncertain(true);
-      setError(err instanceof Error ? err.message : "");
+      setError(err instanceof Error ? withOriginalRow(err.message, previewState.rowNumbers) : "");
     }
 
     if (completed) {
@@ -640,6 +713,16 @@ export function DataImporter({
     }
   }
 
+  const correctionGroups = useMemo(() => groupRowIssues(check?.rowIssues ?? []), [check]);
+  const issueRows = new Set(check?.rowIssues.map(({ row }) => row));
+  const rowsNeedingAttention = (loadedSource?.rowNumbers ?? []).filter((row) => issueRows.has(row));
+  const visibleIssues = previewState || previewing ? [] : issues;
+  // Show file row numbers once the preview no longer covers the whole file in order.
+  const showRowNumbers =
+    previewState !== null &&
+    previewState.rows.length === previewState.rowNumbers.length &&
+    (previewState.leftOutRows.length > 0 ||
+      previewState.rowNumbers.some((rowNumber, index) => rowNumber !== index + 1));
   const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
   const updateCount = previewState
     ? previewState.rows.filter((row) => Boolean(row.recordId)).length
@@ -1017,7 +1100,7 @@ export function DataImporter({
       )}
 
       {/* Errors / Validation Issues */}
-      {(error || uncertainPreview) && (
+      {(error || uncertainPreview || visibleIssues.length > 0) && (
         <div
           className="mt-3 rounded-[var(--radius-control)] border border-[var(--color-status-danger)] bg-[var(--color-status-danger-bg)] px-3 py-2 text-[length:var(--text-caption)] text-[var(--color-status-danger-ink)]"
           role="alert"
@@ -1031,7 +1114,7 @@ export function DataImporter({
                 : "Check the target table at the previewed effective date before starting a new import."}
             </div>
           )}
-          <ImportIssueList error={error} issues={issues} />
+          <ImportIssueList error={error} issues={visibleIssues} />
         </div>
       )}
 
@@ -1043,6 +1126,20 @@ export function DataImporter({
         >
           {statusMessage}
         </div>
+      )}
+
+      {loadedSource && check && !previewState && correctionGroups.length > 0 && (
+        <ImportCorrections
+          canLeaveOut={check.canLeaveOut}
+          corrections={corrections}
+          disabled={locked}
+          groups={correctionGroups}
+          leftOutRows={rowsNeedingAttention}
+          readyCount={loadedSource.rows.length - rowsNeedingAttention.length}
+          onApply={handleApplyCorrections}
+          onChange={(key, value) => setCorrections((current) => ({ ...current, [key]: value }))}
+          onPreviewReady={() => void handlePreview(loadedSource, rowsNeedingAttention)}
+        />
       )}
 
       {/* Step 3: Canonical Preview & Save */}
@@ -1072,9 +1169,9 @@ export function DataImporter({
                 disabled={saving || saveUncertain}
                 intent="secondary"
                 size="sm"
-                onClick={() => invalidatePreview()}
+                onClick={leavePreview}
               >
-                Edit mapping
+                {previewState.leftOutRows.length > 0 ? "Back to corrections" : "Edit mapping"}
               </Button>
               <Button
                 disabled={saving}
@@ -1093,10 +1190,23 @@ export function DataImporter({
             </div>
           </div>
 
+          {previewState.leftOutRows.length > 0 && (
+            <p className="m-0 mb-3 break-words text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
+              Only the {rowCount(previewState.rowNumbers.length)} below will be submitted.{" "}
+              {rowCount(previewState.leftOutRows.length)} left out. Data rows:{" "}
+              {previewState.leftOutRows.join(", ")}
+            </p>
+          )}
+
           <div className="max-h-72 overflow-auto rounded-[var(--radius-control)] border border-[var(--color-border-subtle)]">
             <table className="w-full border-collapse text-left text-[length:var(--text-caption)]">
               <thead className="sticky top-0 bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]">
                 <tr>
+                  {showRowNumbers && (
+                    <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
+                      Data row
+                    </th>
+                  )}
                   <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                     Action
                   </th>
@@ -1116,6 +1226,11 @@ export function DataImporter({
                     className="border-b border-[var(--color-border-subtle)] last:border-b-0"
                     key={index}
                   >
+                    {showRowNumbers && (
+                      <td className="px-3 py-1.5 text-[var(--color-text-muted)]">
+                        {previewState.rowNumbers[index]}
+                      </td>
+                    )}
                     <td className="px-3 py-1.5 font-[var(--font-weight-medium)]">
                       {row.recordId ? (
                         <span className="text-[var(--color-status-info-ink)]">Update</span>
