@@ -221,7 +221,7 @@ export type WorkSessionRequest =
       /** Number of reviewed field entries plus creation and deletion markers at this revision. */
       expected_change_count?: number;
       confirmed_stale?: readonly (WorkTarget & {
-        current_version: string;
+        current_version: string | null;
         gone?: "record_gone" | "field_archived";
       })[];
     });

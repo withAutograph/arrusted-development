@@ -1619,7 +1619,7 @@ prompt carries the active Show drafts value for those three reads and directs
 the agent to use the session's stored date. The prompt identifies the session
 by ID. A copy from the session menu still uses the plain session handoff.
 
-Tombstoned/ended records and archived/inactive custom fields mark affected
+Tombstoned or ended records, retired relationship lists and archived or inactive custom fields mark affected
 entries, proposal changes and anchors `gone` (`record_gone` or `field_archived`).
 Current read grants still apply; gone targets are not authorization failures.
 Get, unstage, discard, duplicate, archive and replays remain usable.
