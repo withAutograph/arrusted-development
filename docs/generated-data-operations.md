@@ -529,9 +529,12 @@ draft decision. The background agent cannot approve drafts or revert mainline.
 If a reviewer corrects a proposal, [follow the replacement](guides/drafts-and-agent-runs.md#follow-a-replacement-after-a-restart)
 from the original receipt. The new proposal may have a different author.
 
-Connected Canvas agents use a turn-marked work-session context. They can stage
-changes for a human to Save. That context cannot write a canonical draft,
-publish, or record an agent run.
+Connected agents can stage changes in a private Canvas session. The starter
+enables inspection of saved drafts the person can read. Custom hosts must
+enable `canInspectDraft` and recheck access. By default a person saves
+the staged changes. Separate
+[connection permissions](../app/README.md#connect-an-agent) enable submission,
+revision, approval and direct publication under the person's current access.
 
 ### Query limits
 
@@ -762,7 +765,7 @@ in the same shape from current state without repeating its effect. Reads and
 retries always use the current trusted actor and current data grants.
 
 `QueryInput.work: { sessionId }` selects the session's overlay for list, count
-and aggregate reads. Its query date must equal the session's immutable `as_of`.
+and aggregate reads. Its query date must equal the session's current `as_of`.
 A session is working state, not a generated business model; incomplete form
 text remains local until it parses into a typed staged value. A scenario is a
 duplicated session.
@@ -775,9 +778,8 @@ confirmed stale current versions; pull and dismiss likewise rely on the
 expected revision. Save always writes one draft change set (an approver
 publishes it through draft approval), returns its receipt and clears the
 overlay. A confirmed all-gone Save clears the
-overlay, performs no canonical write, and returns `change_set: null`. Agents cannot Save, even if they
-claim a human source in request JSON. Under a declared policy Save is refused
-without changing the overlay. Entries and proposals record trusted author
+overlay, performs no canonical write, and returns `change_set: null`. Human Save and agent submission are separate operations. Both enforce
+the current policy and leave staged work intact on refusal. Entries and proposals record trusted author
 principal and kind separately from owner and source. Humans and agents change
 any staged entry; an entry an agent overwrites keeps the human's value as
 `replaced` for Restore, and an agent never unstages a person's entry. Rules (`WorkRule`) are

@@ -15,11 +15,11 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   view a clean, bookmarkable URL (e.g. `/deals?stage=negotiation` or
   `/deals/[id]`) so agents and MCP responses can link users straight into the
   right view rather than rebuilding bespoke UI inside chat.
-- **Shared drafts & approvals:** On both policy-absent and policy-enabled
-  schemas, agent-proposed changes land as drafts in the same kernel (under a
-  policy, `write ⊆ read` and human-only approve/revert apply); link users to
-  Canvas or surface pending drafts cleanly rather than inventing a parallel
-  staging mechanism.
+- **Shared drafts & approvals:** A connected agent stages changes privately in a
+  Canvas session. By default the person Saves them as a draft and an approver
+  decides it in Review. A person can separately allow an agent to submit, revise,
+  approve or publish when asked. Do not assume a connection has those
+  permissions. Link to Canvas or Review and reuse the existing drafts.
 
 ## Starter examples
 
@@ -40,8 +40,10 @@ Custom pages and Canvas are two doors into the **same app and same data**:
 
 - Read and write only through the generated operations. Never query or write
   SQL from a page, and never use the migration login at runtime.
-- Access is enforced in the data layer (every signed-in member may use every
-  table today). A page may hide what a person cannot use, but must not be the
+- Access is enforced in the data layer. If `schema/app.cue` has an
+  `authorization` block, its grants decide what each role may read and write.
+  Add grants for every new table. Without that block, every signed-in member may
+  use every table. A page may hide what a person cannot use, but must not be the
   only thing stopping them.
 - For editing an existing record, link to its table in Canvas
   (`/tables/<model>`) rather than rebuilding a record editor.
@@ -54,10 +56,15 @@ Custom pages and Canvas are two doors into the **same app and same data**:
 - Follow the record entry panel's status feedback with `role="status"` for
   success and `role="alert"` for errors. Use words the builder would use.
 
+Use a `number` with an `iso_currency` field for a one-off amount. Group totals
+by currency. For a new record and its dependents, build the parent once,
+pass its pending create as the relation and submit them together in one
+`operations.apply` call. Keep the IDs, date, values and key stable on retry.
+
 ## Pipeline board example
 
 Columns per `stage` option in order; each column shows its count and total
-amount (with currency); cards show deal name, company and owner; moving a card
+amount per currency; cards show deal name, company and owner; moving a card
 calls a server action that updates the stage, so both columns' counts and
 totals change; an owner filter sits above the board; opening a card goes to
 Deals in Canvas. Counts come from `countBy` on `stage`, not from counting in

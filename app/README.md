@@ -1,13 +1,30 @@
 # Starter app
 
-One Next.js app uses the existing kernel, compiler, Canvas Host and Better Auth
-packages from source. The deployment scope is `starter/starter`. The organization
-is created on first email/password signup and never appears as a picker. Every
-member may open each table, review drafts and save. OAuth agents can stage work;
-the kernel still refuses their canonical writes. Membership and OAuth consent
-are rechecked for every data operation. The migrator derives the kernel actor
-membership from the Auth member row in the same database transaction; there is
-no separate app grant to provision.
+This is the source version of the starter. It uses the repository's kernel,
+compiler, Canvas and Better Auth packages. `arrusted create` turns the same
+files into a standalone project.
+
+The deployment scope is `starter/starter`. The organization is created with the
+first account and never appears as a picker. Membership and OAuth consent are
+rechecked for every data operation. The database derives each person's data
+access from their Auth member row.
+
+Access depends on `schema/app.cue`.
+
+- **This checkout** declares no authorization policy. Every member can open each
+  table, publish directly and decide drafts.
+- **A scaffolded app** declares three roles. Viewers read. Drafters (role ID
+  `member`, the default) submit changes for review. Approvers can also publish
+  directly and decide drafts.
+
+If you replace the scaffolded models, replace their grants too and map your role
+IDs in `canvasAccessByRole` in `app/data/canvas.ts`.
+
+## First run
+
+Use a dedicated database for each app. The migrator refuses to change the app or
+organization ID of an installed database. Local migrations need `pg_dump` on
+your PATH to create restore points.
 
 From the repository root, install dependencies with the pinned Bun. In `app/`,
 copy `.env.example` to `.env.local` for the runtime connections and random secret.
@@ -30,6 +47,10 @@ bun scripts/compile.ts
 bun --env-file=.env.local --env-file=.env.migrate scripts/migrate.ts apply
 bun run dev
 ```
+
+Open `http://localhost:3000` and create your account. `.env.example` leaves
+sign-up open for this local step. Set `APP_ALLOW_SIGN_UP=false` before the app is
+reachable by anyone else.
 
 The migrator grants the runtime login only
 the generated kernel capabilities and Auth table access. `bun run build`
@@ -60,7 +81,41 @@ pages use the compiled schema. To start a custom section, use
 `app/(sections)/overview/page.tsx` as a route example and add navigation for your
 new page in `app/workspace/section-shell.tsx`.
 
-Connect an MCP client to `/starter/api/mcp` using the existing OAuth PKCE flow.
+## Connect an agent
+
+Open **Connect AI** in the app and copy its MCP address into your agent. Sign in
+and review the consent page. The connection acts for you and never exceeds your
+current role.
+
+With the base `work_session` permission, an agent can read records, inspect
+drafts you can read, and privately stage edits, new records and deletions. You
+check them in **Unsaved changes** and Save. Save creates one draft. An approver
+then decides it in Review. This is the normal path.
+
+Your MCP client can request more through separate OAuth scopes. The consent page
+lists each action before you allow it.
+
+| Scope | What the agent may do when you ask |
+| --- | --- |
+| `work_session_submit` | Submit its own staged changes for Review and check the outcome |
+| `work_session_delegate_submit_all` | Submit everything staged in the session, including your edits. Also needs `work_session_submit` |
+| `work_session_delegate_revise` | Correct one named pending draft and leave the replacement in Review |
+| `work_session_delegate_approve` | Approve one named draft |
+| `work_session_delegate_publish` | Publish its own staged changes directly, without a draft |
+
+Each scope is requested with `work_session`. None implies another, apart from
+the pairing noted above. Revising, approving and publishing also require you to
+be an approver. Arrusted checks your permissions each time but cannot see your
+conversation, so it will not ask you to confirm each action. Allow these scopes
+only for an agent you trust to follow your instructions. Connected agents cannot
+revert or discard saved drafts.
+
+A registered background job is a separate actor with its own permissions. See
+[background jobs](../docs/generated-data-operations.md#background-jobs-that-submit-drafts-or-publish).
+
+### Connection details
+
+The MCP endpoint is `/starter/api/mcp` and uses the OAuth PKCE flow.
 Discovery is at `/.well-known/oauth-protected-resource/starter/api/mcp` and
 `/.well-known/oauth-authorization-server/api/auth`. Cookie-only MCP requests are
 rejected. Device pairing at `/auth/device` gives the chat Canvas its separate
@@ -68,11 +123,13 @@ human token. The app’s build and dev commands build `packages/canvas-host` to
 include its MCP Apps HTML resource. If that artifact is missing, the existing
 host deliberately serves text tools only.
 Set `CANVAS_FRAME_ORIGINS` for additional trusted MCP frame origins.
-Claude's `propose_records` and `import_csv` tools return validated, unpersisted
-proposal JSON. A member pastes it into the Canvas entry panel, previews it, and
-applies or saves drafts. Agents still cannot persist new-record drafts: native
-session staging supports existing rows only. Existing `stage_changes` and
-`create_rule` tools can copy/fill existing fields for a member to review and Save.
+
+Agents stage field edits with `stage_changes` and new records with
+`stage_create`. For a batch, `open_importer` shows the importer in clients that
+support embedded views. Otherwise `propose_records` and `import_csv` return
+proposal JSON without saving anything. Paste it under **Add records or import
+CSV**, choose **Claude proposal**, and preview before saving.
+
 From the builder terminal, `MIGRATION_DATABASE_URL` (owner connection) plus
 `bun run records:import <table> <file.csv> [--match unique_field]` persists ordinary kernel
 writes as the deployment's first member. Headers identify fields; pass `--match <field>`
@@ -81,12 +138,21 @@ imports and copy/fill updates (blank/omitted fields stay unchanged). Without `--
 rerunning creates new records with client-generated UUIDs (`new_record_id`). The owner
 connection stays out of the running app's environment.
 
-Public signup is closed by default (`APP_ALLOW_SIGN_UP=true` in `.env.example`
-enables it for local onboarding; omit it or set `APP_ALLOW_SIGN_UP=false` after
-onboarding so the instance accepts only existing accounts). There is no
-email delivery, invitation UI, or password-reset sender configured in this spike.
-The example currently uses tenant isolation without a declared fine-grained
-schema policy; it does not claim per-field or per-role restrictions.
+## People
+
+Public sign-up is closed unless `APP_ALLOW_SIGN_UP=true`. With sign-up closed,
+add accounts from the terminal.
+
+```sh
+bun run people add <email> --org starter
+bun run people reset-link <email> --org starter
+```
+
+Each command writes the temporary password or one-time link to an ignored file
+under `.local/credentials`. Share it privately. The starter sends no email. In an
+app with roles, pass `--role` to `people add` or use `people set-role` later.
+
+## Checks and maintenance
 
 Local checks: `bun run check`; the Auth regression tests run against a disposable
 local PostgreSQL cluster under `AUTH_AGENT_GRANT_POSTGRES=1` (or an explicit

@@ -8,12 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Explore published records, follow relationships and inspect changes at an effective date.
+- Stage new records, edits and deletions with a connected agent. Inspect saved drafts and grant separate permissions to submit, revise, approve or publish.
+- Correct selected draft fields, resolve conflicts and compare revisions. Review identifies agent contributions and distinguishes direct publication from approval.
+- Correct repeated import issues together and explicitly submit ready rows while retaining the remaining rows in the open importer.
 - Standalone `arrusted create` scaffolding flow and agent-neutral `.agents/skills` (for Claude Code, Codex, and Cursor).
 - Neon API branch-snapshot undo support without requiring local `libpq`.
 - Org-chart DAG flowchart layout mode with multi-parent support.
 - `nextAppConfig` `trustedPublicOrigin` validation unit tests and OSS repository files (`CONTRIBUTING.md`, `CHANGELOG.md`, GitHub issue templates).
 
 ### Changed
+- Aligned the setup guides, starter roles and connected-agent permissions with current behavior. Added guidance for one-off amounts with a separate currency and for creating a parent with its dependent records in one change.
 - Unified `createSingleOrganizationAuth` (`arrusted/auth/agent`) with `createAppAuth` (`arrusted/auth`): closed sign-ups by default (`allowSignUp = false`), `sendResetPassword` / `onPasswordReset` hooks, bounded token TTL validation, and `on conflict do nothing` member insertion.
 - Scoped `canvasFrameOrigins` in Better Auth `trustedOrigins` strictly to `CANVAS_AUTH_ENDPOINTS` so third-party MCP frame origins cannot be used as password-reset redirect targets.
 - Retired the legacy Rust PostgreSQL storage engine (`packages/kernel/src/db.rs`, `facade.rs`, `postgres-engine` feature), making `packages/kernel` pure Rust and deduplicating CI PostgreSQL execution.
