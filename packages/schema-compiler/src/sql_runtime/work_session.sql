@@ -838,28 +838,26 @@ begin
           'mode', 'draft', 'writes', writes);
         -- A confirmed archived field can share a record with a live edit.
         -- Keep only the exact submitted fields, using their locked provenance.
-        if whole_session or op = 'save' then
-          select jsonb_agg(jsonb_strip_nulls(to_jsonb(contributor)))
-          into contributions from (
-            select 'edit' as operation, r.model_id, r.record_id, r.field_id, r.author_kind, r.actor_id,
-              r.turn_id, r.agent_grant_scope as agent_identity_id, r.rule_id, r.replaced->>'actor_id' as replaced_actor_id
-            from work_session_record r
-            join jsonb_to_recordset(live) submitted(model_id text, record_id uuid, field_id text)
-              using (model_id, record_id, field_id)
-            where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
-            union all
-            select 'create', c.model_id, c.record_id, null, c.author_kind, c.actor_id, c.turn_id, c.agent_grant_scope, null, null
-            from work_session_creation c
-            where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
-            union all
-            select 'delete', d.model_id, d.record_id, null, d.author_kind, d.actor_id, d.turn_id, d.agent_grant_scope, null, null
-            from work_session_deletion d
-            where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
-          ) contributor
-          having whole_session or bool_or(contributor.author_kind = 'agent');
-          if whole_session then
-            apply_request := apply_request || jsonb_build_object('contributions', contributions);
-          end if;
+        select jsonb_agg(jsonb_strip_nulls(to_jsonb(contributor)))
+        into contributions from (
+          select 'edit' as operation, r.model_id, r.record_id, r.field_id, r.author_kind, r.actor_id,
+            r.turn_id, r.agent_grant_scope as agent_identity_id, r.rule_id, r.replaced->>'actor_id' as replaced_actor_id
+          from work_session_record r
+          join jsonb_to_recordset(live) submitted(model_id text, record_id uuid, field_id text)
+            using (model_id, record_id, field_id)
+          where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
+          union all
+          select 'create', c.model_id, c.record_id, null, c.author_kind, c.actor_id, c.turn_id, c.agent_grant_scope, null, null
+          from work_session_creation c
+          where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+          union all
+          select 'delete', d.model_id, d.record_id, null, d.author_kind, d.actor_id, d.turn_id, d.agent_grant_scope, null, null
+          from work_session_deletion d
+          where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id
+        ) contributor
+        having whole_session or bool_or(contributor.author_kind = 'agent');
+        if whole_session then
+          apply_request := apply_request || jsonb_build_object('contributions', contributions);
         end if;
         change_set := kernel_apply_execute_internal(apply_request, false, null, null, false);
       exception when serialization_failure then raise;
@@ -891,8 +889,9 @@ begin
         -- session working state. The session keeps its threads.
         -- A deletion covers the whole record, including discussion of its
         -- fields. Record notes use model:record, field notes model:record:field.
-        -- Connected submissions already retain their evidence in the run.
-        update change_set c set saved_contributions = case when op = 'save' then contributions end,
+        -- Keep exact authorship private for comparing future revisions, including
+        -- an agent submitting only its own work.
+        update change_set c set saved_contributions = contributions,
           threads = coalesce((
           select jsonb_object_agg(t.key, t.value - 'proposal') from jsonb_each(session->'threads') t
           where op = 'save' and not coalesce((t.value->>'resolved')::boolean, false)

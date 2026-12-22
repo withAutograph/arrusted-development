@@ -991,7 +991,7 @@ change_set (
   idempotency_key text,
   request_fingerprint text,
   replay_subjects jsonb,                       -- kernel-only identity bindings
-  saved_contributions jsonb,                   -- private authorship for human Save with agent work
+  saved_contributions jsonb,                   -- private authorship for submitted work and retained edits
   change_type_id text,
   notes text,
   discard_reason text,
@@ -1238,8 +1238,11 @@ use the reader’s current permissions.
 A proposal diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
 `agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.
-The value `contributed` means a human saved work that includes recorded agent
-changes. Absence gives no assurance that all work was human. Direct writes
+The value `contributed` means a human saved or revised work that includes
+recorded agent changes. A revision keeps credit for explicitly retained edits
+at the same effective date, including clears and ordered links, and retained
+creations or deletions. Corrected or omitted work stays attributed on the
+original proposal only. Absence gives no assurance that all work was human. Direct writes
 and reversals omit this field. Approval by an agent is recorded separately.
 
 The kernel accepts `include_decision: true` on a diff request. If the requested
