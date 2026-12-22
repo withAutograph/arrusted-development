@@ -5,6 +5,8 @@ declare
   actor text;
   agent boolean;
   grant_scope text;
+  publishing boolean := op = 'publish_staged';
+  submitting boolean := op in ('submit_draft', 'publish_staged');
   whole_session boolean := op = 'submit_draft' and coalesce(request->'whole_session' = 'true'::jsonb, false);
   schema_json jsonb;
   guard jsonb;
@@ -65,10 +67,19 @@ begin
   -- Trusted membership, never request source, decides human authority; a
   -- context marked as agent is an agent whatever its membership says.
   agent := kernel_request_is_agent(request->>'app_id', request->>'customer_id', actor);
-  if agent and op in ('stage', 'stage_create', 'stage_delete', 'submit_draft', 'submission_outcome') then
+  if agent and op in ('stage', 'stage_create', 'stage_delete', 'submit_draft', 'publish_staged', 'submission_outcome') then
     grant_scope := nullif(current_setting('kernel.agent_grant_scope', true), '');
   end if;
-  if op in ('submit_draft','submission_outcome') then
+  if publishing then
+    if not kernel_request_marked_agent() or grant_scope is null or kernel_request_turn_id() is null
+        or nullif(current_setting('kernel.agent_publish_session_id', true), '') is distinct from request->>'session_id'
+        or kernel_actor_is_agent(request->>'app_id', request->>'customer_id', actor) then
+      raise exception 'authorization_denied: publication requires direction for this session';
+    end if;
+    if request ?| array['confirmed_stale', 'whole_session'] then
+      raise exception 'contract_validation_failed: publish only current changes staged by this connection';
+    end if;
+  elsif op in ('submit_draft','submission_outcome') then
     if not kernel_request_marked_agent() or grant_scope is null
         or current_setting('kernel.agent_submit_draft', true) is distinct from 'true' then
       raise exception 'authorization_denied: submission requires a connection with draft permission';
@@ -191,8 +202,11 @@ begin
     receipt := case when lww then null else stored.receipts->(request->>'request_id') end;
     session := to_jsonb(stored) - 'receipts';
     if receipt is not null then
-      if op = 'submit_draft' and receipt->>'submitted_by' is distinct from grant_scope then
+      if submitting and receipt->>'submitted_by' is distinct from grant_scope then
         raise exception 'authorization_denied: submission is unavailable';
+      end if;
+      if publishing then
+        perform kernel_draft_lock_human(request->>'app_id', request->>'customer_id', actor);
       end if;
       -- A replay repeats no effect: it answers from the current state.
       if receipt->>'fingerprint' is distinct from fingerprint then raise exception 'idempotency_conflict: request id was reused'; end if;
@@ -765,10 +779,10 @@ begin
         thread := thread - 'proposal';
       end if;
       session := jsonb_set(session, array['threads', thread_key], thread);
-    when 'save', 'submit_draft' then
+    when 'save', 'submit_draft', 'publish_staged' then
       -- Only a direct, single-connection working set can leave the session
       -- autonomously. A restorable human edit is still human work.
-      if op = 'submit_draft' and not whole_session and exists (
+      if submitting and not whole_session and exists (
         select 1 from work_session_record r
         where r.app_id = request->>'app_id' and r.customer_id = request->>'customer_id' and r.session_id = work_id
           and (r.agent_grant_scope is distinct from grant_scope or r.replaced is not null)
@@ -783,8 +797,8 @@ begin
       ) then
         raise exception 'authorization_denied: ask the person to review and save mixed work in Canvas';
       end if;
-      -- Save always writes one draft; an approver publishes it through draft
-      -- approval, which stays a separate decision.
+      -- Save and submission always write a draft. Only the separately
+      -- instructed publication takes the direct mainline path.
       -- The expected revision identifies the overlay the caller saw; stale and
       -- gone entries still need explicit confirmation of the current version.
       state := kernel_work_state(request);
@@ -857,7 +871,10 @@ begin
             'clear_custom_fields', coalesce(jsonb_agg(e->'field_id') filter (where e->'value' = 'null'::jsonb and custom), '[]'))
           || case when levels ? jsonb_build_array(e->>'model_id',e->>'record_id')::text
             then jsonb_build_object('new_record_id', e->>'record_id')
-            else jsonb_build_object('record_key', jsonb_build_object('type', 'record_id', 'value', e->>'record_id')) end write
+            else jsonb_build_object('record_key', jsonb_build_object('type', 'record_id', 'value', e->>'record_id'))
+              || case when publishing then jsonb_build_object('expected_version_id',
+                versions->((e->>'model_id') || ':' || (e->>'record_id'))) else '{}'::jsonb end
+          end write
         from jsonb_array_elements(live) e
         cross join lateral (
           select exists (
@@ -883,7 +900,7 @@ begin
       begin
         apply_request := jsonb_build_object('app_id', request->'app_id', 'customer_id', request->'customer_id', 'actor_id', actor,
           'source_kind', 'work_session', 'source_ref', work_id::text, 'idempotency_key', 'work:' || work_id::text || ':' || (request->>'request_id'),
-          'mode', 'draft', 'writes', writes);
+          'mode', case when publishing then 'mainline' else 'draft' end, 'writes', writes);
         -- A confirmed archived field can share a record with a live edit.
         -- Keep only the exact submitted fields, using their locked provenance.
         if whole_session or op = 'save' then
@@ -910,7 +927,7 @@ begin
           end if;
         end if;
         change_set := kernel_apply_execute_internal(apply_request, false, null, null, false);
-      exception when serialization_failure then raise;
+      exception when serialization_failure or sqlstate 'AR001' then raise;
       when others then
         if split_part(sqlerrm, ':', 1) = 'stale_base' then raise; end if;
         get stacked diagnostics caught_state = returned_sqlstate, caught_message = message_text,
@@ -919,9 +936,9 @@ begin
           'error', kernel_apply_error_envelope_v2(caught_state, caught_message, caught_constraint, caught_table, apply_request))::text;
       end;
       end if;
-      -- Recheck the same policy-scoped images under apply's canonical locks
-      -- before committing the draft receipt or clearing the overlay.
-      if jsonb_array_length(published) > 0 then
+      -- For a draft the canonical images must still match. Publication
+      -- guards each version inside apply because it changes those images.
+      if not publishing and jsonb_array_length(published) > 0 then
         images := kernel_work_canonical_map(request, session, published);
         if exists (
           select 1 from jsonb_array_elements(published) e
@@ -992,7 +1009,7 @@ begin
       revision = stored.revision + 1, updated_at = clock_timestamp(),
       receipts = s.receipts || case when lww then '{}'::jsonb else jsonb_build_object(request->>'request_id', jsonb_strip_nulls(jsonb_build_object(
         'fingerprint', fingerprint, 'revision', stored.revision + 1, 'change_set', change_set,
-        'retired_threads', creation_threads, 'submitted_by', case when op = 'submit_draft' then grant_scope end))) end
+        'retired_threads', creation_threads, 'submitted_by', case when submitting then grant_scope end))) end
     where s.app_id = request->>'app_id' and s.customer_id = request->>'customer_id' and s.id = work_id;
     revision := stored.revision + 1;
   end if;
@@ -1105,7 +1122,7 @@ begin
       removed := kernel_work_readable(request, session, removed);
     end if;
   end if;
-  if op = 'submit_draft' then
+  if submitting then
     if change_set->>'id' is null or not coalesce((kernel_policy_change_set_authorize(
         request->>'app_id', request->>'customer_id', (change_set->>'id')::bigint, 'read'
       )->>'allowed')::boolean, false) then
@@ -1113,6 +1130,9 @@ begin
     end if;
     extra := jsonb_build_object('change_set_id', change_set->'id', 'submitted_revision',
       case when replay then (receipt->>'revision')::bigint else revision end);
+    if publishing then
+      extra := extra || '{"status":"mainline"}'::jsonb;
+    end if;
   elsif op = 'save' then
     -- The draft Save wrote (null when nothing was written).
     extra := jsonb_build_object('change_set', coalesce(change_set, 'null'::jsonb), 'cleared', true);
