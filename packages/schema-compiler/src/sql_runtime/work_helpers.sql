@@ -514,7 +514,9 @@ begin
   -- A paged reader needs the header to reopen unrelated edits. Omit the
   -- entire discussion if even one target is unreadable. Do not change the
   -- stored discussion, strict full reads or explicit operation replies.
-  select coalesce(jsonb_agg(target || jsonb_build_object('_thread', t.key)), '[]')
+  -- Discussions currently target published records only. Anchor metadata
+  -- cannot mark one as a private creation in the paged visibility check.
+  select coalesce(jsonb_agg((target - 'base_version') || jsonb_build_object('_thread', t.key)), '[]')
   into discussion_targets
   from jsonb_each(state->'threads') t
   cross join lateral (

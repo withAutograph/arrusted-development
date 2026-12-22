@@ -2616,7 +2616,10 @@ fn paged_headers_keep_other_threads_after_losing_a_discussion_target() {
     assert_ok(&f.create());
     let header = json!({"operation":"get","overlay":false});
     for (index, (id, anchor)) in [
-        ("visible", json!({"model_id":"item","record_id":RECORD})),
+        (
+            "visible",
+            json!({"model_id":"item","record_id":RECORD,"base_version":null}),
+        ),
         (
             "hidden",
             json!({"model_id":"item","record_id":OTHER_RECORD}),
