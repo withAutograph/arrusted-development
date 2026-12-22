@@ -710,6 +710,15 @@ export function useCanvasSession(
         },
         confirmed?.discardCommentsAtRevision ?? shown?.header.revision,
       ),
+    /** Discard only after confirming the visible creation targets at this revision. */
+    discardUnavailableCreations: (
+      visibleCreations: readonly Pick<WorkCreation, "model_id" | "record_id">[],
+      revision: number,
+    ) =>
+      send(
+        { operation: "discard_unavailable_creations", visible_creations: visibleCreations },
+        revision,
+      ),
     /** Discard the agent’s staged field changes when no agent deletions remain. */
     discardAgent: () => edit({ operation: "discard_source", source: "agent" }, touchedPatch),
     ruleCreate: (ruleId: string, rule: WorkRule) =>

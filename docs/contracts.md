@@ -2447,7 +2447,12 @@ and `include_creations: true`. A full overlay read can fail with
 creation cannot be shown, the response includes `has_unavailable_creations: true`.
 The warning gives no count or identifiers. Canvas blocks Save until a fresh
 read can show all remaining creations. A change in permissions can clear
-the warning without changing the session revision.
+the warning without changing the session revision. The human owner can
+confirm `discard_unavailable_creations` with the observed revision and
+`visible_creations` (the visible model and record ID pairs). If that set
+changed, refresh before trying again. This discards only unavailable new
+rows and returns just the revision. Remove incoming staged links first.
+Restore access before removing a row with a private discussion.
 
 Use `inspect_draft` with the exact `change_set_id` to read a saved proposal
 before acting on it. The connected person must still be able to read it,

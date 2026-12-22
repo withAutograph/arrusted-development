@@ -187,6 +187,10 @@ export type WorkSessionRequest =
   | (Edit & { operation: "discard_turn"; turn_id: string })
   /** Undo all pending deletions at the observed revision. Humans only. */
   | (Guard & { operation: "discard_deletions" })
+  | (Guard & {
+      operation: "discard_unavailable_creations";
+      visible_creations: readonly WorkRecordTarget[];
+    })
   | (Guard & { operation: "rule_create"; rule_id: string; rule: WorkRule })
   | (Guard & {
       operation: "rule_parameters";
@@ -678,6 +682,7 @@ export function decodeWorkResult(input: WorkSessionRequest, result: unknown): un
     return z.object({ targets: z.number().int().nonnegative() }).parse(result);
   if (
     operation === "discard_deletions" ||
+    operation === "discard_unavailable_creations" ||
     operation === "stage_create" ||
     operation === "unstage_create"
   )

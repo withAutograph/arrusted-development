@@ -473,6 +473,7 @@ const humanOperations = new Set([
   "discard_source",
   "discard_turn",
   "discard_deletions",
+  "discard_unavailable_creations",
   "rule_create",
   "rule_parameters",
   "rule_remove",

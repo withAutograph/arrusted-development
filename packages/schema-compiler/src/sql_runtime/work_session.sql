@@ -41,6 +41,7 @@ declare
   pending jsonb;
   deletions jsonb;
   creations text[];
+  visible jsonb;
   levels jsonb;
   published jsonb;
   previous jsonb;
@@ -135,7 +136,7 @@ begin
   -- An agent may start a session for the person it acts for (owned by that
   -- person, like `git checkout -b`), arrange the canvas and move its as-of
   -- date (an update of layout and as_of only), never retitle or rescope it.
-  if agent and (op in ('duplicate', 'save', 'discard_deletions', 'archive', 'unarchive', 'pin', 'pull', 'presence')
+  if agent and (op in ('duplicate', 'save', 'discard_deletions', 'discard_unavailable_creations', 'archive', 'unarchive', 'pin', 'pull', 'presence')
       or (op = 'update' and (jsonb_typeof(request->'patch') is distinct from 'object'
         or (request->'patch') = '{}'::jsonb or (request->'patch') - array['layout', 'as_of'] <> '{}'::jsonb))) then
     raise exception 'authorization_denied: operation requires a human';
@@ -533,6 +534,41 @@ begin
       -- Only the revision is returned. A retry cannot clear newer work.
       delete from work_session_deletion d
       where d.app_id = request->>'app_id' and d.customer_id = request->>'customer_id' and d.session_id = work_id;
+    when 'discard_unavailable_creations' then
+      -- Access can change without advancing the session revision. Verify the
+      -- visible set the owner confirmed, then discard only its complement.
+      state := kernel_work_read(request || '{"overlay":false,"include_creations":true}'::jsonb);
+      select coalesce(jsonb_agg(jsonb_build_object('model_id', c->>'model_id', 'record_id', c->>'record_id')), '[]')
+      into visible from jsonb_array_elements(state->'creations') c;
+      if not (state ? 'has_unavailable_creations') or request->'visible_creations' is null
+          or not (visible @> (request->'visible_creations') and visible <@ (request->'visible_creations')) then
+        raise exception 'revision_conflict: visible records changed, reload and review your changes';
+      end if;
+      select array_agg(jsonb_build_array(c.model_id,c.record_id)::text) into creations
+      from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        and not (visible @> jsonb_build_array(jsonb_build_object('model_id',c.model_id,'record_id',c.record_id)));
+      if exists (select 1 from jsonb_each(session->'threads') t where t.value ? 'private_creation'
+        and jsonb_build_array(t.value#>>'{anchor,model_id}',t.value#>>'{anchor,record_id}')::text = any(creations)) then
+        raise exception 'revision_conflict: Restore access to comments before removing unavailable records.';
+      end if;
+      -- Check links after removing the private entries so links wholly
+      -- inside the discarded set do not block recovery. Failure rolls back both.
+      delete from work_session_record w
+      where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+        and w.base_version is null and jsonb_build_array(w.model_id,w.record_id)::text = any(creations);
+      if exists (
+        select 1 from work_session_record w join kernel_work_destinations(schema_json) d using (model_id, field_id)
+        cross join lateral (values (w.value), (w.replaced->'value')) staged(value)
+        cross join lateral kernel_work_link_record_ids(staged.value) link(record_id)
+        where w.app_id = request->>'app_id' and w.customer_id = request->>'customer_id' and w.session_id = work_id
+          and jsonb_build_array(d.destination,link.record_id)::text = any(creations)
+      ) then
+        raise exception 'revision_conflict: remove staged links to unavailable records or restore access first';
+      end if;
+      delete from work_session_creation c
+      where c.app_id = request->>'app_id' and c.customer_id = request->>'customer_id' and c.session_id = work_id
+        and jsonb_build_array(c.model_id,c.record_id)::text = any(creations);
     when 'unstage_create' then
       -- Undo removes only private session data, even if a published record
       -- now has the same ID or the owner no longer has access to the model.
