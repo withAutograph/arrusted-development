@@ -362,7 +362,9 @@ describe("proposal corrections", () => {
     const { client, sent } = host(
       (attempt) => {
         deleted = true;
-        return attempt === 1 ? conflict(7) : accepted;
+        return attempt === 1
+          ? { ok: false, conflicts: [{ ...conflict(7).conflicts[0]!, deleted: true }] }
+          : accepted;
       },
       () => [note(3), note(4, { before_tombstones_record: deleted })],
     );
@@ -371,7 +373,8 @@ describe("proposal corrections", () => {
     type(3, "Title", "Corrected 3");
     type(4, "Title", "Corrected 4");
     fireEvent.click(submit());
-    await screen.findByRole("radio", { name: "Keep the proposed changes" });
+    await screen.findByText(/This record was deleted/);
+    expect(screen.queryByRole("radio", { name: "Keep the proposed changes" })).toBeNull();
     expect(input(4, "Title")).toHaveValue("Corrected 4");
     fireEvent.click(row(4).getByRole("button", { name: "Undo" }));
     expect(input(4, "Title")).toHaveValue("Title 4");
@@ -381,6 +384,9 @@ describe("proposal corrections", () => {
     expect(input(3, "Title")).toHaveValue("Corrected 3");
     fireEvent.click(submit());
     await screen.findByText("Submitted draft #43 for review.");
+    expect(sent[1]?.resolutions).toEqual([
+      { modelId: "note", recordId: "note-4", observedOrder: 7, choice: "drop" },
+    ]);
     expect(sent[1]).toMatchObject({
       corrections: [{ recordId: "note-3", values: { title: "Corrected 3" } }],
       resolutions: [{ recordId: "note-4", choice: "drop" }],

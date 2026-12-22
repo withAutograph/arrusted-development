@@ -173,7 +173,7 @@ function draftRevisionError(error: unknown) {
             : {
                 code,
                 message:
-                  "Keep your corrections, request key and choices for other records. Use the person's instructions on which changed records to keep or drop. Ask for any missing choices, then retry with the latest observed orders.",
+                  "Keep your corrections, request key and choices for other records. A conflict marked deleted cannot be kept. Drop it with permission or restore the record separately first. Use the person's instructions on which changed records to keep or drop. Ask for any missing choices, then retry with the latest observed orders.",
                 conflicts,
               },
         ),

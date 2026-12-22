@@ -1760,10 +1760,12 @@ null means it proposed a clear. Returning to a published value still counts
 as a correction. The approval preview continues to show the effect on
 published data.
 
+A record dropped during conflict resolution shows its earlier proposed
+values as withdrawn at each proposed date. The other edits remain comparable.
 An empty list means the recorded field edits match. An omitted list means
 no comparison is available. Review keeps the authorized version links and
-full preview when the schema, record set, dates or lifecycle differ, or
-when it cannot compare every field.
+full preview for other changes to the record set, schema, dates or lifecycle,
+and when it cannot compare every field.
 
 `by_session` takes
 `session_id` and returns `{id, status, notes, entry_notes, created_at, threads}` for every change set the
@@ -1832,6 +1834,9 @@ the corrections may use `lookup_or_create`.
 
 A publication or reversal affecting any proposed record after submission
 returns `stale_draft` with a `record_changed` detail per affected record.
+A detail with `deleted: true` means a proposed edit falls on a date when
+the record is deleted. Drop the record or restore it separately before
+retrying. A later deletion alone does not prevent an earlier edit.
 Copy each detail's `model_id`, `record_id` and `observed_order` into
 `replacement.resolutions` with `choice` set to `keep` to apply the proposed
 edits against the current baseline or `drop` to omit that record at all

@@ -820,6 +820,7 @@ describe("draft corrections", () => {
       code: "record_changed",
       message: "Kernel detail",
       observed_order: 12,
+      deleted: true,
       internal_value: "Private value",
     };
     // The starter imports its database and Canvas host from separate bundles.
@@ -828,7 +829,7 @@ describe("draft corrections", () => {
     });
     await expect(host.mutations.drafts(path, request)).resolves.toEqual({
       ok: true,
-      value: { ok: false, conflicts: [{ ...subject, observedOrder: 12 }] },
+      value: { ok: false, conflicts: [{ ...subject, observedOrder: 12, deleted: true }] },
     });
     state.replacementFailure = new KernelFailure({
       code: "draft_status_conflict",
