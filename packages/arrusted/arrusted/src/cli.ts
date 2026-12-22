@@ -26,7 +26,7 @@ function readOwnVersion(): string {
       if (parsed.version) return parsed.version;
     }
   }
-  return "0.3.0-alpha.1";
+  return "0.3.0";
 }
 
 function detectGitProvenance(cwd: string): { sourceCommit: string; sourceDirty: boolean } {
