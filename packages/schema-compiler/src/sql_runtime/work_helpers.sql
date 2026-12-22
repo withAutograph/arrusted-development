@@ -161,6 +161,10 @@ begin
   ) then
     raise exception 'contract_validation_failed: unsupported select field';
   end if;
+  -- A list can be retired while its staged edit is still pending. Reuse
+  -- the same confirmation and omission path as archived custom fields.
+  select archived_fields || coalesce(jsonb_agg(r->>'id'), '[]') into archived_fields
+  from jsonb_array_elements(model->'many_relations') r where r->>'lifecycle' = 'retired';
   if readable_only then
     target_sql := $sql$
       select kernel_work_uuid(entry->>'record_id') record_id,

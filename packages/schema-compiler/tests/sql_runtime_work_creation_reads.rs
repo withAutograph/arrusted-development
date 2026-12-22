@@ -2238,3 +2238,105 @@ fn undo_keeps_a_target_needed_by_a_restorable_peer_list() {
     );
     assert_eq!(stored_work(&mut f), before);
 }
+
+#[test]
+fn save_omits_a_confirmed_retired_many_relation_and_keeps_other_edits() {
+    let Some(mut f) = Fixture::with_peers() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let staged = stage_creation_fields(
+        &mut f,
+        &[
+            json!({"model_id":"item","record_id":RECORD,"field_id":"peers","value":{
+            "type":"relation_list","value":[{"type":"record_id","value":OTHER_RECORD}]}}),
+            creation_score_change(RECORD, "12"),
+        ],
+    );
+    assert_ok(&staged);
+    let revision = staged["data"]["revision"].clone();
+
+    set_peers_lifecycle(&mut f, "retired");
+    let current = f.work(json!({"operation": "get"}));
+    assert_ok(&current);
+    let retired = current["data"]["overlay"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["field_id"] == "peers")
+        .unwrap();
+    assert_eq!(retired["gone"], "field_archived", "{retired}");
+    assert_eq!(retired["stale"], true, "{retired}");
+    assert!(retired["current_version"].is_string(), "{retired}");
+
+    let mut save = json!({
+        "operation": "save",
+        "expected_revision": revision,
+        "expected_change_count": 2,
+        "request_id": "save-after-retiring-peers"
+    });
+    assert_error(&f.work(save.clone()), "stale_base");
+    set_peers_lifecycle(&mut f, "active");
+    let restored = f.work(json!({"operation":"get"}));
+    assert_ok(&restored);
+    let entries = restored["data"]["overlay"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|entry| entry.get("gone").is_none()));
+    set_peers_lifecycle(&mut f, "retired");
+    save["confirmed_stale"] = json!([{
+        "model_id": "item",
+        "record_id": RECORD,
+        "field_id": "peers",
+        "current_version": retired["current_version"],
+        "gone": "field_archived"
+    }]);
+    let saved = f.work(save);
+    assert_ok(&saved);
+    f.approve_saved(&saved);
+    let current = data(
+        &mut f,
+        json!({
+            "where": [{"field": "$id", "op": "eq", "value": RECORD}]
+        }),
+    );
+    assert_eq!(current[0]["values"]["score"]["value"], "12", "{current}");
+}
+
+fn set_peers_lifecycle(f: &mut Fixture, lifecycle: &str) {
+    f.client
+        .batch_execute("reset session authorization")
+        .unwrap();
+    f.client
+        .execute(
+            "update schema_revision set schema=jsonb_set(schema,
+         '{models,0,many_relations,0,lifecycle}',to_jsonb($1::text))",
+            &[&lifecycle],
+        )
+        .unwrap();
+    f.actor("human");
+}
+
+#[test]
+fn retired_list_on_a_private_creation_can_be_omitted_without_losing_the_new_record() {
+    let Some(mut f) = Fixture::with_peers() else {
+        return;
+    };
+    assert_ok(&f.create());
+    let mut initial = fields("human", "9");
+    initial["peers"] =
+        json!({"type":"relation_list","value":[{"type":"record_id","value":RECORD}]});
+    assert_ok(&f.work(stage_create_request(NEW, initial, 1, "new")));
+    set_peers_lifecycle(&mut f, "retired");
+    let mut save = save_creations_request(2, "save");
+    assert_error(&f.work(save.clone()), "stale_base");
+    save["confirmed_stale"] = json!([{"model_id":"item","record_id":NEW,"field_id":"peers",
+        "current_version":null,"gone":"field_archived"}]);
+    let saved = f.work(save);
+    assert_ok(&saved);
+    f.approve_saved(&saved);
+    let result = data(
+        &mut f,
+        json!({"select":["score"],"where":[{"field":"$id","op":"eq","value":NEW}]}),
+    );
+    assert_eq!(result[0]["values"]["score"]["value"], "9", "{result}");
+}
