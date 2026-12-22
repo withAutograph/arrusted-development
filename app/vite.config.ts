@@ -4,6 +4,7 @@ export default defineConfig({
     include: [
       "app/app/data/pool.test.ts",
       "app/features/explore/records.test.ts",
+      "app/features/explore/navigation.test.ts",
       "app/features/records/actions.test.ts",
       "app/scripts/migrate.test.ts",
       "app/scripts/core-upgrade.test.ts",
