@@ -508,7 +508,7 @@ async function verifyPackedCreation(
   expect(tools).toContain("inspect_draft");
   expect(tools).not.toContain("submit_draft");
   expect(tools).not.toContain("submission_outcome");
-  expect(tools?.filter((name) => /approve|publish/u.test(name))).toEqual([]);
+  expect(tools?.filter((name) => /approve|publish|revise/u.test(name))).toEqual([]);
 
   type Creation = { record_id: string; as_of: string };
   type Pending = { revision: number; creations: Creation[] };
@@ -618,6 +618,9 @@ async function verifyPackedCreation(
         })
         .waitFor();
       if (directed) {
+        await consent
+          .getByText("Revise the specific pending draft you name and leave it in Review")
+          .waitFor();
         await consent.getByText("Approve and apply any draft you can approve").waitFor();
         await consent.getByText(/including edits by other people/).waitFor();
         await consent.getByText(/won’t ask you again for each action/).waitFor();
@@ -653,7 +656,7 @@ async function verifyPackedCreation(
   await rpc(null, "notifications/initialized", {});
   const granted = (await rpc(18, "tools/list", {}))?.tools?.map(({ name }) => name);
   expect(granted).toEqual(expect.arrayContaining(["submit_draft", "submission_outcome"]));
-  expect(granted?.filter((name) => /approve|publish/u.test(name))).toEqual([]);
+  expect(granted?.filter((name) => /approve|publish|revise/u.test(name))).toEqual([]);
   const agentTitle = "Draft submitted by the connected agent";
   const ready = await tool<Pending>(20, "read_creations");
   const own = await tool<Staged>(21, "stage_create", draftArgs(agentTitle, ready.revision));
@@ -741,7 +744,7 @@ async function verifyPackedCreation(
     redirectUri,
     resource: resource.href,
     scope:
-      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_approve offline_access",
+      "work_session work_session_submit work_session_delegate_submit_all work_session_delegate_revise work_session_delegate_approve offline_access",
     consentInBrowser: consentPage(true),
     promptConsent: true,
   });
@@ -755,7 +758,9 @@ async function verifyPackedCreation(
     clientInfo: { name: "instructed-agent", version: "1.0.0" },
   });
   await rpc(null, "notifications/initialized", {});
-  expect((await rpc(41, "tools/list", {}))?.tools?.map((t) => t.name)).toContain("approve_draft");
+  expect((await rpc(41, "tools/list", {}))?.tools?.map((t) => t.name)).toEqual(
+    expect.arrayContaining(["revise_draft", "approve_draft"]),
+  );
   const edited = "Edited by the person";
   await titleCell(agentTitle).dblclick();
   const editor = page.getByLabel("Title", { exact: true }).filter({ visible: true }).first();
@@ -781,23 +786,58 @@ async function verifyPackedCreation(
   });
   expect(publishedNote(ownerId, asOf, extra.record_id)).toBeNull();
   expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
+  // Exercise the packaged kernel's delegated replacement path separately from approval.
+  const correctedBody = "Corrected before approval";
+  const correction = {
+    name: "revise_draft",
+    arguments: {
+      change_set_id: combined.change_set_id,
+      request_key: randomUUID(),
+      corrections: [
+        {
+          modelId: "note",
+          recordId: extra.record_id,
+          effectiveStart: asOf,
+          values: { body: correctedBody },
+        },
+      ],
+    },
+  };
+  const replacement = await rpc(60, "tools/call", correction);
+  expect(replacement?.isError, JSON.stringify(replacement?.content)).not.toBe(true);
+  const saved = JSON.parse(replacement?.content?.[0]?.text ?? "null");
+  expect(saved.change_set_id).toBeGreaterThan(combined.change_set_id);
+  expect(saved).toMatchObject({
+    discarded_change_set_id: combined.change_set_id,
+    outcome: "submitted",
+    review_url: `${origin}/review/${saved.change_set_id}`,
+  });
+  expect((await rpc(61, "tools/call", correction))?.content).toEqual(replacement?.content);
+  expect(await tool(62, "submission_outcome", combinedKey)).toMatchObject({
+    current_change_set_id: saved.change_set_id,
+    status: "draft",
+  });
+  expect(publishedNote(ownerId, asOf, extra.record_id)).toBeNull();
+  expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: agentTitle });
   const decision = await rpc(46, "tools/call", {
     name: "approve_draft",
-    arguments: { change_set_id: combined.change_set_id },
+    arguments: { change_set_id: saved.change_set_id },
   });
   expect(decision?.isError, JSON.stringify(decision?.content)).not.toBe(true);
   const replay = await rpc(48, "tools/call", {
     name: "approve_draft",
-    arguments: { change_set_id: combined.change_set_id },
+    arguments: { change_set_id: saved.change_set_id },
   });
   expect(replay?.content).toEqual(decision?.content);
   expect(replay?.isError).not.toBe(true);
   expect(await tool(49, "submission_outcome", combinedKey)).toMatchObject({
     decision_outcome: "approved",
+    current_change_set_id: saved.change_set_id,
     change_set_id: combined.change_set_id,
   });
   expect(publishedNote(ownerId, asOf, extra.record_id)).toMatchObject({
     title: "Created with the person",
+    body: correctedBody,
   });
   expect(publishedNote(ownerId, asOf, own.record_id)).toMatchObject({ title: edited });
   await page.reload();
