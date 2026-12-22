@@ -2368,6 +2368,16 @@ The warning gives no count or identifiers. Canvas blocks Save until a fresh
 read can show all remaining creations. A change in permissions can clear
 the warning without changing the session revision.
 
+Use `inspect_draft` with the exact `change_set_id` to read a saved proposal
+before acting on it. The connected person must still be able to read it,
+and the host can restrict that access. Inspection requires neither submission
+nor approval authority. It does not follow a replacement, read a private
+working buffer or include discussions. Check the current proposal separately
+if the original was replaced. The starter enables inspection. Custom hosts
+can set `grant.canInspectDraft` in `createCanvasAgentSession` when their
+`recheck` callback returns the current roles for `drafts.diff`. Leave it
+unset if the callback only verifies the connection.
+
 A custom host can set `grant.canSubmitDraft` in `createCanvasAgentSession`
 for a verified connection. Recheck the current grant on every call, including
 `work_session.submit_draft` and `work_session.submission_outcome`. Omit the

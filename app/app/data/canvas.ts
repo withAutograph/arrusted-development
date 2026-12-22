@@ -170,6 +170,7 @@ export const canvas = createCanvasHost({
           verifyRelease,
           grant: {
             grantId: result.grant.grantId,
+            canInspectDraft: true,
             canSubmitDraft: result.grant.canSubmitDraft === true,
             canSubmitWholeSession: result.grant.canSubmitWholeSession === true,
             canApproveDraft: result.grant.canApproveDraft === true,

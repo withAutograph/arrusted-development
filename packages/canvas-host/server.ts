@@ -140,6 +140,8 @@ export type CanvasAgentSession = {
   canSubmitDraft?: boolean;
   canSubmitWholeSession?: boolean;
   canApproveDraft?: boolean;
+  /** An inspect turn enforces current draft read access using the supplied roles. */
+  canInspectDraft?: boolean;
   contextForTurn: (turnId: string, roles?: CanvasRoles, action?: InstructedAction) => DataContext;
   /** This binding enforces the supplied roles for every operation. */
   supportsViewer?: true;
@@ -172,18 +174,23 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft?: boolean;
     canSubmitWholeSession?: boolean;
     canApproveDraft?: boolean;
+    canInspectDraft?: boolean;
   };
-  /** Return the current roles when the host configures a viewer role. */
+  /** Return current roles for viewer-aware hosts, draft inspection and approval. */
   recheck: (capability: string) => Promise<void | readonly string[]>;
   verifyRelease: () => void;
 }): CanvasAgentSession {
   const { grantId, actorId, organizationId, canSubmitDraft = false } = input.grant;
   const canSubmitWholeSession = canSubmitDraft && input.grant.canSubmitWholeSession === true;
   const canApproveDraft = input.grant.canApproveDraft === true;
+  const canInspectDraft = input.grant.canInspectDraft === true;
   const contextForTurn: CanvasAgentSession["contextForTurn"] = (turnId, roles, action) => {
     if (action?.kind === "approve" && !canApproveDraft) throw approverRequired();
     const approveDraftId = action?.kind === "approve" ? action.draftId : undefined;
     const wholeSession = action?.kind === "submit_all";
+    const readsDraft = action?.kind === "inspect";
+    if (readsDraft && !canInspectDraft)
+      throw new Error("authorization_denied: this connection cannot inspect drafts");
     if (wholeSession && !canSubmitWholeSession)
       throw new Error("authorization_denied: this connection cannot submit the whole session");
     return createPostgresDataContext({
@@ -192,6 +199,7 @@ export function createCanvasAgentSession(input: {
       customerId: organizationId,
       actorId,
       sourceKind: "agent",
+      readOnly: readsDraft,
       agent: {
         turnId,
         grantId,
@@ -206,7 +214,11 @@ export function createCanvasAgentSession(input: {
           if (!assigned || !canvasAccess(roles, assigned)?.approver) throw approverRequired();
           return;
         }
-        if (!agentCapabilityAllowed(input.definition, capability))
+        if (
+          readsDraft
+            ? capability !== "drafts.diff"
+            : !agentCapabilityAllowed(input.definition, capability)
+        )
           throw new Error(`authorization_denied: the agent context does not allow ${capability}`);
         if (
           !canSubmitDraft &&
@@ -219,8 +231,8 @@ export function createCanvasAgentSession(input: {
             ? "work_session.submit_all"
             : capability,
         );
-        if (roles === undefined) return;
-        const access = assigned === undefined ? undefined : canvasAccess(roles, assigned);
+        if (roles === undefined && !readsDraft) return;
+        const access = roles && assigned ? canvasAccess(roles, assigned) : undefined;
         // An agent update can change the date and rerun rules, staging edits.
         const workWrite =
           capability.startsWith("work_session.") && !viewerAgentWorkOperations.has(capability);
@@ -237,6 +249,7 @@ export function createCanvasAgentSession(input: {
     canSubmitDraft,
     canSubmitWholeSession,
     canApproveDraft,
+    canInspectDraft,
     contextForTurn,
     supportsViewer: true,
     close: async () => {},
@@ -1484,10 +1497,15 @@ export function createCanvasHost(config: CanvasHostConfig) {
               canSubmitDraft: session.canSubmitDraft === true,
               canSubmitWholeSession: session.canSubmitWholeSession === true,
               canApproveDraft: session.canApproveDraft === true,
+              canInspectDraft: session.canInspectDraft === true,
               contextForTurn: (turnId, action) =>
                 session.contextForTurn(
                   turnId,
-                  roles.viewer !== undefined || action?.kind === "approve" ? roles : undefined,
+                  roles.viewer !== undefined ||
+                    action?.kind === "approve" ||
+                    action?.kind === "inspect"
+                    ? roles
+                    : undefined,
                   action,
                 ),
             });
