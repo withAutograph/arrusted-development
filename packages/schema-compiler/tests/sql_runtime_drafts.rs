@@ -1016,6 +1016,143 @@ fn generated_approval_and_revert_preserve_same_day_order_idempotency_and_atomici
 }
 
 #[test]
+fn draft_record_events_find_later_publications_and_reversals() {
+    let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
+        return;
+    };
+    let result = (|| {
+        let company = Uuid::new_v4();
+        let unrelated = Uuid::new_v4();
+        let apply = |client: &mut postgres::Client, mode: &str, key: &str, writes: Value| {
+            let receipt = call_sql!(
+                client,
+                "kernel_apply_change_set",
+                json!({
+                    "app_id":"draft_app", "customer_id":"tenant_a", "schema_revision_id":revision_id,
+                    "mode":mode, "source_kind":"user", "idempotency_key":key, "writes":writes
+                })
+            )?;
+            assert_eq!(receipt["ok"], true, "{receipt}");
+            Ok::<_, postgres::Error>(receipt["data"]["id"].as_i64().unwrap())
+        };
+        let update = |record: Uuid, date: &str, name: &str| {
+            json!({
+                "model_id":"company", "record_key":{"type":"record_id","value":record},
+                "effective_start":date, "values":{"name":{"type":"text","value":name}}
+            })
+        };
+        let baseline = apply(
+            &mut client,
+            "mainline",
+            "record-events-baseline",
+            json!([
+                {"model_id":"company", "new_record_id":company, "effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Original company"}}},
+                {"model_id":"company", "new_record_id":unrelated, "effective_start":"2026-05-01",
+                 "values":{"name":{"type":"text","value":"Unrelated company"}}}
+            ]),
+        )?;
+        let draft = apply(
+            &mut client,
+            "draft",
+            "record-events-draft",
+            json!([
+                update(company, "2026-06-01", "Proposed company"),
+                update(unrelated, "2026-06-01", "Proposed unrelated company")
+            ]),
+        )?;
+        let events = |client: &mut postgres::Client, record: Uuid| {
+            client
+                .query(
+                    "select event_kind, event_id
+                     from change_set d join schema_revision s on s.id=d.schema_revision_id
+                     cross join lateral jsonb_array_elements(s.schema->'models') as model(value)
+                     cross join lateral kernel_draft_record_events(
+                       model.value, d.app_id, d.customer_id, $1, d.id, d.created_order
+                     )
+                     where d.id=$2 and model.value->>'id'='company'
+                     order by event_order, event_id",
+                    &[&record, &draft],
+                )
+                .map(|rows| {
+                    rows.into_iter()
+                        .map(|row| (row.get::<_, String>(0), row.get::<_, i64>(1)))
+                        .collect::<Vec<_>>()
+                })
+        };
+        assert!(events(&mut client, company)?.is_empty());
+        let first = apply(
+            &mut client,
+            "mainline",
+            "record-events-first",
+            json!([update(company, "2026-07-01", "July company")]),
+        )?;
+        let first_event = ("updated".to_owned(), first);
+        assert_eq!(
+            events(&mut client, company)?,
+            std::slice::from_ref(&first_event)
+        );
+        let second = apply(
+            &mut client,
+            "mainline",
+            "record-events-second",
+            json!([update(company, "2026-08-01", "August company")]),
+        )?;
+        assert_eq!(
+            events(&mut client, company)?,
+            [first_event.clone(), ("updated".to_owned(), second)]
+        );
+        let approval = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            diff_request(draft)
+        )?;
+        let first_update = format!("company:{company} updated by change_set `{first}`");
+        assert_error(&approval, "stale_draft", &first_update);
+
+        let mut request = diff_request(second);
+        request["idempotency_key"] = json!("record-events-revert-second");
+        let reverted = call_sql!(client, "kernel_revert_change_set", request)?;
+        assert_eq!(reverted["ok"], true, "{reverted}");
+        let reversal = reverted["data"]["id"].as_i64().unwrap();
+        assert_eq!(
+            events(&mut client, company)?,
+            [first_event, ("reverted".to_owned(), reversal)]
+        );
+        assert!(events(&mut client, unrelated)?.is_empty());
+        let as_of_draft: i64 = client
+            .query_one(
+                "select change_set_id from company_version
+                 where record_id=$1 and stage='mainline' and effective_start<='2026-06-01'
+                 order by effective_start desc limit 1",
+                &[&company],
+            )?
+            .get(0);
+        assert_eq!(as_of_draft, baseline);
+
+        let approval = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            diff_request(draft)
+        )?;
+        assert_error(
+            &approval,
+            "stale_draft",
+            &format!("company:{company} reverted by change_set `{reversal}`; {first_update}"),
+        );
+        let status: String = client
+            .query_one("select status from change_set where id=$1", &[&draft])?
+            .get(0);
+        assert_eq!(status, "draft");
+        Ok::<_, postgres::Error>(())
+    })();
+    client
+        .batch_execute(&format!("drop schema \"{schema_name}\" cascade"))
+        .expect("drop fixture");
+    result.unwrap();
+}
+
+#[test]
 fn generated_revert_preserves_all_models_and_dates_after_a_later_conflict() {
     let Some((mut client, schema_name, revision_id)) = install_fixture!() else {
         return;
