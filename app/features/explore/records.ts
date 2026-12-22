@@ -17,7 +17,11 @@ const activeFields = (model: DataModel) =>
 // Keep each projection separate. Asking for the union of fields from two
 // different row predicates can hide rows that are readable under just one.
 // These are query shapes only. Every read uses the signed-in person's permissions.
-function projections(model: DataModel, grants: readonly SchemaAuthorizationGrant[] | undefined) {
+function projections(
+  model: DataModel,
+  grants: readonly SchemaAuthorizationGrant[] | undefined,
+  detail: boolean,
+) {
   const fields = activeFields(model);
   if (!grants) return [fields];
   const selections = new Map<string, DataField[]>();
@@ -27,7 +31,11 @@ function projections(model: DataModel, grants: readonly SchemaAuthorizationGrant
     if (selected.length)
       selections.set(JSON.stringify(selected.map((field) => field.id)), selected);
   }
-  return [...selections.values()];
+  if (!detail) return [...selections.values()];
+  // Derived IDs cannot appear in read_fields. Let the kernel check each
+  // expression's inputs without hiding stored fields when one is restricted.
+  const derived = fields.filter((field) => field.storage === "custom" && field.expression != null);
+  return [...selections.values(), ...derived.map((field) => [field])];
 }
 
 export function exploreReader(
@@ -56,7 +64,7 @@ export function exploreReader(
           throw error;
       }
     }
-    search: for (const fields of projections(model, grants)) {
+    search: for (const fields of projections(model, grants, "id" in filter)) {
       const searchable = fields.filter(
         (field) =>
           field.storage !== "custom" && ["text", "text_list", "known_aliases"].includes(field.type),

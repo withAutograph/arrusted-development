@@ -119,3 +119,47 @@ test("a full page from a narrower grant still shows names readable through anoth
     Array(resultLimit).fill("Elm"),
   );
 });
+
+test("computed fields use kernel authorization independently of the stored fields", async () => {
+  const derived = {
+    ...model.fields[0],
+    id: "summary",
+    name: "customSummary",
+    storage: "custom",
+    readOnly: true,
+    expression: { type: "field", field: "owner" },
+  };
+  const extended = {
+    ...model,
+    fields: [
+      ...model.fields,
+      derived,
+      {
+        ...derived,
+        id: "internal",
+        name: "customInternal",
+        expression: { type: "field", field: "notes" },
+      },
+    ],
+  };
+  const { context, calls } = fakeContext(({ input }) => {
+    const fields = input.select as string[];
+    if (fields.includes("internal"))
+      return new KernelFailure({ code: "authorization_denied", message: "restricted input" });
+    if (fields.includes("summary"))
+      return [
+        {
+          record_id: recordId,
+          values: {},
+          custom_fields: [{ field_id: "summary", type: "text", value: "Elm" }],
+        },
+      ];
+    return [row];
+  });
+  const read = exploreReader({ ...definition, models: [extended] }, context, [viewer]);
+  const [record] = await read(extended, asOf, { id: recordId });
+  expect(record?.values).toEqual({ id: recordId, owner: "Elm", customSummary: "Elm" });
+  expect(calls).toHaveLength(3);
+  await read(extended, asOf, { query: "" });
+  expect(calls).toHaveLength(4);
+});
