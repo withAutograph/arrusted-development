@@ -16,7 +16,7 @@ import {
   submitDraftInputSchema,
   toolError,
 } from "./core";
-import { maxImportBytes, maxImportRows } from "./import/csv";
+import { largeImportWarning, maxImportBytes, recommendedImportRows } from "./import/csv";
 
 /** The requested operation when a turn needs a narrower context. */
 export type InstructedAction =
@@ -198,9 +198,8 @@ const openImporterInput = z.object({
   rows: z
     .array(z.record(z.string(), z.string()))
     .min(1)
-    .max(maxImportRows)
     .optional()
-    .describe(`Optional pre-parsed rows (1 to ${maxImportRows} rows, <= 512 KiB).`),
+    .describe(`Optional pre-parsed rows (512 KiB including mapping). ${largeImportWarning}`),
   mapping: z
     .object({
       model: z.string().min(1).optional(),
@@ -737,7 +736,15 @@ function registerCanvas(
             ? `Opened importer for ${targetModel.name} (${rows.length} preloaded ${rows.length === 1 ? "row" : "rows"}, as of ${effectiveDate}, default mode: ${saveMode}).`
             : `Opened importer for ${targetModel.name} (as of ${effectiveDate}, default mode: ${saveMode}). Upload a CSV file to map and preview.`;
       return {
-        content: [{ type: "text", text: summary }],
+        content: [
+          {
+            type: "text",
+            text:
+              rows && rows.length > recommendedImportRows
+                ? summary + " " + largeImportWarning
+                : summary,
+          },
+        ],
         structuredContent: {
           mode: "import",
           model: targetModel.id,

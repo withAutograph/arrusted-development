@@ -1,7 +1,6 @@
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
 import { WorkSessionToolInputError } from "../labels";
 import { applyRecordImport, ImportVersionUnavailable } from "../records";
-import { maxImportRows } from "./csv";
 import {
   editableImportFields,
   ImportRowError,
@@ -16,7 +15,7 @@ export type ImportRecordsInput = {
   table: string;
   /** Logical source identifier (e.g. `"stripe_customers"`, `"monthly_payroll_csv"`). */
   source: string;
-  /** Raw source records, up to maxImportRows per submission. */
+  /** Raw source records. Larger submissions may take longer or time out. */
   records: readonly Record<string, unknown>[];
   /** Saved or proposed `ImportMapping` for `table`. */
   mapping: ImportMapping;
@@ -226,10 +225,9 @@ export async function importRecords(
   if (
     !Array.isArray(input.records) ||
     input.records.length < 1 ||
-    input.records.length > maxImportRows ||
     input.records.some((row) => !isPlainRecord(row))
   ) {
-    throw new WorkSessionToolInputError(`Import between 1 and ${maxImportRows} valid rows.`);
+    throw new WorkSessionToolInputError("Include at least one valid row.");
   }
 
   const asOf = input.asOf ?? new Date().toISOString().slice(0, 10);

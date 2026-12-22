@@ -2,7 +2,10 @@ import { inferCsvDelimiter, parseCsv, type CsvParseResult } from "../../engines/
 
 /** Deterministic CSV entry, shared by the browser and MCP. Empty cells are omitted. */
 export type MappedImportRow = { values: Record<string, unknown> };
-export const maxImportRows = 500;
+/** CSV parser resource guard, independent of the recommended submission size. */
+export const maxImportRows = 10_000;
+export const recommendedImportRows = 500;
+export const largeImportWarning = `Imports over ${recommendedImportRows} records may take longer or time out. You can still submit everything together.`;
 export const maxImportBytes = 512 * 1024;
 
 export function readImportCsv(csv: string): CsvParseResult {
@@ -17,7 +20,7 @@ export function readImportCsv(csv: string): CsvParseResult {
     throw new Error(parsed.errors.map((error) => error.message).join("; "));
   }
   if (!parsed.rows.length) {
-    throw new Error(`Import between 1 and ${maxImportRows} rows at a time.`);
+    throw new Error("Include at least one data row.");
   }
   if (parsed.renamedHeaders.length) {
     throw new Error("CSV column headings must be unique. Rename duplicate headings first.");

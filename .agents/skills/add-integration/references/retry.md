@@ -5,7 +5,7 @@ employee number stays the same. Calling `importRecords()` again previews the
 new version. Reusing the request ID alone can then return `idempotency_conflict`.
 
 For retryable jobs, use two steps. First check the source columns against
-the approved mapping and stop on drift. For each new batch of up to 500 rows,
+the approved mapping and stop on drift. For each new submission,
 prepare once in the job's trusted context and **persist before sending**.
 
 ```ts

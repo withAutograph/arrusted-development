@@ -5,7 +5,8 @@ import { Badge, Button, cx } from "@autograph/components";
 import type { DataModel } from "@autograph/generated-app-runtime/data";
 import {
   maxImportBytes,
-  maxImportRows,
+  largeImportWarning,
+  recommendedImportRows,
   readImportCsv,
   type SavedImportMapping,
 } from "@autograph/work-session-tools/import";
@@ -844,11 +845,18 @@ export function DataImporter({
               : "Choose a CSV file"}
           </span>
           <span className="mt-1 text-[length:var(--text-caption)] text-[var(--color-text-muted)]">
-            Up to {maxImportRows} rows / 512 KiB · Blank cells are omitted (existing values stay
-            unchanged on updates)
+            {recommendedImportRows} records recommended · 512 KiB file limit · Blank cells are
+            omitted (existing values stay unchanged on updates)
           </span>
         </label>
       </div>
+
+      {(previewState?.rowNumbers.length ?? loadedSource?.rows.length ?? 0) >
+        recommendedImportRows && (
+        <p role="status" className="mt-2 text-[length:var(--text-body)]">
+          {largeImportWarning}
+        </p>
+      )}
 
       {/* Step 2: Column, Enum, Relation & Match Mapping */}
       {loadedSource && mapping && (

@@ -545,6 +545,30 @@ describe("DataImporter UI", () => {
     expect(screen.queryByRole("button", { name: "Preview changes" })).toBeNull();
   });
 
+  it.each([500, 501])(
+    "keeps preview available for %i records and warns only above 500",
+    async (count) => {
+      const rows = Array.from({ length: count }, (_, i) => ({ Title: String(i) }));
+      const onPreview = vi.fn().mockResolvedValue({ ok: false, error: "Preview attempted" });
+      render(
+        <DataImporter
+          asOf="2026-12-17"
+          initialSource={{ fileName: "notes.csv", headers: ["Title"], rows }}
+          mode="draft"
+          model={noteModel}
+          models={[noteModel]}
+          onPreview={onPreview}
+          onSave={vi.fn()}
+        />,
+      );
+      expect(Boolean(screen.queryByText(/may take longer or time out/))).toBe(count > 500);
+      fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+      await screen.findByText("Preview attempted");
+      expect(onPreview).toHaveBeenCalledOnce();
+      expect(onPreview.mock.calls[0]![0].rows).toHaveLength(count);
+    },
+  );
+
   it("supports preloaded initialSource/initialMapping and renders resolvedLabels in preview", async () => {
     const companyUuid = "00000000-0000-4000-8000-0000000000c1";
     const onPreview = vi.fn().mockResolvedValue({

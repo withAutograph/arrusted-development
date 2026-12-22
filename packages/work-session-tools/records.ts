@@ -6,7 +6,6 @@ import type {
   DataModel,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
-import { maxImportRows } from "./import/csv";
 import { ImportRowError } from "./import/mapping";
 import { readExactMatches, readTextMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
@@ -114,12 +113,9 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
     !/^[a-zA-Z0-9-]{16,128}$/.test(input.requestId) ||
     !Array.isArray(input.rows) ||
     !input.rows.length ||
-    input.rows.length > maxImportRows ||
     (input.matchBy !== undefined && (typeof input.matchBy !== "string" || !input.matchBy.trim()))
   )
-    throw new WorkSessionToolInputError(
-      `Invalid record import; choose a valid date and 1–${maxImportRows} rows.`,
-    );
+    throw new WorkSessionToolInputError("Choose a valid date and include at least one row.");
   if (new TextEncoder().encode(JSON.stringify(input)).length > 768 * 1024)
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
   const labels = createLabelIndex(definition);

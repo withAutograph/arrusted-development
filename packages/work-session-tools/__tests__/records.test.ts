@@ -302,10 +302,10 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       prepareRecordImport(definition, { ...input, rows: [{ values: { Owner: "a", owner: "b" } }] }),
     ).toThrow(/more than once/);
   });
-  test("accepts 500 CSV rows and refuses 501", () => {
+  test("accepts CSV rows at and above the 500-row recommendation", () => {
     const csv = "name\n" + "Jane\n".repeat(500);
     expect(readImportCsv(csv).rows).toHaveLength(500);
-    expect(() => readImportCsv(csv + "Joe\n")).toThrow(/500/);
+    expect(readImportCsv(csv + "Joe\n").rows).toHaveLength(501);
   });
   test("preview and apply share writes, actor and reviewed schema; input never supplies trusted scope", async () => {
     const fake = fakeContext(({ operation }) =>

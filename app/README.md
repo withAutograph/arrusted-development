@@ -47,7 +47,7 @@ The tables page discovers every model from the compiled definition. Opening a
 table creates a dated Canvas session with that model. The existing Canvas
 supplies grids, draft review and history. Every table page and Canvas session
 also provides record creation and CSV import: map columns, preview, then apply
-directly or save native drafts. Imports accept up to 500 rows / 512 KiB. Choose
+directly or save native drafts. We recommend 500 records per import. Larger imports can take longer or time out. CSV files must fit within 512 KiB. Choose
 an editable `is_unique` field to update existing records on repeated imports; duplicate
 match values within one file are refused. The same kernel write path validates both
 creation and imports. Session creation keeps its request ID on retries.

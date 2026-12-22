@@ -931,15 +931,17 @@ test("filters and sorts numeric values in PostgreSQL, pages stably, and counts i
   await expect(operations.asset.list({ ...query, offset: 10001 })).rejects.toThrow();
 });
 
-test("checks generated write request limits before opening a database transaction", async () => {
+test("submits large generated write batches atomically and enforces the payload limit", async () => {
   const receipt = { id: 1, schema_revision_id: "1" };
+  const activeSchema = {
+    schema_revision_id: "1",
+    schema: { version: definition.schemaVersion },
+  };
   const call = vi
     .fn()
-    .mockResolvedValueOnce({
-      schema_revision_id: "1",
-      schema: { version: definition.schemaVersion },
-    })
-    .mockResolvedValueOnce(receipt);
+    .mockImplementation(async (operation) =>
+      operation === "kernel_read_active_schema_revision" ? activeSchema : receipt,
+    );
   const authorize = vi.fn(async () => {});
   const ops = createOperations({
     scope: { appId: "asset-register", customerId: "local-demo" },
@@ -947,27 +949,27 @@ test("checks generated write request limits before opening a database transactio
     transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
   });
   const owner = ops.employee.writes.create({ name: "Boundary owner" });
-  const writes = [
-    owner,
-    ...Array.from({ length: 500 }, (_, index) =>
+  for (const recordCount of [500, 550]) {
+    const assets = Array.from({ length: recordCount }, (_, index) =>
       ops.asset.writes.create({ title: `Boundary asset ${index}`, owner }),
-    ),
-  ];
-  await expect(
-    ops.apply({ ...options("at-limit"), writes: writes.slice(0, 500) }),
-  ).resolves.toEqual(receipt);
-  expect(call.mock.calls.map(([operation]) => operation)).toEqual([
-    "kernel_read_active_schema_revision",
-    "kernel_apply_change_set",
-  ]);
-  expect(call.mock.calls[1]?.[1].writes).toHaveLength(500);
-  call.mockClear();
+    );
+    const writes = [owner, ...assets];
+    await expect(ops.apply({ ...options(`large-batch-${recordCount}`), writes })).resolves.toEqual(
+      receipt,
+    );
+    expect(call.mock.calls.map(([operation]) => operation)).toEqual([
+      "kernel_read_active_schema_revision",
+      "kernel_apply_change_set",
+    ]);
+    expect(call.mock.calls[1]?.[1].writes).toHaveLength(writes.length);
+    call.mockClear();
+  }
+  const writes = [owner];
   authorize.mockClear();
 
   const keyError = "idempotencyKey must be a non-empty string";
   const writesError = "writes must be a non-empty array";
   for (const [request, message] of [
-    [{ ...options("over-limit"), writes }, "requested 501 writes, exceeding the limit of 500"],
     [{ effectiveStart: asOf, writes }, keyError],
     [{ ...options("   "), writes }, keyError],
     [{ ...options("missing-writes") }, writesError],
@@ -981,6 +983,13 @@ test("checks generated write request limits before opening a database transactio
   }
   expect(authorize).not.toHaveBeenCalled();
   expect(call).not.toHaveBeenCalled();
+
+  await expect(
+    ops.apply({ ...options("oversized-payload"), writes, notes: "x".repeat(1024 * 1024) }),
+  ).rejects.toThrow("payload exceeds 1 MiB");
+  expect(call.mock.calls.map(([operation]) => operation)).toEqual([
+    "kernel_read_active_schema_revision",
+  ]);
 });
 
 test("rolls back a valid sibling when another write violates a database constraint", async () => {

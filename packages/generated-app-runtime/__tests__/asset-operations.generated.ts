@@ -82,7 +82,6 @@ export const definition = {
   derivedFields: [],
   formatVersion: 1,
   limits: {
-    batchSize: 500,
     defaultPageSize: 50,
     filters: 20,
     groups: 100,
@@ -90,6 +89,7 @@ export const definition = {
     orderFields: 5,
     pageSize: 100,
     payloadBytes: 1048576,
+    recommendedBatchSize: 500,
   },
   models: [
     {
