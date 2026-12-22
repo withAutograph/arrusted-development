@@ -681,9 +681,37 @@ describe("draft-review canvas options", () => {
       fireEvent.click(screen.getByRole("radio", { name: /^Rejected/ }));
       expect(await row("Project 4")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /^(Publish|Revert)$/ })).toBeNull();
-      expect(screen.queryByText(/Create record|Delete record|Restore record/)).toBeNull();
+      expect(screen.queryByText(/Create |Update |Delete record|Restore record/)).toBeNull();
     },
   );
+
+  it.each([
+    { layout: "grouped", cardPerDraft: false },
+    { layout: "one card per proposal", cardPerDraft: true },
+  ])("shows supplied publication effects in $layout Review", async ({ cardPerDraft }) => {
+    const create = diff(1, "m_project", "f_budget", "1");
+    const update = diff(2, "m_person", "f_role", "Lead");
+    const unlabelledModel = diff(3, "m_unknown", "f_budget", "1");
+    const newProject = { ...create.records[0]!, record_effect: "create" as const, fields: [] };
+    const changedPerson = { ...update.records[0]!, record_effect: "update" as const };
+    const unknown = { ...unlabelledModel.records[0]!, record_effect: "update" as const };
+    mount(
+      fakeClient({
+        1: { ...create, records: [newProject] },
+        2: { ...update, records: [changedPerson] },
+        3: { ...unlabelledModel, records: [unknown] },
+      }),
+      { config: { cardPerDraft } },
+    );
+
+    expect(
+      await screen.findByRole("row", {
+        name: /m_project:r-1.*Create Project.*No visible field differences.*Oct 1, 2026/,
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole("row", { name: /m_person:r-2.*Update Person.*Lead/ })).toBeVisible();
+    expect(screen.getByRole("row", { name: /m_unknown:r-3.*Update record/ })).toBeVisible();
+  });
 
   it("counts a multi-record draft once in the one-card-per-draft layout", async () => {
     const proposal = diff(1, "m_project", "f_budget", "120000");

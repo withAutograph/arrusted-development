@@ -1256,6 +1256,14 @@ record changed, choose whether to keep its proposed changes or drop the
 whole record from the proposal. **Submit for review** links the original
 proposal to its replacement. Approval is a separate action.
 
+Canvas requests `include_record_effect` for Review. The first dated row for
+a record can carry `record_effect: "create" | "update"`. Creation means first
+publication, even after revision. An earlier effective date alone does not
+make an edit a creation. Delete and Restore retain their lifecycle flags.
+Reversals and discarded drafts omit the label. With a declared policy,
+the label requires a history grant covering all records of that model.
+Callers that omit this option receive the original diff shape.
+
 Canvas requests `include_proposed_fields` on the kernel diff. For a pending
 draft, this marks visible declared fields the proposal explicitly set or
 cleared with `proposed: true`, even when the latest published value now

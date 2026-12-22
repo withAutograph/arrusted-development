@@ -955,6 +955,7 @@ export function createCanvasHost(config: CanvasHostConfig) {
             payload: {
               change_set_id,
               include_agent_involvement: true,
+              include_record_effect: true,
               include_proposed_fields: true,
               ...(project === undefined ? {} : { project }),
               ...(include_decision === undefined ? {} : { include_decision }),
