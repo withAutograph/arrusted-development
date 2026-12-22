@@ -124,6 +124,7 @@ describe("createAppRoutes & gridSchema", () => {
             sourceKind,
             lockSchemaActivation: async () => {},
             call: async (op, input) => {
+              if (op === "kernel_read_actor_binding") return { role: input.role, active: true };
               calls.push({ op, input });
               if (op === "kernel_data_query") {
                 return [
@@ -323,9 +324,15 @@ describe("createAppRoutes & gridSchema", () => {
           scope: { appId: "acme", customerId: "acme" },
           authorize: async () => {},
           requestTransaction: async (run) => run(),
-          transaction: async () => {
-            throw new Error("should not reach DB on unauthorized model");
-          },
+          transaction: async (run) =>
+            run({
+              actorId: "actor-1",
+              sourceKind: "human",
+              call: async (op, input) => {
+                if (op === "kernel_read_actor_binding") return { role: input.role, active: true };
+                throw new Error("should not query an unauthorized model");
+              },
+            }),
         }),
       };
       const routes = createAppRoutes({
@@ -354,6 +361,87 @@ describe("createAppRoutes & gridSchema", () => {
     }
   });
 
+  test("schema and records follow current roles unless a page names a narrower role", async () => {
+    const active = new Set(["names", "domains"]);
+    const selects: unknown[] = [];
+    const runtime: GeneratedAppRuntime = {
+      appId: "acme",
+      customerId: "acme",
+      operations: {} as GeneratedAppRuntime["operations"],
+      verifyRelease: () => {},
+      close: async () => {},
+      dataContext: ({ actorId, sourceKind }) => ({
+        scope: { appId: "acme", customerId: "acme" },
+        authorize: async () => {},
+        requestTransaction: async (run) => run(),
+        transaction: async (run) =>
+          run({
+            actorId,
+            sourceKind,
+            call: async (op, input) => {
+              if (op === "kernel_read_actor_binding") {
+                return { role: input.role, active: active.has(String(input.role)) };
+              }
+              if (op !== "kernel_data_query") throw new Error("Unexpected operation");
+              selects.push(input.select);
+              return [];
+            },
+          }),
+      }),
+    };
+    const config = {
+      runtime,
+      definition: sampleDefinition,
+      grants: [
+        { role: "names", model: "company", operations: ["read"], read_fields: ["$id", "name"] },
+        { role: "domains", model: "company", operations: ["read"], read_fields: ["$id", "domain"] },
+      ],
+      session: async () => ({ actorId: "actor-1", customerId: "acme" }),
+    };
+    const verify = async (routes: ReturnType<typeof createAppRoutes>, fields: string[]) => {
+      const schema = await routes.schemaActiveGET(
+        new Request("http://localhost/api/schema/active"),
+      );
+      expect(schema.status).toBe(200);
+      expect(
+        (await schema.json()).schema.models[0].fields.map((field: { id: string }) => field.id),
+      ).toEqual(fields);
+      const records = await routes.recordsGET(
+        new Request("http://localhost/api/records?model_id=company&as_of=2026-01-01"),
+      );
+      expect(records.status).toBe(200);
+      expect(selects.pop()).toEqual(["$id", ...fields]);
+    };
+    const previous = process.env.APP_KERNEL_ROLE;
+    process.env.APP_KERNEL_ROLE = "names";
+    try {
+      const routes = createAppRoutes(config);
+      await verify(routes, ["name", "domain"]);
+      const limited = createAppRoutes({ ...config, role: "names" });
+      await verify(limited, ["name"]);
+      const scoped = {
+        ...config,
+        grants: [
+          { ...config.grants[0]!, record: { kind: "actor_equals_field", field: "owner" } },
+          { ...config.grants[1]!, record: { kind: "actor_equals_field", field: "owner" } },
+          {
+            ...config.grants[1]!,
+            record: { kind: "actor_equals_field", field: "reviewer" },
+            read_fields: ["$id", "name"],
+          },
+        ],
+      };
+      await verify(createAppRoutes(scoped), ["name"]);
+      await verify(createAppRoutes({ ...scoped, role: "names" }), ["name"]);
+      active.delete("names");
+      await verify(routes, ["domain"]);
+      await verify(limited, []);
+    } finally {
+      if (previous === undefined) delete process.env.APP_KERNEL_ROLE;
+      else process.env.APP_KERNEL_ROLE = previous;
+    }
+  });
+
   test("policy-enabled schemas fail closed when role, grants, or $id grant are missing or empty", async () => {
     const emptyRelease = mkdtempSync(path.join(tmpdir(), "routes-missing-artifact-"));
     const prevEnvRole = process.env.APP_KERNEL_ROLE;
@@ -369,12 +457,19 @@ describe("createAppRoutes & gridSchema", () => {
           scope: { appId: "acme", customerId: "acme" },
           authorize: async () => {},
           requestTransaction: async (run) => run(),
-          transaction: async () => {
-            throw new Error("must fail closed before querying DB");
-          },
+          transaction: async (run) =>
+            run({
+              actorId: "actor-1",
+              sourceKind: "human",
+              call: async (op, input) => {
+                if (op !== "kernel_read_actor_binding") throw new Error("must not query records");
+                return active ? { role: input.role, active: true } : null;
+              },
+            }),
         }),
       };
 
+      let active = false;
       const noRoleRoutes = createAppRoutes({
         runtime,
         definition: sampleDefinition,
@@ -415,6 +510,7 @@ describe("createAppRoutes & gridSchema", () => {
         ).status,
       ).toBe(403);
 
+      active = true;
       const emptyGrantsRoutes = createAppRoutes({
         runtime,
         definition: sampleDefinition,
@@ -659,6 +755,7 @@ describe("createAppRoutes & gridSchema", () => {
             sourceKind,
             lockSchemaActivation: async () => {},
             call: async (op, input) => {
+              if (op === "kernel_read_actor_binding") return { role: input.role, active: true };
               if (op !== "kernel_data_query") throw new Error(`unexpected ${op}`);
               const req = input as {
                 limit?: number;
@@ -897,6 +994,7 @@ describe("createAppRoutes & gridSchema", () => {
             sourceKind,
             lockSchemaActivation: async () => {},
             call: async (op, input) => {
+              if (op === "kernel_read_actor_binding") return { role: input.role, active: true };
               if (op !== "kernel_data_query") throw new Error(`unexpected ${op}`);
               const req = input as {
                 limit?: number;
@@ -968,7 +1066,8 @@ describe("createAppRoutes & gridSchema", () => {
                 actorId,
                 sourceKind,
                 lockSchemaActivation: async () => {},
-                call: async (_op, input) => {
+                call: async (op, input) => {
+                  if (op === "kernel_read_actor_binding") return { role: input.role, active: true };
                   const req = input as {
                     limit?: number;
                     where?: Array<{ field: string; op: string; value?: string }>;
