@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   createDataClient,
   createWorkSessionClient,
+  getDraftCorrectionConflicts,
   type DataContext,
   type DataDefinition,
   type WorkSessionRequest,
@@ -373,7 +374,7 @@ const accessRequired = () =>
 const approverRequired = () =>
   new CanvasHostDenied(
     "authorization_denied",
-    "Only an approver may publish, discard or revert drafts.",
+    "Only an approver may publish, discard, revert or correct drafts.",
     403,
   );
 const memberRequired = () =>
@@ -481,6 +482,27 @@ const changeSetId = z.number().int().positive();
 /** The review module repeats a scope in its bodies; the host ignores it. */
 const ignoredScope = { app_id: z.unknown().optional(), customer_id: z.unknown().optional() };
 const draftAction = z.strictObject({ ...ignoredScope, change_set_id: changeSetId });
+const correctionSubject = { modelId: z.string(), recordId: z.string() };
+const draftCorrection = z.strictObject({
+  change_set_id: changeSetId,
+  idempotencyKey: z.string(),
+  corrections: z.array(
+    z.strictObject({
+      ...correctionSubject,
+      effectiveStart: z.string(),
+      values: z.record(z.string(), z.json()),
+    }),
+  ),
+  resolutions: z
+    .array(
+      z.strictObject({
+        ...correctionSubject,
+        observedOrder: z.int().positive(),
+        choice: z.enum(["keep", "drop"]),
+      }),
+    )
+    .optional(),
+});
 const draftBodies = {
   "/api/diff": z.strictObject({
     ...ignoredScope,
@@ -1011,6 +1033,30 @@ export function createCanvasHost(config: CanvasHostConfig) {
     /** A drafts call the surface serves: reads on the read route, writes as actions. */
     const draftsCall = (method: unknown, path: unknown, body: unknown, reads: boolean) =>
       answer(async () => {
+        if (path === "/api/draft/correct") {
+          if (reads || method !== "POST") throw invalid("this drafts path writes; use its action");
+          const { change_set_id, ...input } = draftCorrection.parse(body);
+          const now = await access(true);
+          try {
+            const { id, discarded_change_set_id } = await write(
+              now,
+              dto(
+                normalized({
+                  operation: "kernel_replace_draft_change_set",
+                  change_set_id,
+                  ...input,
+                }),
+              ),
+              (context) =>
+                createDataClient(definition, context).drafts.replace(change_set_id, input),
+            );
+            return { ok: true, change_set: { id, discarded_change_set_id } };
+          } catch (error) {
+            const conflicts = getDraftCorrectionConflicts(error);
+            if (conflicts.length === 0) throw error;
+            return { ok: false, conflicts };
+          }
+        }
         const {
           operation,
           payload,

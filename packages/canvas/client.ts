@@ -193,6 +193,11 @@ export type CanvasDrafts = {
    * mode show Publish, Discard and Revert.
    */
   canApprove: boolean;
+  /**
+   * The host serves `POST /api/draft/correct`, so an approver may edit a pending
+   * proposal's values and submit a replacement. Off by default.
+   */
+  supportsCorrection?: boolean;
   /** Whether to offer draft discussion and Canvas field edits. Defaults to true when omitted. */
   canDraft?: boolean;
   /** A draft author's display name from their actor id, when the host knows it. */

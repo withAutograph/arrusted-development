@@ -1249,6 +1249,13 @@ returned objects with their `choice` added as `resolutions`, omitting edits
 for dropped records. If no records are returned, handle the original error.
 Retry an uncertain submission with exactly the same input and key.
 
+In the standard web Review, choose **Edit proposal** to correct proposed
+text, number, date, boolean and enum values. **Clear** removes an optional
+value. Other field types and record operations stay as proposed. If a
+record changed, choose whether to keep its proposed changes or drop the
+whole record from the proposal. **Submit for review** links the original
+proposal to its replacement. Approval is a separate action.
+
 A proposal diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
 `agent_involvement` when the reader can see actor identities. The value `submitted` means an agent submitted the draft.

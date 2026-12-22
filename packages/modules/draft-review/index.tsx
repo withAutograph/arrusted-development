@@ -49,6 +49,8 @@ import {
 import { useDrafts, type DraftsLoadState } from "./hooks/useDrafts";
 import { useReviewLoad } from "./hooks/useReviewLoad";
 import { usePublished } from "./hooks/usePublished";
+import { useCorrections, type ProposalCorrections } from "./hooks/useCorrections";
+import { decisionErrorCode, describeError, isUnknownOutcome } from "./helpers/errors";
 import {
   buildDraftCards,
   buildPublishedCards,
@@ -87,6 +89,7 @@ export type {
   RelationLabelLookup,
 } from "./helpers/cards";
 export type { ReviewHistoryDecisions } from "./hooks/review-diffs";
+export type { ProposalCorrections } from "./hooks/useCorrections";
 export { useDrafts } from "./hooks/useDrafts";
 export type { DraftsLoadState } from "./hooks/useDrafts";
 export { usePublished } from "./hooks/usePublished";
@@ -158,6 +161,12 @@ export type UseDraftReviewConfig = {
   historyDecisions?: ReviewHistoryDecisions;
   // Use Approve/Reject toast copy matching `DraftReviewSurface` `compactActions`.
   compactActions?: boolean;
+  // Opt in to correcting pending proposals, for hosts that serve
+  // `POST /api/draft/correct`. Returns whether the host accepts a new value for
+  // the field. Only proposed text, number, yes/no, date and enum values on a
+  // per-proposal card can be edited. A surface that is `readOnly` or has its
+  // own `renderDiffCell` never offers it.
+  canCorrectField?: (modelId: ModelId, fieldId: string) => boolean;
 };
 
 export type ReviewDecision = "publish" | "discard" | "revert";
@@ -224,6 +233,8 @@ export type DraftReviewController = {
   // Optional for custom controllers that predate pending decision support.
   pendingDecisions?: ReadonlyMap<number, ReviewDecision>;
   decisionScope?: ReviewDecisionScope;
+  // Edits to pending proposals. Absent unless the host opts in.
+  corrections?: ProposalCorrections;
 };
 
 function useProposal({ client, scope, proposal, historyDecisions }: UseDraftReviewConfig) {
@@ -480,10 +491,12 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
       if (!sameDecisionScope(loaders.current.requestScope, requestScope)) return false;
       // Report the decision immediately. Keep the card guarded during recovery
       // without claiming that this read will be the latest one to render.
-      const code = decisionErrorCode(error);
-      if (!code || code === "outcome_unknown" || code === "http_error") {
+      if (isUnknownOutcome(error)) {
         toast.warning("Could not confirm the result. Check Review before trying again.");
-      } else if (code === "stale_draft" && (action === "Approve" || action === "Publish")) {
+      } else if (
+        decisionErrorCode(error) === "stale_draft" &&
+        (action === "Approve" || action === "Publish")
+      ) {
         toast.error(
           `A record changed after this draft was saved. Compare it with the latest data before you ${action.toLowerCase()} a revision.`,
         );
@@ -584,6 +597,14 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     [client, compactActions, refetchAfterAction, reportDecisionError, toast],
   );
 
+  const corrections = useCorrections({
+    client,
+    scope: requestScope,
+    schema,
+    canCorrectField: config.canCorrectField,
+    refetch: refetchAfterAction,
+  });
+
   // Canvas keeps the controller mounted while Review itself is hidden.
   const decisions = useDecisionActions({ onPublish, onDiscard, onRevert }, requestScope);
   return {
@@ -609,6 +630,7 @@ export function useDraftReview(config: UseDraftReviewConfig): DraftReviewControl
     primaryChangeTypes,
     primaryModelDef,
     decisionScope: requestScope,
+    corrections,
     ...decisions,
   };
 }
@@ -792,6 +814,7 @@ export function DraftReviewSurface(props: DraftReviewSurfaceProps): ReactNode {
                 discardNote={props.discardNote}
                 compactActions={controller.compactActions}
                 readOnly={props.readOnly}
+                corrections={controller.corrections}
               />
             ))}
           </div>
@@ -859,30 +882,4 @@ function useDecisionActions(
     ),
     onRevert: useCallback((id: number) => run(id, "revert", () => onRevert(id)), [run, onRevert]),
   };
-}
-
-// Canvas wraps the failure. The fetch client throws the envelope itself.
-function decisionErrorCode(err: unknown): string | undefined {
-  if (!err || typeof err !== "object") return undefined;
-  const failure = "envelope" in err ? err.envelope : err;
-  if (
-    failure &&
-    typeof failure === "object" &&
-    !(failure instanceof Error) &&
-    "code" in failure &&
-    typeof failure.code === "string" &&
-    "message" in failure &&
-    typeof failure.message === "string"
-  )
-    return failure.code;
-  return undefined;
-}
-
-function describeError(err: unknown): string {
-  if (err && typeof err === "object" && "message" in err) {
-    const m = (err as { message?: unknown }).message;
-    if (typeof m === "string") return m;
-  }
-  if (typeof err === "string") return err;
-  return "Unknown error";
 }

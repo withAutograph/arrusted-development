@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { SegmentedControl, ToastProvider, Typography } from "@autograph/components";
+import { InlineBanner, SegmentedControl, ToastProvider, Typography } from "@autograph/components";
 import {
   DraftReviewSurface,
   formatEffectiveDate,
@@ -54,7 +54,20 @@ export function useReview(
     () => gridSchema(client.definition, (model) => model.fields),
     [client.definition],
   );
+  const labels = useMemo(() => createLabelIndex(client.definition), [client.definition]);
   const controller = useDraftReview({
+    canCorrectField:
+      drafts.supportsCorrection && drafts.canApprove
+        ? (modelId, fieldId) => {
+            const field = labels.fieldById(labels.modelById(modelId), fieldId);
+            return (
+              field !== undefined &&
+              !field.readOnly &&
+              field.lifecycle !== "retired" &&
+              field.storage !== "custom"
+            );
+          }
+        : undefined,
     client: drafts.kernel,
     proposal,
     scope: REVIEW_SCOPE,
@@ -197,6 +210,23 @@ function revisionRows(
   return rows;
 }
 
+/** A related record by name; while names load a placeholder; never its id. */
+function relationLabels(labels: LabelIndex, recordName: RecordName): RelationLabelLookup {
+  return (fieldId, key, sourceModelId) => {
+    const model = sourceModelId === undefined ? undefined : labels.modelById(sourceModelId);
+    const target = labels.fieldById(model, fieldId)?.target_model;
+    return typeof target === "string"
+      ? recordLabel(
+          recordName,
+          target,
+          key.value,
+          `a ${labels.modelLabel(target)} record`,
+          key.type,
+        )
+      : "a related record";
+  };
+}
+
 /**
  * Review mode's surface: the review module's cards, each row naming its
  * record by its title column, each card with the draft's threads and their
@@ -236,22 +266,22 @@ export function ReviewSurface({
       snapshot,
     },
   );
-  // A related record by name; while names load a placeholder; never its id.
-  const relationLabel: RelationLabelLookup = (fieldId, key, sourceModelId) => {
-    const model = sourceModelId === undefined ? undefined : labels.modelById(sourceModelId);
-    const target = labels.fieldById(model, fieldId)?.target_model;
-    return typeof target === "string"
-      ? recordLabel(
-          recordName,
-          target,
-          key.value,
-          `a ${labels.modelLabel(target)} record`,
-          key.type,
-        )
-      : "a related record";
-  };
+  const relationLabel = relationLabels(labels, recordName);
+  const replacement = controller.corrections?.replacement;
   return (
     <div className="flex min-h-[var(--space-0)] flex-1 flex-col" data-review-surface>
+      {/* A linked proposal shows its successor's link instead. */}
+      {session && replacement && controller.tab === "drafts" ? (
+        <ReplacementSummary
+          key={replacement.id}
+          client={client}
+          drafts={drafts}
+          session={session}
+          labels={labels}
+          replacement={replacement}
+          onDismiss={controller.corrections?.dismissReplacement}
+        />
+      ) : null}
       {hasPrevious ? (
         <RevisionComparison
           rows={corrections}
@@ -304,6 +334,59 @@ export function ReviewSurface({
           />
         )}
       />
+    </div>
+  );
+}
+
+/** What the viewer's corrections changed, above the queue that lists the new draft. */
+function ReplacementSummary({
+  client,
+  drafts,
+  session,
+  labels,
+  replacement,
+  onDismiss,
+}: {
+  client: CanvasClient;
+  drafts: CanvasDrafts;
+  session: Pick<CanvasSession, "session" | "generation">;
+  labels: LabelIndex;
+  replacement: { id: number; previousId: number };
+  onDismiss: (() => void) | undefined;
+}) {
+  const [changes, setChanges] = useState<ReadonlyArray<ReviewRevisionFieldChange>>();
+  useEffect(() => {
+    let live = true;
+    // Without the comparison the banner still names the replacement.
+    drafts.get?.(replacement.id).then(
+      (draft) => {
+        if (live) setChanges(draft.revision_changes);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [drafts, replacement.id]);
+  const rows = revisionRows(labels, changes);
+  const recordName = useRecordNames(client, session, reviewRefs(labels, [], rows), {
+    overlay: false,
+  });
+  return (
+    <div className="flex flex-col gap-[var(--space-3)] px-[var(--space-6)] pt-[var(--space-3)]">
+      <InlineBanner
+        tone="success"
+        title={`Draft #${replacement.id} replaces draft #${replacement.previousId}`}
+        onDismiss={onDismiss}
+      />
+      {rows ? (
+        <RevisionComparison
+          rows={rows}
+          labels={labels}
+          recordName={recordName}
+          relationLabel={relationLabels(labels, recordName)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -487,7 +570,8 @@ function ProposalCard({
   const controller = useReview(client, drafts, undefined, [], { id, get });
   const proposal = controller[controller.tab].data[0]?.draft;
   const previous = proposal?.replaces_change_set_id;
-  const next = proposal?.replaced_by_change_set_id;
+  // The viewer's own replacement stays reachable when the refresh after it fails.
+  const next = proposal?.replaced_by_change_set_id ?? controller.corrections?.replacement?.id;
   return (
     <>
       {previous != null && (
