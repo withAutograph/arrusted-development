@@ -7,11 +7,11 @@
 // `renderPrimaryCell(rowKey)` slot — module doesn't know what the primary
 // model's display shape is.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { Button, ConfirmButton, Modal, TextArea } from "@autograph/components";
 import { Check, Close } from "@autograph/icons";
-import type { ChangeSetDecision, FieldDiff } from "@contracts";
+import type { ChangeSetDecision, Field, FieldDiff } from "@contracts";
 
 import {
   formatEffectiveDate,
@@ -21,7 +21,19 @@ import {
   type ColumnSpec,
   type RelationLabelLookup,
 } from "../helpers/cards";
+import {
+  cellKey,
+  columnKey,
+  correctableCells,
+  droppedRecords,
+  proposedValue,
+  recordKey,
+  visibleProposal,
+  type CorrectionSession,
+} from "../helpers/corrections";
+import type { ProposalCorrections } from "../hooks/useCorrections";
 import type { DraftReviewController, ReviewDecision } from "../index";
+import { CorrectionActions, CorrectionInput, CorrectionPanel } from "./correction-controls";
 import { DiffCell } from "./diff-cell";
 
 const CARD_STYLE: React.CSSProperties = {
@@ -193,9 +205,33 @@ export function CardView(
     compactActions?: boolean;
     // No Publish, Discard or Revert: the viewer reads but does not act.
     readOnly?: boolean;
+    // Present when the host accepts corrections to pending proposals.
+    corrections?: ProposalCorrections;
   },
 ): ReactNode {
-  const { card } = props;
+  const { card, corrections } = props;
+  // A custom cell renderer may mask a value that an input would reveal.
+  const proposal =
+    corrections &&
+    card.kind === "named" &&
+    card.status === "draft" &&
+    !props.readOnly &&
+    !props.renderDiffCell
+      ? card
+      : null;
+  const session = proposal ? corrections?.sessions.get(proposal.change_set_id) : undefined;
+  const cells = proposal && corrections ? correctableCells(proposal, corrections.fieldFor) : null;
+  const editing =
+    proposal && corrections && session && cells
+      ? { id: proposal.change_set_id, session, corrections, cells }
+      : undefined;
+  // Never fill missing values from the old comparison after a permission change.
+  const visible = editing && proposal ? visibleProposal(proposal) : null;
+  const incomplete =
+    editing &&
+    visible &&
+    (visible.size !== editing.session.visible.size ||
+      [...editing.session.visible].some((key) => !visible.has(key)));
   const isPublished = card.status === "published";
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
@@ -287,7 +323,25 @@ export function CardView(
             <RecordedDecision decision={decision} authorLabel={props.authorLabel} />
           ) : null}
         </div>
-        {card.kind === "named" ? (
+        {editing && corrections?.replacement?.previousId === editing.id ? (
+          <span>Replaced by draft #{corrections.replacement.id}</span>
+        ) : editing && incomplete && !editing.session.retryKey ? (
+          <Button
+            intent="ghost"
+            size="sm"
+            disabled={editing.session.submitting}
+            onClick={() => editing.corrections.cancel(editing.id)}
+          >
+            Cancel edits
+          </Button>
+        ) : editing ? (
+          <CorrectionActions
+            id={editing.id}
+            session={editing.session}
+            corrections={editing.corrections}
+            size={props.compactActions ? "xs" : "sm"}
+          />
+        ) : card.kind === "named" ? (
           // Destructive header actions go through ConfirmButton so a
           // stray click can't fire Discard / Publish / Revert without
           // a deliberate second confirm — `cross.popover-dismissal`
@@ -295,6 +349,19 @@ export function CardView(
           // Auto-reverts after 5s of no follow-up click.
           card.status === "rejected" || props.readOnly ? null : (
             <div className="flex gap-[var(--space-2)]">
+              {proposal && cells && cells.size > 0 && !approveConfirm ? (
+                <Button
+                  intent="secondary"
+                  size={props.compactActions ? "xs" : "sm"}
+                  disabled={pending !== undefined}
+                  onClick={() => {
+                    closeInlineReject();
+                    corrections?.start(proposal);
+                  }}
+                >
+                  Edit proposal
+                </Button>
+              ) : null}
               {isPublished ? (
                 <ConfirmButton
                   intent="secondary"
@@ -487,8 +554,24 @@ export function CardView(
           {note}
         </p>
       ) : null}
+      {incomplete ? (
+        <p role="alert">
+          {editing?.session.retryKey
+            ? "The visible fields changed. Submit again to check the original request with your current permissions."
+            : "The visible fields changed. Cancel edits and reopen the proposal."}
+        </p>
+      ) : editing ? (
+        <CorrectionPanel
+          rows={card.rows}
+          id={editing.id}
+          session={editing.session}
+          corrections={editing.corrections}
+          renderPrimaryCell={props.renderPrimaryCell}
+        />
+      ) : null}
       <CardTable
         card={card}
+        editing={incomplete ? undefined : editing}
         renderPrimaryCell={props.renderPrimaryCell}
         renderDiffCell={props.renderDiffCell}
         primaryColumnHeader={props.primaryColumnHeader}
@@ -671,9 +754,17 @@ function CardTable(
     primaryColumnHeader?: string;
     relationLabel: RelationLabelLookup;
     readOnly?: boolean;
+    editing?: {
+      id: number;
+      session: CorrectionSession;
+      corrections: ProposalCorrections;
+      cells: ReadonlyMap<string, Field>;
+    };
   },
 ): ReactNode {
-  const { card } = props;
+  const { card, editing } = props;
+  const tableId = useId();
+  const dropped = editing ? droppedRecords(editing.session) : null;
   // Per-row actions ride on type-group cards; named-bulk cards have no row
   // actions (the per-row "drop" mock action has no kernel API).
   const showRowActions =
@@ -719,7 +810,7 @@ function CardTable(
                     : `${row.change_set_id}:${row.model_id}:${row.record_id}:${row.effective_start}`
                 }
               >
-                <td style={cellStyle}>
+                <td id={editing ? `${tableId}-record-${idx}` : undefined} style={cellStyle}>
                   {props.renderPrimaryCell(row)}
                   {description && (
                     <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
@@ -727,7 +818,7 @@ function CardTable(
                     </div>
                   )}
                 </td>
-                <td style={cellStyle}>
+                <td id={editing ? `${tableId}-date-${idx}` : undefined} style={cellStyle}>
                   <span style={EFFECTIVE_DATE_STYLE}>
                     {formatEffectiveDate(row.effective_start)}
                   </span>
@@ -739,6 +830,9 @@ function CardTable(
                 </td>
                 {card.columns.map((col) => {
                   const applies = col.model_id === undefined || col.model_id === row.model_id;
+                  const key = cellKey(row, col.field_id);
+                  const field =
+                    applies && row.operation !== "delete" ? editing?.cells.get(key) : undefined;
                   return (
                     <td key={columnKey(col)} style={cellStyle}>
                       {applies ? renderCell(col, row, props) : null}
@@ -749,6 +843,22 @@ function CardTable(
                         >
                           By rule: {row.ruleNotes.get(col.field_id)}
                         </div>
+                      ) : null}
+                      {editing && field ? (
+                        <CorrectionInput
+                          field={field}
+                          proposed={proposedValue(row.diffByField.get(col.field_id))}
+                          edit={editing.session.edits.get(key)}
+                          disabled={
+                            editing.session.submitting ||
+                            !!editing.session.retryKey ||
+                            dropped?.has(recordKey(row.model_id, row.record_id)) === true
+                          }
+                          labelledBy={`${tableId}-record-${idx} ${tableId}-date-${idx}`}
+                          onChange={(value) =>
+                            editing.corrections.edit(editing.id, row, field, value)
+                          }
+                        />
                       ) : null}
                     </td>
                   );
@@ -798,10 +908,6 @@ function CardTable(
       </table>
     </div>
   );
-}
-
-function columnKey(column: ColumnSpec): string {
-  return JSON.stringify([column.model_id, column.field_id]);
 }
 
 function renderCell(

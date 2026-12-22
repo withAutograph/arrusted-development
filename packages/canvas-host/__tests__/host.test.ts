@@ -6,7 +6,7 @@
 // action payload, and the events and MCP routes in each mode.
 import { describe, expect, test, vi } from "vitest";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
-import type { PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
+import { KernelFailure, type PostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import type { WorkSessionListener } from "../work-session-events";
 import {
   createCanvasAgentSession,
@@ -89,6 +89,7 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
     > | null,
     sessionOwner: "person",
     sessionMutationRevision: undefined as number | undefined,
+    replacementFailure: undefined as KernelFailure | undefined,
     listenersEnded: 0,
   };
   const session = async (options: CanvasDataOptions = {}): Promise<CanvasViewer> => {
@@ -141,6 +142,14 @@ function harness(options: { agent?: CanvasAgentBinding; chat?: CanvasChat; viewe
             if (operation === "kernel_data_query") return [];
             if (operation === "kernel_read_active_schema_revision") {
               return { schema_revision_id: "5" };
+            }
+            if (operation === "kernel_replace_draft_change_set") {
+              if (state.replacementFailure) throw state.replacementFailure;
+              return {
+                id: 77,
+                schema_revision_id: "5",
+                discarded_change_set_id: input.change_set_id,
+              };
             }
             if (
               operation === "kernel_validate_change_set_dry_run" ||
@@ -637,7 +646,7 @@ describe("reads and mutations keep to their own surfaces", () => {
     expect(state.kernel).toEqual([
       {
         operation: "kernel_change_set_diff",
-        input: { change_set_id: 1, include_agent_involvement: true },
+        input: { change_set_id: 1, include_agent_involvement: true, include_proposed_fields: true },
       },
       {
         operation: "kernel_change_set_diff",
@@ -646,6 +655,7 @@ describe("reads and mutations keep to their own surfaces", () => {
           project: ["owner"],
           include_decision: true,
           include_agent_involvement: true,
+          include_proposed_fields: true,
         },
       },
     ]);
@@ -748,6 +758,110 @@ describe("roles and binding", () => {
     await expect(reads(host).drafts("/api/drafts")).resolves.toEqual(
       refusal("app_access_required"),
     );
+  });
+});
+
+describe("draft corrections", () => {
+  const path = "/api/draft/correct";
+  const subject = { modelId: "item", recordId: deletionTarget.record_id };
+  const request = {
+    change_set_id: 7,
+    idempotencyKey: requestId,
+    corrections: [
+      { ...subject, effectiveStart: "2026-12-20", values: { owner: "Ada" } },
+      { ...subject, effectiveStart: "2026-12-21", values: { owner: null } },
+    ],
+  };
+
+  test("replaces a proposal as the bound approver without approving or copying discussion", async () => {
+    const { host, state } = harness();
+    state.actorId = "boss";
+    const body = { ...request, resolutions: [{ ...subject, observedOrder: 12, choice: "keep" }] };
+    await expect(host.mutations.drafts(path, body)).resolves.toEqual({
+      ok: true,
+      value: { ok: true, change_set: { id: 77, discarded_change_set_id: 7 } },
+    });
+    expect(state.calls).toEqual([
+      {
+        kind: "action",
+        options: { requiredRole: "approver" },
+        payload: { operation: "kernel_replace_draft_change_set", ...body },
+      },
+    ]);
+    expect(state.kernel).toEqual([
+      {
+        operation: "kernel_replace_draft_change_set",
+        input: {
+          change_set_id: 7,
+          replacement: {
+            idempotency_key: requestId,
+            actor_id: "boss",
+            source_kind: "human",
+            corrections: [
+              {
+                ...deletionTarget,
+                effective_start: "2026-12-20",
+                values: { owner: { type: "text", value: "Ada" } },
+              },
+              { ...deletionTarget, effective_start: "2026-12-21", values: { owner: null } },
+            ],
+            resolutions: [{ ...deletionTarget, observed_order: 12, choice: "keep" }],
+          },
+        },
+      },
+    ]);
+  });
+
+  test("returns only typed conflict subjects and surfaces other refusals as errors", async () => {
+    const { host, state } = harness();
+    state.actorId = "boss";
+    const detail = {
+      ...deletionTarget,
+      code: "record_changed",
+      message: "Kernel detail",
+      observed_order: 12,
+      internal_value: "Private value",
+    };
+    // The starter imports its database and Canvas host from separate bundles.
+    state.replacementFailure = Object.assign(new Error("Kernel message"), {
+      envelope: { code: "stale_draft", message: "Kernel message", details: [detail] },
+    });
+    await expect(host.mutations.drafts(path, request)).resolves.toEqual({
+      ok: true,
+      value: { ok: false, conflicts: [{ ...subject, observedOrder: 12 }] },
+    });
+    state.replacementFailure = new KernelFailure({
+      code: "draft_status_conflict",
+      message: "This draft was replaced.",
+    });
+    await expect(host.mutations.drafts(path, request)).resolves.toEqual(
+      refusal("draft_status_conflict"),
+    );
+  });
+
+  test("refuses reads, viewers, members, and an approver whose grant was revoked", async () => {
+    const { host, state } = harness({ viewer: "viewer" });
+    await expect(reads(host).drafts(path, request)).resolves.toEqual(
+      refusal("contract_validation_failed"),
+    );
+    await expect(host.mutations.drafts(path, request)).resolves.toEqual(
+      refusal("authorization_denied"),
+    );
+    state.roles.set("person", ["viewer"]);
+    await expect(host.mutations.drafts(path, request)).resolves.toEqual(
+      refusal("authorization_denied"),
+    );
+    state.actorId = "boss";
+    await expect(host.mutations.drafts(path, { ...request, actor_id: "person" })).resolves.toEqual(
+      refusal("contract_validation_failed"),
+    );
+    expect(state.calls).toEqual([]);
+
+    state.revokeApproverAfter = state.sessionReads + 1;
+    await expect(host.mutations.drafts(path, request)).resolves.toEqual(
+      refusal("app_access_required"),
+    );
+    expect(state.kernel).toEqual([]);
   });
 });
 

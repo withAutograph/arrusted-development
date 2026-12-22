@@ -293,6 +293,100 @@ describe("Review mode", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  /** A pending draft whose host accepts corrections and records the replacement. */
+  function correctable(canApprove = true) {
+    const memory = approveMemory(canApprove);
+    const drafts = memory.client.drafts!;
+    drafts.supportsCorrection = true;
+    const seed = (value: string) =>
+      memory.seedDraft({
+        actorId: authors.ravi,
+        sessionId: "correctable",
+        changes: [change(2, "f_client", { type: "text", value })],
+      });
+    const id = seed("Proposed client");
+    let next: number | undefined;
+    const original = drafts.kernel.postJson;
+    const post = vi.fn(async (path: string, body: unknown) => {
+      if (path === "/api/diff") {
+        const diff = await original<ChangeSetDiff>(path, body);
+        for (const row of diff.records)
+          for (const field of row.fields) Object.assign(field, { proposed: true });
+        return diff;
+      }
+      if (path !== "/api/draft/correct") return original(path, body);
+      await original("/api/draft/discard", { change_set_id: id });
+      next = seed("Corrected client");
+      return { ok: true, change_set: { id: next, discarded_change_set_id: id } };
+    });
+    drafts.kernel.postJson = post as typeof original;
+    drafts.get = async (target) => ({
+      id: target,
+      actor_id: authors.ravi,
+      created_at: "2026-01-01T00:00:00Z",
+      status: target === id && next !== undefined ? "discarded" : "draft",
+      notes: null,
+      ...(target === id
+        ? { replaced_by_change_set_id: next }
+        : {
+            replaces_change_set_id: id,
+            revision_changes: [
+              {
+                model_id: "m_project",
+                record_id: projectId(2),
+                effective_start: "2026-10-01",
+                field_id: "f_client",
+                before: { type: "text", value: "Proposed client" },
+                after: { type: "text", value: "Corrected client" },
+              },
+            ],
+          }),
+    });
+    return { memory, id, next: () => next, posts: () => post.mock.calls.map(([path]) => path) };
+  }
+
+  async function correctClient() {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit proposal" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /Correct Client/ }), {
+      target: { value: "Corrected client" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+  }
+
+  it("links a corrected proposal to its successor and closes the old one", async () => {
+    const { memory, id, next, posts } = correctable();
+    render(<ProposalReview client={memory.client} id={id} href={(to) => `/review/${to}`} />);
+    await correctClient();
+    const link = await screen.findByRole("link", { name: "View its revision" });
+    expect(link).toHaveAttribute("href", `/review/${next()}`);
+    await waitFor(() => expect(cards()[0]).toHaveAttribute("data-card-status", "rejected"));
+    expect(
+      screen.queryByRole("button", { name: /Approve draft|Reject draft|Edit proposal/ }),
+    ).toBeNull();
+    expect(posts()).not.toContain("/api/draft/approve");
+  });
+
+  it("compares a replacement with its original above the Canvas queue", async () => {
+    const { memory, id, next, posts } = correctable();
+    mount(memory);
+    fireEvent.click(await review());
+    await correctClient();
+    await waitFor(() => expect(next()).toBeDefined());
+    expect(await screen.findByText(`Draft #${next()} replaces draft #${id}`)).toBeVisible();
+    const comparison = await screen.findByRole("region", { name: "Changes from previous version" });
+    expect(within(comparison).getByText("Proposed client")).toBeVisible();
+    expect(within(comparison).getByText("Corrected client")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Approve draft" })).toBeEnabled();
+    expect(posts()).not.toContain("/api/draft/approve");
+  });
+
+  it("offers a member who cannot approve no corrections", async () => {
+    const { memory, id } = correctable(false);
+    render(<ProposalReview client={memory.client} id={id} href={(to) => `/review/${to}`} />);
+    expect(await screen.findByText("Proposed client")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit proposal" })).toBeNull();
+  });
+
   it("has no Work/Review toggle without a drafts client", async () => {
     mount(canvasMemory(typicalLayout));
     await screen.findByRole("button", { name: /^Unsaved changes/ });

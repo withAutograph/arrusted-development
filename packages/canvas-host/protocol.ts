@@ -26,7 +26,13 @@ export const draftPaths = {
     get: ["/api/drafts", "/api/drafts/rejected"],
     post: ["/api/diff", "/api/activity"],
   },
-  write: ["/api/revert", "/api/draft/discard", "/api/draft/approve", "/api/draft/notes"],
+  write: [
+    "/api/revert",
+    "/api/draft/discard",
+    "/api/draft/approve",
+    "/api/draft/notes",
+    "/api/draft/correct",
+  ],
 } as const;
 export type DraftReadPath =
   | (typeof draftPaths.read.get)[number]

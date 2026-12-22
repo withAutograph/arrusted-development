@@ -580,9 +580,15 @@ export type CorrectDraftInput = Pick<WriteOptions, "idempotencyKey"> &
 
 /** Return changed records from the canonical stale-draft error. */
 export function getDraftCorrectionConflicts(error: unknown): DraftCorrectionConflict[] {
-  if (!(error instanceof KernelFailure) || error.envelope.code !== "stale_draft") return [];
-  return (error.envelope.details ?? []).flatMap((detail) => {
+  // The packed server and Canvas entry points can load different KernelFailure classes.
+  if (!(error instanceof Error) || !("envelope" in error)) return [];
+  const envelope = error.envelope as { code?: unknown; details?: unknown } | null;
+  if (envelope?.code !== "stale_draft" || !Array.isArray(envelope.details)) return [];
+  return envelope.details.flatMap((detail: unknown) => {
     if (
+      !detail ||
+      typeof detail !== "object" ||
+      !("code" in detail) ||
       detail.code !== "record_changed" ||
       !("model_id" in detail) ||
       typeof detail.model_id !== "string" ||

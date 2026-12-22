@@ -452,10 +452,13 @@ async function roundTrip(app: InstalledApp) {
       [[draftId, "person"]],
     );
     as(who);
-    assert.equal(
-      (await ok<{ records: unknown[] }>(reads.drafts("/api/diff", { change_set_id: draftId })))
-        .records.length,
-      1,
+    const diff = await ok<{ records: { fields: { field_id: string; proposed?: boolean }[] }[] }>(
+      reads.drafts("/api/diff", { change_set_id: draftId }),
+    );
+    assert.equal(diff.records.length, 1);
+    assert.deepEqual(
+      diff.records[0]!.fields.filter((field) => field.proposed).map((field) => field.field_id),
+      ["score"],
     );
     as(who);
     await ok(reads.drafts("/api/activity", { limit: 25 }));

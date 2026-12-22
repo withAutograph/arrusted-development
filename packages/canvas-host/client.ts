@@ -407,6 +407,7 @@ async function hostResult(response: Response): Promise<CanvasActionResult<unknow
 /** How one client reaches its host: mutations, reads and the session stream's address. */
 type CanvasChannel = {
   mutations: CanvasHostMutations;
+  supportsCorrection?: true;
   read(request: CanvasReadBody): Promise<CanvasActionResult<unknown>>;
   eventsUrl(sessionId: string): string;
 };
@@ -425,6 +426,7 @@ export function createCanvasClient(
   return canvasClientOver(
     {
       mutations: transport.mutations,
+      supportsCorrection: true,
       read: async (request) =>
         await hostResult(
           await send(transport.readUrl, {
@@ -684,7 +686,7 @@ function canvasClientOver(
   options: CanvasClientOptions,
   share: TabShare | null,
 ): CanvasClient {
-  const { mutations, eventsUrl } = channel;
+  const { mutations, supportsCorrection, eventsUrl } = channel;
   const readResult = batchReads(channel.read);
   const read = <T>(request: CanvasReadRequest) => unwrap<T>(readResult(request));
   const session: WorkSessionClient = {
@@ -754,6 +756,7 @@ function canvasClientOver(
     });
   const drafts: CanvasDrafts = {
     kernel,
+    ...(supportsCorrection === undefined ? {} : { supportsCorrection }),
     async get(changeSetId) {
       const draft = await readProposal(changeSetId, true);
       if (draft.id !== changeSetId) throw new Error("The requested proposal is unavailable.");
