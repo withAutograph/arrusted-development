@@ -499,7 +499,10 @@ const draftBodies = {
 } as const;
 const threadId = z.string().min(1).max(200);
 const threadInputs = {
-  get: z.strictObject({ change_set_id: changeSetId }),
+  get: z.strictObject({
+    change_set_id: changeSetId,
+    include_revision_changes: z.boolean().optional(),
+  }),
   by_session: z.strictObject({ session_id: uuid }),
   // The browser names each gesture once, so a retried action replays it.
   reply: z.strictObject({
@@ -1062,6 +1065,9 @@ export function createCanvasHost(config: CanvasHostConfig) {
             const draft = (await db.call("kernel_draft_threads", {
               operation: "get",
               change_set_id: parsed.change_set_id,
+              ...(op === "get" && parsed.include_revision_changes === true
+                ? { include_revision_changes: true }
+                : {}),
             })) as Record<string, unknown>;
             const canResolve = now.writable && (now.approver || (await ownsDraft(context, draft)));
             if (op === "get") {

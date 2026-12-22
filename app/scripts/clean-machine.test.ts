@@ -880,6 +880,18 @@ async function verifyFirstRun(
         await teammatePage.getByRole("link", { name: "View its revision" }).click();
         await teammatePage.waitForURL(revision);
         await card.getByText("Corrected by reviewer", { exact: true }).first().waitFor();
+        const corrections = teammatePage.getByRole("region", {
+          name: "Changes from previous version",
+        });
+        const verifyCorrection = async () => {
+          const rows = corrections.locator("tbody tr");
+          await rows.getByText("Corrected by reviewer", { exact: true }).waitFor();
+          await rows
+            .getByText("Synthetic content prepared in the Canvas", { exact: true })
+            .waitFor();
+          expect(await rows.count()).toBe(1);
+        };
+        await verifyCorrection();
         await card.getByText("Agent involved in an earlier version", { exact: true }).waitFor();
         expect(await approve.count()).toBe(0);
         teammate.setRole("approver");
@@ -893,6 +905,7 @@ async function verifyFirstRun(
         await published
           .getByText("Agent involved in an earlier version", { exact: true })
           .waitFor();
+        await verifyCorrection();
         await teammatePage.getByRole("link", { name: "View previous version" }).click();
         await teammatePage.waitForURL(address);
         await card.getByText("Submitted via agent", { exact: true }).waitFor();

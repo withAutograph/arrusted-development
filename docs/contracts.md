@@ -1720,7 +1720,25 @@ and the caller can currently read its immediate successor, `get` also returns
 `replaced_by_change_set_id`. For a revision, `get` returns `replaces_change_set_id`
 only if the caller can currently read its immediate predecessor. The two
 links are independent. The status, notes and threads still belong to the
-requested proposal. `by_session` takes
+requested proposal.
+
+Standalone Review opts into `include_revision_changes: true` on `get`. When
+both adjacent versions are readable and comparable, `revision_changes` lists
+field corrections by model, record, effective start and field. Each entry
+contains the previous and revised typed values in `before` and `after`.
+Enum edits carry the recorded labels in `before_enum` and `after_enum`,
+including when only one side proposed the field. Later renames leave these
+labels intact. An absent side means that version did not propose the field. An explicit
+null means it proposed a clear. Returning to a published value still counts
+as a correction. The approval preview continues to show the effect on
+published data.
+
+An empty list means the recorded field edits match. An omitted list means
+no comparison is available. Review keeps the authorized version links and
+full preview when the schema, record set, dates or lifecycle differ, or
+when it cannot compare every field.
+
+`by_session` takes
 `session_id` and returns `{id, status, notes, entry_notes, created_at, threads}` for every change set the
 session saved or submitted (pending, approved or rejected), newest first, so the author sees reviewers' replies; only the session's
 owner may list them (as work-session `get`). `reply`

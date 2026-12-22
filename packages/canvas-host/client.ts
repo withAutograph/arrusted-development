@@ -59,6 +59,7 @@ type ThreadedDraft = {
   actor_id?: string | null;
   created_at: string;
   replaces_change_set_id?: number;
+  revision_changes?: Awaited<ReturnType<NonNullable<CanvasDrafts["get"]>>>["revision_changes"];
   replaced_by_change_set_id?: number;
   notes: string | null;
   discard_reason?: string | null;
@@ -745,16 +746,16 @@ function canvasClientOver(
       return rows;
     },
   };
-  const readProposal = (changeSetId: number) =>
+  const readProposal = (changeSetId: number, compare = false) =>
     read<ThreadedDraft>({
       read: "threads",
       operation: "get",
-      input: { change_set_id: changeSetId },
+      input: { change_set_id: changeSetId, ...(compare ? { include_revision_changes: true } : {}) },
     });
   const drafts: CanvasDrafts = {
     kernel,
     async get(changeSetId) {
-      const draft = await readProposal(changeSetId);
+      const draft = await readProposal(changeSetId, true);
       if (draft.id !== changeSetId) throw new Error("The requested proposal is unavailable.");
       await learnAuthors([draft.actor_id]);
       return {
@@ -766,6 +767,7 @@ function canvasClientOver(
         discard_reason: draft.discard_reason,
         entry_notes: draft.entry_notes,
         replaces_change_set_id: draft.replaces_change_set_id,
+        revision_changes: draft.revision_changes,
         replaced_by_change_set_id: draft.replaced_by_change_set_id,
       };
     },

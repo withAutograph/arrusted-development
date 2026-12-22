@@ -29,7 +29,7 @@ import type {
 import { Canvas } from "../canvas";
 import { ProposalReview } from "../review-mode";
 import { useSessionDrafts } from "../draft-threads";
-import type { CanvasSessionDraft } from "../client";
+import type { CanvasDrafts, CanvasSessionDraft } from "../client";
 import { createMemoryCanvasClient, type MemoryCanvas } from "../memory-client";
 import {
   approveMemory,
@@ -117,6 +117,148 @@ describe("Review mode", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("keeps three corrections separate from the full proposal before and after approval", async () => {
+    const memory = canvasMemory(typicalLayout, 50, { canApprove: true });
+    const id = memory.seedDraft({
+      actorId: authors.ravi,
+      sessionId: "revised",
+      changes: [
+        ...Array.from({ length: 50 }, (_, index) =>
+          change(index + 1, "f_estimate", { type: "number", value: "62" }),
+        ),
+        change(1, "f_status", { type: "enum", value: "planned" }),
+        change(3, "f_owner", null),
+      ],
+    });
+    let pending = true;
+    memory.client.drafts!.get = async () => ({
+      id,
+      actor_id: authors.ravi,
+      created_at: "2026-01-01T00:00:00Z",
+      status: pending ? "draft" : "mainline",
+      notes: "Updated delivery estimates",
+      replaces_change_set_id: 13,
+      revision_changes: [
+        {
+          model_id: "m_project",
+          record_id: projectId(1),
+          effective_start: "2026-03-01",
+          field_id: "f_status",
+          before: { type: "enum", value: "on_hold" },
+          after: { type: "enum", value: "planned" },
+          before_enum: {
+            option_id: "on_hold",
+            event_schema_revision_id: "1",
+            event_label: "Paused",
+            current_label: "On hold",
+          },
+          after_enum: {
+            option_id: "planned",
+            event_schema_revision_id: "1",
+            event_label: "Scheduled",
+            current_label: "Planned",
+          },
+        },
+        {
+          model_id: "m_project",
+          record_id: projectId(2),
+          effective_start: "2026-03-01",
+          field_id: "f_client",
+          before: { type: "text", value: "Revised client" },
+        },
+        {
+          model_id: "m_project",
+          record_id: projectId(3),
+          effective_start: "2026-03-01",
+          field_id: "f_owner",
+          before: { type: "relation", value: { type: "record_id", value: personId(1) } },
+          after: null,
+        },
+      ],
+    });
+    render(<ProposalReview client={memory.client} id={id} href={(next) => `/review/${next}`} />);
+    const comparison = await screen.findByRole("region", { name: "Changes from previous version" });
+    expect(within(comparison).getAllByRole("row")).toHaveLength(4);
+    expect(await within(comparison).findByText("Billing migration")).toBeVisible();
+    const status = within(comparison).getByRole("row", { name: /Status/ });
+    expect(within(status).getByText("Mar 1, 2026")).toBeVisible();
+    expect(within(status).getByText("Paused")).toBeVisible();
+    expect(within(status).getByText("Scheduled")).toBeVisible();
+    expect(status).not.toHaveTextContent("on_hold");
+    expect(within(comparison).getByRole("row", { name: /Revised client/ })).toHaveTextContent(
+      "Revised client → Withdrawn",
+    );
+    await waitFor(() =>
+      expect(within(comparison).getByRole("row", { name: /Owner/ })).toHaveTextContent(
+        "Maya Okafor → Cleared",
+      ),
+    );
+    expect(within(comparison).queryByText("62")).toBeNull();
+    expect(await screen.findByText("Updated delivery estimates")).toBeVisible();
+    expect(cards()).toHaveLength(1);
+    expect(within(cards()[0]!).getAllByText("62")).toHaveLength(50);
+    expect(screen.getByRole("link", { name: "View previous version" })).toHaveAttribute(
+      "href",
+      "/review/13",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve draft" }));
+    pending = false;
+    fireEvent.click(screen.getByRole("button", { name: "Confirm approve" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve draft" })).toBeNull());
+    expect(
+      within(screen.getByRole("region", { name: "Changes from previous version" })).getAllByRole(
+        "row",
+      ),
+    ).toHaveLength(4);
+    expect(within(cards()[0]!).getAllByText("62")).toHaveLength(50);
+  });
+
+  it.each([
+    { previous: 13, json: false, copy: "The visible field edits are unchanged." },
+    { previous: 13, json: true, copy: "Open the previous version to compare these proposals." },
+    { previous: undefined, json: true, copy: undefined },
+  ])(
+    "keeps comparison visibility and fallback tied to the previous version ($previous, $json)",
+    async ({ previous, json, copy }) => {
+      const memory = approveMemory(false);
+      const { ravi: id } = seedDrafts(memory);
+      const changes: Awaited<ReturnType<NonNullable<CanvasDrafts["get"]>>>["revision_changes"] =
+        json
+          ? [
+              {
+                model_id: "m_project",
+                record_id: projectId(2),
+                effective_start: "2026-03-01",
+                field_id: "f_budget",
+                before: { type: "json", value: { raw: "unrendered payload" } },
+                after: null,
+              },
+            ]
+          : [];
+      memory.client.drafts!.get = async () => ({
+        id,
+        actor_id: authors.ravi,
+        created_at: "2026-01-01T00:00:00Z",
+        status: "draft",
+        notes: "Full proposal remains reviewable",
+        replaces_change_set_id: previous,
+        revision_changes: changes,
+      });
+      render(<ProposalReview client={memory.client} id={id} href={(next) => `/review/${next}`} />);
+      expect(await screen.findByText("Full proposal remains reviewable")).toBeVisible();
+      if (copy) {
+        const comparison = screen.getByRole("region", { name: "Changes from previous version" });
+        expect(within(comparison).getByText(copy)).toBeVisible();
+        expect(screen.getByRole("link", { name: "View previous version" })).toBeVisible();
+      } else {
+        expect(screen.queryByRole("region", { name: "Changes from previous version" })).toBeNull();
+        expect(screen.queryByRole("link", { name: "View previous version" })).toBeNull();
+      }
+      expect(screen.queryByText(/unrendered payload/)).toBeNull();
+    },
+  );
+
   it("keeps a replaced proposal in place without opening anyone's Canvas", async () => {
     const memory = approveMemory(false);
     const id = await seedRejected(memory);
@@ -143,6 +285,7 @@ describe("Review mode", () => {
       "href",
       "/review/13",
     );
+    expect(screen.getByText("Open the previous version to compare these proposals.")).toBeVisible();
     expect(screen.getByText("Split estimate")).toBeVisible();
     expect(cards()).toHaveLength(1);
     expect(get.mock.calls).toEqual([[id]]);
