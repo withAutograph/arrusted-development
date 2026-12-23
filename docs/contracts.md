@@ -687,6 +687,10 @@ API after the runtime authorizes the immutable session principal and prepares
 tenant-scoped temporary views. Query roles are schema-specific so independent
 installers never require administration of a shared cluster-global role.
 
+**Packaged apps in 0.3** change their CUE schema and run `arrusted migrate`.
+The runtime commit helper is disabled. The HC example below describes the
+underlying kernel interface and is not a supported starter workflow.
+
 HC `POST /api/schema/revision` is a generated PostgreSQL application endpoint. It accepts the
 generated `TenantSchemaRevisionRequest` unchanged, requires the authenticated
 `tenant-schema:admin` permission, and rejects app, customer, or actor values

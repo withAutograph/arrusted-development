@@ -283,7 +283,7 @@ function buildAgentsMd(name: string): string {
     "",
     "- **Never print passwords, `BETTER_AUTH_SECRET`, `MIGRATION_DATABASE_URL`, or `NEON_API_KEY` in chat.** Write generated secrets directly into ignored `.env.local` or `.env.migrate`.",
     "- **Keep `MIGRATION_DATABASE_URL` and `NEON_API_KEY` out of `.env.local` and Vercel.** Only `APP_DATABASE_URL` goes into runtime environments.",
-    "- **Keep public sign-up closed (`APP_ALLOW_SIGN_UP=false`) before deploying** and provision the owner offline via `bun run people add <email> --org <appId> --role approver`. The temporary password is written to `.local/credentials/`. Tell the owner the file path and never print its contents. For an existing member, use `bun run people set-role <email> --org <appId> --role approver`. Omit --role for teammates who draft changes. Update the grants and map your role IDs in `canvasAccessByRole` in app/data/canvas.ts when replacing Note.",
+    "- **Keep public sign-up closed (`APP_ALLOW_SIGN_UP=false`) before deploying** and provision the owner offline via `bun run people add <email> --org <appId> --role approver`. The temporary password is written to `.local/credentials/`. Tell the owner the file path and never print its contents. For an existing member, verify who controls the account before you change access. A locally registered email alone is unverified. Then use `bun run people set-role <email> --org <appId> --role approver`. Omit --role for teammates who draft changes. Update the grants and map your role IDs in `canvasAccessByRole` in app/data/canvas.ts when replacing Note.",
     "- **Always compile and typecheck** (`bun run compile && bun run check`) before migrating or deploying.",
     "",
   ].join("\n");
@@ -373,7 +373,7 @@ function buildStarterReadme(name: string, appId: string): string {
     "   ```",
     "   Approvers can publish directly and decide drafts. Teammates and local sign-ups default to Drafter (role ID `member`). Use `--role viewer` for read-only access.",
     "",
-    "If someone is already a member, including anyone who signed up locally, use `set-role`. It replaces their whole role list and keeps their password.",
+    "For an existing member, first verify who controls the account. Local sign-up does not verify email ownership. Then use `set-role`. It replaces their whole role list and keeps their password.",
     "",
     "```sh",
     `bun run people set-role <email> --org ${appId} --role approver`,

@@ -536,7 +536,9 @@ Each compiled release bundle produced by `compileSchema()` contains:
   records CUE-known static model, field, enum-option, change-type, and
   constraint IDs. The generated TypeScript exports these as literal `ids`,
   plus branded runtime IDs, tagged-value helpers, typed data-query and
-  schema-admin request builders, and result/error envelope types. Builders
+  schema-admin request builders, and result/error envelope types. In 0.3,
+  packaged apps use CUE and `arrusted migrate` for schema changes. The
+  runtime commit helper is disabled. The low-level builders
   only construct JSON; PostgreSQL validates requests under its runtime or
   schema-admin capability. Compiler generation fails on an unclassified field
   type rather than silently weakening the client contract.

@@ -115,7 +115,7 @@ bun run dev
 2. Go to `http://localhost:3000/auth/sign-in` and sign in with that email and the temporary password. The account already exists, so skip **Create an account**.
 3. To choose your own password, run `bun run people reset-link <owner-email> --org <app-id>` and open the link it writes to `.local/credentials/public--reset-link--<owner-email>.txt`.
 
-If the person is already a member, including anyone who signed up locally, change their access with `set-role`. It replaces their whole role list and keeps their password.
+For an existing member, first verify who controls the account. Local sign-up does not verify email ownership. Then change access with `set-role`. It replaces their whole role list and keeps their password.
 
 ```bash
 bun run people set-role <email> --org <app-id> --role approver

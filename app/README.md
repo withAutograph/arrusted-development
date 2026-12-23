@@ -156,7 +156,8 @@ with their email and that password. `people reset-link` writes a one-time link t
 Share either file's contents privately. The starter sends no email.
 
 In an app with roles, pass `--role` to `people add` for someone new. For an
-existing member, use `people set-role`. It replaces their whole role list and
+existing member, verify who controls the account before using `people set-role`.
+Local sign-up does not verify email ownership. The command replaces their whole role list and
 keeps their password.
 
 ## Checks and maintenance
