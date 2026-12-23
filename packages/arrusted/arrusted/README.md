@@ -472,7 +472,6 @@ your choice. These preparations and read checks are operator steps. Use
 - `@arrusted/core/*` → `arrusted/*`
 - `@arrusted/auth/*` → `arrusted/auth/*` (`createAppAuth` lives on `arrusted/auth`; OAuth / auto-join `createSingleOrganizationAuth` lives on `arrusted/auth/agent`)
 - `@arrusted/ui/*` → `arrusted/ui/*`
-- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror. `compositionRegistry` remains in `arrusted/ui`; call `registerDocumentCompositions(compositionRegistry)` from `arrusted/ui/documents` if you render `document` or `document_generator` specs via the registry.
 - `arrusted-auth ...` → `arrusted auth ...`
 - `external_key` and `records:import --key` have been removed — match existing records on any editable `is_unique: true` field or pass `new_record_id`.
 - Theme overrides that previously targeted `--font-sans`, `--font-mono`, `--tracking-tight`, or `--radius-xs` should target `--font-ui`, `--font-ui-mono`, `--tracking-ui-tight`, and `--radius-ui-xs` so they do not collide with Tailwind v4 defaults.
@@ -586,6 +585,7 @@ From 0.2.1, work through these steps once 0.3.0 is published. The notes below th
 
 Existing accounts, passwords and memberships stay in place, so nobody needs to be added again. Members without explicit roles keep the `APP_KERNEL_ROLE` default. Use `arrusted auth people set-role` to change someone's access.
 
+- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror. `compositionRegistry` remains in `arrusted/ui`; call `registerDocumentCompositions(compositionRegistry)` from `arrusted/ui/documents` if you render `document` or `document_generator` specs via the registry.
 - **Decision provenance.** Migration adds a nullable decision run reference.
   Existing decisions retain their original attribution. A diff requested with
   `includeDecision: true` can include `decision.agent_run_id` when the decision
