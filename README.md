@@ -11,21 +11,27 @@ You choose where to run the app. The deployment guide uses Vercel and Neon.
 
 ## Quick start
 
-With the 0.3 package installed, run the following in an empty parent directory.
+Version 0.3.0 is not on npm yet. Until it is published, use
+[the source setup](#working-from-source).
+
+You need [Bun](https://bun.sh), Node.js, Git and a PostgreSQL 16+ server with
+`pg_dump` on your PATH. This repository is tested with Node.js 24. Prebuilt
+compiler binaries cover Apple silicon Macs and x64 Linux.
+
+After 0.3.0 is published, one command creates the app.
 
 ```sh
-arrusted create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
-cd inventory
+bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
-Open the project in your coding agent. Ask it to follow `BRIEF.md` and
-`AGENTS.md`, then follow the generated README to create a dedicated PostgreSQL
-database, compile, migrate and provision your first approver. Use
-`--agent claude` or `--agent cursor` for a different coding agent.
+Open the `inventory` folder in your coding agent. Ask it to follow `BRIEF.md`
+and `AGENTS.md`. The generated README covers the database, the migration and
+signing in as your first approver. Use `--agent claude` or `--agent cursor` for
+a different coding agent.
 
 ### Working from source
 
-Until 0.3 is published, the npm release is 0.2.1. To try the new features
+The current npm release is 0.2.1. To try the new features
 from this checkout, use the repository starter. You need
 [mise](https://mise.jdx.dev), which pins Bun, Node, Rust and the other tools,
 and a local PostgreSQL 16+ server with `pg_dump` on your PATH.

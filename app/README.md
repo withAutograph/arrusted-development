@@ -148,9 +148,16 @@ bun run people add <email> --org starter
 bun run people reset-link <email> --org starter
 ```
 
-Each command writes the temporary password or one-time link to an ignored file
-under `.local/credentials`. Share it privately. The starter sends no email. In an
-app with roles, pass `--role` to `people add` or use `people set-role` later.
+For a new account, open the temporary password file at the path printed by
+`people add`. Sign in at `/auth/sign-in` with the email and that password.
+To choose a new password, run `people reset-link` and open the one-time link
+in the file at the path it prints.
+Share either file's contents privately. The starter sends no email.
+
+In an app with roles, pass `--role` to `people add` for someone new. For an
+existing member, verify who controls the account before using `people set-role`.
+Local sign-up does not verify email ownership. The command replaces their whole role list and
+keeps their password.
 
 ## Checks and maintenance
 

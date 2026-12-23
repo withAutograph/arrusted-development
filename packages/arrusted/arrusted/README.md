@@ -4,17 +4,29 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-Use PostgreSQL 16 or newer. The installer checks the server version before applying changes.
+This guide describes the 0.3.0 package.
 
-With the 0.3 CLI installed, start a new app with `arrusted create`. It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Then open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`.
+You need
+
+- Bun and Node.js. The repository is tested with Node.js 24.
+- Git, unless you pass `--no-git` to `create`.
+- PostgreSQL 16 or newer. The installer checks the server version before applying changes.
+- `pg_dump` on your PATH for local restore points, at least as new as your server. Undo also needs `psql` and `pg_restore`.
+- An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
+
+Once 0.3.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+
+```bash
+bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+```
+
+It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
 
 To add Arrusted to an existing app, install the package. Check the installed version before using the 0.3 examples below.
 
 ```bash
 bun add arrusted
 ```
-
-Platform-native `schema-compiler` and `cue` binaries are installed automatically via optional platform packages (`@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`).
 
 Optional peer dependencies (install only what your app uses):
 
@@ -89,6 +101,31 @@ bunx arrusted compile
 # Install or upgrade Arrusted with Better Auth
 bunx arrusted migrate
 ```
+
+#### Sign in as the first approver
+
+These steps apply to an app made with `arrusted create`, after its first migration. Use the app ID from `BRIEF.md` for `<app-id>`.
+
+Before granting access, verify who controls any existing account, including a former member's. Local sign-up does not verify email ownership. For a current member, skip `people add` and use `set-role` below. Re-adding a former member keeps the existing password.
+
+For a new account, run
+
+```bash
+bun run people add <owner-email> --org <app-id> --role approver
+bun run dev
+```
+
+1. Open the temporary password file at the path printed by `people add`.
+2. Go to `http://localhost:3000/auth/sign-in` and sign in with that email and the temporary password. The account already exists, so skip **Create an account**.
+3. To choose your own password, run `bun run people reset-link <owner-email> --org <app-id>` and open the link in the file at the path it prints.
+
+For a current member, change access with `set-role`. It replaces their whole role list and keeps their password.
+
+```bash
+bun run people set-role <email> --org <app-id> --role approver
+```
+
+`people add --role` stops with an error for an existing member. If an existing member has lost their password, use `people reset-link`.
 
 #### Use your existing sign-in to submit and review a draft
 
@@ -439,7 +476,6 @@ your choice. These preparations and read checks are operator steps. Use
 - `@arrusted/core/*` → `arrusted/*`
 - `@arrusted/auth/*` → `arrusted/auth/*` (`createAppAuth` lives on `arrusted/auth`; OAuth / auto-join `createSingleOrganizationAuth` lives on `arrusted/auth/agent`)
 - `@arrusted/ui/*` → `arrusted/ui/*`
-- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror. `compositionRegistry` remains in `arrusted/ui`; call `registerDocumentCompositions(compositionRegistry)` from `arrusted/ui/documents` if you render `document` or `document_generator` specs via the registry.
 - `arrusted-auth ...` → `arrusted auth ...`
 - `external_key` and `records:import --key` have been removed — match existing records on any editable `is_unique: true` field or pass `new_record_id`.
 - Theme overrides that previously targeted `--font-sans`, `--font-mono`, `--tracking-tight`, or `--radius-xs` should target `--font-ui`, `--font-ui-mono`, `--tracking-ui-tight`, and `--radius-ui-xs` so they do not collide with Tailwind v4 defaults.
@@ -534,8 +570,26 @@ and generated client writes must fit within a 1 MiB serialized request.
 See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
 for the measured difference between text and numeric match keys.
 
+## Seeds, advisory rules and timeouts
+
+- **Seeds.** `arrusted migrate` installs the schema and leaves `seed_change_sets` unapplied. Add starting records through the app, an import or the generated client. `setupGeneratedAppLocal` from `arrusted/server` applies seeds for local demo data.
+- **Advisory rules.** A constraint with `authority: "advisory"` is metadata for your app to read. The database does not evaluate it, and a write that breaks it succeeds. Use `authority: "authoritative"` for a rule that must hold.
+- **Timeouts.** The built-in PostgreSQL context allows 10 seconds per statement and 5 seconds to wait for a lock. A custom data context sets its own limits. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
+
 ## Upgrading to 0.3
 
+From 0.2.1, work through these steps once 0.3.0 is published. The notes below them give the details.
+
+1. Check that PostgreSQL is at least version 16. Resolve uncertain saves and discard unsent import previews. Keep the 0.2.1 CLI and matching code available for recovery.
+2. Update `arrusted` to 0.3.0 and replace the removed APIs listed below.
+3. Check that every role that writes can also read `$id` and each field it writes. Run `arrusted compile` and your typecheck.
+4. Run `arrusted migrate:rehearse` against a disposable copy of your data and resolve any conflicts before migrating the live app.
+5. Pause writers, verify a recoverable copy, and run `arrusted migrate` with the owner connection. Keep `APP_KERNEL_ROLE` and `AUTH_SCHEMA` at their current values.
+6. Deploy the new code, check reads and writes with real roles, then resume writers.
+
+Existing accounts, passwords and memberships stay in place, so nobody needs to be added again. Members without explicit roles keep the `APP_KERNEL_ROLE` default. Use `arrusted auth people set-role` to change someone's access.
+
+- Document compositions (`DocumentView`, `DocumentGenerator`, `MarkdownDocument`, `RichTextEditor`, and document types such as `MergeFieldSpec`) moved from `arrusted/ui` to `arrusted/ui/documents` so importing core components from `arrusted/ui` does not bundle TipTap/ProseMirror. `compositionRegistry` remains in `arrusted/ui`; call `registerDocumentCompositions(compositionRegistry)` from `arrusted/ui/documents` if you render `document` or `document_generator` specs via the registry.
 - **Decision provenance.** Migration adds a nullable decision run reference.
   Existing decisions retain their original attribution. A diff requested with
   `includeDecision: true` can include `decision.agent_run_id` when the decision
