@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-During the `0.2.x` pre-release series, security fixes are applied to the latest published `arrusted` package (and `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`.
+Before `1.0`, security fixes are applied to the latest published `arrusted` package (and `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`. The latest published version is `0.2.1`. Version `0.3.0` is in `main` and has not been published.
 
 ## Reporting a Vulnerability
 
@@ -19,4 +19,4 @@ Please include:
 ## Response Process
 
 - We aim to acknowledge private reports within **3 business days**.
-- Once confirmed, we will coordinate a fix and release a patched `@arrusted/*` version before public disclosure.
+- Once confirmed, we will coordinate a fix and release a patched `arrusted` version before public disclosure.

@@ -84,7 +84,7 @@ COMMIT`) rather than caching session-level `SET` state, so `AUTH_SCHEMA`
   builds project only that build's declared fields and metadata so newly added
   fields private to another app's role do not trigger unauthorized-field
   refusals. Work sessions remain pinned to exact `schemaVersion` matching.
-- In `@arrusted/*` `0.1.0-alpha.2`, schemas declaring `authorization`
+- Schemas declaring `authorization`
   (`policy_declared = true`) support role-scoped mainline reads (`list`, `get`,
   `aggregate`, `history`), mainline and draft `apply`, draft/revert lifecycles,
   `change_set_diff`, `recent_activity`, Canvas Save, and `agent_run` recording
@@ -569,7 +569,7 @@ contracts derived from Rust wire metadata. Major operation families are:
 - visible collection, keyed, model-filtered, text-filtered, locking, and safe
   query reads;
 - draft list/read/notes/approve/discard and revert;
-- diff, field history, recent activity, and advisory diagnostics;
+- diff, field history, and recent activity;
 - agent-run record and status update;
 - lookup list, exact batch resolution, hydration, reference counts, lifecycle,
   alias transfer, and typed-to-generic migration;
@@ -794,7 +794,7 @@ IDs. Save is restricted by administrator-bound human actor classification and
 always composes one ordinary canonical apply in draft mode (an approver
 publishes the draft); a confirmed all-gone Save instead clears the overlay
 without a canonical write and returns `change_set: null`. Under a declared
-policy Save is refused until the policy draft lifecycle is supported.
+policy, Save uses the same draft apply and enforces the person's grants.
 
 `kernel_data_query` remains the list and aggregate read entrypoint. Optional
 `work: { session_id }` overlays a session before filtering and aggregation,

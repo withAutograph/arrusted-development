@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.0] — Prepared for verification, unpublished
 
+### Breaking changes and upgrades
+- Import document, PDF, merge-template and rich-text components and types from `arrusted/ui/documents`. All 57 document exports previously available through `arrusted/ui` moved there. For registry rendering, call `registerDocumentCompositions(compositionRegistry)`.
+- Rebuild generated clients and review grants, existing-record import versions, retired gateway and query APIs, and database prerequisites before migrating. Follow the [0.2.1 upgrade guide](packages/arrusted/arrusted/README.md#upgrading-to-03).
+
 ### Added
 - Explore published records, follow relationships and inspect changes at an effective date.
 - Stage new records, edits and deletions with a connected agent. Inspect saved drafts and grant separate permissions to submit, revise, approve or publish.
@@ -20,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `nextAppConfig` `trustedPublicOrigin` validation unit tests and OSS repository files (`CONTRIBUTING.md`, `CHANGELOG.md`, GitHub issue templates).
 
 ### Changed
+- Documented the install command, supported platforms, first approver sign-in, the upgrade steps from 0.2.1 and the limits on seeds, advisory rules, timeouts and payloads.
 - Aligned the setup guides, starter roles and connected-agent permissions with current behavior. Added guidance for one-off amounts with a separate currency and for creating a parent with its dependent records in one change.
 - Unified `createSingleOrganizationAuth` (`arrusted/auth/agent`) with `createAppAuth` (`arrusted/auth`): closed sign-ups by default (`allowSignUp = false`), `sendResetPassword` / `onPasswordReset` hooks, bounded token TTL validation, and `on conflict do nothing` member insertion.
 - Scoped `canvasFrameOrigins` in Better Auth `trustedOrigins` strictly to `CANVAS_AUTH_ENDPOINTS` so third-party MCP frame origins cannot be used as password-reset redirect targets.

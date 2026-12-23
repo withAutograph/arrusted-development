@@ -40,7 +40,8 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   an agent-proposed `ImportMapping`. Preview (`import_preview`) and Save
   (`import_save`) run over `/api/canvas` strictly as the signed-in human — never
   on the agent's connection — eliminating JSON copy-paste for MCP App hosts while
-  retaining a text fallback for text-only clients.
+  retaining a text fallback for text-only clients. Import history credits the
+  person who saves. It does not record who prepared the rows or mapping.
 - **Integrations & Saved Mappings (`#32`)**:
   - For one-off sends, `importRecords()` (`arrusted/import/server`) runs the
     `ImportMapping` + `previewMappedImport` pipeline for webhooks and scheduled

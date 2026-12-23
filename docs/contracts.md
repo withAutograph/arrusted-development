@@ -293,6 +293,11 @@ normalization, SQL generation, seed generation, or client generation, or fail
 with a structured compiler error. Unsupported properties remain blocking
 coverage gaps; silently dropping catalog metadata is forbidden.
 
+A constraint with `authority: "advisory"` is recorded as metadata and listed as
+a gap in the compiler's coverage report. PostgreSQL does not evaluate it, so a
+write that breaks it succeeds. Use `authority: "authoritative"` for a rule that
+must hold.
+
 Compiler expressions use typed literals and field references, presence and
 absence, boolean composition, cardinality, comparisons, set membership, and
 compiler-owned conversions. Raw SQL is not accepted as manifest input.
@@ -402,6 +407,10 @@ write may address an existing `record_key` or declare a deterministic
 `new_record_id`, but never both. Its change type is optional because installer
 seeds may intentionally use the generic apply contract without claiming an app
 workflow action.
+
+`arrusted migrate` and `installGeneratedAppRuntime` install the schema without
+applying seeds. `setupGeneratedAppLocal` from `arrusted/server` applies them for
+local demo data.
 
 The checked compiler artifact is lossless. It retains the normalized kernel
 schema together with constraints, inverse and multi-value relations, derived
@@ -2087,6 +2096,13 @@ Application idempotency keys require equivalent canonical writes across retries.
 
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
+The [0.3 installer](../packages/schema-compiler/src/sql_runtime/installer.rs)
+removes `kernel_http_mutation_guard` and `kernel_http_mutation_record`. The
+database no longer consumes Gateway nonces or verifies Gateway request expiry.
+The application authenticates the request before opening its data context.
+Idempotency protects equivalent retries of a write. It does not authenticate
+the request or establish whether it is fresh.
+
 All canonical write RPCs retain their direct `kernel_request_marked_agent()`
 guards. By default, agent-marked transactions are limited to working sessions and
 draft thread replies and resolutions. Submission, revision, approval and staged
@@ -2112,31 +2128,6 @@ true` (such as during release installation). `nextAppConfig` scopes
 `assets/mcp-app.html` tracing to `"/api/**"` and `"/**/api/**"` so `/api/mcp`,
 `/<appId>/api/mcp`, and future `/api/arrusted/[...all]` handlers include it
 without bloating UI/RSC routes.
-
-Exact committed `kernel_apply_change_set` (including its caller-owned transaction
-variant) retries with an idempotency key re-enter the existing `change_set`
-receipt contract and its current policy checks. Other runtime mutations execute
-once and refuse a consumed nonce when no exact durable replay contract exists.
-The whole admitted operation sequence must finish before commit; no arbitrary
-Server Action callback result cache or exactly-once outward side effect is
-claimed. Ordinary runtime principals cannot write the admission/receipt tables,
-call the private mutation bodies, or alter actor assignments.
-
-Signed `expiresAt` is the verifier-produced JWT `exp` in Unix seconds. The
-native database clock rejects it before admission, at each managed mutation
-(including after a consumption-lock wait), and before commit. A client DTO or
-caller flag cannot supply verified expiry.
-
-Private `kernel_prune_expired_http_requests()` maintenance removes only rows
-whose signed expiry is recorded and has passed. It takes consumption then
-admission locks with `NOWAIT`, skipping an active transaction; runtime roles
-cannot execute it. Expired descriptors remain denied even after all request
-state is removed, so cleanup does not depend on permanent per-JTI tombstones or
-a request quota. Legacy records without proven expiry remain intact until an
-explicit trusted migration establishes that their tokens are invalid.
-Lookup hydration is read-only and does not consume an HTTP nonce. Lookup
-availability changes use their existing canonical change-set receipt for exact
-replay and preserve current policy checks.
 
 ## Generated application operation projection
 
@@ -2257,6 +2248,10 @@ and PostgreSQL serialization-failure retries preserve their existing concurrency
 contract; runtime transactions use PostgreSQL READ COMMITTED isolation.
 
 ### Protected app grants in Gateway principals
+
+> Historical v1 protocol. The packaged 0.3 runtime has no protected Gateway.
+> See [request transactions](#request-transactions--retired-http-mutation-replay)
+> for the current boundary.
 
 The EdDSA Gateway principal can carry `appActorGrants`, a nonempty array of
 `{role, fenceGeneration}`. Roles are unique valid app role IDs; each generation
