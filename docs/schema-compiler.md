@@ -2,7 +2,7 @@
 
 ## Changing record rules
 
-Edit authoritative checks in CUE, then run `arrusted compile && arrusted migrate`.
+Edit authoritative checks in CUE, then run `bunx arrusted compile && bunx arrusted migrate`.
 A stricter check must accept existing data before the migration can succeed.
 Fix any incompatible data under the previous release and retry the migration.
 

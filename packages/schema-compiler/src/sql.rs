@@ -2523,8 +2523,10 @@ begin
     if exists (
       select from schema_revision sibling, lateral jsonb_array_elements(sibling.schema->'models') m
       where sibling.activated_at is not null and m->>'id' = candidate.model_id
-        and (sibling.app_id, sibling.customer_id) <>
-            (proposed_schema->>'app_id', proposed_schema->>'customer_id')
+        and (sibling.app_id <> proposed_schema->>'app_id' or not (coalesce(
+          nullif(current_setting('kernel.install_customers', true), '')::jsonb,
+          jsonb_build_array(proposed_schema->>'customer_id')
+        ) ? sibling.customer_id))
     ) then
       raise exception 'Removing a shared check requires a coordinated schema migration';
     end if;
@@ -4356,7 +4358,10 @@ begin
   if exists (
     select from schema_revision sibling, lateral jsonb_array_elements(sibling.schema->'models') m
     where sibling.activated_at is not null and m->>'id' = {model_id}
-      and (sibling.app_id, sibling.customer_id) <> ({app_id}, {customer_id})
+      and (sibling.app_id <> {app_id} or not (coalesce(
+        nullif(current_setting('kernel.install_customers', true), '')::jsonb,
+        jsonb_build_array({customer_id}::text)
+      ) ? sibling.customer_id))
   ) then
     raise exception 'Changing a shared check requires a coordinated schema migration';
   end if;
