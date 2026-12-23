@@ -11,14 +11,11 @@ You choose where to run the app. The deployment guide uses Vercel and Neon.
 
 ## Quick start
 
-Version 0.3.0 is not on npm yet. Until it is published, use
-[the source setup](#working-from-source).
-
 You need [Bun](https://bun.sh), Node.js, Git and a PostgreSQL 16+ server with
 `pg_dump` on your PATH. This repository is tested with Node.js 24. Prebuilt
 compiler binaries cover Apple silicon Macs and x64 Linux.
 
-After 0.3.0 is published, one command creates the app.
+Create an app with [Arrusted 0.3.0](https://www.npmjs.com/package/arrusted/v/0.3.0).
 
 ```sh
 bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
@@ -31,8 +28,7 @@ a different coding agent.
 
 ### Working from source
 
-The current npm release is 0.2.1. To try the new features
-from this checkout, use the repository starter. You need
+To run the starter from this checkout, you need
 [mise](https://mise.jdx.dev), which pins Bun, Node, Rust and the other tools,
 and a local PostgreSQL 16+ server with `pg_dump` on your PATH.
 

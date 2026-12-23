@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.0] — Prepared for verification, unpublished
+## [0.3.0] - 2026-12-23
 
 ### Breaking changes and upgrades
 - Import document, PDF, merge-template and rich-text components and types from `arrusted/ui/documents`. All 57 document exports previously available through `arrusted/ui` moved there. For registry rendering, call `registerDocumentCompositions(compositionRegistry)`.

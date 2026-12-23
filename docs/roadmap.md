@@ -6,18 +6,17 @@
 
 ---
 
-## Current State (`0.2.1` Published, `0.3.0` In Repository)
+## Current State (`0.3.0` Published)
 
-The repository packages are versioned `0.3.0` and have not been published.
-Changes since `0.2.1` are listed under 0.3.0 in the [changelog](../CHANGELOG.md).
-To try them, use the [source setup](../README.md#working-from-source). The
-completed items below record what each change delivered at the time. Use the
+See the [quick start](../README.md#quick-start) to create an app and the
+[changelog](../CHANGELOG.md) for changes since `0.2.1`. The completed items
+below record what each change delivered at the time. Use the
 [contracts](contracts.md) for current behavior, including agent permissions.
 
 - **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**
-  - `arrusted@0.2.1` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
-  - `@arrusted/cli-darwin-arm64@0.2.1`
-  - `@arrusted/cli-linux-x64@0.2.1`
+  - `arrusted@0.3.0` (consolidated unscoped package: core, auth, UI, Canvas, MCP)
+  - `@arrusted/cli-darwin-arm64@0.3.0`
+  - `@arrusted/cli-linux-x64@0.3.0`
 - **Packaging & Runtime:**
   - Single unscoped `arrusted` package with layered `arrusted/ui/styles.css` + opt-in `arrusted/ui/base.css`, SSR-safe `arrusted/canvas`, Node-safe `arrusted/canvas/server`, `arrusted/auth/{agent,ui}`, MIT `ag-charts-community` default, and packaged `assets/mcp-app.html`.
   - `migrate.ts`, `restore-points.ts`, and `migration-lock.ts` live canonically under `packages/arrusted/arrusted/src/`; starter `app/` consumes `arrusted/*`.
