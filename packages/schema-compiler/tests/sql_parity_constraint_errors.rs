@@ -364,6 +364,51 @@ fn compiler_catalog_definition_is_shared_only_with_authorized_tenant_snapshots()
     );
     assert_eq!(activated["ok"], true, "{activated}");
 
+    let mut extra = fixture();
+    extra["version"] = json!("extra-check");
+    extra["constraints"][0]["id"] = json!("new_limit");
+    let release = compile_manifest_json(&extra.to_string()).unwrap();
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&release).unwrap());
+    let error = h.client.batch_execute(&bundle).unwrap_err();
+    assert!(error
+        .as_db_error()
+        .unwrap()
+        .message()
+        .contains("coordinated schema migration"));
+    h.client.batch_execute("rollback").unwrap();
+
+    // An omitted model can still have a live physical table for another tenant.
+    let mut removed = fixture();
+    removed["version"] = json!("removed-model");
+    removed["models"].as_array_mut().unwrap().pop();
+    removed["constraints"].as_array_mut().unwrap().pop();
+    let release = compile_manifest_json(&removed.to_string()).unwrap();
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&release).unwrap());
+    let error = h.client.batch_execute(&bundle).unwrap_err();
+    assert!(
+        error
+            .as_db_error()
+            .unwrap()
+            .message()
+            .contains("coordinated schema migration"),
+        "{error:?}"
+    );
+    h.client.batch_execute("rollback").unwrap();
+
+    let mut omitted = fixture();
+    omitted["customer_id"] = json!("tenant_c");
+    omitted["version"] = json!("omitted");
+    omitted["constraints"].as_array_mut().unwrap().remove(0);
+    let release = compile_manifest_json(&omitted.to_string()).unwrap();
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&release).unwrap());
+    let error = h.client.batch_execute(&bundle).unwrap_err();
+    assert!(error
+        .as_db_error()
+        .unwrap()
+        .message()
+        .contains("coordinated schema migration"));
+    h.client.batch_execute("rollback").unwrap();
+
     let source_count: i64 = h
         .client
         .query_one(
@@ -886,4 +931,133 @@ fn catalog_drift_is_detected_and_lookup_names_are_compiler_owned() {
     assert_eq!(h.validate()["error"]["code"], "schema_drift");
     h.client.batch_execute("rollback").unwrap();
     assert_eq!(h.validate()["ok"], true);
+}
+
+#[test]
+fn pending_checks_can_be_replayed_and_superseded_before_activation() {
+    let Some(mut h) = Harness::new() else { return };
+    let compile = |manifest: &Value| {
+        let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+        render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap())
+    };
+    let mut pending = fixture();
+    pending["version"] = json!("pending");
+    let mut extra = pending["constraints"][0].clone();
+    extra["id"] = json!("minimum");
+    extra["expression"]["value"]["value"] = json!("5");
+    pending["constraints"].as_array_mut().unwrap().push(extra);
+    let bundle = compile(&pending);
+    h.client.batch_execute(&bundle).unwrap();
+    h.client.batch_execute(&bundle).unwrap();
+    let mut next = fixture();
+    next["version"] = json!("next");
+    h.client.batch_execute(&compile(&next)).unwrap();
+    assert_eq!(
+        h.apply("allowed", json!([write("ok", "1", "10")]))["ok"],
+        true
+    );
+}
+
+#[test]
+fn unrelated_metadata_check_is_not_replaced() {
+    let Some(mut h) = Harness::new() else { return };
+    h.client
+        .batch_execute(
+            "alter table asset_version drop constraint asset_version_metadata_limits_check,
+         add constraint asset_version_metadata_limits_check check (true)",
+        )
+        .unwrap();
+    let error = h.client.batch_execute(&h.bundle).unwrap_err();
+    assert!(error
+        .as_db_error()
+        .unwrap()
+        .message()
+        .contains("unmanaged check"));
+    h.client.batch_execute("rollback").unwrap();
+}
+
+#[test]
+fn authored_checks_follow_edits_and_retirement_without_losing_existing_data() {
+    let Some(mut h) = Harness::new() else { return };
+    let compile = |manifest: &Value| {
+        let compiled = compile_manifest_json(&manifest.to_string()).unwrap();
+        render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap())
+    };
+    assert_eq!(h.apply("old", json!([write("old", "3", "10")]))["ok"], true);
+    h.client
+        .batch_execute(
+            "alter table asset_version add constraint kernel_candidate_check check (true)",
+        )
+        .unwrap();
+    let mut collision = fixture();
+    collision["version"] = json!("errors-collision");
+    collision["constraints"][0]["id"] = json!("local");
+    // Even an identical unmanaged check cannot be adopted and later dropped.
+    h.client.batch_execute("do $$ begin
+      execute 'alter table asset_version add constraint asset_version_local_constraint_check ' ||
+        pg_get_constraintdef((select oid from pg_constraint where conrelid='asset_version'::regclass and conname='asset_version_nonnegative_constraint_check'));
+    end $$").unwrap();
+    let error = h.client.batch_execute(&compile(&collision)).unwrap_err();
+    assert!(error
+        .as_db_error()
+        .unwrap()
+        .message()
+        .contains("unmanaged check"));
+    h.client.batch_execute("rollback").unwrap();
+    // The independent copy would continue enforcing the old rule below.
+    h.client
+        .batch_execute(
+            "alter table asset_version drop constraint asset_version_local_constraint_check",
+        )
+        .unwrap();
+
+    h.client.batch_execute("do $$ declare definition text; begin
+      select pg_get_constraintdef(oid) into strict definition from pg_constraint
+        where conrelid='asset_version'::regclass and conname='asset_version_nonnegative_constraint_check';
+      alter table asset_version drop constraint asset_version_nonnegative_constraint_check;
+      execute 'alter table asset_version add constraint asset_version_nonnegative_constraint_check ' || definition || ' not valid';
+    end $$").unwrap();
+    h.client.batch_execute(&h.bundle).unwrap();
+    assert_eq!(h.validate()["ok"], true);
+
+    let mut edited = fixture();
+    edited["version"] = json!("errors-v2");
+    edited["constraints"][0]["expression"]["value"]["value"] = json!("5");
+    let failure = h.client.batch_execute(&compile(&edited)).unwrap_err();
+    assert_eq!(
+        failure.code(),
+        Some(&postgres::error::SqlState::CHECK_VIOLATION)
+    );
+    h.client.batch_execute("rollback").unwrap();
+    assert_eq!(
+        h.apply("still-valid", json!([write("still-valid", "4", "10")]))["ok"],
+        true
+    );
+    edited["constraints"][0]["expression"]["value"]["value"] = json!("2");
+    edited["models"][0]["extensions"] = json!({"record_metadata":{
+        "max_bytes":1024,"max_depth":4,"max_keys":16,"max_key_bytes":64,
+        "max_scalar_bytes":256,"max_array_items":16
+    }});
+    let change = compile(&edited);
+    h.client.batch_execute(&change).unwrap();
+    h.client.batch_execute(&change).unwrap();
+    assert_eq!(
+        h.apply("below", json!([write("below", "1", "10")]))["ok"],
+        false
+    );
+    h.client
+        .batch_execute("update asset_version set metadata = '{\"info\":1}'")
+        .unwrap();
+    edited["version"] = json!("errors-v3");
+    edited["constraints"].as_array_mut().unwrap().remove(0);
+    h.client.batch_execute(&compile(&edited)).unwrap();
+    assert_eq!(
+        h.apply("removed", json!([write("removed", "-1", "10")]))["ok"],
+        true
+    );
+    assert_eq!(
+        h.apply("other", json!([write("other", "11", "10")]))["ok"],
+        false
+    );
+    assert_eq!(h.client.query_one("select count(*) from pg_constraint where conrelid='asset_version'::regclass and conname='kernel_candidate_check'", &[]).unwrap().get::<_,i64>(0),1);
 }

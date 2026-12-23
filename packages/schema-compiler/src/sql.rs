@@ -444,7 +444,14 @@ fn compile_sql_materialization_with_catalog(
         let physical = physical_models
             .get(&model.id)
             .expect("physical model exists after schema validation");
-        model_artifacts(&mut artifacts, model, physical, &physical_models, &models)?;
+        model_artifacts(
+            &mut artifacts,
+            compiled,
+            model,
+            physical,
+            &physical_models,
+            &models,
+        )?;
     }
     let constraint_catalog = constraint_artifacts(&mut artifacts, compiled, &physical_models)?;
     authorization_policy_artifacts(&mut artifacts, compiled);
@@ -1559,6 +1566,7 @@ fn lookup_model_artifacts(
 
 fn model_artifacts(
     artifacts: &mut Vec<SqlArtifact>,
+    compiled: &CompiledManifest,
     model: &Model,
     physical: &PhysicalModel,
     physical_models: &BTreeMap<ModelId, PhysicalModel>,
@@ -1622,8 +1630,10 @@ fn model_artifacts(
         || "metadata = '{}'::jsonb".to_string(),
         |limits| format!("octet_length(metadata::text) <= {}", limits.max_bytes),
     );
-    push_check(
+    push_evolving_check(
         artifacts,
+        compiled,
+        model,
         &physical.version_table,
         &constraint_name(&physical.version_table, "metadata_limits_check"),
         &metadata_expression,
@@ -2093,8 +2103,10 @@ fn constraint_artifacts(
         } else {
             String::new()
         };
-        push_check(
+        push_evolving_check(
             artifacts,
+            compiled,
+            model,
             &identity.table_name,
             &identity.constraint_name,
             &format!(
@@ -2487,6 +2499,45 @@ declare
   generated_index boolean;
 begin
   perform set_config('kernel.schema_catalog_read', 'on', true);
+
+  -- Existing installations identify checks by active catalog. A new
+  -- bundle can be replayed or superseded before activation, so also honor
+  -- the compiler marker on the physical object. Dropping it removes the marker.
+  for candidate in
+    select distinct old_check->>'model_id' as model_id, old_check->>'table_name' as table_name,
+           old_check->>'constraint_name' as object_name
+    from schema_constraint_identity_source prior
+    join schema_constraint_identity_source proposed on proposed.app_id = prior.app_id
+      and proposed.schema_version = proposed_schema->>'version'
+    cross join lateral jsonb_array_elements(prior.catalog) old_check
+    join pg_class relation on relation.relnamespace = current_schema()::regnamespace
+      and relation.relname = old_check->>'table_name'
+    join pg_constraint physical on physical.conrelid = relation.oid
+      and physical.conname = old_check->>'constraint_name' and physical.contype = 'c'
+    where prior.app_id = proposed_schema->>'app_id'
+      and (obj_description(physical.oid, 'pg_constraint') = 'arrusted:record-check'
+        or exists (
+          select from schema_revision active
+          where active.activated_at is not null and active.app_id = prior.app_id
+            and active.base_schema->>'version' = prior.schema_version
+        ))
+      and not exists (
+        select from jsonb_array_elements(proposed.catalog) new_check
+        where new_check->>'table_name' = old_check->>'table_name'
+          and new_check->>'constraint_name' = old_check->>'constraint_name'
+      )
+  loop
+    if exists (
+      select from schema_revision sibling, lateral jsonb_array_elements(sibling.schema->'models') m
+      where sibling.activated_at is not null and m->>'id' = candidate.model_id
+        and (sibling.app_id, sibling.customer_id) <>
+            (proposed_schema->>'app_id', proposed_schema->>'customer_id')
+    ) then
+      raise exception 'Removing a shared check requires a coordinated schema migration';
+    end if;
+    execute format('alter table %I.%I drop constraint if exists %I',
+      current_schema(), candidate.table_name, candidate.object_name);
+  end loop;
 
   for candidate in
     select relation.relname as table_name, constraint_value.conname as object_name
@@ -4241,6 +4292,101 @@ fn push_required_check(
         SqlArtifactKind::CheckConstraint,
         format!("{table}.{name}"),
         sql,
+    );
+}
+
+// Authoritative app rules and record metadata limits can change without
+// changing their physical names. Ask PostgreSQL to normalize both expressions
+// on the same relation, avoiding a table scan on an unchanged installation.
+fn push_evolving_check(
+    artifacts: &mut Vec<SqlArtifact>,
+    compiled: &CompiledManifest,
+    model: &Model,
+    table: &str,
+    name: &str,
+    expression: &str,
+) {
+    let relation = quote_identifier(table);
+    let is_metadata = name == constraint_name(table, "metadata_limits_check");
+    let add_probe = quote_literal(&format!("check ({expression}) not valid"));
+    let before = format!(
+        r#"do $kernel$
+declare
+  existing text;
+  proposed text;
+  marker text;
+  probe text := 'kernel_check_' || gen_random_uuid()::text;
+begin
+  select pg_get_expr(conbin, conrelid), obj_description(oid, 'pg_constraint')
+    into existing, marker from pg_constraint
+    where conrelid = to_regclass({table_literal}) and conname = {name_literal} and contype = 'c';
+  if found then
+    execute
+      format('alter table %I add constraint %I %s', {table_literal}, probe, {add_probe});
+    select pg_get_expr(conbin, conrelid) into strict proposed from pg_constraint
+      where conrelid = to_regclass({table_literal}) and conname = probe;
+    execute
+      format('alter table %I drop constraint %I', {table_literal}, probe);
+    perform set_config('kernel.app_id', {app_id}, true);
+    perform set_config('kernel.customer_id', {customer_id}, true);
+    perform set_config('kernel.schema_catalog_read', 'on', true);
+    -- Entity metadata has only two compiler-generated shapes. Do not
+    -- replace an unrelated check occupying its reserved name.
+    if {is_metadata} and existing is distinct from proposed
+       and existing <> '(metadata = ''{{}}''::jsonb)'
+       and existing !~ '^\(octet_length\(\(metadata\)::text\) <= [0-9]+\)$' then
+      raise exception 'Cannot replace an unmanaged check constraint: %', {name_literal};
+    end if;
+    if not {is_metadata} and marker is distinct from 'arrusted:record-check' and not exists (
+      select from schema_constraint_identity_source source
+      join schema_revision active on active.app_id = source.app_id
+        and active.base_schema->>'version' = source.schema_version and active.activated_at is not null
+      cross join lateral jsonb_array_elements(source.catalog) c
+      where source.app_id = {app_id}
+        and c->>'table_name' = {table_literal} and c->>'constraint_name' = {name_literal}
+    ) then
+      raise exception 'Cannot replace an unmanaged check constraint: %', {name_literal};
+    end if;
+    -- The separate VALIDATE after this block covers unchanged NOT VALID checks.
+    if existing is not distinct from proposed then
+      return;
+    end if;
+  end if;
+
+  perform set_config('kernel.schema_catalog_read', 'on', true);
+  if exists (
+    select from schema_revision sibling, lateral jsonb_array_elements(sibling.schema->'models') m
+    where sibling.activated_at is not null and m->>'id' = {model_id}
+      and (sibling.app_id, sibling.customer_id) <> ({app_id}, {customer_id})
+  ) then
+    raise exception 'Changing a shared check requires a coordinated schema migration';
+  end if;
+  if existing is not null then
+    alter table {relation} drop constraint {quoted_name};
+  end if;
+  execute {add};
+  if not {is_metadata} then
+    comment on constraint {quoted_name} on {relation} is 'arrusted:record-check';
+  end if;
+end
+$kernel$;
+alter table {relation} validate constraint {quoted_name}"#,
+        model_id = quote_literal(model.id.as_str()),
+        app_id = quote_literal(compiled.schema.app_id.as_str()),
+        customer_id = quote_literal(compiled.schema.customer_id.as_str()),
+        table_literal = quote_literal(table),
+        name_literal = quote_literal(name),
+        quoted_name = quote_identifier(name),
+        add = quote_literal(&format!(
+            "alter table {relation} add constraint {} check ({expression}) not valid",
+            quote_identifier(name)
+        )),
+    );
+    push_artifact(
+        artifacts,
+        SqlArtifactKind::CheckConstraint,
+        format!("{table}.{name}"),
+        before,
     );
 }
 
