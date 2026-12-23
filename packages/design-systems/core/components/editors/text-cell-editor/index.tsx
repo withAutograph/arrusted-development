@@ -1,13 +1,14 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { FieldValue } from "@contracts";
 
-import { TextField } from "../../FormControls";
+import { TextArea, TextField } from "../../FormControls";
 import type { EditorContext, EditorProps, FieldEditor } from "../protocol";
 
 export type TextCellEditorValue = string;
 
 function TextCellEditorComponent(props: EditorProps<TextCellEditorValue>) {
-  const { initialValue, onCancel, onCommit, onNavigate } = props;
+  const { initialValue, onCancel, onCommit, onDraftChange, onNavigate } = props;
+  const multiline = /[\r\n]/u.test(initialValue);
   const [value, setValue] = useState(initialValue);
   const finishedRef = useRef(false);
 
@@ -27,39 +28,38 @@ function TextCellEditorComponent(props: EditorProps<TextCellEditorValue>) {
     onCancel();
   }
 
-  return (
-    <TextField
-      aria-label={props.context.fieldType.label ?? props.context.fieldId}
-      autoFocus
-      size="sm"
-      value={value}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        // stopPropagation on Enter/Escape so AG Grid's v33 cell-bound listener
-        // doesn't race React (see `docs/known-footguns.md` "Editable Grid Host").
-        if (event.key === "Enter") {
-          event.preventDefault();
-          event.stopPropagation();
-          commit();
-        }
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          cancel();
-        }
-        if (event.key === "Tab") {
-          if (!onNavigate) {
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          commit();
-          onNavigate?.(event.shiftKey ? "previous" : "next");
-        }
-      }}
-      onValueChange={setValue}
-    />
-  );
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !(multiline && event.shiftKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      commit();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+    if (event.key === "Tab" && onNavigate) {
+      event.preventDefault();
+      event.stopPropagation();
+      commit();
+      onNavigate(event.shiftKey ? "previous" : "next");
+    }
+  }
+
+  const controlProps = {
+    "aria-label": props.context.fieldType.label ?? props.context.fieldId,
+    autoFocus: true,
+    value,
+    onBlur: commit,
+    onKeyDown: handleKeyDown,
+    onValueChange: (next: string) => {
+      setValue(next);
+      onDraftChange?.(next);
+    },
+  };
+
+  return multiline ? <TextArea {...controlProps} /> : <TextField {...controlProps} size="sm" />;
 }
 
 export const TextCellEditor: FieldEditor<

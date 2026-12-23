@@ -518,3 +518,29 @@ test("retries a session serialization failure with the same request identity", a
   const sequence = await fixturePool().query("select last_value from session_retry_attempt");
   expect(sequence.rows[0].last_value).toBe("2");
 });
+
+test("a caught SQL error cannot turn a rolled-back request into success", async () => {
+  await fixturePool().query(`
+    create table tx_audit_entries (label text primary key);
+    create function kernel_tx_write(request jsonb) returns jsonb language sql as $test$
+      insert into tx_audit_entries values (request->>'label')
+      returning jsonb_build_object('ok', true, 'data', label)
+    $test$`);
+  const db = context({
+    appId: "app",
+    customerId: "tenant",
+    actorId: "member",
+    sourceKind: "human",
+  });
+  const write = () =>
+    db.transaction((session) => session.call("kernel_tx_write", { label: "entry" }));
+  await expect(
+    db.requestTransaction(async () => {
+      await write();
+      await expect(write()).rejects.toMatchObject({ code: "23505" });
+      return "saved";
+    }),
+  ).rejects.toThrow("Transaction rolled back instead of committing");
+  expect((await fixturePool().query("select * from tx_audit_entries")).rowCount).toBe(0);
+  await expect(write()).resolves.toBe("entry");
+});

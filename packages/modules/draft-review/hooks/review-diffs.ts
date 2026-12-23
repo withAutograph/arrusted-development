@@ -30,7 +30,7 @@ export async function readReviewDiffs({
   ids: readonly number[];
   includeDecision: boolean;
   loadAuthorNames?: ReviewHistoryDecisions["loadAuthorNames"];
-}): Promise<Pick<DraftWithDiff, "records" | "decision" | "agent_involvement">[]> {
+}): Promise<Pick<DraftWithDiff, "records" | "decision" | "agent_involvement" | "reversal">[]> {
   const diffs = await Promise.all(
     ids.map((id) =>
       client.postJson<ChangeSetDiff>("/api/diff", {
@@ -54,9 +54,22 @@ export async function readReviewDiffs({
       }
     }
   }
-  return diffs.map(({ records, decision, agent_involvement }) => ({
-    ...(agent_involvement ? { agent_involvement } : {}),
-    records,
-    ...(includeDecision && decision ? { decision } : {}),
-  }));
+  return diffs.map(
+    ({ records, decision, agent_involvement, change_set_id, source_change_set_id }) => {
+      // The kernel marks all target rows reverted together. The separate reversal
+      // diff reads those same rows through its source change set.
+      const reversal =
+        source_change_set_id !== change_set_id
+          ? "reversal"
+          : records.length > 0 && records.every((record) => record.stage === "reverted")
+            ? "reverted"
+            : undefined;
+      return {
+        ...(agent_involvement ? { agent_involvement } : {}),
+        records,
+        ...(includeDecision && decision ? { decision } : {}),
+        ...(reversal ? { reversal } : {}),
+      };
+    },
+  );
 }

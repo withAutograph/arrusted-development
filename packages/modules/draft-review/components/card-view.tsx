@@ -20,6 +20,7 @@ import {
   type CardRow,
   type ColumnSpec,
   type RelationLabelLookup,
+  type ReviewReversal,
 } from "../helpers/cards";
 import {
   cellKey,
@@ -239,6 +240,7 @@ export function CardView(
     (visible.size !== editing.session.visible.size ||
       [...editing.session.visible].some((key) => !visible.has(key)));
   const isPublished = card.status === "published";
+  const reversal = card.kind === "named" ? card.reversal : undefined;
   const ctLabelOnHeader =
     card.kind === "named" && card.change_type_label ? card.change_type_label : null;
   const [discarding, setDiscarding] = useState(false);
@@ -315,7 +317,7 @@ export function CardView(
             {card.kind === "named" && decision?.outcome !== "replaced" ? (
               <>
                 <span>·</span>
-                <StatusPillToken status={card.replaced ? "replaced" : card.status} />
+                <StatusPillToken status={reversal ?? (card.replaced ? "replaced" : card.status)} />
               </>
             ) : null}
           </div>
@@ -347,7 +349,7 @@ export function CardView(
           // a deliberate second confirm — `cross.popover-dismissal`
           // applies to destructive affordances per the parity rubric.
           // Auto-reverts after 5s of no follow-up click.
-          card.status === "rejected" || props.readOnly ? null : (
+          card.status === "rejected" || props.readOnly || reversal ? null : (
             <div className="flex gap-[var(--space-2)]">
               {proposal && cells && cells.size > 0 && !approveConfirm ? (
                 <Button
@@ -712,7 +714,7 @@ function recordsCountLabel(card: ApprovalCard): string {
 }
 
 // Status pill — token-only.
-type StatusPillStatus = CardStatus | "replaced";
+type StatusPillStatus = CardStatus | ReviewReversal | "replaced";
 const STATUS_TOKENS: Record<StatusPillStatus, { label: string; bg: string; ink: string }> = {
   draft: {
     label: "Draft",
@@ -731,6 +733,16 @@ const STATUS_TOKENS: Record<StatusPillStatus, { label: string; bg: string; ink: 
   },
   replaced: {
     label: "Replaced",
+    bg: "var(--color-bg-subtle)",
+    ink: "var(--color-text-secondary)",
+  },
+  reverted: {
+    label: "Reverted",
+    bg: "var(--color-bg-subtle)",
+    ink: "var(--color-text-secondary)",
+  },
+  reversal: {
+    label: "Reversal",
     bg: "var(--color-bg-subtle)",
     ink: "var(--color-text-secondary)",
   },
@@ -774,7 +786,10 @@ function CardTable(
   // Per-row actions ride on type-group cards; named-bulk cards have no row
   // actions (the per-row "drop" mock action has no kernel API).
   const showRowActions =
-    card.kind === "unnamed-by-type" && card.status !== "rejected" && !props.readOnly;
+    card.kind === "unnamed-by-type" &&
+    card.status !== "rejected" &&
+    !props.readOnly &&
+    (card.status !== "published" || card.rows.some((row) => !row.reversal));
 
   return (
     // Wrap so wide tables scroll horizontally inside the card chrome
@@ -816,6 +831,11 @@ function CardTable(
               >
                 <td id={editing ? `${tableId}-record-${idx}` : undefined} style={cellStyle}>
                   {props.renderPrimaryCell(row)}
+                  {row.reversal ? (
+                    <div>
+                      <StatusPillToken status={row.reversal} />
+                    </div>
+                  ) : null}
                   {effectLabel ? (
                     <div className="text-[length:var(--text-caption)] text-[var(--color-text-secondary)]">
                       {effectLabel}
@@ -875,7 +895,7 @@ function CardTable(
                 {showRowActions ? (
                   <td style={cellStyle}>
                     <div className="flex justify-end gap-[var(--space-1)]">
-                      {card.status === "published" ? (
+                      {row.reversal ? null : card.status === "published" ? (
                         <ConfirmButton
                           intent="secondary"
                           size="xs"

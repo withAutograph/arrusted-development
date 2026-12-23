@@ -726,8 +726,15 @@ test("MCP: inspect_draft reads the authorized diff for just one pending proposal
 
 test("MCP: an explicit publication stays bound to its session and replays across connections", async () => {
   const receipt = { change_set_id: 17, submitted_revision: 4, status: "mainline" };
+  let replyLost = true;
   const h = fakeContext(({ input }) => {
-    if (input.operation === "publish_staged") return { ...receipt, revision: 4 };
+    if (input.operation === "publish_staged") {
+      if (replyLost) {
+        replyLost = false;
+        return new Error("Connection closed before receiving the publication receipt");
+      }
+      return { ...receipt, revision: 4 };
+    }
     if (input.operation === "save_request")
       return { revision: 4, thread: { id: input.thread_id, kind: "save_request" } };
     return { revision: 4, entries: [], removed: [] };
@@ -791,8 +798,11 @@ test("MCP: an explicit publication stays bound to its session and replays across
     expect(actions).toEqual([undefined, undefined]);
 
     const first = await publish(client);
-    expect(first.isError).toBeFalsy();
-    expect(payload(first)).toEqual(receipt);
+    expect(first.isError).toBe(true);
+    expect(payload(first)).toEqual({
+      code: "tool_failed",
+      message: "Publication was not confirmed. Retry only with the same key and original revision.",
+    });
     await connect(retryClient, reconnect);
     const replay = await publish(retryClient);
     expect(replay.isError).toBeFalsy();
@@ -948,6 +958,71 @@ test("MCP: publication distinguishes a confirmed refusal from an uncertain outco
         }),
         code: "contract_validation_failed",
         guidance: "missing required fields and invalid values",
+      },
+      {
+        error: new KernelFailure({
+          code: "contract_validation_failed",
+          message: "nothing to Save",
+          details: [],
+        }),
+        code: "contract_validation_failed",
+        guidance: "There are no staged changes to publish. Stage changes first.",
+      },
+      {
+        error: new KernelFailure({
+          code: "record_target_missing",
+          message: "record key `private write diagnostics` did not resolve",
+        }),
+        code: "record_target_missing",
+        guidance: "A staged record or a related record is unavailable.",
+      },
+      {
+        error: new KernelFailure({
+          code: "lookup_alias_reserved",
+          message: "Lookup alias is permanently reserved",
+          details: [
+            { code: "lookup_alias_reserved", path: "values.alias", message: "hidden record value" },
+          ],
+        }),
+        code: "lookup_alias_reserved",
+        guidance: "A staged lookup alias is reserved.",
+      },
+      {
+        error: new KernelFailure({
+          code: "tombstoned_record",
+          message: "record `private write diagnostics` is tombstoned as of 2026-12-17",
+        }),
+        code: "tombstoned_record",
+        guidance: "A staged record or a related record was deleted.",
+      },
+      {
+        error: new KernelFailure({
+          code: "schema_drift",
+          message: "Schema drift detected",
+          details: [{ code: "schema_drift", path: "object", message: "private write diagnostics" }],
+        }),
+        code: "schema_drift",
+        guidance: "The record schema changed.",
+      },
+      {
+        error: new KernelFailure({
+          code: "timeline_conflict",
+          message:
+            "tombstone for record `private write diagnostics` would precede a later mainline version",
+        }),
+        code: "timeline_conflict",
+        guidance: "A staged change conflicts with the record history.",
+      },
+      {
+        error: new KernelFailure({
+          code: "constraint_violation",
+          message: "A required rule was not satisfied",
+          details: [
+            { code: "constraint_violation", path: "record", message: "hidden record value" },
+          ],
+        }),
+        code: "constraint_violation",
+        guidance: "a staged change violates an app rule",
       },
       {
         error: new KernelFailure({

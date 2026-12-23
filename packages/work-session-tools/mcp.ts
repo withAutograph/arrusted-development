@@ -149,6 +149,7 @@ function instructedErrorCode(error: unknown) {
 
 const publicationEnvelope = z.object({
   code: z.string(),
+  message: z.string().optional(),
   details: z
     .array(z.object({ code: z.string(), path: z.string().optional(), message: z.string() }))
     .optional()
@@ -159,13 +160,25 @@ function publicationRefusal(error: unknown, definition: DataDefinition) {
   const failure =
     error !== null && typeof error === "object" && "envelope" in error
       ? publicationEnvelope.safeParse(error.envelope).data
-      : { code: instructedErrorCode(error), details: undefined };
+      : { code: instructedErrorCode(error), message: undefined, details: undefined };
   const code = failure?.code ?? "tool_failed";
+  if (code === "contract_validation_failed" && failure?.message === "nothing to Save") {
+    return { code, message: "There are no staged changes to publish. Stage changes first." };
+  }
   const messages: Record<string, string> = {
+    active_schema_missing:
+      "The record schema is unavailable. Check the workspace before publishing.",
     authorization_denied:
       "Cannot publish. Check current permissions and leave mixed changes for human Save.",
+    schema_drift: "The record schema changed. Reload Canvas and review the staged changes.",
     stale_base: "A staged record changed. Review it before publishing.",
     version_conflict: "A staged record changed. Review it before publishing.",
+    record_target_missing:
+      "A staged record or a related record is unavailable. Review the affected changes in Canvas.",
+    tombstoned_record:
+      "A staged record or a related record was deleted. Review the affected changes in Canvas.",
+    timeline_conflict:
+      "A staged change conflicts with the record history. Review its effective date in Canvas.",
     revision_conflict: "Review the current session before publishing.",
     idempotency_conflict: "The key was already used. Check the original request before proceeding.",
     contract_validation_failed:
@@ -174,6 +187,10 @@ function publicationRefusal(error: unknown, definition: DataDefinition) {
       "Publication was refused because a staged change violates an app rule. Check the staged values in Canvas.",
     immutable_field:
       "Publication was refused because a staged change edits a field that cannot change after creation.",
+    lookup_alias_collision:
+      "A staged lookup alias conflicts. Review the staged lookup values in Canvas.",
+    lookup_alias_reserved:
+      "A staged lookup alias is reserved. Choose another value before publishing.",
     record_key_conflict:
       "Publication was refused because a record identifier conflicts. Review the staged creations in Canvas.",
   };

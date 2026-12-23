@@ -352,7 +352,11 @@ The library owns:
   pastes split on commas and line breaks, dropping repeats. Both editors
   commit full FieldValues, and an emptied value is a clear. Unsupported field
   types (`json`, `known_aliases`) still render but are non-editable until the
-  module gets an explicit editor mapping.
+  module gets an explicit editor mapping. Existing multiline text opens in
+  a textarea so editing a line keeps the others. Boolean paste recognizes
+  `true`, `false`, `yes`, and `no`, and ignores unrecognized text. A money
+  rate's currency selector displays the stored code even when it falls
+  outside the configured choices.
 - Structural no-op detection at commit time via the
   `packages/engines/field-value-adapter/` engine's `fieldValueEqual` —
   AG Grid fires a commit on every editor close; the no-op gate prevents

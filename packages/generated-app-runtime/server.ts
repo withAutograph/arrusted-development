@@ -173,6 +173,12 @@ export async function installGeneratedAppRuntime(input: {
 /** Compatibility name for explicit app-base installation. */
 export const installGeneratedAppProductionTargets = installGeneratedAppRuntime;
 
+function tenantOverlayInstallError(customerId: string): Error {
+  return new Error(
+    `Tenant ${JSON.stringify(customerId)} has an active tenant schema overlay. Arrusted 0.3 cannot install a release over tenant schema edits. Preserve the current database and verify a backup before recovery.`,
+  );
+}
+
 async function installGeneratedAppRelease(
   input: GeneratedAppScope & { databaseUrl: string; releaseDirectory: string; sourceCue?: string },
   includeDemoSeeds: boolean,
@@ -211,7 +217,26 @@ async function installGeneratedAppRelease(
   try {
     client = suppliedClient ?? (await pool!.connect());
     if (!suppliedClient) await client.query("BEGIN");
-    // Keep check replacements and retirements atomic through activation.
+    const { rows } = await client.query<{ installed: boolean }>(
+      "select to_regclass('schema_revision') is not null as installed",
+    );
+    if (rows[0]?.installed) {
+      // An ordinary installer is subject to the same row policies as the app.
+      // Check every requested tenant before running the release bundle.
+      for (const customerId of customerIds ?? [input.customerId]) {
+        await client.query(
+          "select set_config('kernel.app_id', $1, true), set_config('kernel.customer_id', $2, true)",
+          [input.appId, customerId],
+        );
+        const overlay = await client.query(
+          `select 1 from schema_revision
+            where app_id = $1 and customer_id = $2 and activated_at is not null
+              and customer_overlay <> '{}'::jsonb`,
+          [input.appId, customerId],
+        );
+        if (overlay.rows.length > 0) throw tenantOverlayInstallError(customerId);
+      }
+    }
     if (customerIds) {
       // The compiled customer can be a template. Only the actual activation
       // targets participate in this transaction's shared check changes.
@@ -243,10 +268,17 @@ async function installGeneratedAppRelease(
             )
           ).rows[0]?.hash;
       if (!schemaHash) throw new Error("Generated schema hash is unavailable");
-      const active = await client.query<{ effective_artifact_hash: string }>(
-        "select sir.effective_artifact_hash from schema_revision sr join schema_installation_revision sir on sir.schema_revision_id = sr.id where sr.app_id = $1 and sr.customer_id = $2 and sr.activated_at is not null",
+      const active = await client.query<{
+        effective_artifact_hash: string | null;
+        has_customer_overlay: boolean;
+      }>(
+        `select sir.effective_artifact_hash, sr.customer_overlay <> '{}'::jsonb as has_customer_overlay
+           from schema_revision sr
+           left join schema_installation_revision sir on sir.schema_revision_id = sr.id
+          where sr.app_id = $1 and sr.customer_id = $2 and sr.activated_at is not null`,
         [input.appId, customerId],
       );
+      if (active.rows[0]?.has_customer_overlay) throw tenantOverlayInstallError(customerId);
       const expectedActiveEffectiveHash = active.rows[0]?.effective_artifact_hash ?? null;
       const request = {
         app_id: input.appId,
@@ -289,7 +321,7 @@ async function installGeneratedAppRelease(
         // idempotent success case; it must not be prepared or seeded again.
         if (error instanceof Error && error.message.includes("revision_already_active")) {
           if (!customerIds) {
-            if (!suppliedClient) await client.query("COMMIT");
+            await client.query("COMMIT");
             return {
               releaseId: manifest.schema_version,
               artifactHash: hashValue(schemaArtifactHash),

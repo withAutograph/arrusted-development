@@ -703,7 +703,7 @@ describe("schema-driven editable-grid columns", () => {
     const col = columns[0]!;
     expect(col.cellEditor).toBe("agCheckboxCellEditor");
     expect(col.valueGetter).toBe("getter:is_open");
-    expect(col.valueSetter).toBe("setter:is_open");
+    expect(col.valueSetter).toEqual(expect.any(Function));
     expect(ctx.fieldSetter).toHaveBeenCalledWith("is_open", "bool", {
       validate: undefined,
     });

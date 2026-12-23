@@ -448,15 +448,31 @@ export function buildSchemaColumnDef(
   // but the renderer carries the `Yes / was No` diff cue so dirty state
   // matches every other column's visual treatment.
   if (field.type === "bool") {
+    const setBoolean = ctx.fieldSetter(field.id, "bool", { validate: override?.validate });
     const col: ColDef<VisibleRecord> = {
       colId: field.id,
       headerName,
       editable,
       cellEditor: "agCheckboxCellEditor",
       valueGetter: ctx.fieldGetter(field.id),
-      valueSetter: ctx.fieldSetter(field.id, "bool" as FieldValue["type"], {
-        validate: override?.validate,
-      }),
+      valueSetter: (params) => {
+        const value: unknown = params.newValue;
+        if (value == null || typeof value === "boolean") return setBoolean(params);
+        if (typeof value !== "string") return false;
+        // Clipboard values arrive as text and must not use JavaScript truthiness.
+        switch (value.trim().toLowerCase()) {
+          case "true":
+          case "yes":
+            return setBoolean({ ...params, newValue: true });
+          case "false":
+          case "no":
+            return setBoolean({ ...params, newValue: false });
+          case "":
+            return setBoolean({ ...params, newValue: null });
+          default:
+            return false;
+        }
+      },
       cellClassRules: { ...ctx.dirtyCellClassRules, ...ctx.invalidCellClassRules },
       cellRenderer,
     };
@@ -676,6 +692,9 @@ export function buildSchemaColumnDef(
     ...agGridLeafEditor(editor),
     cellEditorParams: {
       fieldType: { type: fieldType, label: headerName, required: field.required },
+      ...(editor === "text-cell-editor" && ctx.revalidateCell
+        ? { revalidateCell: ctx.revalidateCell }
+        : {}),
     },
     valueGetter: ctx.fieldGetter(field.id),
     valueSetter: ctx.fieldSetter(field.id, fieldSetterValueType(fieldType), {

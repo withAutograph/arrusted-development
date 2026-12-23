@@ -2525,8 +2525,9 @@ those tools disabled or enforce that requirement in their own binding.
 
 A duplicate value or a validation refusal from `publish_staged` requires
 correcting the staged changes. The agent receives safe guidance and, for
-recognized unique conflicts, the affected schema labels. If the outcome
-is uncertain, retry with the same key and original revision.
+recognized unique conflicts, the affected schema labels. An empty working set
+asks the agent to stage changes first. If the outcome is uncertain, retry with
+the same key and original revision.
 
 Expose `publish_staged` only for a connection with `canPublishStaged`
 and a stable retry scope. Recheck `work_session.publish_staged` and the

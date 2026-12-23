@@ -63,9 +63,9 @@
 // see `money-rate-editor.tsx` for the contract.
 
 import type { ComponentType } from "react";
-import type { SuppressKeyboardEventParams } from "ag-grid-community";
+import type { CellEditorSelectorFunc, SuppressKeyboardEventParams } from "ag-grid-community";
 
-import { TextCellEditorAdapter } from "./text-cell-editor";
+import { isMultilineText, TextCellEditorAdapter } from "./text-cell-editor";
 import { ValueSelectCellEditorAdapter } from "./value-select-editor";
 import { NumberCellEditorAdapter } from "./number-cell-editor";
 import { BoolCellEditorAdapter } from "./bool-cell-editor";
@@ -116,6 +116,7 @@ function suppressEditorKeyboardEvent(params: SuppressKeyboardEventParams): boole
 export type LeafEditorBundle = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   cellEditor: ComponentType<any>;
+  cellEditorSelector?: CellEditorSelectorFunc;
   cellEditorPopup?: boolean;
   cellEditorPopupPosition?: "over" | "under";
   suppressKeyboardEvent?: (params: SuppressKeyboardEventParams) => boolean;
@@ -124,6 +125,10 @@ export type LeafEditorBundle = {
 const REGISTRY: Record<LeafEditorKind, LeafEditorBundle> = {
   "text-cell-editor": {
     cellEditor: TextCellEditorAdapter,
+    cellEditorSelector: ({ value }) =>
+      isMultilineText(value)
+        ? { component: TextCellEditorAdapter, popup: true, popupPosition: "under" }
+        : undefined,
     suppressKeyboardEvent: suppressEditorKeyboardEvent,
   },
   // Popup (like relation-picker): the leaf is a scrollable design-system

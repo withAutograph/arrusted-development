@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import type { DataModel } from "arrusted/data";
 import {
   applyRecordImport,
   prepareRecordImport,
@@ -10,50 +11,88 @@ import {
 import type { DataImporterPreviewPayload, DataImporterPreviewResult } from "arrusted/import/ui";
 import { definition, withActionData } from "../../app/data/canvas";
 
-function validationFailure(error: unknown): { error: string; stale?: true } {
+const refusedImportMessages: Readonly<Record<string, string>> = {
+  active_schema_missing: "The record schema is unavailable. Reload before previewing again.",
+  authorization_denied:
+    "You do not have permission to complete this import. Check your access before trying again.",
+  constraint_violation:
+    "A record violates an app rule. Correct the record values and preview again.",
+  contract_validation_failed: "Check for missing or invalid record values and preview again.",
+  idempotency_conflict: "This request ID has already been used for a different save.",
+  immutable_field: "A value cannot be changed after creation. Remove that edit and preview again.",
+  lookup_alias_collision: "A lookup alias conflicts. Check the lookup values and preview again.",
+  lookup_alias_reserved: "A lookup alias is reserved. Choose another value and preview again.",
+  record_key_conflict: "A record identifier is already in use. Check the rows and preview again.",
+  record_target_missing:
+    "A record or a related record is unavailable on the effective date. Check the rows and preview again.",
+  schema_drift: "The record schema changed. Reload and preview the rows again.",
+  stale_base: "A record changed after preview. Preview the rows again before saving.",
+  stale_schema_revision: "The record schema changed. Reload and preview the rows again.",
+  timeline_conflict:
+    "A write conflicts with the record history. Check the dates and preview again.",
+  unique_field_conflict: "A unique value is already in use. Correct the values and preview again.",
+};
+
+type RefusalDetail = { code?: string; path?: string; message?: string };
+
+function refusalFieldLabels(
+  modelId: string | undefined,
+  code: string,
+  details: readonly RefusalDetail[],
+) {
+  const model: DataModel | undefined = definition.models.find(
+    (candidate) => candidate.id === modelId,
+  );
+  if (!model) return [];
+
+  let fieldIds;
+  if (code === "contract_validation_failed") {
+    fieldIds = details.map(
+      (detail) => /^writes\[\d+\]\.values\.([^.[\]]+)/u.exec(detail?.path ?? "")?.[1],
+    );
+  } else if (
+    details.some(
+      (detail) => detail?.code === code && detail.path === "model" && detail.message === model.id,
+    )
+  ) {
+    fieldIds = details
+      .filter((detail) => detail?.code === code && detail.path === "field")
+      .map((detail) => detail.message);
+  } else {
+    return [];
+  }
+
+  return model.fields
+    .filter((field) => fieldIds.includes(field.id))
+    .map((field) => (typeof field.label === "string" ? field.label : field.name));
+}
+
+function validationFailure(
+  error: unknown,
+  modelId: string | undefined,
+): { error: string; stale?: true } | undefined {
   if (error instanceof WorkSessionToolInputError) {
     return { error: error.message };
   }
   if (error && typeof error === "object" && "envelope" in error) {
-    const envelope = error.envelope as {
-      code?: string;
-      message?: string;
-      details?: { message?: string }[];
-    };
-    if (envelope.code === "version_conflict" || envelope.code === "tombstoned_record") {
+    const envelope = error.envelope as { code?: string; details?: RefusalDetail[] } | undefined;
+    const code = envelope?.code;
+    if (code === "version_conflict" || code === "tombstoned_record") {
       return {
         stale: true,
         error:
           "A record changed or was deleted after preview. Preview the rows again before saving.",
       };
     }
-    if (envelope.code === "authorization_denied") {
-      return {
-        error:
-          "You do not have permission to complete this import. Check your access before trying again.",
-      };
-    }
-    if (envelope.code === "idempotency_conflict") {
-      return { error: "This request ID has already been used for a different save." };
-    }
-    if (
-      [
-        "contract_validation_failed",
-        "record_target_missing",
-        "schema_drift",
-        "stale_base",
-        "unique_field_conflict",
-      ].includes(envelope.code ?? "")
-    ) {
-      return {
-        error:
-          [envelope.message, ...(envelope.details ?? []).map((detail) => detail.message)]
-            .filter(Boolean)
-            .join(" ") || "Check the record values and preview again.",
-      };
+    if (typeof code === "string" && Object.hasOwn(refusedImportMessages, code)) {
+      const message = refusedImportMessages[code]!;
+      const labels = Array.isArray(envelope?.details)
+        ? refusalFieldLabels(modelId, code, envelope.details)
+        : [];
+      return { error: labels.length ? `Check ${labels.join(", ")}. ${message}` : message };
     }
   }
-  throw error;
+  return undefined;
 }
 
 export async function previewRecords(input: RecordImport, mode: "mainline" | "draft") {
@@ -72,7 +111,9 @@ export async function previewRecords(input: RecordImport, mode: "mainline" | "dr
       });
       return result;
     } catch (error) {
-      return validationFailure(error);
+      const failed = validationFailure(error, prepared.input.model);
+      if (failed) return failed;
+      throw error;
     }
   });
 }
@@ -94,7 +135,9 @@ export async function saveRecords(
       applyRecordImport(definition, context, input, { mode, schemaRevisionId }),
     );
   } catch (error) {
-    return validationFailure(error);
+    const failed = validationFailure(error, input?.model);
+    if (failed) return failed;
+    throw new Error("Could not confirm the save.", { cause: error });
   }
   revalidatePath("/", "layout");
   return receipt;
@@ -129,7 +172,8 @@ export async function previewMappedCsvRecords(
         ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
       };
     } catch (error) {
-      const failed = validationFailure(error);
+      const failed = validationFailure(error, payload.mapping?.model);
+      if (!failed) throw error;
       return { ok: false as const, error: failed.error };
     }
   });
