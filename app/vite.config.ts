@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   test: {
     include: [
+      "app/app/auth/sign-in/destination.test.ts",
       "app/app/data/pool.test.ts",
       "app/features/explore/records.test.ts",
       "app/features/explore/navigation.test.ts",

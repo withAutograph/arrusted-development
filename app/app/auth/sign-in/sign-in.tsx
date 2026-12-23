@@ -1,6 +1,8 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { agentAuthClient as authClient } from "arrusted/auth/ui";
+import { signInDestination } from "./destination";
+
 export function SignIn({
   redirectTo,
   oauth,
@@ -21,11 +23,7 @@ export function SignIn({
     setBusy(true);
     setError(null);
     const data = new FormData(event.currentTarget);
-    const requested = redirectTo;
-    const callbackURL =
-      requested.startsWith("/") && !requested.startsWith("//") && !requested.includes("\\")
-        ? requested
-        : "/";
+    const callbackURL = signInDestination(redirectTo, window.location.origin);
     try {
       const credentials = {
         email: String(data.get("email")),
