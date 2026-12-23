@@ -1197,6 +1197,7 @@ describe("routes", () => {
       const kernelRead = vi.fn();
       const connection = {
         query: async (sql: string, args: string[] = []) => {
+          if (sql === "commit") return { command: "COMMIT", rows: [] };
           if (!sql.startsWith("with response")) return { rows: [] };
           kernelRead(sql, JSON.parse(args[0]!));
           return {

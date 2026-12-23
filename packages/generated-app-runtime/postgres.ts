@@ -135,6 +135,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
         verifyRelease();
         const connection = await pool.connect();
         let released = false;
+        let rolledBack = false;
         try {
           await connection.query("begin");
           await connection.query(
@@ -207,15 +208,26 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
             },
           };
           const result = await activeTransaction.run(session, async () => await run(session));
-          await connection.query("commit");
+          const commit = await connection.query("commit");
+          if (commit.command !== "COMMIT") {
+            // PostgreSQL rolls back an aborted transaction on COMMIT without raising an error.
+            rolledBack = commit.command === "ROLLBACK";
+            throw new Error(
+              rolledBack
+                ? "Transaction rolled back instead of committing"
+                : `Unexpected commit result: ${commit.command || "unknown"}`,
+            );
+          }
           return result;
         } catch (error) {
-          try {
-            await connection.query("rollback");
-          } catch {
-            // Preserve the operation failure; discard a connection that could not roll back.
-            connection.release(true);
-            released = true;
+          if (!rolledBack) {
+            try {
+              await connection.query("rollback");
+            } catch {
+              // Preserve the operation failure; discard a connection that could not roll back.
+              connection.release(true);
+              released = true;
+            }
           }
           if (!released && error instanceof Error && "code" in error && error.code === "40001") {
             connection.release();
