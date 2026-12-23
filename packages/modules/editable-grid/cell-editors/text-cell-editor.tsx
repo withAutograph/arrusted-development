@@ -56,9 +56,9 @@ export function TextCellEditorAdapter(
         const unchanged = next === initialValue;
         const storedBlank = typeof startingValue === "string" && startingValue.trim() === "";
         // A deliberate restore can clear an invalid mark. Blank text would clear the cell.
-        if (!draftChanged.current) {
+        if (!draftChanged.current || (unchanged && storedBlank)) {
           revalidate();
-        } else if (!unchanged || !storedBlank) {
+        } else {
           props.node.setDataValue(props.column, unchanged ? startingValue : next, "edit");
         }
         props.api.stopEditing(true);

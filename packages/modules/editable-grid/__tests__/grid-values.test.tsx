@@ -198,11 +198,29 @@ describe("editable grid values", () => {
     });
   });
 
-  it("keeps an import confirmation when the editor closes untouched", async () => {
+  it("clears the refusal and navigates when Tab restores the original text", async () => {
+    const grid = await mountGrid();
+    const user = userEvent.setup();
+    await user.clear(await grid.edit("name", "Name"));
+    await user.keyboard("{Enter}");
+    expect(grid.invalidCellCount).toBe(1);
+
+    const name = await grid.edit("name", "Name");
+    fireEvent.change(name, { target: { value: "Elsewhere" } });
+    fireEvent.change(name, { target: { value: "North" } });
+    await user.keyboard("{Tab}");
+    expect(grid.invalidCellCount).toBe(0);
+    expect(grid.dirtyCount).toBe(0);
+    expect(grid.focusedCell).not.toBe("name");
+  });
+
+  it.each(["Enter", "blur"])("keeps an import confirmation on untouched %s", async (commit) => {
     const grid = await mountGrid();
     grid.flagName();
     expect(grid.invalidCellCount).toBe(1);
-    fireEvent.blur(await grid.edit("name", "Name"));
+    const editor = await grid.edit("name", "Name");
+    if (commit === "Enter") await userEvent.setup().keyboard("{Enter}");
+    else fireEvent.blur(editor);
     expect(grid.invalidCellCount).toBe(1);
     expect(grid.dirtyCount).toBe(0);
   });
