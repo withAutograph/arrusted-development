@@ -73,6 +73,7 @@ export type GridColumnContext = {
   fieldValueGetter: (
     fieldId: FieldId,
   ) => (params: ValueGetterParams<VisibleRecord>) => FieldValue | null;
+  revalidateCell?: (row: VisibleRecord, fieldId: FieldId) => void;
   dirtyCellClassRules: ColDef<VisibleRecord>["cellClassRules"];
   invalidCellClassRules: ColDef<VisibleRecord>["cellClassRules"];
   // Diff renderer: current value, prior micro-text, and hover revert.

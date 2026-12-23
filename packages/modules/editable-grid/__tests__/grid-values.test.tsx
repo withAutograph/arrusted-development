@@ -188,6 +188,22 @@ describe("editable grid values", () => {
     });
   });
 
+  it.each(["Enter", "blur"])("revalidates the displayed text on untouched %s", async (commit) => {
+    const grid = await mountGrid();
+    const user = userEvent.setup();
+    await user.clear(await grid.edit("name", "Name"));
+    await user.keyboard("{Enter}");
+    expect(grid.invalidCellCount).toBe(1);
+
+    const restored = await grid.edit("name", "Name");
+    expect((restored as HTMLInputElement).value).toBe("North");
+    if (commit === "Enter") await user.keyboard("{Enter}");
+    else fireEvent.blur(restored);
+
+    expect(grid.invalidCellCount).toBe(0);
+    expect(grid.dirtyCount).toBe(0);
+  });
+
   it.each([
     ["notes", "Notes", ""],
     ["name", "Name", " \t "],

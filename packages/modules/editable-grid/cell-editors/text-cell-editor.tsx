@@ -7,26 +7,37 @@ import { useGridCellEditor, type CustomCellEditorProps } from "ag-grid-react";
 
 import { TextCellEditor as TextCellEditorLeaf } from "@autograph/components";
 import type { EditorContext, FieldTypeMeta } from "@autograph/components";
+import type { VisibleRecord } from "@contracts";
 
 import { fieldTypeMetaFromParams, rowKeyFromParams } from "./shared";
 
 export type TextCellEditorAdapterParams = {
   fieldType?: FieldTypeMeta;
+  revalidateCell?: (row: VisibleRecord, fieldId: string) => void;
 };
 
 export function TextCellEditorAdapter(
-  props: CustomCellEditorProps<unknown, string> & TextCellEditorAdapterParams,
+  props: CustomCellEditorProps<VisibleRecord, string> & TextCellEditorAdapterParams,
 ): ReactElement {
   const startingValue = useRef(props.value).current;
   const draftChanged = useRef(false);
+  const fieldId = String(props.column.getColId());
+  const revalidate = () => {
+    if (props.data) props.revalidateCell?.(props.data, fieldId);
+  };
   // The grid can finish an edit before the input's blur handler runs.
-  useGridCellEditor({ isCancelAfterEnd: () => !draftChanged.current });
+  useGridCellEditor({
+    isCancelAfterEnd: () => {
+      if (draftChanged.current) return false;
+      revalidate();
+      return true;
+    },
+  });
   const originalText = startingValue == null ? "" : String(startingValue);
   const multiline = isMultilineText(originalText);
   // The textarea uses LF internally. Keep the original value if the draft
   // returns to the initial text, including stored CRLF and unset values.
   const initialValue = multiline ? originalText.replace(/\r\n?/gu, "\n") : originalText;
-  const fieldId = String(props.column.getColId());
   const context: EditorContext = {
     rowKey: rowKeyFromParams(props),
     fieldId,
@@ -45,7 +56,9 @@ export function TextCellEditorAdapter(
         const unchanged = next === initialValue;
         const storedBlank = typeof startingValue === "string" && startingValue.trim() === "";
         // A deliberate restore can clear an invalid mark. Blank text would clear the cell.
-        if (draftChanged.current && (!unchanged || !storedBlank)) {
+        if (!draftChanged.current) {
+          revalidate();
+        } else if (!unchanged || !storedBlank) {
           props.node.setDataValue(props.column, unchanged ? startingValue : next, "edit");
         }
         props.api.stopEditing(true);
