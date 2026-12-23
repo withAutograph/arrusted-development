@@ -83,6 +83,41 @@ describe("money editor defaults per row", () => {
     expect(shownUnit()).toEqual(["GBP", "yr"]);
   });
 
+  it("shows and preserves a stored currency outside the offered defaults", async () => {
+    const user = userEvent.setup();
+    const { setDataValue } = open({
+      type: "money_rate",
+      value: { amount: "90000", currency: "JPY", period: "annual" },
+    });
+    expect(shownUnit()).toEqual(["JPY", "yr"]);
+    const amount = screen.getByRole("textbox", { name: "Salary amount" });
+    await user.clear(amount);
+    await user.type(amount, "91000{Enter}");
+
+    expect(setDataValue).toHaveBeenCalledWith(
+      expect.anything(),
+      { type: "money_rate", value: { amount: "91000", currency: "JPY", period: "annual" } },
+      "edit",
+    );
+  });
+
+  it.each(["Enter", "Escape"])(
+    "does not write a stored rate on %s without a commit",
+    async (key) => {
+      const user = userEvent.setup();
+      const { setDataValue } = open({
+        type: "money_rate",
+        value: { amount: "90000", currency: "JPY", period: "annual" },
+      });
+      if (key === "Escape") {
+        await user.type(screen.getByRole("textbox", { name: "Salary amount" }), "1");
+      }
+
+      await user.keyboard(`{${key}}`);
+      expect(setDataValue).not.toHaveBeenCalled();
+    },
+  );
+
   it("without editor defaults, an empty value starts as it always has", () => {
     open(null);
     expect(shownUnit()).toEqual(["USD", "yr"]);

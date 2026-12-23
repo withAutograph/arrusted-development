@@ -6,7 +6,7 @@
 // dirty cells with their prior value and who staged them, and no row meta
 // strip appears.
 
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -168,6 +168,42 @@ describe("host-owned staging", () => {
       }),
     );
   });
+
+  it.each([
+    { commit: "Enter", refused: false },
+    { commit: "blur", refused: false },
+    { commit: "Enter", refused: true },
+  ])(
+    "keeps an outstanding host edit on untouched $commit (refused=$refused)",
+    async ({ commit, refused }) => {
+      let settle = () => {};
+      const staged = new Promise<void>((resolve) => (settle = resolve));
+      const sinks = { onStage: vi.fn(() => staged), onRevert: vi.fn() };
+      const grid = mount({ pending: [], sinks });
+      await waitFor(() => expect(cell("w-1", "name")).toHaveTextContent("North"));
+      act(() => {
+        grid.api().setFocusedCell(0, "name");
+        grid.api().startEditingCell({ rowIndex: 0, colKey: "name" });
+      });
+      const editor = await screen.findByRole("textbox", { name: "Name" });
+      act(() => {
+        const row = grid.api().getRowNode("w-1")!;
+        row.setDataValue("name", "East", "edit");
+        if (refused) row.setDataValue("name", "", "edit");
+      });
+      expect(editor).toHaveValue("North");
+      expect(grid.controller().invalidCellCount).toBe(refused ? 1 : 0);
+
+      if (commit === "Enter") await userEvent.setup().keyboard("{Enter}");
+      else fireEvent.blur(editor);
+
+      expect(sinks.onStage.mock.calls).toEqual([
+        [{ rowKey: "w-1", fieldId: "name", value: text("East") }],
+      ]);
+      expect(grid.controller().invalidCellCount).toBe(0);
+      await act(async () => settle());
+    },
+  );
 
   it("shows the host's pending set with its prior value and agent marker, and no meta strip", async () => {
     const sinks = { onStage: vi.fn(), onRevert: vi.fn() };

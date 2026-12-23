@@ -570,6 +570,27 @@ function useEditableRowVersionGridCore(
     [],
   );
 
+  const revalidateCell = useCallback(
+    (row: VisibleRecord, fieldId: FieldId) => {
+      if (invalidCells.get(`${row.record_id}::${fieldId}`)?.source !== "validator") return;
+      const value = getProjectedValue(row.record_id, fieldId);
+      if (requiredFieldIds.has(fieldId) && isEmptyPrimitive(fieldValuePrimitive(value))) return;
+      clearInvalidCellIfCurrentValueIsValid(
+        rowWithPendingValue(row, fieldId, value),
+        fieldId,
+        value,
+        validatorsRef.current?.get(fieldId),
+      );
+    },
+    [
+      clearInvalidCellIfCurrentValueIsValid,
+      getProjectedValue,
+      invalidCells,
+      requiredFieldIds,
+      rowWithPendingValue,
+    ],
+  );
+
   // Clearing a cell whose saved value is already empty is not a change: drop
   // any pending edit on it instead of staging a clear. Returns true when the
   // clear was absorbed this way. A staged new row has no saved row; its
@@ -1152,6 +1173,7 @@ function useEditableRowVersionGridCore(
       fieldValueGetter,
       fieldSetter,
       fieldSetterFromValue,
+      revalidateCell,
       dirtyCellClassRules,
       invalidCellClassRules,
       diffCellRenderer,
@@ -1163,6 +1185,7 @@ function useEditableRowVersionGridCore(
       fieldValueGetter,
       fieldSetter,
       fieldSetterFromValue,
+      revalidateCell,
       dirtyCellClassRules,
       invalidCellClassRules,
       diffCellRenderer,
