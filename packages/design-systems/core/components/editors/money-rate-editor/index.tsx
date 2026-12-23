@@ -62,9 +62,13 @@ function MoneyRateEditorComponent(props: MoneyRateEditorProps) {
     initialValue.currency,
   );
 
-  const currencyOptions = (context.fieldType.currencyOptions ?? DEFAULT_CURRENCIES).map(
-    (value) => ({ value, label: value }),
-  );
+  const configuredCurrencies = context.fieldType.currencyOptions ?? DEFAULT_CURRENCIES;
+  // A controlled select would display its first option if the stored code
+  // were absent, even though edits would still commit in the stored currency.
+  const currencies = configuredCurrencies.includes(initialValue.currency)
+    ? configuredCurrencies
+    : [initialValue.currency, ...configuredCurrencies];
+  const currencyOptions = currencies.map((value) => ({ value, label: value }));
   const periodOptions = (context.fieldType.periodOptions ?? DEFAULT_PERIODS).flatMap((value) =>
     isMoneyRatePeriod(value) ? [{ value, label: PERIOD_LABEL[value] }] : [],
   );
