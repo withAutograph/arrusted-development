@@ -173,6 +173,12 @@ export async function installGeneratedAppRuntime(input: {
 /** Compatibility name for explicit app-base installation. */
 export const installGeneratedAppProductionTargets = installGeneratedAppRuntime;
 
+function tenantOverlayInstallError(customerId: string): Error {
+  return new Error(
+    `Tenant ${JSON.stringify(customerId)} has an active tenant schema overlay. Arrusted 0.3 cannot install a release over tenant schema edits. Preserve the current database and verify a backup before recovery.`,
+  );
+}
+
 async function installGeneratedAppRelease(
   input: GeneratedAppScope & { databaseUrl: string; releaseDirectory: string; sourceCue?: string },
   includeDemoSeeds: boolean,
@@ -203,15 +209,29 @@ async function installGeneratedAppRelease(
     suppliedTransitionContract ?? JSON.parse(transitionBytes.toString("utf8"));
   const sqlManifest = JSON.parse(sqlManifestBytes.toString("utf8")) as { checksum: string };
   const schemaArtifactHash = manifest.hashes.schema!;
-  const transactionalBundle = customerIds ? stripBundleTransactionBoundary(bundle) : bundle;
+  const transactionalBundle = stripBundleTransactionBoundary(bundle);
   const pool = suppliedClient
     ? undefined
     : new Pool({ connectionString: input.databaseUrl, max: 1 });
   let client: PoolClient | undefined;
   try {
     client = suppliedClient ?? (await pool!.connect());
-    if (customerIds && !suppliedClient) await client.query("BEGIN");
-    // Keep the checked bundle, preparation, and activation atomic for explicit targets.
+    if (!suppliedClient) await client.query("BEGIN");
+    if (!customerIds) {
+      const { rows } = await client.query<{ installed: boolean }>(
+        "select to_regclass('schema_revision') is not null as installed",
+      );
+      if (rows[0]?.installed) {
+        const overlay = await client.query(
+          `select 1 from schema_revision
+            where app_id = $1 and customer_id = $2 and activated_at is not null
+              and customer_overlay <> '{}'::jsonb`,
+          [input.appId, input.customerId],
+        );
+        if (overlay.rows.length > 0) throw tenantOverlayInstallError(input.customerId);
+      }
+    }
+    // Keep the checked bundle, preparation and activation in the same transaction.
     await client.query(transactionalBundle);
     const targets: Array<{
       customer_id: string;
@@ -235,10 +255,17 @@ async function installGeneratedAppRelease(
             )
           ).rows[0]?.hash;
       if (!schemaHash) throw new Error("Generated schema hash is unavailable");
-      const active = await client.query<{ effective_artifact_hash: string }>(
-        "select sir.effective_artifact_hash from schema_revision sr join schema_installation_revision sir on sir.schema_revision_id = sr.id where sr.app_id = $1 and sr.customer_id = $2 and sr.activated_at is not null",
+      const active = await client.query<{
+        effective_artifact_hash: string | null;
+        has_customer_overlay: boolean;
+      }>(
+        `select sir.effective_artifact_hash, sr.customer_overlay <> '{}'::jsonb as has_customer_overlay
+           from schema_revision sr
+           left join schema_installation_revision sir on sir.schema_revision_id = sr.id
+          where sr.app_id = $1 and sr.customer_id = $2 and sr.activated_at is not null`,
         [input.appId, customerId],
       );
+      if (active.rows[0]?.has_customer_overlay) throw tenantOverlayInstallError(customerId);
       const expectedActiveEffectiveHash = active.rows[0]?.effective_artifact_hash ?? null;
       const request = {
         app_id: input.appId,
@@ -280,11 +307,13 @@ async function installGeneratedAppRelease(
         // A checked release already activated for this local database is setup's
         // idempotent success case; it must not be prepared or seeded again.
         if (error instanceof Error && error.message.includes("revision_already_active")) {
-          if (!customerIds)
+          if (!customerIds) {
+            await client.query("COMMIT");
             return {
               releaseId: manifest.schema_version,
               artifactHash: hashValue(schemaArtifactHash),
             };
+          }
         } else throw error;
       }
       // A replayed active target retains its original CAS expectation. Reading
@@ -312,10 +341,10 @@ async function installGeneratedAppRelease(
       base_artifact_hash: hashValue(schemaArtifactHash),
       targets,
     });
-    if (customerIds && !suppliedClient) await client.query("COMMIT");
+    if (!suppliedClient) await client.query("COMMIT");
     return { releaseId: manifest.schema_version, artifactHash: hashValue(schemaArtifactHash) };
   } catch (error) {
-    if (customerIds && client && !suppliedClient) await client.query("ROLLBACK").catch(() => {});
+    if (client && !suppliedClient) await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
     if (!suppliedClient) client?.release();

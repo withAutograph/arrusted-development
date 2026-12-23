@@ -30,6 +30,12 @@ single tenant, or `setupGeneratedAppLocal` for local demo seeds.
 migration and restore-point workflow. Callers need the applicable environment
 authorization to install a release.
 
+The checked installer and local demo setup refuse to install a release if the
+target has an active runtime tenant schema overlay in Arrusted 0.3. Keep that
+database intact and verify a backup before planning recovery. The CLI also stops
+when its applied release and the active tenant revision differ, including during
+undo.
+
 The application CUE schema generates its data-access interface. Server-only app data modules import from `@/schema`; Next Server Components
 consume their authorized presentation results. Apps explicitly export browser mutations
 from ordinary Server Action modules. Business workflows compose generated data operations.
@@ -343,8 +349,11 @@ server and agent callers; the generated typed client does not yet expose them.
 For instant per-cell previews over staged values, use the TypeScript evaluator
 in `packages/engines/derived-expression`, which follows the kernel's rules
 exactly but never replaces kernel values.
-Schema changes require regenerated bindings; dynamic schema administration is
-not silently folded into CRUD.
+For schema changes in 0.3, edit the app's CUE and run `arrusted migrate`. The
+generated `helpers.schemaAdmin.dryRunTenantSchemaRevision` can describe a
+proposed runtime edit, but `commitTenantSchemaRevision` refuses before issuing a
+mutation. An existing runtime tenant revision can also prevent Canvas and
+connected work sessions from opening or saving.
 
 ### Writes and lifecycle
 

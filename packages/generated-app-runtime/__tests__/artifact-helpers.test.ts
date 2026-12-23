@@ -94,7 +94,7 @@ test("artifact helpers retain test-owned artifact IDs", () => {
   });
 });
 
-test("schema-admin builders preserve the generated SQL function and request", () => {
+test("schema-admin helpers allow a dry run and refuse to build a commit request", () => {
   const request = {
     customer_id: "tenant",
     actor_id: "admin",
@@ -108,8 +108,8 @@ test("schema-admin builders preserve the generated SQL function and request", ()
     function: "kernel_dry_run_tenant_schema_revision",
     request: { ...request, app_id: "fixture-vendor" },
   });
-  expect(vendor.schemaAdmin.commitTenantSchemaRevision(request).function).toBe(
-    "kernel_commit_tenant_schema_revision",
+  expect(() => vendor.schemaAdmin.commitTenantSchemaRevision(request)).toThrow(
+    "Edit the app's CUE schema and run arrusted migrate.",
   );
   expect(() => vendor.schemaRevisionId("0")).toThrow(TypeError);
 });

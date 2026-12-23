@@ -566,12 +566,14 @@ fn generated_form_error_guidance_covers_handled_runtime_failures() {
 }
 
 #[test]
-fn schema_admin_guidance_qualifies_both_supported_builders() {
+fn schema_admin_guidance_explains_the_dry_run_and_commit_boundary() {
     let generated = data_plane::compile(&fixture()).unwrap();
     let documentation = generated["documentation"].as_str().unwrap();
     assert!(documentation.contains("`helpers.schemaAdmin.dryRunTenantSchemaRevision(input)`"));
     assert!(documentation.contains("`helpers.schemaAdmin.commitTenantSchemaRevision(input)`"));
-    assert!(!documentation.contains("and `commitTenantSchemaRevision(input)`"));
+    assert!(documentation.contains(
+        "Arrusted 0.3 refuses `helpers.schemaAdmin.commitTenantSchemaRevision(input)` before it builds a mutation request."
+    ));
 }
 
 #[test]

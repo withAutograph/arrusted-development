@@ -190,11 +190,10 @@ export function createArtifactHelpers<const D extends Artifact>(definition: D) {
           request: { ...request, app_id: definition.appId },
         };
       },
-      commitTenantSchemaRevision(request: TenantSchemaRequest) {
-        return {
-          function: "kernel_commit_tenant_schema_revision" as const,
-          request: { ...request, app_id: definition.appId },
-        };
+      commitTenantSchemaRevision(_request: TenantSchemaRequest): never {
+        throw new Error(
+          "Arrusted 0.3 does not support committing runtime tenant schema edits. Edit the app's CUE schema and run arrusted migrate.",
+        );
       },
     },
   };
