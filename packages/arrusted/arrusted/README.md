@@ -657,6 +657,9 @@ Existing accounts, passwords and memberships stay in place, so nobody needs to b
   new revision and can conflict even with the original UUID. If you cannot
   recover the receipt, verify whether the original write committed. Never
   retry an unresolved create with a fresh key.
+- Check any record rules edited or removed under 0.2. The first 0.3 migration
+  reconciles the database checks with the current schema. A tighter rule
+  must also accept historical versions or the migration rolls back.
 - Replace `installGeneratedAppProduction({ customerId, ...options })` from
   `arrusted/server` with `installGeneratedAppRuntime({ customerIds: [customerId], ...options })`.
   Pass every tenant in the installation's scope when they share an app and

@@ -237,8 +237,15 @@ async function installGeneratedAppRelease(
         if (overlay.rows.length > 0) throw tenantOverlayInstallError(customerId);
       }
     }
-    // Keep the checked bundle, preparation and activation in the same transaction.
+    if (customerIds) {
+      // The compiled customer can be a template. Only the actual activation
+      // targets participate in this transaction's shared check changes.
+      await client.query("select set_config('kernel.install_customers', $1, true)", [
+        JSON.stringify(customerIds),
+      ]);
+    }
     await client.query(transactionalBundle);
+    if (customerIds) await client.query("set local kernel.install_customers to default");
     const targets: Array<{
       customer_id: string;
       schema_revision_id: number;

@@ -1,5 +1,18 @@
 # SQL Schema Compiler And Generated Runtime
 
+## Changing record rules
+
+Edit authoritative checks in CUE, then run `bunx arrusted compile && bunx arrusted migrate`.
+A stricter check must accept existing data before the migration can succeed.
+Validation includes historical versions. If an older version conflicts with
+the new rule, editing the current version alone will not resolve it. Revise
+the rule to accommodate the stored history before retrying.
+
+The packaged application uses a dedicated database. The compiler owns its
+generated constraint names, including the ones recorded in earlier release
+catalogs. Do not reuse those names for custom SQL checks or replace generated
+checks by hand. Other constraints on the same table keep their own names.
+
 ## Current-state build, multi-app isolation, and field identity
 
 Applications compile their current `schema/*.cue` files with

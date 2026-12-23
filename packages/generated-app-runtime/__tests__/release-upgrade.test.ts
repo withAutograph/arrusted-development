@@ -70,8 +70,12 @@ manifest: #AppManifest & {
     extensions: {typed_custom_fields: true}
     fields: [
       {id: "title", label: "Title", type: "text", required: true},
-      ${version === "upgrade-v2" ? '{id: "review_note", label: "Review note", type: "text"},' : ""}
+      ${version !== "upgrade-v1" ? '{id: "review_note", label: "Review note", type: "text"},' : ""}
     ]
+  }]
+  constraints: [{
+    id: "title_length", model: "item", label: "Title length", authority: "authoritative"
+    expression: {type: "text_length", field: "title", max: ${version === "upgrade-v3" ? 100 : 150}}
   }]
 }
 `,
@@ -522,5 +526,26 @@ test("recovers a failed atomic upgrade without losing either tenant's active pre
     } finally {
       await runtime.close();
     }
+  }
+  // Keep the rule change separate from the additive v2 rollout. The
+  // compiled template does not identify either actual tenant.
+  const v3 = compileFixture("upgrade-v3", [path.join(v2Release, "app-artifact.json")]);
+  const upgradeRules = (customerIds: string[]) =>
+    installGeneratedAppRuntime({
+      appId,
+      customerIds,
+      databaseUrl: url.toString(),
+      releaseDirectory: v3.directory,
+    });
+  await expect(upgradeRules([tenants[0]!])).rejects.toThrow("coordinated schema migration");
+  await upgradeRules(tenants);
+  const db = new Pool({ connectionString: url.toString() });
+  try {
+    const check = await db.query(
+      "select pg_get_constraintdef(oid) as rule from pg_constraint where conrelid='item_version'::regclass and conname='item_version_title_length_constraint_check'",
+    );
+    expect(check.rows).toEqual([{ rule: expect.stringContaining("100") }]);
+  } finally {
+    await db.end();
   }
 }, 120000);
