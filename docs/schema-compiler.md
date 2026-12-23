@@ -4,7 +4,9 @@
 
 Edit authoritative checks in CUE, then run `bunx arrusted compile && bunx arrusted migrate`.
 A stricter check must accept existing data before the migration can succeed.
-Fix any incompatible data under the previous release and retry the migration.
+Validation includes historical versions. If an older version conflicts with
+the new rule, editing the current version alone will not resolve it. Revise
+the rule to accommodate the stored history before retrying.
 
 The packaged application uses a dedicated database. The compiler owns its
 generated constraint names, including the ones recorded in earlier release

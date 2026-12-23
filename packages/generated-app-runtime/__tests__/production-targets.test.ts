@@ -7,14 +7,23 @@ import { afterAll, beforeAll, expect, test } from "vite-plus/test";
 import { Pool } from "pg";
 import { buildGeneratedRelease } from "../../../.config/mise/scripts/repository/compile-test-fixture";
 
-import { generatedAppLocalDatabaseUrl, installGeneratedAppProductionTargets } from "../server";
+import {
+  generatedAppLocalDatabaseUrl,
+  installGeneratedAppProductionTargets,
+  setupGeneratedAppLocal,
+} from "../server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const appId = "production-targets-fixture";
 const directory = mkdtempSync(path.join(tmpdir(), "production-targets-fixture-"));
 let releaseDirectory: string;
 const suffix = randomBytes(8).toString("hex");
-const databases = [`target_batch_${suffix}`, `target_one_${suffix}`, `target_fail_${suffix}`];
+const databases = [
+  `target_batch_${suffix}`,
+  `target_one_${suffix}`,
+  `target_fail_${suffix}`,
+  `target_local_${suffix}`,
+];
 const clusterUrl = new URL(
   process.env.DATA_PLANE_PROOF_DATABASE_URL ??
     generatedAppLocalDatabaseUrl({ root, appId: "production-targets-proof" }),
@@ -53,6 +62,7 @@ beforeAll(async () => {
     `package schema
 manifest: #AppManifest & {
  app_id: "${appId}", customer_id: "fixture-template", version: "targets-v1"
+ constraints: [{id:"short",model:"item",label:"Short",authority:"authoritative",expression:{type:"text_length",field:"name",max:20}}]
  models: [{id:"item",kind:"entity",label:"Item",fields:[{id:"name",label:"Name",type:"text"}]}]
 }
 `,
@@ -89,6 +99,45 @@ afterAll(async () => {
   }
   if (failures.length) throw new AggregateError(failures, "Target fixture cleanup failed");
 });
+
+test("a failed local upgrade preserves the active record check", async () => {
+  const input = { ...options(databases[3]!), customerId: "fixture-template" };
+  await setupGeneratedAppLocal(input);
+  await setupGeneratedAppLocal(input);
+  const cue = path.join(directory, "retired.cue");
+  writeFileSync(
+    cue,
+    readFileSync(path.join(directory, "fixture.cue"), "utf8")
+      .replace("targets-v1", "targets-v2")
+      .replace(/^ constraints: .*$/m, ""),
+  );
+  const next = buildGeneratedRelease(
+    appId,
+    directory,
+    ["packages/schema-compiler/cue/app-manifest.cue", path.relative(root, cue)],
+    root,
+    process.env,
+    [path.join(releaseDirectory, "app-artifact.json")],
+  );
+  const pool = new Pool({ connectionString: input.databaseUrl });
+  try {
+    await pool.query(`
+      create function reject_local_activation() returns trigger language plpgsql as $$
+      begin raise exception 'Reject local activation'; end $$;
+      create trigger reject_local_activation before update of activated_at on schema_revision
+        for each row execute function reject_local_activation();
+    `);
+    await expect(
+      setupGeneratedAppLocal({ ...input, releaseDirectory: next.directory }),
+    ).rejects.toThrow("activation_failed");
+    const check = await pool.query(
+      "select convalidated from pg_constraint where conrelid='item_version'::regclass and conname='item_version_short_constraint_check'",
+    );
+    expect(check.rows).toEqual([{ convalidated: true }]);
+  } finally {
+    await pool.end();
+  }
+}, 120000);
 
 test("a second-target preparation failure rolls back the first target and supports a clean retry", async () => {
   const input = { ...options(databases[2]!), customerIds: ["qa-a", "qa-b"] };

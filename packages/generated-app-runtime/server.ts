@@ -203,15 +203,15 @@ async function installGeneratedAppRelease(
     suppliedTransitionContract ?? JSON.parse(transitionBytes.toString("utf8"));
   const sqlManifest = JSON.parse(sqlManifestBytes.toString("utf8")) as { checksum: string };
   const schemaArtifactHash = manifest.hashes.schema!;
-  const transactionalBundle = customerIds ? stripBundleTransactionBoundary(bundle) : bundle;
+  const transactionalBundle = stripBundleTransactionBoundary(bundle);
   const pool = suppliedClient
     ? undefined
     : new Pool({ connectionString: input.databaseUrl, max: 1 });
   let client: PoolClient | undefined;
   try {
     client = suppliedClient ?? (await pool!.connect());
-    if (customerIds && !suppliedClient) await client.query("BEGIN");
-    // Keep the checked bundle, preparation, and activation atomic for explicit targets.
+    if (!suppliedClient) await client.query("BEGIN");
+    // Keep check replacements and retirements atomic through activation.
     if (customerIds) {
       // The compiled customer can be a template. Only the actual activation
       // targets participate in this transaction's shared check changes.
@@ -288,11 +288,13 @@ async function installGeneratedAppRelease(
         // A checked release already activated for this local database is setup's
         // idempotent success case; it must not be prepared or seeded again.
         if (error instanceof Error && error.message.includes("revision_already_active")) {
-          if (!customerIds)
+          if (!customerIds) {
+            if (!suppliedClient) await client.query("COMMIT");
             return {
               releaseId: manifest.schema_version,
               artifactHash: hashValue(schemaArtifactHash),
             };
+          }
         } else throw error;
       }
       // A replayed active target retains its original CAS expectation. Reading
@@ -320,10 +322,10 @@ async function installGeneratedAppRelease(
       base_artifact_hash: hashValue(schemaArtifactHash),
       targets,
     });
-    if (customerIds && !suppliedClient) await client.query("COMMIT");
+    if (!suppliedClient) await client.query("COMMIT");
     return { releaseId: manifest.schema_version, artifactHash: hashValue(schemaArtifactHash) };
   } catch (error) {
-    if (customerIds && client && !suppliedClient) await client.query("ROLLBACK").catch(() => {});
+    if (client && !suppliedClient) await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
     if (!suppliedClient) client?.release();
