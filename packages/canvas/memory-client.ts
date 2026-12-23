@@ -73,6 +73,8 @@ type ChangeSet = {
   source_kind: string;
   source_ref: string | null;
   status: CanvasDraftStatus;
+  /** Revert changes the version stage while keeping this publication in activity. */
+  reverted?: true;
   notes: string | null;
   discard_reason?: string | null;
   created_at: string;
@@ -1524,29 +1526,32 @@ export function createMemoryCanvasClient(options: {
       at(restored.model_id, restored.record_id).restored = true;
     return [...byRecord.values()];
   };
-  const diff = (set: ChangeSet): ChangeSetDiff => ({
-    change_set_id: set.id,
-    source_change_set_id: set.id,
-    records: touched(set).map((entry) => ({
-      model_id: entry.model_id,
-      record_id: entry.record_id,
-      version_id: crypto.randomUUID(),
+  const diff = (set: ChangeSet): ChangeSetDiff => {
+    const sourceId = set.source_kind === "revert" ? Number(set.source_ref) : set.id;
+    return {
       change_set_id: set.id,
-      stage: set.status,
-      effective_start: set.as_of,
-      effective_end: null,
-      before_tombstones_record: entry.restored,
-      after_tombstones_record: entry.deleted,
-      before_untombstones_record: false,
-      after_untombstones_record: false,
-      fields: entry.fields.map((field) => ({
-        field_id: field.field_id,
-        before: field.before as never,
-        after: field.after as never,
+      source_change_set_id: sourceId,
+      records: touched(set).map((entry) => ({
+        model_id: entry.model_id,
+        record_id: entry.record_id,
+        version_id: crypto.randomUUID(),
+        change_set_id: sourceId,
+        stage: set.reverted || sourceId !== set.id ? "reverted" : set.status,
+        effective_start: set.as_of,
+        effective_end: null,
+        before_tombstones_record: entry.restored,
+        after_tombstones_record: entry.deleted,
+        before_untombstones_record: false,
+        after_untombstones_record: false,
+        fields: entry.fields.map((field) => ({
+          field_id: field.field_id,
+          before: field.before as never,
+          after: field.after as never,
+        })),
+        custom_fields: [],
       })),
-      custom_fields: [],
-    })),
-  });
+    };
+  };
   const newest = (a: ChangeSet, b: ChangeSet) => b.id - a.id;
   const kernel: KernelClient = {
     async getJson<T>(path: string): Promise<T> {
@@ -1617,6 +1622,9 @@ export function createMemoryCanvasClient(options: {
         case "/api/revert": {
           const set = changeSet(body);
           if (set.status !== "mainline") fail("contract_validation_failed", "not published");
+          if (set.source_kind === "revert")
+            fail("revert_conflict", "change set is itself a revert");
+          if (set.reverted) fail("already_reverted", "change set has already been reverted");
           changeSetSeq += 1;
           const revert: ChangeSet = {
             ...structuredClone(set),
@@ -1655,6 +1663,7 @@ export function createMemoryCanvasClient(options: {
           };
           changeSets.set(revert.id, revert);
           apply(revert, "after");
+          set.reverted = true;
           notifyData();
           return { ok: true } as T;
         }

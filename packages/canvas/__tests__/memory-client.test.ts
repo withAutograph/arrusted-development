@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import type { ChangeSetDiff } from "@contracts";
 import { kernelErrorCode } from "../client";
 import { guard, ids, memory, money, num, text, edit } from "./fixture";
 
@@ -706,6 +707,36 @@ describe("memory client: data over the session", () => {
     await kernel.postJson("/api/revert", { change_set_id: over });
     expect(await scoreOf("Cy")).toBe(before);
     expect(await names()).toEqual(["Ada", "Bo", "Cy"]);
+  });
+
+  test("a revert preserves both activity entries and points both diffs at the reverted rows", async () => {
+    const m = memory({ drafts: true });
+    const { kernel } = m.client.drafts!;
+    const original = m.seedDraft({ actorId: "ravi", changes: [score(ids.ada, "7")] });
+    const readDiff = (id: number) =>
+      kernel.postJson<ChangeSetDiff>("/api/diff", { change_set_id: id });
+    const revert = (id: number) => kernel.postJson("/api/revert", { change_set_id: id });
+    await kernel.postJson("/api/draft/approve", { change_set_id: original });
+    expect((await readDiff(original)).records[0]?.stage).toBe("mainline");
+    await revert(original);
+
+    const activity = () => kernel.postJson<{ change_set_id: number }[]>("/api/activity", {});
+    const [reversal] = await activity();
+    const reversalId = reversal!.change_set_id;
+    expect(reversalId).not.toBe(original);
+    expect(await readDiff(original)).toMatchObject({
+      change_set_id: original,
+      source_change_set_id: original,
+      records: [{ change_set_id: original, stage: "reverted", fields: [{ after: num("7") }] }],
+    });
+    expect(await readDiff(reversalId)).toMatchObject({
+      change_set_id: reversalId,
+      source_change_set_id: original,
+      records: [{ change_set_id: original, stage: "reverted", fields: [{ before: num("7") }] }],
+    });
+    expect(await code(revert(original))).toBe("already_reverted");
+    expect(await code(revert(reversalId))).toBe("revert_conflict");
+    expect((await activity()).map((entry) => entry.change_set_id)).toEqual([reversalId, original]);
   });
 
   test("aggregate counts and sums by group, keeping money per currency and period", async () => {
