@@ -2,7 +2,7 @@ import { KernelFailure } from "arrusted/server";
 import { expect, test, vi } from "vitest";
 import { fakeContext } from "../../../packages/work-session-tools/__tests__/fixture";
 import { withActionData } from "../../app/data/canvas";
-import { saveRecords } from "./actions";
+import { previewMappedCsvRecords, previewRecords, saveRecords } from "./actions";
 
 vi.mock("../../app/data/canvas", async () => ({
   definition: (await import("../../../packages/work-session-tools/__tests__/fixture")).definition,
@@ -16,10 +16,10 @@ const proposal = {
   rows: [{ values: { owner: "Jane" } }],
 };
 
-function failApply(error: Error) {
+function failApply(error: Error, expectedOperation = "kernel_apply_change_set") {
   const { context } = fakeContext(({ operation }) => {
     if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
-    expect(operation).toBe("kernel_apply_change_set");
+    expect(operation).toBe(expectedOperation);
     return error;
   });
   vi.mocked(withActionData).mockImplementationOnce((run) =>
@@ -61,6 +61,65 @@ test.each([
   const result = await saveRecords(proposal, "mainline", "12");
   expect(result).toEqual({ error: expect.stringContaining(guidance) });
   expect(JSON.stringify(result)).not.toContain("Private database");
+});
+
+test("Save names the columns in a composite unique conflict without exposing the values", async () => {
+  const code = "unique_field_conflict";
+  failApply(
+    new KernelFailure({
+      code,
+      message: "Private database message",
+      details: [
+        { code, path: "model", message: "item" },
+        { code, path: "field", message: "owner" },
+        { code, path: "field", message: "score" },
+        { code, path: "field", message: "private_identifier" },
+        { code, path: "value", message: "Private submitted value" },
+      ],
+    }),
+  );
+
+  const result = await saveRecords(proposal, "mainline", "12");
+  expect(result).toEqual({ error: expect.stringContaining("Owner, Score") });
+  expect(JSON.stringify(result)).not.toMatch(/Private|private_identifier/u);
+});
+
+test.each([
+  ["record", () => previewRecords(proposal, "mainline")],
+  [
+    "CSV",
+    () =>
+      previewMappedCsvRecords({
+        mapping: { model: "item", columns: { Owner: "owner" } },
+        rows: [{ Owner: "Jane" }],
+        asOf: proposal.asOf,
+        mode: "mainline",
+      }),
+  ],
+] as const)("%s preview uses known field labels from validation paths", async (_kind, preview) => {
+  failApply(
+    new KernelFailure({
+      code: "contract_validation_failed",
+      message: "Private database message",
+      details: [
+        {
+          code: "required_field_missing",
+          path: "writes[0].values.owner",
+          message: "Private validation detail",
+        },
+        {
+          code: "unknown_write_field",
+          path: "writes[0].values.private_identifier",
+          message: "Private input",
+        },
+      ],
+    }),
+    "kernel_validate_change_set_dry_run",
+  );
+
+  const result = await preview();
+  expect(result).toMatchObject({ error: expect.stringContaining("Owner") });
+  expect(JSON.stringify(result)).not.toMatch(/Private|private_identifier/u);
 });
 
 test.each([
