@@ -609,6 +609,12 @@ for the measured difference between text and numeric match keys.
   database. The v1 `ProtectedInstallationAuthority` type and `authority`
   option have been removed. Use `arrusted migrate` for the supported CLI
   workflow, which creates a restore point and validates the installation.
+- **Runtime tenant schema edits.** Use CUE and `arrusted compile && arrusted migrate` for schema
+  changes in 0.3. Generated schema-admin helpers can build dry-run requests and
+  refuse commit requests. An active tenant overlay blocks release installation
+  and can prevent Canvas and connected work sessions from opening or saving.
+  If a tenant already has an overlay, preserve the current database and verify
+  a backup before planning recovery.
 - **Retired `queryVisibleSql` / arbitrary SQL workbench:** `QueryVisibleSql` and the `kernel_query_visible_sql` / `kernel_prepare_visible_query` SQL functions have been removed. Use typed reads on `createDataClient()` (`list`, `get`, `count`, `aggregate`, `history`) backed by `kernel_data_query`.
 - For app-managed Canvas setup, use `createCanvasAgentSession` and
   `createCanvasPerson` from `arrusted/canvas/server`. The former names

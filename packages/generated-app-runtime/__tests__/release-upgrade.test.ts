@@ -12,6 +12,7 @@ import {
   createGeneratedAppRuntime,
   generatedAppLocalDatabaseUrl,
   installGeneratedAppRuntime,
+  setupGeneratedAppLocal,
 } from "../server";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -66,6 +67,7 @@ manifest: #AppManifest & {
   label: "Release upgrade fixture"
   models: [{
     id: "item", kind: "entity", label: "Item"
+    extensions: {typed_custom_fields: true}
     fields: [
       {id: "title", label: "Title", type: "text", required: true},
       ${version === "upgrade-v2" ? '{id: "review_note", label: "Review note", type: "text"},' : ""}
@@ -176,6 +178,125 @@ afterAll(async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test.each(["operator", "local"] as const)(
+  "the %s installer preserves an active tenant overlay",
+  async (mode) => {
+    const overlayDatabase = `tenant_overlay_${randomUUID().replaceAll("-", "")}`;
+    const overlayUrl = new URL(url);
+    overlayUrl.pathname = `/${overlayDatabase}`;
+    const databaseUrl = overlayUrl.toString();
+    await admin.query(`create database "${overlayDatabase}"`);
+    const installed = new Pool({ connectionString: databaseUrl });
+    let client: PoolClient | undefined;
+    try {
+      const customerId = "fixture-template";
+      const install = (releaseDirectory: string) =>
+        mode === "local"
+          ? setupGeneratedAppLocal({ appId, customerId, databaseUrl, releaseDirectory })
+          : installGeneratedAppRuntime({
+              appId,
+              customerIds: [customerId],
+              databaseUrl,
+              releaseDirectory,
+            });
+      await install(v1Release);
+      await install(v1Release);
+      const roles = (
+        await installed.query<{ name: string }>(
+          "select kernel_installer_capability_role(capability) as name from unnest(array['query','runtime','schema_admin','execution_owner']) capability",
+        )
+      ).rows.map(({ name }) => name);
+      capabilityRoles.push(...roles);
+
+      const connection = await installed.connect();
+      client = connection;
+      const actorId = "upgrade-schema-admin";
+      const principal = (
+        await connection.query<{ principal: string }>("select session_user principal")
+      ).rows[0]!.principal;
+      await roleFixture!.grantRuntime(installed, roles[2]!, principal);
+      const binding = await connection.query(
+        "select kernel_bind_principal_scope($1::jsonb) result",
+        [
+          {
+            app_id: appId,
+            customer_id: customerId,
+            principal_name: principal,
+            capability: "schema_admin",
+            actor_id: actorId,
+          },
+        ],
+      );
+      expect(binding.rows[0].result.ok).toBe(true);
+      await connection.query("select set_config('kernel.actor_id', $1, false)", [actorId]);
+      const activeRevision = () =>
+        connection.query<{
+          id: string;
+          effective_artifact_hash: string;
+          customer_overlay: unknown;
+        }>(
+          `select sr.id, sir.effective_artifact_hash, sr.customer_overlay
+           from schema_revision sr
+           join schema_installation_revision sir on sir.schema_revision_id = sr.id
+          where sr.app_id = $1 and sr.customer_id = $2 and sr.activated_at is not null`,
+          [appId, customerId],
+        );
+      const before = (await activeRevision()).rows[0]!;
+      const committed = await connection.query(
+        "select kernel_commit_tenant_schema_revision($1::jsonb) result",
+        [
+          {
+            app_id: appId,
+            customer_id: customerId,
+            actor_id: actorId,
+            expected_revision_id: before.id,
+            expected_effective_hash: before.effective_artifact_hash,
+            reason: "Fixture tenant field",
+            idempotency_key: randomUUID(),
+            operations: [
+              {
+                type: "create_custom_field",
+                definition: {
+                  id: "item_local_tag",
+                  model_id: "item",
+                  field_id: "local_tag",
+                  label: "Local tag",
+                  type: "text",
+                },
+              },
+            ],
+          },
+        ],
+      );
+      expect(committed.rows[0].result).toMatchObject({ ok: true });
+      const overlayRevision = (await activeRevision()).rows[0]!;
+      expect(overlayRevision.id).not.toBe(before.id);
+      expect(overlayRevision.customer_overlay).toHaveProperty("tenant_schema");
+
+      const installState = () =>
+        connection.query(`
+        select (select jsonb_agg(sr order by id) from schema_revision sr) revisions,
+               (select jsonb_agg(sir order by schema_revision_id) from schema_installation_revision sir) installations,
+               (select jsonb_agg(src order by schema_version) from schema_constraint_identity_source src) compiler_catalog
+      `);
+      const beforeRefusal = (await installState()).rows;
+      await expect(install(v1Release)).rejects.toThrow(
+        `Tenant "${customerId}" has an active tenant schema overlay.`,
+      );
+      await expect(install(v2Release)).rejects.toThrow(
+        `Tenant "${customerId}" has an active tenant schema overlay.`,
+      );
+      expect((await installState()).rows).toEqual(beforeRefusal);
+      expect((await activeRevision()).rows).toEqual([overlayRevision]);
+    } finally {
+      client?.release();
+      await installed.end();
+      await admin.query(`drop database "${overlayDatabase}"`);
+    }
+  },
+  120000,
+);
 
 test("recovers a failed atomic upgrade without losing either tenant's active predecessor or its records", async () => {
   const installed = new Pool({ connectionString: url.toString() });
