@@ -40,11 +40,39 @@ test("Save reports a definitive rejection when the request ID belongs to a diffe
   });
 });
 
-test("Save lets unexpected transport failures reach the caller", async () => {
-  const error = new Error("Connection closed before receiving the save response");
+test.each([
+  ["constraint_violation", "violates an app rule"],
+  ["contract_validation_failed", "missing or invalid record values"],
+  ["immutable_field", "cannot be changed after creation"],
+  ["lookup_alias_reserved", "lookup alias is reserved"],
+  ["record_key_conflict", "record identifier is already in use"],
+  ["unique_field_conflict", "unique value is already in use"],
+  ["stale_schema_revision", "record schema changed"],
+  ["timeline_conflict", "conflicts with the record history"],
+])("Save returns corrective guidance for %s", async (code, guidance) => {
+  failApply(
+    new KernelFailure({
+      code,
+      message: "Private database message",
+      details: [{ code, path: "value", message: "Private database detail" }],
+    }),
+  );
+
+  const result = await saveRecords(proposal, "mainline", "12");
+  expect(result).toEqual({ error: expect.stringContaining(guidance) });
+  expect(JSON.stringify(result)).not.toContain("Private database");
+});
+
+test.each([
+  new Error("Connection closed before receiving the save response"),
+  new KernelFailure({ code: "database_error", message: "Private database message" }),
+])("Save leaves an unconfirmed outcome as a rejection with safe copy", async (error) => {
   failApply(error);
 
-  await expect(saveRecords(proposal, "draft", "12")).rejects.toBe(error);
+  await expect(saveRecords(proposal, "draft", "12")).rejects.toMatchObject({
+    message: "Could not confirm the save.",
+    cause: error,
+  });
 });
 
 test.each(["draft", "mainline"] as const)("a stale %s save is a known refusal", async (mode) => {
