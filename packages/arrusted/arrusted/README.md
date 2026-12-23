@@ -14,7 +14,7 @@ You need
 - `pg_dump` on your PATH for local restore points, at least as new as your server. Undo also needs `psql` and `pg_restore`.
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Start a new app with one command.
+Once 0.3.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
 bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
@@ -111,9 +111,9 @@ bun run people add <owner-email> --org <app-id> --role approver
 bun run dev
 ```
 
-1. Open the credential file. The command prints its path, which is `.local/credentials/public--<owner-email>.txt` inside the app. If you set `AUTH_SCHEMA`, its name replaces `public`.
+1. Open the temporary password file at the path printed by `people add`.
 2. Go to `http://localhost:3000/auth/sign-in` and sign in with that email and the temporary password. The account already exists, so skip **Create an account**.
-3. To choose your own password, run `bun run people reset-link <owner-email> --org <app-id>` and open the link it writes to `.local/credentials/public--reset-link--<owner-email>.txt`.
+3. To choose your own password, run `bun run people reset-link <owner-email> --org <app-id>` and open the link in the file at the path it prints.
 
 For an existing member, first verify who controls the account. Local sign-up does not verify email ownership. Then change access with `set-role`. It replaces their whole role list and keeps their password.
 
@@ -570,7 +570,7 @@ for the measured difference between text and numeric match keys.
 
 - **Seeds.** `arrusted migrate` installs the schema and leaves `seed_change_sets` unapplied. Add starting records through the app, an import or the generated client. `setupGeneratedAppLocal` from `arrusted/server` applies seeds for local demo data.
 - **Advisory rules.** A constraint with `authority: "advisory"` is metadata for your app to read. The database does not evaluate it, and a write that breaks it succeeds. Use `authority: "authoritative"` for a rule that must hold.
-- **Timeouts.** Each statement in a generated operation can run for 10 seconds and wait 5 seconds for a lock. These limits are fixed in the package. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
+- **Timeouts.** The built-in PostgreSQL context allows 10 seconds per statement and 5 seconds to wait for a lock. A custom data context sets its own limits. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
 
 ## Upgrading to 0.3
 

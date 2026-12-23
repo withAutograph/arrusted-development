@@ -363,7 +363,7 @@ function buildStarterReadme(name: string, appId: string): string {
     `   bun run people add <owner-email> --org ${appId} --role approver`,
     "   bun run dev",
     "   ```",
-    "4. Open the temporary password file. `people add` prints its path, which is `.local/credentials/public--<owner-email>.txt` (`AUTH_SCHEMA` replaces `public` if you set it). Go to `http://localhost:3000/auth/sign-in` and sign in with that email and password. The account already exists, so skip **Create an account**. To choose your own password, run this and open the link in the file it names.",
+    "4. Open the temporary password file at the path printed by `people add`. Go to `http://localhost:3000/auth/sign-in` and sign in with that email and password. The account already exists, so skip **Create an account**. To choose your own password, run this and open the link in the file it names.",
     "   ```sh",
     `   bun run people reset-link <owner-email> --org ${appId}`,
     "   ```",

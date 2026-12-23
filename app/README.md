@@ -148,11 +148,10 @@ bun run people add <email> --org starter
 bun run people reset-link <email> --org starter
 ```
 
-For a new account, `people add` writes a temporary password to
-`.local/credentials/public--<email>.txt` and prints the path. If you set
-`AUTH_SCHEMA`, its name replaces `public`. The person signs in at `/auth/sign-in`
-with their email and that password. `people reset-link` writes a one-time link to
-`.local/credentials/public--reset-link--<email>.txt` for choosing a new password.
+For a new account, open the temporary password file at the path printed by
+`people add`. Sign in at `/auth/sign-in` with the email and that password.
+To choose a new password, run `people reset-link` and open the one-time link
+in the file at the path it prints.
 Share either file's contents privately. The starter sends no email.
 
 In an app with roles, pass `--role` to `people add` for someone new. For an
