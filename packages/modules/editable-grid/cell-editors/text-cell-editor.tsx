@@ -18,6 +18,7 @@ export function TextCellEditorAdapter(
   props: CustomCellEditorProps<unknown, string> & TextCellEditorAdapterParams,
 ): ReactElement {
   const startingValue = useRef(props.value).current;
+  const draftChanged = useRef(false);
   const originalText = startingValue == null ? "" : String(startingValue);
   const multiline = isMultilineText(originalText);
   // The textarea uses LF internally. Keep the original value if the draft
@@ -35,10 +36,16 @@ export function TextCellEditorAdapter(
       initialValue={initialValue}
       context={context}
       onDraftChange={(next) => {
+        if (next !== null && next !== initialValue) draftChanged.current = true;
         props.onValueChange(next === null || next === initialValue ? startingValue : next);
       }}
       onCommit={(next) => {
-        if (next !== initialValue) props.node.setDataValue(props.column, next, "edit");
+        const unchanged = next === initialValue;
+        const storedBlank = typeof startingValue === "string" && startingValue.trim() === "";
+        // A deliberate restore can clear an invalid mark. Blank text would clear the cell.
+        if (draftChanged.current && (!unchanged || !storedBlank)) {
+          props.node.setDataValue(props.column, unchanged ? startingValue : next, "edit");
+        }
         props.api.stopEditing(true);
       }}
       onCancel={() => {

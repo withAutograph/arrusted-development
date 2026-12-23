@@ -21,7 +21,7 @@ const SCHEMA: Schema = {
       label: "Widget",
       fields: [
         { id: "notes", label: "Notes", type: "text", required: false },
-        { id: "name", label: "Name", type: "text", required: false },
+        { id: "name", label: "Name", type: "text", required: true },
         { id: "active", label: "Active", type: "bool", required: false },
       ],
     },
@@ -35,7 +35,7 @@ const ROW: VisibleRecord = {
   record_id: "w-1",
   effective_start: "2026-01-01",
   values: {
-    notes: { type: "text", value: "First note\nSecond note" },
+    notes: { type: "text", value: "First note\r\nSecond note" },
     name: { type: "text", value: "North" },
     active: { type: "bool", value: true },
   },
@@ -46,7 +46,7 @@ const ROWS = [ROW];
 
 beforeAll(bootstrapBasicGrid);
 
-async function mountGrid() {
+async function mountGrid(rows = ROWS) {
   const client = {
     postJson: vi.fn(async () => ({ id: 7, schema_revision_id: "1" })),
     getJson: vi.fn(async () => []),
@@ -59,7 +59,7 @@ async function mountGrid() {
       modelId: "widget",
       asOf: "2026-10-17",
       scope: { appId: "demo", customerId: "demo" },
-      rows: ROWS,
+      rows,
       client,
       schema: SCHEMA,
       model: "widget",
@@ -109,6 +109,12 @@ async function mountGrid() {
     get dirtyCount() {
       return controller.dirtyCount;
     },
+    get invalidCellCount() {
+      return controller.invalidCellCount;
+    },
+    save() {
+      return controller.save();
+    },
   };
 }
 
@@ -140,9 +146,11 @@ describe("editable grid values", () => {
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
   });
 
-  it("stages nothing for unchanged or cancelled multiline editing", async () => {
+  it("stages nothing when restoring or cancelling a multiline edit", async () => {
     const grid = await mountGrid();
-    await grid.edit("notes", "Notes");
+    const restored = await grid.edit("notes", "Notes");
+    fireEvent.change(restored, { target: { value: "Temporary\ntext" } });
+    fireEvent.change(restored, { target: { value: "First note\nSecond note" } });
     await userEvent.setup().keyboard("{Enter}");
     expect(grid.dirtyCount).toBe(0);
 
@@ -151,6 +159,53 @@ describe("editable grid values", () => {
     await userEvent.setup().keyboard("{Escape}");
     expect(grid.dirtyCount).toBe(0);
   });
+
+  it("clears a refused text edit when the original value is committed again", async () => {
+    const grid = await mountGrid();
+    const user = userEvent.setup();
+    const name = await grid.edit("name", "Name");
+    await user.clear(name);
+    await user.keyboard("{Enter}");
+    expect(grid.invalidCellCount).toBe(1);
+
+    const cancelled = await grid.edit("name", "Name");
+    await user.clear(cancelled);
+    await user.type(cancelled, "East");
+    await user.keyboard("{Escape}");
+    expect(grid.invalidCellCount).toBe(1);
+    expect(grid.dirtyCount).toBe(0);
+
+    const restored = await grid.edit("name", "Name");
+    await user.clear(restored);
+    await user.type(restored, "North");
+    await user.keyboard("{Enter}");
+    expect(grid.invalidCellCount).toBe(0);
+    expect(grid.dirtyCount).toBe(0);
+
+    grid.pasteBoolean("false");
+    await act(async () => {
+      expect(await grid.save()).toMatchObject({ savedStageCount: 1 });
+    });
+  });
+
+  it.each([
+    ["notes", "Notes", ""],
+    ["name", "Name", " \t "],
+  ])(
+    "keeps unchanged blank text in %s when committing the editor",
+    async (fieldId, label, value) => {
+      const grid = await mountGrid([
+        { ...ROW, values: { ...ROW.values, [fieldId]: { type: "text", value } } },
+      ]);
+      const editor = await grid.edit(fieldId, label);
+      fireEvent.change(editor, { target: { value: "Temporary text" } });
+      fireEvent.change(editor, { target: { value } });
+      await userEvent.setup().keyboard("{Enter}");
+
+      expect(grid.dirtyCount).toBe(0);
+      expect(grid.invalidCellCount).toBe(0);
+    },
+  );
 
   it("stages false when false is pasted and ignores unrecognized boolean text", async () => {
     const grid = await mountGrid();
