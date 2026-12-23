@@ -25,8 +25,10 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   capped at two matches for nonunique relation fields and keys whose batches
   cannot establish all matches. Save uses the IDs resolved during preview.
   Import updates also retain the subject's effective-date `ifVersion`. If any
-  record changed, preview the batch again. After a lost reply, retry the same
-  resolved input, schema revision and mode to recover the original receipt.
+  record changed, preview the batch again. The starter displays corrective
+  guidance for business-rule refusals without raw database diagnostics. After
+  a lost reply, retry the same resolved input, schema revision and mode to
+  recover the original receipt.
   Use a stable, unique match field. Preview confirms the match key
   alongside the record version and stops if the key has changed.
 - **`arrusted/import/ui`** (`"use client"`): `<DataImporter />` (host-controlled
