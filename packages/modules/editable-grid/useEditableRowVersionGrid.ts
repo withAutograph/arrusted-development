@@ -572,7 +572,7 @@ function useEditableRowVersionGridCore(
 
   const revalidateCell = useCallback(
     (row: VisibleRecord, fieldId: FieldId) => {
-      if (!invalidCells.has(`${row.record_id}::${fieldId}`)) return;
+      if (invalidCells.get(`${row.record_id}::${fieldId}`)?.source !== "validator") return;
       const value = getProjectedValue(row.record_id, fieldId);
       if (requiredFieldIds.has(fieldId) && isEmptyPrimitive(fieldValuePrimitive(value))) return;
       clearInvalidCellIfCurrentValueIsValid(

@@ -93,6 +93,16 @@ async function mountGrid(rows = ROWS) {
       });
       return screen.findByRole("textbox", { name: label });
     },
+    flagName() {
+      act(() => {
+        controller.stageBulkUpdate({
+          rows: [{ rowKey: "w-1" }],
+          values: {},
+          bulkGroupId: "preview-1",
+          initialInvalidCells: { name: "Confirm the imported name" },
+        });
+      });
+    },
     pasteBoolean(value: string) {
       act(() => {
         gridApi.getDisplayedRowAtIndex(0)!.setDataValue("active", value, "paste");
@@ -186,6 +196,15 @@ describe("editable grid values", () => {
     await act(async () => {
       expect(await grid.save()).toMatchObject({ savedStageCount: 1 });
     });
+  });
+
+  it("keeps an import confirmation when the editor closes untouched", async () => {
+    const grid = await mountGrid();
+    grid.flagName();
+    expect(grid.invalidCellCount).toBe(1);
+    fireEvent.blur(await grid.edit("name", "Name"));
+    expect(grid.invalidCellCount).toBe(1);
+    expect(grid.dirtyCount).toBe(0);
   });
 
   it.each(["Enter", "blur"])("revalidates the displayed text on untouched %s", async (commit) => {
