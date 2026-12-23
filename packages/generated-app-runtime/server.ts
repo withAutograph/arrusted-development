@@ -217,18 +217,24 @@ async function installGeneratedAppRelease(
   try {
     client = suppliedClient ?? (await pool!.connect());
     if (!suppliedClient) await client.query("BEGIN");
-    if (!customerIds) {
-      const { rows } = await client.query<{ installed: boolean }>(
-        "select to_regclass('schema_revision') is not null as installed",
-      );
-      if (rows[0]?.installed) {
+    const { rows } = await client.query<{ installed: boolean }>(
+      "select to_regclass('schema_revision') is not null as installed",
+    );
+    if (rows[0]?.installed) {
+      // An ordinary installer is subject to the same row policies as the app.
+      // Check every requested tenant before running the release bundle.
+      for (const customerId of customerIds ?? [input.customerId]) {
+        await client.query(
+          "select set_config('kernel.app_id', $1, true), set_config('kernel.customer_id', $2, true)",
+          [input.appId, customerId],
+        );
         const overlay = await client.query(
           `select 1 from schema_revision
             where app_id = $1 and customer_id = $2 and activated_at is not null
               and customer_overlay <> '{}'::jsonb`,
-          [input.appId, input.customerId],
+          [input.appId, customerId],
         );
-        if (overlay.rows.length > 0) throw tenantOverlayInstallError(input.customerId);
+        if (overlay.rows.length > 0) throw tenantOverlayInstallError(customerId);
       }
     }
     // Keep the checked bundle, preparation and activation in the same transaction.

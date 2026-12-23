@@ -281,6 +281,9 @@ test.each(["operator", "local"] as const)(
                (select jsonb_agg(src order by schema_version) from schema_constraint_identity_source src) compiler_catalog
       `);
       const beforeRefusal = (await installState()).rows;
+      await expect(install(v1Release)).rejects.toThrow(
+        `Tenant "${customerId}" has an active tenant schema overlay.`,
+      );
       await expect(install(v2Release)).rejects.toThrow(
         `Tenant "${customerId}" has an active tenant schema overlay.`,
       );

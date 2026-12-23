@@ -609,7 +609,7 @@ for the measured difference between text and numeric match keys.
   database. The v1 `ProtectedInstallationAuthority` type and `authority`
   option have been removed. Use `arrusted migrate` for the supported CLI
   workflow, which creates a restore point and validates the installation.
-- **Runtime tenant schema edits.** Use CUE and `arrusted migrate` for schema
+- **Runtime tenant schema edits.** Use CUE and `arrusted compile && arrusted migrate` for schema
   changes in 0.3. Generated schema-admin helpers can build dry-run requests and
   refuse commit requests. An active tenant overlay blocks release installation
   and can prevent Canvas and connected work sessions from opening or saving.

@@ -349,7 +349,7 @@ server and agent callers; the generated typed client does not yet expose them.
 For instant per-cell previews over staged values, use the TypeScript evaluator
 in `packages/engines/derived-expression`, which follows the kernel's rules
 exactly but never replaces kernel values.
-For schema changes in 0.3, edit the app's CUE and run `arrusted migrate`. The
+For schema changes in 0.3, edit the app's CUE and run `arrusted compile && arrusted migrate`. The
 generated `helpers.schemaAdmin.dryRunTenantSchemaRevision` can describe a
 proposed runtime edit, but `commitTenantSchemaRevision` refuses before issuing a
 mutation. An existing runtime tenant revision can also prevent Canvas and

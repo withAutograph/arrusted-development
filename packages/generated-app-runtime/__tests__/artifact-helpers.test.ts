@@ -109,7 +109,7 @@ test("schema-admin helpers allow a dry run and refuse to build a commit request"
     request: { ...request, app_id: "fixture-vendor" },
   });
   expect(() => vendor.schemaAdmin.commitTenantSchemaRevision(request)).toThrow(
-    "Edit the app's CUE schema and run arrusted migrate.",
+    "Edit the app's CUE schema and run arrusted compile && arrusted migrate.",
   );
   expect(() => vendor.schemaRevisionId("0")).toThrow(TypeError);
 });
