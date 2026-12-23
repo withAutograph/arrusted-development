@@ -3,7 +3,7 @@
 // Enter/blur commit directly, and Escape cancels even when a draft is mirrored.
 
 import { useRef, type ReactElement } from "react";
-import type { CustomCellEditorProps } from "ag-grid-react";
+import { useGridCellEditor, type CustomCellEditorProps } from "ag-grid-react";
 
 import { TextCellEditor as TextCellEditorLeaf } from "@autograph/components";
 import type { EditorContext, FieldTypeMeta } from "@autograph/components";
@@ -19,6 +19,8 @@ export function TextCellEditorAdapter(
 ): ReactElement {
   const startingValue = useRef(props.value).current;
   const draftChanged = useRef(false);
+  // The grid can finish an edit before the input's blur handler runs.
+  useGridCellEditor({ isCancelAfterEnd: () => !draftChanged.current });
   const originalText = startingValue == null ? "" : String(startingValue);
   const multiline = isMultilineText(originalText);
   // The textarea uses LF internally. Keep the original value if the draft
