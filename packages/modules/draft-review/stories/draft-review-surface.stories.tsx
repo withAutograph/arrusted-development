@@ -116,7 +116,7 @@ const DRAFT_DIFFS = new Map<number, ChangeSetDiff>([
     100,
     {
       change_set_id: 100,
-      source_change_set_id: 0,
+      source_change_set_id: 100,
       records: [
         {
           model_id: "widget",
@@ -167,7 +167,7 @@ const DRAFT_DIFFS = new Map<number, ChangeSetDiff>([
     101,
     {
       change_set_id: 101,
-      source_change_set_id: 0,
+      source_change_set_id: 101,
       records: [
         {
           model_id: "widget",
@@ -238,7 +238,7 @@ function makeMockClient(opts: {
           // updating the diff map.
           return {
             change_set_id,
-            source_change_set_id: 0,
+            source_change_set_id: change_set_id,
             records: [],
           } as T;
         }

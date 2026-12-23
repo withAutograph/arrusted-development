@@ -57,6 +57,8 @@ type ReviewRecordDiff = RecordDiff & {
   record_effect?: "create" | "update";
 };
 
+export type ReviewReversal = "reverted" | "reversal";
+
 // Activity does not carry a schema revision. A direct proposal read also
 // omits the source kind. Neither is needed to render a card.
 export type DraftWithDiff = {
@@ -72,6 +74,7 @@ export type DraftWithDiff = {
   records: ReadonlyArray<ReviewRecordDiff>;
   decision?: ChangeSetDecision;
   agent_involvement?: AgentInvolvement;
+  reversal?: ReviewReversal;
 };
 
 // One row in a card.
@@ -89,6 +92,8 @@ export type CardRow = {
   // shares the same id (the bulk's id); for unnamed type-group cards each
   // row has its own (one row = one whole change_set).
   change_set_id: number;
+  // Published changes grouped into one card have an outcome per row.
+  reversal?: ReviewReversal;
   // Map field_id → diff. Cells whose field_id isn't in the map render "—".
   diffByField: ReadonlyMap<string, FieldDiff>;
   // Map field_id → the rule note the value was staged with ("By rule: …").
@@ -123,6 +128,7 @@ export type ApprovalCard =
       decision?: ChangeSetDecision;
       replaced?: boolean;
       agent_involvement?: AgentInvolvement;
+      reversal?: ReviewReversal;
     }
   | {
       kind: "unnamed-by-type";
@@ -288,7 +294,7 @@ export function buildDraftCards(args: {
   const named: ApprovalCard[] = [];
   const unnamedByType = new Map<
     string,
-    { draft: DraftWithDiff["draft"]; record: ReviewRecordDiff }[]
+    { draft: DraftWithDiff["draft"]; record: ReviewRecordDiff; reversal?: ReviewReversal }[]
   >();
 
   for (const entry of drafts) {
@@ -304,6 +310,7 @@ export function buildDraftCards(args: {
     const hasNoNote = authorNotes === null && rejectionReason === null;
     const decision = cardStatus === "draft" ? undefined : entry.decision;
     const replaced = isRejected && entry.draft.replaced_by_change_set_id != null;
+    const reversal = cardStatus === "published" ? entry.reversal : undefined;
     const proposal = {
       author_id: entry.draft.actor_id ?? null,
       created_at: entry.draft.created_at,
@@ -328,6 +335,7 @@ export function buildDraftCards(args: {
         columns: columnsFor(ct, records),
         rows: records.map((r) => rowFor(r, entry.draft)).sort(compareRows),
         ...proposal,
+        ...(reversal ? { reversal } : {}),
         note: isRejected ? rejectionReason : authorNotes,
       });
     } else if (!hasNoNote) {
@@ -345,10 +353,11 @@ export function buildDraftCards(args: {
           .map((r) => rowFor(r, entry.draft))
           .sort((a, b) => a.record_id.localeCompare(b.record_id)),
         ...(decision || replaced || entry.agent_involvement ? proposal : {}),
+        ...(reversal ? { reversal } : {}),
         ...(rejectionReason !== null ? { note: rejectionReason } : {}),
       });
     } else {
-      const single = { draft: entry.draft, record: records[0]! };
+      const single = { draft: entry.draft, record: records[0]!, ...(reversal ? { reversal } : {}) };
       const bucket = unnamedByType.get(ctId);
       if (bucket) {
         bucket.push(single);
@@ -366,7 +375,10 @@ export function buildDraftCards(args: {
   for (const [ctId, entries] of unnamedByType.entries()) {
     const ct = changeTypeById.get(ctId) ?? null;
     const allRecords = entries.map(({ record }) => record);
-    const rows = entries.map(({ draft, record }) => rowFor(record, draft));
+    const rows = entries.map(({ draft, record, reversal }) => ({
+      ...rowFor(record, draft),
+      ...(reversal ? { reversal } : {}),
+    }));
     unnamed.push({
       kind: "unnamed-by-type",
       key: `unnamed:${ctId}`,

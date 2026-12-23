@@ -578,6 +578,62 @@ describe("pending Review decisions", () => {
   );
 });
 
+it.each(["grouped row", "whole proposal"])(
+  "shows an original publication as reverted in the %s even when its reversal is filtered out",
+  async (layout) => {
+    const whole = layout === "whole proposal";
+    const publication = diff(5, "m_project", "f_budget", "120000");
+    const record = publication.records[0]!;
+    const client = fakeClient();
+    const { post } = client;
+    let reversed = false;
+    client.postJson.mockImplementation(async (path, body) => {
+      if (path === "/api/revert") {
+        reversed = true;
+        return { ok: true };
+      }
+      if (path === "/api/diff" && body.change_set_id === 5) {
+        return {
+          ...publication,
+          records: [{ ...record, stage: reversed ? "reverted" : "mainline" }],
+        };
+      }
+      const response = await post(path, body);
+      if (path === "/api/activity" && Array.isArray(response)) {
+        return [...response, { ...response[0], change_set_id: 6 }];
+      }
+      return response;
+    });
+    const config = {
+      pending: false,
+      cardPerDraft: whole,
+      publishedSourceKinds: ["work_session"],
+    } as const;
+    const view = mount(client, { config });
+    await screen.findByText("m_project:r-5");
+    const before = proposalControls(5, whole);
+    expect(before.queryByText("Reverted")).toBeNull();
+    fireEvent.click(before.getByRole("button", { name: "Revert" }));
+    fireEvent.click(before.getByRole("button", { name: /^Confirm revert/ }));
+
+    const status = await screen.findByText("Reverted");
+    const after = proposalControls(5, whole);
+    expect(after.getByText("Reverted")).toBe(status);
+    expect(after.queryByRole("button", { name: /Revert/ })).toBeNull();
+    expect(after.getByText("120000")).toBeTruthy();
+    expect(proposalControls(6, whole).getByRole("button", { name: "Revert" })).toBeEnabled();
+    expect(decisionCalls(client)).toEqual([
+      ["/api/revert", { app_id: "canvas", customer_id: "canvas", change_set_id: 5 }],
+    ]);
+    view.unmount();
+
+    mount(client, { config, surface: { readOnly: true } });
+    await screen.findByText("Reverted");
+    expect(proposalControls(5, whole).getByText("120000")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Revert" })).toBeNull();
+  },
+);
+
 describe("draft-review canvas options", () => {
   it.each([true, false])(
     "keeps agent credit with the human author and separate from approval (per draft %s)",
@@ -1102,7 +1158,10 @@ describe("draft-review canvas options", () => {
       expect(deleteRow.querySelector("s")).toBeNull();
 
       fireEvent.click(screen.getByRole("radio", { name: /^Published/ }));
-      expect(await screen.findByRole("row", { name: /Restore record.*Nov 1, 2026/ })).toBeTruthy();
+      const restoredRow = await screen.findByRole("row", { name: /Restore record.*Nov 1, 2026/ });
+      const reversal = within(restoredRow.closest<HTMLElement>("[data-card]")!);
+      expect(reversal.getByText("Reversal")).toBeTruthy();
+      expect(reversal.queryByRole("button", { name: /Revert/ })).toBeNull();
       expect(
         consoleError.mock.calls.some(([message]) => String(message).includes("same key")),
       ).toBe(false);
