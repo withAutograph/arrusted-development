@@ -2500,9 +2500,8 @@ declare
 begin
   perform set_config('kernel.schema_catalog_read', 'on', true);
 
-  -- Existing installations identify checks by active catalog. A new
-  -- bundle can be replayed or superseded before activation, so also honor
-  -- the compiler marker on the physical object. Dropping it removes the marker.
+  -- Earlier releases could leave checks behind after their rule was
+  -- retired. The compiler reserves the names in every installed catalog.
   for candidate in
     select distinct old_check->>'model_id' as model_id, old_check->>'table_name' as table_name,
            old_check->>'constraint_name' as object_name
@@ -2515,12 +2514,6 @@ begin
     join pg_constraint physical on physical.conrelid = relation.oid
       and physical.conname = old_check->>'constraint_name' and physical.contype = 'c'
     where prior.app_id = proposed_schema->>'app_id'
-      and (obj_description(physical.oid, 'pg_constraint') = 'arrusted:record-check'
-        or exists (
-          select from schema_revision active
-          where active.activated_at is not null and active.app_id = prior.app_id
-            and active.base_schema->>'version' = prior.schema_version
-        ))
       and not exists (
         select from jsonb_array_elements(proposed.catalog) new_check
         where new_check->>'table_name' = old_check->>'table_name'
@@ -4314,22 +4307,35 @@ fn push_evolving_check(
 declare
   existing text;
   proposed text;
-  marker text;
+  owned boolean;
   probe text := 'kernel_check_' || gen_random_uuid()::text;
 begin
-  select pg_get_expr(conbin, conrelid), obj_description(oid, 'pg_constraint')
-    into existing, marker from pg_constraint
-    where conrelid = to_regclass({table_literal}) and conname = {name_literal} and contype = 'c';
+  -- Checks install before the incoming catalog. An old physical name
+  -- stays reserved to its original model, even between uses of the check.
+  if not {is_metadata} then
+    perform set_config('kernel.app_id', {app_id}, true);
+    perform set_config('kernel.customer_id', {customer_id}, true);
+    select bool_and(c->>'model_id' = {model_id}) into owned
+    from schema_constraint_identity_source source
+    cross join lateral jsonb_array_elements(source.catalog) c
+    where source.app_id = {app_id}
+      and c->>'table_name' = {table_literal} and c->>'constraint_name' = {name_literal};
+    if owned is false then
+      raise exception 'Check name reserved for another model: %', {name_literal};
+    end if;
+  end if;
+  select pg_get_expr(conbin, conrelid) into existing from pg_constraint
+    where conrelid = to_regclass({table_literal}) and conname = {name_literal};
   if found then
+    if existing is null then
+      raise exception 'Expected a check constraint: %', {name_literal};
+    end if;
     execute
       format('alter table %I add constraint %I %s', {table_literal}, probe, {add_probe});
     select pg_get_expr(conbin, conrelid) into strict proposed from pg_constraint
       where conrelid = to_regclass({table_literal}) and conname = probe;
     execute
       format('alter table %I drop constraint %I', {table_literal}, probe);
-    perform set_config('kernel.app_id', {app_id}, true);
-    perform set_config('kernel.customer_id', {customer_id}, true);
-    perform set_config('kernel.schema_catalog_read', 'on', true);
     -- Entity metadata has only two compiler-generated shapes. Do not
     -- replace an unrelated check occupying its reserved name.
     if {is_metadata} and existing is distinct from proposed
@@ -4337,14 +4343,7 @@ begin
        and existing !~ '^\(octet_length\(\(metadata\)::text\) <= [0-9]+\)$' then
       raise exception 'Cannot replace an unmanaged check constraint: %', {name_literal};
     end if;
-    if not {is_metadata} and marker is distinct from 'arrusted:record-check' and not exists (
-      select from schema_constraint_identity_source source
-      join schema_revision active on active.app_id = source.app_id
-        and active.base_schema->>'version' = source.schema_version and active.activated_at is not null
-      cross join lateral jsonb_array_elements(source.catalog) c
-      where source.app_id = {app_id}
-        and c->>'table_name' = {table_literal} and c->>'constraint_name' = {name_literal}
-    ) then
+    if not {is_metadata} and owned is null then
       raise exception 'Cannot replace an unmanaged check constraint: %', {name_literal};
     end if;
     -- The separate VALIDATE after this block covers unchanged NOT VALID checks.
@@ -4364,30 +4363,22 @@ begin
   if existing is not null then
     alter table {relation} drop constraint {quoted_name};
   end if;
-  execute {add};
-  if not {is_metadata} then
-    comment on constraint {quoted_name} on {relation} is 'arrusted:record-check';
-  end if;
 end
 $kernel$;
-alter table {relation} validate constraint {quoted_name}"#,
+"#,
         model_id = quote_literal(model.id.as_str()),
         app_id = quote_literal(compiled.schema.app_id.as_str()),
         customer_id = quote_literal(compiled.schema.customer_id.as_str()),
         table_literal = quote_literal(table),
         name_literal = quote_literal(name),
         quoted_name = quote_identifier(name),
-        add = quote_literal(&format!(
-            "alter table {relation} add constraint {} check ({expression}) not valid",
-            quote_identifier(name)
-        )),
     );
-    push_artifact(
-        artifacts,
-        SqlArtifactKind::CheckConstraint,
-        format!("{table}.{name}"),
-        before,
-    );
+    push_check(artifacts, table, name, expression);
+    artifacts
+        .last_mut()
+        .expect("just emitted check")
+        .sql
+        .insert_str(0, &before);
 }
 
 fn push_check(artifacts: &mut Vec<SqlArtifact>, table: &str, name: &str, expression: &str) {

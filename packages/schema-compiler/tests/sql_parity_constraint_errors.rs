@@ -934,6 +934,41 @@ fn catalog_drift_is_detected_and_lookup_names_are_compiler_owned() {
 }
 
 #[test]
+fn lookup_check_cannot_be_reassigned_to_another_tenants_model() {
+    let mut first = fixture();
+    first["models"][1]["id"] = json!("price_band");
+    first["constraints"][2]["model"] = json!("price_band");
+    first["constraints"][2]["id"] = json!("positive");
+    let Some(mut h) = Harness::new_with_manifest(first.clone()) else {
+        return;
+    };
+    let mut second = first;
+    second["customer_id"] = json!("tenant_b");
+    second["version"] = json!("other-lookup");
+    second["models"][1]["id"] = json!("price");
+    second["constraints"][2]["model"] = json!("price");
+    second["constraints"][2]["id"] = json!("band_positive");
+    let compiled = compile_manifest_json(&second.to_string()).unwrap();
+    let bundle = render_sql_artifact_bundle(&compile_sql_artifact_manifest(&compiled).unwrap());
+    // Check both a live collision and a name between uses.
+    for retired in [false, true] {
+        if retired {
+            h.client.batch_execute("alter table lookup_version drop constraint lookup_version_price_band_positive_constraint_check").unwrap();
+        }
+        let error = h.client.batch_execute(&bundle).unwrap_err();
+        assert!(
+            error
+                .as_db_error()
+                .unwrap()
+                .message()
+                .contains("reserved for another model"),
+            "{error:?}"
+        );
+        h.client.batch_execute("rollback").unwrap();
+    }
+}
+
+#[test]
 fn pending_checks_can_be_replayed_and_superseded_before_activation() {
     let Some(mut h) = Harness::new() else { return };
     let compile = |manifest: &Value| {
