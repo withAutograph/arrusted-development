@@ -106,6 +106,10 @@ bunx arrusted migrate
 
 These steps apply to an app made with `arrusted create`, after its first migration. Use the app ID from `BRIEF.md` for `<app-id>`.
 
+Before granting access, verify who controls any existing account, including a former member's. Local sign-up does not verify email ownership. For a current member, skip `people add` and use `set-role` below. Re-adding a former member keeps the existing password.
+
+For a new account, run
+
 ```bash
 bun run people add <owner-email> --org <app-id> --role approver
 bun run dev
@@ -115,7 +119,7 @@ bun run dev
 2. Go to `http://localhost:3000/auth/sign-in` and sign in with that email and the temporary password. The account already exists, so skip **Create an account**.
 3. To choose your own password, run `bun run people reset-link <owner-email> --org <app-id>` and open the link in the file at the path it prints.
 
-For an existing member, first verify who controls the account. Local sign-up does not verify email ownership. Then change access with `set-role`. It replaces their whole role list and keeps their password.
+For a current member, change access with `set-role`. It replaces their whole role list and keeps their password.
 
 ```bash
 bun run people set-role <email> --org <app-id> --role approver
