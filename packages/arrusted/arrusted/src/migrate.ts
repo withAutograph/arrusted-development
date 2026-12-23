@@ -947,6 +947,14 @@ export async function migrate(
       const legacy = ledger === "autograph_applied_schema";
       const previous = applied.at(-1);
       const previousArtifact = previous ? (JSON.parse(previous.artifact) as Artifact) : undefined;
+      if (previous) {
+        // Validation and a no-change rebind run before installer SQL sets
+        // tenant scope. This dedicated, locked connection is closed at exit.
+        await client.query(
+          "select set_config('kernel.app_id',$1,false), set_config('kernel.customer_id',$2,false)",
+          [previous.schema.app_id, previous.schema.customer_id],
+        );
+      }
       await validateApplied(client, previous);
       if (previous && (previous.auth_hash === appIdentityHash) !== appManaged)
         throw new Error(

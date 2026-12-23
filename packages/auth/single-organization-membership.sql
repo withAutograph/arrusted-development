@@ -20,6 +20,8 @@ declare
   assigned_roles text[];
   selected_roles text[];
   declared_roles jsonb;
+  previous_app text;
+  previous_customer text;
 begin
   if (tg_table_schema <> 'public' and tg_table_schema not like 'auth\_%' escape '\')
     or tg_table_name <> 'member'
@@ -39,7 +41,15 @@ begin
     assigned_roles := array[case when tg_nargs = 4 then tg_argv[3] else 'member' end];
   else
     assigned_roles := array(select jsonb_array_elements_text(explicit_roles));
+    -- Use the bound tenant solely to validate the selected role IDs. An
+    -- exception rolls these local settings back with the member statement.
+    previous_app := current_setting('kernel.app_id', true);
+    previous_customer := current_setting('kernel.customer_id', true);
+    perform set_config('kernel.app_id', tg_argv[1], true);
+    perform set_config('kernel.customer_id', tg_argv[2], true);
     declared_roles := public.kernel_policy_active_snapshot(tg_argv[1], tg_argv[2])#>'{policy,roles}';
+    perform set_config('kernel.app_id', coalesce(previous_app, ''), true);
+    perform set_config('kernel.customer_id', coalesce(previous_customer, ''), true);
     if cardinality(assigned_roles) = 0 or exists (
       select from unnest(assigned_roles) requested(id)
       where not exists (

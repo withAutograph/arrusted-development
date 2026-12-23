@@ -6,10 +6,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import path from "node:path";
 import { Client, Pool } from "pg";
 import { compileApp, repositoryRoot } from "./compile";
-import { migrate, undo, rehearse, migrationLock } from "./migrate";
+import { migrate, undo, rehearse, migrationLock, runtimeRoles } from "./migrate";
 import { PgDumpRestorePoints } from "./restore-points";
 import { createDataClient, type DataDefinition } from "../../packages/generated-app-runtime/data";
 import { createGeneratedAppRuntime } from "../../packages/generated-app-runtime/server";
+import { addPerson, setPersonRoles } from "../../packages/arrusted/arrusted/src/auth/server";
 
 const databaseURL = process.env.KERNEL_TEST_DATABASE_URL;
 const suite = databaseURL ? test : test.skip;
@@ -492,6 +493,74 @@ suite("Auth checksum and users survive undoing the first app migration", async (
     await admin.query(`drop database "${firstDatabase}" with (force)`);
     for (const { rolname } of roles)
       await admin.query(`drop role "${String(rolname).replaceAll('"', '""')}"`);
+  }
+});
+
+suite("ordinary owner installs, assigns data roles and repeats the same migration", async () => {
+  const ownerDatabase = `${database}_owner`;
+  const ownerRole = `${ownerDatabase}_login`;
+  const ownerUrl = new URL(connectionString);
+  ownerUrl.pathname = `/${ownerDatabase}`;
+  ownerUrl.username = ownerRole;
+  ownerUrl.password = randomUUID();
+  const appUrl = new URL(ownerUrl);
+  appUrl.username = `${ownerDatabase}_runtime`;
+  appUrl.password = randomUUID();
+  const authDatabase = new Pool({ connectionString: appUrl.href });
+  try {
+    await admin.query(
+      `create role "${ownerRole}" login password '${ownerUrl.password}' nosuperuser nobypassrls createrole nocreatedb`,
+    );
+    await admin.query(`create database "${ownerDatabase}" owner "${ownerRole}"`);
+    compile(
+      "owner-roles",
+      title,
+      "",
+      `authorization: {
+        roles: [{id: "member", label: "Member"}, {id: "approver", label: "Approver"}]
+        grants: [
+          {role: "member", model: "note", record: {kind: "all"}, operations: ["read"], read_fields: ["$id", "title"]},
+          {role: "approver", model: "note", record: {kind: "all"}, operations: ["read"], read_fields: ["$id", "title"]}
+        ]
+      }`,
+    );
+    const migration = {
+      ...input("owner-roles"),
+      databaseUrl: ownerUrl.href,
+      ...runtimeRoles(ownerUrl.href, appUrl.href),
+    };
+
+    expect((await migrate(migration)).applied).toBe(true);
+    expect((await migrate(migration)).applied).toBe(false);
+
+    const person = {
+      database: authDatabase,
+      email: "operator@example.test",
+      organizationId: "starter",
+    };
+    expect(await addPerson({ ...person, roles: ["approver"] })).toMatchObject({
+      createdMembership: true,
+    });
+    await expect(setPersonRoles({ ...person, roles: ["unknown"] })).rejects.toThrow(
+      /Choose data roles declared in the active application schema/,
+    );
+    expect(await setPersonRoles({ ...person, roles: ["member", "approver"] })).toMatchObject({
+      roles: ["member", "approver"],
+    });
+    expect((await migrate(migration)).applied).toBe(false);
+    expect((await authDatabase.query("select arrusted_roles from member")).rows).toEqual([
+      { arrusted_roles: ["member", "approver"] },
+    ]);
+  } finally {
+    await authDatabase.end();
+    await admin.query(`drop database if exists "${ownerDatabase}" with (force)`);
+    const roles = (
+      await admin.query<{ rolname: string }>(
+        "select rolname from pg_roles where starts_with(rolname,$1) order by rolname = $2",
+        [`${ownerDatabase}_`, ownerRole],
+      )
+    ).rows;
+    for (const { rolname } of roles) await admin.query(`drop role "${rolname}"`);
   }
 });
 

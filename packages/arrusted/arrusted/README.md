@@ -496,6 +496,17 @@ your choice. These preparations and read checks are operator steps. Use
 | `CANVAS_FRAME_ORIGINS` | Embedded MCP Canvas | Optional comma-separated additional trusted origins allowed to frame the Canvas MCP App. |
 | `PRODUCTION_APP_DATABASE_URL` | `migrate:rehearse` only | Production database URL used as a safety guard so rehearsal never runs against production. |
 
+With the default Better Auth connection (`APP_DATABASE_URL`), a database
+owner with `CREATEROLE` and no row-policy bypass can install a new app,
+provision and change explicit data roles, and repeat an unchanged migration.
+With a separate `AUTH_DATABASE_URL` login, explicit role assignment through
+that login fails when the membership trigger was installed by an owner
+subject to forced row policies.
+
+A changed migration must first create a complete restore point. The default
+local `pg_dump` path needs a migration login permitted to dump tables with
+forced row policies and refuses the migration if it cannot do so.
+
 ## Runtime Login Rotation & Rebind Recovery
 
 - **Rotating the runtime password (same role name):** `arrusted migrate` never resets an existing runtime role's password on rerun. Rotate the password interactively in `psql` with `\password "<runtime_role>"` (or `ALTER ROLE "<runtime_role>" WITH PASSWORD '...';`, which immediately replaces the password for new connections — coordinate a brief maintenance window or swap to a new role via the rebind steps below). Update `APP_DATABASE_URL` in your hosting environment — update `AUTH_DATABASE_URL` **only** when it uses that same rotated login (if `AUTH_DATABASE_URL` uses a separate auth role, leave it unchanged) — then redeploy and verify reads/writes.
