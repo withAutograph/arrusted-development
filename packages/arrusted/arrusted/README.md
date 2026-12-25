@@ -540,7 +540,7 @@ const receipt = await operations.apply({
 
 ## Handling `KernelFailure` in Agent Tools
 
-`KernelFailure` (exported from `arrusted/server`) carries the canonical error `envelope` (`code`, `message`, `details`). Its `error.message` includes the first detail's path and message (`"<headline> (<path>): <detail>"`) so logs and simple catches identify the failing field immediately:
+`KernelFailure` (exported from `arrusted/server`) carries the canonical error `envelope` (`code`, `message`, `details`). Its `error.message` includes the first detail's path and message (`"<headline> (<path>): <detail>"`) so logs and simple catches identify the failing field immediately. Use `error.message` for trusted server/agent diagnostics only; return `error.envelope` or `toFormError` to browser-facing clients rather than forwarding raw `error.message`.
 
 ```ts
 import { KernelFailure } from "arrusted/server";
@@ -562,7 +562,7 @@ try {
 
 ## Reading Complete Lists, Clearing Fields, and Empty Updates
 
-- **`listAll`:** `ops.<model>.list({ asOf })` returns one bounded page (default 50, max 100 rows). Use `ops.<model>.listAll({ asOf, where, orderBy, select, maxRows })` to paginate inside one repeatable-read transaction up to `maxRows` (default and maximum 10,000). If more rows match, `listAll` fails loudly instead of silently truncating. It rejects if nested inside a default `READ COMMITTED` `requestTransaction` unless opened with `{ isolationLevel: "repeatable read" }`.
+- **`listAll`:** `ops.<model>.list({ asOf })` returns one bounded page (default 50, max 100 rows). Use `ops.<model>.listAll({ asOf, where, orderBy, select, maxRows })` to paginate inside `DataContext.readSnapshot` (`REPEATABLE READ` with the closed read-only entrypoint allowlist, preserving kernel `FOR SHARE` actor-binding locks) up to `maxRows` (default and maximum 10,000). It fails loudly if more rows match, if the `DataContext` lacks `readSnapshot`, or if called inside an active `READ COMMITTED` `requestTransaction`. Use `context.readSnapshot!(async () => ...)` to share one read-only snapshot across multiple reads.
 - **Clearing fields with `null`:** `update` and `writes.update` accept `field: null` as shorthand for `clear: ["field"]` on optional non-`json` fields. `json` fields keep literal JSON `null` distinct from explicit `{ clear: ["field"] }`.
 - **Empty and same-value updates:** `update(id, {}, options)` fails with `empty_values` (`"Nothing to change"`), which `toFormError` maps to `{ ok: false, code: "invalid_input", message: "Nothing to change", fieldErrors: {} }`. Writing a field's current value still succeeds and records a new version, advancing `$version`.
 

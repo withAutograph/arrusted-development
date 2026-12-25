@@ -2100,8 +2100,13 @@ Omitting or replaying an old binding is denied for protected scopes.
 
 `createPostgresDataContext` exposes `requestTransaction(run)` so one Server
 Action may perform multiple generated operations in a single PostgreSQL
-transaction. Nested generated operations reuse the active connection.
-Application idempotency keys require equivalent canonical writes across retries.
+`READ COMMITTED` transaction. Nested generated operations reuse the active
+connection. `readSnapshot(run)` opens a separate `REPEATABLE READ` transaction
+enforcing the closed read-only entrypoint allowlist (preserving PostgreSQL
+`FOR SHARE` actor-binding locks) for multi-page consistent reads (`listAll`);
+it rejects mutations and rejects nesting inside an active `READ COMMITTED`
+transaction. Application idempotency keys require equivalent canonical writes
+across retries.
 
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
@@ -2254,7 +2259,11 @@ operator-owned `app_actor_assignment` table. The runtime verifies this privilege
 boundary along with release and actor membership. Checked release app and version
 identity must agree with the checksummed artifact. Kernel version preconditions
 and PostgreSQL serialization-failure retries preserve their existing concurrency
-contract; runtime transactions use PostgreSQL READ COMMITTED isolation.
+contract; write-capable runtime transactions use PostgreSQL `READ COMMITTED`
+isolation, while `DataContext.readSnapshot` opens a `REPEATABLE READ`
+transaction enforcing the closed read-only entrypoint allowlist (preserving
+PostgreSQL `FOR SHARE` actor-binding locks) and rejecting mutations and nesting
+inside `READ COMMITTED`.
 
 ### Protected app grants in Gateway principals
 

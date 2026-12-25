@@ -7,10 +7,7 @@ import type { DataContext, DataSession } from "./data";
 
 export type PostgresDataContext = DataContext & {
   /** One verified Server Action may perform multiple generated operations in this DB transaction. */
-  requestTransaction<T>(
-    run: () => Promise<T>,
-    options?: { isolationLevel?: "repeatable read" },
-  ): Promise<T>;
+  requestTransaction<T>(run: () => Promise<T>): Promise<T>;
 };
 export type PostgresDataContextInput = {
   /** null binds explicit app admission, never a synthetic business role. */
@@ -124,156 +121,153 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     );
   const activeTransaction = new AsyncLocalStorage<{
     session: DataSession;
-    isolationLevel: "read committed" | "repeatable read";
+    readSnapshot: boolean;
   }>();
+  const runTransaction = async <T>(
+    run: (session: DataSession) => Promise<T>,
+    snapshot: boolean,
+  ): Promise<T> => {
+    const existing = activeTransaction.getStore();
+    if (existing !== undefined) {
+      if (snapshot && !existing.readSnapshot) {
+        throw new Error(
+          "Read snapshot cannot run inside an active read-committed transaction; call listAll or readSnapshot outside requestTransaction",
+        );
+      }
+      return await run(existing.session);
+    }
+    // Only an aborted PostgreSQL serialization transaction is replayed. The
+    // callback performs kernel database operations; outward effects belong
+    // after this transaction. Keep the same request/idempotency key on retry.
+    const execute = async (attempt: number): Promise<T> => {
+      verifyRelease();
+      const connection = await pool.connect();
+      let released = false;
+      let rolledBack = false;
+      try {
+        await connection.query(snapshot ? "begin isolation level repeatable read" : "begin");
+        await connection.query(
+          "select set_config('kernel.app_id',$1,true),set_config('kernel.customer_id',$2,true),set_config('kernel.actor_id',$3,true),set_config('kernel.actor_role','',true),set_config('kernel.actor_fence_generation','',true),set_config('statement_timeout','10000',true),set_config('lock_timeout','5000',true)",
+          [appId, customerId, actorId],
+        );
+        if (actorBinding) {
+          if (
+            (actorBinding.role !== null && !actorBinding.role) ||
+            !Number.isSafeInteger(actorBinding.fenceGeneration) ||
+            actorBinding.fenceGeneration <= 0
+          )
+            throw new Error("A current actor binding is required");
+          await connection.query(
+            "select set_config('kernel.actor_role',$1,true),set_config('kernel.actor_fence_generation',$2,true)",
+            [actorBinding.role ?? "", String(actorBinding.fenceGeneration)],
+          );
+        }
+        await connection.query(
+          "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true),set_config('kernel.agent_approve_draft_id',$6,true),set_config('kernel.agent_revise_draft_id',$7,true),set_config('kernel.agent_publish_session_id',$8,true)",
+          [
+            agentTurn === undefined ? "" : "agent",
+            agentTurn ?? "",
+            grantScope,
+            canSubmitDraft ? "true" : "",
+            canSubmitWholeSession ? "true" : "",
+            approveDraftId?.toString() ?? "",
+            reviseDraftId?.toString() ?? "",
+            publishSessionId ?? "",
+          ],
+        );
+        let schemaActivationLock: Promise<void> | undefined;
+        const session: DataSession = {
+          actorId,
+          sourceKind,
+          ...(sourceRef === undefined ? {} : { sourceRef }),
+          lockSchemaActivation: () => {
+            schemaActivationLock ??= connection
+              .query(
+                "select pg_advisory_xact_lock_shared(hashtext('postgres-schema:' || current_schema() || ':materialize-tenant:' || $1 || ':' || $2 || ':schema-activation')::bigint)",
+                [appId, customerId],
+              )
+              .then(() => {});
+            return schemaActivationLock;
+          },
+          call: async (operation, payload) => {
+            // Validate the same plain data envelope that will be dispatched.
+            const request: Record<string, unknown> = {
+              ...payload,
+              app_id: appId,
+              customer_id: customerId,
+            };
+            if (typeof request.toJSON === "function")
+              throw new Error("Kernel requests must use a plain data envelope");
+            if (request.actor_id !== undefined && request.actor_id !== actorId)
+              throw new Error("Actor provenance does not match trusted context");
+            if (request.source_kind !== undefined && request.source_kind !== sourceKind)
+              throw new Error("Source provenance does not match trusted context");
+            if (operation !== "kernel_read_runtime_release_observability")
+              request.actor_id = actorId;
+            const action = request.operation;
+            const workRead =
+              typeof action === "string" &&
+              ((operation === "kernel_work_session" &&
+                ["get", "list", "entries", "submission_outcome"].includes(action)) ||
+                (operation === "kernel_draft_threads" && ["get", "by_session"].includes(action)));
+            if (readOnly && !readOperations.has(operation) && !workRead)
+              throw new Error("Read-only data context rejects this operation");
+            if (snapshot && !readOperations.has(operation) && !workRead)
+              throw new Error("Repeatable-read snapshot rejects write operations");
+            return await kernelCall(connection, operation, request);
+          },
+        };
+        const result = await activeTransaction.run(
+          { session, readSnapshot: snapshot },
+          async () => await run(session),
+        );
+        const commit = await connection.query("commit");
+        if (commit.command !== "COMMIT") {
+          // PostgreSQL rolls back an aborted transaction on COMMIT without raising an error.
+          rolledBack = commit.command === "ROLLBACK";
+          throw new Error(
+            rolledBack
+              ? "Transaction rolled back instead of committing"
+              : `Unexpected commit result: ${commit.command || "unknown"}`,
+          );
+        }
+        return result;
+      } catch (error) {
+        if (!rolledBack) {
+          try {
+            await connection.query("rollback");
+          } catch {
+            // Preserve the operation failure; discard a connection that could not roll back.
+            connection.release(true);
+            released = true;
+          }
+        }
+        if (!released && error instanceof Error && "code" in error && error.code === "40001") {
+          connection.release();
+          released = true;
+          if (attempt < 3) {
+            await delay(10 * (attempt + 1));
+            return execute(attempt + 1);
+          }
+          throw new KernelFailure({
+            code: "serialization_retry_required",
+            message: "Concurrent changes require retrying the same request.",
+          });
+        }
+        throw error;
+      } finally {
+        if (!released) connection.release();
+      }
+    };
+    return execute(0);
+  };
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
     authorize,
     createRecordId: () => randomUUID(),
-    requestTransaction: (run, options) => context.transaction(async () => await run(), options),
-    async transaction(run, options) {
-      if (options?.isolationLevel !== undefined && options.isolationLevel !== "repeatable read")
-        throw new Error("Unsupported transaction isolation level");
-      const existing = activeTransaction.getStore();
-      if (existing !== undefined) {
-        if (
-          options?.isolationLevel === "repeatable read" &&
-          existing.isolationLevel !== "repeatable read"
-        ) {
-          throw new Error(
-            'Repeatable-read transaction cannot run inside an active read-committed transaction; call listAll outside requestTransaction or open requestTransaction with { isolationLevel: "repeatable read" }',
-          );
-        }
-        return await run(existing.session);
-      }
-      // Only an aborted PostgreSQL serialization transaction is replayed. The
-      // callback performs kernel database operations; outward effects belong
-      // after this transaction. Keep the same request/idempotency key on retry.
-      const isolationLevel = options?.isolationLevel ?? "read committed";
-      const execute = async (attempt: number): Promise<Awaited<ReturnType<typeof run>>> => {
-        verifyRelease();
-        const connection = await pool.connect();
-        let released = false;
-        let rolledBack = false;
-        try {
-          await connection.query(
-            isolationLevel === "repeatable read"
-              ? "begin isolation level repeatable read"
-              : "begin",
-          );
-          await connection.query(
-            "select set_config('kernel.app_id',$1,true),set_config('kernel.customer_id',$2,true),set_config('kernel.actor_id',$3,true),set_config('kernel.actor_role','',true),set_config('kernel.actor_fence_generation','',true),set_config('statement_timeout','10000',true),set_config('lock_timeout','5000',true)",
-            [appId, customerId, actorId],
-          );
-          if (actorBinding) {
-            if (
-              (actorBinding.role !== null && !actorBinding.role) ||
-              !Number.isSafeInteger(actorBinding.fenceGeneration) ||
-              actorBinding.fenceGeneration <= 0
-            )
-              throw new Error("A current actor binding is required");
-            await connection.query(
-              "select set_config('kernel.actor_role',$1,true),set_config('kernel.actor_fence_generation',$2,true)",
-              [actorBinding.role ?? "", String(actorBinding.fenceGeneration)],
-            );
-          }
-          await connection.query(
-            "select set_config('platform.caller_owned_transaction','true',true),set_config('kernel.actor_kind',$1,true),set_config('kernel.turn_id',$2,true),set_config('kernel.agent_grant_scope',$3,true),set_config('kernel.agent_submit_draft',$4,true),set_config('kernel.agent_submit_whole_session',$5,true),set_config('kernel.agent_approve_draft_id',$6,true),set_config('kernel.agent_revise_draft_id',$7,true),set_config('kernel.agent_publish_session_id',$8,true)",
-            [
-              agentTurn === undefined ? "" : "agent",
-              agentTurn ?? "",
-              grantScope,
-              canSubmitDraft ? "true" : "",
-              canSubmitWholeSession ? "true" : "",
-              approveDraftId?.toString() ?? "",
-              reviseDraftId?.toString() ?? "",
-              publishSessionId ?? "",
-            ],
-          );
-          let schemaActivationLock: Promise<void> | undefined;
-          const session: DataSession = {
-            actorId,
-            sourceKind,
-            ...(sourceRef === undefined ? {} : { sourceRef }),
-            lockSchemaActivation: () => {
-              schemaActivationLock ??= connection
-                .query(
-                  "select pg_advisory_xact_lock_shared(hashtext('postgres-schema:' || current_schema() || ':materialize-tenant:' || $1 || ':' || $2 || ':schema-activation')::bigint)",
-                  [appId, customerId],
-                )
-                .then(() => {});
-              return schemaActivationLock;
-            },
-            call: async (operation, payload) => {
-              // Validate the same plain data envelope that will be dispatched.
-              const request: Record<string, unknown> = {
-                ...payload,
-                app_id: appId,
-                customer_id: customerId,
-              };
-              if (typeof request.toJSON === "function")
-                throw new Error("Kernel requests must use a plain data envelope");
-              if (request.actor_id !== undefined && request.actor_id !== actorId)
-                throw new Error("Actor provenance does not match trusted context");
-              if (request.source_kind !== undefined && request.source_kind !== sourceKind)
-                throw new Error("Source provenance does not match trusted context");
-              if (operation !== "kernel_read_runtime_release_observability")
-                request.actor_id = actorId;
-              const action = request.operation;
-              const workRead =
-                typeof action === "string" &&
-                ((operation === "kernel_work_session" &&
-                  ["get", "list", "entries", "submission_outcome"].includes(action)) ||
-                  (operation === "kernel_draft_threads" && ["get", "by_session"].includes(action)));
-              if (readOnly && !readOperations.has(operation) && !workRead)
-                throw new Error("Read-only data context rejects this operation");
-              return await kernelCall(connection, operation, request);
-            },
-          };
-          const result = await activeTransaction.run(
-            { session, isolationLevel },
-            async () => await run(session),
-          );
-          const commit = await connection.query("commit");
-          if (commit.command !== "COMMIT") {
-            // PostgreSQL rolls back an aborted transaction on COMMIT without raising an error.
-            rolledBack = commit.command === "ROLLBACK";
-            throw new Error(
-              rolledBack
-                ? "Transaction rolled back instead of committing"
-                : `Unexpected commit result: ${commit.command || "unknown"}`,
-            );
-          }
-          return result;
-        } catch (error) {
-          if (!rolledBack) {
-            try {
-              await connection.query("rollback");
-            } catch {
-              // Preserve the operation failure; discard a connection that could not roll back.
-              connection.release(true);
-              released = true;
-            }
-          }
-          if (!released && error instanceof Error && "code" in error && error.code === "40001") {
-            connection.release();
-            released = true;
-            if (attempt < 3) {
-              await delay(10 * (attempt + 1));
-              return execute(attempt + 1);
-            }
-            throw new KernelFailure({
-              code: "serialization_retry_required",
-              message: "Concurrent changes require retrying the same request.",
-            });
-          }
-          throw error;
-        } finally {
-          if (!released) connection.release();
-        }
-      };
-      return execute(0);
-    },
+    requestTransaction: (run) => runTransaction(async () => await run(), false),
+    transaction: (run) => runTransaction(run, false),
+    readSnapshot: (run) => runTransaction(run, true),
   };
   return context;
 }
@@ -283,8 +277,7 @@ export { KernelFailure };
 export async function withPostgresDataContext<T>(
   input: PostgresDataContextInput,
   run: (context: PostgresDataContext) => Promise<T>,
-  options?: { isolationLevel?: "repeatable read" },
 ): Promise<T> {
   const context = createPostgresDataContext(input);
-  return await context.requestTransaction(async () => await run(context), options);
+  return await context.requestTransaction(async () => await run(context));
 }

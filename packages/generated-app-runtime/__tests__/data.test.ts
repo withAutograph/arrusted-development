@@ -2326,6 +2326,22 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
     }),
   ).rejects.toThrow("unknown input offset");
 
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      maxRows: 100,
+    }),
+  ).rejects.toThrow("listAll exceeded maxRows (100)");
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      // @ts-expect-error listAll rejects null maxRows at runtime too.
+      maxRows: null,
+    }),
+  ).rejects.toThrow("listAll maxRows must be an integer between 1 and 10000");
+
   const context = runtime.dataContext({
     actorId: "test-reviewer",
     sourceKind: "human",
@@ -2339,19 +2355,91 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
         where: [{ field: "title", op: "contains", value: prefix }],
       }),
     ),
-  ).rejects.toThrow(
-    "Repeatable-read transaction cannot run inside an active read-committed transaction",
-  );
-  const repeatableRows = await context.requestTransaction(
-    () =>
-      scopedOps.asset.listAll({
-        asOf,
-        where: [{ field: "title", op: "contains", value: prefix }],
-        orderBy: [{ field: "title", direction: "asc" }],
-      }),
-    { isolationLevel: "repeatable read" },
+  ).rejects.toThrow("Read snapshot cannot run inside an active read-committed transaction");
+
+  const noSnapshotOps = createOperations({
+    scope: context.scope,
+    authorize: context.authorize,
+    transaction: context.transaction,
+  });
+  await expect(
+    noSnapshotOps.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+    }),
+  ).rejects.toThrow("DataContext does not support readSnapshot required by listAll");
+
+  const pendingDraft = await scopedOps.apply({
+    ...options(`${prefix}-draft-check`),
+    mode: "draft",
+    writes: [scopedOps.asset.writes.create({ title: `${prefix}-draft-check`, cost: "1" })],
+  });
+  await expect(
+    context.readSnapshot!(async () => {
+      return await scopedOps.asset.create(
+        { title: `${prefix}-forbidden-write`, cost: "1" },
+        options(`${prefix}-forbidden-write`),
+      );
+    }),
+  ).rejects.toThrow("Repeatable-read snapshot rejects write operations");
+  await expect(
+    context.readSnapshot!(async () => {
+      return await scopedOps.drafts.approve(pendingDraft.id);
+    }),
+  ).rejects.toThrow("Repeatable-read snapshot rejects write operations");
+
+  const repeatableRows = await context.readSnapshot!(() =>
+    scopedOps.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      orderBy: [{ field: "title", direction: "asc" }],
+    }),
   );
   expect(repeatableRows).toHaveLength(135);
+
+  // Two-connection snapshot test: concurrent insert + delete committed between page 1 and page 2
+  // must not leak into, duplicate, or drop rows from listAll's repeatable-read snapshot.
+  const writerOps = createOperations(
+    runtime.dataContext({
+      actorId: "test-reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+  let mutatedBetweenPages = false;
+  const interleavedOps = createOperations({
+    scope: context.scope,
+    authorize: context.authorize,
+    transaction: context.transaction,
+    readSnapshot: (run) =>
+      context.readSnapshot!(async (session) =>
+        run({
+          ...session,
+          call: async (operation, payload) => {
+            const response = await session.call(operation, payload);
+            if (!mutatedBetweenPages && operation === "kernel_data_query" && payload.offset === 0) {
+              mutatedBetweenPages = true;
+              await writerOps.asset.create(
+                { title: `${prefix}-000-concurrent-insert`, cost: "999" },
+                options(`${prefix}-concurrent-insert`),
+              );
+              await writerOps.asset.delete(rows[0]!.id, options(`${prefix}-concurrent-delete`));
+            }
+            return response;
+          },
+        }),
+      ),
+  });
+  const snapshotRows = await interleavedOps.asset.listAll({
+    asOf,
+    where: [{ field: "title", op: "contains", value: prefix }],
+    orderBy: [{ field: "title", direction: "asc" }],
+    select: ["id", "title", "cost"] as const,
+  });
+  expect(mutatedBetweenPages).toBe(true);
+  expect(snapshotRows).toHaveLength(135);
+  expect(snapshotRows.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+  expect(snapshotRows.some((row) => row.title === `${prefix}-000-concurrent-insert`)).toBe(false);
 });
 
 test("update translates null to clear on optional non-json fields while preserving json null", async () => {

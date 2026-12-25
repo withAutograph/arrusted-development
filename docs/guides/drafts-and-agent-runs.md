@@ -158,7 +158,12 @@ proposed fields apart from concurrent mainline edits, then approve
 `replacement.id`:
 
 ```ts
-import { getDraftCorrectionConflicts } from "arrusted/data";
+import { randomUUID } from "node:crypto";
+import { getDraftCorrectionConflicts, type DraftCorrectionConflict } from "arrusted/data";
+
+declare function chooseResolution(conflict: DraftCorrectionConflict): "keep" | "drop";
+
+const idempotencyKey = randomUUID(); // persist before calling if retrying a lost response
 
 try {
   await reviewerOps.drafts.approve(draft.id);
@@ -167,10 +172,10 @@ try {
   if (conflicts.length === 0) throw error;
   const resolutions = conflicts.map((conflict) => ({
     ...conflict,
-    choice: conflict.deleted ? ("drop" as const) : ("keep" as const),
+    choice: conflict.deleted ? ("drop" as const) : chooseResolution(conflict),
   }));
   const replacement = await reviewerOps.drafts.replace(draft.id, {
-    idempotencyKey: `rebase-draft-${draft.id}`,
+    idempotencyKey,
     corrections: [],
     resolutions,
   });

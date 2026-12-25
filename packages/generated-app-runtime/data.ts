@@ -744,10 +744,9 @@ export type DataContext = {
   createRecordId?: () => string;
   /** Supplied by the host after authentication; never copied from action input. */
   authorize(capability: string): Promise<void>;
-  transaction<T>(
-    run: (session: DataSession) => Promise<T>,
-    options?: { isolationLevel?: "repeatable read" },
-  ): Promise<T>;
+  transaction<T>(run: (session: DataSession) => Promise<T>): Promise<T>;
+  /** Read-only repeatable-read snapshot required by multi-page snapshot reads (`listAll`). */
+  readSnapshot?<T>(run: (session: DataSession) => Promise<T>): Promise<T>;
 };
 export type DataSession = {
   call(operation: string, input: Record<string, unknown>): Promise<unknown>;
@@ -2660,43 +2659,27 @@ export function createDataClient<const D extends DataDefinition>(
         if (!Number.isInteger(maxRows) || maxRows < 1 || maxRows > 10_000)
           invalid("listAll maxRows must be an integer between 1 and 10000");
         await context.authorize(`${model.id}.list`);
-        return context.transaction(
-          async (db) => {
-            const collected: unknown[] = [];
-            while (collected.length < maxRows) {
-              const remaining = maxRows - collected.length;
-              const pageLimit = remaining < 100 ? remaining + 1 : 100;
-              const page = (await query(
-                model,
-                { ...queryInput, limit: pageLimit, offset: collected.length },
-                "list",
-                db,
-              )) as unknown[];
-              if (remaining < 100) {
-                if (page.length > remaining)
-                  invalid(
-                    `listAll exceeded maxRows (${maxRows}); narrow the query with where or paginate explicitly`,
-                  );
-                collected.push(...page);
-                return collected;
-              }
-              collected.push(...page);
-              if (page.length < 100) return collected;
-            }
-            const probe = (await query(
+        if (typeof context.readSnapshot !== "function")
+          throw new Error("DataContext does not support readSnapshot required by listAll");
+        return context.readSnapshot(async (db) => {
+          const collected: unknown[] = [];
+          for (;;) {
+            const remaining = maxRows - collected.length;
+            const pageLimit = Math.min(100, remaining + 1);
+            const page = (await query(
               model,
-              { ...queryInput, limit: 1, offset: collected.length },
+              { ...queryInput, limit: pageLimit, offset: collected.length },
               "list",
               db,
             )) as unknown[];
-            if (probe.length > 0)
+            if (page.length > remaining)
               invalid(
                 `listAll exceeded maxRows (${maxRows}); narrow the query with where or paginate explicitly`,
               );
-            return collected;
-          },
-          { isolationLevel: "repeatable read" },
-        );
+            collected.push(...page);
+            if (page.length < pageLimit) return collected;
+          }
+        });
       },
       aggregate: (input: Parameters<typeof query>[1]) => query(model, input, "aggregate"),
       count: (input: QueryInput) => query(model, input, "count"),

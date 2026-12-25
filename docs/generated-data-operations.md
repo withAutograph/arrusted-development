@@ -557,11 +557,13 @@ target model's `get` operation.
 
 - Default page: 50 records; maximum: 100. Maximum offset: 10,000. Use
   `ops.<model>.listAll({ asOf, where?, orderBy?, select?, maxRows? })` to
-  paginate all matching rows inside one repeatable-read transaction up to
-  `maxRows` (default and maximum 10,000); it fails loudly instead of silently
-  truncating when more rows match, and rejects if nested inside a default
-  `READ COMMITTED` `requestTransaction` unless opened with
-  `{ isolationLevel: "repeatable read" }`.
+  paginate all matching rows inside `DataContext.readSnapshot`
+  (`REPEATABLE READ` with the closed read-only entrypoint allowlist, preserving
+  kernel `FOR SHARE` actor-binding locks) up to `maxRows` (default and maximum
+  10,000); it fails loudly if more rows match, if the `DataContext` lacks
+  `readSnapshot`, or if called inside an active `READ COMMITTED`
+  `requestTransaction`. Call `context.readSnapshot!(async () => ...)` to share
+  one read-only snapshot across multiple reads.
 - `update` and `writes.update` accept `field: null` as shorthand for
   `clear: ["field"]` on optional non-`json` fields (`json` fields keep literal
   JSON `null` distinct from explicit `clear`). Writing a field's current value
