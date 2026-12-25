@@ -152,13 +152,15 @@ after review. To discard it, call
 If `approve` fails with `stale_draft` because a record changed after the draft
 was saved, extract the conflicts with `getDraftCorrectionConflicts(error)`, let
 the reviewer choose `"keep"` or `"drop"` for each changed record, and pass
-`corrections: []` with `resolutions` to `drafts.replace`. Inspect the
-replacement diff with `{ includeProposedFields: true }` to tell the draft's own
-proposed fields apart from concurrent mainline edits, then approve
-`replacement.id`:
+`corrections: []` with `resolutions` to `drafts.replace` (or call
+`drafts.discard` if every proposed record is dropped, since empty replacements
+are rejected with `contract_validation_failed`). Inspect the replacement diff
+with `{ includeProposedFields: true }` to tell the draft's own proposed declared
+fields apart from concurrent mainline edits (note: proposed markers are not
+applied to `relation_list` or custom-field diffs, so unmarked entries in those
+fields may still be proposed changes), then approve `replacement.id`:
 
 ```ts
-import { randomUUID } from "node:crypto";
 import { getDraftCorrectionConflicts, type DraftCorrectionConflict } from "arrusted/data";
 
 declare function chooseResolution(conflict: DraftCorrectionConflict): "keep" | "drop";
@@ -174,15 +176,28 @@ try {
     ...conflict,
     choice: conflict.deleted ? ("drop" as const) : chooseResolution(conflict),
   }));
-  const replacement = await reviewerOps.drafts.replace(draft.id, {
-    idempotencyKey,
-    corrections: [],
-    resolutions,
-  });
-  const replacementDiff = await reviewerOps.drafts.diff(replacement.id, {
-    includeProposedFields: true,
-  });
-  // After confirming replacementDiff.records, approve replacement.id separately.
+  // If every record in the draft is dropped, discard the original draft instead.
+  const droppedKeys = new Set(
+    resolutions
+      .filter((resolution) => resolution.choice === "drop")
+      .map((resolution) => `${resolution.modelId}:${resolution.recordId}`),
+  );
+  const allDropped =
+    diff.records.length > 0 &&
+    diff.records.every((record) => droppedKeys.has(`${record.model_id}:${record.record_id}`));
+  if (allDropped) {
+    await reviewerOps.drafts.discard(draft.id, { reason: "All proposed records dropped" });
+  } else {
+    const replacement = await reviewerOps.drafts.replace(draft.id, {
+      idempotencyKey,
+      corrections: [],
+      resolutions,
+    });
+    const replacementDiff = await reviewerOps.drafts.diff(replacement.id, {
+      includeProposedFields: true,
+    });
+    // After confirming replacementDiff.records, approve replacement.id separately.
+  }
 }
 ```
 

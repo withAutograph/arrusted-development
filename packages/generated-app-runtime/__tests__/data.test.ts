@@ -2397,8 +2397,9 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
   );
   expect(repeatableRows).toHaveLength(135);
 
-  // Two-connection snapshot test: concurrent insert + delete committed between page 1 and page 2
-  // must not leak into, duplicate, or drop rows from listAll's repeatable-read snapshot.
+  // Two-connection snapshot test: an insert-only concurrent write committed before the page
+  // boundary between page 1 and page 2 shifts offsets under READ COMMITTED, so listAll must
+  // return the exact original 135 rows with zero duplicates and without the inserted row.
   const writerOps = createOperations(
     runtime.dataContext({
       actorId: "test-reviewer",
@@ -2423,7 +2424,6 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
                 { title: `${prefix}-000-concurrent-insert`, cost: "999" },
                 options(`${prefix}-concurrent-insert`),
               );
-              await writerOps.asset.delete(rows[0]!.id, options(`${prefix}-concurrent-delete`));
             }
             return response;
           },

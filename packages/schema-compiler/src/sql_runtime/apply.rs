@@ -260,6 +260,8 @@ returns text
 language plpgsql
 immutable
 parallel safe
+security invoker
+set search_path from current
 as $kernel_apply$
 declare
   stored jsonb;
