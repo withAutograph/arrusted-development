@@ -693,22 +693,36 @@ fn draft_approval_rejects_if_mainline_changed_after_draft_creation_via_generated
             .unwrap();
         (row.get(0), row.get(1))
     };
-    assert_error(
-        fixture.approve(draft.id).unwrap_err(),
-        "stale_draft",
-        &format!(
-            "company:{} updated by change_set `{}`",
-            fixture
-                .client
-                .query_one(
-                    "select id from company_record where id=$1",
-                    &[&fixture_record_id("company", "acme")]
-                )
-                .unwrap()
-                .get::<_, Uuid>(0),
+    let stale_record_id = fixture
+        .client
+        .query_one(
+            "select id from company_record where id=$1",
+            &[&fixture_record_id("company", "acme")],
+        )
+        .unwrap()
+        .get::<_, Uuid>(0);
+    let stale_err = fixture.approve(draft.id).unwrap_err().into_envelope();
+    assert_eq!(stale_err.code, "stale_draft");
+    assert_eq!(
+        stale_err.message,
+        format!(
+            "company:{stale_record_id} updated by change_set `{}`",
             later.id
-        ),
+        )
     );
+    assert_eq!(stale_err.details.len(), 1);
+    assert_eq!(stale_err.details[0].code, "record_changed");
+    assert_eq!(
+        stale_err.details[0].message,
+        "Record changed after submission"
+    );
+    assert_eq!(stale_err.details[0].model_id.as_deref(), Some("company"));
+    assert_eq!(
+        stale_err.details[0].record_id.as_deref(),
+        Some(stale_record_id.to_string()).as_deref()
+    );
+    assert!(stale_err.details[0].observed_order.is_some_and(|o| o > 0));
+    assert_eq!(stale_err.details[0].deleted, None);
     let after: (i64, bool) = {
         let row = fixture
             .client

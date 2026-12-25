@@ -720,3 +720,33 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
     crossRecordOps.account.toFormError(violation, { fields: ["name"] as const }),
   ).toBeUndefined();
 });
+
+test("empty update rejects with Nothing to change after authorize and maps in toFormError", async () => {
+  const events: string[] = [];
+  const ops = createDataClient(definition, {
+    scope: { appId: "asset-register", customerId: "empty-update-proof" },
+    authorize: async (cap) => {
+      events.push(`authorize:${cap}`);
+    },
+    transaction: async () => {
+      events.push("transaction");
+      throw new Error("Empty update should not open a transaction");
+    },
+  });
+  const err = await ops.asset
+    .update(
+      "00000000-0000-0000-0000-000000000001",
+      {},
+      { effectiveStart: "2026-09-16", idempotencyKey: "empty-update-1" },
+    )
+    .catch((error: unknown) => error);
+  expect(events).toEqual(["authorize:asset.update"]);
+  expect(err).toBeInstanceOf(KernelFailure);
+  expect((err as KernelFailure).message).toContain("Nothing to change");
+  expect(ops.asset.toFormError(err, { fields: ["title", "cost"] as const })).toEqual({
+    ok: false,
+    code: "invalid_input",
+    message: "Nothing to change",
+    fieldErrors: {},
+  });
+});

@@ -2264,3 +2264,369 @@ test("supports isNull boolean value, relation in-filter, and actionable limit/st
     "run arrusted migrate",
   );
 });
+
+test("listAll paginates past 100 rows in one repeatable-read snapshot and rejects overflow", async () => {
+  const prefix = `listall-${randomUUID().slice(0, 8)}`;
+  const creates = Array.from({ length: 135 }, (_, i) =>
+    operations.asset.writes.create({
+      title: `${prefix}-${String(i).padStart(3, "0")}`,
+      cost: String(i),
+    }),
+  );
+  await operations.apply({
+    ...options(`${prefix}-seed`),
+    writes: creates,
+  });
+
+  const rows = await operations.asset.listAll({
+    asOf,
+    where: [{ field: "title", op: "contains", value: prefix }],
+    orderBy: [{ field: "title", direction: "asc" }],
+    select: ["id", "title", "cost"] as const,
+  });
+  expect(rows).toHaveLength(135);
+  expect(rows[0]?.title).toBe(`${prefix}-000`);
+  expect(rows[134]?.title).toBe(`${prefix}-134`);
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      maxRows: 120,
+    }),
+  ).rejects.toThrow("listAll exceeded maxRows (120)");
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      maxRows: 50,
+    }),
+  ).rejects.toThrow("listAll exceeded maxRows (50)");
+
+  const exact = await operations.asset.listAll({
+    asOf,
+    where: [{ field: "title", op: "contains", value: prefix }],
+    maxRows: 135,
+  });
+  expect(exact).toHaveLength(135);
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      // @ts-expect-error listAll rejects limit at runtime too.
+      limit: 10,
+    }),
+  ).rejects.toThrow("unknown input limit");
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      // @ts-expect-error listAll rejects offset at runtime too.
+      offset: 0,
+    }),
+  ).rejects.toThrow("unknown input offset");
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      maxRows: 100,
+    }),
+  ).rejects.toThrow("listAll exceeded maxRows (100)");
+
+  await expect(
+    operations.asset.listAll({
+      asOf,
+      // @ts-expect-error listAll rejects null maxRows at runtime too.
+      maxRows: null,
+    }),
+  ).rejects.toThrow("listAll maxRows must be an integer between 1 and 10000");
+
+  const context = runtime.dataContext({
+    actorId: "test-reviewer",
+    sourceKind: "human",
+    authorize: async () => {},
+  });
+  const scopedOps = createOperations(context);
+  await expect(
+    context.requestTransaction(() =>
+      scopedOps.asset.listAll({
+        asOf,
+        where: [{ field: "title", op: "contains", value: prefix }],
+      }),
+    ),
+  ).rejects.toThrow("Read snapshot cannot run inside an active read-committed transaction");
+
+  const noSnapshotOps = createOperations({
+    scope: context.scope,
+    authorize: context.authorize,
+    transaction: context.transaction,
+  });
+  await expect(
+    noSnapshotOps.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+    }),
+  ).rejects.toThrow("DataContext does not support readSnapshot required by listAll");
+
+  const pendingDraft = await scopedOps.apply({
+    ...options(`${prefix}-draft-check`),
+    mode: "draft",
+    writes: [scopedOps.asset.writes.create({ title: `${prefix}-draft-check`, cost: "1" })],
+  });
+  await expect(
+    context.readSnapshot!(async () => {
+      return await scopedOps.asset.create(
+        { title: `${prefix}-forbidden-write`, cost: "1" },
+        options(`${prefix}-forbidden-write`),
+      );
+    }),
+  ).rejects.toThrow("Repeatable-read snapshot rejects write operations");
+  await expect(
+    context.readSnapshot!(async () => {
+      return await scopedOps.drafts.approve(pendingDraft.id);
+    }),
+  ).rejects.toThrow("Repeatable-read snapshot rejects write operations");
+
+  const repeatableRows = await context.readSnapshot!(() =>
+    scopedOps.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+      orderBy: [{ field: "title", direction: "asc" }],
+    }),
+  );
+  expect(repeatableRows).toHaveLength(135);
+
+  // Two-connection snapshot test: an insert-only concurrent write committed before the page
+  // boundary between page 1 and page 2 shifts offsets under READ COMMITTED, so listAll must
+  // return the exact original 135 rows with zero duplicates and without the inserted row.
+  const writerOps = createOperations(
+    runtime.dataContext({
+      actorId: "test-reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+  let mutatedBetweenPages = false;
+  const interleavedOps = createOperations({
+    scope: context.scope,
+    authorize: context.authorize,
+    transaction: context.transaction,
+    readSnapshot: (run) =>
+      context.readSnapshot!(async (session) =>
+        run({
+          ...session,
+          call: async (operation, payload) => {
+            const response = await session.call(operation, payload);
+            if (!mutatedBetweenPages && operation === "kernel_data_query" && payload.offset === 0) {
+              mutatedBetweenPages = true;
+              await writerOps.asset.create(
+                { title: `${prefix}-000-concurrent-insert`, cost: "999" },
+                options(`${prefix}-concurrent-insert`),
+              );
+            }
+            return response;
+          },
+        }),
+      ),
+  });
+  const snapshotRows = await interleavedOps.asset.listAll({
+    asOf,
+    where: [{ field: "title", op: "contains", value: prefix }],
+    orderBy: [{ field: "title", direction: "asc" }],
+    select: ["id", "title", "cost"] as const,
+  });
+  expect(mutatedBetweenPages).toBe(true);
+  expect(snapshotRows).toHaveLength(135);
+  expect(snapshotRows.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+  expect(snapshotRows.some((row) => row.title === `${prefix}-000-concurrent-insert`)).toBe(false);
+});
+
+test("update translates null to clear on optional non-json fields while preserving json null", async () => {
+  const employeeId = randomUUID();
+  const assetId = randomUUID();
+  const categoryId = randomUUID();
+  await operations.apply({
+    ...options(`null-shorthand-seed-${assetId}`),
+    writes: [
+      operations.employee.writes.create({ name: "Null Owner" }, { id: employeeId }),
+      operations.asset.writes.create(
+        {
+          title: `Null Shorthand ${assetId}`,
+          cost: "100",
+          owner: { type: "record_id", value: employeeId },
+          customCustodian: { type: "record_id", value: employeeId },
+          attributes: { tier: "gold" },
+        },
+        { id: assetId },
+      ),
+      operations.category.writes.create(
+        { name: `Null Cat ${categoryId}`, relatedAssets: [{ type: "record_id", value: assetId }] },
+        { id: categoryId },
+      ),
+    ],
+  });
+
+  await operations.asset.update(
+    assetId,
+    { cost: null, owner: null, customCustodian: null, attributes: null },
+    { ...options(`null-shorthand-clear-${assetId}`), clear: ["cost"] },
+  );
+  await operations.category.update(
+    categoryId,
+    { relatedAssets: null },
+    options(`null-shorthand-many-${categoryId}`),
+  );
+
+  const updated = await operations.asset.get({ key: { type: "record_id", value: assetId }, asOf });
+  expect(updated).toMatchObject({
+    cost: null,
+    owner: null,
+    customCustodian: null,
+    attributes: null,
+  });
+  const history = await operations.asset.history({ id: assetId, asOf });
+  const attrsEvents = history
+    .filter((entry) => entry.field_id === "attributes")
+    .map((entry) => entry.value);
+  expect(attrsEvents).toEqual([
+    { type: "json", value: { tier: "gold" } },
+    { type: "json", value: null },
+  ]);
+
+  const updatedCat = await operations.category.get({
+    key: { type: "record_id", value: categoryId },
+    asOf,
+  });
+  expect(updatedCat?.relatedAssets).toEqual([]);
+
+  // Explicit clear on a json field remains distinct from literal JSON null.
+  await operations.asset.update(
+    assetId,
+    {},
+    { ...options(`null-shorthand-json-clear-${assetId}`), clear: ["attributes"] },
+  );
+  const afterClear = await operations.asset.history({ id: assetId, asOf });
+  const clearedAttrsEvents = afterClear
+    .filter((entry) => entry.field_id === "attributes")
+    .map((entry) => entry.value);
+  expect(clearedAttrsEvents).toEqual([
+    { type: "json", value: { tier: "gold" } },
+    { type: "json", value: null },
+    null,
+  ]);
+
+  await expect(
+    operations.asset.update(
+      assetId,
+      // @ts-expect-error Required field cannot be cleared with null.
+      { title: null },
+      options(`null-shorthand-required-${assetId}`),
+    ),
+  ).rejects.toThrow("field cannot be cleared: title");
+});
+
+test("drafts.diff exposes proposed fields and stale approve feeds getDraftCorrectionConflicts into replace", async () => {
+  const assetId = randomUUID();
+  await operations.asset.create(
+    { title: `Proposed Init ${assetId}`, cost: "10", status: "available" },
+    { ...options(`proposed-init-${assetId}`), id: assetId },
+  );
+  const draft = await operations.apply({
+    ...options(`proposed-draft-${assetId}`),
+    mode: "draft",
+    writes: [
+      operations.asset.writes.update(assetId, {
+        title: `Proposed Title ${assetId}`,
+        cost: "20",
+      }),
+    ],
+  });
+  // Concurrent mainline edit changes status (untouched by draft) and matches title (touched by draft).
+  await operations.asset.update(
+    assetId,
+    { title: `Proposed Title ${assetId}`, status: "assigned" },
+    options(`proposed-concurrent-${assetId}`),
+  );
+
+  const plainDiff = await operations.drafts.diff(draft.id);
+  const plainByField = new Map(plainDiff.records[0]!.fields.map((f) => [f.field_id, f]));
+  expect(plainByField.get("title")).toBeUndefined();
+  expect(plainByField.get("status")?.proposed).toBeUndefined();
+  expect(plainByField.get("cost")?.proposed).toBeUndefined();
+
+  const proposedDiff = await operations.drafts.diff(draft.id, { includeProposedFields: true });
+  const proposedByField = new Map(proposedDiff.records[0]!.fields.map((f) => [f.field_id, f]));
+  expect(proposedByField.get("title")?.proposed).toBe(true);
+  expect(proposedByField.get("cost")?.proposed).toBe(true);
+  expect(proposedByField.get("status")?.proposed).toBeUndefined();
+
+  const approveErr = await operations.drafts.approve(draft.id).catch((error: unknown) => error);
+  expect(approveErr).toBeInstanceOf(KernelFailure);
+  const conflicts = getDraftCorrectionConflicts(approveErr);
+  expect(conflicts).toEqual([
+    {
+      modelId: "asset",
+      recordId: assetId,
+      observedOrder: expect.any(Number),
+    },
+  ]);
+
+  const replacement = await operations.drafts.replace(draft.id, {
+    idempotencyKey: `proposed-rebase-${assetId}`,
+    corrections: [],
+    resolutions: conflicts.map((c) => ({ ...c, choice: "keep" as const })),
+  });
+  await operations.drafts.approve(replacement.id);
+  const final = await operations.asset.get({ key: { type: "record_id", value: assetId }, asOf });
+  expect(final).toMatchObject({
+    title: `Proposed Title ${assetId}`,
+    cost: "20",
+    status: "assigned",
+  });
+});
+
+test("rebuilt writes.create reports record_key mismatch on retry while explicit id or reused DataWrite replays", async () => {
+  const key = `retry-create-${randomUUID()}`;
+  const secretTitle = `Confidential ${randomUUID()}`;
+  const rebuilt = () =>
+    operations.apply({
+      effectiveStart: asOf,
+      idempotencyKey: key,
+      writes: [operations.asset.writes.create({ title: secretTitle })],
+    });
+  await rebuilt();
+  const conflict = await rebuilt().catch((error: unknown) => error);
+  expect(conflict).toBeInstanceOf(KernelFailure);
+  expect((conflict as KernelFailure).envelope.code).toBe("idempotency_conflict");
+  expect((conflict as KernelFailure).message).toContain("`record_key`");
+  expect((conflict as KernelFailure).message).not.toContain(secretTitle);
+
+  const stableKey = `retry-create-stable-${randomUUID()}`;
+  const explicitId = randomUUID();
+  const first = await operations.apply({
+    effectiveStart: asOf,
+    idempotencyKey: stableKey,
+    writes: [operations.asset.writes.create({ title: `Stable ${explicitId}` }, { id: explicitId })],
+  });
+  const second = await operations.apply({
+    effectiveStart: asOf,
+    idempotencyKey: stableKey,
+    writes: [operations.asset.writes.create({ title: `Stable ${explicitId}` }, { id: explicitId })],
+  });
+  expect(second).toEqual(first);
+
+  const reusedWrite = operations.asset.writes.create({ title: `Reused ${randomUUID()}` });
+  const reusedKey = `retry-create-reused-${randomUUID()}`;
+  const firstReused = await operations.apply({
+    effectiveStart: asOf,
+    idempotencyKey: reusedKey,
+    writes: [reusedWrite],
+  });
+  const secondReused = await operations.apply({
+    effectiveStart: asOf,
+    idempotencyKey: reusedKey,
+    writes: [reusedWrite],
+  });
+  expect(secondReused).toEqual(firstReused);
+});

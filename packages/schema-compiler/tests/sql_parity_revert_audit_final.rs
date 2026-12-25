@@ -116,6 +116,7 @@ impl Fixture {
                 project: vec![],
                 include_decision: false,
                 include_agent_involvement: false,
+                include_proposed_fields: false,
             },
         )
         .expect("read generated SQL diff")

@@ -544,3 +544,30 @@ test("a caught SQL error cannot turn a rolled-back request into success", async 
   expect((await fixturePool().query("select * from tx_audit_entries")).rowCount).toBe(0);
   await expect(write()).resolves.toBe("entry");
 });
+
+test("readSnapshot preserves FOR SHARE actor-binding locks while rejecting writes", async () => {
+  await fixturePool().query(`
+    create table snapshot_lock_target (id text primary key);
+    insert into snapshot_lock_target values ('member');
+    create function kernel_read_actor_binding(request jsonb) returns jsonb language plpgsql as $test$
+    declare
+      locked_id text;
+    begin
+      select id into locked_id from snapshot_lock_target where id = request->>'actor_id' for share;
+      return jsonb_build_object('ok', true, 'data', jsonb_build_object('actor', locked_id, 'isolation', current_setting('transaction_isolation')));
+    end
+    $test$`);
+  const db = context({
+    appId: "app",
+    customerId: "tenant",
+    actorId: "member",
+    sourceKind: "human",
+  });
+  const result = await db.readSnapshot!((session) =>
+    session.call("kernel_read_actor_binding", { role: "fixture" }),
+  );
+  expect(result).toEqual({ actor: "member", isolation: "repeatable read" });
+  await expect(
+    db.readSnapshot!((session) => session.call("kernel_apply_change_set", {})),
+  ).rejects.toThrow("Repeatable-read snapshot rejects write operations");
+});

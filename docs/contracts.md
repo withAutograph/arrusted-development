@@ -1289,7 +1289,9 @@ Canvas requests `include_proposed_fields` on the kernel diff. For a pending
 draft, this marks visible declared fields the proposal explicitly set or
 cleared with `proposed: true`, even when the latest published value now
 matches. Differences caused only by later published edits stay read-only.
-The default diff is unchanged.
+The default diff is unchanged. The typed client exposes the same option as
+`drafts.diff(id, { includeProposedFields: true })`, returning `proposed?: boolean`
+on each `DraftFieldDiff`.
 
 A change-set diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
@@ -1874,6 +1876,9 @@ the corrections may use `lookup_or_create`.
 
 A publication or reversal affecting any proposed record after submission
 returns `stale_draft` with a `record_changed` detail per affected record.
+`kernel_approve_draft_change_set` (`drafts.approve`) and targeted corrections
+(`drafts.replace` with `corrections`) both emit one `record_changed` detail per
+changed `(model_id, record_id)`.
 A detail with `deleted: true` means a proposed edit falls on a date when
 the record is deleted. Drop the record or restore it separately before
 retrying. A later deletion alone does not prevent an earlier edit.
@@ -2095,8 +2100,13 @@ Omitting or replaying an old binding is denied for protected scopes.
 
 `createPostgresDataContext` exposes `requestTransaction(run)` so one Server
 Action may perform multiple generated operations in a single PostgreSQL
-transaction. Nested generated operations reuse the active connection.
-Application idempotency keys require equivalent canonical writes across retries.
+`READ COMMITTED` transaction. Nested generated operations reuse the active
+connection. `readSnapshot(run)` opens a separate `REPEATABLE READ` transaction
+enforcing the closed read-only entrypoint allowlist (preserving PostgreSQL
+`FOR SHARE` actor-binding locks) for multi-page consistent reads (`listAll`);
+it rejects mutations and rejects nesting inside an active `READ COMMITTED`
+transaction. Application idempotency keys require equivalent canonical writes
+across retries.
 
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
@@ -2249,7 +2259,11 @@ operator-owned `app_actor_assignment` table. The runtime verifies this privilege
 boundary along with release and actor membership. Checked release app and version
 identity must agree with the checksummed artifact. Kernel version preconditions
 and PostgreSQL serialization-failure retries preserve their existing concurrency
-contract; runtime transactions use PostgreSQL READ COMMITTED isolation.
+contract; write-capable runtime transactions use PostgreSQL `READ COMMITTED`
+isolation, while `DataContext.readSnapshot` opens a `REPEATABLE READ`
+transaction enforcing the closed read-only entrypoint allowlist (preserving
+PostgreSQL `FOR SHARE` actor-binding locks) and rejecting mutations and nesting
+inside `READ COMMITTED`.
 
 ### Protected app grants in Gateway principals
 

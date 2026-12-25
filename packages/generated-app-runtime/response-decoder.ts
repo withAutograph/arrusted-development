@@ -1006,6 +1006,7 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       "after",
       "before_enum",
       "after_enum",
+      ...(custom ? [] : ["proposed"]),
     ]);
     if (!responseHas(diff, "field_id"))
       responseFailure(operation, `${path}.field_id`, "present property");
@@ -1024,6 +1025,9 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       field_id: responseString(operation, `${path}.field_id`, diff.field_id),
       ...(before === undefined ? {} : { before: before as FieldValue | CustomFieldValue | null }),
       ...(after === undefined ? {} : { after: after as FieldValue | CustomFieldValue | null }),
+      ...(custom || !responseHas(diff, "proposed")
+        ? {}
+        : { proposed: responseBoolean(operation, `${path}.proposed`, diff.proposed) }),
       ...responseOptionalNullable(diff, "before_enum", (v) =>
         responseEnumAudit(operation, `${path}.before_enum`, v),
       ),

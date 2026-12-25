@@ -14,12 +14,31 @@ import type {
 export type KernelFailureEnvelope = {
   code: string;
   message: string;
-  details?: readonly { code: string; message: string; path?: string }[];
+  details?: readonly {
+    code: string;
+    message: string;
+    path?: string;
+    model_id?: string;
+    record_id?: string;
+    observed_order?: number;
+    deleted?: boolean;
+  }[];
 };
+function formatKernelFailureMessage(envelope: KernelFailureEnvelope): string {
+  const headline = typeof envelope?.message === "string" ? envelope.message : "";
+  if (!Array.isArray(envelope?.details) || envelope.details.length === 0) return headline;
+  const first = envelope.details[0];
+  if (!first || typeof first !== "object" || typeof first.message !== "string") return headline;
+  const detail = first.message.trim();
+  if (!detail || detail === headline) return headline;
+  const path = typeof first.path === "string" ? first.path.trim() : "";
+  if (!headline) return path ? `${path}: ${detail}` : detail;
+  return path ? `${headline} (${path}): ${detail}` : `${headline}: ${detail}`;
+}
 /** A canonical negative envelope, distinct from transport failure. */
 export class KernelFailure extends Error {
   constructor(public readonly envelope: KernelFailureEnvelope) {
-    super(envelope.message);
+    super(formatKernelFailureMessage(envelope));
   }
 }
 export type QueryPort = {

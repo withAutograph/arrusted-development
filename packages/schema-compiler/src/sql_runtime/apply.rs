@@ -21,6 +21,10 @@ pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
             REQUEST_ERROR_ENVELOPE_V2_SQL,
         ),
         function("kernel_apply_fail(text,text,text,text,text)", FAIL_SQL),
+        function(
+            "kernel_apply_idempotency_mismatch(text,jsonb)",
+            IDEMPOTENCY_MISMATCH_SQL,
+        ),
         function("kernel_apply_unique_fail(text,text,text)", UNIQUE_FAIL_SQL),
         function(
             "kernel_apply_immutable_fail(text,text)",
@@ -243,6 +247,100 @@ begin
     ) end
   );
   raise exception using errcode = 'P0001', message = 'kernel_apply:' || envelope::text;
+end;
+$kernel_apply$;
+"#;
+
+const IDEMPOTENCY_MISMATCH_SQL: &str = r#"
+create or replace function kernel_apply_idempotency_mismatch(
+  stored_text text,
+  current_request jsonb
+)
+returns text
+language plpgsql
+immutable
+parallel safe
+security invoker
+set search_path from current
+as $kernel_apply$
+declare
+  stored jsonb;
+  i integer;
+  sw jsonb;
+  cw jsonb;
+begin
+  begin
+    stored := stored_text::jsonb;
+  exception when others then
+    return 'values';
+  end;
+  if stored is null or jsonb_typeof(stored) <> 'object' then
+    return 'values';
+  end if;
+  -- Check actor/provenance first so a colliding key from another actor never leaks payload shape.
+  if (stored->'actor_id' is distinct from current_request->'actor_id')
+    or (stored->'source_kind' is distinct from current_request->'source_kind')
+    or (stored->'source_ref' is distinct from current_request->'source_ref')
+  then
+    return 'actor';
+  end if;
+  if stored->'schema_revision_id' is distinct from current_request->'schema_revision_id' then
+    return 'schema_revision_id';
+  end if;
+  if stored->'mode' is distinct from current_request->'mode' then
+    return 'mode';
+  end if;
+  if stored->'change_type_id' is distinct from current_request->'change_type_id' then
+    return 'change_type_id';
+  end if;
+  if stored->'notes' is distinct from current_request->'notes' then
+    return 'notes';
+  end if;
+  if (stored ? 'revision_input') is distinct from (current_request ? 'revision_input')
+    or ((stored ? 'revision_input') and kernel_canonical_json(stored->'revision_input') is distinct from kernel_canonical_json(current_request->'revision_input'))
+  then
+    return 'revision_input';
+  end if;
+  if jsonb_typeof(stored->'writes') is distinct from 'array'
+    or jsonb_typeof(current_request->'writes') is distinct from 'array'
+    or jsonb_array_length(stored->'writes') <> jsonb_array_length(current_request->'writes')
+  then
+    return 'writes_length';
+  end if;
+  for i in 0 .. jsonb_array_length(current_request->'writes') - 1 loop
+    sw := stored->'writes'->i;
+    cw := current_request->'writes'->i;
+    if jsonb_typeof(sw) is distinct from 'object'
+      or jsonb_typeof(cw) is distinct from 'object'
+    then
+      return 'values';
+    end if;
+    if sw->>'model_id' is distinct from cw->>'model_id' then
+      return 'model_id';
+    end if;
+    if (sw->'new_record_id' is distinct from cw->'new_record_id')
+      or (sw->'record_key' is distinct from cw->'record_key')
+    then
+      return 'record_key';
+    end if;
+    if sw->'effective_start' is distinct from cw->'effective_start' then
+      return 'effective_start';
+    end if;
+    if sw->'expected_version_id' is distinct from cw->'expected_version_id' then
+      return 'expected_version_id';
+    end if;
+    if (case when sw->'tombstones_record' is null or sw->'tombstones_record' = 'null'::jsonb then 'false'::jsonb else sw->'tombstones_record' end)
+      is distinct from (case when cw->'tombstones_record' is null or cw->'tombstones_record' = 'null'::jsonb then 'false'::jsonb else cw->'tombstones_record' end)
+      or (case when sw->'untombstones_record' is null or sw->'untombstones_record' = 'null'::jsonb then 'false'::jsonb else sw->'untombstones_record' end)
+      is distinct from (case when cw->'untombstones_record' is null or cw->'untombstones_record' = 'null'::jsonb then 'false'::jsonb else cw->'untombstones_record' end)
+    then
+      return 'lifecycle';
+    end if;
+    if kernel_canonical_json(sw) is distinct from kernel_canonical_json(cw) then
+      return 'values';
+    end if;
+  end loop;
+  return 'values';
 end;
 $kernel_apply$;
 "#;
@@ -2330,6 +2428,7 @@ declare
   original_writes jsonb;
   replay_subjects jsonb;
   fingerprint text;
+  fingerprint_payload jsonb;
   existing record;
   change_type jsonb;
   actor_is_bound_agent boolean := false;
@@ -2656,26 +2755,20 @@ begin
       and change_set.customer_id = apply_runtime.customer_id
       and change_set.idempotency_key = apply_runtime.idempotency_key;
     if found then
-      if supplied_revision is not null and supplied_revision <> existing.schema_revision_id then
-        perform kernel_apply_fail(
-          'idempotency_conflict', 'Idempotency key was reused for a different request',
-          'idempotency_key', 'idempotency_conflict',
-          'Key `' || idempotency_key || '` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
-        );
-      end if;
-      fingerprint := kernel_canonical_json(jsonb_build_object(
+      fingerprint_payload := jsonb_build_object(
         'app_id', app_id, 'customer_id', customer_id,
-        'schema_revision_id', existing.schema_revision_id,
+        'schema_revision_id', coalesce(supplied_revision, existing.schema_revision_id),
         'actor_id', request->'actor_id', 'source_kind', source_kind,
         'source_ref', request->'source_ref', 'idempotency_key', request->'idempotency_key',
         'change_type_id', request->'change_type_id', 'notes', request->'notes',
         'mode', request_mode, 'writes', writes
-      ) || case when request ? 'revision_input' then jsonb_build_object('revision_input',request->'revision_input') else '{}'::jsonb end);
+      ) || case when request ? 'revision_input' then jsonb_build_object('revision_input',request->'revision_input') else '{}'::jsonb end;
+      fingerprint := kernel_canonical_json(fingerprint_payload);
       if existing.request_fingerprint is distinct from fingerprint then
         perform kernel_apply_fail(
           'idempotency_conflict', 'Idempotency key was reused for a different request',
           'idempotency_key', 'idempotency_conflict',
-          'Key `' || idempotency_key || '` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
+          'Key `' || idempotency_key || '` was reused with a different `' || kernel_apply_idempotency_mismatch(existing.request_fingerprint, fingerprint_payload) || '`. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.'
         );
       end if;
       if policy_declared and not installer_seed then

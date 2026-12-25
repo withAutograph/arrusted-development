@@ -155,6 +155,7 @@ impl GeneratedReadFixture {
                 project,
                 include_decision: false,
                 include_agent_involvement: false,
+                include_proposed_fields: false,
             },
         )
         .expect("generated SQL change-set diff")
@@ -558,6 +559,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
             after: Some(FieldValue::Text("Acme Draft".to_string())),
             before_enum: None,
             after_enum: None,
+            proposed: None,
         }]
     );
     assert_eq!(
@@ -568,6 +570,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
             after: Some(FieldValue::Text("Acme Draft Later".to_string())),
             before_enum: None,
             after_enum: None,
+            proposed: None,
         }]
     );
 
@@ -581,6 +584,7 @@ fn change_set_diff_covers_mainline_draft_and_projection_match_generated_sql() {
             project: vec![],
             include_decision: false,
             include_agent_involvement: false,
+            include_proposed_fields: false,
         },
     )
     .expect_err("cross-tenant change-set diff must fail closed");
@@ -626,6 +630,7 @@ fn change_set_diff_allows_backdated_draft_before_first_visible_version_match_gen
             after: Some(FieldValue::Text("Acme Backdated".to_string())),
             before_enum: None,
             after_enum: None,
+            proposed: None,
         }]
     );
     let approved: AppliedChangeSet = call_generated_sql(
@@ -700,6 +705,7 @@ fn change_set_diff_allows_backdated_draft_sandwiched_between_mainline_versions_m
             after: Some(FieldValue::Text("Acme T2 Draft".to_string())),
             before_enum: None,
             after_enum: None,
+            proposed: None,
         }]
     );
     let approved: AppliedChangeSet = call_generated_sql(

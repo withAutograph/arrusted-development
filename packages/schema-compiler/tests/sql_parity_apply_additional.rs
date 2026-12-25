@@ -150,7 +150,7 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             "Idempotency key was reused for a different request",
             "idempotency_key",
             "idempotency_conflict",
-            "Key `company-idempotent` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
+            "Key `company-idempotent` was reused with a different `values`. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
         ))
         .into_envelope()
     );
@@ -167,10 +167,138 @@ fn mainline_apply_replays_idempotent_requests_and_rejects_conflicts_match_genera
             "Idempotency key was reused for a different request",
             "idempotency_key",
             "idempotency_conflict",
-            "Key `company-idempotent` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
+            "Key `company-idempotent` was reused with a different `schema_revision_id`. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.",
         ))
         .into_envelope()
     );
+}
+
+#[test]
+fn idempotency_conflict_reports_structural_mismatch_category_without_leaking_values() {
+    let customer_id = "customer_idempotency_categories";
+    let Some(mut database) = TestDatabase::connect(customer_id) else {
+        return;
+    };
+    let mut base = mainline_apply(
+        customer_id,
+        Some("cat-key"),
+        vec![company_write("acme", "2026-05-01", Some("SecretCo"), false)],
+    );
+    base.actor_id = Some("actor-a".to_string());
+    database.apply(&base).expect("initial apply");
+
+    let assert_category = |database: &mut TestDatabase, mut req: ApplyChangeSet, expected: &str| {
+        req.schema_revision_id = None;
+        let env = database
+            .apply(&req)
+            .expect_err(&format!("expected mismatch category {expected}"))
+            .into_envelope();
+        assert_eq!(env.code, "idempotency_conflict");
+        assert!(
+            env.details[0]
+                .message
+                .contains(&format!("different `{expected}`")),
+            "expected `{expected}` in {:?}",
+            env.details[0].message
+        );
+        assert!(
+            !env.details[0].message.contains("SecretCo"),
+            "must never echo stored value: {:?}",
+            env.details[0].message
+        );
+    };
+
+    let mut diff_record_key = base.clone();
+    diff_record_key.writes[0].new_record_id = Some(RecordId::from(Uuid::new_v4()));
+    diff_record_key.writes[0].record_key = None;
+    assert_category(&mut database, diff_record_key, "record_key");
+
+    let mut diff_date = base.clone();
+    diff_date.writes[0].effective_start = chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+    assert_category(&mut database, diff_date, "effective_start");
+
+    let mut diff_mode = base.clone();
+    diff_mode.mode = ApplyMode::Draft;
+    assert_category(&mut database, diff_mode, "mode");
+
+    let mut diff_len = base.clone();
+    diff_len
+        .writes
+        .push(company_write("beta", "2026-05-01", Some("Beta"), false));
+    assert_category(&mut database, diff_len, "writes_length");
+
+    // Cross-actor collision must report `actor` even when writes_length and values also differ.
+    let mut diff_actor = base.clone();
+    diff_actor.actor_id = Some("actor-b".to_string());
+    diff_actor
+        .writes
+        .push(company_write("beta", "2026-05-01", Some("Other"), false));
+    assert_category(&mut database, diff_actor, "actor");
+
+    // Cross-actor collision must still report `actor` even when schema_revision_id also differs.
+    let mut diff_actor_and_rev = base.clone();
+    diff_actor_and_rev.actor_id = Some("actor-b".to_string());
+    diff_actor_and_rev.schema_revision_id = Some(SchemaRevisionId::new(999));
+    let env = database
+        .apply(&diff_actor_and_rev)
+        .expect_err("expected mismatch category actor")
+        .into_envelope();
+    assert_eq!(env.code, "idempotency_conflict");
+    assert!(
+        env.details[0].message.contains("different `actor`"),
+        "expected `actor` in {:?}",
+        env.details[0].message
+    );
+
+    // Non-boolean lifecycle flags and non-object writes must classify cleanly without cast errors.
+    let stored_fp = r#"{"actor_id":"actor-a","source_kind":"human","source_ref":null,"schema_revision_id":1,"mode":"mainline","change_type_id":null,"notes":null,"writes":[{"model_id":"company","new_record_id":"00000000-0000-0000-0000-000000000001","effective_start":"2026-05-01","tombstones_record":false}]}"#;
+    let non_bool_cat: String = database
+        .client
+        .query_one(
+            "select kernel_apply_idempotency_mismatch($1, $2::jsonb)",
+            &[
+                &stored_fp,
+                &serde_json::json!({
+                    "actor_id": "actor-a",
+                    "source_kind": "human",
+                    "source_ref": null,
+                    "schema_revision_id": 1,
+                    "mode": "mainline",
+                    "change_type_id": null,
+                    "notes": null,
+                    "writes": [{
+                        "model_id": "company",
+                        "new_record_id": "00000000-0000-0000-0000-000000000001",
+                        "effective_start": "2026-05-01",
+                        "tombstones_record": "yes"
+                    }]
+                }),
+            ],
+        )
+        .expect("non-boolean lifecycle flag must not raise cast error")
+        .get(0);
+    assert_eq!(non_bool_cat, "lifecycle");
+    let non_obj_cat: String = database
+        .client
+        .query_one(
+            "select kernel_apply_idempotency_mismatch($1, $2::jsonb)",
+            &[
+                &stored_fp,
+                &serde_json::json!({
+                    "actor_id": "actor-a",
+                    "source_kind": "human",
+                    "source_ref": null,
+                    "schema_revision_id": 1,
+                    "mode": "mainline",
+                    "change_type_id": null,
+                    "notes": null,
+                    "writes": ["bad"]
+                }),
+            ],
+        )
+        .expect("non-object write must not raise error")
+        .get(0);
+    assert_eq!(non_obj_cat, "values");
 }
 
 #[test]
@@ -532,6 +660,7 @@ fn mainline_apply_rejects_min_effective_start_without_panicking_match_generated_
                 path: "writes[0].effective_start".to_string(),
                 code: "effective_start_underflow".to_string(),
                 message: "effective_start is too early to close a prior version range".to_string(),
+                ..ErrorDetail::default()
             }],
         }
     );

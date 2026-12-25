@@ -411,16 +411,19 @@ fn unique_conflict_envelope(model: &str, field: &str, value: &str) -> ErrorEnvel
                 path: "model".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: model.to_string(),
+                ..ErrorDetail::default()
             },
             ErrorDetail {
                 path: "field".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: field.to_string(),
+                ..ErrorDetail::default()
             },
             ErrorDetail {
                 path: "value".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: value.to_string(),
+                ..ErrorDetail::default()
             },
         ],
     }

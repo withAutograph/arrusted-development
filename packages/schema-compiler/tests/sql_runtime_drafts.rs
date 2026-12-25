@@ -1110,7 +1110,30 @@ fn draft_record_events_find_later_publications_and_reversals() {
             diff_request(draft)
         )?;
         let first_update = format!("company:{company} updated by change_set `{first}`");
-        assert_error(&approval, "stale_draft", &first_update);
+        assert_eq!(approval["ok"], false, "{approval}");
+        assert_eq!(approval["error"]["code"], "stale_draft", "{approval}");
+        assert_eq!(approval["error"]["message"], first_update, "{approval}");
+        assert_eq!(
+            approval["error"]["details"].as_array().unwrap().len(),
+            1,
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["code"], "record_changed",
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["model_id"], "company",
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["record_id"],
+            json!(company),
+            "{approval}"
+        );
+        assert!(approval["error"]["details"][0]["observed_order"]
+            .as_i64()
+            .is_some_and(|o| o > 0));
 
         let mut request = diff_request(second);
         request["idempotency_key"] = json!("record-events-revert-second");
@@ -1137,11 +1160,34 @@ fn draft_record_events_find_later_publications_and_reversals() {
             "kernel_approve_draft_change_set",
             diff_request(draft)
         )?;
-        assert_error(
-            &approval,
-            "stale_draft",
-            &format!("company:{company} reverted by change_set `{reversal}`; {first_update}"),
+        assert_eq!(approval["ok"], false, "{approval}");
+        assert_eq!(approval["error"]["code"], "stale_draft", "{approval}");
+        assert_eq!(
+            approval["error"]["message"],
+            format!("company:{company} reverted by change_set `{reversal}`; {first_update}"),
+            "{approval}"
         );
+        assert_eq!(
+            approval["error"]["details"].as_array().unwrap().len(),
+            1,
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["code"], "record_changed",
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["model_id"], "company",
+            "{approval}"
+        );
+        assert_eq!(
+            approval["error"]["details"][0]["record_id"],
+            json!(company),
+            "{approval}"
+        );
+        assert!(approval["error"]["details"][0]["observed_order"]
+            .as_i64()
+            .is_some_and(|o| o > 0));
         let status: String = client
             .query_one("select status from change_set where id=$1", &[&draft])?
             .get(0);
@@ -2992,6 +3038,58 @@ fn revision_comparison_reports_three_corrections_among_fifty_before_and_after_ap
             })
             .collect();
         apply(&mut client, "mainline", deletions)?;
+        let approve_conflict = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":drafted})
+        )?;
+        assert_eq!(
+            approve_conflict["error"]["code"], "stale_draft",
+            "{approve_conflict}"
+        );
+        let approve_details = approve_conflict["error"]["details"].as_array().unwrap();
+        assert_eq!(approve_details.len(), 2, "{approve_conflict}");
+        let approve_same_date = approve_details
+            .iter()
+            .find(|row| row["record_id"] == json!(ids[46]))
+            .unwrap();
+        let approve_later = approve_details
+            .iter()
+            .find(|row| row["record_id"] == json!(ids[47]))
+            .unwrap();
+        assert_eq!(approve_same_date["deleted"], true, "{approve_conflict}");
+        assert!(approve_later.get("deleted").is_none(), "{approve_conflict}");
+        // Multi-date draft touching one record emits exactly one record_changed detail on approve.
+        let mut second_date = proposal[45].clone();
+        second_date["effective_start"] = json!("2026-05-15");
+        let multi_date = apply(
+            &mut client,
+            "draft",
+            vec![proposal[45].clone(), second_date],
+        )?;
+        let mut later_edit = proposal[45].clone();
+        later_edit["effective_start"] = json!("2026-07-01");
+        later_edit["values"]["name"]["value"] = json!("Post-draft edit");
+        apply(&mut client, "mainline", vec![later_edit])?;
+        let multi_conflict = call_sql!(
+            client,
+            "kernel_approve_draft_change_set",
+            json!({"app_id":"draft_app","customer_id":"tenant_a","change_set_id":multi_date})
+        )?;
+        assert_eq!(
+            multi_conflict["error"]["code"], "stale_draft",
+            "{multi_conflict}"
+        );
+        assert_eq!(
+            multi_conflict["error"]["details"].as_array().unwrap().len(),
+            1,
+            "{multi_conflict}"
+        );
+        assert_eq!(
+            multi_conflict["error"]["details"][0]["record_id"],
+            json!(ids[45]),
+            "{multi_conflict}"
+        );
         let mut resolve = correction_request(drafted, "resolve-deleted-record");
         resolve["replacement"]["corrections"] = json!([]);
         let conflict = call_sql!(client, "kernel_replace_draft_change_set", resolve.clone())?;

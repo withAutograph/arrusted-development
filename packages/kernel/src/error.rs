@@ -12,11 +12,20 @@ pub struct ErrorEnvelope {
     pub details: Vec<ErrorDetail>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorDetail {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub path: String,
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_order: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +59,7 @@ impl KernelErrorDto {
                 path: path.into(),
                 code: detail_code.into(),
                 message: detail_message.into(),
+                ..ErrorDetail::default()
             }],
         }
     }
@@ -108,6 +118,7 @@ impl ValidationError {
                     path: issue.path,
                     code: issue.code.to_string(),
                     message: issue.message,
+                    ..ErrorDetail::default()
                 })
                 .collect(),
         }

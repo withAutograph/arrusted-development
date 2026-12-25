@@ -196,6 +196,7 @@ fn render_contract_wire_types(output: &mut String) {
             optional_field("project", "FieldId[]"),
             optional_field("include_decision", "boolean"),
             optional_field("include_agent_involvement", "boolean"),
+            optional_field("include_proposed_fields", "boolean"),
         ],
     );
     render_change_set_diff_types(output, "ModelId", "RecordId", "FieldId");
@@ -297,9 +298,13 @@ fn render_error_detail(output: &mut String) {
         output,
         "ErrorDetail",
         &[
-            field("path", "string"),
+            optional_field("path", "string"),
             field("code", "string"),
             field("message", "string"),
+            optional_field("model_id", "ModelId"),
+            optional_field("record_id", "RecordId"),
+            optional_field("observed_order", "number"),
+            optional_field("deleted", "boolean"),
         ],
     );
 }
@@ -745,6 +750,7 @@ fn render_change_set_diff_types(
             optional_field("after", "FieldValue | null"),
             optional_field("before_enum", "EnumAuditHydratedValue | null"),
             optional_field("after_enum", "EnumAuditHydratedValue | null"),
+            optional_field("proposed", "boolean"),
         ],
     );
     render_object_type(
@@ -1783,6 +1789,7 @@ fn assert_contract_shapes() {
             project: _,
             include_decision: _,
             include_agent_involvement: _,
+            include_proposed_fields: _,
         } = value;
     }
     fn change_set_diff(value: &ChangeSetDiff) {
@@ -1841,6 +1848,7 @@ fn assert_contract_shapes() {
             after: _,
             before_enum: _,
             after_enum: _,
+            proposed: _,
         } = value;
     }
     fn custom_field_diff(value: &CustomFieldDiff) {
@@ -2475,6 +2483,10 @@ fn assert_contract_shapes() {
             path: _,
             code: _,
             message: _,
+            model_id: _,
+            record_id: _,
+            observed_order: _,
+            deleted: _,
         } = value;
     }
     fn error_envelope(value: &ErrorEnvelope) {

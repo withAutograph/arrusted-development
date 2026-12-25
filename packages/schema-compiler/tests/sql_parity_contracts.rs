@@ -348,17 +348,20 @@ fn validation_error_envelope_is_rust_validation_and_client_decoder_only() {
                     path: "models[0].id".to_string(),
                     code: "identifier_must_start_with_letter".to_string(),
                     message: "identifier must start with an ASCII letter".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "models[0].fields[1].target_model".to_string(),
                     code: "unknown_relation_target".to_string(),
                     message: "relation target `record` is not a declared model".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "change_types[0].target_model".to_string(),
                     code: "unknown_change_type_target".to_string(),
                     message: "change type target_model `record` is not a declared model"
                         .to_string(),
+                    ..ErrorDetail::default()
                 },
             ],
         };
@@ -378,6 +381,7 @@ fn idempotency_db_error_envelope_is_client_decoder_only() {
                 path: "idempotency_key".to_string(),
                 code: "idempotency_conflict".to_string(),
                 message: "Key `request-1` was reused. To retry, replay the exact original request with the same key. If the prior outcome is uncertain, check the persisted outcome before submitting another operation. Use a new idempotency key only for a genuinely new operation.".to_string(),
+                ..ErrorDetail::default()
             }],
         };
 
@@ -396,16 +400,19 @@ fn unique_field_db_error_envelope_is_client_decoder_only() {
                     path: "model".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "employee".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "field".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "ref".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "value".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "EMP-1".to_string(),
+                    ..ErrorDetail::default()
                 },
             ],
         };
@@ -437,6 +444,7 @@ fn schema_drift_db_error_envelope_is_client_decoder_only() {
                 path: "object".to_string(),
                 code: "schema_drift".to_string(),
                 message: "change_set.status: expected mainline/draft/discarded".to_string(),
+                ..ErrorDetail::default()
             }],
         };
 

@@ -452,6 +452,7 @@ fn detail(path: &str, code: &str, message: &str) -> ErrorDetail {
         path: path.to_string(),
         code: code.to_string(),
         message: message.to_string(),
+        ..ErrorDetail::default()
     }
 }
 

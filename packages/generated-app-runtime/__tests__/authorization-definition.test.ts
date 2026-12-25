@@ -23,6 +23,7 @@ const policyDefinition = {
       "create",
       "get",
       "list",
+      "listAll",
       "update",
       "delete",
       "count",
