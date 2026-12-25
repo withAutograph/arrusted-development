@@ -298,8 +298,13 @@ export type QueryInput<F extends string = string> = {
     | RecordIdFilter
     | {
         field: F | "id";
-        op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull" | "in";
-        value?: string | boolean | readonly string[];
+        op: "in";
+        value: readonly string[];
+      }
+    | {
+        field: F | "id";
+        op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull";
+        value?: string | boolean;
       }
   )[];
   orderBy?: readonly {

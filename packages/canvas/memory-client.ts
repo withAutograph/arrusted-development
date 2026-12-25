@@ -1186,7 +1186,7 @@ export function createMemoryCanvasClient(options: {
           !ids.every((id) => typeof id === "string" && isCanonicalRecordId(id))
         )
           fail("contract_validation_failed", "expected 1 to 100 canonical record IDs");
-        return { field, ids: new Set<string>(ids as readonly string[]) };
+        return { field, ids: new Set(ids) };
       });
     for (const filter of scalarFilters) {
       if (filter.op === "isNull" && filter.value !== undefined && typeof filter.value !== "boolean")
@@ -1211,10 +1211,8 @@ export function createMemoryCanvasClient(options: {
           if ((left === null) !== wantNull) return false;
           continue;
         }
-        const right = filter.value;
-        if (left === null || (typeof right !== "string" && typeof right !== "boolean"))
-          return false;
-        const order = compare(left, right);
+        if (left === null || filter.value === undefined) return false;
+        const order = compare(left, filter.value);
         const pass =
           filter.op === "eq"
             ? order === 0
