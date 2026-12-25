@@ -566,8 +566,9 @@ target model's `get` operation.
 - `where: [{ field: "id", op: "in", value: ids }]` and
   `where: [{ field: "<relationField>", op: "in", value: ids }]` limit the query
   to 1–100 lowercase record UUIDs. The normal authorization, effective date and
-  overlay rules still apply. Set `limit` to the number of supplied IDs when
-  requesting all matching records in one page.
+  overlay rules still apply. For `field: "id"`, set `limit` to the number of
+  supplied IDs when requesting all matching records in one page (relation
+  filters can match more records than supplied IDs).
 - An optional `search: { query, fields }` (1–10 declared text, list-of-text or
   alias fields) keeps records matching the shared search rule and sorts them
   best match first, ahead of `order_by`. The query must be a JSON string of at

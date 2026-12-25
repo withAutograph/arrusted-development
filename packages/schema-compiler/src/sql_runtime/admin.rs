@@ -2056,7 +2056,7 @@ begin
     end if;
     if supplied_revision_id is not null and supplied_revision_id <> existing.schema_revision_id then
       return kernel_admin_error('agent_run_schema_mismatch', format(
-        'agent run `%s` was recorded against schema_revision_id `%s` not supplied schema_revision_id `%s`; record a new agent run with a new runId',
+        'agent run `%s` was recorded against schema_revision_id `%s` not supplied schema_revision_id `%s`; record a new agent run with a new runId (and omit schema_revision_id or pass the active revision)',
         run_id_value, existing.schema_revision_id, supplied_revision_id
       ), '[]'::jsonb);
     end if;

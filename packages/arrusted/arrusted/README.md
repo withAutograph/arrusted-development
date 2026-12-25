@@ -573,9 +573,11 @@ to edit a saved proposal from the generated client or a connected agent.
 The replacement returns to Review for its own decision.
 
 An agent run is pinned to the active schema revision when it is recorded. After
-`arrusted migrate` activates a new schema, new agent writes must record a fresh
-run with a new `runId`; re-calling `agentRuns.record` with the previous `runId`
-is an idempotent replay and keeps the old revision.
+`arrusted migrate` activates a new schema, record a fresh run with a new `runId`
+and recreate the `agentOps` context (or pass the new `runId` as `sourceRef` on
+each write); a matching replay of `agentRuns.record` with the previous `runId`
+retains the old revision, while a conflicting payload fails with
+`agent_run_conflict`.
 
 ## Import size and matching
 

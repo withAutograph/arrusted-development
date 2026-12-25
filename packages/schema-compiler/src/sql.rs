@@ -3800,11 +3800,17 @@ fn validate_archived_names(
                         }
                     }
                     if !old_names.is_disjoint(&candidate_names) {
+                        let rename_hint = if current.schema.models.iter().any(|m| m.id == model.id)
+                        {
+                            ", or keep the original `id` and set `label` / `name` to rename it"
+                        } else {
+                            ""
+                        };
                         return Err(SqlCompileError::new(
                             "archived_table",
                             format!("models.{}", candidate.id),
                             format!(
-                                "`{}` was archived; give the new table a different name, or keep the original `id` and set `label` / `name` to rename it.",
+                                "`{}` was archived; give the new table a different name{rename_hint}.",
                                 model.label
                             ),
                         ));
@@ -3868,11 +3874,16 @@ fn validate_archived_names(
                             }
                         }
                         if !old_names.is_disjoint(&new_names) {
+                            let rename_hint = if field_active(&current.schema) {
+                                ", or keep the original `id` and set `label` / `name` to rename it"
+                            } else {
+                                ""
+                            };
                             return Err(SqlCompileError::new(
                                 "archived_field",
                                 format!("models.{}.fields.{}", candidate.id, new.id),
                                 format!(
-                                    "`{}` was archived; give the new field a different name, or keep the original `id` and set `label` / `name` to rename it.",
+                                    "`{}` was archived; give the new field a different name{rename_hint}.",
                                     field.label
                                 ),
                             ));
