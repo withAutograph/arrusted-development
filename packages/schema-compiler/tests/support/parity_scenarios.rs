@@ -1228,6 +1228,7 @@ pub fn same_day_read_history_and_diff_share_application_order(backend: &mut impl
             project: vec![FieldId::from("name")],
             include_decision: false,
             include_agent_involvement: false,
+            include_proposed_fields: false,
         })
         .expect("read same-day diff");
     assert_eq!(
@@ -1238,6 +1239,7 @@ pub fn same_day_read_history_and_diff_share_application_order(backend: &mut impl
             after: Some(FieldValue::Text("Acme C".to_string())),
             before_enum: None,
             after_enum: None,
+            proposed: None,
         }]
     );
     let history = field_history(
@@ -2102,6 +2104,7 @@ fn diff(
             project: vec![FieldId::from(project)],
             include_decision: false,
             include_agent_involvement: false,
+            include_proposed_fields: false,
         })
         .expect("read custom-field change-set diff")
 }

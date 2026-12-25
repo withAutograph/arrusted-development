@@ -129,6 +129,7 @@ impl Fixture {
                 project: vec![],
                 include_decision: false,
                 include_agent_involvement: false,
+                include_proposed_fields: false,
             },
         )
         .expect("read generated SQL change-set diff")
@@ -944,13 +945,25 @@ fn stale_draft_approval_rejects_when_mainline_base_was_reverted_match_generated_
         .unwrap()
         .get(0);
     let revert = fixture.revert(base.id, "revert-stales-draft-key").unwrap();
+    let stale_err = error_envelope(fixture.approve(draft.id).unwrap_err());
+    assert_eq!(stale_err.code, "stale_draft");
     assert_eq!(
-        error_envelope(fixture.approve(draft.id).unwrap_err()),
-        plain_error(
-            "stale_draft",
-            format!("company:{record_id} reverted by change_set `{}`", revert.id),
-        )
+        stale_err.message,
+        format!("company:{record_id} reverted by change_set `{}`", revert.id)
     );
+    assert_eq!(stale_err.details.len(), 1);
+    assert_eq!(stale_err.details[0].code, "record_changed");
+    assert_eq!(
+        stale_err.details[0].message,
+        "Record changed after submission"
+    );
+    assert_eq!(stale_err.details[0].model_id.as_deref(), Some("company"));
+    assert_eq!(
+        stale_err.details[0].record_id.as_deref(),
+        Some(record_id.to_string()).as_deref()
+    );
+    assert!(stale_err.details[0].observed_order.is_some_and(|o| o > 0));
+    assert_eq!(stale_err.details[0].deleted, None);
 }
 
 #[test]

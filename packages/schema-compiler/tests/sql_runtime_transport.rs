@@ -200,6 +200,7 @@ fn negative_envelope_decodes_without_losing_error_fields() {
             path: "idempotency_key".to_string(),
             code: "idempotency_conflict".to_string(),
             message: "request-1".to_string(),
+            ..ErrorDetail::default()
         }],
     };
     let error = decode_generated_sql_result::<Value>(json!({

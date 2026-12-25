@@ -361,16 +361,19 @@ fn unique_error(value: &str) -> ErrorEnvelope {
                 path: "model".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: "employee".to_string(),
+                ..ErrorDetail::default()
             },
             ErrorDetail {
                 path: "field".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: "ref".to_string(),
+                ..ErrorDetail::default()
             },
             ErrorDetail {
                 path: "value".to_string(),
                 code: "unique_field_conflict".to_string(),
                 message: value.to_string(),
+                ..ErrorDetail::default()
             },
         ],
     }
@@ -975,16 +978,28 @@ fn draft_approval_rejects_if_an_older_draft_was_approved_after_this_draft_was_cr
         .unwrap();
     fixture.approve(older_draft.id).unwrap();
     let record_id = fixture.record_id("company", "acme");
+    let stale_err = fixture.approve(newer_draft.id).unwrap_err().into_envelope();
+    assert_eq!(stale_err.code, "stale_draft");
     assert_eq!(
-        fixture.approve(newer_draft.id).unwrap_err().into_envelope(),
-        plain_error(
-            "stale_draft",
-            format!(
-                "company:{record_id} updated by change_set `{}`",
-                older_draft.id
-            ),
+        stale_err.message,
+        format!(
+            "company:{record_id} updated by change_set `{}`",
+            older_draft.id
         )
     );
+    assert_eq!(stale_err.details.len(), 1);
+    assert_eq!(stale_err.details[0].code, "record_changed");
+    assert_eq!(
+        stale_err.details[0].message,
+        "Record changed after submission"
+    );
+    assert_eq!(stale_err.details[0].model_id.as_deref(), Some("company"));
+    assert_eq!(
+        stale_err.details[0].record_id.as_deref(),
+        Some(record_id.to_string()).as_deref()
+    );
+    assert!(stale_err.details[0].observed_order.is_some_and(|o| o > 0));
+    assert_eq!(stale_err.details[0].deleted, None);
 }
 
 #[test]

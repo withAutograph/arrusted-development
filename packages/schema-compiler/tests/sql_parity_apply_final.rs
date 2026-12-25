@@ -177,16 +177,19 @@ fn unique_field_indexes_enforce_live_mainline_values_match_generated_sql() {
                     path: "model".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "employee".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "field".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "ref".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "value".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "EMP-1".to_string(),
+                    ..ErrorDetail::default()
                 },
             ],
         }
@@ -280,16 +283,19 @@ fn numeric_unique_field_precheck_uses_typed_comparison_match_generated_sql() {
                     path: "model".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "employee".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "field".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "score".to_string(),
+                    ..ErrorDetail::default()
                 },
                 ErrorDetail {
                     path: "value".to_string(),
                     code: "unique_field_conflict".to_string(),
                     message: "42".to_string(),
+                    ..ErrorDetail::default()
                 },
             ],
         }

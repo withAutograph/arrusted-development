@@ -1227,6 +1227,8 @@ pub struct ChangeSetDiffRequest {
     pub include_decision: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_agent_involvement: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub include_proposed_fields: bool,
 }
 
 impl ChangeSetDiffRequest {
@@ -1348,6 +1350,8 @@ pub struct FieldDiff {
     pub before_enum: Option<EnumAuditHydratedValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_enum: Option<EnumAuditHydratedValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

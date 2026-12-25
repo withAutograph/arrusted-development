@@ -555,7 +555,27 @@ list pagination; `countBy` returns bounded `{ value, count }` groups whose
 helpers generate target-model filters; resolving ordinary relation keys uses the
 target model's `get` operation.
 
-- Default page: 50 records; maximum: 100. Maximum offset: 10,000.
+- Default page: 50 records; maximum: 100. Maximum offset: 10,000. Use
+  `ops.<model>.listAll({ asOf, where?, orderBy?, select?, maxRows? })` to
+  paginate all matching rows inside one repeatable-read transaction up to
+  `maxRows` (default and maximum 10,000); it fails loudly instead of silently
+  truncating when more rows match, and rejects if nested inside a default
+  `READ COMMITTED` `requestTransaction` unless opened with
+  `{ isolationLevel: "repeatable read" }`.
+- `update` and `writes.update` accept `field: null` as shorthand for
+  `clear: ["field"]` on optional non-`json` fields (`json` fields keep literal
+  JSON `null` distinct from explicit `clear`). Writing a field's current value
+  still records a new version and advances `$version`. Empty updates
+  (`update(id, {}, options)`) fail with `empty_values` (`"Nothing to change"`),
+  which `toFormError` maps to `invalid_input` with empty `fieldErrors`.
+- `writes.create()` allocates `recordId` eagerly so dependent writes in the same
+  `apply()` batch can reference it; pass an explicit `options.id` or reuse the
+  returned `DataWrite` object when retrying so `idempotency_conflict` does not
+  fire on `record_key`. On conflict, `idempotency_conflict` reports only the
+  non-sensitive structural mismatch category (`actor`, `schema_revision_id`,
+  `mode`, `change_type_id`, `notes`, `revision_input`, `writes_length`,
+  `model_id`, `record_key`, `effective_start`, `expected_version_id`,
+  `lifecycle`, or `values`).
 - At most 20 filters and five sort fields; record UUID breaks sorting ties.
 - `eq`, `ne`, comparisons, `contains` for text, and `isNull` have field-type
   checks. `isNull` matches unset rows when `value` is omitted or `true`, and

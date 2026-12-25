@@ -149,6 +149,38 @@ For an unchanged proposal, call `reviewerOps.drafts.approve(draft.id)`
 after review. To discard it, call
 `reviewerOps.drafts.discard(draft.id, { reason: "Wrong note" })`.
 
+If `approve` fails with `stale_draft` because a record changed after the draft
+was saved, extract the conflicts with `getDraftCorrectionConflicts(error)`, let
+the reviewer choose `"keep"` or `"drop"` for each changed record, and pass
+`corrections: []` with `resolutions` to `drafts.replace`. Inspect the
+replacement diff with `{ includeProposedFields: true }` to tell the draft's own
+proposed fields apart from concurrent mainline edits, then approve
+`replacement.id`:
+
+```ts
+import { getDraftCorrectionConflicts } from "arrusted/data";
+
+try {
+  await reviewerOps.drafts.approve(draft.id);
+} catch (error) {
+  const conflicts = getDraftCorrectionConflicts(error);
+  if (conflicts.length === 0) throw error;
+  const resolutions = conflicts.map((conflict) => ({
+    ...conflict,
+    choice: conflict.deleted ? ("drop" as const) : ("keep" as const),
+  }));
+  const replacement = await reviewerOps.drafts.replace(draft.id, {
+    idempotencyKey: `rebase-draft-${draft.id}`,
+    corrections: [],
+    resolutions,
+  });
+  const replacementDiff = await reviewerOps.drafts.diff(replacement.id, {
+    includeProposedFields: true,
+  });
+  // After confirming replacementDiff.records, approve replacement.id separately.
+}
+```
+
 > **After `arrusted migrate`:** Each recorded agent run is pinned to the
 > active `schema_revision_id`. If a migration activates a new schema while a job
 > is running, record a new agent run with a new `runId`, then recreate the

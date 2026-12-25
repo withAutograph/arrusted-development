@@ -110,6 +110,7 @@ export type DataAuthorization = {
     | "create"
     | "get"
     | "list"
+    | "listAll"
     | "update"
     | "delete"
     | "count"
@@ -231,8 +232,13 @@ export type CreateValues<D extends DataDefinition, M extends DataModel> = {
 } & {
   [F in Writable<M> as F["required"] extends true ? never : F["name"]]?: WriteValue<D, F>;
 };
+type UpdateFieldValue<D extends DataDefinition, F extends DataField> = F["required"] extends true
+  ? WriteValue<D, F>
+  : F["type"] extends "json"
+    ? WriteValue<D, F>
+    : WriteValue<D, F> | null;
 export type UpdateValues<D extends DataDefinition, M extends DataModel> = {
-  [F in Writable<M> as F["name"]]?: WriteValue<D, F>;
+  [F in Writable<M> as F["name"]]?: UpdateFieldValue<D, F>;
 };
 type Clearable<M extends DataModel> = Exclude<Writable<M>, { required: true }>["name"];
 type FormFieldName<M extends DataModel> = Writable<M>["name"];
@@ -514,6 +520,24 @@ type ListOperation<D extends DataDefinition, M extends DataModel, Source = unkno
     input: ReadInput<D, M, S> & Source,
   ): Promise<WorkingRow<ReadResult<D, M, S>>[]>;
 };
+type ListAllInput<
+  D extends DataDefinition,
+  M extends DataModel,
+  S extends readonly SelectableName<D, M>[] | undefined,
+> = Omit<ReadInput<D, M, S>, "limit" | "offset"> & {
+  limit?: never;
+  offset?: never;
+  /** Maximum rows to return (default and maximum 10,000); fails if more match. */
+  maxRows?: number;
+};
+type ListAllOperation<D extends DataDefinition, M extends DataModel, Source = unknown> = {
+  <const S extends readonly SelectableName<D, M>[] | undefined = undefined>(
+    input: ListAllInput<D, M, S> & Source & { work?: undefined },
+  ): Promise<ReadResult<D, M, S>[]>;
+  <const S extends readonly SelectableName<D, M>[] | undefined = undefined>(
+    input: ListAllInput<D, M, S> & Source,
+  ): Promise<WorkingRow<ReadResult<D, M, S>>[]>;
+};
 export type WriteOptions = {
   effectiveStart: string;
   idempotencyKey: string;
@@ -539,6 +563,8 @@ export type DraftDiffOptions = {
   /** Request the recorded proposal decision through the existing diff read. */
   includeDecision?: boolean;
   includeAgentInvolvement?: boolean;
+  /** Mark visible declared fields explicitly set or cleared by a pending draft with `proposed: true`. */
+  includeProposedFields?: boolean;
 };
 export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
@@ -718,7 +744,10 @@ export type DataContext = {
   createRecordId?: () => string;
   /** Supplied by the host after authentication; never copied from action input. */
   authorize(capability: string): Promise<void>;
-  transaction<T>(run: (session: DataSession) => Promise<T>): Promise<T>;
+  transaction<T>(
+    run: (session: DataSession) => Promise<T>,
+    options?: { isolationLevel?: "repeatable read" },
+  ): Promise<T>;
 };
 export type DataSession = {
   call(operation: string, input: Record<string, unknown>): Promise<unknown>;
@@ -749,6 +778,8 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   ): Promise<ReadResult<D, M, S> | null>;
   /** Filter and sort in PostgreSQL; deterministic offset pages have at most 100 rows. */
   list: ListOperation<D, M>;
+  /** Paginate all matching rows inside one repeatable-read transaction up to `maxRows` (default and max 10,000); fails if exceeded instead of truncating. */
+  listAll: ListAllOperation<D, M>;
   /** The whole input is inferred so an optional `groupBy` keeps `undefined` in its type. */
   aggregate<const I extends AggregateInput<M>>(
     input: I,
@@ -778,6 +809,12 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   /** Read field-level change history up to asOf. `limit` counts saved record versions (default 50, maximum 100); each version returns one entry per changed field. */
   history(input: { id: string; asOf?: string; limit?: number }): Promise<FieldHistoryEntry[]>;
   writes: {
+    /**
+     * Build a create write intent. Allocates `recordId` eagerly so dependent writes in the same
+     * `apply()` batch can reference it. When retrying an `apply()` batch, pass an explicit
+     * `options.id` or reuse the returned `DataWrite` object so the key does not conflict on
+     * `record_key`.
+     */
     create(values: CreateValues<D, M>, options?: CreateOptions): CreateWrite<D, M["id"]>;
     update(
       target: ExistingTarget<D, M>,
@@ -1690,6 +1727,28 @@ export function createDataClient<const D extends DataDefinition>(
         if (!writeSet.has(dependency as DataWrite))
           invalid("pending create reference must be included in the same atomic batch");
     const capabilities = new Set(intents.map((intent) => `${intent.model}.${intent.kind}`));
+    const validateNonEmptyUpdates = () => {
+      for (const [index, intent] of intents.entries()) {
+        if (intent.kind !== "update") continue;
+        const source = intent.input;
+        const valuesCount = Object.keys(object(source.values)).length;
+        const clearCount = ((source.clear ?? []) as unknown[]).length;
+        if (valuesCount === 0 && clearCount === 0 && source.metadataPatch === undefined) {
+          throw new KernelFailure({
+            code: "contract_validation_failed",
+            message: "Nothing to change",
+            details: [
+              {
+                path: `writes[${index}].values`,
+                code: "empty_values",
+                message:
+                  "Nothing to change: supply at least one field value, clear field, or metadataPatch",
+              },
+            ],
+          });
+        }
+      }
+    };
     const buildRequest = async (db: DataSession) => {
       const { active, omitSchemaRevisionId, addedField } = await activeSchemaForOperation(db);
       const writes: RowVersionWrite[] = [];
@@ -1807,7 +1866,7 @@ export function createDataClient<const D extends DataDefinition>(
         invalid("payload exceeds 1 MiB");
       return request;
     };
-    return { capabilities, buildRequest };
+    return { capabilities, validateNonEmptyUpdates, buildRequest };
   };
   const prepareDraftCorrections = (input: CorrectDraftInput) => {
     keys(object(input), ["idempotencyKey", "reason", "corrections", "resolutions"]);
@@ -1877,8 +1936,12 @@ export function createDataClient<const D extends DataDefinition>(
     ]);
     const mode = input.mode ?? "mainline";
     if (mode !== "mainline" && mode !== "draft") invalid("mode must be mainline or draft");
-    const { capabilities, buildRequest } = prepareApplyIntents(input, mode);
+    const { capabilities, validateNonEmptyUpdates, buildRequest } = prepareApplyIntents(
+      input,
+      mode,
+    );
     await Promise.all([...capabilities].map((capability) => context.authorize(capability)));
+    validateNonEmptyUpdates();
     return context.transaction(async (db) => {
       const request = await buildRequest(db);
       return decodeReceipt(await db.call("kernel_apply_change_set", request));
@@ -1991,13 +2054,20 @@ export function createDataClient<const D extends DataDefinition>(
     diff: async (changeSetId, options) => {
       const idValue = positiveChangeSetId(changeSetId);
       if (options !== undefined)
-        keys(object(options), ["includeDecision", "includeAgentInvolvement"]);
+        keys(object(options), [
+          "includeDecision",
+          "includeAgentInvolvement",
+          "includeProposedFields",
+        ]);
       const includeAgentInvolvement = options?.includeAgentInvolvement;
       if (includeAgentInvolvement !== undefined && typeof includeAgentInvolvement !== "boolean")
         invalid("includeAgentInvolvement must be a boolean");
       const includeDecision = options?.includeDecision;
       if (includeDecision !== undefined && typeof includeDecision !== "boolean")
         invalid("includeDecision must be a boolean");
+      const includeProposedFields = options?.includeProposedFields;
+      if (includeProposedFields !== undefined && typeof includeProposedFields !== "boolean")
+        invalid("includeProposedFields must be a boolean");
       await context.authorize("drafts.diff");
       return context.transaction(async (db) => {
         const wire = decodeChangeSetDiff(
@@ -2007,6 +2077,9 @@ export function createDataClient<const D extends DataDefinition>(
               ? {}
               : { include_agent_involvement: includeAgentInvolvement }),
             ...(includeDecision === undefined ? {} : { include_decision: includeDecision }),
+            ...(includeProposedFields === undefined
+              ? {}
+              : { include_proposed_fields: includeProposedFields }),
           }),
         );
         return {
@@ -2075,14 +2148,15 @@ export function createDataClient<const D extends DataDefinition>(
         ]);
         return prepareApplyIntents(full, "draft");
       };
-      const { capabilities, buildRequest } =
+      const prepared =
         "corrections" in input ? prepareDraftCorrections(input) : prepareFullReplacement(input);
       await Promise.all([
         context.authorize("drafts.replace"),
-        ...[...capabilities].map((capability) => context.authorize(capability)),
+        ...[...prepared.capabilities].map((capability) => context.authorize(capability)),
       ]);
+      if ("validateNonEmptyUpdates" in prepared) prepared.validateNonEmptyUpdates();
       return context.transaction(async (db) => {
-        const replacement = await buildRequest(db);
+        const replacement = await prepared.buildRequest(db);
         return decodeReplacedDraftChangeSet(
           await db.call("kernel_replace_draft_change_set", {
             change_set_id: idValue,
@@ -2233,28 +2307,44 @@ export function createDataClient<const D extends DataDefinition>(
       const dependencies: object[] = [];
       const normalized: Record<string, unknown> = { ...input, id: recordId };
       if (kind !== "delete") {
-        normalized.values = Object.fromEntries(
-          Object.entries(object(input.values)).map(([name, value]) => {
-            const field = model.fields.find((f) => f.name === name);
-            if (!field || !writable(field)) invalid(`field is not writable: ${name}`);
-            const normalizeReference = (item: unknown) => {
-              const candidate = object(item);
-              if (references.has(candidate)) {
-                const ref = reference(candidate, field.target_model!);
-                if (ref.kind === "create") dependencies.push(candidate);
-                return { type: "record_id", value: ref.recordId };
-              }
-              encode({ ...field, type: "relation" }, item);
-              return item;
-            };
-            if (field.type === "relation") value = normalizeReference(value);
-            if (field.type === "relation_list") {
-              if (!Array.isArray(value)) invalid(field.name);
-              value = value.map(normalizeReference);
+        if (input.clear !== undefined && !Array.isArray(input.clear))
+          invalid("clear must be an array");
+        const nullClears: string[] = [];
+        const entries: [string, unknown][] = [];
+        for (const [name, rawValue] of Object.entries(object(input.values))) {
+          const field = model.fields.find((f) => f.name === name);
+          if (!field || !writable(field)) invalid(`field is not writable: ${name}`);
+          if (kind === "update" && rawValue === null && field.type !== "json") {
+            if (field.required) invalid(`field cannot be cleared: ${name}`);
+            nullClears.push(name);
+            continue;
+          }
+          let value = rawValue;
+          const normalizeReference = (item: unknown) => {
+            const candidate = object(item);
+            if (references.has(candidate)) {
+              const ref = reference(candidate, field.target_model!);
+              if (ref.kind === "create") dependencies.push(candidate);
+              return { type: "record_id", value: ref.recordId };
             }
-            return [name, value];
-          }),
-        );
+            encode({ ...field, type: "relation" }, item);
+            return item;
+          };
+          if (field.type === "relation") value = normalizeReference(value);
+          if (field.type === "relation_list") {
+            if (!Array.isArray(value)) invalid(field.name);
+            value = value.map(normalizeReference);
+          }
+          entries.push([name, value]);
+        }
+        normalized.values = Object.fromEntries(entries);
+        if (nullClears.length > 0) {
+          const explicitClear = (input.clear ?? []) as unknown[];
+          normalized.clear = [
+            ...explicitClear,
+            ...nullClears.filter((name) => !explicitClear.includes(name)),
+          ];
+        }
       }
       const write = Object.freeze({ recordId }) as DataWrite;
       if (kind === "create") references.set(write, provenance(model.id, recordId, "create"));
@@ -2409,6 +2499,19 @@ export function createDataClient<const D extends DataDefinition>(
         )
       )
         return undefined;
+      if (
+        envelope.code === "contract_validation_failed" &&
+        details.length > 0 &&
+        details.every(
+          (item) => item.code === "empty_values" && /^writes\[\d+\]\.values$/.test(item.path),
+        )
+      )
+        return {
+          ok: false as const,
+          code: "invalid_input" as const,
+          message: "Nothing to change",
+          fieldErrors: {},
+        };
       if (envelope.code === "version_conflict")
         return supportsVersionPreconditions && details.length === 0
           ? {
@@ -2546,6 +2649,55 @@ export function createDataClient<const D extends DataDefinition>(
       parseForm,
       toFormError,
       list: (input: QueryInput) => query(model, input, "list"),
+      listAll: async (input: QueryInput & { maxRows?: number }) => {
+        const rawInput = object(input);
+        if ("limit" in rawInput) invalid("unknown input limit");
+        if ("offset" in rawInput) invalid("unknown input offset");
+        const { maxRows: rawMaxRows, ...queryInput } = rawInput as QueryInput & {
+          maxRows?: number;
+        };
+        const maxRows = rawMaxRows === undefined ? 10_000 : rawMaxRows;
+        if (!Number.isInteger(maxRows) || maxRows < 1 || maxRows > 10_000)
+          invalid("listAll maxRows must be an integer between 1 and 10000");
+        await context.authorize(`${model.id}.list`);
+        return context.transaction(
+          async (db) => {
+            const collected: unknown[] = [];
+            while (collected.length < maxRows) {
+              const remaining = maxRows - collected.length;
+              const pageLimit = remaining < 100 ? remaining + 1 : 100;
+              const page = (await query(
+                model,
+                { ...queryInput, limit: pageLimit, offset: collected.length },
+                "list",
+                db,
+              )) as unknown[];
+              if (remaining < 100) {
+                if (page.length > remaining)
+                  invalid(
+                    `listAll exceeded maxRows (${maxRows}); narrow the query with where or paginate explicitly`,
+                  );
+                collected.push(...page);
+                return collected;
+              }
+              collected.push(...page);
+              if (page.length < 100) return collected;
+            }
+            const probe = (await query(
+              model,
+              { ...queryInput, limit: 1, offset: collected.length },
+              "list",
+              db,
+            )) as unknown[];
+            if (probe.length > 0)
+              invalid(
+                `listAll exceeded maxRows (${maxRows}); narrow the query with where or paginate explicitly`,
+              );
+            return collected;
+          },
+          { isolationLevel: "repeatable read" },
+        );
+      },
       aggregate: (input: Parameters<typeof query>[1]) => query(model, input, "aggregate"),
       count: (input: QueryInput) => query(model, input, "count"),
       countBy: (input: QueryInput & { groupBy: string }) => query(model, input, "count"),

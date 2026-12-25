@@ -2217,6 +2217,7 @@ declare
   version_table text; record_table text; version_filter text; record_filter text; lock_model jsonb;
   draft_rows jsonb := '[]'::jsonb; item jsonb; other jsonb; field jsonb; conflict_id bigint;
   conflict record; predecessor record; next_start date; other_next_start date; new_end date; stale_details text[] := '{}';
+  stale_conflicts jsonb := '[]'::jsonb; stale_seen jsonb := '{}'::jsonb; latest_order bigint; subject_key text;
   lock_set jsonb := '[]'::jsonb; relation_target jsonb; column_name text; value_text text; affected bigint;
   unique_set jsonb; set_values jsonb;
   peer_model_id text; peer_groups_by_version jsonb; peer_groups text[];
@@ -2344,15 +2345,39 @@ begin
   for item in select value from jsonb_array_elements(draft_rows) order by value->'model'->>'id', value->'row'->>'record_id', (value->'row'->>'effective_start')::date, value->'row'->>'id' loop
     model := item->'model'; row_data := item->'row'; version_table := item->>'version_table';
     version_filter:=kernel_draft_model_filter(model,'v');
+    latest_order := null;
     for conflict in
-      select distinct on (event_kind) event_kind, event_id
+      select distinct on (event_kind) event_kind, event_id, max(event_order) over () as max_order
       from kernel_draft_record_events(model, app_id, customer_id,
         (row_data->>'record_id')::uuid, change_set_id, draft_created_order)
       order by event_kind, event_order, event_id
     loop
+      latest_order := conflict.max_order;
       stale_details := array_append(stale_details, format('%s:%s %s by change_set `%s`',
         model->>'id', row_data->>'record_id', conflict.event_kind, conflict.event_id));
     end loop;
+    subject_key := (model->>'id') || ':' || (row_data->>'record_id');
+    if latest_order is not null and not (stale_seen ? subject_key) then
+      stale_seen := stale_seen || jsonb_build_object(subject_key, true);
+      stale_conflicts := stale_conflicts || jsonb_build_array(
+        jsonb_build_object(
+          'code', 'record_changed',
+          'message', 'Record changed after submission',
+          'model_id', model->>'id',
+          'record_id', (row_data->>'record_id')::uuid,
+          'observed_order', latest_order
+        ) || case when exists (
+          select 1 from jsonb_array_elements(draft_rows) dr
+          where dr->'model'->>'id' = model->>'id'
+            and dr->'row'->>'record_id' = row_data->>'record_id'
+            and not coalesce((dr->'row'->>'untombstones_record')::boolean, false)
+            and kernel_apply_read_baseline(
+              app_id, customer_id, model->>'id', (row_data->>'record_id')::uuid,
+              (dr->'row'->>'effective_start')::date, model->>'kind' = 'lookup'
+            )->>'tombstones_record' = 'true'
+        ) then '{"deleted":true}'::jsonb else '{}'::jsonb end
+      );
+    end if;
     if (row_data->>'tombstones_record')::boolean and exists(
       select 1 from jsonb_array_elements(draft_rows) later where later->'model'->>'id'=model->>'id' and later->'row'->>'record_id'=row_data->>'record_id' and (later->'row'->>'effective_start')::date>(row_data->>'effective_start')::date
     ) then perform kernel_draft_fail('timeline_conflict', format('draft tombstone for `%s:%s` at %s would precede a later draft version', model->>'id', row_data->>'record_id', row_data->>'effective_start')); end if;
@@ -2481,7 +2506,7 @@ begin
       end if;
     end if;
   end loop;
-  if cardinality(stale_details)>0 then select array_agg(distinct value order by value) into stale_details from unnest(stale_details) value; perform kernel_draft_fail('stale_draft', array_to_string(stale_details, '; ')); end if;
+  if cardinality(stale_details)>0 then select array_agg(distinct value order by value) into stale_details from unnest(stale_details) value; perform kernel_draft_fail('stale_draft', array_to_string(stale_details, '; '), stale_conflicts); end if;
 
   -- Enforce the currently active schema's write-once (`mutable: false`) fields
   -- before promoting a draft staged under an earlier revision.

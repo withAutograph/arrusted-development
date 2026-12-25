@@ -985,6 +985,7 @@ fn enum_audit_hydration_uses_each_event_change_sets_pinned_revision() {
             project: vec![],
             include_decision: false,
             include_agent_involvement: false,
+            include_proposed_fields: false,
         };
         let original_diff_result = call!(
             &mut client,

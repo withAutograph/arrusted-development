@@ -107,3 +107,36 @@ test("a uniqueness error must identify a declared unique field", () => {
   });
   expect(operations.asset.toFormError(error, { fields })).toBeUndefined();
 });
+
+test("only pure empty_values contract_validation_failed maps to Nothing to change", () => {
+  const mixed = new KernelFailure({
+    code: "contract_validation_failed",
+    message: secret,
+    details: [
+      { path: "writes[0].values", code: "empty_values", message: secret },
+      { path: "writes[1].values", code: "unknown_write_field", message: secret },
+    ],
+  });
+  expect(operations.asset.toFormError(mixed, { fields })).toBeUndefined();
+
+  const wrongPath = new KernelFailure({
+    code: "contract_validation_failed",
+    message: secret,
+    details: [{ path: secret, code: "empty_values", message: secret }],
+  });
+  expect(operations.asset.toFormError(wrongPath, { fields })).toBeUndefined();
+
+  const empty = new KernelFailure({
+    code: "contract_validation_failed",
+    message: secret,
+    details: [{ path: "writes[0].values", code: "empty_values", message: secret }],
+  });
+  const mapped = operations.asset.toFormError(empty, { fields });
+  expect(mapped).toEqual({
+    ok: false,
+    code: "invalid_input",
+    message: "Nothing to change",
+    fieldErrors: {},
+  });
+  expect(JSON.stringify(mapped)).not.toContain(secret);
+});

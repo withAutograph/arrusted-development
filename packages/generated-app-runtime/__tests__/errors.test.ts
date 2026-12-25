@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { KernelFailure } from "../../kernel-client/postgres";
 import type {
   FormActionResult,
   FormError,
@@ -37,4 +38,50 @@ test("public errors subpath has no runtime dependency surface", async () => {
   expect(rejected.ok).toBe(false);
   void noResult;
   void wrongField;
+});
+
+test("KernelFailure.message includes the first detail path and reason without mutating envelope", () => {
+  const withPath = {
+    code: "authorization_denied",
+    message: "Agent mainline write field is not allowed by change_type touches",
+    details: [
+      {
+        path: "writes[0].values.due",
+        code: "field_not_in_touches",
+        message: "field `due` is not in change_type `status_update`.touches",
+      },
+    ],
+  };
+  const errWithPath = new KernelFailure(withPath);
+  expect(errWithPath.message).toBe(
+    "Agent mainline write field is not allowed by change_type touches (writes[0].values.due): field `due` is not in change_type `status_update`.touches",
+  );
+  expect(errWithPath.envelope).toBe(withPath);
+
+  const withoutPath = new KernelFailure({
+    code: "stale_draft",
+    message: "Record changed",
+    details: [{ code: "record_changed", message: "Record changed after submission" }],
+  });
+  expect(withoutPath.message).toBe("Record changed: Record changed after submission");
+
+  const deduplicated = new KernelFailure({
+    code: "contract_validation_failed",
+    message: "Nothing to change",
+    details: [{ path: "writes[0].values", code: "empty_values", message: "Nothing to change" }],
+  });
+  expect(deduplicated.message).toBe("Nothing to change");
+
+  const emptyDetails = new KernelFailure({
+    code: "version_conflict",
+    message: "This record has changed.",
+    details: [],
+  });
+  expect(emptyDetails.message).toBe("This record has changed.");
+
+  const missingDetails = new KernelFailure({
+    code: "database_error",
+    message: "Database operation failed",
+  });
+  expect(missingDetails.message).toBe("Database operation failed");
 });

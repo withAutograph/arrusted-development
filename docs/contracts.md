@@ -1289,7 +1289,9 @@ Canvas requests `include_proposed_fields` on the kernel diff. For a pending
 draft, this marks visible declared fields the proposal explicitly set or
 cleared with `proposed: true`, even when the latest published value now
 matches. Differences caused only by later published edits stay read-only.
-The default diff is unchanged.
+The default diff is unchanged. The typed client exposes the same option as
+`drafts.diff(id, { includeProposedFields: true })`, returning `proposed?: boolean`
+on each `DraftFieldDiff`.
 
 A change-set diff requested with `include_agent_involvement: true`
 (`drafts.diff(id, { includeAgentInvolvement: true })`) can include
@@ -1874,6 +1876,9 @@ the corrections may use `lookup_or_create`.
 
 A publication or reversal affecting any proposed record after submission
 returns `stale_draft` with a `record_changed` detail per affected record.
+`kernel_approve_draft_change_set` (`drafts.approve`) and targeted corrections
+(`drafts.replace` with `corrections`) both emit one `record_changed` detail per
+changed `(model_id, record_id)`.
 A detail with `deleted: true` means a proposed edit falls on a date when
 the record is deleted. Drop the record or restore it separately before
 retrying. A later deletion alone does not prevent an earlier edit.

@@ -388,7 +388,7 @@ time. See the [scope list](https://github.com/withAutograph/arrusted-development
 | Subpath | Purpose |
 | --- | --- |
 | `arrusted` | Core runtime, compiler, migration, and restore-point APIs |
-| `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
+| `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `KernelFailure`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
 | `arrusted/data` | Typed data client, including `createDataClient`, `CorrectDraftInput`, `DraftCorrection`, `DraftCorrectionResolution`, and `getDraftCorrectionConflicts` |
 | `arrusted/routes` | Next.js CRUD & `/api/apply` route handlers (`createAppRoutes`, `gridSchema`) |
 | `arrusted/next` | Next.js integration helpers (`nextAppConfig`) |
@@ -536,7 +536,35 @@ const receipt = await operations.apply({
 });
 ```
 
-`mode: "draft"` sends the whole batch to Review as one proposal. Omit it to publish directly where the actor may do so. Drafts need the parent before its dependents. Choose the UUIDs and key before the first attempt and reuse them, with the same input, on every retry. Under an authorization policy, the actor needs create and read grants on both models.
+`mode: "draft"` sends the whole batch to Review as one proposal. Omit it to publish directly where the actor may do so. Drafts need the parent before its dependents. Choose the UUIDs and key before the first attempt and reuse them, with the same input, on every retry. Because `writes.create()` allocates a random `recordId` eagerly so dependent writes can reference it, pass an explicit `options.id` or reuse the returned `DataWrite` object when retrying an `apply()` call; otherwise the retry fails with `idempotency_conflict` reporting `` `record_key` ``. On conflict, `idempotency_conflict` reports only the non-sensitive structural mismatch category (`actor`, `schema_revision_id`, `mode`, `change_type_id`, `notes`, `revision_input`, `writes_length`, `model_id`, `record_key`, `effective_start`, `expected_version_id`, `lifecycle`, or `values`) and never echoes stored field values. Under an authorization policy, the actor needs create and read grants on both models.
+
+## Handling `KernelFailure` in Agent Tools
+
+`KernelFailure` (exported from `arrusted/server`) carries the canonical error `envelope` (`code`, `message`, `details`). Its `error.message` includes the first detail's path and message (`"<headline> (<path>): <detail>"`) so logs and simple catches identify the failing field immediately:
+
+```ts
+import { KernelFailure } from "arrusted/server";
+
+try {
+  return await agentOps.apply(input);
+} catch (error) {
+  if (error instanceof KernelFailure) {
+    return {
+      ok: false,
+      code: error.envelope.code,
+      message: error.message,
+      details: error.envelope.details,
+    };
+  }
+  throw error;
+}
+```
+
+## Reading Complete Lists, Clearing Fields, and Empty Updates
+
+- **`listAll`:** `ops.<model>.list({ asOf })` returns one bounded page (default 50, max 100 rows). Use `ops.<model>.listAll({ asOf, where, orderBy, select, maxRows })` to paginate inside one repeatable-read transaction up to `maxRows` (default and maximum 10,000). If more rows match, `listAll` fails loudly instead of silently truncating. It rejects if nested inside a default `READ COMMITTED` `requestTransaction` unless opened with `{ isolationLevel: "repeatable read" }`.
+- **Clearing fields with `null`:** `update` and `writes.update` accept `field: null` as shorthand for `clear: ["field"]` on optional non-`json` fields. `json` fields keep literal JSON `null` distinct from explicit `{ clear: ["field"] }`.
+- **Empty and same-value updates:** `update(id, {}, options)` fails with `empty_values` (`"Nothing to change"`), which `toFormError` maps to `{ ok: false, code: "invalid_input", message: "Nothing to change", fieldErrors: {} }`. Writing a field's current value still succeeds and records a new version, advancing `$version`.
 
 ## Typed Drafts & Agent Runs
 

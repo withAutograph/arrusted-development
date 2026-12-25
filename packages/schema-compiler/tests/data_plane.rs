@@ -47,14 +47,22 @@ fn deterministic_catalog_and_bindings_are_schema_derived() {
         .iter()
         .filter(|operation| matches!(
             operation["id"].as_str(),
-            Some("stock_item.get" | "stock_item.list")
+            Some("stock_item.get" | "stock_item.list" | "stock_item.listAll")
         ))
         .all(|operation| operation["input"]["select"]["allowedFields"]
             .as_array()
             .is_some_and(|fields| fields.iter().any(|field| field == "$version"))));
     assert_eq!(model["fields"][1]["name"], "unitCost");
     assert_eq!(model["fields"][1]["type"], "number");
-    assert_eq!(model["operations"].as_array().unwrap().len(), 9);
+    assert_eq!(model["operations"].as_array().unwrap().len(), 10);
+    let list_all = model["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|operation| operation["id"] == "stock_item.listAll")
+        .unwrap();
+    assert_eq!(list_all["permission"], "stock_item.list");
+    assert_eq!(list_all["result"]["kind"], "record_array");
     let count_by = model["operations"]
         .as_array()
         .unwrap()
@@ -176,7 +184,7 @@ fn deterministic_catalog_and_bindings_are_schema_derived() {
         .iter()
         .filter(|operation| matches!(
             operation["id"].as_str(),
-            Some("stock_item.get" | "stock_item.list")
+            Some("stock_item.get" | "stock_item.list" | "stock_item.listAll")
         ))
         .all(|operation| operation["input"]["select"]["allowedFields"]
             .as_array()
@@ -755,6 +763,7 @@ fn unsupported_capabilities_reflect_authorization_presence() {
         .as_array()
         .unwrap();
     for cap in [
+        "listAll",
         "draft_lifecycle",
         "revert_lifecycle",
         "change_set_diff",

@@ -553,13 +553,20 @@ fn validate_exact_error_envelope(value: &Value) -> Result<(), DecodeError> {
         let detail = detail
             .as_object()
             .ok_or_else(|| DecodeError::malformed("error detail must be a JSON object"))?;
-        if detail.len() != 3
-            || !detail.contains_key("path")
-            || !detail.contains_key("code")
-            || !detail.contains_key("message")
-        {
+        let is_standard = detail.len() == 3
+            && detail.contains_key("path")
+            && detail.contains_key("code")
+            && detail.contains_key("message");
+        let is_record_changed = detail.get("code").and_then(Value::as_str)
+            == Some("record_changed")
+            && detail.contains_key("message")
+            && detail.contains_key("model_id")
+            && detail.contains_key("record_id")
+            && detail.contains_key("observed_order")
+            && (detail.len() == 5 || (detail.len() == 6 && detail.contains_key("deleted")));
+        if !is_standard && !is_record_changed {
             return Err(DecodeError::malformed(
-                "error detail must contain only path, code, and message",
+                "error detail must contain only path, code, and message (or record_changed conflict fields)",
             ));
         }
     }

@@ -90,6 +90,24 @@ function proveFormAndWriteVocabulary() {
   assetClient.asset.parseForm(new FormData(), { fields: ["legacyNote"] as const, mode: "update" });
   // @ts-expect-error Required fields cannot be cleared.
   assetClient.asset.writes.update("00000000-0000-0000-0000-000000000001", {}, { clear: ["title"] });
+  assetClient.asset.writes.update("00000000-0000-0000-0000-000000000001", { cost: null });
+  // @ts-expect-error Required fields cannot be cleared via null shorthand.
+  assetClient.asset.writes.update("00000000-0000-0000-0000-000000000001", { title: null });
+  const selectedListAll = assetClient.asset.listAll({
+    asOf: "2026-09-16",
+    select: ["id", "title"] as const,
+  });
+  void (selectedListAll satisfies Promise<{ id: string; title: string }[]>);
+  assetClient.asset.listAll({
+    asOf: "2026-09-16",
+    // @ts-expect-error listAll rejects limit because it paginates automatically.
+    limit: 10,
+  });
+  assetClient.asset.listAll({
+    asOf: "2026-09-16",
+    // @ts-expect-error listAll rejects offset because it paginates automatically.
+    offset: 10,
+  });
   return [parsedCost, fieldError];
 }
 void proveFormAndWriteVocabulary;

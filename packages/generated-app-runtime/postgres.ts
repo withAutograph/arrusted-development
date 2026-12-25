@@ -7,7 +7,10 @@ import type { DataContext, DataSession } from "./data";
 
 export type PostgresDataContext = DataContext & {
   /** One verified Server Action may perform multiple generated operations in this DB transaction. */
-  requestTransaction<T>(run: () => Promise<T>): Promise<T>;
+  requestTransaction<T>(
+    run: () => Promise<T>,
+    options?: { isolationLevel?: "repeatable read" },
+  ): Promise<T>;
 };
 export type PostgresDataContextInput = {
   /** null binds explicit app admission, never a synthetic business role. */
@@ -119,25 +122,45 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     throw new Error(
       "Instructed publication requires a verified connection and a lowercase session UUID",
     );
-  const activeTransaction = new AsyncLocalStorage<DataSession>();
+  const activeTransaction = new AsyncLocalStorage<{
+    session: DataSession;
+    isolationLevel: "read committed" | "repeatable read";
+  }>();
   const context: PostgresDataContext = {
     scope: Object.freeze({ appId, customerId }),
     authorize,
     createRecordId: () => randomUUID(),
-    requestTransaction: (run) => context.transaction(async () => await run()),
-    async transaction(run) {
-      const existingSession = activeTransaction.getStore();
-      if (existingSession !== undefined) return await run(existingSession);
+    requestTransaction: (run, options) => context.transaction(async () => await run(), options),
+    async transaction(run, options) {
+      if (options?.isolationLevel !== undefined && options.isolationLevel !== "repeatable read")
+        throw new Error("Unsupported transaction isolation level");
+      const existing = activeTransaction.getStore();
+      if (existing !== undefined) {
+        if (
+          options?.isolationLevel === "repeatable read" &&
+          existing.isolationLevel !== "repeatable read"
+        ) {
+          throw new Error(
+            'Repeatable-read transaction cannot run inside an active read-committed transaction; call listAll outside requestTransaction or open requestTransaction with { isolationLevel: "repeatable read" }',
+          );
+        }
+        return await run(existing.session);
+      }
       // Only an aborted PostgreSQL serialization transaction is replayed. The
       // callback performs kernel database operations; outward effects belong
       // after this transaction. Keep the same request/idempotency key on retry.
+      const isolationLevel = options?.isolationLevel ?? "read committed";
       const execute = async (attempt: number): Promise<Awaited<ReturnType<typeof run>>> => {
         verifyRelease();
         const connection = await pool.connect();
         let released = false;
         let rolledBack = false;
         try {
-          await connection.query("begin");
+          await connection.query(
+            isolationLevel === "repeatable read"
+              ? "begin isolation level repeatable read"
+              : "begin",
+          );
           await connection.query(
             "select set_config('kernel.app_id',$1,true),set_config('kernel.customer_id',$2,true),set_config('kernel.actor_id',$3,true),set_config('kernel.actor_role','',true),set_config('kernel.actor_fence_generation','',true),set_config('statement_timeout','10000',true),set_config('lock_timeout','5000',true)",
             [appId, customerId, actorId],
@@ -207,7 +230,10 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
               return await kernelCall(connection, operation, request);
             },
           };
-          const result = await activeTransaction.run(session, async () => await run(session));
+          const result = await activeTransaction.run(
+            { session, isolationLevel },
+            async () => await run(session),
+          );
           const commit = await connection.query("commit");
           if (commit.command !== "COMMIT") {
             // PostgreSQL rolls back an aborted transaction on COMMIT without raising an error.
@@ -257,7 +283,8 @@ export { KernelFailure };
 export async function withPostgresDataContext<T>(
   input: PostgresDataContextInput,
   run: (context: PostgresDataContext) => Promise<T>,
+  options?: { isolationLevel?: "repeatable read" },
 ): Promise<T> {
   const context = createPostgresDataContext(input);
-  return await context.requestTransaction(async () => await run(context));
+  return await context.requestTransaction(async () => await run(context), options);
 }

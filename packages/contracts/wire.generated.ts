@@ -12,9 +12,13 @@ export type RecordId = string;
 export type SchemaRevisionId = string;
 
 export type ErrorDetail = {
-  path: string;
+  path?: string;
   code: string;
   message: string;
+  model_id?: ModelId;
+  record_id?: RecordId;
+  observed_order?: number;
+  deleted?: boolean;
 };
 
 export type ErrorEnvelope = {
@@ -403,6 +407,7 @@ export type ChangeSetDiffRequest = {
   project?: FieldId[];
   include_decision?: boolean;
   include_agent_involvement?: boolean;
+  include_proposed_fields?: boolean;
 };
 
 export type ChangeSetDecisionOutcome = "approved" | "discarded" | "replaced";
@@ -446,6 +451,7 @@ export type FieldDiff = {
   after?: FieldValue | null;
   before_enum?: EnumAuditHydratedValue | null;
   after_enum?: EnumAuditHydratedValue | null;
+  proposed?: boolean;
 };
 
 export type CustomFieldDiff = {
