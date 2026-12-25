@@ -3739,6 +3739,7 @@ fn validate_archived_names(
         crate::data_plane::compile(manifest)
             .map_err(|message| SqlCompileError::new("invalid_public_names", "models", message))
     };
+    let current_definition = definition(current)?;
     let next_definition = definition(next)?;
     let names = |definition: &serde_json::Value, model: &str, field: Option<&str>, label: &str| {
         let mut names = BTreeSet::from([field.unwrap_or(model).to_owned(), label.to_owned()]);
@@ -3769,38 +3770,68 @@ fn validate_archived_names(
         }
         names
     };
-    for old in history {
+    for (old_idx, old) in history.iter().enumerate() {
         let old_definition = definition(old)?;
+        let later_history = &history[old_idx + 1..];
         for model in &old.schema.models {
-            let active = current.schema.models.iter().find(|m| m.id == model.id);
+            let model_archived = later_history
+                .iter()
+                .any(|later| !later.schema.models.iter().any(|m| m.id == model.id))
+                || !next.schema.models.iter().any(|m| m.id == model.id);
             let old_names = names(&old_definition, model.id.as_str(), None, &model.label);
             for candidate in &next.schema.models {
-                if active.is_none()
-                    && !old_names.is_disjoint(&names(
+                if model_archived {
+                    let mut candidate_names = names(
                         &next_definition,
                         candidate.id.as_str(),
                         None,
                         &candidate.label,
-                    ))
-                {
-                    return Err(SqlCompileError::new(
-                        "archived_table",
-                        format!("models.{}", candidate.id),
-                        format!(
-                            "`{}` was archived; give the new table a different name.",
-                            model.label
-                        ),
-                    ));
+                    );
+                    // Do not brick databases that already have a live replacement ID from 0.3.0.
+                    if candidate.id != model.id {
+                        if let Some(live) =
+                            current.schema.models.iter().find(|m| m.id == candidate.id)
+                        {
+                            for existing in
+                                names(&current_definition, live.id.as_str(), None, &live.label)
+                            {
+                                candidate_names.remove(&existing);
+                            }
+                        }
+                    }
+                    if !old_names.is_disjoint(&candidate_names) {
+                        return Err(SqlCompileError::new(
+                            "archived_table",
+                            format!("models.{}", candidate.id),
+                            format!(
+                                "`{}` was archived; give the new table a different name, or keep the original `id` and set `label` / `name` to rename it.",
+                                model.label
+                            ),
+                        ));
+                    }
                 }
                 if candidate.id != model.id {
                     continue;
                 }
+                let current_model = current.schema.models.iter().find(|m| m.id == model.id);
                 for field in &model.fields {
-                    if active.is_some_and(|m| {
-                        m.fields.iter().any(|f| {
-                            f.id == field.id && f.lifecycle == SchemaElementLifecycle::Active
-                        })
-                    }) {
+                    let field_active = |schema: &Schema| {
+                        schema
+                            .models
+                            .iter()
+                            .find(|m| m.id == model.id)
+                            .is_some_and(|m| {
+                                m.fields.iter().any(|f| {
+                                    f.id == field.id
+                                        && f.lifecycle == SchemaElementLifecycle::Active
+                                })
+                            })
+                    };
+                    let field_archived = later_history
+                        .iter()
+                        .any(|later| !field_active(&later.schema))
+                        || !field_active(&next.schema);
+                    if !field_archived {
                         continue;
                     }
                     let old_names = names(
@@ -3810,19 +3841,38 @@ fn validate_archived_names(
                         &field.label,
                     );
                     for new in &candidate.fields {
-                        if new.lifecycle == SchemaElementLifecycle::Active
-                            && !old_names.is_disjoint(&names(
-                                &next_definition,
-                                candidate.id.as_str(),
-                                Some(new.id.as_str()),
-                                &new.label,
-                            ))
-                        {
+                        if new.lifecycle != SchemaElementLifecycle::Active {
+                            continue;
+                        }
+                        let mut new_names = names(
+                            &next_definition,
+                            candidate.id.as_str(),
+                            Some(new.id.as_str()),
+                            &new.label,
+                        );
+                        // Do not brick databases that already have a live replacement ID from 0.3.0.
+                        if new.id != field.id {
+                            if let Some(live_field) = current_model.and_then(|m| {
+                                m.fields.iter().find(|f| {
+                                    f.id == new.id && f.lifecycle == SchemaElementLifecycle::Active
+                                })
+                            }) {
+                                for existing in names(
+                                    &current_definition,
+                                    model.id.as_str(),
+                                    Some(live_field.id.as_str()),
+                                    &live_field.label,
+                                ) {
+                                    new_names.remove(&existing);
+                                }
+                            }
+                        }
+                        if !old_names.is_disjoint(&new_names) {
                             return Err(SqlCompileError::new(
                                 "archived_field",
                                 format!("models.{}.fields.{}", candidate.id, new.id),
                                 format!(
-                                    "`{}` was archived; give the new field a different name.",
+                                    "`{}` was archived; give the new field a different name, or keep the original `id` and set `label` / `name` to rename it.",
                                     field.label
                                 ),
                             ));

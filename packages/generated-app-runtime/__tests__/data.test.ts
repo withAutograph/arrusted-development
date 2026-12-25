@@ -1277,10 +1277,20 @@ test("rejects altered release members and stale schema bindings", async () => {
     { ...definition, schemaVersion: "stale" },
     runtime.dataContext({ actorId: "test", sourceKind: "human", authorize: async () => {} }),
   );
-  await expect(stale.asset.list({ asOf })).rejects.toThrow();
+  await expect(stale.asset.list({ asOf })).rejects.toMatchObject({
+    envelope: {
+      code: "schema_drift",
+      details: [
+        expect.objectContaining({
+          message:
+            "compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)",
+        }),
+      ],
+    },
+  });
   await expect(
     stale.asset.create({ title: "Stale write" }, { ...options("stale") }),
-  ).rejects.toThrow("schema version");
+  ).rejects.toThrow("run arrusted migrate");
 });
 
 test("round trips opted-in metadata and lookup many relations", async () => {
@@ -2088,4 +2098,169 @@ test("agent dataContext requires sourceRef at creation and carries it on create,
     source_kind: "agent",
     source_ref: run1.run_id,
   });
+});
+
+test("supports isNull boolean value, relation in-filter, and actionable limit/stale-schema errors", async () => {
+  const ownerAId = randomUUID();
+  const ownerBId = randomUUID();
+  const ownerCId = randomUUID();
+  const withOwnerAId = randomUUID();
+  const withOwnerBId = randomUUID();
+  const withOwnerCId = randomUUID();
+  const withoutOwnerId = randomUUID();
+
+  await operations.employee.create(
+    { name: "Filter owner A" },
+    { ...options("filter-owner-a"), id: ownerAId },
+  );
+  await operations.employee.create(
+    { name: "Filter owner B" },
+    { ...options("filter-owner-b"), id: ownerBId },
+  );
+  await operations.employee.create(
+    { name: "Filter owner C" },
+    { ...options("filter-owner-c"), id: ownerCId },
+  );
+  await operations.asset.create(
+    { title: "With owner A", owner: { type: "record_id", value: ownerAId } },
+    { ...options("filter-asset-a"), id: withOwnerAId },
+  );
+  await operations.asset.create(
+    { title: "With owner B", owner: { type: "record_id", value: ownerBId } },
+    { ...options("filter-asset-b"), id: withOwnerBId },
+  );
+  await operations.asset.create(
+    { title: "With owner C", owner: { type: "record_id", value: ownerCId } },
+    { ...options("filter-asset-c"), id: withOwnerCId },
+  );
+  await operations.asset.create(
+    { title: "Without owner" },
+    { ...options("filter-asset-none"), id: withoutOwnerId },
+  );
+
+  // isNull omitted and true return unset rows; false returns set rows.
+  const unsetDefault = await operations.asset.list({
+    asOf,
+    where: [
+      { field: "id", op: "in", value: [withOwnerAId, withOwnerBId, withoutOwnerId] },
+      { field: "owner", op: "isNull" },
+    ],
+  });
+  expect(unsetDefault.map((row) => row.id)).toEqual([withoutOwnerId]);
+
+  const unsetExplicit = await operations.asset.list({
+    asOf,
+    where: [
+      { field: "id", op: "in", value: [withOwnerAId, withOwnerBId, withoutOwnerId] },
+      { field: "owner", op: "isNull", value: true },
+    ],
+  });
+  expect(unsetExplicit.map((row) => row.id)).toEqual([withoutOwnerId]);
+
+  const setRows = await operations.asset.list({
+    asOf,
+    where: [
+      { field: "id", op: "in", value: [withOwnerAId, withOwnerBId, withoutOwnerId] },
+      { field: "owner", op: "isNull", value: false },
+    ],
+  });
+  expect(setRows.map((row) => row.id).toSorted()).toEqual([withOwnerAId, withOwnerBId].toSorted());
+
+  // Non-boolean value on isNull is rejected.
+  await expect(
+    operations.asset.list({
+      asOf,
+      // @ts-expect-error isNull only accepts boolean value.
+      where: [{ field: "owner", op: "isNull", value: "false" }],
+    }),
+  ).rejects.toMatchObject({
+    envelope: {
+      code: "contract_validation_failed",
+      details: [expect.objectContaining({ message: "unsupported query operator or value" })],
+    },
+  });
+
+  // Single relation op: "in" matches any supplied canonical UUID and excludes null / other rows.
+  const byOwnerIn = await operations.asset.list({
+    asOf,
+    where: [
+      {
+        field: "id",
+        op: "in",
+        value: [withOwnerAId, withOwnerBId, withOwnerCId, withoutOwnerId],
+      },
+      { field: "owner", op: "in", value: [ownerAId, ownerBId] },
+    ],
+  });
+  expect(byOwnerIn.map((row) => row.id).toSorted()).toEqual(
+    [withOwnerAId, withOwnerBId].toSorted(),
+  );
+  await expect(
+    operations.asset.list({
+      asOf,
+      where: [{ field: "owner", op: "in", value: ["not-a-uuid"] }],
+    }),
+  ).rejects.toMatchObject({
+    envelope: {
+      code: "contract_validation_failed",
+      details: [expect.objectContaining({ message: "expected 1 to 100 canonical record IDs" })],
+    },
+  });
+  await expect(
+    operations.asset.list({
+      asOf,
+      where: [{ field: "owner", op: "in", value: [] }],
+    }),
+  ).rejects.toMatchObject({
+    envelope: {
+      code: "contract_validation_failed",
+      details: [expect.objectContaining({ message: "expected 1 to 100 canonical record IDs" })],
+    },
+  });
+
+  // Actionable range errors on history limit, query limit, and query offset.
+  await expect(operations.asset.history({ id: withOwnerAId, limit: 500 })).rejects.toThrow(
+    "history limit must be an integer between 1 and 100",
+  );
+  await expect(operations.asset.list({ asOf, limit: 500 })).rejects.toMatchObject({
+    envelope: {
+      code: "contract_validation_failed",
+      details: [
+        expect.objectContaining({ message: "query limit must be an integer between 1 and 100" }),
+      ],
+    },
+  });
+  await expect(operations.asset.list({ asOf, offset: 20000 })).rejects.toMatchObject({
+    envelope: {
+      code: "contract_validation_failed",
+      details: [
+        expect.objectContaining({ message: "query offset must be an integer between 0 and 10000" }),
+      ],
+    },
+  });
+
+  // Stale compiled schema version directs caller to run arrusted migrate on reads and writes.
+  const staleContext = runtime.dataContext({
+    actorId: "test-reviewer",
+    sourceKind: "human",
+    authorize: async () => {},
+  });
+  const staleOps = createDataClient(
+    { ...definition, schemaVersion: "unmigrated-v999" },
+    staleContext,
+  );
+  await expect(staleOps.asset!.list({ asOf })).rejects.toMatchObject({
+    envelope: {
+      code: "schema_drift",
+      details: [
+        expect.objectContaining({
+          message:
+            "compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)",
+        }),
+      ],
+    },
+  });
+  await expect(staleOps.asset!.create({ title: "Stale" }, options("stale-v999"))).rejects.toThrow(
+    "run arrusted migrate",
+  );
 });

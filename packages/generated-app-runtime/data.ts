@@ -298,8 +298,8 @@ export type QueryInput<F extends string = string> = {
     | RecordIdFilter
     | {
         field: F | "id";
-        op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull";
-        value?: string | boolean;
+        op: "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "contains" | "isNull" | "in";
+        value?: string | boolean | readonly string[];
       }
   )[];
   orderBy?: readonly {
@@ -400,7 +400,10 @@ type AggregateResult<
   other_units?: string;
 };
 type FieldFilter<F extends DataField> = F extends { type: Filterable }
-  ? | { field: F["name"]; op: "isNull" }
+  ? | { field: F["name"]; op: "isNull"; value?: boolean }
+    | (F["type"] extends "relation"
+        ? { field: F["name"]; op: "in"; value: readonly string[] }
+        : never)
     | {
         field: F["name"];
         op:
@@ -767,6 +770,7 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
     target: ExistingTarget<D, M>,
     options: WriteOptions & VersionOption<D>,
   ): Promise<AppliedChangeSet>;
+  /** Read field-level change history up to asOf. `limit` counts saved record versions (default 50, maximum 100); each version returns one entry per changed field. */
   history(input: { id: string; asOf?: string; limit?: number }): Promise<FieldHistoryEntry[]>;
   writes: {
     create(values: CreateValues<D, M>, options?: CreateOptions): CreateWrite<D, M["id"]>;
@@ -1281,7 +1285,9 @@ export function createDataClient<const D extends DataDefinition>(
         addedField: undefined,
       };
     }
-    invalid("generated schema version does not match active artifact");
+    invalid(
+      "compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)",
+    );
   };
   const query = async (
     model: DataModel,
@@ -1494,7 +1500,9 @@ export function createDataClient<const D extends DataDefinition>(
         : {
             where: input.where.map((filter) => {
               keys(object(filter), ["field", "op", "value"]);
-              return { ...filter, field: fieldId(model, filter.field) };
+              const mapped = { ...filter, field: fieldId(model, filter.field) };
+              if (filter.op === "isNull" && filter.value === undefined) delete mapped.value;
+              return mapped;
             }),
           }),
       ...(kind !== "list" || input.orderBy === undefined
@@ -2631,7 +2639,7 @@ export function createDataClient<const D extends DataDefinition>(
           input.limit !== undefined &&
           (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)
         )
-          invalid("history limit");
+          invalid("history limit must be an integer between 1 and 100");
         await context.authorize(`${model.id}.history`);
         return context.transaction(async (db) =>
           decodeHistory(

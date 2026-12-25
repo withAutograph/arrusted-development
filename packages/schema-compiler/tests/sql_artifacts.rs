@@ -1302,3 +1302,73 @@ fn archived_generated_public_names_cannot_be_reused() {
         "archived_table"
     );
 }
+
+#[test]
+fn replaced_field_or_table_label_is_refused_immediately_without_bricking_live_ids() {
+    let v1 = schema_compiler::compile_manifest_json(
+        &serde_json::json!({
+            "app_id":"labels", "customer_id":"tenant", "version":"v1",
+            "models":[{"id":"contact", "label":"Contact", "kind":"entity", "fields":[
+                {"id":"city", "label":"City", "type":"text"},
+                {"id":"note", "label":"Note", "type":"text"}
+            ]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let v2_field = schema_compiler::compile_manifest_json(
+        &serde_json::json!({
+            "app_id":"labels", "customer_id":"tenant", "version":"v2",
+            "models":[{"id":"contact", "label":"Contact", "kind":"entity", "fields":[
+                {"id":"town", "label":"City", "type":"text"},
+                {"id":"note", "label":"Note", "type":"text"}
+            ]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let field_err =
+        schema_compiler::compile_schema_transition_contract(std::slice::from_ref(&v1), &v2_field)
+            .unwrap_err();
+    assert_eq!(field_err.code, "archived_field");
+    assert_eq!(field_err.path, "models.contact.fields.town");
+    assert!(field_err
+        .message
+        .contains("was archived; give the new field a different name"));
+    assert!(field_err.message.contains("keep the original `id`"));
+
+    let v2_table = schema_compiler::compile_manifest_json(
+        &serde_json::json!({
+            "app_id":"labels", "customer_id":"tenant", "version":"v2",
+            "models":[{"id":"person", "label":"Contact", "kind":"entity", "fields":[
+                {"id":"city", "label":"City", "type":"text"}
+            ]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let table_err =
+        schema_compiler::compile_schema_transition_contract(std::slice::from_ref(&v1), &v2_table)
+            .unwrap_err();
+    assert_eq!(table_err.code, "archived_table");
+    assert_eq!(table_err.path, "models.person");
+    assert!(table_err
+        .message
+        .contains("was archived; give the new table a different name"));
+    assert!(table_err.message.contains("keep the original `id`"));
+
+    // Recovery: a database already holding [v1(city), v2(town/"City")] can still migrate unrelated changes.
+    let v3_unrelated = schema_compiler::compile_manifest_json(
+        &serde_json::json!({
+            "app_id":"labels", "customer_id":"tenant", "version":"v3",
+            "models":[{"id":"contact", "label":"Contact", "kind":"entity", "fields":[
+                {"id":"town", "label":"City", "type":"text"},
+                {"id":"note", "label":"Notes", "type":"text"}
+            ]}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    schema_compiler::compile_schema_transition_contract(&[v1, v2_field], &v3_unrelated)
+        .expect("already-live replacement IDs from 0.3.0 must not brick future migrations");
+}

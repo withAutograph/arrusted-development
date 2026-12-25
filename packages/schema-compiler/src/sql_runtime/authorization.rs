@@ -430,13 +430,14 @@ begin
     if not source_found
       or not snapshot_found
       or expected_row.policy_hash is null
-      or source_row.policy_hash is distinct from expected_row.policy_hash
+      or expected_row.policy_hash !~ '^[0-9a-f]{64}$'
+      or source_row.policy is null
       or snapshot_row.policy is null
+      or source_row.policy_hash is distinct from expected_row.policy_hash
       or snapshot_row.policy_hash is distinct from expected_row.policy_hash
-      or kernel_admin_sha256(kernel_canonical_json(source_row.policy))
-        is distinct from source_row.policy_hash
+      or source_row.policy::text is distinct from snapshot_row.policy::text
       or kernel_admin_sha256(kernel_canonical_json(snapshot_row.policy))
-        is distinct from snapshot_row.policy_hash
+        is distinct from expected_row.policy_hash
     then
       raise exception 'schema_drift: active authorization policy source or snapshot is altered';
     end if;

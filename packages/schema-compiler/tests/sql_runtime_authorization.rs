@@ -1354,3 +1354,176 @@ fn policy_catalog_row_deletion_and_policy_absence_fail_closed() {
         .unwrap();
     result.unwrap();
 }
+
+#[test]
+fn multi_model_policy_warm_reads_are_fast_and_still_detect_tampering() {
+    let Some(database_url) = test_database_url() else {
+        return;
+    };
+    let models: Vec<Value> = (0..8)
+        .map(|i| {
+            json!({
+                "id": format!("model_{i}"),
+                "kind": "entity",
+                "label": format!("Model {i}"),
+                "fields": [
+                    {"id": "title", "label": "Title", "type": "text"},
+                    {"id": "owner", "label": "Owner", "type": "text"}
+                ]
+            })
+        })
+        .collect();
+    let roles = ["viewer", "editor", "admin"];
+    let grants: Vec<Value> = roles
+        .iter()
+        .flat_map(|role| {
+            (0..8).map(move |i| {
+                json!({
+                    "role": role,
+                    "model": format!("model_{i}"),
+                    "operations": if *role == "viewer" { json!(["read"]) } else { json!(["read", "write"]) },
+                    "records": { "kind": "all" },
+                    "read_fields": ["$id", "title", "owner"],
+                    "write_fields": if *role == "viewer" { json!([]) } else { json!(["title", "owner"]) }
+                })
+            })
+        })
+        .collect();
+    assert_eq!(grants.len(), 24);
+    let manifest_json = json!({
+        "app_id": APP_ID,
+        "customer_id": CUSTOMER_ID,
+        "version": VERSION,
+        "models": models,
+        "authorization": {
+            "version": 1,
+            "roles": roles,
+            "grants": grants
+        }
+    });
+    let compiled =
+        compile_manifest_json(&manifest_json.to_string()).expect("compile 24-grant policy");
+    let manifest = compile_sql_artifact_manifest(&compiled).expect("compile SQL bundle");
+    let mut client = connect_postgres(&database_url).expect("connect PostgreSQL");
+    let schema = format!("kernel_policy_perf_{}", Uuid::new_v4().simple());
+    let principal = format!("policy_perf_{}", Uuid::new_v4().simple());
+    client
+        .batch_execute(&format!(
+            "create schema \"{schema}\"; set search_path to \"{schema}\""
+        ))
+        .expect("create isolated policy schema");
+
+    let mut cleanup = AuthorizationFixtureCleanup::new(&database_url, &schema, &principal);
+    let result = (|| -> Result<(), String> {
+        client
+            .batch_execute(&render_sql_artifact_bundle(&manifest))
+            .map_err(|error| format!("install policy bundle: {error}"))?;
+        let installer_runtime_role = scalar(
+            &mut client,
+            "select kernel_installer_capability_role('runtime')",
+        )?;
+        cleanup.remember_runtime_membership(&mut client, &installer_runtime_role)?;
+        client
+            .batch_execute(&format!(
+                "grant \"{installer_runtime_role}\" to session_user; create role \"{principal}\" login; grant \"{installer_runtime_role}\" to \"{principal}\""
+            ))
+            .map_err(|error| format!("create policy perf principal: {error}"))?;
+        let schema_json = serde_json::to_value(&compiled.schema).expect("serialize schema");
+        client
+            .execute(
+                "insert into schema_revision (app_id,customer_id,version,base_schema,customer_overlay,schema,activated_at) values ($1,$2,$3,$4,'{}'::jsonb,$4,now())",
+                &[&APP_ID, &CUSTOMER_ID, &VERSION, &schema_json],
+            )
+            .map_err(|error| format!("insert active policy revision: {error}"))?;
+        client
+            .execute(
+                "select kernel_sync_schema_authorization_policy(id) from schema_revision where app_id=$1 and customer_id=$2 and version=$3",
+                &[&APP_ID, &CUSTOMER_ID, &VERSION],
+            )
+            .map_err(|error| format!("sync policy: {error}"))?;
+        assert_ok(&call(
+            &mut client,
+            "kernel_bind_actor_membership",
+            json!({"actor_kind":"human","principal_name":principal,"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a","role":"editor","active":true,"fence_generation":1}),
+        )?);
+
+        client
+            .batch_execute(&format!(
+                "set session authorization \"{principal}\"; set kernel.actor_id = 'actor_a'"
+            ))
+            .map_err(|error| format!("assume principal: {error}"))?;
+        // Cold read warms cached SPI plans.
+        assert_ok(&call(
+            &mut client,
+            "kernel_data_query",
+            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_version":VERSION,"model_id":"model_0","as_of":"2026-01-01","select":["title"]}),
+        )?);
+        let started = std::time::Instant::now();
+        client.batch_execute("begin").map_err(|e| e.to_string())?;
+        for i in 1..8 {
+            assert_ok(&call(
+                &mut client,
+                "kernel_data_query",
+                json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_version":VERSION,"model_id":format!("model_{i}"),"as_of":"2026-01-01","select":["title"]}),
+            )?);
+        }
+        client.batch_execute("commit").map_err(|e| e.to_string())?;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "warm 7-model 24-grant read took {elapsed:?} (expected < 500ms)"
+        );
+
+        // Single-table tamper after warm read must fail immediately.
+        client
+            .batch_execute(&format!(
+                r#"set session authorization default;
+                   update schema_authorization_policy_snapshot
+                   set policy='{{}}'::jsonb
+                   where app_id='{APP_ID}' and customer_id='{CUSTOMER_ID}';
+                   set session authorization "{principal}";
+                   set kernel.actor_id = 'actor_a'"#
+            ))
+            .map_err(|error| format!("tamper snapshot: {error}"))?;
+        let single_drift = call(
+            &mut client,
+            "kernel_data_query",
+            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_version":VERSION,"model_id":"model_0","as_of":"2026-01-01","select":["title"]}),
+        )?;
+        assert_eq!(
+            single_drift["error"]["code"], "schema_drift",
+            "{single_drift}"
+        );
+
+        // Dual-table tamper (same bogus policy in both tables, hash unchanged) must also fail.
+        client
+            .batch_execute(&format!(
+                r#"set session authorization default;
+                   update schema_authorization_policy_source
+                   set policy='{{}}'::jsonb
+                   where app_id='{APP_ID}';
+                   set session authorization "{principal}";
+                   set kernel.actor_id = 'actor_a'"#
+            ))
+            .map_err(|error| format!("tamper source: {error}"))?;
+        let dual_drift = call(
+            &mut client,
+            "kernel_data_query",
+            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_version":VERSION,"model_id":"model_0","as_of":"2026-01-01","select":["title"]}),
+        )?;
+        assert_eq!(dual_drift["error"]["code"], "schema_drift", "{dual_drift}");
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => cleanup
+            .finish()
+            .expect("remove isolated policy perf fixture"),
+        Err(error) => {
+            if let Err(cleanup_error) = cleanup.finish() {
+                eprintln!("policy perf fixture cleanup after test failure: {cleanup_error}");
+            }
+            panic!("multi-model policy perf: {error}");
+        }
+    }
+}

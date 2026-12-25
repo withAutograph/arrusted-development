@@ -149,6 +149,12 @@ For an unchanged proposal, call `reviewerOps.drafts.approve(draft.id)`
 after review. To discard it, call
 `reviewerOps.drafts.discard(draft.id, { reason: "Wrong note" })`.
 
+> **After `arrusted migrate`:** Each recorded agent run is pinned to the
+> active `schema_revision_id`. If a migration activates a new schema while a job
+> is running, record a new agent run with a new `runId` before issuing new agent
+> writes (re-calling `agentRuns.record` with the old `runId` is an idempotent
+> replay and retains the old revision).
+
 ## Correct one field in a saved proposal
 
 After reviewing the draft above, use its model ID, record ID, effective

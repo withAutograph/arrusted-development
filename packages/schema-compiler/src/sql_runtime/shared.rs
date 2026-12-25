@@ -56,32 +56,43 @@ $kernel$;
 const KERNEL_CANONICAL_JSON: &str = r#"
 create or replace function kernel_canonical_json(value jsonb)
 returns text
-language sql
+language plpgsql
 immutable
 strict
 parallel safe
 security invoker
 set search_path from current
 as $kernel$
-  select case jsonb_typeof(value)
-    when 'object' then
-      '{' || coalesce((
-        select string_agg(
-          to_json(entry.key)::text || ':' || kernel_canonical_json(entry.value),
-          ',' order by entry.key
-        )
-        from jsonb_each(value) as entry(key, value)
-      ), '') || '}'
-    when 'array' then
-      '[' || coalesce((
-        select string_agg(
-          kernel_canonical_json(entry.value),
-          ',' order by entry.ordinality
-        )
-        from jsonb_array_elements(value) with ordinality as entry(value, ordinality)
-      ), '') || ']'
-    else value::text
-  end
+declare
+  kind text := jsonb_typeof(value);
+  result text;
+begin
+  if kind = 'object' then
+    select '{' || coalesce(string_agg(
+      to_json(entry.key)::text || ':' || case
+        when jsonb_typeof(entry.value) in ('object', 'array') then kernel_canonical_json(entry.value)
+        else entry.value::text
+      end,
+      ',' order by entry.key
+    ), '') || '}'
+    into result
+    from jsonb_each(value) as entry(key, value);
+    return result;
+  elsif kind = 'array' then
+    select '[' || coalesce(string_agg(
+      case
+        when jsonb_typeof(entry.value) in ('object', 'array') then kernel_canonical_json(entry.value)
+        else entry.value::text
+      end,
+      ',' order by entry.ordinality
+    ), '') || ']'
+    into result
+    from jsonb_array_elements(value) with ordinality as entry(value, ordinality);
+    return result;
+  else
+    return value::text;
+  end if;
+end;
 $kernel$;
 "#;
 

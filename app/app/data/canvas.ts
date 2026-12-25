@@ -102,8 +102,8 @@ async function context(readOnly: boolean, options?: CanvasDataOptions) {
     sourceKind: "human",
     verifyRelease,
     authorize: async () => {
-      const { scope } = await viewer(options);
-      if (scope.actorId !== initial.actorId)
+      const scope = options?.requiredRole ? (await viewer(options)).scope : await currentScope();
+      if (scope.actorId !== initial.actorId || scope.customerId !== initial.customerId)
         throw new Error("authorization_denied: session changed");
     },
   });
