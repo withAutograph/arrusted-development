@@ -63,7 +63,7 @@ begin
   actor := kernel_work_actor(request);
   schema_json := kernel_read_scope_schema(request->>'app_id', request->>'customer_id');
   if request->>'schema_version' is distinct from schema_json->>'version' then
-    raise exception 'schema_drift: generated work operation schema version is stale';
+    raise exception 'schema_drift: compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)';
   end if;
   -- Trusted membership, never request source, decides human authority; a
   -- context marked as agent is an agent whatever its membership says.

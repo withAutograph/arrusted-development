@@ -330,7 +330,7 @@ declare
   result jsonb := '{}'::jsonb;
 begin
   if request->>'schema_version' is distinct from schema_json->>'version' then
-    raise exception 'schema_drift: generated operation schema version is stale';
+    raise exception 'schema_drift: compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)';
   end if;
   for subject in
     select value->>'model_id' model_id, jsonb_agg(value) entries from jsonb_array_elements(changes) group by 1
@@ -466,7 +466,7 @@ begin
   if state is null then raise exception 'authorization_denied: session is unavailable'; end if;
   schema_json := kernel_read_scope_schema(request->>'app_id', request->>'customer_id');
   if request->>'schema_version' is distinct from schema_json->>'version' then
-    raise exception 'schema_drift: generated operation schema version is stale';
+    raise exception 'schema_drift: compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)';
   end if;
   if request ? 'overlay' and jsonb_typeof(request->'overlay') is distinct from 'boolean' then
     raise exception 'contract_validation_failed: overlay must be boolean';
@@ -1054,7 +1054,7 @@ begin
     and s.id = (request->>'session_id')::uuid and s.owner_id = actor;
   if state is null then raise exception 'authorization_denied: session is unavailable'; end if;
   if request->>'schema_version' is distinct from kernel_read_scope_schema(request->>'app_id', request->>'customer_id')->>'version' then
-    raise exception 'schema_drift: generated operation schema version is stale';
+    raise exception 'schema_drift: compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)';
   end if;
   cursor_key := after;
   -- Scan in key order until one readable entry past the page shows whether

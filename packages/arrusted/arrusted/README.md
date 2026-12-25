@@ -572,6 +572,13 @@ Use the [draft correction guide](https://github.com/withAutograph/arrusted-devel
 to edit a saved proposal from the generated client or a connected agent.
 The replacement returns to Review for its own decision.
 
+An agent run is pinned to the active schema revision when it is recorded. After
+`arrusted migrate` activates a new schema, record a fresh run with a new `runId`
+and recreate the `agentOps` context (or pass the new `runId` as `sourceRef` on
+each write); a matching replay of `agentRuns.record` with the previous `runId`
+retains the old revision, while a conflicting payload fails with
+`agent_run_conflict`.
+
 ## Import size and matching
 
 We recommend 500 source records per submission. Larger imports can

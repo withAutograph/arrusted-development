@@ -1173,22 +1173,33 @@ export function createMemoryCanvasClient(options: {
       throw new Error("contract_validation_failed: search");
     const filters = input.where ?? [];
     const scalarFilters = filters.filter((filter) => filter.op !== "in");
-    const idFilters = filters
+    const inFilters = filters
       .filter((filter) => filter.op === "in")
       .map((filter) => {
+        const field = filter.field === "id" ? undefined : byName(owner, filter.field);
         const ids = filter.value;
         if (
-          filter.field !== "id" ||
+          (field !== undefined && field.type !== "relation") ||
           !Array.isArray(ids) ||
           ids.length < 1 ||
           ids.length > RECORD_ID_FILTER_LIMIT ||
           !ids.every((id) => typeof id === "string" && isCanonicalRecordId(id))
         )
           fail("contract_validation_failed", "expected 1 to 100 canonical record IDs");
-        return new Set(ids);
+        return { field, ids: new Set(ids) };
       });
+    for (const filter of scalarFilters) {
+      if (filter.op === "isNull" && filter.value !== undefined && typeof filter.value !== "boolean")
+        fail("contract_validation_failed", "unsupported query operator or value");
+    }
     return list.filter((row) => {
-      if (idFilters.some((ids) => !ids.has(row.id))) return false;
+      if (
+        inFilters.some(({ field, ids }) => {
+          const candidate = field === undefined ? row.id : scalar(row.values[field.id]);
+          return typeof candidate !== "string" || !ids.has(candidate);
+        })
+      )
+        return false;
       for (const filter of scalarFilters) {
         const field = filter.field === "id" ? undefined : byName(owner, filter.field);
         const left = field === undefined ? row.id : scalar(row.values[field.id]);
@@ -1196,7 +1207,8 @@ export function createMemoryCanvasClient(options: {
         const compare = (a: string | boolean, b: string | boolean) =>
           numeric ? compareDecimals(String(a), String(b)) : String(a).localeCompare(String(b));
         if (filter.op === "isNull") {
-          if (left !== null) return false;
+          const wantNull = filter.value ?? true;
+          if ((left === null) !== wantNull) return false;
           continue;
         }
         if (left === null || filter.value === undefined) return false;

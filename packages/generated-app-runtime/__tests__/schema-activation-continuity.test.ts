@@ -272,11 +272,11 @@ test.each([
   const { operations, calls, setActive } = fixture();
   setActive(different);
   await expect(operations.item.list({ asOf, select: ["note"] })).rejects.toThrow(
-    "does not match active artifact",
+    "run arrusted migrate",
   );
   await expect(
     operations.item.fieldActivation({ field: "note", operation: "create" }),
-  ).rejects.toThrow("does not match active artifact");
+  ).rejects.toThrow("run arrusted migrate");
   expect(calls.map(({ operation }) => operation)).toEqual([
     "kernel_read_active_schema_revision",
     "kernel_read_active_schema_revision",
@@ -465,7 +465,7 @@ test("sibling additive successor continuity allows an installed prior revision a
   );
   await expect(
     staleOps.item!.create({ label: "Stale write" }, { effectiveStart: asOf, idempotencyKey: "k2" }),
-  ).rejects.toThrow("does not match active artifact");
+  ).rejects.toThrow("run arrusted migrate");
 
   // 3. Installed prior v3 client allows additive enum options, fails closed if active schema retired enum options or changed many-relation target_model
   const enumAndManyV1Def = {
@@ -724,5 +724,5 @@ test("sibling additive successor continuity allows an installed prior revision a
   await expect(v1Ops.item!.list({ asOf, select: ["id", "label"] })).rejects.toThrow("Schema drift");
   await expect(
     v1Ops.item!.create({ label: "Retired write" }, { effectiveStart: asOf, idempotencyKey: "k3" }),
-  ).rejects.toThrow("does not match active artifact");
+  ).rejects.toThrow("run arrusted migrate");
 });

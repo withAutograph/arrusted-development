@@ -673,6 +673,33 @@ describe("mappings", () => {
     expect(h.transactions()).toBe(2);
   });
 
+  test("find_records preserves boolean isNull and array in-filters", async () => {
+    const h = fakeContext(({ operation }) => (operation === "kernel_work_session" ? header : []));
+    const ids = [recordId, otherRecordId];
+    const found = await core.call(
+      "find_records",
+      {
+        session_id: sessionId,
+        model: "Item",
+        columns: ["Score"],
+        where: [
+          { column: "Score", op: "isNull", value: false },
+          { column: "Owner", op: "in", value: ids },
+        ],
+      },
+      call(h.context),
+    );
+    expect(found.ok).toBe(true);
+    expect(h.calls[1]!.input).toMatchObject({
+      kind: "list",
+      model_id: "item",
+      where: [
+        { field: "score", op: "isNull", value: false },
+        { field: "owner", op: "in", value: ids },
+      ],
+    });
+  });
+
   test("field_options and record_history read the definition and canonical history", async () => {
     const h = fakeContext(() => []);
     expect(

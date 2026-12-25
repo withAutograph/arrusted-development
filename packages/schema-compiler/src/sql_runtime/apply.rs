@@ -2765,7 +2765,7 @@ begin
     if supplied_revision <> active_revision then
       perform kernel_apply_fail(
         'agent_run_schema_mismatch',
-        'agent run `' || source_ref || '` was recorded against schema_revision_id `' || supplied_revision || '` but active schema_revision_id is `' || active_revision || '`'
+        'agent run `' || source_ref || '` was recorded against schema_revision_id `' || supplied_revision || '` but active schema_revision_id is `' || active_revision || '`; record a new agent run with a new runId'
       );
     end if;
   end if;

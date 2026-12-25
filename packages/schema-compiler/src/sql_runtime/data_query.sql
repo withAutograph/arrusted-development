@@ -115,11 +115,13 @@ begin
     or (request ? 'include_pending_drafts' and jsonb_typeof(request->'include_pending_drafts') <> 'boolean') then
     raise exception 'contract_validation_failed: invalid bounded data query';
   end if;
-  if (request ? 'limit' and request->'limit' <> 'null'::jsonb and (jsonb_typeof(request->'limit') <> 'number' or request->>'limit' !~ '^[0-9]+$'))
-    or (request ? 'offset' and request->'offset' <> 'null'::jsonb and (jsonb_typeof(request->'offset') <> 'number' or request->>'offset' !~ '^[0-9]+$'))
-    or (request ? 'limit' and request->'limit' <> 'null'::jsonb and (request->>'limit')::numeric not between 1 and 100)
-    or (request ? 'offset' and request->'offset' <> 'null'::jsonb and (request->>'offset')::numeric not between 0 and 10000) then
-    raise exception 'contract_validation_failed: invalid bounded data query';
+  if request ? 'limit' and request->'limit' <> 'null'::jsonb
+    and (jsonb_typeof(request->'limit') <> 'number' or request->>'limit' !~ '^[0-9]+$' or (request->>'limit')::numeric not between 1 and 100) then
+    raise exception 'contract_validation_failed: query limit must be an integer between 1 and 100';
+  end if;
+  if request ? 'offset' and request->'offset' <> 'null'::jsonb
+    and (jsonb_typeof(request->'offset') <> 'number' or request->>'offset' !~ '^[0-9]+$' or (request->>'offset')::numeric not between 0 and 10000) then
+    raise exception 'contract_validation_failed: query offset must be an integer between 0 and 10000';
   end if;
   drafts_requested := coalesce((request->>'include_pending_drafts')::boolean,false);
   if request ? 'pending_draft_change_types' then
@@ -142,7 +144,7 @@ begin
   if request->>'as_of' is null then raise exception 'contract_validation_failed: as_of is required'; end if;
   request_date := (request->>'as_of')::date;
   schema_json := kernel_read_scope_schema(request->>'app_id',request->>'customer_id');
-  if request->>'schema_version' is distinct from schema_json->>'version' then raise exception 'schema_drift: generated operation schema version is stale'; end if;
+  if request->>'schema_version' is distinct from schema_json->>'version' then raise exception 'schema_drift: compiled schema does not match this database; run arrusted migrate (or deploy the current release if the database is newer)'; end if;
   select value into model_json from jsonb_array_elements(schema_json->'models') where value->>'id'=request->>'model_id';
   if model_json is null then raise exception 'record_target_missing: unknown model'; end if;
   -- Pending drafts cost nothing when no pending draft wrote this model: the
@@ -409,8 +411,12 @@ begin
       field_type := 'relation_list';
       expression := format('coalesce(r->''many_relations''->%L,''[]''::jsonb)',field_id);
     else raise exception 'contract_validation_failed: unsupported query field'; end if;
-    if op='isNull' and field_type<>'relation_list' then
-      predicate := predicate || format(' and (%s) is null',expression);
+    if op='isNull' and field_type<>'relation_list' and (not (filter ? 'value') or jsonb_typeof(filter->'value')='boolean') then
+      if coalesce((filter->>'value')::boolean, true) then
+        predicate := predicate || format(' and (%s) is null',expression);
+      else
+        predicate := predicate || format(' and (%s) is not null',expression);
+      end if;
     elsif field_id='$id' and op='in' and jsonb_typeof(filter->'value')='array' then
       if jsonb_array_length(filter->'value') not between 1 and 100 or exists (
         select 1 from jsonb_array_elements(filter->'value') item(id)
@@ -419,6 +425,13 @@ begin
       ) then raise exception 'contract_validation_failed: expected 1 to 100 canonical record IDs'; end if;
       -- Restrict the base scan and also filter records introduced by overlays.
       record_filter := record_filter || format(' and r.id in (select value::uuid from jsonb_array_elements_text($11->''where''->%s->''value''))',filter_index);
+      predicate := predicate || format(' and ($11->''where''->%s->''value'') ? (%s)',filter_index,expression);
+    elsif op='in' and field_type='relation' and jsonb_typeof(filter->'value')='array' then
+      if jsonb_array_length(filter->'value') not between 1 and 100 or exists (
+        select 1 from jsonb_array_elements(filter->'value') item(id)
+        where jsonb_typeof(id)<>'string'
+          or id #>> '{}' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      ) then raise exception 'contract_validation_failed: expected 1 to 100 canonical record IDs'; end if;
       predicate := predicate || format(' and ($11->''where''->%s->''value'') ? (%s)',filter_index,expression);
     elsif op='in' and field_type='text' and field_json->>'is_unique'='true'
       and not coalesce(field_json->>'custom'='true',false) and jsonb_typeof(filter->'value')='array' then

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 type ReleaseManifest = {
@@ -70,10 +70,45 @@ export type VerifyCheckedReleaseOptions = {
 
 const sqlOnlyReleaseMembers = new Set<string>(["sql-bundle.sql", "sql-manifest.json"]);
 const verifiedReleaseCache = new Map<string, ReleaseManifest>();
+const devVerifiedReleaseCache = new Map<
+  string,
+  { fingerprint: string; manifest: ReleaseManifest }
+>();
 
-/** Clear the in-process production release verification cache (primarily for tests). */
+/** Clear the in-process release verification caches (primarily for tests). */
 export function clearReleaseVerificationCache(): void {
   verifiedReleaseCache.clear();
+  devVerifiedReleaseCache.clear();
+}
+
+function statReleaseFingerprint(releaseDirectory: string, sourceCue?: string): string | null {
+  let names: string[];
+  try {
+    names = readdirSync(releaseDirectory).sort();
+  } catch {
+    return null;
+  }
+  const expected = expectedReleaseMembers(new Set(names), false);
+  if (names.join("\n") !== expected.join("\n")) return null;
+  const parts: string[] = [];
+  for (const name of names) {
+    try {
+      const st = statSync(path.join(releaseDirectory, name), { bigint: true });
+      parts.push(`${name}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`);
+    } catch {
+      return null;
+    }
+  }
+  if (sourceCue) {
+    try {
+      const resolvedCue = path.resolve(sourceCue);
+      const st = statSync(resolvedCue, { bigint: true });
+      parts.push(`cue:${resolvedCue}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`);
+    } catch {
+      return null;
+    }
+  }
+  return parts.join("\n");
 }
 
 function expectedReleaseMembers(
@@ -124,18 +159,30 @@ export function verifyCheckedRelease(
   options: VerifyCheckedReleaseOptions = {},
 ): ReleaseManifest {
   const requireSqlAssets = options.requireSqlAssets === true;
-  // Memoize only immutable runtime serving checks in production; strict SQL
-  // installation verification (`requireSqlAssets: true`) always re-reads disk.
-  const cacheKey =
-    process.env.NODE_ENV === "production" && !requireSqlAssets
-      ? `${path.resolve(releaseDirectory)}\0${sourceCue ? path.resolve(sourceCue) : ""}`
-      : null;
-  if (cacheKey !== null) {
+  const resolvedDir = path.resolve(releaseDirectory);
+  const resolvedCue = sourceCue ? path.resolve(sourceCue) : "";
+  const cacheKey = !requireSqlAssets ? `${resolvedDir}\0${resolvedCue}` : null;
+  // Memoize immutable runtime serving checks in production without touching disk;
+  // strict SQL installation verification (`requireSqlAssets: true`) always re-reads disk.
+  if (cacheKey !== null && process.env.NODE_ENV === "production") {
     const cached = verifiedReleaseCache.get(cacheKey);
     if (cached !== undefined) return cached;
+    const { manifest } = readAndVerifyCheckedRelease(releaseDirectory, sourceCue, options);
+    verifiedReleaseCache.set(cacheKey, manifest);
+    return manifest;
+  }
+  if (cacheKey !== null) {
+    const fingerprint = statReleaseFingerprint(releaseDirectory, sourceCue);
+    if (fingerprint !== null) {
+      const cached = devVerifiedReleaseCache.get(cacheKey);
+      if (cached !== undefined && cached.fingerprint === fingerprint) return cached.manifest;
+      const { manifest } = readAndVerifyCheckedRelease(releaseDirectory, sourceCue, options);
+      // Store the pre-read stat fingerprint so an edit racing the read cannot be cached as current.
+      devVerifiedReleaseCache.set(cacheKey, { fingerprint, manifest });
+      return manifest;
+    }
   }
   const { manifest } = readAndVerifyCheckedRelease(releaseDirectory, sourceCue, options);
-  if (cacheKey !== null) verifiedReleaseCache.set(cacheKey, manifest);
   return manifest;
 }
 

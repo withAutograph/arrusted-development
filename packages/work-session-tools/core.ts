@@ -157,8 +157,13 @@ const where = {
   items: schema.object(
     {
       column: schema.column,
-      op: { enum: ["eq", "ne", "lt", "lte", "gt", "gte", "contains", "isNull"] },
-      value: { type: ["string", "number", "boolean"] },
+      op: { enum: ["eq", "ne", "lt", "lte", "gt", "gte", "contains", "isNull", "in"] },
+      value: {
+        anyOf: [
+          { type: ["string", "number", "boolean"] },
+          { type: "array", items: { type: "string" }, minItems: 1, maxItems: 100 },
+        ],
+      },
     },
     ["column", "op"],
   ),
@@ -984,8 +989,9 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
                 ...(value === undefined
                   ? {}
                   : {
-                      value:
-                        typeof value === "boolean"
+                      value: Array.isArray(value)
+                        ? value.map((entry) => String(entry))
+                        : typeof value === "boolean"
                           ? value
                           : field.type === "enum"
                             ? labels.optionId(field, String(value))

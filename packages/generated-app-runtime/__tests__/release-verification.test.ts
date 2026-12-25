@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -117,8 +117,42 @@ describe("verifyCheckedRelease", () => {
       /checksum/,
     );
 
-    // Outside production (dev/test), cache is skipped so edits are detected immediately.
+    // Outside production (dev/test), edits are detected immediately by the stat fingerprint cache.
     vi.stubEnv("NODE_ENV", "development");
     expect(() => verifyCheckedRelease(dir, sourceCue)).toThrow(/checksum/);
+  });
+
+  test("caches verification in development by file stat fingerprint and invalidates on edits", () => {
+    const { dir, sourceCue } = createReleaseFixture();
+    tempDirs.push(path.dirname(dir));
+
+    vi.stubEnv("NODE_ENV", "development");
+    const first = verifyCheckedRelease(dir, sourceCue);
+    expect(first.app).toBe("demo");
+
+    // Cache hit returns the exact same manifest object without re-parsing JSON.
+    const second = verifyCheckedRelease(dir, sourceCue);
+    expect(second).toBe(first);
+
+    // Mutate a release file even with the exact same byte length; advance mtime so
+    // coarse-tick Linux filesystems deterministically register the change.
+    const serverFile = path.join(dir, "data-server.ts");
+    writeFileSync(serverFile, "export const server = {a};\n".slice(0, 26));
+    const future = new Date(Date.now() + 2000);
+    utimesSync(serverFile, future, future);
+    expect(() => verifyCheckedRelease(dir, sourceCue)).toThrow(/checksum/);
+  });
+
+  test("invalidates development stat cache when sourceCue changes", () => {
+    const { dir, sourceCue } = createReleaseFixture();
+    tempDirs.push(path.dirname(dir));
+
+    vi.stubEnv("NODE_ENV", "development");
+    const first = verifyCheckedRelease(dir, sourceCue);
+    expect(first.app).toBe("demo");
+    expect(verifyCheckedRelease(dir, sourceCue)).toBe(first);
+
+    writeFileSync(sourceCue, 'package app\napp_id: "changed"\n');
+    expect(() => verifyCheckedRelease(dir, sourceCue)).toThrow(/stale/);
   });
 });

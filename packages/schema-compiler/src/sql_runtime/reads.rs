@@ -175,15 +175,18 @@ begin
       'code', 'record_target_missing', 'message', details, 'details', '[]'::jsonb
     );
   elsif error_code = 'schema_drift' then
-    drift_object := split_part(details, '|', 1);
-    drift_details := substring(details from length(drift_object) + 2);
+    if position('|' in details) > 0 then
+      drift_object := split_part(details, '|', 1);
+      drift_details := substring(details from length(drift_object) + 2);
+      details := drift_object || ': ' || drift_details;
+    end if;
     return jsonb_build_object(
       'code', 'schema_drift',
       'message', 'Schema drift detected',
       'details', jsonb_build_array(jsonb_build_object(
         'path', 'object',
         'code', 'schema_drift',
-        'message', drift_object || ': ' || drift_details
+        'message', details
       ))
     );
   elsif error_code = 'query_rejected' then

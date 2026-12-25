@@ -558,12 +558,17 @@ target model's `get` operation.
 - Default page: 50 records; maximum: 100. Maximum offset: 10,000.
 - At most 20 filters and five sort fields; record UUID breaks sorting ties.
 - `eq`, `ne`, comparisons, `contains` for text, and `isNull` have field-type
-  checks. Structured JSON, lists, and money-rate composite query operands are
-  rejected; they are not coerced to misleading scalar comparisons.
-- `where: [{ field: "id", op: "in", value: ids }]` limits the query to
-  1–100 lowercase record UUIDs. The normal authorization, effective date and
-  overlay rules still apply. Set `limit` to the number of supplied IDs when
-  requesting all matching records in one page.
+  checks. `isNull` matches unset rows when `value` is omitted or `true`, and
+  matches set rows when `value` is `false`. `ne` compares non-null values only
+  and excludes rows where the field is null. Structured JSON, lists, and
+  money-rate composite query operands are rejected; they are not coerced to
+  misleading scalar comparisons.
+- `where: [{ field: "id", op: "in", value: ids }]` and
+  `where: [{ field: "<relationField>", op: "in", value: ids }]` limit the query
+  to 1–100 lowercase record UUIDs. The normal authorization, effective date and
+  overlay rules still apply. For `field: "id"`, set `limit` to the number of
+  supplied IDs when requesting all matching records in one page (relation
+  filters can match more records than supplied IDs).
 - An optional `search: { query, fields }` (1–10 declared text, list-of-text or
   alias fields) keeps records matching the shared search rule and sorts them
   best match first, ahead of `order_by`. The query must be a JSON string of at
