@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified stale-schema read, work-session, and write errors, reported allowed ranges on `history` and query `limit`/`offset` errors, added `record a new agent run with a new runId` guidance to `agent_run_schema_mismatch`, and narrowed `kernel_apply_idempotency_mismatch` diagnostics to core structural categories without echoing stored values.
 
 ### Changed
-- `ErrorDetail.path?: string` is now optional in `arrusted/errors` so structured error details without a field path match the runtime shape (previously typed as required `path: string`).
+- `ErrorEnvelope["details"][number]` (`ErrorDetail`, with `ErrorEnvelope` exported from `arrusted`) now has optional `path?: string` so structured error details without a field path match the runtime shape (previously typed as required `path: string`).
 
 ## [0.3.0] - 2026-12-23
 

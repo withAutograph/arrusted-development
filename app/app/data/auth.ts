@@ -12,9 +12,11 @@ export function isSignUpAllowed(): boolean {
   return process.env.APP_ALLOW_SIGN_UP === "true";
 }
 export function requiredEnv(name: string, fallback?: string) {
-  const value = process.env[name]?.trim() || (fallback ? process.env[fallback]?.trim() : undefined);
-  if (!value) throw new Error(`Configure ${name} before starting the app.`);
-  return value;
+  const primary = process.env[name];
+  if (primary?.trim()) return primary;
+  const secondary = fallback ? process.env[fallback] : undefined;
+  if (secondary?.trim()) return secondary;
+  throw new Error(`Configure ${name} before starting the app.`);
 }
 let instance: ReturnType<typeof createSingleOrganizationAuth> | undefined;
 export function getIdentity() {

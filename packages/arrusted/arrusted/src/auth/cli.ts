@@ -172,8 +172,20 @@ export function writeGeneratedPasswordFile(
   const safeStem = encodeEmailForCredentialFilename(email);
   const dbTag = databaseUrl?.trim() ? encodeDatabaseForCredentialFilename(databaseUrl.trim()) : "";
   const prefix = dbTag ? `${resolvedSchema}--${dbTag}` : resolvedSchema;
-  const fileName =
-    kind === "reset-link" ? `${prefix}--reset-link--${safeStem}.txt` : `${prefix}--${safeStem}.txt`;
+  const separator = kind === "reset-link" ? "--reset-link--" : "--";
+  // Keep the complete basename safely within the 255-byte filesystem component limit.
+  const maxStemLength = Math.max(24, 240 - prefix.length - separator.length - ".txt".length);
+  let boundedStem = safeStem;
+  if (boundedStem.length > maxStemLength) {
+    const digest = createHash("sha256")
+      .update(email.trim().toLowerCase())
+      .digest("hex")
+      .slice(0, 16);
+    const keep = Math.max(0, maxStemLength - digest.length - 1);
+    boundedStem =
+      keep > 0 ? `${safeStem.slice(0, keep)}-${digest}` : digest.slice(0, maxStemLength);
+  }
+  const fileName = `${prefix}${separator}${boundedStem}.txt`;
   const targetPath = path.join(parentDir, fileName);
   assertNotSymbolicLink(targetPath, "credential file");
   const existingTarget = lstatSync(targetPath, { throwIfNoEntry: false });

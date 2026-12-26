@@ -88,7 +88,7 @@ function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | u
     const candidateRole = process.env.APP_KERNEL_ROLE?.trim() || "member";
     if (!policy.roles.some((r) => r.id === candidateRole)) {
       warnings.push(
-        `Warning: Declared authorization.roles does not include '${candidateRole}'. Set APP_KERNEL_ROLE to one of [${policy.roles.map((r) => r.id).join(", ")}] before running arrusted migrate.`,
+        `Warning: Declared authorization.roles does not include first-install default '${candidateRole}'. Set APP_KERNEL_ROLE to one of [${policy.roles.map((r) => r.id).join(", ")}] before running arrusted migrate (existing Better Auth databases preserve their installed default).`,
       );
     }
   }

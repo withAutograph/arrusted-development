@@ -159,18 +159,24 @@ channels), declare a `kind: "lookup"` model and link to it with `many_relations`
 },
 ```
 
-Writes pass an array of record references, `{ type: "record_id", value }`, or
-`{ type: "lookup_or_create", label: "Email" }`. On policy-enabled schemas,
-include `"preferred_channels"` in `read_relations` and `write_fields`.
+Writes pass an array of canonical references (`{ type: "record_id", value }`),
+generated records, or pending creates (for a new channel, submit the pending
+`channel.writes.create(...)` together with the contact write in one
+`operations.apply` call; `lookup_or_create` is not accepted inside
+`many_relations` arrays). On policy-enabled schemas, include
+`"preferred_channels"` in `read_relations` and `write_fields`.
 
 ## `known_aliases` on `lookup` vs `entity` models
 
 - Values are `string[]` (`known_aliases` is not supported on custom fields).
-- **`kind: "lookup"`:** normalized aliases and `display_field_id` must be
-  case-insensitively unique within a record and across active/reserved records
-  of that lookup model (conflicts fail with `lookup_alias_collision`).
-  `lookup_or_create` matches unique normalized display names and
-  `known_aliases`.
+- **`kind: "lookup"`:** normalized display names are unique across concurrent
+  active records via the effective-dated unique projection index (no permanent
+  reservation). Normalized `known_aliases` must be case-insensitively unique
+  within a record and across records of that lookup model: reusing an alias
+  currently active on another record fails with `lookup_alias_collision`, and
+  claiming an alias previously removed from another record (without an explicit
+  transfer) fails with `lookup_alias_reserved`. `lookup_or_create` matches
+  unique normalized display names and `known_aliases`.
 - **`kind: "entity"`:** values are stored as supplied with no automatic
   deduplication or cross-record uniqueness enforcement.
 - **Both kinds:** `search: { query, fields }` indexes `known_aliases`; renaming

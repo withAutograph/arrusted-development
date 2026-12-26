@@ -156,6 +156,9 @@ test("infers sole declared authorization role when APP_KERNEL_ROLE is unset", as
   expect(
     normalizeKernelRole("approver", singleRoleArtifact, true, { installedDefaultRole: "member" }),
   ).toBe("approver");
+  expect(() =>
+    normalizeKernelRole(undefined, singleRoleArtifact, true, { allowSingleRoleInference: false }),
+  ).toThrow(/member/);
   expect(normalizeKernelRole("approver", singleRoleArtifact, true)).toBe("approver");
   expect(() => normalizeKernelRole("other", singleRoleArtifact, true)).toThrow(/other/);
 
@@ -190,16 +193,23 @@ test("infers sole declared authorization role when APP_KERNEL_ROLE is unset", as
 });
 
 test("warns on multi-role APP_KERNEL_ROLE mismatch during compile", async () => {
-  await successfulCompile(
-    JSON.stringify({
-      schema: identity,
-      extras: {
-        authorization_policy: {
-          roles: [{ id: "viewer" }, { id: "approver" }],
-          grants: [],
+  const previousRole = process.env.APP_KERNEL_ROLE;
+  delete process.env.APP_KERNEL_ROLE;
+  try {
+    await successfulCompile(
+      JSON.stringify({
+        schema: identity,
+        extras: {
+          authorization_policy: {
+            roles: [{ id: "viewer" }, { id: "approver" }],
+            grants: [],
+          },
         },
-      },
-    }),
-    "Warning: Declared authorization.roles does not include 'member'. Set APP_KERNEL_ROLE to one of [viewer, approver] before running arrusted migrate.",
-  );
+      }),
+      "Warning: Declared authorization.roles does not include first-install default 'member'. Set APP_KERNEL_ROLE to one of [viewer, approver] before running arrusted migrate (existing Better Auth databases preserve their installed default).",
+    );
+  } finally {
+    if (previousRole === undefined) delete process.env.APP_KERNEL_ROLE;
+    else process.env.APP_KERNEL_ROLE = previousRole;
+  }
 });

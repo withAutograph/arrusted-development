@@ -863,6 +863,40 @@ describe("arrusted/auth server & people helpers", () => {
       ).toBe(
         encodeDatabaseForCredentialFilename("postgresql://alice:secret@db.example.com:5432/app"),
       );
+
+      // Combined credential filename stays within the 255-byte component limit even for long
+      // schema, database, and email combinations, while keeping distinct addresses separate.
+      const longSchema = `auth_${"s".repeat(40)}`;
+      const longDbUrl = `postgresql://alice:secret@127.0.0.1:5432/${"d".repeat(40)}`;
+      const longEmailA = `${"a".repeat(160)}@example.com`;
+      const longEmailB = `${"a".repeat(159)}b@example.com`;
+      const longPasswordA = writeGeneratedPasswordFile(
+        longEmailA,
+        "secret-a",
+        longSchema,
+        tempDir,
+        "password",
+        longDbUrl,
+      );
+      const longPasswordB = writeGeneratedPasswordFile(
+        longEmailB,
+        "secret-b",
+        longSchema,
+        tempDir,
+        "password",
+        longDbUrl,
+      );
+      const longResetA = writeGeneratedPasswordFile(
+        longEmailA,
+        "https://app.example.com/reset?token=1",
+        longSchema,
+        tempDir,
+        "reset-link",
+        longDbUrl,
+      );
+      expect(Buffer.byteLength(path.basename(longPasswordA), "utf8")).toBeLessThanOrEqual(255);
+      expect(Buffer.byteLength(path.basename(longResetA), "utf8")).toBeLessThanOrEqual(255);
+      expect(longPasswordA).not.toBe(longPasswordB);
     } finally {
       if (prevPgDatabase === undefined) delete process.env.PGDATABASE;
       else process.env.PGDATABASE = prevPgDatabase;

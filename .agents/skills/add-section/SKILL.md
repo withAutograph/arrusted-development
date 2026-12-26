@@ -125,13 +125,18 @@ uses Deals yet").
 - If either fails, read the message, fix the schema, and try again. If the fix
   would be an unsafe change, go back to step 2. Never work around a refusal.
 - To check custom app writes without touching your working database, run the
-  entire rehearsal inside one guarded `set -eu` subshell (`( ... )`): pick a
-  unique database name such as `CHECK_DB="<appId>_check_$(date +%s)_$$"`, run
-  `createdb "$CHECK_DB"` **before** registering
-  `trap 'dropdb --if-exists "$CHECK_DB"' EXIT` (so a `createdb` failure aborts
-  immediately without running writes against or dropping any existing database),
-  then `export MIGRATION_DATABASE_URL="postgresql://.../$CHECK_DB"`,
-  `export APP_DATABASE_URL="postgresql://.../$CHECK_DB"`,
+  entire rehearsal inside one guarded `set -eu` subshell (`( ... )`): set
+  `OWNER_ADMIN_URL="postgresql://<owner>@<host>:<port>/postgres"` (never the
+  restricted runtime login) and pick a unique database name such as
+  `CHECK_DB="<appId>_check_$(date +%s)_$$"`, run
+  `createdb --maintenance-db="$OWNER_ADMIN_URL" "$CHECK_DB"` **before**
+  registering
+  `trap 'dropdb --if-exists --maintenance-db="$OWNER_ADMIN_URL" "$CHECK_DB"' EXIT`
+  (so a `createdb` failure aborts immediately without running writes against or
+  dropping any existing database, and both commands target the right server on
+  local PostgreSQL and Neon), then
+  `export MIGRATION_DATABASE_URL="postgresql://<owner>@<host>:<port>/$CHECK_DB"`,
+  `export APP_DATABASE_URL="postgresql://<runtime>@<host>:<port>/$CHECK_DB"`,
   `export AUTH_DATABASE_URL=` (or pointed at `$CHECK_DB` when using a dedicated
   auth login), and `export NEON_API_KEY= NEON_PROJECT_ID= NEON_BRANCH_ID=`.
   Inside that same subshell, run `bun run migrate`,

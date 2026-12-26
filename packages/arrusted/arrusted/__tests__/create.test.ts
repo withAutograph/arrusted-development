@@ -184,8 +184,10 @@ describe("arrusted create", () => {
       "bun run people add <owner-email> --org two_shop_bakery_tracker --role approver",
     );
     expect(readmeMd).toContain('CHECK_DB="two_shop_bakery_tracker_check_$(date +%s)_$$"');
-    expect(readmeMd).toContain('createdb "$CHECK_DB"');
-    expect(readmeMd).toContain("trap 'dropdb --if-exists \"$CHECK_DB\"' EXIT");
+    expect(readmeMd).toContain('createdb --maintenance-db="$OWNER_ADMIN_URL" "$CHECK_DB"');
+    expect(readmeMd).toContain(
+      `trap 'dropdb --if-exists --maintenance-db="$OWNER_ADMIN_URL" "$CHECK_DB"' EXIT`,
+    );
     expect(readmeMd).toContain("export AUTH_DATABASE_URL=");
     expect(readmeMd).toContain("export NEON_API_KEY= NEON_PROJECT_ID= NEON_BRANCH_ID=");
     expect(readmeMd).toContain("export MIGRATION_DATABASE_URL=");
@@ -383,7 +385,7 @@ describe("arrusted create", () => {
     const requiredEnvMatch = /export function requiredEnv[\s\S]*?\n\}/u.exec(authTs);
     expect(requiredEnvMatch).not.toBeNull();
     const requiredEnvSource = requiredEnvMatch![0];
-    expect(requiredEnvSource).toContain("?.trim() ||");
+    expect(requiredEnvSource).toContain("primary?.trim()");
 
     const bunBin = process.execPath.includes("bun") ? process.execPath : "bun";
     writeFileSync(
@@ -402,6 +404,7 @@ console.log(JSON.stringify({
   app: process.env.APP_DATABASE_URL,
   auth: process.env.AUTH_DATABASE_URL,
   resolvedAuth: requiredEnv("AUTH_DATABASE_URL", "APP_DATABASE_URL"),
+  rawSecret: requiredEnv("BETTER_AUTH_SECRET"),
   migError,
 }));`,
       ],
@@ -413,6 +416,7 @@ console.log(JSON.stringify({
           MIGRATION_DATABASE_URL: "",
           APP_DATABASE_URL: "postgresql://127.0.0.1:5432/check_db",
           AUTH_DATABASE_URL: "",
+          BETTER_AUTH_SECRET: "0123456789abcdef0123456789abcde ", // gitleaks:allow
         },
       },
     );
@@ -423,6 +427,7 @@ console.log(JSON.stringify({
       app: "postgresql://127.0.0.1:5432/check_db",
       auth: "",
       resolvedAuth: "postgresql://127.0.0.1:5432/check_db",
+      rawSecret: "0123456789abcdef0123456789abcde ",
       migError: "Configure MIGRATION_DATABASE_URL before starting the app.",
     });
   }, 15_000);

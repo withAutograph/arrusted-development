@@ -293,6 +293,7 @@ modules directly:
 
 ```ts
 // app/api/domain-mcp/route.ts
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -327,6 +328,17 @@ const saveNoteInput = z.object({
   body: z.string().optional(),
 });
 
+function stableNoteId(customerId: string, actorId: string, requestKey: string): string {
+  const bytes = createHash("sha256")
+    .update(JSON.stringify([customerId, actorId, "domain-note", requestKey]))
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 function createDomainMcpHandler(
   scope: { actorId: string; customerId: string },
   authorize: (capability: string) => Promise<void>,
@@ -346,24 +358,25 @@ function createDomainMcpHandler(
         inputSchema: saveNoteInput,
       },
       async ({ requestKey, effectiveDate, ...input }) => {
-        // Reuse the caller's requestKey and explicit effectiveDate so a retry across UTC midnight recovers the same run and draft.
+        // Reuse the caller's requestKey, derived record UUID, and explicit effectiveDate so a retry recovers the same run and draft.
         const runId = requestKey;
-        const ops = createOperations(
-          createPostgresDataContext({
-            pool: dataPool(),
-            appId,
-            customerId: scope.customerId,
-            actorId: scope.actorId,
-            sourceKind: "agent",
-            sourceRef: runId,
-            verifyRelease,
-            authorize,
-          }),
-        );
+        const noteId = stableNoteId(scope.customerId, scope.actorId, requestKey);
         try {
+          const ops = createOperations(
+            createPostgresDataContext({
+              pool: dataPool(),
+              appId,
+              customerId: scope.customerId,
+              actorId: scope.actorId,
+              sourceKind: "agent",
+              sourceRef: runId,
+              verifyRelease,
+              authorize,
+            }),
+          );
           await ops.agentRuns.record({ runId, status: "recorded", sourceArtifacts: [] });
           const draft = await ops.apply({
-            writes: [ops.note.writes.create(input)],
+            writes: [ops.note.writes.create(input, { id: noteId })],
             mode: "draft",
             sourceRef: runId,
             effectiveStart: effectiveDate,
@@ -382,7 +395,11 @@ function createDomainMcpHandler(
               content: [{ type: "text", text: error.message }],
             };
           }
-          throw error;
+          console.error("Domain MCP tool failed", { tool: "propose_note", requestKey, error });
+          return {
+            isError: true,
+            content: [{ type: "text", text: "Unable to save draft. Please try again later." }],
+          };
         }
       },
     );
@@ -451,6 +468,15 @@ export async function POST(request: Request) {
     async (capability) => {
       if (!ALLOWED_DOMAIN_MCP_CAPABILITIES.has(capability)) {
         throw new Error(`Capability not permitted for domain MCP route: ${capability}`);
+      }
+      // Recheck membership and OAuth consent before every data operation.
+      const currentGrant = await getIdentity().grant(token, "work_session");
+      if (
+        currentGrant.actor.actorId !== grant.actor.actorId ||
+        currentGrant.organizationId !== grant.organizationId ||
+        currentGrant.canSubmitDraft !== true
+      ) {
+        throw new Error("Grant no longer permits draft submission.");
       }
     },
   );

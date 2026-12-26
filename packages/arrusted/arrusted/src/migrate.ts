@@ -204,11 +204,12 @@ export function normalizeKernelRole(
   kernelRole: string | undefined,
   artifact: Artifact,
   hasRuntimeRole: boolean,
-  options?: { installedDefaultRole?: string },
+  options?: { installedDefaultRole?: string; allowSingleRoleInference?: boolean },
 ): string {
   const declaredRoles = artifactPolicy(artifact)?.roles;
   const singleDeclaredRole =
     kernelRole === undefined &&
+    options?.allowSingleRoleInference !== false &&
     Array.isArray(declaredRoles) &&
     declaredRoles.length === 1 &&
     typeof declaredRoles[0]?.id === "string"
@@ -1039,7 +1040,7 @@ async function migrateInternal(
       const authExists =
         authSchema !== undefined && (await validateAuth(client, authHash, authSchema, legacy));
       let installedDefaultRole: string | undefined;
-      if (previous && input.kernelRole === undefined) {
+      if (previous && input.kernelRole === undefined && !appManaged) {
         if (authSchema !== undefined && authExists) {
           const triggerRows = (
             await client.query<{ tgargs_hex: string }>(
@@ -1076,6 +1077,7 @@ async function migrateInternal(
         explicitKernelRole ??
         normalizeKernelRole(input.kernelRole, artifact, Boolean(input.runtimeRole), {
           installedDefaultRole,
+          allowSingleRoleInference: !appManaged,
         });
       const bind = async () => {
         if (authSchema !== undefined)

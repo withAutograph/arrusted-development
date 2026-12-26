@@ -499,7 +499,7 @@ your choice. These preparations and read checks are operator steps. Use
 | `ARRUSTED_IDENTITY` | Migration and rehearsal | `better-auth` by default. Set `app` for app-managed human memberships. |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
-| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE role for rehearsal and the fallback for declared agents and connectors. The Better Auth integration also assigns it to human members. Auto-inferred on first install when `authorization.roles` declares a single role; otherwise defaults to `member`. |
+| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE role for rehearsal and the fallback for declared agents and connectors. The Better Auth integration also assigns it to human members. Auto-inferred on first Better Auth install when `authorization.roles` declares a single role; existing Better Auth databases preserve their installed member-trigger default (app-managed installs must keep setting `APP_KERNEL_ROLE`); otherwise defaults to `member`. |
 | `BETTER_AUTH_SECRET` | Runtime auth | Random secret (≥ 32 characters) used to sign Better Auth sessions and tokens. |
 | `BETTER_AUTH_URL` | Behind a reverse proxy / `reset-link` | Canonical public app origin (e.g. `https://crm.example.com`). |
 | `CANVAS_FRAME_ORIGINS` | Embedded MCP Canvas | Optional comma-separated additional trusted origins allowed to frame the Canvas MCP App. |
