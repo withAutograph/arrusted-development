@@ -749,6 +749,31 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
   ).rejects.toThrow(
     /duplicate Serial value in this file\. Import multiple dates for the same record in separate chronological batches\./,
   );
+  // Mixed explicit recordId update supplying serial 700 on 2024-01-01 + matchBy lookup on 2025-01-01
+  // is also rejected before lookup.
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "serial",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            recordId: existingShiftId,
+            values: { serial: "700", score: "3" },
+          },
+          { effectiveStart: "2025-01-01", values: { serial: "700", score: "4" } },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(
+    /duplicate Serial value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+  );
   // Unsupported non-decimal numeric matchBy spellings (e.g. PG16 hex `0x2bc`) are rejected before lookup.
   await expect(
     applyRecordImport(

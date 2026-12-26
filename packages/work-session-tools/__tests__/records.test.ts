@@ -441,6 +441,45 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       /duplicate Linked Item value in this file\. Import multiple dates for the same record in separate chronological batches\./,
     );
 
+    // Mixed explicit recordId + matchBy batch rejects duplicate supplied match key,
+    // while allowing explicit updates that omit the match field.
+    expect(() =>
+      prepareRecordImport(numericDefinition, {
+        ...input,
+        matchBy: "score",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            recordId: "11111111-1111-4111-8111-111111111111",
+            values: { score: "700", owner: "Ada" },
+          },
+          {
+            effectiveStart: "2025-01-01",
+            values: { score: "7e2", owner: "Ben" },
+          },
+        ],
+      }),
+    ).toThrow(
+      /duplicate Score value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+    );
+    expect(() =>
+      prepareRecordImport(numericDefinition, {
+        ...input,
+        matchBy: "score",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            recordId: "11111111-1111-4111-8111-111111111111",
+            values: { owner: "Ada" },
+          },
+          {
+            effectiveStart: "2025-01-01",
+            values: { score: "700", owner: "Ben" },
+          },
+        ],
+      }),
+    ).not.toThrow();
+
     expect(() =>
       prepareRecordImport(uniqueDefinition, {
         ...input,

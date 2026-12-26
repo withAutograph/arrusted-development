@@ -223,8 +223,37 @@ export function prepareRecordImport(
       }
       if (!touched.size && !options.allowMissingMatchKey)
         throw new ImportRowError(index + 1, `enter at least one field.`);
-      if (matchField !== undefined && resolvedRecordId === undefined) {
-        if (!Object.hasOwn(values, matchField.id)) {
+      if (matchField !== undefined) {
+        if (Object.hasOwn(values, matchField.id)) {
+          const filterVal = matchFilterValue(matchField, values[matchField.id]);
+          const canonical = duplicateMatchKey(matchField.type, filterVal);
+          if (matchField.type === "number" && canonical === null) {
+            throw new ImportRowError(
+              index + 1,
+              `${String(matchField.label ?? matchField.name)} must be a supported decimal number (or NaN) for matching (e.g., 100 or 1e2).`,
+            );
+          }
+          if (matchField.type === "datetime" && canonical === null) {
+            throw new ImportRowError(
+              index + 1,
+              `${String(matchField.label ?? matchField.name)} must be a valid ISO-8601 datetime with timezone and at most 6 fractional digits (e.g., 2024-01-01T12:00:00Z).`,
+            );
+          }
+          const key =
+            canonical !== null ? `${matchField.type}:${canonical}` : JSON.stringify(filterVal);
+          const priorDate = seenMatchDates.get(key);
+          if (priorDate !== undefined) {
+            const hint =
+              priorDate !== rowEffectiveStart
+                ? " Import multiple dates for the same record in separate chronological batches."
+                : "";
+            throw new ImportRowError(
+              index + 1,
+              `duplicate ${String(matchField.label ?? matchField.name)} value in this file.${hint}`,
+            );
+          }
+          seenMatchDates.set(key, rowEffectiveStart);
+        } else if (resolvedRecordId === undefined) {
           if (options.allowMissingMatchKey) {
             return {
               rowId: String(index),
@@ -241,34 +270,6 @@ export function prepareRecordImport(
             `${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
           );
         }
-        const filterVal = matchFilterValue(matchField, values[matchField.id]);
-        const canonical = duplicateMatchKey(matchField.type, filterVal);
-        if (matchField.type === "number" && canonical === null) {
-          throw new ImportRowError(
-            index + 1,
-            `${String(matchField.label ?? matchField.name)} must be a supported decimal number (or NaN) for matching (e.g., 100 or 1e2).`,
-          );
-        }
-        if (matchField.type === "datetime" && canonical === null) {
-          throw new ImportRowError(
-            index + 1,
-            `${String(matchField.label ?? matchField.name)} must be a valid ISO-8601 datetime with timezone and at most 6 fractional digits (e.g., 2024-01-01T12:00:00Z).`,
-          );
-        }
-        const key =
-          canonical !== null ? `${matchField.type}:${canonical}` : JSON.stringify(filterVal);
-        const priorDate = seenMatchDates.get(key);
-        if (priorDate !== undefined) {
-          const hint =
-            priorDate !== rowEffectiveStart
-              ? " Import multiple dates for the same record in separate chronological batches."
-              : "";
-          throw new ImportRowError(
-            index + 1,
-            `duplicate ${String(matchField.label ?? matchField.name)} value in this file.${hint}`,
-          );
-        }
-        seenMatchDates.set(key, rowEffectiveStart);
       } else if (resolvedRecordId === undefined) {
         assertRequiredFieldsForCreate(model, values, index + 1);
       }
