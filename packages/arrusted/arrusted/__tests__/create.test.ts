@@ -416,14 +416,14 @@ console.log(JSON.stringify({
         },
       },
     );
-    if (!bunEnvCheck.error && bunEnvCheck.status === 0) {
-      expect(JSON.parse(bunEnvCheck.stdout.trim())).toEqual({
-        mig: "",
-        app: "postgresql://127.0.0.1:5432/check_db",
-        auth: "",
-        resolvedAuth: "postgresql://127.0.0.1:5432/check_db",
-        migError: "Configure MIGRATION_DATABASE_URL before starting the app.",
-      });
-    }
+    expect(bunEnvCheck.error).toBeUndefined();
+    expect(bunEnvCheck.status).toBe(0);
+    expect(JSON.parse(bunEnvCheck.stdout.trim())).toEqual({
+      mig: "",
+      app: "postgresql://127.0.0.1:5432/check_db",
+      auth: "",
+      resolvedAuth: "postgresql://127.0.0.1:5432/check_db",
+      migError: "Configure MIGRATION_DATABASE_URL before starting the app.",
+    });
   }, 15_000);
 });

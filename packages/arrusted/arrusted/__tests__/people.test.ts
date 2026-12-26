@@ -811,11 +811,6 @@ describe("arrusted/auth server & people helpers", () => {
         bobTag,
       );
 
-      const conninfoAlice = encodeDatabaseForCredentialFilename("host=127.0.0.1 user=alice");
-      const conninfoBob = encodeDatabaseForCredentialFilename("host=127.0.0.1 user=bob");
-      expect(conninfoAlice).toBe(aliceTag);
-      expect(conninfoBob).toBe(bobTag);
-
       const aliceFile = writeGeneratedPasswordFile(
         "owner@example.com",
         "alice-temp-password",
@@ -844,10 +839,6 @@ describe("arrusted/auth server & people helpers", () => {
         "postgresql:///app?host=/tmp/clustera",
       );
       expect(socketATag).not.toBe(socketLowerTag);
-      expect(encodeDatabaseForCredentialFilename("host=/tmp/ClusterA dbname=app")).toBe(socketATag);
-      expect(encodeDatabaseForCredentialFilename("host=/tmp/clustera dbname=app")).toBe(
-        socketLowerTag,
-      );
       const socketAFile = writeGeneratedPasswordFile(
         "owner@example.com",
         "cluster-a-password",

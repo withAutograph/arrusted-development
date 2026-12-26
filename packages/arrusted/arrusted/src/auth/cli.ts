@@ -10,7 +10,6 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { userInfo } from "node:os";
 import path from "node:path";
 import { Client as PgClient } from "pg";
 import { ResilientPool } from "../pool";
@@ -91,14 +90,6 @@ export function encodeEmailForCredentialFilename(email: string): string {
   return encoded;
 }
 
-function defaultOsUsername(): string {
-  try {
-    return userInfo().username || "";
-  } catch {
-    return "";
-  }
-}
-
 function normalizePostgresHost(rawHost: string): string {
   return rawHost
     .split(",")
@@ -111,65 +102,15 @@ function normalizePostgresHost(rawHost: string): string {
 }
 
 export function encodeDatabaseForCredentialFilename(databaseUrl: string): string {
-  const trimmed = databaseUrl.trim();
-  const osUser = defaultOsUsername();
-  let host = "";
-  let port = "5432";
-  let rawDb = "postgres";
-  if (/^postgres(?:ql)?:\/\//iu.test(trimmed)) {
-    try {
-      // Uses pg's ConnectionParameters parser without opening a socket, matching
-      // ResilientPool's resolution (including postgresql:///db?host=... and
-      // defaulting omitted database names to the effective connecting user).
-      const client = new PgClient({ connectionString: trimmed });
-      host = normalizePostgresHost(client.host || process.env.PGHOST?.trim() || "localhost");
-      port = String(client.port || process.env.PGPORT?.trim() || "5432");
-      rawDb =
-        client.database ||
-        client.user ||
-        process.env.PGDATABASE?.trim() ||
-        process.env.PGUSER?.trim() ||
-        osUser ||
-        "postgres";
-    } catch {
-      try {
-        const parsed = new URL(trimmed);
-        host = normalizePostgresHost(
-          parsed.hostname ||
-            parsed.searchParams.get("host") ||
-            process.env.PGHOST?.trim() ||
-            "localhost",
-        );
-        port = parsed.port || process.env.PGPORT?.trim() || "5432";
-        const pathDb = decodeURIComponent(parsed.pathname.replace(/^\/+/u, ""));
-        const urlUser = parsed.username ? decodeURIComponent(parsed.username) : "";
-        rawDb =
-          pathDb ||
-          parsed.searchParams.get("dbname") ||
-          urlUser ||
-          process.env.PGDATABASE?.trim() ||
-          process.env.PGUSER?.trim() ||
-          osUser ||
-          "postgres";
-      } catch {
-        host = normalizePostgresHost(process.env.PGHOST?.trim() || "localhost");
-        port = process.env.PGPORT?.trim() || "5432";
-        rawDb =
-          process.env.PGDATABASE?.trim() || process.env.PGUSER?.trim() || osUser || "postgres";
-      }
-    }
-  } else {
-    const readParam = (name: string): string => {
-      const match = new RegExp(`(?:^|\\s)${name}=(?:'([^']*)'|"([^"]*)"|(\\S+))`, "iu").exec(
-        trimmed,
-      );
-      return match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
-    };
-    const effectiveUser = readParam("user") || process.env.PGUSER?.trim() || osUser || "postgres";
-    host = normalizePostgresHost(readParam("host") || process.env.PGHOST?.trim() || "localhost");
-    port = readParam("port") || process.env.PGPORT?.trim() || "5432";
-    rawDb = readParam("dbname") || process.env.PGDATABASE?.trim() || effectiveUser;
-  }
+  const client = new PgClient({ connectionString: databaseUrl.trim() });
+  const host = normalizePostgresHost(client.host || process.env.PGHOST?.trim() || "localhost");
+  const port = String(client.port || process.env.PGPORT?.trim() || "5432");
+  const rawDb =
+    client.database ||
+    client.user ||
+    process.env.PGDATABASE?.trim() ||
+    process.env.PGUSER?.trim() ||
+    "postgres";
   const safeDb =
     rawDb
       .toLowerCase()
@@ -300,7 +241,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     const flag = rest[i]!;
     if (flag === "--password" || flag === "--password-file") {
       throw new Error(
-        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<db>--<email>.txt).`,
+        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<db>-<hash>--<email>.txt).`,
       );
     }
     const value = rest[i + 1];

@@ -147,6 +147,15 @@ test("infers sole declared authorization role when APP_KERNEL_ROLE is unset", as
     extras: { authorization_policy: { roles: [{ id: "approver", label: "Approver" }] } },
   } as unknown as Parameters<typeof normalizeKernelRole>[1];
   expect(normalizeKernelRole(undefined, singleRoleArtifact, true)).toBe("approver");
+  expect(
+    normalizeKernelRole(undefined, singleRoleArtifact, true, { installedDefaultRole: "approver" }),
+  ).toBe("approver");
+  expect(() =>
+    normalizeKernelRole(undefined, singleRoleArtifact, true, { installedDefaultRole: "member" }),
+  ).toThrow(/member/);
+  expect(
+    normalizeKernelRole("approver", singleRoleArtifact, true, { installedDefaultRole: "member" }),
+  ).toBe("approver");
   expect(normalizeKernelRole("approver", singleRoleArtifact, true)).toBe("approver");
   expect(() => normalizeKernelRole("other", singleRoleArtifact, true)).toThrow(/other/);
 
@@ -162,6 +171,9 @@ test("infers sole declared authorization role when APP_KERNEL_ROLE is unset", as
     },
   } as unknown as Parameters<typeof normalizeKernelRole>[1];
   expect(() => normalizeKernelRole(undefined, multiRoleArtifact, true)).toThrow(/member/);
+  expect(
+    normalizeKernelRole(undefined, multiRoleArtifact, true, { installedDefaultRole: "approver" }),
+  ).toBe("approver");
   expect(normalizeKernelRole("approver", multiRoleArtifact, true)).toBe("approver");
 
   await successfulCompile(

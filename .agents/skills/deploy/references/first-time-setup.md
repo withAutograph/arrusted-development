@@ -35,7 +35,10 @@ Vercel. Use `.env.example` for remaining runtime settings.
 
 For a custom default, set `APP_KERNEL_ROLE` in the migration environment
 on every run, including repeat migrations. Setting it only on the web
-server has no effect on the installed default. Omitting it selects `member`.
+server has no effect on the installed default. Omitting it infers the sole
+declared role on first install and otherwise selects `member` (on existing
+Better Auth databases, it preserves the installed member-trigger default;
+app-managed installs must keep setting `APP_KERNEL_ROLE`).
 If the policy lists roles, migration rejects a default outside that list.
 An empty role list skips this check and grants no access.
 

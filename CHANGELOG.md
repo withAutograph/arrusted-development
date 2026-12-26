@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `toFormError(error, { fields })` and draft conflict extraction helpers for browser-safe validation, uniqueness, constraint, version, and authorization errors.
 - `op: "in"` filtering on scalar `relation` fields (1–100 lowercase record UUIDs) and internal `is_unique` `number` `matchBy` batching in 50-key `op: "in"` reads and 100-row `$version` pages with exact `eq` fallback for exotic numeric spellings.
 - `value?: boolean` support on `isNull` filters (`false` matches non-null rows).
-- Single-role `APP_KERNEL_ROLE` inference during `arrusted migrate`, multi-role mismatch warning during `arrusted compile`, and automatic PostgreSQL client major-version resolution (`pg_dump`, `pg_restore`, `psql`) for keg-only Homebrew and standard versioned install paths.
+- First-install single-role `APP_KERNEL_ROLE` inference during `arrusted migrate` (preserving the Better Auth trigger's installed default on existing databases; app-managed installs must keep setting `APP_KERNEL_ROLE`), multi-role mismatch warning during `arrusted compile`, and automatic PostgreSQL client major-version resolution (`pg_dump`, `pg_restore`, `psql`) for keg-only Homebrew and standard versioned install paths.
 - Database-scoped `.local/credentials/` filenames so adding the same email across two databases never overwrites the first database's password file.
 - `arrusted create` skips the initial commit gracefully (printing the follow-up commit command and exiting `0`) when git `user.name` / `user.email` is unset (without `--github`).
 - Starter `tsconfig.json` now declares `"types": ["node", "bun"]` alongside `@types/bun` in `devDependencies`, and starter `next.config.ts` disables automatic Next.js 16.5 `AGENTS.md` mutation while adding a static pointer to `node_modules/next/dist/docs/`.
@@ -30,7 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `ErrorDetail.path?: string` is now optional in `arrusted/errors` so structured error details without a field path match the runtime shape (previously typed as required `path: string`).
-- Creating new local `pg_dump` restore points (and running Neon `NEON_UNDO_MODE=pg_dump` undo) now requires PostgreSQL client tools (`psql`, `pg_dump`, `pg_restore`) matching the server's major version, auto-resolved from `PATH` or standard versioned install directories. Existing `0.3.0` archives created by newer `pg_dump` majors remain restorable as long as a compatible newer `pg_restore`/`psql` major is installed.
 
 ## [0.3.0] - 2026-12-23
 

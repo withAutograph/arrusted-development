@@ -187,10 +187,24 @@ function normalizeAuthSchema(authSchema?: string): string {
   return resolved;
 }
 
+function decodeTriggerArgs(hex: string): string[] {
+  const buf = Buffer.from(hex, "hex");
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i] === 0) {
+      parts.push(buf.subarray(start, i).toString("utf8"));
+      start = i + 1;
+    }
+  }
+  return parts;
+}
+
 export function normalizeKernelRole(
   kernelRole: string | undefined,
   artifact: Artifact,
   hasRuntimeRole: boolean,
+  options?: { installedDefaultRole?: string },
 ): string {
   const declaredRoles = artifactPolicy(artifact)?.roles;
   const singleDeclaredRole =
@@ -200,7 +214,12 @@ export function normalizeKernelRole(
     typeof declaredRoles[0]?.id === "string"
       ? declaredRoles[0].id
       : undefined;
-  const resolved = kernelRole ?? singleDeclaredRole ?? "member";
+  const installedDefaultRole = options?.installedDefaultRole;
+  const inferredRole =
+    installedDefaultRole === undefined || installedDefaultRole === singleDeclaredRole
+      ? singleDeclaredRole
+      : undefined;
+  const resolved = kernelRole ?? inferredRole ?? installedDefaultRole ?? "member";
   if (!validIdentifier.test(resolved)) {
     throw new Error("Invalid kernelRole identifier.");
   }
@@ -885,6 +904,13 @@ async function upgradeInstalledNames(client: PoolClient, authHash?: string) {
 export async function migrate(
   input: MigrationInput,
 ): Promise<{ applied: boolean; schemaHash: string }> {
+  const { applied, schemaHash } = await migrateInternal(input);
+  return { applied, schemaHash };
+}
+
+async function migrateInternal(
+  input: MigrationInput,
+): Promise<{ applied: boolean; schemaHash: string; kernelRole: string }> {
   const appManaged = identityMode(input.identity) === "app";
   if (appManaged && (input.authRole !== undefined || input.authSchema !== undefined))
     throw new Error(
@@ -924,7 +950,10 @@ export async function migrate(
       throw new Error("Build provenance is missing. Compile the schema before migrating.");
     const artifactBytes = readFileSync(path.join(release, "app-artifact.json"), "utf8");
     const artifact = JSON.parse(artifactBytes) as Artifact;
-    const kernelRole = normalizeKernelRole(input.kernelRole, artifact, Boolean(input.runtimeRole));
+    const explicitKernelRole =
+      input.kernelRole !== undefined
+        ? normalizeKernelRole(input.kernelRole, artifact, Boolean(input.runtimeRole))
+        : undefined;
     const releaseHash = hash(readFileSync(path.join(release, "release-manifest.json")));
     if (build.releaseHash !== releaseHash)
       throw new Error(
@@ -1009,6 +1038,45 @@ export async function migrate(
       }
       const authExists =
         authSchema !== undefined && (await validateAuth(client, authHash, authSchema, legacy));
+      let installedDefaultRole: string | undefined;
+      if (previous && input.kernelRole === undefined) {
+        if (authSchema !== undefined && authExists) {
+          const triggerRows = (
+            await client.query<{ tgargs_hex: string }>(
+              `select encode(t.tgargs, 'hex') as tgargs_hex
+                 from pg_trigger t
+                 join pg_class c on c.oid = t.tgrelid
+                 join pg_namespace ns_rel on ns_rel.oid = c.relnamespace
+                where t.tgname in ('arrusted_member_sync', 'autograph_member_kernel')
+                  and c.relname = 'member'
+                  and not t.tgisinternal
+                  and ns_rel.nspname = $1
+                limit 1`,
+              [authSchema],
+            )
+          ).rows;
+          if (triggerRows[0]) {
+            const args = decodeTriggerArgs(triggerRows[0].tgargs_hex);
+            installedDefaultRole = args[3] || "member";
+          }
+        }
+        if (installedDefaultRole === undefined) {
+          const previousRoles = previousArtifact
+            ? artifactPolicy(previousArtifact)?.roles
+            : undefined;
+          installedDefaultRole =
+            Array.isArray(previousRoles) &&
+            previousRoles.length === 1 &&
+            typeof previousRoles[0]?.id === "string"
+              ? previousRoles[0].id
+              : "member";
+        }
+      }
+      const effectiveKernelRole =
+        explicitKernelRole ??
+        normalizeKernelRole(input.kernelRole, artifact, Boolean(input.runtimeRole), {
+          installedDefaultRole,
+        });
       const bind = async () => {
         if (authSchema !== undefined)
           await ensureAndMarkAuth(client, authSchema, auth, authHash, authExists);
@@ -1019,7 +1087,7 @@ export async function migrate(
           auth,
           membership,
           authSchema,
-          kernelRole,
+          effectiveKernelRole,
           applied,
         );
       };
@@ -1044,7 +1112,11 @@ export async function migrate(
           await client.query("rollback");
           throw error;
         }
-        return { applied: false, schemaHash: previous.schema_hash };
+        return {
+          applied: false,
+          schemaHash: previous.schema_hash,
+          kernelRole: effectiveKernelRole,
+        };
       }
       if (previous && previous.auth_hash !== authHash)
         throw new Error(
@@ -1053,7 +1125,7 @@ export async function migrate(
       assertNonHumanActorRetirementsAllowed(
         previousArtifact,
         artifact,
-        kernelRole,
+        effectiveKernelRole,
         input.allowRetire === true,
       );
       const contract = transition(release, applied, compiler, input.allowRetire === true);
@@ -1105,7 +1177,7 @@ export async function migrate(
           ],
         );
         await client.query("commit");
-        return { applied: true, schemaHash };
+        return { applied: true, schemaHash, kernelRole: effectiveKernelRole };
       } catch (error) {
         await client.query("rollback");
         throw error;
@@ -1335,18 +1407,6 @@ async function bindRuntime(
     if (![input.runtimeRole, input.authRole].includes(login.role))
       throw new Error("Unexpected runtime login.");
   }
-  const decodeTgArgs = (hex: string): string[] => {
-    const buf = Buffer.from(hex, "hex");
-    const parts: string[] = [];
-    let start = 0;
-    for (let i = 0; i < buf.length; i++) {
-      if (buf[i] === 0) {
-        parts.push(buf.subarray(start, i).toString("utf8"));
-        start = i + 1;
-      }
-    }
-    return parts;
-  };
   const schemaTriggerEntries =
     authSchema !== undefined && (input.runtimeRole || input.authRole)
       ? (
@@ -1363,7 +1423,7 @@ async function bindRuntime(
           )
         ).rows
           .map((row) => {
-            const args = decodeTgArgs(row.tgargs_hex);
+            const args = decodeTriggerArgs(row.tgargs_hex);
             return {
               existing_principal: args[0] ?? "",
               existing_app_id: args[1] ?? null,
@@ -1656,7 +1716,7 @@ export async function rehearse(
     mergedLogins.set(login.role, login.password);
   }
   const releaseDirectory = input.releaseDirectory ?? defaultReleaseDirectory();
-  await migrate({
+  const { kernelRole } = await migrateInternal({
     ...input,
     ...roles,
     releaseDirectory,
@@ -1666,7 +1726,6 @@ export async function rehearse(
   const artifact = JSON.parse(
     readFileSync(path.join(releaseDirectory, "app-artifact.json"), "utf8"),
   ) as Artifact;
-  const kernelRole = normalizeKernelRole(input.kernelRole, artifact, true);
   const definition = JSON.parse(
     readFileSync(path.join(releaseDirectory, "operation-manifest.json"), "utf8"),
   ) as DataDefinition;
