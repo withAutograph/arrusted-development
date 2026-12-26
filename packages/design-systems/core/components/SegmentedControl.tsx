@@ -38,6 +38,7 @@ export type SegmentedControlOption<T extends string> = {
 };
 
 export type SegmentedControlProps<T extends string> = {
+  name?: string;
   value: T;
   onChange: (next: T) => void;
   options: ReadonlyArray<SegmentedControlOption<T>>;
@@ -158,6 +159,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
       data-size={size}
       className={cx(tokens.group, SIZE_GROUP_PADDING[size], className)}
     >
+      {props.name ? <input type="hidden" name={props.name} value={value} /> : null}
       {thumb ? (
         <span
           aria-hidden="true"

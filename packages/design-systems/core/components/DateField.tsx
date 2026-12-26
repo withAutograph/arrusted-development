@@ -16,6 +16,7 @@ import { localDate } from "./date-picker/helpers";
 import { cx } from "./utils";
 
 export type DateFieldProps = {
+  name?: string;
   ariaLabel: string;
   value: string;
   onChange: (value: string) => void;
@@ -63,6 +64,9 @@ export function DateField(props: DateFieldProps) {
 
   return (
     <div ref={containerRef} className="relative w-full">
+      {props.name ? (
+        <input type="hidden" name={props.name} value={value} disabled={disabled} />
+      ) : null}
       <button
         ref={triggerRef}
         type="button"
