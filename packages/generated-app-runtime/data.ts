@@ -738,6 +738,8 @@ export type DataWrite = {
 export type CreateWrite<D extends DataDefinition, I extends string> = DataWrite & {
   readonly [recordBrand]: readonly [D, I, "create"];
 };
+/** Internal hook allowing `listAll` to reuse an active transaction without relaxing `readSnapshot`. */
+const hasActiveTransaction = Symbol.for("@autograph/generated-app-runtime/hasActiveTransaction");
 export type DataContext = {
   scope: Readonly<{ appId: string; customerId: string }>;
   /** Trusted request-scoped UUID source, stable across exact protected HTTP retries. */
@@ -745,7 +747,7 @@ export type DataContext = {
   /** Supplied by the host after authentication; never copied from action input. */
   authorize(capability: string): Promise<void>;
   transaction<T>(run: (session: DataSession) => Promise<T>): Promise<T>;
-  /** Read-only repeatable-read snapshot required by multi-page snapshot reads (`listAll`). */
+  /** Optional repeatable-read snapshot hook used by standalone multi-page reads (`listAll`); falls back to `transaction` when omitted or already inside `requestTransaction`. */
   readSnapshot?<T>(run: (session: DataSession) => Promise<T>): Promise<T>;
 };
 export type DataSession = {
@@ -777,7 +779,7 @@ type ModelOperations<D extends DataDefinition, M extends DataModel> = {
   ): Promise<ReadResult<D, M, S> | null>;
   /** Filter and sort in PostgreSQL; deterministic offset pages have at most 100 rows. */
   list: ListOperation<D, M>;
-  /** Paginate all matching rows inside one repeatable-read transaction up to `maxRows` (default and max 10,000); fails if exceeded instead of truncating. */
+  /** Paginate all matching rows up to `maxRows` (default and max 10,000), using a repeatable-read snapshot when standalone or reusing an active `requestTransaction`; fails if exceeded instead of truncating. */
   listAll: ListAllOperation<D, M>;
   /** The whole input is inferred so an optional `groupBy` keeps `undefined` in its type. */
   aggregate<const I extends AggregateInput<M>>(
@@ -1726,28 +1728,6 @@ export function createDataClient<const D extends DataDefinition>(
         if (!writeSet.has(dependency as DataWrite))
           invalid("pending create reference must be included in the same atomic batch");
     const capabilities = new Set(intents.map((intent) => `${intent.model}.${intent.kind}`));
-    const validateNonEmptyUpdates = () => {
-      for (const [index, intent] of intents.entries()) {
-        if (intent.kind !== "update") continue;
-        const source = intent.input;
-        const valuesCount = Object.keys(object(source.values)).length;
-        const clearCount = ((source.clear ?? []) as unknown[]).length;
-        if (valuesCount === 0 && clearCount === 0 && source.metadataPatch === undefined) {
-          throw new KernelFailure({
-            code: "contract_validation_failed",
-            message: "Nothing to change",
-            details: [
-              {
-                path: `writes[${index}].values`,
-                code: "empty_values",
-                message:
-                  "Nothing to change: supply at least one field value, clear field, or metadataPatch",
-              },
-            ],
-          });
-        }
-      }
-    };
     const buildRequest = async (db: DataSession) => {
       const { active, omitSchemaRevisionId, addedField } = await activeSchemaForOperation(db);
       const writes: RowVersionWrite[] = [];
@@ -1865,7 +1845,7 @@ export function createDataClient<const D extends DataDefinition>(
         invalid("payload exceeds 1 MiB");
       return request;
     };
-    return { capabilities, validateNonEmptyUpdates, buildRequest };
+    return { capabilities, buildRequest };
   };
   const prepareDraftCorrections = (input: CorrectDraftInput) => {
     keys(object(input), ["idempotencyKey", "reason", "corrections", "resolutions"]);
@@ -1935,12 +1915,8 @@ export function createDataClient<const D extends DataDefinition>(
     ]);
     const mode = input.mode ?? "mainline";
     if (mode !== "mainline" && mode !== "draft") invalid("mode must be mainline or draft");
-    const { capabilities, validateNonEmptyUpdates, buildRequest } = prepareApplyIntents(
-      input,
-      mode,
-    );
+    const { capabilities, buildRequest } = prepareApplyIntents(input, mode);
     await Promise.all([...capabilities].map((capability) => context.authorize(capability)));
-    validateNonEmptyUpdates();
     return context.transaction(async (db) => {
       const request = await buildRequest(db);
       return decodeReceipt(await db.call("kernel_apply_change_set", request));
@@ -2153,7 +2129,6 @@ export function createDataClient<const D extends DataDefinition>(
         context.authorize("drafts.replace"),
         ...[...prepared.capabilities].map((capability) => context.authorize(capability)),
       ]);
-      if ("validateNonEmptyUpdates" in prepared) prepared.validateNonEmptyUpdates();
       return context.transaction(async (db) => {
         const replacement = await prepared.buildRequest(db);
         return decodeReplacedDraftChangeSet(
@@ -2659,9 +2634,7 @@ export function createDataClient<const D extends DataDefinition>(
         if (!Number.isInteger(maxRows) || maxRows < 1 || maxRows > 10_000)
           invalid("listAll maxRows must be an integer between 1 and 10000");
         await context.authorize(`${model.id}.list`);
-        if (typeof context.readSnapshot !== "function")
-          throw new Error("DataContext does not support readSnapshot required by listAll");
-        return context.readSnapshot(async (db) => {
+        const runPages = async (db: DataSession) => {
           const collected: unknown[] = [];
           for (;;) {
             const remaining = maxRows - collected.length;
@@ -2679,7 +2652,14 @@ export function createDataClient<const D extends DataDefinition>(
             collected.push(...page);
             if (page.length < pageLimit) return collected;
           }
-        });
+        };
+        const activeCheck = (context as { [hasActiveTransaction]?: () => boolean })[
+          hasActiveTransaction
+        ];
+        const isActive = typeof activeCheck === "function" && activeCheck.call(context);
+        return !isActive && typeof context.readSnapshot === "function"
+          ? context.readSnapshot(runPages)
+          : context.transaction(runPages);
       },
       aggregate: (input: Parameters<typeof query>[1]) => query(model, input, "aggregate"),
       count: (input: QueryInput) => query(model, input, "count"),

@@ -536,7 +536,7 @@ const receipt = await operations.apply({
 });
 ```
 
-`mode: "draft"` sends the whole batch to Review as one proposal. Omit it to publish directly where the actor may do so. Drafts need the parent before its dependents. Choose the UUIDs and key before the first attempt and reuse them, with the same input, on every retry. Because `writes.create()` allocates a random `recordId` eagerly so dependent writes can reference it, pass an explicit `options.id` or reuse the returned `DataWrite` object when retrying an `apply()` call; otherwise the retry fails with `idempotency_conflict` reporting `` `record_key` ``. On conflict, `idempotency_conflict` reports only the non-sensitive structural mismatch category (`actor`, `schema_revision_id`, `mode`, `change_type_id`, `notes`, `revision_input`, `writes_length`, `model_id`, `record_key`, `effective_start`, `expected_version_id`, `lifecycle`, or `values`) and never echoes stored field values. Under an authorization policy, the actor needs create and read grants on both models.
+`mode: "draft"` sends the whole batch to Review as one proposal. Omit it to publish directly where the actor may do so. Drafts need the parent before its dependents. Choose the UUIDs and key before the first attempt and reuse them, with the same input, on every retry. Because `writes.create()` allocates a random `recordId` eagerly so dependent writes can reference it, pass an explicit `options.id` or reuse the returned `DataWrite` object when retrying an `apply()` call; otherwise the retry fails with `idempotency_conflict` reporting `` `record_key` ``. On conflict, `idempotency_conflict` names a non-sensitive structural mismatch hint (such as `record_key`, `effective_start`, `actor`, or `values`) and never echoes stored field values. Under an authorization policy, the actor needs create and read grants on both models.
 
 ## Handling `KernelFailure` in Agent Tools
 
@@ -562,9 +562,9 @@ try {
 
 ## Reading Complete Lists, Clearing Fields, and Empty Updates
 
-- **`listAll`:** `ops.<model>.list({ asOf })` returns one bounded page (default 50, max 100 rows). Use `ops.<model>.listAll({ asOf, where, orderBy, select, maxRows })` to paginate inside `DataContext.readSnapshot` (`REPEATABLE READ` with the closed read-only entrypoint allowlist, preserving kernel `FOR SHARE` actor-binding locks) up to `maxRows` (default and maximum 10,000). It fails loudly if more rows match, if the `DataContext` lacks `readSnapshot`, or if called inside an active `READ COMMITTED` `requestTransaction`. Use `context.readSnapshot!(async () => ...)` to share one read-only snapshot across multiple reads.
+- **`listAll`:** `ops.<model>.list({ asOf })` returns one bounded page (default 50, max 100 rows). Use `ops.<model>.listAll({ asOf, where, orderBy, select, maxRows })` to paginate all matching rows up to `maxRows` (default and maximum 10,000); it fails loudly if more rows match. On `PostgresDataContext`, standalone calls use a `REPEATABLE READ` snapshot; calls inside an active `requestTransaction` or on a custom `DataContext` without `readSnapshot` reuse that transaction (concurrent commits under `READ COMMITTED` can cause missing or duplicate offset-paginated rows).
 - **Clearing fields with `null`:** `update` and `writes.update` accept `field: null` as shorthand for `clear: ["field"]` on optional non-`json` fields. `json` fields keep literal JSON `null` distinct from explicit `{ clear: ["field"] }`.
-- **Empty and same-value updates:** `update(id, {}, options)` fails with `empty_values` (`"Nothing to change"`), which `toFormError` maps to `{ ok: false, code: "invalid_input", message: "Nothing to change", fieldErrors: {} }`. Writing a field's current value still succeeds and records a new version, advancing `$version`.
+- **Empty and same-value updates:** `update(id, {}, options)` fails with `empty_values`, which `toFormError` maps to `{ ok: false, code: "invalid_input", message: "Nothing to change", fieldErrors: {} }`. Writing a field's current value still succeeds and records a new version, advancing `$version`.
 
 ## Typed Drafts & Agent Runs
 

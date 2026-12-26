@@ -20,7 +20,12 @@ import {
   verifyCheckedRelease,
 } from "../server";
 import { createOperations, definition } from "./asset-operations.generated";
-import { createDataClient, getDraftCorrectionConflicts } from "../data";
+import {
+  createDataClient,
+  getDraftCorrectionConflicts,
+  type DataContext,
+  type DataSession,
+} from "../data";
 
 const root = path.resolve(testDirectory, "../../..");
 const directory = mkdtempSync(path.join(tmpdir(), "data-plane-proof-"));
@@ -2348,26 +2353,62 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
     authorize: async () => {},
   });
   const scopedOps = createOperations(context);
+  const insideRequestTx = await context.requestTransaction(async () => {
+    await scopedOps.asset.create(
+      { title: `${prefix}-in-tx-create`, cost: "1" },
+      options(`${prefix}-in-tx-create`),
+    );
+    return await scopedOps.asset.listAll({
+      asOf,
+      where: [{ field: "title", op: "contains", value: prefix }],
+    });
+  });
+  expect(insideRequestTx).toHaveLength(136);
+  expect(insideRequestTx.some((row) => row.title === `${prefix}-in-tx-create`)).toBe(true);
+
   await expect(
     context.requestTransaction(() =>
-      scopedOps.asset.listAll({
-        asOf,
-        where: [{ field: "title", op: "contains", value: prefix }],
+      context.readSnapshot!(async () => {
+        return await scopedOps.asset.create(
+          { title: `${prefix}-must-not-write`, cost: "1" },
+          options(`${prefix}-must-not-write`),
+        );
       }),
     ),
   ).rejects.toThrow("Read snapshot cannot run inside an active read-committed transaction");
 
-  const noSnapshotOps = createOperations({
+  // Receiver-dependent custom DataContexts must preserve `this` on both readSnapshot and transaction.
+  const receiverSnapshotOps = createOperations({
     scope: context.scope,
     authorize: context.authorize,
+    marker: "snapshot-receiver",
     transaction: context.transaction,
-  });
-  await expect(
-    noSnapshotOps.asset.listAll({
+    readSnapshot<T>(this: { marker: string }, run: (session: DataSession) => Promise<T>) {
+      expect(this.marker).toBe("snapshot-receiver");
+      return context.readSnapshot!(run);
+    },
+  } as DataContext);
+  expect(
+    await receiverSnapshotOps.asset.listAll({
       asOf,
       where: [{ field: "title", op: "contains", value: prefix }],
     }),
-  ).rejects.toThrow("DataContext does not support readSnapshot required by listAll");
+  ).toHaveLength(136);
+
+  const noSnapshotOps = createOperations({
+    scope: context.scope,
+    authorize: context.authorize,
+    marker: "tx-receiver",
+    transaction<T>(this: { marker: string }, run: (session: DataSession) => Promise<T>) {
+      expect(this.marker).toBe("tx-receiver");
+      return context.transaction(run);
+    },
+  } as DataContext);
+  const fallbackRows = await noSnapshotOps.asset.listAll({
+    asOf,
+    where: [{ field: "title", op: "contains", value: prefix }],
+  });
+  expect(fallbackRows).toHaveLength(136);
 
   const pendingDraft = await scopedOps.apply({
     ...options(`${prefix}-draft-check`),
@@ -2395,11 +2436,11 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
       orderBy: [{ field: "title", direction: "asc" }],
     }),
   );
-  expect(repeatableRows).toHaveLength(135);
+  expect(repeatableRows).toHaveLength(136);
 
   // Two-connection snapshot test: an insert-only concurrent write committed before the page
   // boundary between page 1 and page 2 shifts offsets under READ COMMITTED, so listAll must
-  // return the exact original 135 rows with zero duplicates and without the inserted row.
+  // return the exact pre-insert 136 rows with zero duplicates and without the inserted row.
   const writerOps = createOperations(
     runtime.dataContext({
       actorId: "test-reviewer",
@@ -2437,9 +2478,29 @@ test("listAll paginates past 100 rows in one repeatable-read snapshot and reject
     select: ["id", "title", "cost"] as const,
   });
   expect(mutatedBetweenPages).toBe(true);
-  expect(snapshotRows).toHaveLength(135);
-  expect(snapshotRows.map((row) => row.id)).toEqual(rows.map((row) => row.id));
+  expect(snapshotRows).toHaveLength(136);
+  expect(snapshotRows.map((row) => row.id)).toEqual(
+    insideRequestTx
+      .slice()
+      .sort((a, b) => a.title.localeCompare(b.title))
+      .map((row) => row.id),
+  );
   expect(snapshotRows.some((row) => row.title === `${prefix}-000-concurrent-insert`)).toBe(false);
+});
+
+test("empty update rejects via the kernel with empty_values and maps in toFormError", async () => {
+  const err = await operations.asset
+    .update("00000000-0000-0000-0000-000000000001", {}, options(`empty-update-${randomUUID()}`))
+    .catch((error: unknown) => error);
+  expect(err).toBeInstanceOf(KernelFailure);
+  expect((err as KernelFailure).envelope.code).toBe("contract_validation_failed");
+  expect((err as KernelFailure).envelope.details?.[0]?.code).toBe("empty_values");
+  expect(operations.asset.toFormError(err, { fields: ["title", "cost"] as const })).toEqual({
+    ok: false,
+    code: "invalid_input",
+    message: "Nothing to change",
+    fieldErrors: {},
+  });
 });
 
 test("update translates null to clear on optional non-json fields while preserving json null", async () => {

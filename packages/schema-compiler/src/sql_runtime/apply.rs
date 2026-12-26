@@ -269,12 +269,18 @@ declare
   sw jsonb;
   cw jsonb;
 begin
+  if stored_text is null or current_request is null then
+    return 'values';
+  end if;
   begin
     stored := stored_text::jsonb;
   exception when others then
     return 'values';
   end;
-  if stored is null or jsonb_typeof(stored) <> 'object' then
+  if stored is null
+    or jsonb_typeof(stored) is distinct from 'object'
+    or jsonb_typeof(current_request) is distinct from 'object'
+  then
     return 'values';
   end if;
   -- Check actor/provenance first so a colliding key from another actor never leaks payload shape.
@@ -290,17 +296,6 @@ begin
   if stored->'mode' is distinct from current_request->'mode' then
     return 'mode';
   end if;
-  if stored->'change_type_id' is distinct from current_request->'change_type_id' then
-    return 'change_type_id';
-  end if;
-  if stored->'notes' is distinct from current_request->'notes' then
-    return 'notes';
-  end if;
-  if (stored ? 'revision_input') is distinct from (current_request ? 'revision_input')
-    or ((stored ? 'revision_input') and kernel_canonical_json(stored->'revision_input') is distinct from kernel_canonical_json(current_request->'revision_input'))
-  then
-    return 'revision_input';
-  end if;
   if jsonb_typeof(stored->'writes') is distinct from 'array'
     or jsonb_typeof(current_request->'writes') is distinct from 'array'
     or jsonb_array_length(stored->'writes') <> jsonb_array_length(current_request->'writes')
@@ -315,9 +310,6 @@ begin
     then
       return 'values';
     end if;
-    if sw->>'model_id' is distinct from cw->>'model_id' then
-      return 'model_id';
-    end if;
     if (sw->'new_record_id' is distinct from cw->'new_record_id')
       or (sw->'record_key' is distinct from cw->'record_key')
     then
@@ -326,17 +318,7 @@ begin
     if sw->'effective_start' is distinct from cw->'effective_start' then
       return 'effective_start';
     end if;
-    if sw->'expected_version_id' is distinct from cw->'expected_version_id' then
-      return 'expected_version_id';
-    end if;
-    if (case when sw->'tombstones_record' is null or sw->'tombstones_record' = 'null'::jsonb then 'false'::jsonb else sw->'tombstones_record' end)
-      is distinct from (case when cw->'tombstones_record' is null or cw->'tombstones_record' = 'null'::jsonb then 'false'::jsonb else cw->'tombstones_record' end)
-      or (case when sw->'untombstones_record' is null or sw->'untombstones_record' = 'null'::jsonb then 'false'::jsonb else sw->'untombstones_record' end)
-      is distinct from (case when cw->'untombstones_record' is null or cw->'untombstones_record' = 'null'::jsonb then 'false'::jsonb else cw->'untombstones_record' end)
-    then
-      return 'lifecycle';
-    end if;
-    if kernel_canonical_json(sw) is distinct from kernel_canonical_json(cw) then
+    if sw is distinct from cw then
       return 'values';
     end if;
   end loop;
