@@ -739,9 +739,7 @@ export type CreateWrite<D extends DataDefinition, I extends string> = DataWrite 
   readonly [recordBrand]: readonly [D, I, "create"];
 };
 /** Internal hook allowing `listAll` to reuse an active transaction without relaxing `readSnapshot`. */
-export const hasActiveTransaction = Symbol.for(
-  "@autograph/generated-app-runtime/hasActiveTransaction",
-);
+const hasActiveTransaction = Symbol.for("@autograph/generated-app-runtime/hasActiveTransaction");
 export type DataContext = {
   scope: Readonly<{ appId: string; customerId: string }>;
   /** Trusted request-scoped UUID source, stable across exact protected HTTP retries. */

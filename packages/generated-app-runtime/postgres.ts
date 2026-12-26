@@ -3,7 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { kernelCall, KernelFailure } from "../kernel-client/postgres";
 import { setTimeout as delay } from "node:timers/promises";
-import { hasActiveTransaction, type DataContext, type DataSession } from "./data";
+import type { DataContext, DataSession } from "./data";
+
+const hasActiveTransaction = Symbol.for("@autograph/generated-app-runtime/hasActiveTransaction");
 
 export type PostgresDataContext = DataContext & {
   /** One verified Server Action may perform multiple generated operations in this DB transaction. */
@@ -270,8 +272,11 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     requestTransaction: (run) => runTransaction(async () => await run(), false),
     transaction: (run) => runTransaction(run, false),
     readSnapshot: (run) => runTransaction(run, true),
-    [hasActiveTransaction]: () => activeTransaction.getStore() !== undefined,
-  } as PostgresDataContext;
+  };
+  Object.defineProperty(context, hasActiveTransaction, {
+    value: () => activeTransaction.getStore() !== undefined,
+    enumerable: true,
+  });
   return context;
 }
 
