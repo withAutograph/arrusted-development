@@ -47,7 +47,9 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   only thing stopping them.
 - Put a frequent edit beside the information needed to make it. A small
   form or detail panel can cover the relevant fields. Link to
-  `/tables/<model>` for general editing and bulk work.
+  `/tables/<model>` for general editing and bulk work. Keep dated edits
+  on the task page. The starter table and a new Canvas session open at
+  today's date and ignore the date on a link.
 - For a dated view, validate the calendar date in the URL and pass it as
   `asOf` to each read, including related labels and totals. Preserve it on
   drill-down. Filtering today's results in the browser loses old versions.
@@ -77,8 +79,8 @@ move, refresh both columns. Show pending proposals separately.
 ## Example — receive a shipment
 
 Keep the supplier, delivery date and editable line items together. Show
-the total quantity before submission. Use `FormModal` for a short entry
-or a dedicated page for many lines. Confirm what the form actually submits,
+the total quantity before submission. Use an inline form or a `Sheet` so
+the operator can refer to the list. Confirm what the form actually submits,
 including selected IDs and unchecked options. In a searchable picker,
 clearing the search text alone does not clear a selection. Set the
 controlled value to `null` when the person removes the selection.
