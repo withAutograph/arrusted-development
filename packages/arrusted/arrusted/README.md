@@ -226,7 +226,7 @@ export async function submitCompany(verifySession: VerifySession, draft: {
 
 Submit as the signed-in editor. Allocate a UUID for the record and a unique request key before submitting, and preserve both with the input and effective date across retries. Return the receipt's `id` so a second signed-in user can open that proposal. Use `operationsFor` with the reviewer's session and call `operations.drafts.diff(id, { includeProposedFields: true })`.
 
-Show proposed values and effective dates. A diff can also include changes published by someone else since submission. For supported fields, `proposed: true` identifies the draft's own edits. Keep `relation_list` and custom-field changes visible even without a marker because these fields don't receive one. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
+Show proposed values and effective dates. A diff can also include changes published by someone else since submission. For supported fields, `proposed: true` identifies the draft's own edits. Keep unmarked changes visible too. Some changes, including `relation_list` and custom fields, never receive a marker. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
 
 Keep your existing routes, UI and people management. For a server outside Next.js, use the generated `data-operations.ts` as above. To generate the server bridge without a Next.js dependency, call `compileSchema` from `arrusted` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
 
@@ -294,7 +294,7 @@ Implement these same-origin routes using `operationsFor` with the current verifi
 | Method and path | Generated operation |
 | --- | --- |
 | `GET /review/api/drafts` | `operations.drafts.list()` |
-| `POST /review/api/diff` | `operations.drafts.diff(id)` |
+| `POST /review/api/diff` | `operations.drafts.diff(id, { includeProposedFields: true })` |
 | `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds })` |
 | `POST /review/api/draft/approve` | `operations.drafts.approve(id)` |
 | `POST /review/api/draft/discard` | `operations.drafts.discard(id, { reason })` |

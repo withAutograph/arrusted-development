@@ -227,7 +227,7 @@ const correction: CorrectDraftInput = {
   }],
 };
 const replacement = await reviewerOps.drafts.replace(draft.id, correction);
-const replacementDiff = await reviewerOps.drafts.diff(replacement.id);
+const replacementDiff = await reviewerOps.drafts.diff(replacement.id, { includeProposedFields: true });
 ```
 
 Targeted correction requires proposals with explicit record IDs and fixed
