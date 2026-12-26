@@ -286,9 +286,11 @@ begin
   -- Check actor/provenance first so a colliding key from another actor never leaks payload shape.
   if (stored->'actor_id' is distinct from current_request->'actor_id')
     or (stored->'source_kind' is distinct from current_request->'source_kind')
-    or (stored->'source_ref' is distinct from current_request->'source_ref')
   then
     return 'actor';
+  end if;
+  if stored->'source_ref' is distinct from current_request->'source_ref' then
+    return case when stored->>'source_kind' = 'agent' then 'source_ref' else 'actor' end;
   end if;
   if stored->'schema_revision_id' is distinct from current_request->'schema_revision_id' then
     return 'schema_revision_id';
@@ -2732,7 +2734,8 @@ begin
 
   if idempotency_key is not null then
     perform pg_advisory_xact_lock(hashtext('idempotency:' || app_id || ':' || customer_id || ':' || idempotency_key)::bigint);
-    select id, schema_revision_id, request_fingerprint into existing
+    select id, schema_revision_id, request_fingerprint, change_set.actor_id,
+           change_set.source_kind, change_set.source_ref into existing
     from change_set where change_set.app_id = apply_runtime.app_id
       and change_set.customer_id = apply_runtime.customer_id
       and change_set.idempotency_key = apply_runtime.idempotency_key;
@@ -2745,6 +2748,26 @@ begin
         'change_type_id', request->'change_type_id', 'notes', request->'notes',
         'mode', request_mode, 'writes', writes
       ) || case when request ? 'revision_input' then jsonb_build_object('revision_input',request->'revision_input') else '{}'::jsonb end;
+      -- A restarted job has a fresh run ID. Compare against the original run
+      -- only for the same writer and recorded identities. Leave the receipt
+      -- and request untouched, including for the current-grant check below.
+      if source_kind = 'agent' and existing.source_kind = 'agent'
+        and existing.actor_id = request_actor and existing.source_ref <> source_ref
+        and not connected_submission and not directed_revision
+        and exists (
+          select 1 from agent_run original
+          join agent_run retry using (app_id, customer_id, schema_revision_id, actor_id, agent_identity_id)
+          where original.app_id = apply_runtime.app_id
+            and original.customer_id = apply_runtime.customer_id
+            and original.schema_revision_id = existing.schema_revision_id
+            and btrim(original.actor_id) <> ''
+            and original.run_id = existing.source_ref and retry.run_id = apply_runtime.source_ref
+            and original.execution_profile_id <> 'connected_work_session'
+            and retry.execution_profile_id <> 'connected_work_session'
+        )
+      then
+        fingerprint_payload := jsonb_set(fingerprint_payload, '{source_ref}', to_jsonb(existing.source_ref));
+      end if;
       fingerprint := kernel_canonical_json(fingerprint_payload);
       if existing.request_fingerprint is distinct from fingerprint then
         perform kernel_apply_fail(

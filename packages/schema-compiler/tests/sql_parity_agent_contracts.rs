@@ -172,6 +172,57 @@ fn requires_agent_writes_to_reference_a_recorded_run_match_generated_sql() {
 }
 
 #[test]
+fn retry_from_another_run_requires_the_same_actor_agent_and_request() {
+    let Some(mut db) = TestDatabase::connect() else {
+        return;
+    };
+    for id in ["first", "retry"] {
+        db.record_agent_run(&agent_run(id)).unwrap();
+    }
+    let mut other = agent_run("other");
+    other.agent_identity_id = "another-agent".into();
+    db.record_agent_run(&other).unwrap();
+    let mut other_recorder = agent_run("other-recorder");
+    other_recorder.actor_id = Some("another-person".into());
+    db.record_agent_run(&other_recorder).unwrap();
+    let mut connected = agent_run("connected");
+    connected.execution_profile_id = "connected_work_session".into();
+    db.record_agent_run(&connected).unwrap();
+
+    let original = agent_apply(Some("first"));
+    let receipt = db.apply(&original).unwrap();
+    let retry = agent_apply(Some("retry"));
+    assert_eq!(db.apply(&retry).unwrap(), receipt);
+    assert_eq!(db.apply(&original).unwrap(), receipt);
+
+    let mut changed = retry.clone();
+    changed.writes[0].effective_start = NaiveDate::from_ymd_opt(2026, 5, 5).unwrap();
+    let mut other_actor = retry.clone();
+    other_actor.actor_id = Some("another-person".into());
+    for (request, reason) in [
+        (changed, "effective_start"),
+        (other_actor, "actor"),
+        (agent_apply(Some("other")), "source_ref"),
+        (agent_apply(Some("other-recorder")), "source_ref"),
+        (agent_apply(Some("connected")), "source_ref"),
+        (agent_apply(Some("unknown")), "source_ref"),
+    ] {
+        let error = db.apply(&request).unwrap_err().into_envelope();
+        assert_eq!(error.code, "idempotency_conflict", "{error:?}");
+        assert!(error.details[0].message.contains(reason), "{error:?}");
+    }
+    let row = db
+        .client
+        .query_one(
+            "select id, source_ref from change_set where idempotency_key = $1",
+            &[&original.idempotency_key],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, i64>(0), receipt.id);
+    assert_eq!(row.get::<_, String>(1), "first");
+}
+
+#[test]
 fn validates_agent_run_ledger_entries_match_generated_sql() {
     let Some(mut database) = TestDatabase::connect() else {
         return;

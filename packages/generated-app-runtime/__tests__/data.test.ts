@@ -1507,15 +1507,30 @@ test("typed agentRuns, apply(mode=draft), and drafts list/updateNotes/approve/di
 
   // Stage a typed draft write reusing the generated write builder.
   const created = agentOps.employee.writes.create({ name: "Drafted Employee" });
-  const draft = await agentOps.apply({
+  const proposal = {
     writes: [created],
-    mode: "draft",
-    sourceRef: run.run_id,
+    mode: "draft" as const,
     notes: "Proposed by agent",
     effectiveStart: asOf,
     idempotencyKey: `typed-draft-approve-${randomUUID()}`,
-  });
+  };
+  const draft = await agentOps.apply(proposal);
   expect(draft.id).toBeGreaterThan(0);
+
+  // After an interruption the context points to a new run, but the proposal is unchanged.
+  const resumed = await agentOps.agentRuns.record({ runId: randomUUID(), status: "recorded" });
+  const resumedOps = createOperations(
+    runtime.dataContext({
+      actorId: "triage-agent",
+      sourceKind: "agent",
+      sourceRef: resumed.run_id,
+      authorize: async () => {},
+    }),
+  );
+  expect(await resumedOps.apply(proposal)).toEqual(draft);
+  await expect(resumedOps.apply({ ...proposal, notes: "Different" })).rejects.toMatchObject({
+    envelope: { code: "idempotency_conflict" },
+  });
 
   // Mainline does not see the unapproved draft yet.
   const recordKey = { type: "record_id" as const, value: created.recordId };

@@ -72,14 +72,15 @@ draft pending until the author confirms it.
 ## Example using the starter’s Note model
 
 Supply your app’s server runtime and authorizers, a readable existing
-note ID, and the current reviewer.
+note ID, the delivery date and the current reviewer. Save the original
+write and its key with the task so a new run can retry it unchanged.
 
 ```ts
 import { randomUUID } from "node:crypto";
 import { createOperations } from "./.generated/release/data-operations";
 import { runtime } from "./runtime";
 
-const asOf = new Date().toISOString().slice(0, 10);
+const asOf = deliveryDate;
 
 // 1. Agent records a run and proposes a typed draft using the generated write builders.
 const runId = randomUUID();
@@ -118,7 +119,7 @@ const draft = await agentOps.apply({
   sourceRef: run.run_id,
   notes: "Delivery confirmed via message msg-123",
   effectiveStart: asOf,
-  idempotencyKey: `agent-draft-${runId}`,
+  idempotencyKey: `delivery-msg-123-${noteId}`,
 });
 
 await agentOps.agentRuns.updateStatus({
