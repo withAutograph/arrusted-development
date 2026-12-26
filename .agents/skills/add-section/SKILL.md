@@ -154,11 +154,16 @@ Production is migrated only through the `deploy` skill.
 
 ## 6. Use it in the app
 
-**Canvas is the default.** Each table automatically gets a navigation link and
-a page at `/tables/<model>` that opens a Canvas session: grids, editing
-existing rows, draft review and history, for people and for Claude over MCP.
-Run `bun run dev`, open the table, and check rows show the right name and
-fields.
+Start with the task the person came to do. Keep an approved prototype's
+pages and replace sample data with generated operations. For example, someone
+receiving a shipment should be able to enter the delivery and its items,
+check the result and submit once without visiting several tables.
+See [Add a page](references/add-page.md) for custom workflows.
+
+Use **Canvas** when the task is to browse or edit table rows, import a file
+or make bulk changes. Each table has an entry at `/tables/<model>` where a
+person can open a Canvas session. Check that the rows show the right names
+and fields. Reuse Review for proposal decisions.
 
 Every table and Canvas session has Create and CSV import controls. Map columns,
 preview, then apply directly or save native drafts for review. Match an editable
@@ -166,13 +171,11 @@ preview, then apply directly or save native drafts for review. Match an editable
 existing rows without duplicating them; repeated match values in one file are
 refused so the member can resolve the ambiguity.
 
-**Add a page** when Canvas is not enough (a pipeline board, a dashboard, a
-guided form, adding records). See `references/add-page.md`. If a prototype
-exists, keep its pages and structure and replace the sample data with the
-generated operations.
-
-Then click through the section's pages on real local data, confirm the
-sections listed in step 4 still load, and delete sample data nothing imports.
+Run `bun run dev` and complete the main task with local data. Reload the
+page and verify the result in the right place. A draft belongs in Review
+and must leave published records unchanged. A direct save should appear on
+the effective date. Check the sections listed in step 4 still load and
+delete unused sample data.
 
 ## 7. Hand off to deploy
 

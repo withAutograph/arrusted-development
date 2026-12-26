@@ -45,8 +45,14 @@ Custom pages and Canvas are two doors into the **same app and same data**:
   Add grants for every new table. Without that block, every signed-in member may
   use every table. A page may hide what a person cannot use, but must not be the
   only thing stopping them.
-- For editing an existing record, link to its table in Canvas
-  (`/tables/<model>`) rather than rebuilding a record editor.
+- Put a frequent edit beside the information needed to make it. A small
+  form or detail panel can cover the relevant fields. Link to
+  `/tables/<model>` for general editing and bulk work.
+- For a dated view, validate the calendar date in the URL and pass it as
+  `asOf` to each read, including related labels and totals. Preserve it on
+  drill-down. Filtering today's results in the browser loses old versions.
+  Use the app's business day or the person's local day for a default.
+  Slicing a UTC timestamp can select the wrong day near midnight.
 - Start with the shared [UI composition examples](../../design-app/references/ui-composition.md),
   [information composition guidance](../../design-app/references/information-composition.md)
   and [interaction guidance](../../design-app/references/interactions.md).
@@ -63,12 +69,26 @@ pass its pending create as the relation and submit them together in one
 
 ## Pipeline board example
 
-Columns per `pipeline_stage` option in order; each column shows its count and total
-amount per currency; cards show deal name, company and owner; moving a card
-calls a server action that updates the stage, so both columns' counts and
-totals change; an owner filter sits above the board; opening a card goes to
-Deals in Canvas. Counts come from `countBy` on `pipeline_stage`, not from counting in
-the page.
+Use one column per `pipeline_stage` option. Keep the owner filter, counts
+and totals by currency consistent. Get counts with `countBy` for the same
+filter and date. Open the selected card in a detail panel. After a published
+move, refresh both columns. Show pending proposals separately.
+
+## Example — receive a shipment
+
+Keep the supplier, delivery date and editable line items together. Show
+the total quantity before submission. Use `FormModal` for a short entry
+or a dedicated page for many lines. Confirm what the form actually submits,
+including selected IDs and unchecked options. In a searchable picker,
+clearing the search text alone does not clear a selection. Set the
+controlled value to `null` when the person removes the selection.
+
+On the server, validate the input and use the delivery date for
+`effectiveStart`, even if the operator enters it later. Submit the shipment
+and its items together through the authenticated operations. Use
+`mode: "draft"` for a proposal. Publish directly only when the workflow
+calls for it and the person has permission. Keep the form intact on
+failure. On success, link to the resulting proposal or published record.
 
 ## Exposing a domain save as an MCP tool
 
