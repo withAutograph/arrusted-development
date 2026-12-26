@@ -568,6 +568,7 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
     ]},
     {id:"worker",label:"Worker",kind:"entity",fields:[
       {id:"serial",label:"Serial",type:"number",required:true,is_unique:true},
+      {id:"stamped_at",label:"Stamped At",type:"datetime",is_unique:true},
       {id:"owner",label:"Owner",type:"text",required:true},
       {id:"score",label:"Score",type:"number"},
       {id:"hired_on",label:"Hire Date",type:"date"},
@@ -765,7 +766,76 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
       },
       { preview: true },
     ),
-  ).rejects.toThrow(/finite decimal number for matching/);
+  ).rejects.toThrow(/supported decimal number/);
+
+  // Equivalent datetime matchBy spellings across dates (even when the record's unique timestamp
+  // shifted on the later date) are rejected before lookup so the batch cannot plan update + create.
+  await applyRecordImport(numericApp.definition, context, {
+    model: "worker",
+    asOf: "2024-01-01",
+    requestId: randomUUID(),
+    rows: [
+      {
+        values: {
+          serial: "800",
+          stamped_at: "2024-01-01T12:00:00Z",
+          owner: "DtShift",
+          score: "1",
+        },
+      },
+    ],
+  });
+  const dtLookup = await previewMappedImport(numericApp.definition, context, {
+    asOf: "2024-01-01",
+    mapping: {
+      model: "worker",
+      columns: { serial: "serial", stamped_at: "stamped_at", score: "score" },
+      matchBy: "stamped_at",
+    },
+    rows: [{ serial: "800", stamped_at: "2024-01-01T12:00:00Z", score: "1" }],
+  });
+  expect(dtLookup.ok).toBe(true);
+  if (!dtLookup.ok) throw new Error("expected ok");
+  const dtShiftId = dtLookup.preview.input.rows[0]?.recordId ?? "";
+  const dtShiftPreview = await applyRecordImport(
+    numericApp.definition,
+    context,
+    {
+      model: "worker",
+      asOf: "2025-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId: dtShiftId, values: { stamped_at: "2025-06-01T00:00:00Z" } }],
+    },
+    { preview: true },
+  );
+  await applyRecordImport(numericApp.definition, context, dtShiftPreview.input, {
+    schemaRevisionId: dtShiftPreview.schemaRevisionId,
+  });
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "stamped_at",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            values: { stamped_at: "2024-01-01T12:00:00Z", score: "2" },
+          },
+          {
+            effectiveStart: "2025-01-01",
+            values: { stamped_at: "2024-01-01T07:00:00-05:00", score: "3" },
+          },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(
+    /duplicate Stamped At value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+  );
 
   // Dual-use effectiveStartColumn (`hired_on` populates both the field and `$effectiveStart`)
   // and date-grouped relation visibility across 2024 vs 2025 vs blank fallback.
@@ -802,13 +872,13 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
   const at2024 = await data.worker.list({
     asOf: "2024-06-01",
     select: ["serial", "hiredOn"],
-    where: [{ field: "serial", op: "in", value: ["901", "902", "903"] }],
+    where: [{ field: "serial", op: "gte", value: "900" }],
   });
   expect(at2024).toEqual([{ serial: "901", hiredOn: "2024-03-15" }]);
   const at2025 = await data.worker.list({
     asOf: "2025-08-01",
     select: ["serial", "hiredOn"],
-    where: [{ field: "serial", op: "in", value: ["901", "902", "903"] }],
+    where: [{ field: "serial", op: "gte", value: "900" }],
     orderBy: [{ field: "serial", direction: "asc" }],
   });
   expect(at2025).toEqual([

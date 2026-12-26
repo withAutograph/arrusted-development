@@ -103,7 +103,11 @@ relation, and `$version` reads per distinct effective date. Lookups are
 point-in-time as of each row's effective date (`row.effectiveStart ?? asOf`):
 a row dated earlier than an existing record's first version plans a create
 (which mainline dry-run refuses with a unique-conflict error if the key is
-live), so run historical backfills in chronological order. See
+live; in `draft` mode, uniqueness is checked when the draft is approved), so run
+historical backfills in chronological order. When `effectiveStartColumn` is
+paired with `matchBy` updates, matched updates apply effective on each row's
+date; leave `effectiveStartColumn` unset for current-day syncs that carry an
+existing date field such as `hire_date`. See
 [#403](https://github.com/withAutograph/arrusted-development/issues/403) for
 planned `0.4` timeless models and earliest-referenced inception backdating.
 

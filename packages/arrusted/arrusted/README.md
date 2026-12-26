@@ -618,7 +618,9 @@ Preview batches both unique `text` and plain-decimal unique `number` match
 keys (grouped per distinct effective date when `effectiveStartColumn` or
 `RecordImportRow.effectiveStart` is set). Lookups resolve point-in-time as of
 each row's effective date (`row.effectiveStart ?? asOf`), so run historical
-backfills in chronological order; JSON connectors configuring
+backfills in chronological order. When `effectiveStartColumn` is paired with
+`matchBy`, matched updates also apply effective on each row's date. JSON
+connectors configuring
 `effectiveStartColumn` should include `null` or `""` when a batch has no date
 values (or omit `effectiveStartColumn` when all writes use batch `asOf`). See
 [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)

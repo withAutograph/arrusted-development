@@ -588,7 +588,11 @@ target model's `get` operation.
   to 1–100 lowercase record UUIDs. The normal authorization, effective date and
   overlay rules still apply. For `field: "id"`, set `limit` to the number of
   supplied IDs when requesting all matching records in one page (relation
-  filters can match more records than supplied IDs).
+  filters can match more records than supplied IDs). Internal
+  `kernel_data_query` also accepts `op: "in"` with 1–100 string values on
+  declared non-custom `is_unique` `text` and finite `number` fields for bounded
+  import matching; the typed `DataClient` exposes `op: "in"` on `"id"` and
+  scalar `relation` fields.
 - An optional `search: { query, fields }` (1–10 declared text, list-of-text or
   alias fields) keeps records matching the shared search rule and sorts them
   best match first, ahead of `order_by`. The query must be a JSON string of at

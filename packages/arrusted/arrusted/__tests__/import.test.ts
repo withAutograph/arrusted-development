@@ -1089,7 +1089,8 @@ describe("arrusted/import/server previewMappedImport", () => {
       ]);
     }
 
-    // Duplicate literal relation UUIDs are still rejected even when one row has an invalid date.
+    // Duplicate literal relation UUIDs are still rejected even when another row has an invalid date,
+    // and the original 1-based row number is preserved.
     const dupUuid = "11111111-1111-4111-8111-111111111111";
     await expect(
       previewMappedImport(uniqueRelationDef, guardedCtx, {
@@ -1103,11 +1104,12 @@ describe("arrusted/import/server previewMappedImport", () => {
           effectiveStartColumn: "effective_date",
         },
         rows: [
-          { Name: "Ada", Email: "ada@acme.io", Company: dupUuid, effective_date: "2024-02-30" },
+          { Name: "BadDate", Email: "bad@acme.io", Company: "Acme", effective_date: "2024-02-30" },
+          { Name: "Ada", Email: "ada@acme.io", Company: dupUuid, effective_date: "2024-03-15" },
           { Name: "Ben", Email: "ben@acme.io", Company: dupUuid, effective_date: "2025-07-01" },
         ],
       }),
-    ).rejects.toThrow(/duplicate Company value/i);
+    ).rejects.toThrow(/^Row 3: duplicate Company value/i);
   });
 
   it("keeps date-scoped resolvedLabelsByDate entries when a relation target is renamed across dates", async () => {

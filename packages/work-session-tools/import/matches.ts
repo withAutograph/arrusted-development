@@ -1,5 +1,6 @@
 import type { DataSession } from "@autograph/generated-app-runtime/data";
 import type { FieldValue } from "../../contracts/index";
+import { isValidIsoDate, uuidPattern } from "./mapping";
 
 // Leave room for a sentinel match below the kernel's 100-row query limit.
 const matchBatchSize = 50;
@@ -143,7 +144,7 @@ export function canonicalNumericKey(value: string): string | null {
       expStart++;
     }
     const expDigits = stripNumericUnderscores(trimmed.slice(expStart));
-    if (expDigits === null) return null;
+    if (expDigits === null || expDigits.length > 7) return null;
     parsedExp = BigInt(expDigits) * (expNegative ? -1n : 1n);
   }
 
@@ -162,10 +163,65 @@ export function canonicalNumericKey(value: string): string | null {
   return `${negative ? "-" : "+"}${sig}e${exp.toString()}`;
 }
 
+const isoDatetimePattern =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/u;
+
+/**
+ * Canonicalizes an explicit-offset ISO-8601 datetime matching `kernel_unique_key('datetime', ...)`
+ * at PostgreSQL `timestamptz` microsecond precision (rejecting >6 significant fractional digits).
+ */
+export function canonicalDatetimeKey(value: string): string | null {
+  const match = isoDatetimePattern.exec(value);
+  if (!match) return null;
+  const [
+    ,
+    datePart = "",
+    hh = "",
+    mm = "",
+    ss = "",
+    frac = "",
+    tz = "",
+    sign = "+",
+    oh = "0",
+    om = "0",
+  ] = match;
+  if (!isValidIsoDate(datePart)) return null;
+  const hour = Number(hh);
+  const minute = Number(mm);
+  const second = Number(ss);
+  let fracEnd = frac.length;
+  while (fracEnd > 0 && frac.charCodeAt(fracEnd - 1) === 48) fracEnd--;
+  const sigFrac = frac.slice(0, fracEnd);
+  if (sigFrac.length > 6) return null;
+  const allFracZero = sigFrac.length === 0;
+  const valid24 = hour === 24 && minute === 0 && second === 0 && allFracZero;
+  const validStandard =
+    hour <= 23 && minute <= 59 && (second <= 59 || (second === 60 && allFracZero));
+  if (!valid24 && !validStandard) return null;
+
+  let offsetSeconds = 0n;
+  if (tz !== "Z") {
+    const offH = Number(oh);
+    const offM = Number(om);
+    if (offH > 15 || offM > 59) return null;
+    const total = BigInt(offH * 3600 + offM * 60);
+    offsetSeconds = sign === "-" ? -total : total;
+  }
+
+  const micros = Number(sigFrac.padEnd(6, "0"));
+
+  const baseDayMs = BigInt(Date.parse(`${datePart}T00:00:00Z`));
+  const timeSeconds = BigInt(hour * 3600 + minute * 60 + second);
+  const utcMicros = baseDayMs * 1000n + (timeSeconds - offsetSeconds) * 1_000_000n + BigInt(micros);
+  return `${utcMicros.toString()}us`;
+}
+
 export function duplicateMatchKey(fieldType: string, value: string | boolean): string | null {
   if (typeof value !== "string") return null;
   if (fieldType === "text") return value;
   if (fieldType === "number") return canonicalNumericKey(value);
+  if (fieldType === "datetime") return canonicalDatetimeKey(value);
+  if (fieldType === "relation") return uuidPattern.test(value) ? value.toLowerCase() : null;
   return null;
 }
 

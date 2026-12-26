@@ -113,7 +113,11 @@ function assertRecordImportByteLimit(payload: RecordImport) {
 }
 
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
-export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
+export function prepareRecordImport(
+  definition: DataDefinition,
+  input: RecordImport,
+  options: { allowMissingMatchKey?: boolean } = {},
+) {
   if (
     !input ||
     typeof input !== "object" ||
@@ -217,19 +221,38 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         if (encoded === null) clearFields.push(field.id);
         else Object.defineProperty(values, field.id, { value: encoded, enumerable: true });
       }
-      if (!touched.size) throw new ImportRowError(index + 1, `enter at least one field.`);
+      if (!touched.size && !options.allowMissingMatchKey)
+        throw new ImportRowError(index + 1, `enter at least one field.`);
       if (matchField !== undefined && resolvedRecordId === undefined) {
-        if (!Object.hasOwn(values, matchField.id))
+        if (!Object.hasOwn(values, matchField.id)) {
+          if (options.allowMissingMatchKey) {
+            return {
+              rowId: String(index),
+              modelId: model.id,
+              recordId: "",
+              operation: "create" as const,
+              effectiveStart: rowEffectiveStart,
+              values,
+              clearFields,
+            };
+          }
           throw new ImportRowError(
             index + 1,
             `${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
           );
+        }
         const filterVal = matchFilterValue(matchField, values[matchField.id]);
         const canonical = duplicateMatchKey(matchField.type, filterVal);
         if (matchField.type === "number" && canonical === null) {
           throw new ImportRowError(
             index + 1,
-            `${String(matchField.label ?? matchField.name)} must be a finite decimal number for matching (e.g., 100 or 1e2).`,
+            `${String(matchField.label ?? matchField.name)} must be a supported decimal number (or NaN) for matching (e.g., 100 or 1e2).`,
+          );
+        }
+        if (matchField.type === "datetime" && canonical === null) {
+          throw new ImportRowError(
+            index + 1,
+            `${String(matchField.label ?? matchField.name)} must be a valid ISO-8601 datetime with timezone and at most 6 fractional digits (e.g., 2024-01-01T12:00:00Z).`,
           );
         }
         const key =

@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { mapImportCsv, readImportCsv } from "../import/csv";
-import { canonicalNumericKey, normalizePlainDecimal } from "../import/matches";
+import {
+  canonicalDatetimeKey,
+  canonicalNumericKey,
+  normalizePlainDecimal,
+} from "../import/matches";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
 
@@ -306,7 +310,23 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(canonicalNumericKey("NaN")).toBe("NaN");
     expect(canonicalNumericKey("-nan")).toBe("NaN");
     expect(canonicalNumericKey("Infinity")).toBeNull();
-    expect(canonicalNumericKey("1e999999999")).toBe("+1e999999999");
+    expect(canonicalNumericKey("1e100000")).toBe("+1e100000");
+    expect(canonicalNumericKey("1e999999999")).toBeNull();
+    expect(canonicalDatetimeKey("2024-01-01T12:00:00Z")).toBe(
+      canonicalDatetimeKey("2024-01-01T07:00:00-05:00"),
+    );
+    expect(canonicalDatetimeKey("2024-01-01T12:00:00.123456000Z")).toBe(
+      canonicalDatetimeKey("2024-01-01T12:00:00.123456Z"),
+    );
+    expect(canonicalDatetimeKey("2024-01-01T12:00:00.0000005Z")).toBeNull();
+    expect(canonicalDatetimeKey("2024-01-01T24:00:00Z")).toBe(
+      canonicalDatetimeKey("2024-01-02T00:00:00Z"),
+    );
+    expect(canonicalDatetimeKey("2024-01-01T23:59:60Z")).toBe(
+      canonicalDatetimeKey("2024-01-02T00:00:00Z"),
+    );
+    expect(canonicalDatetimeKey("2024-01-01T12:00:00+16:00")).toBeNull();
+    expect(canonicalDatetimeKey("0000-01-01T00:00:00Z")).toBeNull();
 
     const model = definition.models[0];
     const numericDefinition = {
@@ -350,6 +370,76 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         /duplicate Score value in this file\. Import multiple dates for the same record in separate chronological batches\./,
       );
     }
+
+    const dtDefinition = {
+      ...definition,
+      models: [
+        {
+          ...model,
+          fields: [
+            ...model.fields,
+            {
+              id: "stamped_at",
+              name: "stamped_at",
+              label: "Stamped At",
+              type: "datetime" as const,
+              is_unique: true,
+              required: false,
+              readOnly: false,
+            },
+            {
+              id: "linked_item",
+              name: "linked_item",
+              label: "Linked Item",
+              type: "relation" as const,
+              target_model: "Item",
+              is_unique: true,
+              required: false,
+              readOnly: false,
+            },
+          ],
+        },
+      ],
+    };
+    expect(() =>
+      prepareRecordImport(dtDefinition, {
+        ...input,
+        matchBy: "stamped_at",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            values: { stamped_at: "2024-01-01T12:00:00Z", owner: "Ada" },
+          },
+          {
+            effectiveStart: "2025-01-01",
+            values: { stamped_at: "2024-01-01T07:00:00-05:00", owner: "Ben" },
+          },
+        ],
+      }),
+    ).toThrow(
+      /duplicate Stamped At value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+    );
+    expect(() =>
+      prepareRecordImport(dtDefinition, {
+        ...input,
+        matchBy: "linked_item",
+        rows: [
+          {
+            effectiveStart: "2024-01-01",
+            values: { linked_item: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", owner: "Ada" },
+          },
+          {
+            effectiveStart: "2025-01-01",
+            values: {
+              linked_item: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".toUpperCase(),
+              owner: "Ben",
+            },
+          },
+        ],
+      }),
+    ).toThrow(
+      /duplicate Linked Item value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+    );
 
     expect(() =>
       prepareRecordImport(uniqueDefinition, {

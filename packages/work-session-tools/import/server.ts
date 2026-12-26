@@ -277,23 +277,12 @@ export async function previewMappedImport(
   if (transform.issues.length > 0) {
     // A ready subset could hide a duplicate split across it and the held rows.
     // Check the full file with the same key encoding as Save, before offering a subset.
-    const matchFieldIsRelation =
-      recordImport.matchBy !== undefined &&
-      fieldsById.get(recordImport.matchBy)?.type === "relation";
-    const dateBlocksMatchResolution =
-      matchFieldIsRelation &&
-      transform.issues.some((issue) => issue.code === "invalid_effective_start");
     if (
       recordImport.matchBy &&
       transform.rows.length > 0 &&
       !transform.issues.some((issue) => issue.fieldId === recordImport.matchBy)
     ) {
-      const rowsToCheck = dateBlocksMatchResolution
-        ? transform.rows.filter((row) => Object.hasOwn(row.values, recordImport.matchBy!))
-        : transform.rows;
-      if (rowsToCheck.length > 0) {
-        prepareRecordImport(definition, { ...recordImport, rows: rowsToCheck });
-      }
+      prepareRecordImport(definition, recordImport, { allowMissingMatchKey: true });
     }
     return { ok: false, transform };
   }
