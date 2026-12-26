@@ -140,10 +140,14 @@ const reviewerOps = createOperations(
 );
 
 const pending = await reviewerOps.drafts.list({ sourceKind: "agent" });
-const diff = await reviewerOps.drafts.diff(draft.id);
+const diff = await reviewerOps.drafts.diff(draft.id, { includeProposedFields: true });
 // Returns the canonical snake_case ChangeSetDiff enriched with enum
 // `before_label`/`after_label` and relation `target_model`.
 ```
+
+A diff can include edits published since submission. Use `proposed: true` to
+identify the draft's own declared field changes. Keep `relation_list` and
+custom-field changes visible because those diffs have no proposed marker.
 
 For an unchanged proposal, call `reviewerOps.drafts.approve(draft.id)`
 after review. To discard it, call
@@ -155,10 +159,7 @@ the reviewer choose `"keep"` or `"drop"` for each changed record, and pass
 `corrections: []` with `resolutions` to `drafts.replace` (or call
 `drafts.discard` if every proposed record is dropped, since empty replacements
 are rejected with `contract_validation_failed`). Inspect the replacement diff
-with `{ includeProposedFields: true }` to tell the draft's own proposed declared
-fields apart from concurrent mainline edits (note: proposed markers are not
-applied to `relation_list` or custom-field diffs, so unmarked entries in those
-fields may still be proposed changes), then approve `replacement.id`:
+using the same proposed-field markers before approving `replacement.id`.
 
 ```ts
 import { getDraftCorrectionConflicts, type DraftCorrectionConflict } from "arrusted/data";
@@ -226,7 +227,7 @@ const correction: CorrectDraftInput = {
   }],
 };
 const replacement = await reviewerOps.drafts.replace(draft.id, correction);
-const replacementDiff = await reviewerOps.drafts.diff(replacement.id);
+const replacementDiff = await reviewerOps.drafts.diff(replacement.id, { includeProposedFields: true });
 ```
 
 Targeted correction requires proposals with explicit record IDs and fixed

@@ -224,7 +224,9 @@ export async function submitCompany(verifySession: VerifySession, draft: {
 }
 ```
 
-Submit as the signed-in editor. Allocate a UUID for the record and a unique request key before submitting, and preserve both with the input and effective date across retries. Return the receipt's `id` so a second signed-in user can open that proposal. Use `operationsFor` with the reviewer's session and call `operations.drafts.diff(id)`. Show the proposed values and effective dates. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
+Submit as the signed-in editor. Allocate a UUID for the record and a unique request key before submitting, and preserve both with the input and effective date across retries. Return the receipt's `id` so a second signed-in user can open that proposal. Use `operationsFor` with the reviewer's session and call `operations.drafts.diff(id, { includeProposedFields: true })`.
+
+Show proposed values and effective dates. A diff can also include changes published by someone else since submission. For supported fields, `proposed: true` identifies the draft's own edits. Keep unmarked changes visible too. Some changes, including `relation_list` and custom fields, never receive a marker. After confirmation, obtain operations using the reviewer's current session and call `operations.drafts.approve(id)` with the same proposal ID.
 
 Keep your existing routes, UI and people management. For a server outside Next.js, use the generated `data-operations.ts` as above. To generate the server bridge without a Next.js dependency, call `compileSchema` from `arrusted` with `nextApp: false` and `runtimeModuleSpecifier: "arrusted"`.
 
@@ -292,7 +294,7 @@ Implement these same-origin routes using `operationsFor` with the current verifi
 | Method and path | Generated operation |
 | --- | --- |
 | `GET /review/api/drafts` | `operations.drafts.list()` |
-| `POST /review/api/diff` | `operations.drafts.diff(id)` |
+| `POST /review/api/diff` | `operations.drafts.diff(id, { includeProposedFields: true })` |
 | `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds })` |
 | `POST /review/api/draft/approve` | `operations.drafts.approve(id)` |
 | `POST /review/api/draft/discard` | `operations.drafts.discard(id, { reason })` |
@@ -636,10 +638,10 @@ for batching behavior on text and numeric match keys.
 
 ## Upgrading to 0.3
 
-From 0.2.1, work through these steps once 0.3.0 is published. The notes below them give the details.
+For an upgrade from 0.2.1, follow these steps with your chosen 0.3.x release.
 
 1. Check that PostgreSQL is at least version 16. Resolve uncertain saves and discard unsent import previews. Keep the 0.2.1 CLI and matching code available for recovery.
-2. Update `arrusted` to 0.3.0 and replace the removed APIs listed below.
+2. Update `arrusted` to that release and replace the removed APIs listed below.
 3. Check that every role that writes can also read `$id` and each field it writes. Run `arrusted compile` and your typecheck.
 4. Run `arrusted migrate:rehearse` against a disposable copy of your data and resolve any conflicts before migrating the live app.
 5. Pause writers, verify a recoverable copy, and run `arrusted migrate` with the owner connection. Keep `APP_KERNEL_ROLE` and `AUTH_SCHEMA` at their current values.
