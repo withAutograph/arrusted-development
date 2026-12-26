@@ -162,6 +162,14 @@ async function waitForServer(origin: string, proc: ChildProcess): Promise<void> 
   throw new Error(`Timed out waiting for Next server at ${origin}. Stderr: ${stderr}`);
 }
 
+function packageCatalog(): Record<string, string> {
+  return (
+    JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as {
+      catalog: Record<string, string>;
+    }
+  ).catalog;
+}
+
 function installFirstRunTarballs(
   directory: string,
   manifest: {
@@ -1090,7 +1098,7 @@ async function verifyFirstRun(
   }
 }
 
-function consumerCueSchema(extraCompanyFields = ""): string {
+function consumerCueSchema(extraCompanyFields = "", includeObserver = true): string {
   const extraGrant = extraCompanyFields ? ', "linkedin_url"' : "";
   return `package schema
 
@@ -1121,7 +1129,7 @@ manifest: #AppManifest & {
   ]
   authorization: {
     roles: [
-      {id: "crm_user", label: "CRM User"}, {id: "observer", label: "Observer"}
+      {id: "crm_user", label: "CRM User"}${includeObserver ? ', {id: "observer", label: "Observer"}' : ""}
     ]
     grants: [
       {
@@ -1341,11 +1349,7 @@ suite(
 
     // 3. Scaffold a brand-new standalone Next.js 16 + Tailwind v4 app outside the monorepo
     //    WITHOUT ag-grid-enterprise installed (proving the MIT basic tier).
-    const rootCatalog = (
-      JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as {
-        catalog: Record<string, string>;
-      }
-    ).catalog;
+    const rootCatalog = packageCatalog();
 
     writeFileSync(
       path.join(consumerDir, "package.json"),
@@ -2156,6 +2160,97 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   240_000,
 );
 
+async function dropFixtureDatabase(db: string) {
+  await adminPool.query(`drop database "${db}" with (force)`);
+  const { rows: roles } = await adminPool.query<{ rolname: string }>(
+    "select rolname from pg_roles where starts_with(rolname, $1)",
+    [`${db}_`],
+  );
+  for (const { rolname } of roles) {
+    await adminPool.query(`drop role if exists "${rolname.replaceAll('"', '""')}"`);
+  }
+}
+
+suite("packed single-role app reads linked records past the first page", async () => {
+  const cwd = path.join(scratchRoot, "linked");
+  mkdirSync(path.join(cwd, "schema"), { recursive: true });
+  const catalog = packageCatalog();
+  installFirstRunTarballs(cwd, {
+    name: "linked-consumer",
+    private: true,
+    dependencies: { "better-auth": catalog["better-auth"], pg: catalog.pg },
+  });
+  writeFileSync(path.join(cwd, "schema/app.cue"), consumerCueSchema("", false));
+  const cli = path.join(cwd, "node_modules/.bin/arrusted");
+  runClean(cli, ["compile"], { cwd });
+
+  const db = database + "_linked";
+  const owner = new URL(ownerDatabaseUrl);
+  owner.pathname = "/" + db;
+  const app = new URL(owner);
+  app.username = db + "_app";
+  app.password = rolePassword;
+  const env = {
+    APP_DATABASE_URL: app.href,
+    BETTER_AUTH_SECRET: authSecret,
+    BETTER_AUTH_URL: "http://localhost:3000",
+  };
+  await adminPool.query(`create database "${db}"`);
+  try {
+    runClean(cli, ["migrate"], { cwd, env: { ...env, MIGRATION_DATABASE_URL: owner.href } });
+    runClean(cli, ["auth", "people", "add", "reader@acme.test", "--org", "acme"], { cwd, env });
+    runClean(
+      "bun",
+      [
+        "-e",
+        `
+      import assert from "node:assert/strict";
+      import { Client } from "pg";
+      import { createGeneratedAppRuntime } from "arrusted/server";
+      import { createOperations } from "./.generated/release/data-operations";
+      const databaseUrl = process.env.APP_DATABASE_URL;
+      const auth = new Client({ connectionString: databaseUrl });
+      await auth.connect();
+      const { rows: [actor] } = await auth.query('select id from public."user"');
+      await auth.end();
+      const runtime = createGeneratedAppRuntime({
+        databaseUrl, appId: "acme", customerId: "acme", releaseDirectory: ".generated/release",
+      });
+      try {
+        const ops = createOperations(runtime.dataContext({
+          actorId: actor.id, sourceKind: "user", authorize: async () => {},
+        }));
+        const asOf = "2026-11-27";
+        // Small independent fixture groups keep this a pagination check, not a timeout benchmark.
+        for (let start = 0; start < 150; start += 25) {
+          const writes = Array.from({ length: 25 }, (_, i) => {
+            const name = "Example " + (start + i);
+            const company = ops.company.writes.create({ name });
+            return [company, ops.deal.writes.create({ title: name, company })];
+          }).flat();
+          await ops.apply({ writes, effectiveStart: asOf, idempotencyKey: "group-" + start });
+        }
+        const query = { asOf, select: ["id", "title", "company"] };
+        assert.equal((await ops.deal.list(query)).length, 50);
+        const deals = await ops.deal.listAll(query);
+        const companies = await ops.company.listAll({ asOf, select: ["id", "name"] });
+        const names = new Map(companies.map(row => [row.id, row.name]));
+        assert.equal(names.size, 150);
+        assert.equal(deals.length, 150);
+        assert.equal(new Set(deals.map(row => row.title)).size, 150);
+        for (const deal of deals) assert.equal(names.get(deal.company.value), deal.title);
+      } finally {
+        await runtime.close();
+      }
+    `,
+      ],
+      { cwd, env },
+    );
+  } finally {
+    await dropFixtureDatabase(db);
+  }
+});
+
 browserSuite(
   "first-run browser: the installed Notebook supports drafts, approval, and teammate promotion",
   async () => {
@@ -2327,14 +2422,7 @@ browserSuite(
         }
       }
     } finally {
-      await adminPool.query(`drop database "${notebookDb}" with (force)`);
-      const { rows: roles } = await adminPool.query<{ rolname: string }>(
-        "select rolname from pg_roles where starts_with(rolname, $1)",
-        [`${notebookDb}_`],
-      );
-      for (const { rolname } of roles) {
-        await adminPool.query(`drop role if exists "${rolname.replaceAll('"', '""')}"`);
-      }
+      await dropFixtureDatabase(notebookDb);
     }
   },
   240_000,
