@@ -68,6 +68,12 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
     the agent run. Use `mode: "draft"` for review. To publish directly, supply
     the app's `changeTypeId` to `importRecords()`. The schema must allow that
     change type and operation in `agent_writes.allow_mainline`. For retries, use the prepared submission below.
+  - When `effectiveStartColumn` is configured, `importRecords()` returns
+    `status: "needs_mapping"` if that key is absent from every record in a batch
+    (fail-closed so upstream field renames cannot silently stamp batch `asOf`).
+    JSON connectors using `effectiveStartColumn` should include `null` or `""`
+    when a batch has no date values, or omit `effectiveStartColumn` when all
+    writes use `asOf`.
   - Opt-in CUE schema templates and optional `savedMappings` / `onSaveMapping`
     props on `<DataImporter />` keep starter `app/schema/app.cue` domain-only
     until an app opts in (guided by `.agents/skills/add-integration/SKILL.md`).
@@ -91,10 +97,15 @@ Preview batches matches and `$version` verification on both unique `text` and
 unique `number` keys (50-key `op: "in"` match batches + 100-row `$version`
 pages, preserving PostgreSQL `numeric` equality such as `"12"` and `"12.0"`).
 Exotic numeric spellings (such as scientific notation or underscores) and
-truncated batches fall back to exact lookups. Because `kernel_data_query`
-evaluates one `as_of` date per query, historical imports with many distinct
-per-row `effectiveStart` dates group `matchBy`, relation, and `$version` reads
-per distinct effective date.
+truncated batches fall back to exact lookups. Because `kernel_data_query` evaluates one `as_of` date per query, historical
+imports with many distinct per-row `effectiveStart` dates group `matchBy`,
+relation, and `$version` reads per distinct effective date. Lookups are
+point-in-time as of each row's effective date (`row.effectiveStart ?? asOf`):
+a row dated earlier than an existing record's first version plans a create
+(which mainline dry-run refuses with a unique-conflict error if the key is
+live), so run historical backfills in chronological order. See
+[#403](https://github.com/withAutograph/arrusted-development/issues/403) for
+planned `0.4` timeless models and earliest-referenced inception backdating.
 
 If you know the target UUID, pass it as `RecordImportRow.recordId` to
 `applyRecordImport` from `arrusted/import/server`. Updates also require
@@ -114,7 +125,7 @@ interactive workflow.
 
 ## Scope boundaries and `0.4` deferrals
 
-Three historical-import extensions are intentionally deferred past `0.3.1`:
+Four historical-import extensions are intentionally deferred past `0.3.1`:
 
 1. **One row per matched record per batch:** Each import enforces at most one
    row per `recordId` or `matchBy` key (regardless of per-row
@@ -135,6 +146,10 @@ Three historical-import extensions are intentionally deferred past `0.3.1`:
    `hire_date` must not backdate the update). `ImportMapping.effectiveStartColumn`
    in `0.3.1` is forward-compatible with auto-defaulting from a future `0.4`
    schema rule on create.
+4. **No timeless models or earliest-referenced inception backdating yet:**
+   Records with no intrinsic start date or targets referenced at an earlier date
+   are tracked for `0.4` in
+   [#403](https://github.com/withAutograph/arrusted-development/issues/403).
 
 ## Retry a scheduled delivery
 

@@ -256,7 +256,7 @@ function reconcileMappingForSource(
 function ImportIssueList({ error, issues }: { error: string; issues: ImportMappingIssue[] }) {
   const groups: { key: string; message: string; rows?: Set<number> }[] = [];
   const relationRows = new Map<string, Set<number>>();
-  for (const { code, row, column, fieldId, rawValue, message } of issues) {
+  for (const { code, row, column, fieldId, rawValue, effectiveDate, message } of issues) {
     if (
       (code === "ambiguous_relation" || code === "unresolved_relation") &&
       row !== undefined &&
@@ -269,6 +269,7 @@ function ImportIssueList({ error, issues }: { error: string; issues: ImportMappi
         fieldId,
         column,
         rawValue,
+        effectiveDate ?? null,
         message.replace(/^Row \d+:\s*/, ""),
       ]);
       const rows = relationRows.get(key);
@@ -675,7 +676,7 @@ export function DataImporter({
       if (!result.ok) {
         const found = result.issues ?? [];
         const nextIssues = withOriginalRows(found, submitted.rowNumbers);
-        const nextCheck = checkRowIssues(submitted, mapping, found);
+        const nextCheck = checkRowIssues(submitted, mapping, found, asOf);
         setError(withOriginalRow(result.error, submitted.rowNumbers));
         setIssues((current) => (partial ? [...nextIssues, ...current] : nextIssues));
         setCheck((current) =>
@@ -782,6 +783,11 @@ export function DataImporter({
     previewState.rows.length === previewState.rowNumbers.length &&
     (previewState.leftOutRows.length > 0 ||
       previewState.rowNumbers.some((rowNumber, index) => rowNumber !== index + 1));
+  const showEffectiveDate = Boolean(
+    previewState &&
+    (previewState.hasEffectiveStartColumn ||
+      previewState.rows.some((row) => row.effectiveStart !== undefined)),
+  );
   const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
   const updateCount = previewState
     ? previewState.rows.filter((row) => Boolean(row.recordId)).length
@@ -1309,8 +1315,7 @@ export function DataImporter({
                   <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                     Action
                   </th>
-                  {(previewState.hasEffectiveStartColumn ||
-                    previewState.rows.some((row) => row.effectiveStart !== undefined)) && (
+                  {showEffectiveDate && (
                     <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                       Effective date
                     </th>
@@ -1343,10 +1348,7 @@ export function DataImporter({
                         <span className="text-[var(--color-status-success-ink)]">New record</span>
                       )}
                     </td>
-                    {(previewState.hasEffectiveStartColumn ||
-                      previewState.rows.some(
-                        (candidate) => candidate.effectiveStart !== undefined,
-                      )) && (
+                    {showEffectiveDate && (
                       <td className="px-3 py-1.5 text-[var(--color-text-primary)]">
                         {row.effectiveStart ?? previewState.asOf}
                       </td>

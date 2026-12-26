@@ -697,6 +697,76 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
     /Import multiple dates for the same record in separate chronological batches\./,
   );
 
+  // Even when a record's unique numeric value changed between two dates (700 in 2024 -> 701 in 2025),
+  // mixing scientific notation (`7e2`) with plain decimal (`700`) across those dates is rejected
+  // before lookup so the batch cannot plan an update + create.
+  const shiftedCreate = await applyRecordImport(numericApp.definition, context, {
+    model: "worker",
+    asOf: "2024-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { serial: "700", owner: "Shift", score: "1" } }],
+  });
+  const shiftedId = shiftedCreate.input.rows[0]?.recordId ?? "";
+  const createdLookup = await previewMappedImport(numericApp.definition, context, {
+    asOf: "2024-01-01",
+    mapping: { model: "worker", columns: { serial: "serial", score: "score" }, matchBy: "serial" },
+    rows: [{ serial: "700", score: "1" }],
+  });
+  expect(createdLookup.ok).toBe(true);
+  if (!createdLookup.ok) throw new Error("expected ok");
+  const existingShiftId = createdLookup.preview.input.rows[0]?.recordId ?? shiftedId;
+  const shiftPreview = await applyRecordImport(
+    numericApp.definition,
+    context,
+    {
+      model: "worker",
+      asOf: "2025-01-01",
+      requestId: randomUUID(),
+      rows: [{ recordId: existingShiftId, values: { serial: "701", score: "2" } }],
+    },
+    { preview: true },
+  );
+  await applyRecordImport(numericApp.definition, context, shiftPreview.input, {
+    schemaRevisionId: shiftPreview.schemaRevisionId,
+  });
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "serial",
+        rows: [
+          { effectiveStart: "2024-01-01", values: { serial: "7e2", score: "3" } },
+          { effectiveStart: "2025-01-01", values: { serial: "700", score: "4" } },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(
+    /duplicate Serial value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+  );
+  // Unsupported non-decimal numeric matchBy spellings (e.g. PG16 hex `0x2bc`) are rejected before lookup.
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "serial",
+        rows: [
+          { effectiveStart: "2024-01-01", values: { serial: "0x2bc", score: "3" } },
+          { effectiveStart: "2025-01-01", values: { serial: "700", score: "4" } },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(/finite decimal number for matching/);
+
   // Dual-use effectiveStartColumn (`hired_on` populates both the field and `$effectiveStart`)
   // and date-grouped relation visibility across 2024 vs 2025 vs blank fallback.
   await applyRecordImport(numericApp.definition, context, {
@@ -732,11 +802,13 @@ test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and pr
   const at2024 = await data.worker.list({
     asOf: "2024-06-01",
     select: ["serial", "hiredOn"],
+    where: [{ field: "serial", op: "in", value: ["901", "902", "903"] }],
   });
   expect(at2024).toEqual([{ serial: "901", hiredOn: "2024-03-15" }]);
   const at2025 = await data.worker.list({
     asOf: "2025-08-01",
     select: ["serial", "hiredOn"],
+    where: [{ field: "serial", op: "in", value: ["901", "902", "903"] }],
     orderBy: [{ field: "serial", direction: "asc" }],
   });
   expect(at2025).toEqual([

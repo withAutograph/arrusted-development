@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { mapImportCsv, readImportCsv } from "../import/csv";
-import { normalizePlainDecimal } from "../import/matches";
+import { canonicalNumericKey, normalizePlainDecimal } from "../import/matches";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
 
@@ -295,6 +295,18 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     expect(normalizePlainDecimal("1e2")).toBeNull();
     expect(normalizePlainDecimal("1_000")).toBeNull();
     expect(normalizePlainDecimal("NaN")).toBeNull();
+    expect(canonicalNumericKey("100")).toBe("+1e2");
+    expect(canonicalNumericKey("1e2")).toBe("+1e2");
+    expect(canonicalNumericKey(" +01_00.00 ")).toBe("+1e2");
+    expect(canonicalNumericKey("100.")).toBe("+1e2");
+    expect(canonicalNumericKey("1000e-1")).toBe("+1e2");
+    expect(canonicalNumericKey(".005")).toBe("+5e-3");
+    expect(canonicalNumericKey("5e-3")).toBe("+5e-3");
+    expect(canonicalNumericKey("-0.0e100")).toBe("0");
+    expect(canonicalNumericKey("NaN")).toBe("NaN");
+    expect(canonicalNumericKey("-nan")).toBe("NaN");
+    expect(canonicalNumericKey("Infinity")).toBeNull();
+    expect(canonicalNumericKey("1e999999999")).toBe("+1e999999999");
 
     const model = definition.models[0];
     const numericDefinition = {
@@ -318,6 +330,26 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         ],
       }),
     ).toThrow(/duplicate Score value in this file\./);
+
+    for (const [first, second] of [
+      ["1e2", "100"],
+      [".005", "5e-3"],
+      ["1_000", "1000.0"],
+      ["NaN", "-nan"],
+    ]) {
+      expect(() =>
+        prepareRecordImport(numericDefinition, {
+          ...input,
+          matchBy: "score",
+          rows: [
+            { effectiveStart: "2024-01-01", values: { score: first, owner: "Ada" } },
+            { effectiveStart: "2025-01-01", values: { score: second, owner: "Ben" } },
+          ],
+        }),
+      ).toThrow(
+        /duplicate Score value in this file\. Import multiple dates for the same record in separate chronological batches\./,
+      );
+    }
 
     expect(() =>
       prepareRecordImport(uniqueDefinition, {

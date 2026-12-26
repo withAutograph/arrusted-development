@@ -1118,4 +1118,119 @@ describe("DataImporter UI", () => {
     fireEvent.change(select, { target: { value: "" } });
     expect(select.value).toBe("");
   });
+
+  it("scopes interactive relation corrections by effective date when the same value fails differently across dates", async () => {
+    const dept2024Uuid = "11111111-1111-4111-8111-111111111111";
+    const dept2025Uuid = "22222222-2222-4222-8222-222222222222";
+    const departmentModel: DataModel = {
+      id: "department",
+      name: "Department",
+      display_field_id: "name",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+      ],
+      relations: [],
+    };
+    const employeeModel: DataModel = {
+      id: "employee",
+      name: "Employee",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+        {
+          id: "department",
+          name: "department",
+          label: "Department",
+          type: "relation",
+          target_model: "department",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [
+        { id: "department", name: "department", model: "department", through: "department" },
+      ],
+    };
+    const onPreview = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        error: 'Row 1: Department: no visible record with Name = "Sales" as of 2024-03-15.',
+        issues: [
+          {
+            code: "unresolved_relation",
+            row: 1,
+            column: "Department",
+            fieldId: "department",
+            rawValue: "Sales",
+            effectiveDate: "2024-03-15",
+            message: 'Row 1: Department: no visible record with Name = "Sales" as of 2024-03-15.',
+          },
+          {
+            code: "ambiguous_relation",
+            row: 2,
+            column: "Department",
+            fieldId: "department",
+            rawValue: "Sales",
+            effectiveDate: "2025-07-01",
+            message:
+              'Row 2: Department: multiple visible records have Name = "Sales" as of 2025-07-01.',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        schemaRevisionId: "14",
+        rows: [
+          { effectiveStart: "2024-03-15", values: { name: "Ada", department: dept2024Uuid } },
+          { effectiveStart: "2025-07-01", values: { name: "Ben", department: dept2025Uuid } },
+        ],
+        frozenInput: { model: "employee", requestId: "req-date-corrections", rows: [] },
+      });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "employee",
+          columns: { Name: "name", Department: "department" },
+          relationLookup: { department: "name" },
+          effectiveStartColumn: "effective_date",
+        }}
+        initialSource={{
+          fileName: "employees.csv",
+          headers: ["Name", "Department", "effective_date"],
+          rows: [
+            { Name: "Ada", Department: "Sales", effective_date: "2024-03-15" },
+            { Name: "Ben", Department: "Sales", effective_date: "2025-07-01" },
+          ],
+        }}
+        mode="draft"
+        model={employeeModel}
+        models={[employeeModel, departmentModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(screen.getByTestId("import-corrections")).toBeTruthy());
+
+    const correctionsBox = screen.getByTestId("import-corrections");
+    expect(correctionsBox.textContent).toContain("as of 2024-03-15 (no match, 1 row)");
+    expect(correctionsBox.textContent).toContain("as of 2025-07-01 (several matches, 1 row)");
+
+    fireEvent.change(screen.getByLabelText("Correct Department value Sales as of 2024-03-15"), {
+      target: { value: dept2024Uuid },
+    });
+    fireEvent.change(screen.getByLabelText("Correct Department value Sales as of 2025-07-01"), {
+      target: { value: dept2025Uuid },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply corrections and recheck" }));
+
+    await waitFor(() => expect(onPreview).toHaveBeenCalledTimes(2));
+    expect(onPreview.mock.calls[1]?.[0].rows).toEqual([
+      { Name: "Ada", Department: dept2024Uuid, effective_date: "2024-03-15" },
+      { Name: "Ben", Department: dept2025Uuid, effective_date: "2025-07-01" },
+    ]);
+  });
 });

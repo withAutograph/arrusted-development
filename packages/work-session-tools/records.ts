@@ -7,7 +7,12 @@ import type {
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
 import { ImportRowError, isValidIsoDate } from "./import/mapping";
-import { batchMatchKey, readExactMatches, readUniqueMatches } from "./import/matches";
+import {
+  batchMatchKey,
+  duplicateMatchKey,
+  readExactMatches,
+  readUniqueMatches,
+} from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
 type WorkspaceRow = {
@@ -220,7 +225,13 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
             `${String(matchField.label ?? matchField.name)} is empty and required for matching.`,
           );
         const filterVal = matchFilterValue(matchField, values[matchField.id]);
-        const canonical = batchMatchKey(matchField.type, filterVal);
+        const canonical = duplicateMatchKey(matchField.type, filterVal);
+        if (matchField.type === "number" && canonical === null) {
+          throw new ImportRowError(
+            index + 1,
+            `${String(matchField.label ?? matchField.name)} must be a finite decimal number for matching (e.g., 100 or 1e2).`,
+          );
+        }
         const key =
           canonical !== null ? `${matchField.type}:${canonical}` : JSON.stringify(filterVal);
         const priorDate = seenMatchDates.get(key);
@@ -438,12 +449,6 @@ export async function applyRecordImport(
           const where: { field: string; op: string; value: unknown }[] = [
             { field: "$id", op: "in", value: batch.map(({ id }) => id) },
           ];
-          if (field && !batchedField)
-            where.push({
-              field: field.id,
-              op: "eq",
-              value: matchFilterValue(field, writes[batch[0]!.index]!.values?.[field.id]),
-            });
           const versions = (await db.call("kernel_data_query", {
             ...dateQuery,
             where,

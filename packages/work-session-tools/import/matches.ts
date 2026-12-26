@@ -33,6 +33,142 @@ export function batchMatchKey(fieldType: string, value: string | boolean): strin
   return null;
 }
 
+function stripNumericUnderscores(raw: string): string | null {
+  if (!raw.length) return null;
+  if (raw.charCodeAt(0) === 95 || raw.charCodeAt(raw.length - 1) === 95) return null;
+  let out = "";
+  let prevUnderscore = false;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 95) {
+      if (prevUnderscore) return null;
+      prevUnderscore = true;
+    } else if (code >= 48 && code <= 57) {
+      out += raw[i]!;
+      prevUnderscore = false;
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Linear-time, O(1)-exponent canonicalizer for `matchBy` numeric duplicate detection
+ * covering plain decimals, scientific notation, PG16 digit-separator underscores,
+ * ASCII whitespace, and case-insensitive `NaN`. Returns `null` for unsupported
+ * spellings (such as `0x`/`0o`/`0b`, `Infinity`, or malformed strings) so
+ * `prepareRecordImport` rejects them before lookup.
+ */
+export function canonicalNumericKey(value: string): string | null {
+  let start = 0;
+  let end = value.length;
+  while (start < end) {
+    const c = value.charCodeAt(start);
+    if (c === 32 || c === 9 || c === 10 || c === 11 || c === 12 || c === 13) start++;
+    else break;
+  }
+  while (end > start) {
+    const c = value.charCodeAt(end - 1);
+    if (c === 32 || c === 9 || c === 10 || c === 11 || c === 12 || c === 13) end--;
+    else break;
+  }
+  if (start >= end) return null;
+  const trimmed = value.slice(start, end);
+  const lower = trimmed.toLowerCase();
+  if (lower === "nan" || lower === "+nan" || lower === "-nan") return "NaN";
+  if (
+    lower === "inf" ||
+    lower === "+inf" ||
+    lower === "-inf" ||
+    lower === "infinity" ||
+    lower === "+infinity" ||
+    lower === "-infinity"
+  ) {
+    return null;
+  }
+
+  let idx = 0;
+  let negative = false;
+  if (trimmed[0] === "+" || trimmed[0] === "-") {
+    negative = trimmed[0] === "-";
+    idx = 1;
+  }
+
+  let expIndex = -1;
+  for (let i = idx; i < trimmed.length; i++) {
+    const c = trimmed.charCodeAt(i);
+    if (c === 101 || c === 69) {
+      expIndex = i;
+      break;
+    }
+  }
+  const mantissa = expIndex === -1 ? trimmed.slice(idx) : trimmed.slice(idx, expIndex);
+  let dotIndex = -1;
+  for (let i = 0; i < mantissa.length; i++) {
+    if (mantissa.charCodeAt(i) === 46) {
+      if (dotIndex !== -1) return null;
+      dotIndex = i;
+    }
+  }
+
+  let intDigits = "";
+  let fracDigits = "";
+  if (dotIndex === -1) {
+    const parsedInt = stripNumericUnderscores(mantissa);
+    if (parsedInt === null) return null;
+    intDigits = parsedInt;
+  } else {
+    const rawInt = mantissa.slice(0, dotIndex);
+    const rawFrac = mantissa.slice(dotIndex + 1);
+    if (!rawInt.length && !rawFrac.length) return null;
+    if (rawInt.length > 0) {
+      const parsedInt = stripNumericUnderscores(rawInt);
+      if (parsedInt === null) return null;
+      intDigits = parsedInt;
+    }
+    if (rawFrac.length > 0) {
+      const parsedFrac = stripNumericUnderscores(rawFrac);
+      if (parsedFrac === null) return null;
+      fracDigits = parsedFrac;
+    }
+  }
+
+  let parsedExp = 0n;
+  if (expIndex !== -1) {
+    let expStart = expIndex + 1;
+    let expNegative = false;
+    if (trimmed[expStart] === "+" || trimmed[expStart] === "-") {
+      expNegative = trimmed[expStart] === "-";
+      expStart++;
+    }
+    const expDigits = stripNumericUnderscores(trimmed.slice(expStart));
+    if (expDigits === null) return null;
+    parsedExp = BigInt(expDigits) * (expNegative ? -1n : 1n);
+  }
+
+  const combined = intDigits + fracDigits;
+  let firstNonZero = -1;
+  let lastNonZero = -1;
+  for (let i = 0; i < combined.length; i++) {
+    if (combined.charCodeAt(i) !== 48) {
+      if (firstNonZero === -1) firstNonZero = i;
+      lastNonZero = i;
+    }
+  }
+  if (firstNonZero === -1) return "0";
+  const sig = combined.slice(firstNonZero, lastNonZero + 1);
+  const exp = BigInt(intDigits.length - 1 - firstNonZero) + parsedExp;
+  return `${negative ? "-" : "+"}${sig}e${exp.toString()}`;
+}
+
+export function duplicateMatchKey(fieldType: string, value: string | boolean): string | null {
+  if (typeof value !== "string") return null;
+  if (fieldType === "text") return value;
+  if (fieldType === "number") return canonicalNumericKey(value);
+  return null;
+}
+
 export async function readExactMatches(
   db: DataSession,
   query: Record<string, unknown>,

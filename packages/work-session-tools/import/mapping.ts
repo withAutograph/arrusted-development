@@ -91,6 +91,7 @@ export type ImportMappingIssue = {
   column?: string;
   fieldId?: string;
   rawValue?: string;
+  effectiveDate?: string;
 };
 
 /**
@@ -558,6 +559,8 @@ export function applyImportMapping(input: {
             ? relationMapForRow.get(field.target_model)?.get(lookupFieldId)?.get(rawText)
             : undefined;
 
+        const issueEffectiveDate = input.mapping.effectiveStartColumn ? rowDate : undefined;
+        const dateSuffix = issueEffectiveDate ? ` as of ${issueEffectiveDate}` : "";
         if (!hit || hit === "missing") {
           issues.push({
             code: "unresolved_relation",
@@ -565,7 +568,8 @@ export function applyImportMapping(input: {
             column,
             fieldId,
             rawValue: rawText,
-            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: no visible record with ${lookupLabel} = "${rawText}"${rowEffectiveStart ? ` as of ${rowEffectiveStart}` : ""}.`,
+            ...(issueEffectiveDate ? { effectiveDate: issueEffectiveDate } : {}),
+            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: no visible record with ${lookupLabel} = "${rawText}"${dateSuffix}.`,
           });
           continue;
         }
@@ -576,7 +580,8 @@ export function applyImportMapping(input: {
             column,
             fieldId,
             rawValue: rawText,
-            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: multiple visible records have ${lookupLabel} = "${rawText}".`,
+            ...(issueEffectiveDate ? { effectiveDate: issueEffectiveDate } : {}),
+            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: multiple visible records have ${lookupLabel} = "${rawText}"${dateSuffix}.`,
           });
           continue;
         }
