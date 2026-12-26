@@ -60,7 +60,16 @@ export function readRowEffectiveStart(
   if (!Object.hasOwn(sourceRow, effectiveStartColumn)) return {};
   const rawCell = sourceRow[effectiveStartColumn];
   if (rawCell === undefined || rawCell === null) return {};
-  const rawText = typeof rawCell === "string" ? rawCell.trim() : String(rawCell).trim();
+  if (typeof rawCell !== "string") {
+    let invalidRaw: string;
+    try {
+      invalidRaw = JSON.stringify(rawCell) ?? String(rawCell);
+    } catch {
+      invalidRaw = String(rawCell);
+    }
+    return { invalidRaw };
+  }
+  const rawText = rawCell.trim();
   if (rawText === "") return {};
   if (!isValidIsoDate(rawText)) return { invalidRaw: rawText };
   return { effectiveStart: rawText };

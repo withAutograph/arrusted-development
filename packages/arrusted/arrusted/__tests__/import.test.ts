@@ -921,6 +921,40 @@ describe("arrusted/import/server previewMappedImport", () => {
         },
       ],
     });
+
+    for (const badValue of [[], [null], ["2024-03-15"]] as unknown[]) {
+      const noWriteCall = vi.fn(async () => []);
+      const noWriteCtx: DataContext = {
+        scope: { appId: "test", customerId: "acme" },
+        authorize: vi.fn(async () => {}),
+        transaction: async (fn) =>
+          fn({ actorId: "sync-bot", sourceKind: "human", call: noWriteCall }),
+      };
+      const arrayDate = await importRecords(datedDefinition, noWriteCtx, {
+        table: "contact",
+        source: "hr_export",
+        asOf: "2026-12-25",
+        records: [{ Name: "Ada", Email: "ada@acme.io", effective_date: badValue }],
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name", Email: "email" },
+          effectiveStartColumn: "effective_date",
+        },
+      });
+      expect(arrayDate).toMatchObject({
+        status: "needs_mapping",
+        rowNumbers: [1],
+        issues: [
+          {
+            code: "invalid_effective_start",
+            row: 1,
+            column: "effective_date",
+            fieldId: "$effectiveStart",
+          },
+        ],
+      });
+      expect(noWriteCall).not.toHaveBeenCalled();
+    }
   });
 
   it("rejects a configured effectiveStartColumn absent from every source row", async () => {
