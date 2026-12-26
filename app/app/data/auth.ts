@@ -12,7 +12,7 @@ export function isSignUpAllowed(): boolean {
   return process.env.APP_ALLOW_SIGN_UP === "true";
 }
 export function requiredEnv(name: string, fallback?: string) {
-  const value = process.env[name] ?? (fallback ? process.env[fallback] : undefined);
+  const value = process.env[name]?.trim() || (fallback ? process.env[fallback]?.trim() : undefined);
   if (!value) throw new Error(`Configure ${name} before starting the app.`);
   return value;
 }

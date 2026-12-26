@@ -1001,3 +1001,55 @@ manifest: #AppManifest & {
         "{diagnostic}"
     );
 }
+
+#[test]
+fn skill_cue_patterns_examples_compile() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let markdown =
+        fs::read_to_string(root.join(".agents/skills/add-section/references/cue-patterns.md"))
+            .expect("read cue-patterns.md");
+
+    let mut blocks = Vec::new();
+    let mut in_cue = false;
+    let mut current = String::new();
+    for line in markdown.lines() {
+        if !in_cue && line.trim() == "```cue" {
+            in_cue = true;
+            current.clear();
+        } else if in_cue && line.trim() == "```" {
+            in_cue = false;
+            blocks.push(current.clone());
+        } else if in_cue {
+            current.push_str(line);
+            current.push('\n');
+        }
+    }
+    assert!(
+        blocks.len() >= 5,
+        "expected at least 5 ```cue blocks in cue-patterns.md, found {}",
+        blocks.len()
+    );
+
+    for (index, block) in blocks.iter().enumerate() {
+        let trimmed = block.trim();
+        let source = if trimmed.starts_with("package schema") {
+            block.clone()
+        } else if trimmed.contains("kind: \"entity\"") || trimmed.contains("kind: \"lookup\"") {
+            format!(
+                "package schema\nmanifest: #AppManifest & {{\n\tapp_id: \"skill_check\"\n\tversion: \"v1\"\n\tmodels: [\n{block}\n\t]\n}}\n"
+            )
+        } else {
+            // Standalone field snippet.
+            format!(
+                "package schema\nmanifest: #AppManifest & {{\n\tapp_id: \"skill_check\"\n\tversion: \"v1\"\n\tmodels: [{{\n\t\tid: \"deal\"\n\t\tkind: \"entity\"\n\t\tlabel: \"Deal\"\n\t\tfields: [\n{block}\n\t\t]\n\t}}]\n}}\n"
+            )
+        };
+        let label = format!("cue-patterns-block-{index}");
+        let output = run_cue_fixture(&label, &source);
+        assert!(
+            output.status.success(),
+            "cue-patterns.md block {index} failed to compile:\n{block}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

@@ -63,12 +63,35 @@ pass its pending create as the relation and submit them together in one
 
 ## Pipeline board example
 
-Columns per `stage` option in order; each column shows its count and total
+Columns per `pipeline_stage` option in order; each column shows its count and total
 amount per currency; cards show deal name, company and owner; moving a card
 calls a server action that updates the stage, so both columns' counts and
 totals change; an owner filter sits above the board; opening a card goes to
-Deals in Canvas. Counts come from `countBy` on `stage`, not from counting in
+Deals in Canvas. Counts come from `countBy` on `pipeline_stage`, not from counting in
 the page.
+
+## Exposing a domain save as an MCP tool
+
+Use the packaged Canvas MCP route (`/<appId>/api/mcp`) for general table
+exploration, staging private workspace edits, draft inspection/revision, and
+interactive CSV imports. Add a **separate** app-owned route (for example
+`app/api/domain-mcp/route.ts`) when your app wants custom typed domain tools
+that share validation and save functions with custom pages.
+
+Install `@modelcontextprotocol/server` and `zod` (`bun add @modelcontextprotocol/server zod`),
+create a handler with `McpServer` and `createMcpHandler` from
+`@modelcontextprotocol/server`, verify the `Authorization: Bearer <token>`
+header via `identity.grant(token, "work_session")`, record an agent run using
+`createPostgresDataContext` from `arrusted/server` with
+`{ pool, appId, customerId: grant.organizationId, actorId: grant.actor.actorId, sourceKind: "agent", sourceRef: runId, verifyRelease, authorize }`,
+call the same shared save function your page uses, treat
+`ops.agentRuns.updateStatus({ runId, status: "completed" })` as best-effort
+after `ops.apply` (leaving failed attempts in `"recorded"` so retries with the
+same `requestKey` recover cleanly), and catch `KernelFailure` to return a
+readable `{ isError: true, content: [{ type: "text", text: error.message }] }`
+response. See the
+[domain MCP tool guide](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#expose-an-app-save-as-a-domain-mcp-tool)
+for the complete worked example.
 
 ## Check it
 

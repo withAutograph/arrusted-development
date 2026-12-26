@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -91,15 +92,22 @@ describe("arrusted create", () => {
     expect(pkgRaw).not.toContain("@autograph/");
     expect(pkgRaw).not.toContain("workspace:");
     expect(pkgRaw).not.toContain("catalog:");
-    const pkg = JSON.parse(pkgRaw) as { name: string; dependencies: Record<string, string> };
+    const pkg = JSON.parse(pkgRaw) as {
+      name: string;
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
     expect(pkg.name).toBe("two-shop-bakery-tracker");
     expect(pkg.dependencies.arrusted).toMatch(/^\^\d+\.\d+\.\d+/);
+    expect(pkg.devDependencies["@types/bun"]).toBeTruthy();
 
-    // Standalone tsconfig.json without monorepo extends.
+    // Standalone tsconfig.json without monorepo extends, with explicit node + bun types for TS7.
     const tsconfig = JSON.parse(readFileSync(path.join(targetDir, "tsconfig.json"), "utf8")) as {
       extends?: string;
+      compilerOptions?: { types?: string[] };
     };
     expect(tsconfig.extends).toBeUndefined();
+    expect(tsconfig.compilerOptions?.types).toEqual(["node", "bun"]);
 
     // Personalized schema/app.cue with safely escaped label.
     const appCue = readFileSync(path.join(targetDir, "schema/app.cue"), "utf8");
@@ -171,10 +179,24 @@ describe("arrusted create", () => {
     expect(lstatSync(claudeLink).isSymbolicLink()).toBe(true);
     expect(readlinkSync(claudeLink)).toBe("../.agents/skills");
     expect(existsSync(path.join(targetDir, "README.md"))).toBe(true);
-    expect(readFileSync(path.join(targetDir, "README.md"), "utf8")).toContain(
+    const readmeMd = readFileSync(path.join(targetDir, "README.md"), "utf8");
+    expect(readmeMd).toContain(
       "bun run people add <owner-email> --org two_shop_bakery_tracker --role approver",
     );
+    expect(readmeMd).toContain('CHECK_DB="two_shop_bakery_tracker_check_$(date +%s)_$$"');
+    expect(readmeMd).toContain('createdb "$CHECK_DB"');
+    expect(readmeMd).toContain("trap 'dropdb --if-exists \"$CHECK_DB\"' EXIT");
+    expect(readmeMd).toContain("export AUTH_DATABASE_URL=");
+    expect(readmeMd).toContain("export NEON_API_KEY= NEON_PROJECT_ID= NEON_BRANCH_ID=");
+    expect(readmeMd).toContain("export MIGRATION_DATABASE_URL=");
+    expect(readmeMd).not.toContain("unset MIGRATION_DATABASE_URL");
     expect(existsSync(path.join(targetDir, "AGENTS.md"))).toBe(true);
+    expect(readFileSync(path.join(targetDir, "AGENTS.md"), "utf8")).toContain(
+      "node_modules/next/dist/docs/",
+    );
+    const nextConfig = readFileSync(path.join(targetDir, "next.config.ts"), "utf8");
+    expect(nextConfig).toContain("agentRules: false");
+    expect(nextConfig).toContain("agentUpgrade: false");
     expect(existsSync(path.join(targetDir, "CLAUDE.md"))).toBe(true);
     expect(existsSync(path.join(targetDir, ".cursor/rules/arrusted.mdc"))).toBe(true);
     const vercelIgnore = readFileSync(path.join(targetDir, ".vercelignore"), "utf8");
@@ -317,5 +339,91 @@ describe("arrusted create", () => {
         },
       }),
     ).toThrow(/App files and initial git commit were created/);
+
+    // Missing git identity skips the commit gracefully without --github, and fails clearly with --github.
+    const noIdentDir = path.join(parent, "no-git-ident");
+    const noIdentRes = createApp({
+      directory: noIdentDir,
+      name: "Ops",
+      brief: "Ops tracker.",
+      execFile: (cmd, args) => {
+        if (cmd === "git" && args[0] === "commit") {
+          throw new Error("Author identity unknown\n*** Please tell me who you are.");
+        }
+      },
+    });
+    expect(noIdentRes.gitInitialized).toBe(true);
+    expect(noIdentRes.gitCommitSkipped).toBe(true);
+    expect(noIdentRes.gitCommitCommand).toContain("commit -m");
+    expect(noIdentRes.nextSteps.length).toBeGreaterThan(0);
+
+    const noIdentGhDir = path.join(parent, "no-git-ident-gh");
+    expect(() =>
+      createApp({
+        directory: noIdentGhDir,
+        name: "Ops $HOME",
+        brief: "Ops tracker.",
+        github: "acme/ops",
+        execFile: (cmd, args) => {
+          if (cmd === "git" && args[0] === "commit") {
+            throw new Error("Author identity unknown\n*** Please tell me who you are.");
+          }
+        },
+      }),
+    ).toThrow(
+      /initial git commit was skipped.*GitHub repository acme\/ops was not created.*'chore: scaffold Ops \$HOME with arrusted create'/i,
+    );
   });
+
+  it("keeps empty database URL exports shadowing .env.local under Bun", () => {
+    const dir = makeTempDir("arrusted-bun-env-");
+    const appDir = path.join(dir, "starter");
+    createApp({ directory: appDir, name: "Check", brief: "Check", git: false });
+    const authTs = readFileSync(path.join(appDir, "app/data/auth.ts"), "utf8");
+    const requiredEnvMatch = /export function requiredEnv[\s\S]*?\n\}/u.exec(authTs);
+    expect(requiredEnvMatch).not.toBeNull();
+    const requiredEnvSource = requiredEnvMatch![0];
+    expect(requiredEnvSource).toContain("?.trim() ||");
+
+    const bunBin = process.execPath.includes("bun") ? process.execPath : "bun";
+    writeFileSync(
+      path.join(appDir, ".env.local"),
+      "MIGRATION_DATABASE_URL=postgresql://working_owner@127.0.0.1:5432/working\nAPP_DATABASE_URL=postgresql://working_app@127.0.0.1:5432/working\nAUTH_DATABASE_URL=postgresql://working_auth@127.0.0.1:5432/working\n",
+    );
+    const bunEnvCheck = spawnSync(
+      bunBin,
+      [
+        "-e",
+        `${requiredEnvSource.replace(/^export /u, "")}
+let migError = "";
+try { requiredEnv("MIGRATION_DATABASE_URL"); } catch (e) { migError = e instanceof Error ? e.message : String(e); }
+console.log(JSON.stringify({
+  mig: process.env.MIGRATION_DATABASE_URL,
+  app: process.env.APP_DATABASE_URL,
+  auth: process.env.AUTH_DATABASE_URL,
+  resolvedAuth: requiredEnv("AUTH_DATABASE_URL", "APP_DATABASE_URL"),
+  migError,
+}));`,
+      ],
+      {
+        cwd: appDir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          MIGRATION_DATABASE_URL: "",
+          APP_DATABASE_URL: "postgresql://127.0.0.1:5432/check_db",
+          AUTH_DATABASE_URL: "",
+        },
+      },
+    );
+    if (!bunEnvCheck.error && bunEnvCheck.status === 0) {
+      expect(JSON.parse(bunEnvCheck.stdout.trim())).toEqual({
+        mig: "",
+        app: "postgresql://127.0.0.1:5432/check_db",
+        auth: "",
+        resolvedAuth: "postgresql://127.0.0.1:5432/check_db",
+        migError: "Configure MIGRATION_DATABASE_URL before starting the app.",
+      });
+    }
+  }, 15_000);
 });

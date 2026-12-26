@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -40,6 +40,8 @@ export type CreateAppResult = {
   github?: string;
   deploy: boolean;
   gitInitialized: boolean;
+  gitCommitSkipped?: boolean;
+  gitCommitCommand?: string;
   githubCreated: boolean;
   nextSteps: string[];
 };
@@ -95,7 +97,7 @@ function readPackageVersion(): string {
       if (parsed.version) return parsed.version;
     }
   }
-  return "0.3.0";
+  return "0.3.1";
 }
 
 function resolveStarterSources(explicitStarterDir?: string): {
@@ -127,10 +129,35 @@ function resolveStarterSources(explicitStarterDir?: string): {
 }
 
 function defaultExecFile(command: string, args: string[], options: { cwd: string }): void {
-  execFileSync(command, args, {
+  const res = spawnSync(command, args, {
     cwd: options.cwd,
-    stdio: "inherit",
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  if (res.status === 0 && !res.error) {
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+    return;
+  }
+  const detail = (
+    res.stderr ||
+    res.stdout ||
+    res.error?.message ||
+    `${command} exited with status ${res.status}`
+  ).trim();
+  throw new Error(detail);
+}
+
+function isMissingGitIdentityError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /author identity unknown|please tell me who you are|unable to auto-detect email address|empty ident name/iu.test(
+    message,
+  );
+}
+
+function shellQuoteArg(value: string): string {
+  if (/^[a-zA-Z0-9._/@:-]+$/u.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function buildStarterPackageJson(packageName: string, arrustedRange: string): string {
@@ -163,6 +190,7 @@ function buildStarterPackageJson(packageName: string, arrustedRange: string): st
     },
     devDependencies: {
       "@tailwindcss/postcss": "^4.3.5",
+      "@types/bun": "^1.3.14",
       "@types/node": "^26.6.12",
       "@types/pg": "^8.23.1",
       "@types/react": "^19.3.3",
@@ -180,6 +208,7 @@ function buildStarterTsConfig(): string {
     compilerOptions: {
       target: "ES2022",
       lib: ["dom", "dom.iterable", "esnext"],
+      types: ["node", "bun"],
       allowJs: false,
       skipLibCheck: true,
       strict: true,
@@ -278,6 +307,7 @@ function buildAgentsMd(name: string): string {
     "   - **Add tables, fields, or pages:** `.agents/skills/add-section/SKILL.md`",
     "   - **Add saved CSV mappings or external syncs:** `.agents/skills/add-integration/SKILL.md`",
     "   - **Deploy to Vercel + Neon or undo a migration:** `.agents/skills/deploy/SKILL.md`",
+    "3. For version-matched Next.js framework documentation, read `node_modules/next/dist/docs/` after `bun install`.",
     "",
     "## Non-negotiable safety rules",
     "",
@@ -385,6 +415,30 @@ function buildStarterReadme(name: string, appId: string): string {
     "After signing in, choose Note from Overview. Open **Add records or import CSV**, enter a record, choose **Save as**, and preview before saving.",
     "",
     'For a new app, replace the sample models and their authorization grants in `schema/app.cue` before the first migration and run `bun run compile && bun run check`. In `app/data/canvas.ts`, map your schema role IDs to Canvas access in `canvasAccessByRole`. For example, `crm_user: "approver"` gives that role approval controls. `APP_KERNEL_ROLE` sets the default assignment only. Overview, Tables, Explore, and record entry use the compiled schema. Customize Explore in `app/(sections)/explore/page.tsx` or remove that directory and its link in `app/workspace/section-shell.tsx`. See `app/(sections)/overview/page.tsx` for a custom page and `.agents/skills/add-section/references/add-page.md` for guidance on building your own.',
+    "",
+    "## Check writes against a throwaway database",
+    "",
+    "To exercise your app's own writes without touching your working database, create a unique throwaway database on the same server (reusing your app runtime login) and run the entire rehearsal in one guarded subshell:",
+    "",
+    "```sh",
+    "(",
+    "  set -eu",
+    `  CHECK_DB="${appId.slice(0, 36)}_check_$(date +%s)_$$"`,
+    '  createdb "$CHECK_DB"',
+    `  trap 'dropdb --if-exists "$CHECK_DB"' EXIT`,
+    "  trap 'exit 130' INT TERM",
+    '  export MIGRATION_DATABASE_URL="postgresql://.../$CHECK_DB"',
+    '  export APP_DATABASE_URL="postgresql://.../$CHECK_DB"',
+    "  export AUTH_DATABASE_URL=",
+    "  export NEON_API_KEY= NEON_PROJECT_ID= NEON_BRANCH_ID=",
+    "  bun run migrate",
+    `  bun run people add tester@example.com --org ${appId} --role approver`,
+    "  export MIGRATION_DATABASE_URL= # empty export keeps .env.local from reloading",
+    "  bun run dev # or run your write/action check inside this subshell",
+    ")",
+    "```",
+    "",
+    `Because \`set -eu\` runs \`createdb "$CHECK_DB"\` before registering the \`EXIT\` cleanup trap or running writes, a failed \`createdb\` aborts immediately without touching or dropping any pre-existing database. Keeping the rehearsal inside one subshell preserves \`APP_DATABASE_URL\`, \`AUTH_DATABASE_URL=\`, and cleared Neon settings across \`migrate\`, \`people add\`, and your app or write-check commands so \`.env.local\` cannot redirect later writes to your working database (if you use a dedicated auth login, export \`AUTH_DATABASE_URL\` pointed at \`$CHECK_DB\` instead). Clearing \`export MIGRATION_DATABASE_URL=\` after \`migrate\` (rather than \`unset\`) keeps Bun and Next.js from reloading any URL from \`.env.local\`. \`people add\` includes the database name and hash in the \`.local/credentials/\` filename, so your working database's password file is preserved.`,
     "",
     "## Agent workflows",
     "",
@@ -569,22 +623,43 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
   );
 
   const exec = options.execFile ?? defaultExecFile;
+  const relDir = path.relative(process.cwd(), targetDir) || ".";
   let gitInitialized = false;
+  let gitCommitSkipped = false;
+  let gitCommitCommand: string | undefined;
   let githubCreated = false;
 
   if (git) {
     try {
       exec("git", ["init"], { cwd: targetDir });
       exec("git", ["add", "-A"], { cwd: targetDir });
-      exec("git", ["commit", "-m", `chore: scaffold ${name} with arrusted create`], {
-        cwd: targetDir,
-      });
-      gitInitialized = true;
     } catch (error: unknown) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(
         `App files were created in ${targetDir}, but git initialization/commit failed (${detail}). Configure git user.name/user.email if needed, then run git add/commit inside ${shellQuotePath(targetDir)}.`,
       );
+    }
+
+    const commitMsg = `chore: scaffold ${name} with arrusted create`;
+    try {
+      exec("git", ["commit", "-m", commitMsg], { cwd: targetDir });
+      gitInitialized = true;
+    } catch (error: unknown) {
+      if (isMissingGitIdentityError(error)) {
+        if (github) {
+          throw new Error(
+            `App files were created and staged in ${targetDir}, but the initial git commit was skipped because git user.name/user.email is not configured, so GitHub repository ${github} was not created. Configure git user.name and user.email, then run git commit -m ${shellQuoteArg(commitMsg)} and gh repo create ${shellQuoteArg(github)} --private --source=. --remote=origin --push inside ${shellQuotePath(targetDir)}.`,
+          );
+        }
+        gitInitialized = true;
+        gitCommitSkipped = true;
+        gitCommitCommand = `git -C ${shellQuotePath(relDir)} commit -m ${shellQuoteArg(commitMsg)}`;
+      } else {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `App files were created in ${targetDir}, but git initialization/commit failed (${detail}). Configure git user.name/user.email if needed, then run git add/commit inside ${shellQuotePath(targetDir)}.`,
+        );
+      }
     }
 
     if (github) {
@@ -606,7 +681,6 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
     }
   }
 
-  const relDir = path.relative(process.cwd(), targetDir) || ".";
   const nextSteps = [
     `cd ${shellQuotePath(relDir)}`,
     "bun install",
@@ -622,6 +696,7 @@ export function createApp(options: CreateAppOptions): CreateAppResult {
     ...(github ? { github } : {}),
     deploy,
     gitInitialized,
+    ...(gitCommitSkipped ? { gitCommitSkipped: true, gitCommitCommand } : {}),
     githubCreated,
     nextSteps,
   };
@@ -752,6 +827,14 @@ export async function runCreateCli(argv: string[]): Promise<void> {
   });
 
   console.log(`\nCreated ${result.name} in ${result.directory}`);
+  if (result.gitCommitSkipped) {
+    console.log(
+      "\nInitial git commit was skipped because git user.name/user.email is not configured. Configure git identity and run:",
+    );
+    if (result.gitCommitCommand) {
+      console.log(`  ${result.gitCommitCommand}`);
+    }
+  }
   if (result.githubCreated && result.github) {
     console.log(`Pushed private repository: https://github.com/${result.github}`);
   }

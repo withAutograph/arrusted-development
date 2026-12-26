@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { compileSchema } from "../../../generated-app-runtime/compile-schema";
 import { runCoreCli } from "../src/cli";
+import { normalizeKernelRole } from "../src/migrate";
 
 vi.mock("../../../generated-app-runtime/compile-schema", () => ({ compileSchema: vi.fn() }));
 
@@ -138,4 +139,55 @@ test("a failed compile retains its error without a policy warning", async () => 
   await expect(runCoreCli(["compile"])).rejects.toBe(error);
   expect(info).not.toHaveBeenCalled();
   expect(warning).not.toHaveBeenCalled();
+});
+
+test("infers sole declared authorization role when APP_KERNEL_ROLE is unset", async () => {
+  const singleRoleArtifact = {
+    schema: identity,
+    extras: { authorization_policy: { roles: [{ id: "approver", label: "Approver" }] } },
+  } as unknown as Parameters<typeof normalizeKernelRole>[1];
+  expect(normalizeKernelRole(undefined, singleRoleArtifact, true)).toBe("approver");
+  expect(normalizeKernelRole("approver", singleRoleArtifact, true)).toBe("approver");
+  expect(() => normalizeKernelRole("other", singleRoleArtifact, true)).toThrow(/other/);
+
+  const multiRoleArtifact = {
+    schema: identity,
+    extras: {
+      authorization_policy: {
+        roles: [
+          { id: "viewer", label: "Viewer" },
+          { id: "approver", label: "Approver" },
+        ],
+      },
+    },
+  } as unknown as Parameters<typeof normalizeKernelRole>[1];
+  expect(() => normalizeKernelRole(undefined, multiRoleArtifact, true)).toThrow(/member/);
+  expect(normalizeKernelRole("approver", multiRoleArtifact, true)).toBe("approver");
+
+  await successfulCompile(
+    JSON.stringify({
+      schema: identity,
+      extras: {
+        authorization_policy: {
+          roles: [{ id: "approver" }],
+          grants: [],
+        },
+      },
+    }),
+  );
+});
+
+test("warns on multi-role APP_KERNEL_ROLE mismatch during compile", async () => {
+  await successfulCompile(
+    JSON.stringify({
+      schema: identity,
+      extras: {
+        authorization_policy: {
+          roles: [{ id: "viewer" }, { id: "approver" }],
+          grants: [],
+        },
+      },
+    }),
+    "Warning: Declared authorization.roles does not include 'member'. Set APP_KERNEL_ROLE to one of [viewer, approver] before running arrusted migrate.",
+  );
 });

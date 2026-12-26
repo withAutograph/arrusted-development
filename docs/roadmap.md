@@ -6,11 +6,13 @@
 
 ---
 
-## Current State (`0.3.0` Published)
+## Current State (`0.3.0` Published, `0.3.1` In Repository)
 
-See the [quick start](../README.md#quick-start) to create an app and the
-[changelog](../CHANGELOG.md) for changes since `0.2.1`. The completed items
-below record what each change delivered at the time. Use the
+The repository packages are versioned `0.3.1` and have not been published yet.
+Changes since `0.3.0` are listed under 0.3.1 in the [changelog](../CHANGELOG.md).
+See the [quick start](../README.md#quick-start) to create an app with `0.3.0`
+or the [source setup](../README.md#working-from-source) to run from this checkout.
+The completed items below record what each change delivered at the time. Use the
 [contracts](contracts.md) for current behavior, including agent permissions.
 
 - **Published on npm (`latest`, Sigstore provenance via OIDC Trusted Publishing):**

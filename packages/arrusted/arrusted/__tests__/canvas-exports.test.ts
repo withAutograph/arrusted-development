@@ -1,6 +1,17 @@
 // @vitest-environment jsdom
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/postcss";
 import postcss from "postcss";
@@ -11,7 +22,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as auth from "../src/auth/index";
 import * as authAgent from "../src/auth/agent";
 import { connectionTarget } from "../src/migrate";
-import { classifySubprocessDiagnostic } from "../src/restore-points";
+import {
+  PgDumpRestorePoints,
+  classifySubprocessDiagnostic,
+  discoverAvailablePostgresClientMajors,
+  parsePostgresClientMajor,
+  resolvePostgresClientBinary,
+  restoreTarget,
+  sanitizeRestorePreamble,
+} from "../src/restore-points";
 import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
 import * as canvasChartsAdvanced from "../src/canvas/charts-advanced";
@@ -164,6 +183,427 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       expect(classifySubprocessDiagnostic(`psql:-:1: ERROR:  ${guard}\nCONTEXT: PL/pgSQL`)).toBe(
         guard,
       );
+    }
+  });
+
+  it("auto-selects an exact matching PostgreSQL client major version when PATH client differs", () => {
+    expect(parsePostgresClientMajor("pg_dump (PostgreSQL) 17.5 (Homebrew)")).toBe(17);
+    expect(parsePostgresClientMajor("pg_restore (PostgreSQL) 14.12")).toBe(14);
+    expect(parsePostgresClientMajor("psql (PostgreSQL) 16.4")).toBe(16);
+    expect(parsePostgresClientMajor("custom wrapper v1")).toBeUndefined();
+
+    // Older client on PATH falls back to versioned Homebrew keg-only binary matching serverMajor.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "pg_dump (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Newer client on PATH (e.g. PG 17 against PG 16) also falls back to exact matching major.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "pg_dump (PostgreSQL) 17.4" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Unparseable wrapper on PATH is rejected when serverMajor is known.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "custom wrapper v1" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Matching client on PATH or custom shim is kept as-is.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 17, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@17/bin"],
+        probeVersion: (bin) =>
+          bin === "pg_dump"
+            ? { ok: true, stdout: "pg_dump (PostgreSQL) 17.4" }
+            : { ok: false, stdout: "" },
+      }),
+    ).toBe("pg_dump");
+
+    // Does not silently upgrade to a newer major (17.5) when exact serverMajor (16) is absent.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@16/bin",
+          "/opt/homebrew/opt/postgresql@17/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "pg_dump (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 17.5" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("pg_dump");
+
+    // With allowNewer (for reading/restoring existing archives), exact 16 wins over 17.
+    expect(
+      resolvePostgresClientBinary("pg_restore", 16, {
+        allowNewer: true,
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@17/bin",
+          "/opt/homebrew/opt/postgresql@16/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "pg_restore") return { ok: true, stdout: "pg_restore (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 17.5" };
+          }
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_restore");
+
+    // With allowNewer, falls back to 17 when exact 16 is absent.
+    expect(
+      resolvePostgresClientBinary("pg_restore", 16, {
+        allowNewer: true,
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@16/bin",
+          "/opt/homebrew/opt/postgresql@17/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "pg_restore") return { ok: true, stdout: "pg_restore (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 17.5" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@17/bin/pg_restore");
+
+    // When effectiveClientMajor is 17, selects 17 even if 16 is on PATH.
+    expect(
+      resolvePostgresClientBinary("psql", 17, {
+        allowNewer: true,
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@16/bin",
+          "/opt/homebrew/opt/postgresql@17/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "psql") return { ok: true, stdout: "psql (PostgreSQL) 16.6" };
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/psql") {
+            return { ok: true, stdout: "psql (PostgreSQL) 17.5" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@17/bin/psql");
+
+    // Enumerates all PATH directories even when a newer major precedes the exact match.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        pathEnv: `/custom/pg17/bin${path.delimiter}/custom/pg16/bin`,
+        candidateDirs: [],
+        probeVersion: (bin) => {
+          if (bin === "/custom/pg17/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 17.5" };
+          }
+          if (bin === "/custom/pg16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/custom/pg16/bin/pg_dump");
+
+    // Enumerates newer archive readers later on PATH for legacy restore fallback.
+    expect(
+      discoverAvailablePostgresClientMajors("pg_restore", 16, {
+        pathEnv: `/custom/pg16/bin${path.delimiter}/custom/pg18/bin`,
+        candidateDirs: [],
+        probeVersion: (bin) => {
+          if (bin === "/custom/pg16/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 16.6" };
+          }
+          if (bin === "/custom/pg18/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 18.1" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toEqual([16, 18]);
+  });
+
+  it("strips SET transaction_timeout = 0 from <Init> preamble on PG <17 without touching COPY data", () => {
+    const sample = [
+      "-- PostgreSQL database dump",
+      "SET statement_timeout = 0;",
+      "SET transaction_timeout = 0;",
+      "SELECT pg_catalog.set_config('search_path', '', false);",
+      "COPY public.notes FROM stdin;",
+      "SET transaction_timeout = 0;",
+      "\\.",
+      "",
+    ].join("\n");
+
+    const cleaned16 = sanitizeRestorePreamble(sample, 16);
+    expect(cleaned16).toContain("SET statement_timeout = 0;\n");
+    expect(cleaned16).toContain("SELECT pg_catalog.set_config('search_path', '', false);\n");
+    expect(cleaned16.indexOf("SET transaction_timeout = 0;")).toBeGreaterThan(
+      cleaned16.indexOf("COPY public.notes FROM stdin;"),
+    );
+    expect(sanitizeRestorePreamble(sample, 17)).toBe(sample);
+    expect(sanitizeRestorePreamble(sample, undefined)).toBe(sample);
+  });
+
+  it("requires exact-major client for create() while restoring 0.3.0 newer-major archives on PG 16", async () => {
+    const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), "arrusted-pg-compat-")));
+    const origPath = process.env.PATH;
+    try {
+      const pg16Bin = path.join(tmp, "pg16/bin");
+      const pg17Bin = path.join(tmp, "pg17/bin");
+      const pg18Bin = path.join(tmp, "pg18/bin");
+      const restoreDir = path.join(tmp, "restore-points");
+      const callsLog = path.join(tmp, "calls.log");
+      const capturedObjects = path.join(tmp, "captured-objects.sql");
+      mkdirSync(pg16Bin, { recursive: true });
+      mkdirSync(pg17Bin, { recursive: true });
+      mkdirSync(pg18Bin, { recursive: true });
+
+      const writeShim = (dir: string, name: string, body: string) => {
+        const file = path.join(dir, name);
+        writeFileSync(file, `#!/bin/sh\nPATH="/usr/bin:/bin"\n${body}\n`);
+        chmodSync(file, 0o755);
+      };
+
+      writeShim(
+        pg16Bin,
+        "psql",
+        'if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) 16.6"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        pg16Bin,
+        "pg_dump",
+        'if [ "$1" = "--version" ]; then echo "pg_dump (PostgreSQL) 16.6"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        pg16Bin,
+        "pg_restore",
+        `if [ "$1" = "--version" ]; then echo "pg_restore (PostgreSQL) 16.6"; exit 0; fi
+echo "pg_restore16:$*" >> ${JSON.stringify(callsLog)}
+echo "pg_restore: error: unsupported version (1.17) in file header" >&2
+exit 1`,
+      );
+
+      writeShim(
+        pg17Bin,
+        "psql",
+        'if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) 17.5"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        pg17Bin,
+        "pg_dump",
+        'if [ "$1" = "--version" ]; then echo "pg_dump (PostgreSQL) 17.5"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        pg17Bin,
+        "pg_restore",
+        `if [ "$1" = "--version" ]; then echo "pg_restore (PostgreSQL) 17.5"; exit 0; fi
+echo "pg_restore17:$*" >> ${JSON.stringify(callsLog)}
+echo "pg_restore: error: unsupported version (1.17) in file header" >&2
+exit 1`,
+      );
+
+      writeShim(
+        pg18Bin,
+        "psql",
+        `if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) 18.1"; exit 0; fi
+echo "psql18:$*" >> ${JSON.stringify(callsLog)}
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "--output" ]; then printf '[]' > "$arg"; fi
+  if [ "$prev" = "--file" ] && [ "$(basename "$arg")" = "objects.sql" ]; then cp "$arg" ${JSON.stringify(capturedObjects)}; fi
+  prev="$arg"
+done
+exit 0`,
+      );
+      writeShim(
+        pg18Bin,
+        "pg_dump",
+        'if [ "$1" = "--version" ]; then echo "pg_dump (PostgreSQL) 18.1"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        pg18Bin,
+        "pg_restore",
+        `if [ "$1" = "--version" ]; then echo "pg_restore (PostgreSQL) 18.1"; exit 0; fi
+echo "pg_restore18:$*" >> ${JSON.stringify(callsLog)}
+mode="extract"
+out=""
+prev=""
+for arg in "$@"; do
+  if [ "$arg" = "--list" ]; then mode="list"; fi
+  if [ "$prev" = "--file" ]; then out="$arg"; fi
+  prev="$arg"
+done
+if [ "$mode" = "list" ]; then
+  printf ';     Dumped by pg_dump version: 18.1\\n1; 1259 1000 TABLE public notes owner\\n' > "$out"
+else
+  cat > "$out" <<'EOF'
+-- PostgreSQL database dump
+SET statement_timeout = 0;
+SET transaction_timeout = 0;
+SELECT pg_catalog.set_config('search_path', '', false);
+COPY public.notes FROM stdin;
+SET transaction_timeout = 0;
+\\.
+EOF
+fi
+exit 0`,
+      );
+
+      const databaseUrl = "postgresql://owner:secret@127.0.0.1:5432/app";
+
+      // New create() dumps refuse a PG 17 client when serverMajor is 16.
+      process.env.PATH = pg17Bin;
+      const createAdapter = new PgDumpRestorePoints({
+        directory: restoreDir,
+        serverMajor: 16,
+        candidateDirs: [pg17Bin],
+      });
+      await expect(createAdapter.create({ databaseUrl, id: "new-dump" })).rejects.toThrow(
+        /psql major version \(17\) does not match PostgreSQL server major version \(16\)/,
+      );
+
+      // Partial PG 16 installation (matching psql/pg_dump but missing or wrong-major pg_restore)
+      // fails up front before creating a restore point.
+      const partial16Bin = path.join(tmp, "partial16/bin");
+      mkdirSync(partial16Bin, { recursive: true });
+      writeShim(
+        partial16Bin,
+        "psql",
+        'if [ "$1" = "--version" ]; then echo "psql (PostgreSQL) 16.6"; exit 0; fi\nexit 0',
+      );
+      writeShim(
+        partial16Bin,
+        "pg_dump",
+        'if [ "$1" = "--version" ]; then echo "pg_dump (PostgreSQL) 16.6"; exit 0; fi\nexit 0',
+      );
+      const partialAdapter = new PgDumpRestorePoints({
+        directory: restoreDir,
+        serverMajor: 16,
+        candidateDirs: [partial16Bin],
+      });
+      process.env.PATH = pg17Bin;
+      await expect(partialAdapter.create({ databaseUrl, id: "partial-mismatch" })).rejects.toThrow(
+        /pg_restore major version \(17\) does not match PostgreSQL server major version \(16\)/,
+      );
+      process.env.PATH = "";
+      await expect(partialAdapter.create({ databaseUrl, id: "partial-missing" })).rejects.toThrow(
+        /Could not start pg_restore/,
+      );
+
+      // Unparseable client --version fails closed when serverMajor is known.
+      const wrapperBin = path.join(tmp, "wrapper/bin");
+      mkdirSync(wrapperBin, { recursive: true });
+      writeShim(wrapperBin, "psql", 'echo "custom wrapper v1"\nexit 0');
+      process.env.PATH = wrapperBin;
+      const wrapperAdapter = new PgDumpRestorePoints({
+        directory: restoreDir,
+        serverMajor: 16,
+        candidateDirs: [wrapperBin],
+      });
+      await expect(wrapperAdapter.create({ databaseUrl, id: "wrapper-dump" })).rejects.toThrow(
+        /Could not determine psql major version/,
+      );
+
+      // Unreachable PostgreSQL server fails closed instead of bypassing exact-major checks.
+      process.env.PATH = pg17Bin;
+      const unreachableAdapter = new PgDumpRestorePoints({
+        directory: restoreDir,
+        candidateDirs: [pg17Bin],
+      });
+      await expect(
+        unreachableAdapter.create({
+          databaseUrl: "postgresql://owner:secret@127.0.0.1:1/app?connect_timeout=1",
+          id: "unreachable-dump",
+        }),
+      ).rejects.toThrow(
+        /Could not determine PostgreSQL server major version before creating restore point/,
+      );
+
+      // Custom PATH ordering: pg17 before pg16 still resolves pg16 for create() without candidateDirs.
+      process.env.PATH = `${pg17Bin}${path.delimiter}${pg16Bin}`;
+      const createAdapterPathOrder = new PgDumpRestorePoints({
+        directory: restoreDir,
+        serverMajor: 16,
+        candidateDirs: [],
+      });
+      await expect(
+        createAdapterPathOrder.create({ databaseUrl, id: "path-order-create" }),
+      ).resolves.toMatchObject({ kind: "pg_dump", id: "path-order-create" });
+
+      // Existing 0.3.0 archive created by pg_dump 18 against PG 16 tries successive available
+      // majors (16 -> 17 -> 18) discovered directly from custom PATH entries, pairs with psql 18,
+      // strips SET transaction_timeout = 0; from the preamble, and preserves COPY body.
+      process.env.PATH = `${pg16Bin}${path.delimiter}${pg17Bin}${path.delimiter}${pg18Bin}`;
+      const archiveDir = path.join(restoreDir, "legacy-030");
+      const archivePath = path.join(archiveDir, "public.dump");
+      mkdirSync(archiveDir, { recursive: true });
+      const archiveBytes = Buffer.from("synthetic-030-archive");
+      writeFileSync(archivePath, archiveBytes);
+      const sha256 = createHash("sha256").update(archiveBytes).digest("hex");
+
+      const restoreAdapter = new PgDumpRestorePoints({
+        directory: restoreDir,
+        serverMajor: 16,
+        candidateDirs: [],
+      });
+      await restoreAdapter.restore({
+        databaseUrl,
+        point: {
+          kind: "pg_dump",
+          id: "legacy-030",
+          target: restoreTarget(databaseUrl),
+          path: archivePath,
+          sha256,
+        },
+      });
+
+      const calls = readFileSync(callsLog, "utf8");
+      expect(calls).toContain("pg_restore16:--list");
+      expect(calls).toContain("pg_restore17:--list");
+      expect(calls).toContain("pg_restore18:--list");
+      expect(calls).toContain("psql18:");
+
+      const sqlSent = readFileSync(capturedObjects, "utf8");
+      expect(sqlSent).not.toMatch(
+        /SET transaction_timeout = 0;[\s\S]*SELECT pg_catalog\.set_config/,
+      );
+      expect(sqlSent).toContain("COPY public.notes FROM stdin;\nSET transaction_timeout = 0;\n");
+    } finally {
+      if (origPath === undefined) delete process.env.PATH;
+      else process.env.PATH = origPath;
+      rmSync(tmp, { recursive: true, force: true });
     }
   });
 
