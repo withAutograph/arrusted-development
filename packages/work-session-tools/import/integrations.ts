@@ -4,6 +4,7 @@ import { applyRecordImport, ImportVersionUnavailable } from "../records";
 import {
   editableImportFields,
   ImportRowError,
+  isValidIsoDate,
   uuidPattern,
   type ImportMapping,
   type ImportMappingIssue,
@@ -64,12 +65,6 @@ export type ImportRecordsResult = ImportRecordsImported | ImportRecordsNeedsMapp
 
 const maxImportPayloadBytes = 768 * 1024;
 
-function isValidIsoDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -93,7 +88,11 @@ function findUnmappedColumns(
   for (let idx = 0; idx < records.length; idx++) {
     const record = records[idx]!;
     for (const key of Object.keys(record)) {
-      if (Object.hasOwn(knownColumns, key)) continue;
+      if (
+        Object.hasOwn(knownColumns, key) ||
+        (Boolean(mapping.effectiveStartColumn) && key === mapping.effectiveStartColumn)
+      )
+        continue;
       if (cellToTrimmedString(record[key]) !== "") {
         unmapped.add(key);
         rowNumbers.add(idx + 1);
@@ -121,6 +120,12 @@ function findMissingColumnAndMatchDrift(
     if (typeof fieldId === "string" && fieldId && !columnsByFieldId.has(fieldId)) {
       columnsByFieldId.set(fieldId, col);
     }
+  }
+
+  if (mapping.effectiveStartColumn && !presentHeaders.has(mapping.effectiveStartColumn)) {
+    reasons.push(
+      `Mapped effective date column "${mapping.effectiveStartColumn}" is missing from the incoming batch.`,
+    );
   }
 
   if (mapping.matchBy) {
@@ -214,6 +219,12 @@ export async function importRecords(
   }
   if (input.mapping.matchBy !== undefined && typeof input.mapping.matchBy !== "string") {
     throw new WorkSessionToolInputError("Invalid matchBy field.");
+  }
+  if (
+    input.mapping.effectiveStartColumn !== undefined &&
+    typeof input.mapping.effectiveStartColumn !== "string"
+  ) {
+    throw new WorkSessionToolInputError("Invalid effectiveStartColumn.");
   }
   const model = definition.models.find((candidate) => candidate.id === input.table);
   if (!model) {

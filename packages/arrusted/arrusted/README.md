@@ -421,7 +421,7 @@ time. See the [scope list](https://github.com/withAutograph/arrusted-development
 | `arrusted/currency/server` | Exchange-rate storage (`createCurrencyRateStore`) |
 | `arrusted/import` | Universal CSV parsing, `ImportMapping`, `suggestImportMapping`, `applyImportMapping`, and opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`, `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`, `INTEGRATION_MODELS_CUE_TEMPLATE`) |
 | `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
-| `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
+| `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, optional per-row `effectiveStartColumn` (dual-use domain dates like `hire_date` or standalone date columns), preloaded MCP App / drift sources, and opt-in saved mappings |
 
 ## Opt-In Capabilities
 
@@ -611,10 +611,13 @@ retains the old revision, while a conflicting payload fails with
 
 We recommend 500 source records per submission. Larger imports can
 continue together and may take longer or time out. The CSV parser allows up
-to 512 KiB and 10,000 data rows. Prepared imports must fit within 768 KiB,
+to 512 KiB and 10,000 data rows. Prepared imports must fit within 768 KiB
+(re-checked during preview after `recordId` and `ifVersion` are populated),
 and generated client writes must fit within a 1 MiB serialized request.
-See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
-for the measured difference between text and numeric match keys.
+Preview batches both unique `text` and plain-decimal unique `number` match
+keys (grouped per distinct effective date when `effectiveStartColumn` or
+`RecordImportRow.effectiveStart` is set). See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
+for matching details and `0.4` deferrals.
 
 ## Seeds, advisory rules and timeouts
 

@@ -7,6 +7,12 @@ export type ImportMapping = {
   model: string;
   /** Source CSV header -> target field id ("" or omitted = ignored). */
   columns: Record<string, string>;
+  /**
+   * Optional source CSV header supplying per-row `$effectiveStart` (`YYYY-MM-DD`);
+   * blank cells fall back to batch `asOf`. Can reference a column also mapped in
+   * `columns` (e.g. `hire_date`) or an unmapped date column.
+   */
+  effectiveStartColumn?: string;
   /** User-chosen enum overrides only: fieldId -> { rawSourceValue -> optionId }. */
   enumValues?: Record<string, Record<string, string>>;
   /** Per-relation lookup field: scalar relation fieldId -> target model `text` field id. */
@@ -14,6 +20,51 @@ export type ImportMapping = {
   /** Optional `is_unique: true` field id for upsert matching. Defaults to undefined (create-only). */
   matchBy?: string;
 };
+
+export function isValidIsoDate(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/u.test(value) ||
+    value.startsWith("0000-")
+  ) {
+    return false;
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+export function missingEffectiveStartColumnIssue(
+  rows: readonly Record<string, unknown>[],
+  effectiveStartColumn: string | undefined,
+): ImportMappingIssue | undefined {
+  if (
+    effectiveStartColumn &&
+    rows.length > 0 &&
+    !rows.some((row) => Object.hasOwn(row, effectiveStartColumn))
+  ) {
+    return {
+      code: "invalid_effective_start",
+      column: effectiveStartColumn,
+      fieldId: "$effectiveStart",
+      message: `Effective date column "${effectiveStartColumn}" is missing from the source data.`,
+    };
+  }
+  return undefined;
+}
+
+export function readRowEffectiveStart(
+  sourceRow: Record<string, unknown>,
+  effectiveStartColumn: string | undefined,
+): { effectiveStart?: string; invalidRaw?: string } {
+  if (!effectiveStartColumn) return {};
+  if (!Object.hasOwn(sourceRow, effectiveStartColumn)) return {};
+  const rawCell = sourceRow[effectiveStartColumn];
+  if (rawCell === undefined || rawCell === null) return {};
+  const rawText = typeof rawCell === "string" ? rawCell.trim() : String(rawCell).trim();
+  if (rawText === "") return {};
+  if (!isValidIsoDate(rawText)) return { invalidRaw: rawText };
+  return { effectiveStart: rawText };
+}
 
 /** Connector-safe validation. Use field names and rules here, never cell values. */
 export class ImportRowError extends WorkSessionToolInputError {
@@ -33,7 +84,8 @@ export type ImportMappingIssue = {
     | "unresolved_enum"
     | "invalid_relation_lookup"
     | "unresolved_relation"
-    | "ambiguous_relation";
+    | "ambiguous_relation"
+    | "invalid_effective_start";
   message: string;
   row?: number;
   column?: string;
@@ -51,7 +103,7 @@ export type ResolvedRelationMap = ReadonlyMap<
 >;
 
 export type ImportTransformResult = {
-  rows: { values: Record<string, unknown> }[];
+  rows: { values: Record<string, unknown>; effectiveStart?: string }[];
   issues: ImportMappingIssue[];
 };
 
@@ -418,7 +470,9 @@ export function applyImportMapping(input: {
   models?: readonly DataModel[];
   rows: readonly Record<string, unknown>[];
   mapping: ImportMapping;
+  asOf?: string;
   resolvedRelations?: ResolvedRelationMap;
+  resolvedRelationsByDate?: ReadonlyMap<string, ResolvedRelationMap>;
 }): ImportTransformResult {
   const models = input.models ?? [input.model];
   const { fieldsById, activePairs, issues } = validateMappingStructure(
@@ -429,13 +483,40 @@ export function applyImportMapping(input: {
   if (issues.length > 0) {
     return { rows: [], issues };
   }
+  const missingDateColumn = missingEffectiveStartColumnIssue(
+    input.rows,
+    input.mapping.effectiveStartColumn,
+  );
+  if (missingDateColumn) {
+    return { rows: [], issues: [missingDateColumn] };
+  }
 
-  const transformedRows: { values: Record<string, unknown> }[] = [];
+  const transformedRows: { values: Record<string, unknown>; effectiveStart?: string }[] = [];
 
   for (let index = 0; index < input.rows.length; index++) {
     const sourceRow = input.rows[index]!;
     const rowNumber = index + 1;
     const values: Record<string, unknown> = {};
+    const { effectiveStart: rowEffectiveStart, invalidRaw } = readRowEffectiveStart(
+      sourceRow,
+      input.mapping.effectiveStartColumn,
+    );
+    if (invalidRaw !== undefined) {
+      issues.push({
+        code: "invalid_effective_start",
+        row: rowNumber,
+        column: input.mapping.effectiveStartColumn!,
+        fieldId: "$effectiveStart",
+        rawValue: invalidRaw,
+        message: `Row ${rowNumber}: "${invalidRaw}" in "${input.mapping.effectiveStartColumn!}" is not a valid effective date (use YYYY-MM-DD).`,
+      });
+    }
+    const rowDate = rowEffectiveStart ?? input.asOf;
+    const relationMapForRow = input.resolvedRelationsByDate
+      ? rowDate !== undefined
+        ? input.resolvedRelationsByDate.get(rowDate)
+        : undefined
+      : input.resolvedRelations;
 
     for (const [column, fieldId] of activePairs) {
       const field = fieldsById.get(fieldId)!;
@@ -463,6 +544,9 @@ export function applyImportMapping(input: {
         }
         finalValue = resolved;
       } else if (field.type === "relation" && field.target_model && !uuidPattern.test(rawText)) {
+        if (invalidRaw !== undefined && input.resolvedRelationsByDate !== undefined) {
+          continue;
+        }
         const lookupFieldId = getOwnString(input.mapping.relationLookup, field.id);
         const lookupTarget = models.find((candidate) => candidate.id === field.target_model);
         const lookupField = lookupTarget?.fields.find(
@@ -470,8 +554,8 @@ export function applyImportMapping(input: {
         );
         const lookupLabel = lookupField ? fieldDisplayLabel(lookupField) : (lookupFieldId ?? "ID");
         const hit =
-          lookupFieldId && input.resolvedRelations
-            ? input.resolvedRelations.get(field.target_model)?.get(lookupFieldId)?.get(rawText)
+          lookupFieldId && relationMapForRow
+            ? relationMapForRow.get(field.target_model)?.get(lookupFieldId)?.get(rawText)
             : undefined;
 
         if (!hit || hit === "missing") {
@@ -481,7 +565,7 @@ export function applyImportMapping(input: {
             column,
             fieldId,
             rawValue: rawText,
-            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: no visible record with ${lookupLabel} = "${rawText}".`,
+            message: `Row ${rowNumber}: ${fieldDisplayLabel(field)}: no visible record with ${lookupLabel} = "${rawText}"${rowEffectiveStart ? ` as of ${rowEffectiveStart}` : ""}.`,
           });
           continue;
         }
@@ -502,7 +586,10 @@ export function applyImportMapping(input: {
       setOwnProperty(values, field.id, finalValue);
     }
 
-    transformedRows.push({ values });
+    transformedRows.push({
+      values,
+      ...(rowEffectiveStart !== undefined ? { effectiveStart: rowEffectiveStart } : {}),
+    });
   }
 
   return { rows: transformedRows, issues };

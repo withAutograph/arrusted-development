@@ -1309,6 +1309,9 @@ export function createCanvasHost(config: CanvasHostConfig) {
             rows: result.preview.input.rows,
             frozenInput: result.preview.input,
             ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
+            ...(result.resolvedLabelsByDate
+              ? { resolvedLabelsByDate: result.resolvedLabelsByDate }
+              : {}),
           };
         });
       });

@@ -4,6 +4,8 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { createDataClient, type DataContext } from "@autograph/generated-app-runtime/data";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { mapImportCsv } from "../import/csv";
+import { importRecords } from "../import/integrations";
+import { previewMappedImport } from "../import/server";
 import { applyRecordImport, prepareRecordImport, type RecordImportRow } from "../records";
 import {
   agent,
@@ -555,3 +557,237 @@ test("a readable match with a hidden version is never reclassified as a create",
     ).rejects.toThrow(/Check access/);
   }
 }, 60_000);
+
+test("batches 500 numeric is_unique matchBy updates, enforces SQL guards, and preserves historical effectiveStartColumn dates", async () => {
+  const numericApp = await install(
+    "numeric-historical-import",
+    false,
+    `{id:"department",label:"Department",kind:"lookup",fields:[
+      {id:"code",label:"Code",type:"text",required:true,is_unique:true},
+      {id:"name",label:"Name",type:"text",required:true}
+    ]},
+    {id:"worker",label:"Worker",kind:"entity",fields:[
+      {id:"serial",label:"Serial",type:"number",required:true,is_unique:true},
+      {id:"owner",label:"Owner",type:"text",required:true},
+      {id:"score",label:"Score",type:"number"},
+      {id:"hired_on",label:"Hire Date",type:"date"},
+      {id:"department",label:"Department",type:"relation",target_model:"department"}
+    ]}`,
+  );
+  const context = human(numericApp);
+  let queryCount = 0;
+  const observed: DataContext = {
+    ...context,
+    transaction: (run) =>
+      context.transaction((db) =>
+        run({
+          ...db,
+          call: (operation, request) => {
+            if (operation === "kernel_data_query") queryCount += 1;
+            return db.call(operation, request);
+          },
+        }),
+      ),
+  };
+
+  // Seed 500 worker records (including serial "12.00" to test Postgres numeric equality against "12").
+  const seedRows: RecordImportRow[] = Array.from({ length: 500 }, (_, index) => ({
+    values: {
+      serial: index === 11 ? "12.00" : String(index + 1),
+      owner: `Worker ${index + 1}`,
+      score: "1",
+    },
+  }));
+  const seedInput = {
+    model: "worker",
+    asOf: "2026-12-01",
+    requestId: randomUUID(),
+    rows: seedRows,
+  };
+  await applyRecordImport(numericApp.definition, context, seedInput);
+
+  // 500-row numeric matchBy preview must use 10 match batches (50) + 5 version pages (100) = 15 queries.
+  queryCount = 0;
+  const updatePreview = await applyRecordImport(
+    numericApp.definition,
+    observed,
+    {
+      model: "worker",
+      asOf: "2026-12-01",
+      requestId: randomUUID(),
+      matchBy: "serial",
+      rows: Array.from({ length: 500 }, (_, index) => ({
+        values: {
+          serial: String(index + 1),
+          score: "2",
+        },
+      })),
+    },
+    { preview: true },
+  );
+  expect(queryCount).toBe(15);
+  expect(updatePreview.input.rows.every((row) => Boolean(row.recordId && row.ifVersion))).toBe(
+    true,
+  );
+  await applyRecordImport(numericApp.definition, context, updatePreview.input, {
+    schemaRevisionId: updatePreview.schemaRevisionId,
+  });
+
+  // SQL guards: reject op: "in" on non-unique number field `score` and reject ["NaN"] on unique `serial`.
+  await expect(
+    context.transaction((db) =>
+      db.call("kernel_data_query", {
+        kind: "list",
+        schema_version: numericApp.definition.schemaVersion,
+        model_id: "worker",
+        as_of: "2026-12-01",
+        where: [{ field: "score", op: "in", value: ["1", "2"] }],
+        select: ["$id"],
+        limit: 10,
+      }),
+    ),
+  ).rejects.toThrow(/unsupported query operator or value/);
+  await expect(
+    context.transaction((db) =>
+      db.call("kernel_data_query", {
+        kind: "list",
+        schema_version: numericApp.definition.schemaVersion,
+        model_id: "worker",
+        as_of: "2026-12-01",
+        where: [{ field: "serial", op: "in", value: ["NaN"] }],
+        select: ["$id"],
+        limit: 10,
+      }),
+    ),
+  ).rejects.toThrow(/expected 1 to 100 unique number field values/);
+
+  // Exotic numeric spelling ("1e2" -> 100) falls back to exact eq, and duplicate resolved recordId
+  // across dates fails during preview with the chronological-batches hint.
+  const exoticPreview = await applyRecordImport(
+    numericApp.definition,
+    context,
+    {
+      model: "worker",
+      asOf: "2026-12-01",
+      requestId: randomUUID(),
+      matchBy: "serial",
+      rows: [{ values: { serial: "1e2", score: "3" } }],
+    },
+    { preview: true },
+  );
+  expect(exoticPreview.input.rows[0]?.recordId).toBe(updatePreview.input.rows[99]?.recordId);
+
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "serial",
+        rows: [
+          { effectiveStart: "2026-12-01", values: { serial: "1e2", score: "4" } },
+          { effectiveStart: "2026-12-02", values: { serial: "100", score: "5" } },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(
+    /Import multiple dates for the same record in separate chronological batches\./,
+  );
+
+  // Dual-use effectiveStartColumn (`hired_on` populates both the field and `$effectiveStart`)
+  // and date-grouped relation visibility across 2024 vs 2025 vs blank fallback.
+  await applyRecordImport(numericApp.definition, context, {
+    model: "department",
+    asOf: "2025-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { code: "ENG", name: "Engineering" } }],
+  });
+
+  const histPreview = await previewMappedImport(numericApp.definition, context, {
+    mapping: {
+      model: "worker",
+      columns: { serial: "serial", owner: "owner", hired_on: "hired_on", dept: "department" },
+      effectiveStartColumn: "hired_on",
+      relationLookup: { department: "code" },
+    },
+    asOf: "2026-12-25",
+    rows: [
+      { serial: "901", owner: "Alice", hired_on: "2024-03-15", dept: "" },
+      { serial: "902", owner: "Bob", hired_on: "2025-07-01", dept: "ENG" },
+      { serial: "903", owner: "Cara", hired_on: "", dept: "ENG" },
+    ],
+  });
+  expect(histPreview.ok).toBe(true);
+  if (!histPreview.ok) throw new Error("expected ok");
+  await applyRecordImport(numericApp.definition, context, histPreview.preview.input, {
+    schemaRevisionId: histPreview.preview.schemaRevisionId,
+  });
+
+  const data = createDataClient(numericApp.definition, context) as unknown as {
+    worker: { list(input: unknown): Promise<{ serial: string; hiredOn?: string | null }[]> };
+  };
+  const at2024 = await data.worker.list({
+    asOf: "2024-06-01",
+    select: ["serial", "hiredOn"],
+  });
+  expect(at2024).toEqual([{ serial: "901", hiredOn: "2024-03-15" }]);
+  const at2025 = await data.worker.list({
+    asOf: "2025-08-01",
+    select: ["serial", "hiredOn"],
+    orderBy: [{ field: "serial", direction: "asc" }],
+  });
+  expect(at2025).toEqual([
+    { serial: "901", hiredOn: "2024-03-15" },
+    { serial: "902", hiredOn: "2025-07-01" },
+  ]);
+
+  // Relation ENG did not exist on 2024-03-15, so referencing it on that date must fail with date context.
+  const invisibleRel = await previewMappedImport(numericApp.definition, context, {
+    mapping: {
+      model: "worker",
+      columns: { serial: "serial", owner: "owner", hired_on: "hired_on", dept: "department" },
+      effectiveStartColumn: "hired_on",
+      relationLookup: { department: "code" },
+    },
+    asOf: "2026-12-25",
+    rows: [{ serial: "904", owner: "Dan", hired_on: "2024-03-15", dept: "ENG" }],
+  });
+  expect(invisibleRel.ok).toBe(false);
+  if (!invisibleRel.ok) {
+    expect(invisibleRel.transform.issues[0]?.message).toContain("as of 2024-03-15");
+  }
+
+  // Standalone effectiveStartColumn works with strictHeaders: true in importRecords and flags malformed dates.
+  const imported = await importRecords(numericApp.definition, context, {
+    table: "worker",
+    source: "hr_csv",
+    asOf: "2026-12-25",
+    strictHeaders: true,
+    records: [{ serial: "905", owner: "Eve", effective_date: "2024-09-01" }],
+    mapping: {
+      model: "worker",
+      columns: { serial: "serial", owner: "owner" },
+      effectiveStartColumn: "effective_date",
+    },
+  });
+  expect(imported).toMatchObject({ status: "imported", count: 1 });
+  const bad = await importRecords(numericApp.definition, context, {
+    table: "worker",
+    source: "hr_csv",
+    asOf: "2026-12-25",
+    records: [{ serial: "906", owner: "Fay", effective_date: "2024-02-30" }],
+    mapping: {
+      model: "worker",
+      columns: { serial: "serial", owner: "owner" },
+      effectiveStartColumn: "effective_date",
+    },
+  });
+  expect(bad).toMatchObject({
+    status: "needs_mapping",
+    rowNumbers: [1],
+    issues: [{ code: "invalid_effective_start", row: 1, column: "effective_date" }],
+  });
+}, 90_000);

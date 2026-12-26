@@ -11,6 +11,9 @@ import { readExactMatches, readTextMatches } from "./matches";
 import {
   applyImportMapping,
   editableImportFields,
+  isValidIsoDate,
+  missingEffectiveStartColumnIssue,
+  readRowEffectiveStart,
   uuidPattern,
   validateMappingStructure,
   type ImportMapping,
@@ -32,15 +35,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function isValidIsoDate(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/u.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString().slice(0, 10) === value
-  );
-}
-
 async function resolveRelationValues(
   definition: DataDefinition,
   context: DataContext,
@@ -50,9 +44,10 @@ async function resolveRelationValues(
     rows: readonly Record<string, unknown>[];
     asOf: string;
   },
-): Promise<ResolvedRelationMap> {
+): Promise<Map<string, ResolvedRelationMap>> {
   const fieldsById = new Map(editableImportFields(input.model).map((field) => [field.id, field]));
-  const queriesByTarget = new Map<string, Map<string, Set<string>>>();
+  const queriesByDate = new Map<string, Map<string, Map<string, Set<string>>>>();
+  const targetModelIds = new Set<string>();
 
   for (const [column, fieldId] of Object.entries(input.mapping.columns ?? {})) {
     if (typeof fieldId !== "string" || !fieldId) continue;
@@ -66,12 +61,23 @@ async function resolveRelationValues(
     if (!lookupFieldId) continue;
 
     for (const row of input.rows) {
+      const { effectiveStart, invalidRaw } = readRowEffectiveStart(
+        row,
+        input.mapping.effectiveStartColumn,
+      );
+      if (invalidRaw !== undefined) continue;
       if (!Object.hasOwn(row, column)) continue;
       const rawCell = row[column];
       if (rawCell === undefined || rawCell === null) continue;
       const trimmed = typeof rawCell === "string" ? rawCell.trim() : String(rawCell).trim();
       if (!trimmed || uuidPattern.test(trimmed)) continue;
 
+      const rowDate = effectiveStart ?? input.asOf;
+      let queriesByTarget = queriesByDate.get(rowDate);
+      if (!queriesByTarget) {
+        queriesByTarget = new Map();
+        queriesByDate.set(rowDate, queriesByTarget);
+      }
       let byField = queriesByTarget.get(field.target_model);
       if (!byField) {
         byField = new Map();
@@ -83,52 +89,60 @@ async function resolveRelationValues(
         byField.set(lookupFieldId, values);
       }
       values.add(trimmed);
+      targetModelIds.add(field.target_model);
     }
   }
 
-  if (!queriesByTarget.size) return new Map();
+  if (!queriesByDate.size) return new Map();
 
-  for (const targetModelId of queriesByTarget.keys()) {
+  for (const targetModelId of targetModelIds) {
     await context.authorize(`${targetModelId}.list`);
   }
 
-  const resolved = new Map<string, Map<string, Map<string, string | "missing" | "ambiguous">>>();
+  const resolvedByDate = new Map<string, ResolvedRelationMap>();
 
   await context.transaction(async (db) => {
-    for (const [targetModelId, byField] of queriesByTarget) {
-      const target = definition.models.find((model) => model.id === targetModelId);
-      const query = {
-        kind: "list",
-        schema_version: definition.schemaVersion,
-        model_id: targetModelId,
-        as_of: input.asOf,
-      };
-      const resolvedByField = new Map<string, Map<string, string | "missing" | "ambiguous">>();
-      for (const [lookupFieldId, values] of byField) {
-        const lookupField = target?.fields.find((field) => field.id === lookupFieldId);
-        const textMatches =
-          lookupField?.is_unique === true
-            ? await readTextMatches(db, query, lookupFieldId, [...values])
-            : undefined;
-        const valueMap = new Map<string, string | "missing" | "ambiguous">();
-        for (const value of values) {
-          const matches =
-            textMatches?.get(value) ?? (await readExactMatches(db, query, lookupFieldId, value));
-          if (matches.length === 0) {
-            valueMap.set(value, "missing");
-          } else if (matches.length === 1) {
-            valueMap.set(value, matches[0]!);
-          } else {
-            valueMap.set(value, "ambiguous");
+    for (const [effectiveDate, queriesByTarget] of queriesByDate) {
+      const resolved = new Map<
+        string,
+        Map<string, Map<string, string | "missing" | "ambiguous">>
+      >();
+      for (const [targetModelId, byField] of queriesByTarget) {
+        const target = definition.models.find((model) => model.id === targetModelId);
+        const query = {
+          kind: "list",
+          schema_version: definition.schemaVersion,
+          model_id: targetModelId,
+          as_of: effectiveDate,
+        };
+        const resolvedByField = new Map<string, Map<string, string | "missing" | "ambiguous">>();
+        for (const [lookupFieldId, values] of byField) {
+          const lookupField = target?.fields.find((field) => field.id === lookupFieldId);
+          const textMatches =
+            lookupField?.is_unique === true
+              ? await readTextMatches(db, query, lookupFieldId, [...values])
+              : undefined;
+          const valueMap = new Map<string, string | "missing" | "ambiguous">();
+          for (const value of values) {
+            const matches =
+              textMatches?.get(value) ?? (await readExactMatches(db, query, lookupFieldId, value));
+            if (matches.length === 0) {
+              valueMap.set(value, "missing");
+            } else if (matches.length === 1) {
+              valueMap.set(value, matches[0]!);
+            } else {
+              valueMap.set(value, "ambiguous");
+            }
           }
+          resolvedByField.set(lookupFieldId, valueMap);
         }
-        resolvedByField.set(lookupFieldId, valueMap);
+        resolved.set(targetModelId, resolvedByField);
       }
-      resolved.set(targetModelId, resolvedByField);
+      resolvedByDate.set(effectiveDate, resolved);
     }
   });
 
-  return resolved;
+  return resolvedByDate;
 }
 
 /**
@@ -157,6 +171,8 @@ export async function previewMappedImport(
       preview: Awaited<ReturnType<typeof applyRecordImport>>;
       /** Display labels for resolved relation record IDs, keyed by `fieldId -> { recordId -> label }`. */
       resolvedLabels?: Record<string, Record<string, string>>;
+      /** Date-scoped display labels for historical imports, keyed by `effectiveDate -> fieldId -> { recordId -> label }`. */
+      resolvedLabelsByDate?: Record<string, Record<string, Record<string, string>>>;
     }
 > {
   if (!input || !isPlainRecord(input.mapping) || typeof input.mapping.model !== "string") {
@@ -178,6 +194,12 @@ export async function previewMappedImport(
   }
   if (input.mapping.matchBy !== undefined && typeof input.mapping.matchBy !== "string") {
     throw new WorkSessionToolInputError("Invalid matchBy field.");
+  }
+  if (
+    input.mapping.effectiveStartColumn !== undefined &&
+    typeof input.mapping.effectiveStartColumn !== "string"
+  ) {
+    throw new WorkSessionToolInputError("Invalid effectiveStartColumn.");
   }
   if (!isValidIsoDate(input.asOf)) {
     throw new WorkSessionToolInputError("Choose a valid effective date (YYYY-MM-DD).");
@@ -222,7 +244,15 @@ export async function previewMappedImport(
     return { ok: false, transform: { rows: [], issues: structureIssues } };
   }
 
-  const resolvedRelations = await resolveRelationValues(definition, context, {
+  const missingDateColumn = missingEffectiveStartColumnIssue(
+    input.rows,
+    input.mapping.effectiveStartColumn,
+  );
+  if (missingDateColumn) {
+    return { ok: false, transform: { rows: [], issues: [missingDateColumn] } };
+  }
+
+  const resolvedRelationsByDate = await resolveRelationValues(definition, context, {
     model,
     mapping: input.mapping,
     rows: input.rows,
@@ -234,7 +264,8 @@ export async function previewMappedImport(
     models: definition.models,
     rows: input.rows,
     mapping: input.mapping,
-    resolvedRelations,
+    asOf: input.asOf,
+    resolvedRelationsByDate,
   });
   const recordImport: RecordImport = {
     model: model.id,
@@ -246,11 +277,23 @@ export async function previewMappedImport(
   if (transform.issues.length > 0) {
     // A ready subset could hide a duplicate split across it and the held rows.
     // Check the full file with the same key encoding as Save, before offering a subset.
+    const matchFieldIsRelation =
+      recordImport.matchBy !== undefined &&
+      fieldsById.get(recordImport.matchBy)?.type === "relation";
+    const dateBlocksMatchResolution =
+      matchFieldIsRelation &&
+      transform.issues.some((issue) => issue.code === "invalid_effective_start");
     if (
       recordImport.matchBy &&
+      transform.rows.length > 0 &&
       !transform.issues.some((issue) => issue.fieldId === recordImport.matchBy)
     ) {
-      prepareRecordImport(definition, recordImport);
+      const rowsToCheck = dateBlocksMatchResolution
+        ? transform.rows.filter((row) => Object.hasOwn(row.values, recordImport.matchBy!))
+        : transform.rows;
+      if (rowsToCheck.length > 0) {
+        prepareRecordImport(definition, { ...recordImport, rows: rowsToCheck });
+      }
     }
     return { ok: false, transform };
   }
@@ -262,6 +305,7 @@ export async function previewMappedImport(
 
   // Collect human-readable labels for resolved relation UUIDs from the already-executed lookup map.
   const resolvedLabels: Record<string, Record<string, string>> = {};
+  const resolvedLabelsByDate: Record<string, Record<string, Record<string, string>>> = {};
   for (const fieldId of Object.values(input.mapping.columns)) {
     if (typeof fieldId !== "string" || !fieldId) continue;
     const field = fieldsById.get(fieldId);
@@ -271,13 +315,38 @@ export async function previewMappedImport(
         ? input.mapping.relationLookup[field.id]
         : undefined;
     if (!lookupFieldId) continue;
-    const valueMap = resolvedRelations.get(field.target_model)?.get(lookupFieldId);
-    if (!valueMap) continue;
     const byId: Record<string, string> = {};
-    for (const [label, resolved] of valueMap.entries()) {
-      if (resolved !== "missing" && resolved !== "ambiguous") {
-        Object.defineProperty(byId, resolved, {
-          value: label,
+    for (const [effectiveDate, resolvedRelations] of resolvedRelationsByDate) {
+      const valueMap = resolvedRelations.get(field.target_model)?.get(lookupFieldId);
+      if (!valueMap) continue;
+      const dateById: Record<string, string> = {};
+      for (const [label, resolved] of valueMap.entries()) {
+        if (resolved !== "missing" && resolved !== "ambiguous") {
+          Object.defineProperty(byId, resolved, {
+            value: label,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+          Object.defineProperty(dateById, resolved, {
+            value: label,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        }
+      }
+      if (Object.keys(dateById).length > 0) {
+        const byFieldForDate = Object.hasOwn(resolvedLabelsByDate, effectiveDate)
+          ? resolvedLabelsByDate[effectiveDate]!
+          : Object.defineProperty(resolvedLabelsByDate, effectiveDate, {
+              value: {} as Record<string, Record<string, string>>,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            })[effectiveDate]!;
+        Object.defineProperty(byFieldForDate, field.id, {
+          value: dateById,
           enumerable: true,
           configurable: true,
           writable: true,
@@ -299,5 +368,6 @@ export async function previewMappedImport(
     transform,
     preview,
     ...(Object.keys(resolvedLabels).length > 0 ? { resolvedLabels } : {}),
+    ...(Object.keys(resolvedLabelsByDate).length > 0 ? { resolvedLabelsByDate } : {}),
   };
 }

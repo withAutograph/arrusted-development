@@ -812,4 +812,403 @@ describe("arrusted/import/server previewMappedImport", () => {
       }),
     ).rejects.toThrow(/JSON-serializable/);
   });
+
+  it("supports dual-use and standalone effectiveStartColumn with blank fallback and invalid_effective_start", async () => {
+    const datedDefinition = {
+      ...testDefinition,
+      models: [
+        ...testDefinition.models.filter((m) => m.id !== "contact"),
+        {
+          ...contactModel,
+          fields: [
+            ...contactModel.fields,
+            {
+              id: "hired_on",
+              name: "hired_on",
+              label: "Hire Date",
+              type: "date" as const,
+              required: false,
+              readOnly: false,
+            },
+          ],
+        },
+      ],
+    };
+    const model = datedDefinition.models.find((m) => m.id === "contact")!;
+
+    // Dual-use: `hire_date` populates both `hired_on` field and per-row `effectiveStart`.
+    const dual = applyImportMapping({
+      model,
+      models: datedDefinition.models,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", hire_date: "hired_on" },
+        effectiveStartColumn: "hire_date",
+      },
+      rows: [
+        { Name: "Ada", hire_date: "2024-03-15" },
+        { Name: "Ben", hire_date: "" },
+        { Name: "Cal", hire_date: "2024-02-30" },
+      ],
+    });
+    expect(dual.issues).toEqual([
+      expect.objectContaining({
+        code: "invalid_effective_start",
+        row: 3,
+        column: "hire_date",
+        fieldId: "$effectiveStart",
+      }),
+    ]);
+    expect(dual.rows).toEqual([
+      { values: { full_name: "Ada", hired_on: "2024-03-15" }, effectiveStart: "2024-03-15" },
+      { values: { full_name: "Ben" } },
+      { values: { full_name: "Cal", hired_on: "2024-02-30" } },
+    ]);
+
+    // Standalone effectiveStartColumn does not trigger strictHeaders drift in importRecords.
+    const dbCall = vi.fn(async (op: string, _payload?: unknown) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "11" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 201 };
+      if (op === "kernel_apply_change_set") return { id: 202 };
+      return [];
+    });
+    const ctx: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) => fn({ actorId: "sync-bot", sourceKind: "human", call: dbCall }),
+    };
+    const standalone = await importRecords(datedDefinition, ctx, {
+      table: "contact",
+      source: "hr_export",
+      asOf: "2026-12-25",
+      strictHeaders: true,
+      records: [
+        { Name: "Ada", Email: "ada@acme.io", effective_date: "2024-03-15" },
+        { Name: "Ben", Email: "ben@acme.io", effective_date: "" },
+      ],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "effective_date",
+      },
+    });
+    expect(standalone).toMatchObject({ status: "imported", count: 2 });
+    const dryRunWrites = dbCall.mock.calls.find(
+      ([op]) => op === "kernel_validate_change_set_dry_run",
+    )?.[1] as { writes: { effective_start: string }[] };
+    expect(dryRunWrites.writes.map((w) => w.effective_start)).toEqual(["2024-03-15", "2026-12-25"]);
+
+    const badDate = await importRecords(datedDefinition, ctx, {
+      table: "contact",
+      source: "hr_export",
+      asOf: "2026-12-25",
+      records: [{ Name: "Ada", Email: "ada@acme.io", effective_date: "2024-02-30" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "effective_date",
+      },
+    });
+    expect(badDate).toMatchObject({
+      status: "needs_mapping",
+      rowNumbers: [1],
+      issues: [
+        {
+          code: "invalid_effective_start",
+          row: 1,
+          column: "effective_date",
+          fieldId: "$effectiveStart",
+        },
+      ],
+    });
+  });
+
+  it("rejects a configured effectiveStartColumn absent from every source row", async () => {
+    const missing = applyImportMapping({
+      model: contactModel,
+      models: testDefinition.models,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "missing_col",
+      },
+      rows: [{ Name: "Ada", Email: "ada@acme.io" }],
+    });
+    expect(missing.rows).toEqual([]);
+    expect(missing.issues).toEqual([
+      expect.objectContaining({
+        code: "invalid_effective_start",
+        column: "missing_col",
+        fieldId: "$effectiveStart",
+      }),
+    ]);
+
+    const dbCall = vi.fn(async () => []);
+    const ctx: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) => fn({ actorId: "sync-bot", sourceKind: "human", call: dbCall }),
+    };
+    const result = await importRecords(testDefinition, ctx, {
+      table: "contact",
+      source: "hr_export",
+      asOf: "2026-12-25",
+      records: [{ Name: "Ada", Email: "ada@acme.io" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "missing_col",
+      },
+    });
+    expect(result.status).toBe("needs_mapping");
+    if (result.status === "needs_mapping") {
+      expect(result.reasons.some((reason) => reason.includes("missing_col"))).toBe(true);
+    }
+    expect(dbCall).not.toHaveBeenCalled();
+
+    // previewMappedImport with matchBy + populated relation + missing effectiveStartColumn
+    // returns the issue before authorize() or any DB query.
+    const authorize = vi.fn(async () => {});
+    const guardedCtx: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize,
+      transaction: async (fn) => fn({ actorId: "sync-bot", sourceKind: "human", call: dbCall }),
+    };
+    const preview = await previewMappedImport(testDefinition, guardedCtx, {
+      asOf: "2026-12-25",
+      mode: "draft",
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+        matchBy: "email",
+        effectiveStartColumn: "missing_col",
+      },
+      rows: [{ Name: "Ada", Email: "ada@acme.io", Company: "Acme" }],
+    });
+    expect(preview.ok).toBe(false);
+    if (!preview.ok) {
+      expect(preview.transform.issues).toEqual([
+        expect.objectContaining({
+          code: "invalid_effective_start",
+          column: "missing_col",
+          fieldId: "$effectiveStart",
+        }),
+      ]);
+    }
+    expect(authorize).not.toHaveBeenCalled();
+    expect(dbCall).not.toHaveBeenCalled();
+
+    // Year zero is valid in JS Date but rejected by PostgreSQL date.
+    const yearZero = applyImportMapping({
+      model: contactModel,
+      models: testDefinition.models,
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "effective_date",
+      },
+      rows: [{ Name: "Ada", Email: "ada@acme.io", effective_date: "0000-01-01" }],
+    });
+    expect(yearZero.issues).toEqual([
+      expect.objectContaining({
+        code: "invalid_effective_start",
+        row: 1,
+        column: "effective_date",
+        fieldId: "$effectiveStart",
+      }),
+    ]);
+
+    const yearZeroImport = await importRecords(testDefinition, guardedCtx, {
+      table: "contact",
+      source: "hr_export",
+      asOf: "2026-12-25",
+      records: [{ Name: "Ada", Email: "ada@acme.io", effective_date: "0000-01-01" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "effective_date",
+      },
+    });
+    expect(yearZeroImport).toMatchObject({
+      status: "needs_mapping",
+      rowNumbers: [1],
+      issues: [expect.objectContaining({ code: "invalid_effective_start", row: 1 })],
+    });
+
+    await expect(
+      previewMappedImport(testDefinition, guardedCtx, {
+        asOf: "0000-01-01",
+        mode: "draft",
+        mapping: { model: "contact", columns: { Name: "full_name", Email: "email" } },
+        rows: [{ Name: "Ada", Email: "ada@acme.io" }],
+      }),
+    ).rejects.toThrow(/valid effective date/i);
+
+    // Invalid effectiveStart on a row with a unique relation matchBy preserves the date issue
+    // instead of throwing a missing-match-key error.
+    const uniqueRelationDef = {
+      ...testDefinition,
+      models: testDefinition.models.map((m) =>
+        m.id === "contact"
+          ? {
+              ...m,
+              fields: m.fields.map((f) => (f.id === "company" ? { ...f, is_unique: true } : f)),
+            }
+          : m,
+      ),
+    };
+    const relDateIssue = await previewMappedImport(uniqueRelationDef, guardedCtx, {
+      asOf: "2026-12-25",
+      mode: "draft",
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+        matchBy: "company",
+        effectiveStartColumn: "effective_date",
+      },
+      rows: [
+        {
+          Name: "Ada",
+          Email: "ada@acme.io",
+          Company: "Acme",
+          effective_date: "2024-02-30",
+        },
+      ],
+    });
+    expect(relDateIssue.ok).toBe(false);
+    if (!relDateIssue.ok) {
+      expect(relDateIssue.transform.issues).toEqual([
+        expect.objectContaining({
+          code: "invalid_effective_start",
+          row: 1,
+          column: "effective_date",
+          fieldId: "$effectiveStart",
+        }),
+      ]);
+    }
+
+    // Duplicate literal relation UUIDs are still rejected even when one row has an invalid date.
+    const dupUuid = "11111111-1111-4111-8111-111111111111";
+    await expect(
+      previewMappedImport(uniqueRelationDef, guardedCtx, {
+        asOf: "2026-12-25",
+        mode: "draft",
+        mapping: {
+          model: "contact",
+          columns: { Name: "full_name", Email: "email", Company: "company" },
+          relationLookup: { company: "name" },
+          matchBy: "company",
+          effectiveStartColumn: "effective_date",
+        },
+        rows: [
+          { Name: "Ada", Email: "ada@acme.io", Company: dupUuid, effective_date: "2024-02-30" },
+          { Name: "Ben", Email: "ben@acme.io", Company: dupUuid, effective_date: "2025-07-01" },
+        ],
+      }),
+    ).rejects.toThrow(/duplicate Company value/i);
+  });
+
+  it("keeps date-scoped resolvedLabelsByDate entries when a relation target is renamed across dates", async () => {
+    const companyUuid = "11111111-1111-4111-8111-111111111111";
+    const dbCall = vi.fn(async (op: string, payload?: unknown) => {
+      if (op === "kernel_read_active_schema_revision") return { schema_revision_id: "15" };
+      if (op === "kernel_validate_change_set_dry_run") return { id: 301 };
+      if (op === "kernel_data_query") {
+        const query = payload as {
+          model_id: string;
+          as_of: string;
+          where: { field: string; op: string; value: unknown }[];
+        };
+        if (query.model_id === "company" && query.where[0]?.field === "name") {
+          const val = query.where[0].value;
+          if (query.as_of === "2024-03-15" && val === "Old Sales") {
+            return [{ record_id: companyUuid }];
+          }
+          if (query.as_of === "2025-07-01" && val === "Revenue Ops") {
+            return [{ record_id: companyUuid }];
+          }
+        }
+        return [];
+      }
+      return [];
+    });
+    const ctx: DataContext = {
+      scope: { appId: "test", customerId: "acme" },
+      authorize: vi.fn(async () => {}),
+      transaction: async (fn) => fn({ actorId: "sync-bot", sourceKind: "human", call: dbCall }),
+    };
+
+    const preview = await previewMappedImport(testDefinition, ctx, {
+      asOf: "2026-12-25",
+      mode: "draft",
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+        effectiveStartColumn: "effective_date",
+      },
+      rows: [
+        {
+          Name: "Ada",
+          Email: "ada@acme.io",
+          Company: "Old Sales",
+          effective_date: "2024-03-15",
+        },
+        {
+          Name: "Ben",
+          Email: "ben@acme.io",
+          Company: "Revenue Ops",
+          effective_date: "2025-07-01",
+        },
+      ],
+    });
+
+    expect(preview.ok).toBe(true);
+    if (preview.ok) {
+      expect(preview.resolvedLabelsByDate).toEqual({
+        "2024-03-15": { company: { [companyUuid]: "Old Sales" } },
+        "2025-07-01": { company: { [companyUuid]: "Revenue Ops" } },
+      });
+    }
+
+    // applyImportMapping never falls back to flat resolvedRelations when resolvedRelationsByDate is supplied.
+    const flatFallback = applyImportMapping({
+      model: contactModel,
+      models: testDefinition.models,
+      asOf: "2026-12-25",
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email", Company: "company" },
+        relationLookup: { company: "name" },
+        effectiveStartColumn: "effective_date",
+      },
+      rows: [
+        {
+          Name: "Ada",
+          Email: "ada@acme.io",
+          Company: "Acme",
+          effective_date: "2024-03-15",
+        },
+      ],
+      resolvedRelations: new Map([
+        ["company", new Map([["name", new Map([["Acme", companyUuid]])]])],
+      ]),
+      resolvedRelationsByDate: new Map([
+        [
+          "2025-07-01",
+          new Map([["company", new Map([["name", new Map([["Acme", companyUuid]])]])]]),
+        ],
+      ]),
+    });
+    expect(flatFallback.issues).toEqual([
+      expect.objectContaining({
+        code: "unresolved_relation",
+        row: 1,
+        column: "Company",
+        fieldId: "company",
+      }),
+    ]);
+  });
 });

@@ -12,18 +12,26 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   relation ID substitution, blank cells omitted / unchanged on update), and
   opt-in CUE schema templates (`IMPORT_MAPPING_CUE_MODEL`,
   `CONNECTIONS_CUE_MODEL`, `SYNC_LOG_CUE_MODEL`,
-  `INTEGRATION_MODELS_CUE_TEMPLATE`).
+  `INTEGRATION_MODELS_CUE_TEMPLATE`). `ImportMapping.effectiveStartColumn`
+  optionally names a CSV column supplying per-row `$effectiveStart`
+  (`YYYY-MM-DD`) — either a column also mapped to a domain date field such as
+  `hire_date` or `invoice_date`, or an unmapped standalone date column — with
+  blank cells falling back to the batch `asOf` and malformed dates flagged as
+  `invalid_effective_start` during preview.
 - **`arrusted/import/server`** (Node): `prepareRecordImport`, `applyRecordImport`,
   `WorkSessionToolInputError`, `previewMappedImport` (validates request bounds
-  before querying, resolves non-UUID scalar relation text lookups, generates or
-  validates `requestId`, and runs canonical dry-run validation), and
-  `importRecords()` for one-off sends. See [size guidance](#size-and-matching-cost)
+  before querying, resolves non-UUID scalar relation text lookups at each row's
+  effective date, generates or validates `requestId`, and runs canonical dry-run
+  validation), and `importRecords()` for one-off sends. `RecordImportRow.effectiveStart`
+  carries per-row `YYYY-MM-DD` dates. See [size guidance](#size-and-matching-cost)
   for payload limits. Version reads use pages of at most 100 IDs. Save submits
-  the confirmed rows in one atomic operation. Preview batches unique text
-  keys for import targets and related records in bounded reads of the caller's
-  authorized records at the import effective date. Preview uses exact lookups
-  capped at two matches for nonunique relation fields and keys whose batches
-  cannot establish all matches. Save uses the IDs resolved during preview.
+  the confirmed rows in one atomic operation. Preview batches unique text and
+  plain-decimal unique numeric keys for import targets (and unique text keys for
+  related records) in bounded reads of the caller's authorized records grouped
+  by each row's effective date. Preview uses exact lookups capped at two
+  matches for nonunique relation fields, exotic numeric spellings, and keys
+  whose batches cannot establish all matches. Save uses the IDs resolved during
+  preview.
   Import updates also retain the subject's effective-date `ifVersion`. If any
   record changed, preview the batch again. The starter displays corrective
   guidance for business-rule refusals without raw database diagnostics. After
@@ -73,14 +81,20 @@ We recommend 500 source records per submission (`recommendedImportRows`).
 Larger requests may take longer or time out. Count each source record once.
 Related creations count toward the serialized request size. The CSV parser
 limit is 512 KiB and 10,000 data rows. Prepared import input is limited to
-768 KiB. The generated client limits serialized write requests to 1 MiB.
+768 KiB — enforced both before matching and again during
+`applyRecordImport(..., { preview: true })` after `recordId` and `ifVersion`
+UUIDs are populated (before the kernel dry run) so an import cannot pass
+preview and then fail on Save. The generated client limits serialized write
+requests to 1 MiB.
 
-Preview batches matches on unique text keys. Numeric match keys use exact
-lookups, which can make preview sensitive to database round-trip time. In
-one hosted PostgreSQL comparison of 500 existing records, numeric preview
-took about 55 seconds and 1,003 database calls. The comparable text preview
-took about 5 seconds and 18 calls. Both clients ran remotely from the
-database.
+Preview batches matches and `$version` verification on both unique `text` and
+unique `number` keys (50-key `op: "in"` match batches + 100-row `$version`
+pages, preserving PostgreSQL `numeric` equality such as `"12"` and `"12.0"`).
+Exotic numeric spellings (such as scientific notation or underscores) and
+truncated batches fall back to exact lookups. Because `kernel_data_query`
+evaluates one `as_of` date per query, historical imports with many distinct
+per-row `effectiveStart` dates group `matchBy`, relation, and `$version` reads
+per distinct effective date.
 
 If you know the target UUID, pass it as `RecordImportRow.recordId` to
 `applyRecordImport` from `arrusted/import/server`. Updates also require
@@ -92,10 +106,35 @@ throughout and include the allowed `changeTypeId` for a registered agent.
 For a [retry](#retry-a-scheduled-delivery), repeat the save with the same
 input, options and caller.
 
-The mapped APIs `importRecords` and `previewMappedImport` use field values for matching.
-When you can choose a match field, prefer a stable, unique text key. For an existing
-numeric key, keep the schema’s numeric type and measure preview against your
-database before relying on it in an interactive workflow.
+The mapped APIs `importRecords` and `previewMappedImport` use field values for
+matching. Both unique `text` and unique `number` keys batch cleanly when rows
+share an effective date; for exotic numeric spellings or many distinct dates in
+one file, measure preview against your database before relying on it in an
+interactive workflow.
+
+## Scope boundaries and `0.4` deferrals
+
+Three historical-import extensions are intentionally deferred past `0.3.1`:
+
+1. **One row per matched record per batch:** Each import enforces at most one
+   row per `recordId` or `matchBy` key (regardless of per-row
+   `effectiveStart`), so historical event tables (invoices, transactions,
+   observations) import in one batch while multi-date timelines for the *same*
+   entity (e.g., multiple status changes for one employee) run in separate
+   chronological batches. Single-file multi-version entity sequencing is
+   deferred to `0.4`.
+2. **No `$effectiveEnd` mapping:** Kernel `RowVersionWrite` has no writable
+   `effective_end` field; `effective_end` is derived from subsequent versions
+   or tombstones. Mapping an end-date column to synthetic deletes would risk
+   deleting expired records. Put contract or period end dates on declared `date`
+   fields.
+3. **No schema-level `sets_effective_start` attribute yet:** Declaring a field
+   like `hire_date` as automatically setting `$effectiveStart` has cross-surface
+   effects across `schema-compiler`, `ops.<model>.create`, Canvas Grid, and MCP
+   tools, including create-vs-update asymmetry (an update carrying an existing
+   `hire_date` must not backdate the update). `ImportMapping.effectiveStartColumn`
+   in `0.3.1` is forward-compatible with auto-defaulting from a future `0.4`
+   schema rule on create.
 
 ## Retry a scheduled delivery
 

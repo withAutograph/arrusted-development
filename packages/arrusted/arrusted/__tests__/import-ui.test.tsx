@@ -745,4 +745,377 @@ describe("DataImporter UI", () => {
       'Saved match field "retired_unique_field" is no longer a unique field',
     );
   });
+
+  it("allows picking a dual-use effective date column and shows resolved effective dates in preview", async () => {
+    const employeeModel: DataModel = {
+      id: "employee",
+      name: "Employee",
+      fields: [
+        {
+          id: "name",
+          name: "name",
+          label: "Name",
+          type: "text",
+          required: true,
+          readOnly: false,
+        },
+        {
+          id: "hired_on",
+          name: "hired_on",
+          label: "Hire Date",
+          type: "date",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [],
+    };
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      schemaRevisionId: "12",
+      rows: [
+        { effectiveStart: "2024-03-15", values: { name: "Ada", hired_on: "2024-03-15" } },
+        { values: { name: "Ben" } },
+      ],
+      frozenInput: { model: "employee", requestId: "req-date", rows: [] },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "employee",
+          columns: { Name: "name", hire_date: "hired_on" },
+        }}
+        initialSource={{
+          fileName: "employees.csv",
+          headers: ["Name", "hire_date"],
+          rows: [
+            { Name: "Ada", hire_date: "2024-03-15" },
+            { Name: "Ben", hire_date: "" },
+          ],
+        }}
+        mode="draft"
+        model={employeeModel}
+        models={[employeeModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    // Choose `hire_date` as Effective date column while keeping it mapped to `hired_on`.
+    fireEvent.change(screen.getByLabelText("Effective date column"), {
+      target: { value: "hire_date" },
+    });
+    expect((screen.getByLabelText("Map column hire_date") as HTMLSelectElement).value).toBe(
+      "hired_on",
+    );
+    expect((screen.getByLabelText("Effective date column") as HTMLSelectElement).value).toBe(
+      "hire_date",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+    expect(onPreview.mock.calls[0]?.[0].mapping).toEqual({
+      model: "employee",
+      columns: { Name: "name", hire_date: "hired_on" },
+      effectiveStartColumn: "hire_date",
+    });
+
+    const preview = screen.getByTestId("import-preview");
+    expect(preview.textContent).toContain("Effective date");
+    expect(preview.textContent).toContain("2024-03-15");
+    expect(preview.textContent).toContain("2026-12-25");
+  });
+
+  it("renders date-scoped relation labels from resolvedLabelsByDate for the same target UUID", async () => {
+    const deptUuid = "11111111-1111-4111-8111-111111111111";
+    const departmentModel: DataModel = {
+      id: "department",
+      name: "Department",
+      display_field_id: "name",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+      ],
+      relations: [],
+    };
+    const employeeModel: DataModel = {
+      id: "employee",
+      name: "Employee",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+        {
+          id: "department",
+          name: "department",
+          label: "Department",
+          type: "relation",
+          target_model: "department",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [
+        { id: "department", name: "department", model: "department", through: "department" },
+      ],
+    };
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      schemaRevisionId: "14",
+      rows: [
+        { effectiveStart: "2024-03-15", values: { name: "Ada", department: deptUuid } },
+        { effectiveStart: "2025-07-01", values: { name: "Ben", department: deptUuid } },
+      ],
+      frozenInput: { model: "employee", requestId: "req-dept-labels", rows: [] },
+      resolvedLabels: { department: { [deptUuid]: "Revenue Ops" } },
+      resolvedLabelsByDate: {
+        "2024-03-15": { department: { [deptUuid]: "Old Sales" } },
+        "2025-07-01": { department: { [deptUuid]: "Revenue Ops" } },
+      },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "employee",
+          columns: { Name: "name", Department: "department" },
+          relationLookup: { department: "name" },
+          effectiveStartColumn: "effective_date",
+        }}
+        initialSource={{
+          fileName: "employees.csv",
+          headers: ["Name", "Department", "effective_date"],
+          rows: [
+            { Name: "Ada", Department: "Old Sales", effective_date: "2024-03-15" },
+            { Name: "Ben", Department: "Revenue Ops", effective_date: "2025-07-01" },
+          ],
+        }}
+        mode="draft"
+        model={employeeModel}
+        models={[employeeModel, departmentModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+
+    const rows = screen.getByTestId("import-preview").querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Old Sales");
+    expect(rows[0]?.textContent).not.toContain("Revenue Ops");
+    expect(rows[1]?.textContent).toContain("Revenue Ops");
+    expect(rows[1]?.textContent).not.toContain("Old Sales");
+  });
+
+  it("keeps unresolved_relation issues distinct when the same raw value fails on different effective dates", async () => {
+    const departmentModel: DataModel = {
+      id: "department",
+      name: "Department",
+      display_field_id: "name",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+      ],
+      relations: [],
+    };
+    const employeeModel: DataModel = {
+      id: "employee",
+      name: "Employee",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+        {
+          id: "department",
+          name: "department",
+          label: "Department",
+          type: "relation",
+          target_model: "department",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [
+        { id: "department", name: "department", model: "department", through: "department" },
+      ],
+    };
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: false,
+      error: 'Row 1: Could not find "Sales" in department.name as of 2024-03-15.',
+      issues: [
+        {
+          code: "unresolved_relation",
+          row: 1,
+          column: "Department",
+          fieldId: "department",
+          rawValue: "Sales",
+          message: 'Row 1: Could not find "Sales" in department.name as of 2024-03-15.',
+        },
+        {
+          code: "unresolved_relation",
+          row: 2,
+          column: "Department",
+          fieldId: "department",
+          rawValue: "Sales",
+          message: 'Row 2: Could not find "Sales" in department.name as of 2025-07-01.',
+        },
+      ],
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "employee",
+          columns: { Name: "name", Department: "department" },
+          relationLookup: { department: "name" },
+          effectiveStartColumn: "effective_date",
+        }}
+        initialSource={{
+          fileName: "employees.csv",
+          headers: ["Name", "Department", "effective_date"],
+          rows: [
+            { Name: "Ada", Department: "Sales", effective_date: "2024-03-15" },
+            { Name: "Ben", Department: "Sales", effective_date: "2025-07-01" },
+          ],
+        }}
+        mode="draft"
+        model={employeeModel}
+        models={[employeeModel, departmentModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+
+    const alertText = screen.getByRole("alert").textContent ?? "";
+    expect(alertText).toContain(
+      'Row 1: Could not find "Sales" in department.name as of 2024-03-15.',
+    );
+    expect(alertText).toContain(
+      'Row 2: Could not find "Sales" in department.name as of 2025-07-01.',
+    );
+  });
+
+  it("does not borrow a later date's label for a literal UUID row when resolvedLabelsByDate is present", async () => {
+    const deptUuid = "11111111-1111-4111-8111-111111111111";
+    const departmentModel: DataModel = {
+      id: "department",
+      name: "Department",
+      display_field_id: "name",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+      ],
+      relations: [],
+    };
+    const employeeModel: DataModel = {
+      id: "employee",
+      name: "Employee",
+      fields: [
+        { id: "name", name: "name", label: "Name", type: "text", required: true, readOnly: false },
+        {
+          id: "department",
+          name: "department",
+          label: "Department",
+          type: "relation",
+          target_model: "department",
+          required: false,
+          readOnly: false,
+        },
+      ],
+      relations: [
+        { id: "department", name: "department", model: "department", through: "department" },
+      ],
+    };
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: true,
+      schemaRevisionId: "14",
+      rows: [
+        { effectiveStart: "2024-03-15", values: { name: "Ada", department: deptUuid } },
+        { effectiveStart: "2025-07-01", values: { name: "Ben", department: deptUuid } },
+      ],
+      frozenInput: { model: "employee", requestId: "req-mixed-labels", rows: [] },
+      resolvedLabels: { department: { [deptUuid]: "Revenue Ops" } },
+      resolvedLabelsByDate: {
+        "2025-07-01": { department: { [deptUuid]: "Revenue Ops" } },
+      },
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "employee",
+          columns: { Name: "name", Department: "department" },
+          relationLookup: { department: "name" },
+          effectiveStartColumn: "effective_date",
+        }}
+        initialSource={{
+          fileName: "employees.csv",
+          headers: ["Name", "Department", "effective_date"],
+          rows: [
+            { Name: "Ada", Department: deptUuid, effective_date: "2024-03-15" },
+            { Name: "Ben", Department: "Revenue Ops", effective_date: "2025-07-01" },
+          ],
+        }}
+        mode="draft"
+        model={employeeModel}
+        models={[employeeModel, departmentModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+
+    const rows = screen.getByTestId("import-preview").querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain(deptUuid);
+    expect(rows[0]?.textContent).not.toContain("Revenue Ops");
+    expect(rows[1]?.textContent).toContain("Revenue Ops");
+  });
+
+  it("preserves a missing initialMapping.effectiveStartColumn and warns until the user replaces or clears it", async () => {
+    const onPreview = vi.fn().mockResolvedValue({
+      ok: false,
+      error: 'Effective date column "renamed_date" is missing from the source data.',
+    });
+
+    render(
+      <DataImporter
+        asOf="2026-12-25"
+        initialMapping={{
+          model: "deal",
+          columns: { Name: "title" },
+          effectiveStartColumn: "renamed_date",
+        }}
+        initialSource={{
+          fileName: "deals.csv",
+          headers: ["Name"],
+          rows: [{ Name: "Renewal" }],
+        }}
+        mode="mainline"
+        model={dealModel}
+        models={[dealModel]}
+        onPreview={onPreview}
+        onSave={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      'Saved effective date column "renamed_date" is not present in this file.',
+    );
+    const select = screen.getByLabelText("Effective date column") as HTMLSelectElement;
+    expect(select.value).toBe("renamed_date");
+    expect(screen.getByRole("option", { name: "renamed_date (missing)" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    await waitFor(() => expect(onPreview).toHaveBeenCalledOnce());
+    expect(onPreview.mock.calls[0]?.[0].mapping.effectiveStartColumn).toBe("renamed_date");
+
+    fireEvent.change(select, { target: { value: "" } });
+    expect(select.value).toBe("");
+  });
 });

@@ -170,6 +170,9 @@ export async function previewMappedCsvRecords(
         rows: result.preview.input.rows,
         frozenInput: result.preview.input,
         ...(result.resolvedLabels ? { resolvedLabels: result.resolvedLabels } : {}),
+        ...(result.resolvedLabelsByDate
+          ? { resolvedLabelsByDate: result.resolvedLabelsByDate }
+          : {}),
       };
     } catch (error) {
       const failed = validationFailure(error, payload.mapping?.model);

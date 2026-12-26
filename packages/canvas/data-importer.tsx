@@ -42,6 +42,7 @@ export type DataImporterSource = {
 
 export type DataImporterPreviewRow = {
   recordId?: string;
+  effectiveStart?: string;
   values: Record<string, unknown>;
 };
 
@@ -61,6 +62,8 @@ export type DataImporterPreviewResult =
       frozenInput: unknown;
       /** Display labels for resolved relation UUIDs, keyed by `fieldId -> { recordId -> label }`. */
       resolvedLabels?: Record<string, Record<string, string>>;
+      /** Date-scoped display labels for historical imports, keyed by `effectiveDate -> fieldId -> { recordId -> label }`. */
+      resolvedLabelsByDate?: Record<string, Record<string, Record<string, string>>>;
     }
   | {
       ok: false;
@@ -119,11 +122,30 @@ type PreviewState = {
   /** Original data row numbers the person chose to leave out. */
   leftOutRows: number[];
   schemaRevisionId: string;
+  asOf: string;
+  hasEffectiveStartColumn: boolean;
   rows: DataImporterPreviewRow[];
   frozenInput: unknown;
   resolvedLabels?: Record<string, Record<string, string>>;
+  resolvedLabelsByDate?: Record<string, Record<string, Record<string, string>>>;
   mode: "mainline" | "draft";
 };
+
+function lookupPreviewLabels(
+  previewState: PreviewState,
+  row: DataImporterPreviewRow,
+  fieldId: string,
+): Record<string, string> | undefined {
+  const effectiveDate = row.effectiveStart ?? previewState.asOf;
+  const byDate = previewState.resolvedLabelsByDate;
+  if (byDate) {
+    if (!Object.hasOwn(byDate, effectiveDate)) return undefined;
+    const forDate = byDate[effectiveDate];
+    return forDate && Object.hasOwn(forDate, fieldId) ? forDate[fieldId] : undefined;
+  }
+  const fallback = previewState.resolvedLabels;
+  return fallback && Object.hasOwn(fallback, fieldId) ? fallback[fieldId] : undefined;
+}
 
 function formatPreviewCell(value: unknown, fieldLabels?: Record<string, string>): string {
   if (value === undefined) return "—";
@@ -171,6 +193,10 @@ function reconcileMappingForSource(
     mapping.matchBy && fieldsMap.get(mapping.matchBy)?.is_unique === true
       ? mapping.matchBy
       : undefined;
+  const validEffectiveStartColumn =
+    typeof mapping.effectiveStartColumn === "string" && mapping.effectiveStartColumn !== ""
+      ? mapping.effectiveStartColumn
+      : undefined;
   const mappedFieldIds = new Set(Object.values(reconciledColumns).filter(Boolean));
   const sanitizedLookup: Record<string, string> = {};
   for (const fieldId of mappedFieldIds) {
@@ -194,6 +220,7 @@ function reconcileMappingForSource(
   const baseMapping: ImportMapping = {
     model: model.id,
     columns: reconciledColumns,
+    ...(validEffectiveStartColumn ? { effectiveStartColumn: validEffectiveStartColumn } : {}),
     ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
     ...(Object.keys(sanitizedLookup).length > 0 ? { relationLookup: sanitizedLookup } : {}),
     ...(validMatchBy ? { matchBy: validMatchBy } : {}),
@@ -237,7 +264,13 @@ function ImportIssueList({ error, issues }: { error: string; issues: ImportMappi
       fieldId !== undefined &&
       rawValue !== undefined
     ) {
-      const key = JSON.stringify([code, fieldId, column, rawValue]);
+      const key = JSON.stringify([
+        code,
+        fieldId,
+        column,
+        rawValue,
+        message.replace(/^Row \d+:\s*/, ""),
+      ]);
       const rows = relationRows.get(key);
       if (rows) {
         rows.add(row);
@@ -343,6 +376,15 @@ export function DataImporter({
       )
     ) {
       return `Saved match field "${initialMapping.matchBy}" is no longer a unique field on ${model.name}. Choose a new match field or confirm "Always create new records" before importing.`;
+    }
+    if (
+      initialSource &&
+      initialMapping &&
+      initialMapping.model === model.id &&
+      initialMapping.effectiveStartColumn &&
+      !initialSource.headers.includes(initialMapping.effectiveStartColumn)
+    ) {
+      return `Saved effective date column "${initialMapping.effectiveStartColumn}" is not present in this file. Choose a column or use the import date (${asOf}).`;
     }
     return "";
   });
@@ -543,6 +585,9 @@ export function DataImporter({
     setMapping({
       model: model.id,
       columns: nextColumns,
+      ...(mapping.effectiveStartColumn
+        ? { effectiveStartColumn: mapping.effectiveStartColumn }
+        : {}),
       ...(mapping.enumValues ? { enumValues: mapping.enumValues } : {}),
       ...(Object.keys(nextRelationLookup).length > 0 ? { relationLookup: nextRelationLookup } : {}),
       ...(nextMatchBy ? { matchBy: nextMatchBy } : {}),
@@ -581,6 +626,15 @@ export function DataImporter({
     setMapping({
       ...mapping,
       relationLookup: nextLookup,
+    });
+  }
+
+  function updateEffectiveStartColumn(nextColumn: string) {
+    if (!mapping || locked) return;
+    invalidatePreview();
+    setMapping({
+      ...mapping,
+      effectiveStartColumn: nextColumn || undefined,
     });
   }
 
@@ -635,9 +689,12 @@ export function DataImporter({
         rowNumbers: submitted.rowNumbers,
         leftOutRows,
         schemaRevisionId: result.schemaRevisionId,
+        asOf,
+        hasEffectiveStartColumn: Boolean(mapping.effectiveStartColumn),
         rows: result.rows,
         frozenInput: result.frozenInput,
         resolvedLabels: result.resolvedLabels,
+        resolvedLabelsByDate: result.resolvedLabelsByDate,
         mode,
       });
     } catch (err) {
@@ -762,6 +819,13 @@ export function DataImporter({
     if (found.mapping.matchBy && !reconciled.matchBy) {
       setError(
         `Saved match field "${found.mapping.matchBy}" is no longer a unique field on ${model.name}. Choose a new match field or confirm "Always create new records" before importing.`,
+      );
+    } else if (
+      reconciled.effectiveStartColumn &&
+      !loadedSource.headers.includes(reconciled.effectiveStartColumn)
+    ) {
+      setError(
+        `Saved effective date column "${reconciled.effectiveStartColumn}" is not present in this file. Choose a column or use the import date (${asOf}).`,
       );
     }
   }
@@ -1068,31 +1132,57 @@ export function DataImporter({
             </div>
           )}
 
-          {/* Match existing by + Preview button */}
+          {/* Effective date column + Match existing by + Preview button */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-            {uniqueFields.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-3">
               <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
                 <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
-                  Match existing by (optional)
+                  Effective date column (optional)
                 </span>
                 <select
-                  aria-label="Match existing by"
+                  aria-label="Effective date column"
                   className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
                   disabled={locked}
-                  onChange={(event) => updateMatchBy(event.target.value)}
-                  value={mapping.matchBy ?? ""}
+                  onChange={(event) => updateEffectiveStartColumn(event.target.value)}
+                  value={mapping.effectiveStartColumn ?? ""}
                 >
-                  <option value="">Always create new records</option>
-                  {uniqueFields.map((field) => (
-                    <option key={field.id} value={field.id}>
-                      {fieldDisplayLabel(field)} (upsert)
+                  <option value="">{`Use import date (${asOf})`}</option>
+                  {mapping.effectiveStartColumn &&
+                    !loadedSource.headers.includes(mapping.effectiveStartColumn) && (
+                      <option value={mapping.effectiveStartColumn}>
+                        {`${mapping.effectiveStartColumn} (missing)`}
+                      </option>
+                    )}
+                  {loadedSource.headers.map((header) => (
+                    <option key={header} value={header}>
+                      {header}
                     </option>
                   ))}
                 </select>
               </label>
-            ) : (
-              <span />
-            )}
+
+              {uniqueFields.length > 0 && (
+                <label className="flex items-center gap-2 text-[length:var(--text-caption)]">
+                  <span className="font-[var(--font-weight-medium)] text-[var(--color-text-muted)]">
+                    Match existing by (optional)
+                  </span>
+                  <select
+                    aria-label="Match existing by"
+                    className="rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
+                    disabled={locked}
+                    onChange={(event) => updateMatchBy(event.target.value)}
+                    value={mapping.matchBy ?? ""}
+                  >
+                    <option value="">Always create new records</option>
+                    {uniqueFields.map((field) => (
+                      <option key={field.id} value={field.id}>
+                        {fieldDisplayLabel(field)} (upsert)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
 
             {!previewState && (
               <Button
@@ -1219,6 +1309,12 @@ export function DataImporter({
                   <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
                     Action
                   </th>
+                  {(previewState.hasEffectiveStartColumn ||
+                    previewState.rows.some((row) => row.effectiveStart !== undefined)) && (
+                    <th className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]">
+                      Effective date
+                    </th>
+                  )}
                   {previewFields.map((field) => (
                     <th
                       className="border-b border-[var(--color-border-subtle)] px-3 py-2 font-[var(--font-weight-medium)]"
@@ -1247,11 +1343,19 @@ export function DataImporter({
                         <span className="text-[var(--color-status-success-ink)]">New record</span>
                       )}
                     </td>
+                    {(previewState.hasEffectiveStartColumn ||
+                      previewState.rows.some(
+                        (candidate) => candidate.effectiveStart !== undefined,
+                      )) && (
+                      <td className="px-3 py-1.5 text-[var(--color-text-primary)]">
+                        {row.effectiveStart ?? previewState.asOf}
+                      </td>
+                    )}
                     {previewFields.map((field) => (
                       <td className="px-3 py-1.5 text-[var(--color-text-primary)]" key={field.id}>
                         {formatPreviewCell(
                           row.values[field.id],
-                          previewState.resolvedLabels?.[field.id],
+                          lookupPreviewLabels(previewState, row, field.id),
                         )}
                       </td>
                     ))}

@@ -279,6 +279,7 @@ const openImporterInput = z.object({
       columns: z.record(z.string(), z.string()),
       enumValues: z.record(z.string(), z.record(z.string(), z.string())).optional(),
       relationLookup: z.record(z.string(), z.string()).optional(),
+      effectiveStartColumn: z.string().optional(),
       matchBy: z.string().optional(),
     })
     .optional()

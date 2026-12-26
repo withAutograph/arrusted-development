@@ -433,14 +433,16 @@ begin
           or id #>> '{}' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       ) then raise exception 'contract_validation_failed: expected 1 to 100 canonical record IDs'; end if;
       predicate := predicate || format(' and ($11->''where''->%s->''value'') ? (%s)',filter_index,expression);
-    elsif op='in' and field_type='text' and field_json->>'is_unique'='true'
+    elsif op='in' and field_type in ('text','number') and field_json->>'is_unique'='true'
       and not coalesce(field_json->>'custom'='true',false) and jsonb_typeof(filter->'value')='array' then
       if jsonb_array_length(filter->'value') not between 1 and 100 or exists (
         select 1 from jsonb_array_elements(filter->'value') item(value)
         where jsonb_typeof(item.value)<>'string'
-      ) then raise exception 'contract_validation_failed: expected 1 to 100 unique text field values'; end if;
-      -- Compare the same authorized temporal value with the same text equality as eq above.
-      predicate := predicate || format(' and (%s)::text = any(array(select value from jsonb_array_elements_text($11->''where''->%s->''value'')))',expression,filter_index);
+          or (field_type='number' and item.value #>> '{}' ~* 'nan|inf')
+      ) then raise exception 'contract_validation_failed: expected 1 to 100 unique % field values', field_type; end if;
+      -- Compare the same authorized temporal value with the same typed equality as eq above.
+      predicate := predicate || format(' and (%1$s)::%2$s = any(array(select value::%2$s from jsonb_array_elements_text($11->''where''->%3$s->''value'')))',
+        expression, case when field_type='number' then 'numeric' else 'text' end, filter_index);
     elsif op='contains' and field_type='text' and jsonb_typeof(filter->'value')='string' then
       predicate := predicate || format(' and strpos((%s),($11->''where''->%s->>''value''))>0',expression,filter_index);
     elsif op='contains' and field_type='relation_list' and jsonb_typeof(filter->'value')='string' then
