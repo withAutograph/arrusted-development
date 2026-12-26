@@ -40,6 +40,11 @@ Custom pages and Canvas are two doors into the **same app and same data**:
 
 - Read and write only through the generated operations. Never query or write
   SQL from a page, and never use the migration login at runtime.
+- Use `list()` for a page (50 rows by default, 100 at most). For a complete
+  bounded set, use a standalone `listAll()` call. It fails if the result
+  exceeds 10,000 rows. For totals, prefer `count()`, `countBy()` or
+  `aggregate()` with the same filters and as-of date as the page. Test with
+  more than one page of records so a partial total is easy to spot.
 - Access is enforced in the data layer. If `schema/app.cue` has an
   `authorization` block, its grants decide what each role may read and write.
   Add grants for every new table. Without that block, every signed-in member may
