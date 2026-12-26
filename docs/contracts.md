@@ -2101,12 +2101,14 @@ Omitting or replaying an old binding is denied for protected scopes.
 `createPostgresDataContext` exposes `requestTransaction(run)` so one Server
 Action may perform multiple generated operations in a single PostgreSQL
 `READ COMMITTED` transaction. Nested generated operations reuse the active
-connection. `readSnapshot(run)` opens a separate `REPEATABLE READ` transaction
-enforcing the closed read-only entrypoint allowlist (preserving PostgreSQL
-`FOR SHARE` actor-binding locks) for multi-page consistent reads (`listAll`);
-it rejects mutations and rejects nesting inside an active `READ COMMITTED`
-transaction. Application idempotency keys require equivalent canonical writes
-across retries.
+connection. Standalone `listAll` calls on `PostgresDataContext` run inside
+`readSnapshot`, a `REPEATABLE READ` transaction enforcing the closed read-only
+entrypoint allowlist (preserving PostgreSQL `FOR SHARE` actor-binding locks)
+and rejecting mutations; when called inside an active `requestTransaction`,
+`listAll` reuses that transaction and connection (note that concurrent
+commits under `READ COMMITTED` can shift offset-paginated pages). Direct calls
+to `readSnapshot` inside an active `READ COMMITTED` transaction still reject.
+Application idempotency keys require equivalent canonical writes across retries.
 
 The legacy v1 protected-Gateway HTTP replay protocol (`http_replay.rs`,
 `protectedHttpRequest`, and `packages/canvas-host/policy/*`) has been retired.
@@ -2260,10 +2262,13 @@ boundary along with release and actor membership. Checked release app and versio
 identity must agree with the checksummed artifact. Kernel version preconditions
 and PostgreSQL serialization-failure retries preserve their existing concurrency
 contract; write-capable runtime transactions use PostgreSQL `READ COMMITTED`
-isolation, while `DataContext.readSnapshot` opens a `REPEATABLE READ`
-transaction enforcing the closed read-only entrypoint allowlist (preserving
-PostgreSQL `FOR SHARE` actor-binding locks) and rejecting mutations and nesting
-inside `READ COMMITTED`.
+isolation, while standalone `listAll` reads on `PostgresDataContext` use
+`readSnapshot` (`REPEATABLE READ` enforcing the closed read-only entrypoint
+allowlist, preserving PostgreSQL `FOR SHARE` actor-binding locks, and
+rejecting mutations). Nested `listAll` calls inside an active
+`requestTransaction` reuse that transaction (where concurrent commits can shift
+offset-paginated pages under `READ COMMITTED`), while direct `readSnapshot`
+calls inside `READ COMMITTED` still reject.
 
 ### Protected app grants in Gateway principals
 

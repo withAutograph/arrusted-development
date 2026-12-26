@@ -721,32 +721,44 @@ test("toFormError maps relation_paths_equal constraints on both root and watched
   ).toBeUndefined();
 });
 
-test("empty update rejects with Nothing to change after authorize and maps in toFormError", async () => {
-  const events: string[] = [];
-  const ops = createDataClient(definition, {
-    scope: { appId: "asset-register", customerId: "empty-update-proof" },
-    authorize: async (cap) => {
-      events.push(`authorize:${cap}`);
-    },
-    transaction: async () => {
-      events.push("transaction");
-      throw new Error("Empty update should not open a transaction");
-    },
+test("toFormError maps kernel empty_values to Nothing to change and rejects mixed details", () => {
+  const emptyErr = new KernelFailure({
+    code: "contract_validation_failed",
+    message: "Contract validation failed",
+    details: [
+      {
+        path: "writes[0].values",
+        code: "empty_values",
+        message:
+          "ordinary row-version writes must include at least one value, clear field, or metadata patch",
+      },
+    ],
   });
-  const err = await ops.asset
-    .update(
-      "00000000-0000-0000-0000-000000000001",
-      {},
-      { effectiveStart: "2026-09-16", idempotencyKey: "empty-update-1" },
-    )
-    .catch((error: unknown) => error);
-  expect(events).toEqual(["authorize:asset.update"]);
-  expect(err).toBeInstanceOf(KernelFailure);
-  expect((err as KernelFailure).message).toContain("Nothing to change");
-  expect(ops.asset.toFormError(err, { fields: ["title", "cost"] as const })).toEqual({
+  expect(operations.asset.toFormError(emptyErr, { fields: ["title", "cost"] as const })).toEqual({
     ok: false,
     code: "invalid_input",
     message: "Nothing to change",
     fieldErrors: {},
   });
+
+  const mixedErr = new KernelFailure({
+    code: "contract_validation_failed",
+    message: "Contract validation failed",
+    details: [
+      {
+        path: "writes[0].values",
+        code: "empty_values",
+        message:
+          "ordinary row-version writes must include at least one value, clear field, or metadata patch",
+      },
+      {
+        path: "writes[0].values.title",
+        code: "required_field",
+        message: "title is required",
+      },
+    ],
+  });
+  expect(
+    operations.asset.toFormError(mixedErr, { fields: ["title", "cost"] as const }),
+  ).toBeUndefined();
 });

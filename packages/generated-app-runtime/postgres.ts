@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { kernelCall, KernelFailure } from "../kernel-client/postgres";
 import { setTimeout as delay } from "node:timers/promises";
-import type { DataContext, DataSession } from "./data";
+import { hasActiveTransaction, type DataContext, type DataSession } from "./data";
 
 export type PostgresDataContext = DataContext & {
   /** One verified Server Action may perform multiple generated operations in this DB transaction. */
@@ -131,7 +131,7 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     if (existing !== undefined) {
       if (snapshot && !existing.readSnapshot) {
         throw new Error(
-          "Read snapshot cannot run inside an active read-committed transaction; call listAll or readSnapshot outside requestTransaction",
+          "Read snapshot cannot run inside an active read-committed transaction; call readSnapshot outside requestTransaction",
         );
       }
       return await run(existing.session);
@@ -210,10 +210,12 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
               ((operation === "kernel_work_session" &&
                 ["get", "list", "entries", "submission_outcome"].includes(action)) ||
                 (operation === "kernel_draft_threads" && ["get", "by_session"].includes(action)));
-            if (readOnly && !readOperations.has(operation) && !workRead)
-              throw new Error("Read-only data context rejects this operation");
-            if (snapshot && !readOperations.has(operation) && !workRead)
-              throw new Error("Repeatable-read snapshot rejects write operations");
+            if ((readOnly || snapshot) && !readOperations.has(operation) && !workRead)
+              throw new Error(
+                readOnly
+                  ? "Read-only data context rejects this operation"
+                  : "Repeatable-read snapshot rejects write operations",
+              );
             return await kernelCall(connection, operation, request);
           },
         };
@@ -268,7 +270,8 @@ export function createPostgresDataContext(input: PostgresDataContextInput): Post
     requestTransaction: (run) => runTransaction(async () => await run(), false),
     transaction: (run) => runTransaction(run, false),
     readSnapshot: (run) => runTransaction(run, true),
-  };
+    [hasActiveTransaction]: () => activeTransaction.getStore() !== undefined,
+  } as PostgresDataContext;
   return context;
 }
 

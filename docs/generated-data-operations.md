@@ -557,27 +557,25 @@ target model's `get` operation.
 
 - Default page: 50 records; maximum: 100. Maximum offset: 10,000. Use
   `ops.<model>.listAll({ asOf, where?, orderBy?, select?, maxRows? })` to
-  paginate all matching rows inside `DataContext.readSnapshot`
-  (`REPEATABLE READ` with the closed read-only entrypoint allowlist, preserving
-  kernel `FOR SHARE` actor-binding locks) up to `maxRows` (default and maximum
-  10,000); it fails loudly if more rows match, if the `DataContext` lacks
-  `readSnapshot`, or if called inside an active `READ COMMITTED`
-  `requestTransaction`. Call `context.readSnapshot!(async () => ...)` to share
-  one read-only snapshot across multiple reads.
+  paginate all matching rows up to `maxRows` (default and maximum 10,000); it
+  fails loudly if more rows match. On `PostgresDataContext`, standalone calls
+  use a `REPEATABLE READ` snapshot (preserving kernel `FOR SHARE` actor-binding
+  locks and rejecting writes); calls inside an active `requestTransaction` or on
+  a custom `DataContext` without `readSnapshot` reuse that transaction (under
+  `READ COMMITTED`, concurrent commits can cause missing or duplicate
+  offset-paginated rows).
 - `update` and `writes.update` accept `field: null` as shorthand for
   `clear: ["field"]` on optional non-`json` fields (`json` fields keep literal
   JSON `null` distinct from explicit `clear`). Writing a field's current value
   still records a new version and advances `$version`. Empty updates
-  (`update(id, {}, options)`) fail with `empty_values` (`"Nothing to change"`),
-  which `toFormError` maps to `invalid_input` with empty `fieldErrors`.
+  (`update(id, {}, options)`) fail with `empty_values`, which `toFormError` maps
+  to `invalid_input` (`"Nothing to change"`) with empty `fieldErrors`.
 - `writes.create()` allocates `recordId` eagerly so dependent writes in the same
   `apply()` batch can reference it; pass an explicit `options.id` or reuse the
   returned `DataWrite` object when retrying so `idempotency_conflict` does not
-  fire on `record_key`. On conflict, `idempotency_conflict` reports only the
-  non-sensitive structural mismatch category (`actor`, `schema_revision_id`,
-  `mode`, `change_type_id`, `notes`, `revision_input`, `writes_length`,
-  `model_id`, `record_key`, `effective_start`, `expected_version_id`,
-  `lifecycle`, or `values`).
+  fire on `record_key`. On conflict, `idempotency_conflict` reports a
+  non-sensitive structural mismatch hint (such as `record_key`,
+  `effective_start`, `actor`, or `values`) without echoing stored field values.
 - At most 20 filters and five sort fields; record UUID breaks sorting ties.
 - `eq`, `ne`, comparisons, `contains` for text, and `isNull` have field-type
   checks. `isNull` matches unset rows when `value` is omitted or `true`, and

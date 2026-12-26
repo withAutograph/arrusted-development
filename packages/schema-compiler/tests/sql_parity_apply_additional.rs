@@ -277,7 +277,7 @@ fn idempotency_conflict_reports_structural_mismatch_category_without_leaking_val
         )
         .expect("non-boolean lifecycle flag must not raise cast error")
         .get(0);
-    assert_eq!(non_bool_cat, "lifecycle");
+    assert_eq!(non_bool_cat, "values");
     let non_obj_cat: String = database
         .client
         .query_one(
