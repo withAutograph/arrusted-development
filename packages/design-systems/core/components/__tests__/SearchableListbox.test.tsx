@@ -99,6 +99,14 @@ describe("SearchableListbox", () => {
     expect(combobox).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("anchors the popup to the visible input when a named selection is reopened", () => {
+    renderListbox({ name: "project", value: "alpha", autoFocus: false });
+    const input = screen.getByRole("combobox");
+    vi.spyOn(input, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 20, 200, 32));
+    fireEvent.focus(input);
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "40px", width: "200px" });
+  });
+
   it("portals the popup, matches the input width, and flips above on collision", () => {
     let movementCheck: FrameRequestCallback | undefined;
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {

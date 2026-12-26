@@ -222,6 +222,7 @@ export function Select(props: SelectProps) {
 }
 
 export type CheckboxProps = {
+  name?: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label?: ReactNode;
@@ -253,6 +254,7 @@ export function Checkbox(props: CheckboxProps) {
        * checkboxes so every checkbox in the app reads as the same atom. */}
       <input
         type="checkbox"
+        name={props.name}
         id={id}
         checked={checked}
         disabled={disabled}
@@ -280,6 +282,8 @@ export function Checkbox(props: CheckboxProps) {
 }
 
 export type ToggleProps = {
+  /** Submits "on" when checked, like a checkbox. */
+  name?: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   label?: ReactNode;
@@ -289,29 +293,34 @@ export type ToggleProps = {
 export function Toggle(props: ToggleProps) {
   const { checked, onCheckedChange, label, disabled } = props;
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-      className={cx("inline-flex items-center gap-[var(--space-2)]", disabled && "opacity-50")}
-    >
-      <span
-        className={cx(
-          "inline-flex h-[var(--size-toggle-track-height)] w-[var(--size-toggle-track-width)] items-center rounded-[var(--radius-pill)] p-[var(--space-1)] transition-colors",
-          checked ? "bg-[var(--color-action-primary)]" : "bg-[var(--color-bg-toggle-off)]",
-        )}
+    <>
+      {props.name && checked ? (
+        <input type="hidden" name={props.name} value="on" disabled={disabled} />
+      ) : null}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => onCheckedChange(!checked)}
+        className={cx("inline-flex items-center gap-[var(--space-2)]", disabled && "opacity-50")}
       >
         <span
           className={cx(
-            "h-[var(--size-toggle-thumb)] w-[var(--size-toggle-thumb)] rounded-[var(--radius-pill)] bg-[var(--color-bg-surface)] transition-transform",
-            checked &&
-              "translate-x-[calc(var(--size-toggle-track-width)-var(--size-toggle-thumb)-var(--space-2))]",
+            "inline-flex h-[var(--size-toggle-track-height)] w-[var(--size-toggle-track-width)] items-center rounded-[var(--radius-pill)] p-[var(--space-1)] transition-colors",
+            checked ? "bg-[var(--color-action-primary)]" : "bg-[var(--color-bg-toggle-off)]",
           )}
-        />
-      </span>
-      {label ? <span className="text-[length:var(--text-body)]">{label}</span> : null}
-    </button>
+        >
+          <span
+            className={cx(
+              "h-[var(--size-toggle-thumb)] w-[var(--size-toggle-thumb)] rounded-[var(--radius-pill)] bg-[var(--color-bg-surface)] transition-transform",
+              checked &&
+                "translate-x-[calc(var(--size-toggle-track-width)-var(--size-toggle-thumb)-var(--space-2))]",
+            )}
+          />
+        </span>
+        {label ? <span className="text-[length:var(--text-body)]">{label}</span> : null}
+      </button>
+    </>
   );
 }

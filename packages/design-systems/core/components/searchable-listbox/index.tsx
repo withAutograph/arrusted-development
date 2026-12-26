@@ -32,6 +32,8 @@ export type SearchableListboxOption<T> = {
 };
 
 export type SearchableListboxProps<T> = {
+  /** Submit the selected option key, independent of the search text. */
+  name?: string;
   options: readonly SearchableListboxOption<T>[];
   value: T | null;
   query: string;
@@ -466,6 +468,9 @@ export function SearchableListbox<T>(props: SearchableListboxProps<T>) {
           onQueryChange(next);
         }}
       />
+      {props.name && selectedKey !== null ? (
+        <input type="hidden" name={props.name} value={selectedKey} disabled={disabled} />
+      ) : null}
       {error ? (
         <div
           id={messageId}
