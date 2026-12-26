@@ -165,7 +165,7 @@ catalog drift validator is planned.
 
 A declared `field_id` may not collide with these (`validation.rs is_system_column`):
 
-`id`, `record_id`, `app_id`, `customer_id`, `stage`, `effective_start`, `effective_end`, `change_set_id`, `created_at`, `applied_at`, `tombstones_record`, `untombstones_record`, `custom_fields`, `provenance`.
+`id`, `record_id`, `app_id`, `customer_id`, `stage`, `effective_start`, `effective_end`, `change_set_id`, `created_at`, `applied_at`, `tombstones_record`, `untombstones_record`, `custom_fields`, `metadata`, `many_relations`, `provenance`.
 
 ---
 

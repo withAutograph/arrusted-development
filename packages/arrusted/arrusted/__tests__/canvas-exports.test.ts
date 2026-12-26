@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/postcss";
 import postcss from "postcss";
@@ -11,7 +12,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import * as auth from "../src/auth/index";
 import * as authAgent from "../src/auth/agent";
 import { connectionTarget } from "../src/migrate";
-import { classifySubprocessDiagnostic } from "../src/restore-points";
+import {
+  classifySubprocessDiagnostic,
+  discoverVersionedPostgresDirs,
+  parsePostgresClientMajor,
+  resolvePostgresClientBinary,
+  sanitizeRestorePreamble,
+} from "../src/restore-points";
 import * as authUi from "../src/auth/ui";
 import * as canvas from "../src/canvas/index";
 import * as canvasChartsAdvanced from "../src/canvas/charts-advanced";
@@ -165,6 +172,163 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
         guard,
       );
     }
+  });
+
+  it("prefers an exact PostgreSQL client major version and falls back to the lowest newer major", () => {
+    expect(parsePostgresClientMajor("pg_dump (PostgreSQL) 17.5 (Homebrew)")).toBe(17);
+    expect(parsePostgresClientMajor("pg_restore (PostgreSQL) 14.12")).toBe(14);
+    expect(parsePostgresClientMajor("psql (PostgreSQL) 16.4")).toBe(16);
+    expect(parsePostgresClientMajor("custom wrapper v1")).toBeUndefined();
+
+    // Older client on PATH falls back to versioned Homebrew keg-only binary matching serverMajor.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "pg_dump (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Newer client on PATH (e.g. PG 17 against PG 16) prefers an exact match from keg-only dirs.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "pg_dump (PostgreSQL) 17.4" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Probes only the first matching PATH entry (never executes shadowed PATH entries).
+    const probed: string[] = [];
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        pathEnv: `/custom/pg17/bin${path.delimiter}/custom/shadowed/bin`,
+        candidateDirs: [],
+        probeVersion: (bin) => {
+          probed.push(bin);
+          if (bin === "/custom/pg17/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 17.5" };
+          }
+          if (bin === "/custom/shadowed/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/custom/pg17/bin/pg_dump");
+    expect(probed).toEqual(["/custom/pg17/bin/pg_dump"]);
+
+    // Falls back to the lowest newer major when exact serverMajor is absent.
+    expect(
+      resolvePostgresClientBinary("pg_restore", 16, {
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@18/bin",
+          "/opt/homebrew/opt/postgresql@17/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "pg_restore") return { ok: true, stdout: "pg_restore (PostgreSQL) 14.12" };
+          if (bin === "/opt/homebrew/opt/postgresql@18/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 18.1" };
+          }
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 17.5" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@17/bin/pg_restore");
+
+    // Unparseable wrapper on PATH is ignored when a real matching binary exists.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 16, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@16/bin"],
+        probeVersion: (bin) => {
+          if (bin === "pg_dump") return { ok: true, stdout: "custom wrapper v1" };
+          if (bin === "/opt/homebrew/opt/postgresql@16/bin/pg_dump") {
+            return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
+
+    // Matching client on PATH is kept as-is.
+    expect(
+      resolvePostgresClientBinary("pg_dump", 17, {
+        candidateDirs: ["/opt/homebrew/opt/postgresql@17/bin"],
+        probeVersion: (bin) =>
+          bin === "pg_dump"
+            ? { ok: true, stdout: "pg_dump (PostgreSQL) 17.4" }
+            : { ok: false, stdout: "" },
+      }),
+    ).toBe("pg_dump");
+
+    // preferNewest selects the highest installed major for `pg_restore --list`
+    // so newer-format archives remain readable when an older exact server major exists.
+    expect(
+      resolvePostgresClientBinary("pg_restore", 16, {
+        preferNewest: true,
+        candidateDirs: [
+          "/opt/homebrew/opt/postgresql@16/bin",
+          "/opt/homebrew/opt/postgresql@18/bin",
+          "/opt/homebrew/opt/postgresql@17/bin",
+        ],
+        probeVersion: (bin) => {
+          if (bin === "pg_restore") return { ok: true, stdout: "pg_restore (PostgreSQL) 16.6" };
+          if (bin === "/opt/homebrew/opt/postgresql@18/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 18.1" };
+          }
+          if (bin === "/opt/homebrew/opt/postgresql@17/bin/pg_restore") {
+            return { ok: true, stdout: "pg_restore (PostgreSQL) 17.5" };
+          }
+          return { ok: false, stdout: "" };
+        },
+      }),
+    ).toBe("/opt/homebrew/opt/postgresql@18/bin/pg_restore");
+
+    // Dynamic trusted directory discovery finds future majors (e.g. PG 19+) without hard-coding.
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "arrusted-pg-dirs-"));
+    try {
+      mkdirSync(path.join(tmpRoot, "postgresql@16/bin"), { recursive: true });
+      mkdirSync(path.join(tmpRoot, "postgresql@19/bin"), { recursive: true });
+      expect(
+        discoverVersionedPostgresDirs([{ root: tmpRoot, pattern: /^postgresql@(\d+)$/u }]),
+      ).toEqual([path.join(tmpRoot, "postgresql@19/bin"), path.join(tmpRoot, "postgresql@16/bin")]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("strips SET transaction_timeout = 0 from <Init> preamble on PG <17 without touching COPY data", () => {
+    const sample = [
+      "-- PostgreSQL database dump",
+      "SET statement_timeout = 0;",
+      "SET transaction_timeout = 0;",
+      "SELECT pg_catalog.set_config('search_path', '', false);",
+      "COPY public.notes FROM stdin;",
+      "SET transaction_timeout = 0;",
+      "\\.",
+      "",
+    ].join("\n");
+
+    const cleaned16 = sanitizeRestorePreamble(sample, 16);
+    expect(cleaned16).toContain("SET statement_timeout = 0;\n");
+    expect(cleaned16).toContain("SELECT pg_catalog.set_config('search_path', '', false);\n");
+    expect(cleaned16.indexOf("SET transaction_timeout = 0;")).toBeGreaterThan(
+      cleaned16.indexOf("COPY public.notes FROM stdin;"),
+    );
+    expect(sanitizeRestorePreamble(sample, 17)).toBe(sample);
+    expect(sanitizeRestorePreamble(sample, undefined)).toBe(sample);
   });
 
   it.skipIf(!existsSync(distCanvasServerEntry))(

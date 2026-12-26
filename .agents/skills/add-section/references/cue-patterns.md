@@ -37,9 +37,22 @@ Field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`,
 `known_aliases`. A model's `kind` is `entity` (ordinary records) or `lookup`
 (a small reference list).
 
+Reserved field IDs (cannot be used as a declared field `id`): `id`, `record_id`,
+`app_id`, `customer_id`, `stage`, `effective_start`, `effective_end`,
+`change_set_id`, `created_at`, `applied_at`, `tombstones_record`,
+`untombstones_record`, `custom_fields`, `metadata`, `many_relations`,
+`provenance`.
+
 ## A new table with links and a choice list
 
 ```cue
+{
+	id: "person", kind: "entity", label: "Person"
+	display_field_id: "name"
+	fields: [
+		{id: "name", label: "Name", type: "text", required: true},
+	]
+},
 {
 	id: "company", kind: "entity", label: "Company"
 	display_field_id: "name"
@@ -56,7 +69,7 @@ Field types: `text`, `number`, `bool`, `date`, `datetime`, `relation`,
 		{id: "company", label: "Company", type: "relation", target_model: "company", required: true},
 		{id: "owner", label: "Owner", type: "relation", target_model: "person"},
 		{id: "amount", label: "Amount", type: "number"},
-		{id: "stage", label: "Stage", type: "enum", required: true, option_set: [
+		{id: "pipeline_stage", label: "Stage", type: "enum", required: true, option_set: [
 			{id: "lead", label: "Lead"},
 			{id: "qualified", label: "Qualified"},
 			{id: "proposal", label: "Proposal"},
@@ -117,6 +130,59 @@ archived ID, name or alias is refused. Give the new field a different ID and nam
 Make it live, copy values through the generated operations, switch pages, then
 delete the old field's entry to retire it. Reusing a retired field's `id` with
 a different type is also refused.
+
+## Several choices from a managed set (`many_relations` + `lookup`)
+
+An `enum` stores one option, and `text_list` stores unchecked strings without
+labels or retirement. When a record needs several choices that can be filtered,
+renamed, searched, or retired (for example tags, categories, or preferred
+channels), declare a `kind: "lookup"` model and link to it with `many_relations`:
+
+```cue
+{
+	id: "channel", kind: "lookup", label: "Channel"
+	display_field_id: "name"
+	fields: [
+		{id: "name", label: "Name", type: "text", required: true},
+		{id: "known_aliases", label: "Aliases", type: "known_aliases"},
+	]
+},
+{
+	id: "contact", kind: "entity", label: "Contact"
+	display_field_id: "name"
+	fields: [
+		{id: "name", label: "Name", type: "text", required: true},
+	]
+	many_relations: [
+		{id: "preferred_channels", label: "Preferred channels", target_model: "channel"},
+	]
+},
+```
+
+Writes pass an array of canonical references (`{ type: "record_id", value }`),
+generated records, or pending creates (for a new channel, submit the pending
+`channel.writes.create(...)` together with the contact write in one
+`operations.apply` call; `lookup_or_create` is not accepted inside
+`many_relations` arrays). On policy-enabled schemas, include
+`"preferred_channels"` in `read_relations` and `write_fields`.
+
+## `known_aliases` on `lookup` vs `entity` models
+
+- Values are `string[]` (`known_aliases` is not supported on custom fields).
+- **`kind: "lookup"`:** normalized display names are unique across concurrent
+  active records via the effective-dated unique projection index (no permanent
+  reservation). Normalized `known_aliases` must be case-insensitively unique
+  within a record and across records of that lookup model: reusing an alias
+  currently active on another record fails with `lookup_alias_collision`, and
+  claiming an alias previously removed from another record (without an explicit
+  transfer) fails with `lookup_alias_reserved`. `lookup_or_create` matches
+  unique normalized display names and `known_aliases`.
+- **`kind: "entity"`:** values are stored as supplied with no automatic
+  deduplication or cross-record uniqueness enforcement.
+- **Both kinds:** `search: { query, fields }` indexes `known_aliases`; renaming
+  a record does **not** automatically add the previous name to `known_aliases`;
+  and `arrusted/import` CSV `matchBy` and `relationLookup` match scalar fields
+  and do not automatically match `known_aliases`.
 
 ## Starter blueprints from `withAutograph/model-home`
 

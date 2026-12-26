@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { Client as PgClient } from "pg";
 import { ResilientPool } from "../pool";
 import {
   addPerson,
@@ -89,12 +90,48 @@ export function encodeEmailForCredentialFilename(email: string): string {
   return encoded;
 }
 
+function normalizePostgresHost(rawHost: string): string {
+  return rawHost
+    .split(",")
+    .map((segment) => {
+      const trimmed = segment.trim();
+      if (trimmed.startsWith("/") || trimmed.startsWith("@")) return trimmed;
+      return trimmed.replace(/^\[|\]$/gu, "").toLowerCase();
+    })
+    .join(",");
+}
+
+export function encodeDatabaseForCredentialFilename(databaseUrl: string): string {
+  const client = new PgClient({ connectionString: databaseUrl.trim() });
+  const host = normalizePostgresHost(client.host || process.env.PGHOST?.trim() || "localhost");
+  const port = String(client.port || process.env.PGPORT?.trim() || "5432");
+  const rawDb =
+    client.database ||
+    client.user ||
+    process.env.PGDATABASE?.trim() ||
+    process.env.PGUSER?.trim() ||
+    "postgres";
+  const safeDb =
+    rawDb
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9._-]+/gu, "_")
+      .replaceAll(/^[._-]+|[._-]+$/gu, "")
+      .slice(0, 40)
+      .replaceAll(/[._-]+$/gu, "") || "db";
+  const hash8 = createHash("sha256")
+    .update(JSON.stringify([host, port, rawDb]))
+    .digest("hex")
+    .slice(0, 8);
+  return `${safeDb}-${hash8}`;
+}
+
 export function writeGeneratedPasswordFile(
   email: string,
   secret: string,
   authSchema: string = "public",
   cwd: string = process.cwd(),
   kind: "password" | "reset-link" = "password",
+  databaseUrl?: string,
 ): string {
   const resolvedSchema = authSchema.trim() || "public";
   if (!validAuthSchema.test(resolvedSchema)) {
@@ -133,10 +170,22 @@ export function writeGeneratedPasswordFile(
     throw new Error("Credential file kind must be 'password' or 'reset-link'.");
   }
   const safeStem = encodeEmailForCredentialFilename(email);
-  const fileName =
-    kind === "reset-link"
-      ? `${resolvedSchema}--reset-link--${safeStem}.txt`
-      : `${resolvedSchema}--${safeStem}.txt`;
+  const dbTag = databaseUrl?.trim() ? encodeDatabaseForCredentialFilename(databaseUrl.trim()) : "";
+  const prefix = dbTag ? `${resolvedSchema}--${dbTag}` : resolvedSchema;
+  const separator = kind === "reset-link" ? "--reset-link--" : "--";
+  // Keep the complete basename safely within the 255-byte filesystem component limit.
+  const maxStemLength = Math.max(24, 240 - prefix.length - separator.length - ".txt".length);
+  let boundedStem = safeStem;
+  if (boundedStem.length > maxStemLength) {
+    const digest = createHash("sha256")
+      .update(email.trim().toLowerCase())
+      .digest("hex")
+      .slice(0, 16);
+    const keep = Math.max(0, maxStemLength - digest.length - 1);
+    boundedStem =
+      keep > 0 ? `${safeStem.slice(0, keep)}-${digest}` : digest.slice(0, maxStemLength);
+  }
+  const fileName = `${prefix}${separator}${boundedStem}.txt`;
   const targetPath = path.join(parentDir, fileName);
   assertNotSymbolicLink(targetPath, "credential file");
   const existingTarget = lstatSync(targetPath, { throwIfNoEntry: false });
@@ -204,7 +253,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     const flag = rest[i]!;
     if (flag === "--password" || flag === "--password-file") {
       throw new Error(
-        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<email>.txt).`,
+        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<db>-<hash>--<email>.txt).`,
       );
     }
     const value = rest[i + 1];
@@ -275,6 +324,9 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedEmail,
             generatedPassword,
             resolvedSchema,
+            process.cwd(),
+            "password",
+            databaseUrl,
           );
         },
       });
@@ -317,6 +369,9 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedEmail,
             generatedPassword,
             resolvedSchema,
+            process.cwd(),
+            "password",
+            databaseUrl,
           );
         },
       });
@@ -343,6 +398,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedSchema,
             process.cwd(),
             "reset-link",
+            databaseUrl,
           );
         },
       });

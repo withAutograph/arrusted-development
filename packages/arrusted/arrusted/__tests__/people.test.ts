@@ -14,6 +14,7 @@ import path from "node:path";
 import { describe, expect, test } from "vite-plus/test";
 import { Pool, type PoolClient } from "pg";
 import {
+  encodeDatabaseForCredentialFilename,
   encodeEmailForCredentialFilename,
   runAuthCli,
   writeGeneratedPasswordFile,
@@ -468,6 +469,35 @@ describe("arrusted/auth server & people helpers", () => {
       expect(readFileSync(plusPath, "utf8")).toBe("PlusPass123!\n");
       expect(readFileSync(underscorePath, "utf8")).toBe("UnderscorePass456!\n");
 
+      // Different databases keep distinct credential files even for the same authSchema + email.
+      const dbOnePath = writeGeneratedPasswordFile(
+        "alice@acme.test",
+        "DbOnePass111!",
+        "public",
+        symlinkedCwd,
+        "password",
+        "postgresql://app:do-not-leak@127.0.0.1:5432/tasks",
+      );
+      const dbTwoPath = writeGeneratedPasswordFile(
+        "alice@acme.test",
+        "DbTwoPass222!",
+        "public",
+        symlinkedCwd,
+        "password",
+        "postgresql://app:do-not-leak@127.0.0.1:5432/tasks_check",
+      );
+      expect(dbOnePath).not.toBe(dbTwoPath);
+      expect(path.basename(dbOnePath)).toMatch(
+        /^public--tasks-[0-9a-f]{8}--alice@acme\.test\.txt$/,
+      );
+      expect(path.basename(dbTwoPath)).toMatch(
+        /^public--tasks_check-[0-9a-f]{8}--alice@acme\.test\.txt$/,
+      );
+      expect(dbOnePath).not.toContain("do-not-leak");
+      expect(dbTwoPath).not.toContain("do-not-leak");
+      expect(readFileSync(dbOnePath, "utf8")).toBe("DbOnePass111!\n");
+      expect(readFileSync(dbTwoPath, "utf8")).toBe("DbTwoPass222!\n");
+
       // Failed onGeneratedPassword rolls back addPerson before COMMIT so a retry succeeds cleanly
       const { pool: rollbackPool, queries: rollbackQueries } = createFakePool();
       await expect(
@@ -756,6 +786,123 @@ describe("arrusted/auth server & people helpers", () => {
     } finally {
       await pool.query(`drop schema if exists "${authSchema}" cascade`).catch(() => {});
       await pool.end();
+    }
+  });
+
+  test("encodeDatabaseForCredentialFilename isolates omitted database names by effective user", () => {
+    const prevPgDatabase = process.env.PGDATABASE;
+    const prevPgUser = process.env.PGUSER;
+    delete process.env.PGDATABASE;
+    delete process.env.PGUSER;
+    const tempDir = mkdtempSync(path.join(tmpdir(), "arrusted-cred-omitted-db-"));
+    try {
+      const aliceTag = encodeDatabaseForCredentialFilename(
+        "postgresql://alice:secret@127.0.0.1:5432",
+      );
+      const bobTag = encodeDatabaseForCredentialFilename("postgresql://bob:secret@127.0.0.1:5432");
+      expect(aliceTag).toMatch(/^alice-[a-f0-9]{8}$/);
+      expect(bobTag).toMatch(/^bob-[a-f0-9]{8}$/);
+      expect(aliceTag).not.toBe(bobTag);
+
+      expect(encodeDatabaseForCredentialFilename("postgresql://alice:secret@127.0.0.1:5432/")).toBe(
+        aliceTag,
+      );
+      expect(encodeDatabaseForCredentialFilename("postgresql://bob:secret@127.0.0.1:5432/")).toBe(
+        bobTag,
+      );
+
+      const aliceFile = writeGeneratedPasswordFile(
+        "owner@example.com",
+        "alice-temp-password",
+        "public",
+        tempDir,
+        "password",
+        "postgresql://alice:secret@127.0.0.1:5432",
+      );
+      const bobFile = writeGeneratedPasswordFile(
+        "owner@example.com",
+        "bob-temp-password",
+        "public",
+        tempDir,
+        "password",
+        "postgresql://bob:secret@127.0.0.1:5432",
+      );
+      expect(aliceFile).not.toBe(bobFile);
+      expect(readFileSync(aliceFile, "utf8")).toBe("alice-temp-password\n");
+      expect(readFileSync(bobFile, "utf8")).toBe("bob-temp-password\n");
+
+      // Preserve case for Unix domain socket paths while still lowercasing DNS hostnames.
+      const socketATag = encodeDatabaseForCredentialFilename(
+        "postgresql:///app?host=/tmp/ClusterA",
+      );
+      const socketLowerTag = encodeDatabaseForCredentialFilename(
+        "postgresql:///app?host=/tmp/clustera",
+      );
+      expect(socketATag).not.toBe(socketLowerTag);
+      const socketAFile = writeGeneratedPasswordFile(
+        "owner@example.com",
+        "cluster-a-password",
+        "public",
+        tempDir,
+        "password",
+        "postgresql:///app?host=/tmp/ClusterA",
+      );
+      const socketLowerFile = writeGeneratedPasswordFile(
+        "owner@example.com",
+        "cluster-lower-password",
+        "public",
+        tempDir,
+        "password",
+        "postgresql:///app?host=/tmp/clustera",
+      );
+      expect(socketAFile).not.toBe(socketLowerFile);
+      expect(readFileSync(socketAFile, "utf8")).toBe("cluster-a-password\n");
+      expect(readFileSync(socketLowerFile, "utf8")).toBe("cluster-lower-password\n");
+      expect(
+        encodeDatabaseForCredentialFilename("postgresql://alice:secret@DB.Example.COM:5432/app"),
+      ).toBe(
+        encodeDatabaseForCredentialFilename("postgresql://alice:secret@db.example.com:5432/app"),
+      );
+
+      // Combined credential filename stays within the 255-byte component limit even for long
+      // schema, database, and email combinations, while keeping distinct addresses separate.
+      const longSchema = `auth_${"s".repeat(40)}`;
+      const longDbUrl = `postgresql://alice:secret@127.0.0.1:5432/${"d".repeat(40)}`;
+      const longEmailA = `${"a".repeat(160)}@example.com`;
+      const longEmailB = `${"a".repeat(159)}b@example.com`;
+      const longPasswordA = writeGeneratedPasswordFile(
+        longEmailA,
+        "secret-a",
+        longSchema,
+        tempDir,
+        "password",
+        longDbUrl,
+      );
+      const longPasswordB = writeGeneratedPasswordFile(
+        longEmailB,
+        "secret-b",
+        longSchema,
+        tempDir,
+        "password",
+        longDbUrl,
+      );
+      const longResetA = writeGeneratedPasswordFile(
+        longEmailA,
+        "https://app.example.com/reset?token=1",
+        longSchema,
+        tempDir,
+        "reset-link",
+        longDbUrl,
+      );
+      expect(Buffer.byteLength(path.basename(longPasswordA), "utf8")).toBeLessThanOrEqual(255);
+      expect(Buffer.byteLength(path.basename(longResetA), "utf8")).toBeLessThanOrEqual(255);
+      expect(longPasswordA).not.toBe(longPasswordB);
+    } finally {
+      if (prevPgDatabase === undefined) delete process.env.PGDATABASE;
+      else process.env.PGDATABASE = prevPgDatabase;
+      if (prevPgUser === undefined) delete process.env.PGUSER;
+      else process.env.PGUSER = prevPgUser;
+      rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });

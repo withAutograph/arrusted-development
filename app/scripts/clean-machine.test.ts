@@ -1796,11 +1796,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           env: { AUTH_DATABASE_URL: crmDatabaseUrl },
         },
       );
-      const aliceCredPath = path.join(
-        consumerDir,
-        ".local/credentials/auth_crm--alice@acme.test.txt",
+      const aliceCredMatch = /Temporary password written to (.+)/.exec(addOut);
+      expect(aliceCredMatch?.[1]).toBeDefined();
+      const aliceCredPath = aliceCredMatch![1]!.trim();
+      expect(path.relative(consumerDir, aliceCredPath)).toMatch(
+        /^\.local\/credentials\/auth_crm--[a-z0-9._-]+-[0-9a-f]{8}--alice@acme\.test\.txt$/,
       );
-      expect(addOut).toContain(`Temporary password written to ${aliceCredPath}`);
       const alicePassword = readFileSync(aliceCredPath, "utf8").trim();
       expect(alicePassword.length).toBeGreaterThanOrEqual(16);
       expect(addOut).not.toContain(alicePassword);
@@ -1828,8 +1829,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           env: { AUTH_DATABASE_URL: crmDatabaseUrl },
         },
       );
-      const bobCredPath = path.join(consumerDir, ".local/credentials/auth_crm--bob@acme.test.txt");
-      expect(bobAddOut).toContain(`Temporary password written to ${bobCredPath}`);
+      const bobCredMatch = /Temporary password written to (.+)/.exec(bobAddOut);
+      expect(bobCredMatch?.[1]).toBeDefined();
+      const bobCredPath = bobCredMatch![1]!.trim();
+      expect(path.relative(consumerDir, bobCredPath)).toMatch(
+        /^\.local\/credentials\/auth_crm--[a-z0-9._-]+-[0-9a-f]{8}--bob@acme\.test\.txt$/,
+      );
       const bobPassword = readFileSync(bobCredPath, "utf8").trim();
       expect(bobPassword.length).toBeGreaterThanOrEqual(16);
       expect(bobAddOut).not.toContain(bobPassword);
@@ -2217,14 +2222,23 @@ browserSuite(
       const email = "owner@notebook.test";
       const teammateEmail = "teammate@notebook.test";
       const provision = (personEmail: string, roleFlags: string[] = []) => {
-        runClean("bun", ["run", "people", "add", personEmail, "--org", "notebook", ...roleFlags], {
-          cwd: notebook,
-          env: runtimeEnv,
-        });
-        return readFileSync(
-          path.join(notebook, `.local/credentials/public--${personEmail}.txt`),
-          "utf8",
-        ).trim();
+        const out = runClean(
+          "bun",
+          ["run", "people", "add", personEmail, "--org", "notebook", ...roleFlags],
+          {
+            cwd: notebook,
+            env: runtimeEnv,
+          },
+        );
+        const match = /Temporary password written to (.+)/.exec(out);
+        expect(match?.[1]).toBeDefined();
+        const credPath = match![1]!.trim();
+        expect(path.relative(notebook, credPath)).toMatch(
+          new RegExp(
+            `^\\.local/credentials/public--[a-z0-9._-]+-[0-9a-f]{8}--${personEmail.replaceAll(".", "\\.")}\\.txt$`,
+          ),
+        );
+        return readFileSync(credPath, "utf8").trim();
       };
       const password = provision(email, ["--name", "Morgan", "--role", approver]);
       const teammate = {

@@ -4,20 +4,20 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.3.0 package.
+This guide describes the 0.3.1 package.
 
 You need
 
 - Bun and Node.js. The repository is tested with Node.js 24.
 - Git, unless you pass `--no-git` to `create`.
 - PostgreSQL 16 or newer. The installer checks the server version before applying changes.
-- `pg_dump` on your PATH for local restore points, at least as new as your server. Undo also needs `psql` and `pg_restore`.
+- PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) at least as new as your server for local restore points and undo (auto-resolved from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Once 0.3.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Once 0.3.1 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.3.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -383,6 +383,18 @@ permissions but does not see the conversation or ask for confirmation each
 time. See the [scope list](https://github.com/withAutograph/arrusted-development/blob/main/app/README.md#connect-an-agent).
 [Starter Canvas binding](https://github.com/withAutograph/arrusted-development/blob/main/app/app/data/canvas.ts)
 
+To expose your app's own domain saves as typed MCP tools alongside custom pages,
+mount a separate route beneath the Canvas MCP resource path (for example
+`app/<appId>/api/mcp/domain/route.ts`) using `McpServer` and `createMcpHandler`
+from `@modelcontextprotocol/server`, verify the bearer token with
+`identity.grant(token, "work_session")`, require `grant.canSubmitDraft === true`,
+recheck the grant inside `authorize` on every data operation, and run the save
+with `mode: "draft"` through
+`createPostgresDataContext({ pool, appId, customerId, actorId, sourceKind: "agent", sourceRef: runId, verifyRelease, authorize })`
+with `agentRuns.record` / `agentRuns.updateStatus`. Use the packaged Canvas MCP
+route (`/<appId>/api/mcp`) for general table exploration, staging, draft
+review, and CSV imports. See the [worked example](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#expose-an-app-save-as-a-domain-mcp-tool).
+
 ## Subpath Exports
 
 | Subpath | Purpose |
@@ -433,7 +445,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 | **Saved Recurring CSV Mappings** | Add `IMPORT_MAPPING_CUE_MODEL` to `schema/app.cue`, run `arrusted compile && arrusted migrate`, and pass `savedMappings` + `onSaveMapping` to `<DataImporter />`. |
 | **External Syncs & Webhooks** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, follow the retry example in the generated app’s `.agents/skills/add-integration/references/retry.md` for jobs or use `importRecords()` for one-off sends, and load the original source into `<DataImporter />` for authorized mapping review (see the `add-integration` skill). |
 | **Enterprise Grid & Advanced Charts** | Install `ag-grid-enterprise` / `ag-charts-enterprise` and call `bootstrapAdvancedGrid()` (`arrusted/ui/grid-advanced`) or `bootstrapAdvancedCharts()` (`arrusted/canvas/charts-advanced`). |
-| **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches. `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=pg_dump` (uses local `libpq` so live Better Auth tables—users, password resets, sessions, OAuth grants—and sibling databases are preserved, failing loudly if `libpq` is missing). To undo without local `libpq`, explicitly opt in with `NEON_UNDO_MODE=branch_restore`, which calls Neon's `POST /branches/{id}/restore` API with `preserve_under_name` (rolling back all databases, roles, and Better Auth tables on the branch while preserving pre-undo state in a `pre-undo-*` branch; refuses branches with multiple databases unless `--force` is passed). |
+| **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches. `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=pg_dump` (uses local `libpq` so live Better Auth tables—users, password resets, sessions, OAuth grants—and sibling databases are preserved, failing loudly if local `libpq` is missing). To undo without local `libpq`, explicitly opt in with `NEON_UNDO_MODE=branch_restore`, which calls Neon's `POST /branches/{id}/restore` API with `preserve_under_name` (rolling back all databases, roles, and Better Auth tables on the branch while preserving pre-undo state in a `pre-undo-*` branch; refuses branches with multiple databases unless `--force` is passed). |
 
 ## CLI
 
@@ -490,7 +502,7 @@ your choice. These preparations and read checks are operator steps. Use
 | `ARRUSTED_IDENTITY` | Migration and rehearsal | `better-auth` by default. Set `app` for app-managed human memberships. |
 | `AUTH_DATABASE_URL` | Optional split auth role / `arrusted auth` | Optional separate PostgreSQL connection for Better Auth tables (falls back to `APP_DATABASE_URL`). |
 | `AUTH_SCHEMA` | Multi-app deployments | Dedicated Better Auth schema for this app (`public` default, or `auth_<app>` such as `auth_crm`). |
-| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE role for rehearsal and the fallback for declared agents and connectors. The Better Auth integration also assigns it to human members. Defaults to `member`. |
+| `APP_KERNEL_ROLE` | Policy-enabled schemas | CUE role for rehearsal and the fallback for declared agents and connectors. The Better Auth integration also assigns it to human members. Auto-inferred on first Better Auth install when `authorization.roles` declares a single role; existing Better Auth databases preserve their installed member-trigger default (app-managed installs must keep setting `APP_KERNEL_ROLE`); otherwise defaults to `member`. |
 | `BETTER_AUTH_SECRET` | Runtime auth | Random secret (≥ 32 characters) used to sign Better Auth sessions and tokens. |
 | `BETTER_AUTH_URL` | Behind a reverse proxy / `reset-link` | Canonical public app origin (e.g. `https://crm.example.com`). |
 | `CANVAS_FRAME_ORIGINS` | Embedded MCP Canvas | Optional comma-separated additional trusted origins allowed to frame the Canvas MCP App. |
@@ -614,7 +626,7 @@ continue together and may take longer or time out. The CSV parser allows up
 to 512 KiB and 10,000 data rows. Prepared imports must fit within 768 KiB,
 and generated client writes must fit within a 1 MiB serialized request.
 See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
-for the measured difference between text and numeric match keys.
+for batching behavior on text and numeric match keys.
 
 ## Seeds, advisory rules and timeouts
 

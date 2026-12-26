@@ -19,11 +19,13 @@ from the public `arrusted` package rather than private `@autograph/*` workspaces
   validates `requestId`, and runs canonical dry-run validation), and
   `importRecords()` for one-off sends. See [size guidance](#size-and-matching-cost)
   for payload limits. Version reads use pages of at most 100 IDs. Save submits
-  the confirmed rows in one atomic operation. Preview batches unique text
-  keys for import targets and related records in bounded reads of the caller's
-  authorized records at the import effective date. Preview uses exact lookups
-  capped at two matches for nonunique relation fields and keys whose batches
-  cannot establish all matches. Save uses the IDs resolved during preview.
+  the confirmed rows in one atomic operation. Preview batches unique text and
+  plain-decimal unique number keys for import targets (and unique text keys for
+  related records) in bounded reads of the caller's authorized records at the
+  import effective date. Preview uses exact lookups capped at two matches for
+  nonunique relation fields, exotic numeric spellings (such as `1e2`, `1_000`,
+  or `NaN`), and keys whose batches cannot establish all matches. Save uses the
+  IDs resolved during preview.
   Import updates also retain the subject's effective-date `ifVersion`. If any
   record changed, preview the batch again. The starter displays corrective
   guidance for business-rule refusals without raw database diagnostics. After
@@ -72,15 +74,16 @@ in `#125` after `arrusted/import*` (`#31`) and `importRecords()` (`#32`) shipped
 We recommend 500 source records per submission (`recommendedImportRows`).
 Larger requests may take longer or time out. Count each source record once.
 Related creations count toward the serialized request size. The CSV parser
-limit is 512 KiB and 10,000 data rows. Prepared import input is limited to
-768 KiB. The generated client limits serialized write requests to 1 MiB.
+limit is 512 KiB and 10,000 data rows. Prepared import input is limited to 768 KiB both upfront and after preview
+enrichment (`recordId` / `ifVersion`), before `kernel_validate_change_set_dry_run`.
+The generated client limits serialized write requests to 1 MiB.
 
-Preview batches matches on unique text keys. Numeric match keys use exact
-lookups, which can make preview sensitive to database round-trip time. In
-one hosted PostgreSQL comparison of 500 existing records, numeric preview
-took about 55 seconds and 1,003 database calls. The comparable text preview
-took about 5 seconds and 18 calls. Both clients ran remotely from the
-database.
+Preview batches both unique `text` keys and plain-decimal unique `number` keys
+in 50-key `op: "in"` reads and 100-row `$version` pages (15 `kernel_data_query`
+calls for 500 existing numeric records in PostgreSQL regression tests).
+Exotic numeric spellings (such as exponents, underscores, or `NaN`), truncated
+batches, and other unique field types fall back to exact `eq` lookups. Scalar
+relation lookups remain text fields.
 
 If you know the target UUID, pass it as `RecordImportRow.recordId` to
 `applyRecordImport` from `arrusted/import/server`. Updates also require
@@ -93,9 +96,9 @@ For a [retry](#retry-a-scheduled-delivery), repeat the save with the same
 input, options and caller.
 
 The mapped APIs `importRecords` and `previewMappedImport` use field values for matching.
-When you can choose a match field, prefer a stable, unique text key. For an existing
-numeric key, keep the schema’s numeric type and measure preview against your
-database before relying on it in an interactive workflow.
+Both unique `text` and plain-decimal unique `number` keys are batched during preview.
+Keep the schema's natural type and measure preview against your database when
+importing large batches with exotic numeric spellings or many relation lookups.
 
 ## Retry a scheduled delivery
 

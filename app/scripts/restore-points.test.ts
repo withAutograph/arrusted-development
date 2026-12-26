@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,8 +17,11 @@ import {
   NeonRestorePoints,
   PgDumpRestorePoints,
   connection,
+  discoverVersionedPostgresDirs,
+  parsePostgresClientMajor,
   restorePointsFromEnvironment,
   restoreTarget,
+  sanitizeRestoreSqlFile,
   type RestorePoints,
 } from "./restore-points";
 
@@ -671,12 +674,16 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET search_path TO pg_catalog`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow(/protected_installer_identity_mismatch: .*search_path/);
+      await expect(undoAs(inheriting)).rejects.toThrow(
+        /protected_installer_identity_mismatch: .*search_path/,
+      );
       await admin.query(`ALTER ROLE "${inheriting}" IN DATABASE "${database}" RESET search_path`);
       await admin.query(
         `ALTER ROLE "${inheriting}" IN DATABASE "${database}" SET role TO "${owner}"`,
       );
-      await expect(undoAs(inheriting)).rejects.toThrow(/protected_installer_identity_mismatch: .*active role.*persistent role default.*reconnect/);
+      await expect(undoAs(inheriting)).rejects.toThrow(
+        /protected_installer_identity_mismatch: .*active role.*persistent role default.*reconnect/,
+      );
     } finally {
       try {
         await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
@@ -1149,24 +1156,28 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     }
   }, 30_000);
 
-  test.each(["public", "auth_fixture"])("restores the archived naming era with live Auth in %s", async (schema) => {
-    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
-    const database = `restore_names_${randomUUID().replaceAll("-", "")}`;
-    const directory = await mkdtemp(join(tmpdir(), "restore-identifiers-"));
-    const url = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
-    url.pathname = `/${database}`;
-    const client = new pg.Client({ connectionString: url.href });
-    const adapter = new PgDumpRestorePoints({ directory });
-    const hash = "a".repeat(64);
-    const legacyId = "abcdefab-1111-4222-8333-abcdefabcdef";
-    const currentId = "abcdefab-4444-4555-8666-abcdefabcdef";
-    const dedicated = schema !== "public";
-    await admin.connect();
-    try {
-      await admin.query(`CREATE DATABASE "${database}"`);
-      await client.connect();
-      if (dedicated) await client.query(`CREATE SCHEMA ${schema}`);
-      await client.query(`
+  test.each(["public", "auth_fixture"])(
+    "restores the archived naming era with live Auth in %s",
+    async (schema) => {
+      const admin = new pg.Client({
+        connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL,
+      });
+      const database = `restore_names_${randomUUID().replaceAll("-", "")}`;
+      const directory = await mkdtemp(join(tmpdir(), "restore-identifiers-"));
+      const url = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+      url.pathname = `/${database}`;
+      const client = new pg.Client({ connectionString: url.href });
+      const adapter = new PgDumpRestorePoints({ directory });
+      const hash = "a".repeat(64);
+      const legacyId = "abcdefab-1111-4222-8333-abcdefabcdef";
+      const currentId = "abcdefab-4444-4555-8666-abcdefabcdef";
+      const dedicated = schema !== "public";
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE "${database}"`);
+        await client.connect();
+        if (dedicated) await client.query(`CREATE SCHEMA ${schema}`);
+        await client.query(`
         CREATE TABLE ${schema}."user" (id text PRIMARY KEY);
         CREATE TABLE ${schema}.session (id text PRIMARY KEY REFERENCES ${schema}."user"(id));
         CREATE TABLE ${schema}.member ("organizationId" text, "userId" text);
@@ -1182,9 +1193,12 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
           FOR EACH ROW EXECUTE FUNCTION public.autograph_sync_member('arrusted_sync_member', 'arrusted_member_sync', 'customer');
         CREATE TABLE public.autograph_applied_schema (id uuid, release_hash text, applied_at timestamptz DEFAULT now());
       `);
-      await client.query("INSERT INTO public.autograph_applied_schema VALUES ($1, $2)", [legacyId, hash]);
-      const legacy = await adapter.create({ databaseUrl: url.href, id: "legacy" });
-      await client.query(`
+        await client.query("INSERT INTO public.autograph_applied_schema VALUES ($1, $2)", [
+          legacyId,
+          hash,
+        ]);
+        const legacy = await adapter.create({ databaseUrl: url.href, id: "legacy" });
+        await client.query(`
         ALTER TABLE public.autograph_applied_schema RENAME TO kernel_applied_schema;
         ALTER FUNCTION public.autograph_sync_member() RENAME TO arrusted_sync_member;
         ALTER TRIGGER autograph_member_kernel ON ${schema}.member RENAME TO arrusted_member_sync;
@@ -1196,92 +1210,124 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
         INSERT INTO ${schema}.session VALUES ('later');
         GRANT SELECT ON ${schema}.session TO PUBLIC;
       `);
-      await client.query("UPDATE public.kernel_applied_schema SET id=$1", [currentId]);
-      const current = await adapter.create({ databaseUrl: url.href, id: "current" });
-      const { rows: [{ oid }] } = await client.query(
-        "SELECT to_regclass($1)::oid AS oid", [`${schema}.arrusted_member_identity`],
-      );
-      await client.query("CREATE TABLE public.autograph_applied_schema (LIKE public.kernel_applied_schema)");
-      await expect(adapter.restore({ databaseUrl: url.href, point: legacy })).rejects.toThrow("Found two migration ledgers");
-      const conflict = await adapter.create({ databaseUrl: url.href, id: "conflict" });
-      await client.query("DROP TABLE public.autograph_applied_schema");
-      await expect(adapter.restore({ databaseUrl: url.href, point: conflict })).rejects.toThrow("Found two migration ledgers");
+        await client.query("UPDATE public.kernel_applied_schema SET id=$1", [currentId]);
+        const current = await adapter.create({ databaseUrl: url.href, id: "current" });
+        const {
+          rows: [{ oid }],
+        } = await client.query("SELECT to_regclass($1)::oid AS oid", [
+          `${schema}.arrusted_member_identity`,
+        ]);
+        await client.query(
+          "CREATE TABLE public.autograph_applied_schema (LIKE public.kernel_applied_schema)",
+        );
+        await expect(adapter.restore({ databaseUrl: url.href, point: legacy })).rejects.toThrow(
+          "Found two migration ledgers",
+        );
+        const conflict = await adapter.create({ databaseUrl: url.href, id: "conflict" });
+        await client.query("DROP TABLE public.autograph_applied_schema");
+        await expect(adapter.restore({ databaseUrl: url.href, point: conflict })).rejects.toThrow(
+          "Found two migration ledgers",
+        );
 
-      // A partially renamed live binding must not disappear during the schema swap.
-      await client.query("ALTER FUNCTION public.arrusted_sync_member() RENAME TO autograph_sync_member");
-      await expect(adapter.restore({ databaseUrl: url.href, point: legacy })).rejects.toThrow(
-        "Conflicting Auth membership triggers",
-      );
-      expect((await client.query("SELECT id FROM public.kernel_applied_schema")).rows).toEqual([{ id: currentId }]);
-      expect((await client.query(`
+        // A partially renamed live binding must not disappear during the schema swap.
+        await client.query(
+          "ALTER FUNCTION public.arrusted_sync_member() RENAME TO autograph_sync_member",
+        );
+        await expect(adapter.restore({ databaseUrl: url.href, point: legacy })).rejects.toThrow(
+          "Conflicting Auth membership triggers",
+        );
+        expect((await client.query("SELECT id FROM public.kernel_applied_schema")).rows).toEqual([
+          { id: currentId },
+        ]);
+        expect(
+          (
+            await client.query(`
         SELECT tgname FROM pg_trigger WHERE tgrelid='${schema}.member'::regclass
           AND tgfoid='public.autograph_sync_member()'::regprocedure
-      `)).rows).toEqual([{ tgname: "arrusted_member_sync" }]);
-      await client.query("ALTER FUNCTION public.autograph_sync_member() RENAME TO arrusted_sync_member");
+      `)
+          ).rows,
+        ).toEqual([{ tgname: "arrusted_member_sync" }]);
+        await client.query(
+          "ALTER FUNCTION public.autograph_sync_member() RENAME TO arrusted_sync_member",
+        );
 
-      // A different installation of the same release must not pass as the predecessor.
-      await client.query("CREATE TABLE public.restore_probe (value text)");
-      await expect(
-        adapter.restore({
-          databaseUrl: url.href,
-          point: current,
-          expectedAppliedId: currentId,
-          expectedRestoredId: legacyId,
-          expectedRestoredHash: hash,
-        }),
-      ).rejects.toThrow("Restored migration history does not match expected predecessor");
-      expect((await client.query("SELECT * FROM public.restore_probe")).rows).toEqual([]);
+        // A different installation of the same release must not pass as the predecessor.
+        await client.query("CREATE TABLE public.restore_probe (value text)");
+        await expect(
+          adapter.restore({
+            databaseUrl: url.href,
+            point: current,
+            expectedAppliedId: currentId,
+            expectedRestoredId: legacyId,
+            expectedRestoredHash: hash,
+          }),
+        ).rejects.toThrow("Restored migration history does not match expected predecessor");
+        expect((await client.query("SELECT * FROM public.restore_probe")).rows).toEqual([]);
 
-      for (const [point, expectedAppliedId, expectedRestoredId, prefix, trigger] of [
-        [legacy, currentId, legacyId, "autograph", "autograph_member_kernel"],
-        [current, legacyId, currentId, "arrusted", "arrusted_member_sync"],
-      ] as const) {
-        await adapter.restore({
-          databaseUrl: url.href,
-          point,
-          expectedAppliedId: expectedAppliedId.toUpperCase(),
-          expectedRestoredId: expectedRestoredId.toUpperCase(),
-          expectedRestoredHash: hash,
-        });
-        const { rows } = await client.query(`
+        for (const [point, expectedAppliedId, expectedRestoredId, prefix, trigger] of [
+          [legacy, currentId, legacyId, "autograph", "autograph_member_kernel"],
+          [current, legacyId, currentId, "arrusted", "arrusted_member_sync"],
+        ] as const) {
+          await adapter.restore({
+            databaseUrl: url.href,
+            point,
+            expectedAppliedId: expectedAppliedId.toUpperCase(),
+            expectedRestoredId: expectedRestoredId.toUpperCase(),
+            expectedRestoredHash: hash,
+          });
+          const { rows } = await client.query(`
           SELECT t.tgname, t.tgenabled, p.proname, p.prosecdef, pg_get_triggerdef(t.oid) AS ddl
           FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
           WHERE t.tgrelid='${schema}.member'::regclass AND NOT t.tgisinternal
         `);
-        expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({
-          tgname: trigger,
-          tgenabled: "A",
-          proname: `${prefix}_sync_member`,
-          prosecdef: true,
-        });
-        const obsolete = prefix === "autograph" ? "arrusted" : "autograph";
-        expect((await client.query("SELECT to_regprocedure($1) AS obsolete", [
-          `public.${obsolete}_sync_member()`,
-        ])).rows[0].obsolete).toBeNull();
-        expect(rows[0].ddl).toContain("('arrusted_sync_member', 'arrusted_member_sync', 'customer')");
-        expect((await client.query(`
+          expect(rows).toHaveLength(1);
+          expect(rows[0]).toMatchObject({
+            tgname: trigger,
+            tgenabled: "A",
+            proname: `${prefix}_sync_member`,
+            prosecdef: true,
+          });
+          const obsolete = prefix === "autograph" ? "arrusted" : "autograph";
+          expect(
+            (
+              await client.query("SELECT to_regprocedure($1) AS obsolete", [
+                `public.${obsolete}_sync_member()`,
+              ])
+            ).rows[0].obsolete,
+          ).toBeNull();
+          expect(rows[0].ddl).toContain(
+            "('arrusted_sync_member', 'arrusted_member_sync', 'customer')",
+          );
+          expect(
+            (
+              await client.query(`
           SELECT
             obj_description('${schema}."user"'::regclass, 'pg_class') AS marker,
             obj_description('${schema}'::regnamespace, 'pg_namespace') AS schema_marker,
             to_regclass('${schema}.${prefix}_member_identity')::oid AS index_oid,
             EXISTS (SELECT FROM aclexplode(c.relacl) WHERE grantee=0 AND privilege_type='SELECT') AS session_select
           FROM pg_class c WHERE c.oid='${schema}.session'::regclass
-        `)).rows[0]).toMatchObject({
-          marker: `${prefix}:auth-schema:${hash}`,
-          ...(dedicated ? { schema_marker: `${prefix}:auth-schema:${hash}` } : {}),
-          index_oid: oid,
-          session_select: true,
-        });
-        expect((await client.query(`SELECT id FROM ${schema}.session`)).rows).toEqual([{ id: "later" }]);
+        `)
+            ).rows[0],
+          ).toMatchObject({
+            marker: `${prefix}:auth-schema:${hash}`,
+            ...(dedicated ? { schema_marker: `${prefix}:auth-schema:${hash}` } : {}),
+            index_oid: oid,
+            session_select: true,
+          });
+          expect((await client.query(`SELECT id FROM ${schema}.session`)).rows).toEqual([
+            { id: "later" },
+          ]);
+        }
+      } finally {
+        await client.end();
+        await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+        await admin.end();
+        await rm(directory, { recursive: true, force: true });
       }
-    } finally {
-      await client.end();
-      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
-      await admin.end();
-      await rm(directory, { recursive: true, force: true });
-    }
-  }, 30_000);
+    },
+    30_000,
+  );
 
   test("Neon branch restore checks both ledger eras and rejects the wrong predecessor", async () => {
     const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
@@ -1301,20 +1347,33 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       fetch: (async (input) => {
         const path = new URL(String(input)).pathname;
         if (path.endsWith("/endpoints")) {
-          return Response.json({ endpoints: [
-            { id: "live", branch_id: "live", type: "read_write", host: url.hostname },
-            { id: "snapshot", branch_id: "snapshot", type: "read_only", host: "snapshot.example" },
-          ] });
+          return Response.json({
+            endpoints: [
+              { id: "live", branch_id: "live", type: "read_write", host: url.hostname },
+              {
+                id: "snapshot",
+                branch_id: "snapshot",
+                type: "read_only",
+                host: "snapshot.example",
+              },
+            ],
+          });
         }
-        if (path.endsWith("/branches/live/databases")) return Response.json({ databases: [{ name: database }] });
+        if (path.endsWith("/branches/live/databases"))
+          return Response.json({ databases: [{ name: database }] });
         if (path.endsWith("/branches/snapshot")) {
           return Response.json({ branch: { id: "snapshot", parent_id: "live" } });
         }
         if (path.endsWith("/branches/live/restore")) {
           restoreCalls++;
-          await client.query("ALTER TABLE public.kernel_applied_schema RENAME TO autograph_applied_schema");
+          await client.query(
+            "ALTER TABLE public.kernel_applied_schema RENAME TO autograph_applied_schema",
+          );
           await client.query("UPDATE public.autograph_applied_schema SET id=$1", [legacyId]);
-          if (restoreWithConflict) await client.query("CREATE TABLE kernel_applied_schema (LIKE autograph_applied_schema)");
+          if (restoreWithConflict)
+            await client.query(
+              "CREATE TABLE kernel_applied_schema (LIKE autograph_applied_schema)",
+            );
           return Response.json({});
         }
         throw new Error("Unexpected Neon API route");
@@ -1341,7 +1400,9 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
     try {
       await admin.query(`CREATE DATABASE "${database}"`);
       await client.connect();
-      await client.query("CREATE TABLE kernel_applied_schema (id uuid, release_hash text, applied_at timestamptz DEFAULT now())");
+      await client.query(
+        "CREATE TABLE kernel_applied_schema (id uuid, release_hash text, applied_at timestamptz DEFAULT now())",
+      );
       await client.query("INSERT INTO kernel_applied_schema VALUES ($1, $2)", [currentId, hash]);
       await client.query("CREATE TABLE autograph_applied_schema (LIKE kernel_applied_schema)");
       await expect(adapter.restore(input)).rejects.toThrow("Found two migration ledgers");
@@ -1350,14 +1411,18 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await adapter.restore(input);
       expect(restoreCalls).toBe(1);
 
-      await client.query("ALTER TABLE public.autograph_applied_schema RENAME TO kernel_applied_schema");
+      await client.query(
+        "ALTER TABLE public.autograph_applied_schema RENAME TO kernel_applied_schema",
+      );
       await client.query("UPDATE public.kernel_applied_schema SET id=$1", [currentId]);
       await expect(adapter.restore({ ...input, expectedRestoredId: currentId })).rejects.toThrow(
         "Restored migration history does not match expected predecessor",
       );
       expect(restoreCalls).toBe(2);
 
-      await client.query("ALTER TABLE public.autograph_applied_schema RENAME TO kernel_applied_schema");
+      await client.query(
+        "ALTER TABLE public.autograph_applied_schema RENAME TO kernel_applied_schema",
+      );
       await client.query("UPDATE public.kernel_applied_schema SET id=$1", [currentId]);
       restoreWithConflict = true;
       await expect(adapter.restore(input)).rejects.toThrow("Found two migration ledgers");
@@ -1826,6 +1891,141 @@ describe.skipIf(!process.env.RESTORE_POINTS_TEST_DATABASE_URL)("PostgreSQL resto
       await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
       await admin.query(`DROP ROLE IF EXISTS "${typeOwner}"`);
       await admin.query(`DROP ROLE IF EXISTS "${policyRole}"`);
+      await admin.query(`DROP ROLE IF EXISTS "${owner}"`);
+      await admin.end();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  test("restores a real newer-major pg_dump archive and sanitizes real pg_restore SQL preambles for PG <17", async () => {
+    const admin = new pg.Client({ connectionString: process.env.RESTORE_POINTS_TEST_DATABASE_URL });
+    await admin.connect();
+    const suffix = randomUUID().replaceAll("-", "");
+    const database = `restore_xmajor_${suffix}`;
+    const owner = `restore_xowner_${suffix}`;
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "restore-xmajor-")));
+    const ownerUrl = new URL(process.env.RESTORE_POINTS_TEST_DATABASE_URL!);
+    ownerUrl.pathname = `/${database}`;
+    ownerUrl.username = owner;
+    ownerUrl.password = "local-owner-password";
+    const client = new pg.Client({ connectionString: ownerUrl.href });
+    const origPath = process.env.PATH;
+    try {
+      await admin.query(`CREATE ROLE "${owner}" LOGIN PASSWORD 'local-owner-password'`);
+      await admin.query(`CREATE DATABASE "${database}" OWNER "${owner}"`);
+      await client.connect();
+      const versionRes = await client.query<{ server_version_num: string }>(
+        "SHOW server_version_num",
+      );
+      const serverMajor = Math.floor(Number(versionRes.rows[0]!.server_version_num) / 10_000);
+
+      await client.query(`
+        CREATE TABLE public.notes (id integer PRIMARY KEY, body text NOT NULL);
+        INSERT INTO public.notes (id, body) VALUES (1, 'SET transaction_timeout = 0;');
+      `);
+
+      const adapter = new PgDumpRestorePoints({ directory });
+      const point = await adapter.create({ databaseUrl: ownerUrl.href, id: "baseline" });
+
+      // Extract real SQL from the created archive and verify preamble sanitization on PG <17
+      // removes only the header SET transaction_timeout = 0; while keeping COPY data intact.
+      const sqlFile = join(directory, "baseline.sql");
+      const versionedDirs = discoverVersionedPostgresDirs();
+      let exactDir: string | undefined;
+      let newerDir: string | undefined;
+      let newerMajor = -1;
+      for (const dir of versionedDirs) {
+        const probe = spawnSync(join(dir, "pg_dump"), ["--version"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        if (probe.status !== 0) continue;
+        const major = parsePostgresClientMajor(probe.stdout ?? "");
+        if (major === undefined) continue;
+        if (major === serverMajor && !exactDir) exactDir = dir;
+        if (major > serverMajor && major > newerMajor) {
+          newerMajor = major;
+          newerDir = dir;
+        }
+      }
+      const readerPgRestore = exactDir ? join(exactDir, "pg_restore") : "pg_restore";
+      const dumpVersionRes = spawnSync(readerPgRestore, ["--version"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const readerMajor = parsePostgresClientMajor(dumpVersionRes.stdout ?? "");
+      const extract = spawnSync(readerPgRestore, ["--file", sqlFile, point.path], {
+        encoding: "utf8",
+      });
+      expect(extract.status).toBe(0);
+      const rawSql = await readFile(sqlFile, "utf8");
+      if (readerMajor !== undefined && readerMajor >= 17) {
+        expect(rawSql).toMatch(/SET transaction_timeout = 0;[\s\S]*SELECT pg_catalog\.set_config/);
+      }
+      await sanitizeRestoreSqlFile(sqlFile, 16);
+      const sanitizedSql = await readFile(sqlFile, "utf8");
+      const setConfigIdx = sanitizedSql.indexOf(
+        "SELECT pg_catalog.set_config('search_path', '', false);",
+      );
+      expect(setConfigIdx).toBeGreaterThan(-1);
+      expect(sanitizedSql.slice(0, setConfigIdx)).not.toContain("SET transaction_timeout = 0;");
+      expect(sanitizedSql.slice(setConfigIdx)).toContain("1\tSET transaction_timeout = 0;");
+      if (rawSql.includes("\\restrict ")) {
+        expect(sanitizedSql).toContain("\\restrict ");
+      }
+
+      if (newerDir) {
+        // Real cross-major archive restore (e.g. PG 18 pg_dump -> PG 17 server) using
+        // preferNewest for `pg_restore --list` and `max(serverMajor, dumpVersion)` afterward.
+        const archiveDir = join(directory, "cross-major");
+        const archivePath = join(archiveDir, "public.dump");
+        await mkdir(archiveDir, { recursive: true, mode: 0o700 });
+        const dump = spawnSync(
+          join(newerDir, "pg_dump"),
+          [
+            "--no-password",
+            "--format=custom",
+            "--schema=public",
+            "--strict-names",
+            "--file",
+            archivePath,
+          ],
+          { env: connection(ownerUrl.href).env, encoding: "utf8" },
+        );
+        expect(dump.status).toBe(0);
+        const sha256 = createHash("sha256")
+          .update(await readFile(archivePath))
+          .digest("hex");
+
+        if (exactDir) {
+          process.env.PATH = `${exactDir}:${origPath ?? ""}`;
+        }
+
+        await client.query(`
+          UPDATE public.notes SET body = 'mutated' WHERE id = 1;
+          INSERT INTO public.notes (id, body) VALUES (2, 'extra');
+        `);
+
+        await adapter.restore({
+          databaseUrl: ownerUrl.href,
+          point: {
+            kind: "pg_dump",
+            id: "cross-major",
+            target: restoreTarget(ownerUrl.href),
+            path: archivePath,
+            sha256,
+          },
+        });
+        const restored = await client.query<{ id: number; body: string }>(
+          "SELECT id, body FROM public.notes ORDER BY id",
+        );
+        expect(restored.rows).toEqual([{ id: 1, body: "SET transaction_timeout = 0;" }]);
+      }
+    } finally {
+      if (origPath === undefined) delete process.env.PATH;
+      else process.env.PATH = origPath;
+      await client.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
       await admin.query(`DROP ROLE IF EXISTS "${owner}"`);
       await admin.end();
       await rm(directory, { recursive: true, force: true });
