@@ -124,6 +124,24 @@ uses Deals yet").
   list query as the runtime login. This rehearsal is optional for the spike.
 - If either fails, read the message, fix the schema, and try again. If the fix
   would be an unsafe change, go back to step 2. Never work around a refusal.
+- To check custom app writes without touching your working database, run the
+  entire rehearsal inside one guarded `set -eu` subshell (`( ... )`): pick a
+  unique database name such as `CHECK_DB="<appId>_check_$(date +%s)_$$"`, run
+  `createdb "$CHECK_DB"` **before** registering
+  `trap 'dropdb --if-exists "$CHECK_DB"' EXIT` (so a `createdb` failure aborts
+  immediately without running writes against or dropping any existing database),
+  then `export MIGRATION_DATABASE_URL="postgresql://.../$CHECK_DB"`,
+  `export APP_DATABASE_URL="postgresql://.../$CHECK_DB"`,
+  `export AUTH_DATABASE_URL=` (or pointed at `$CHECK_DB` when using a dedicated
+  auth login), and `export NEON_API_KEY= NEON_PROJECT_ID= NEON_BRANCH_ID=`.
+  Inside that same subshell, run `bun run migrate`,
+  `bun run people add tester@example.com --org <appId> --role approver`,
+  `export MIGRATION_DATABASE_URL=` (an empty export rather than `unset` keeps
+  Bun and Next.js from reloading `.env.local`), and your `bun run dev` or
+  action/sample-record checks so subsequent commands never fall back to
+  `.env.local` (`people add` also scopes credential files by database name and
+  hash so your working password file is not overwritten). Exiting the subshell
+  drops `$CHECK_DB`.
 - Explain the result in plain words ("adds a Source field to Deals; existing
   deals keep their data").
 
@@ -139,7 +157,7 @@ fields.
 
 Every table and Canvas session has Create and CSV import controls. Map columns,
 preview, then apply directly or save native drafts for review. Match an editable
-`is_unique: true` text field to update
+`is_unique: true` text or number field to update
 existing rows without duplicating them; repeated match values in one file are
 refused so the member can resolve the ambiguity.
 

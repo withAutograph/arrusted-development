@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] — Prepared for verification, unpublished
+
+### Added
+- `listAll()` on the generated data client for reading up to 10,000 rows in one active `requestTransaction` or repeatable-read snapshot without silent truncation.
+- `field: null` shorthand on `update` / `writes.update` for clearing optional non-`json` fields (`json` fields retain literal JSON `null` distinct from explicit `clear`).
+- `toFormError(error, { fields })` and draft conflict extraction helpers for browser-safe validation, uniqueness, constraint, version, and authorization errors.
+- `op: "in"` filtering on scalar `relation` fields (1–100 lowercase record UUIDs) and internal `is_unique` `number` `matchBy` batching in 50-key `op: "in"` reads and 100-row `$version` pages with exact `eq` fallback for exotic numeric spellings.
+- `value?: boolean` support on `isNull` filters (`false` matches non-null rows).
+- Single-role `APP_KERNEL_ROLE` inference during `arrusted migrate`, multi-role mismatch warning during `arrusted compile`, and automatic PostgreSQL client major-version resolution (`pg_dump`, `pg_restore`, `psql`) for keg-only Homebrew and standard versioned install paths.
+- Database-scoped `.local/credentials/` filenames so adding the same email across two databases never overwrites the first database's password file.
+- `arrusted create` skips the initial commit gracefully (printing the follow-up commit command and exiting `0`) when git `user.name` / `user.email` is unset (without `--github`).
+- Starter `tsconfig.json` now declares `"types": ["node", "bun"]` alongside `@types/bun` in `devDependencies`, and starter `next.config.ts` disables automatic Next.js 16.5 `AGENTS.md` mutation while adding a static pointer to `node_modules/next/dist/docs/`.
+- Documentation and skill guides for reserved field IDs, `many_relations` + `lookup` multi-choice patterns, `known_aliases` semantics by model kind, exposing app domain saves as MCP tools, and checking writes against a throwaway database; `cue-patterns.md` examples now compile in CI.
+
+### Fixed
+- Inlined `LANGUAGE plpgsql` `kernel_canonical_json` and added nanosecond `statSync` dev caching in `verifyCheckedRelease` to remove multi-model policy read latency spikes.
+- Refused archived table/field public name or label reuse immediately during schema compilation without breaking already-live replacement IDs from `0.3.0`.
+- Enforced the 768 KiB import preview byte limit both upfront and after `recordId`/`ifVersion` enrichment before `kernel_validate_change_set_dry_run`.
+- Caught plain-decimal duplicate `number` `matchBy` values, mixed explicit-`recordId` + `matchBy` duplicate keys, and duplicate resolved `recordId`s across exotic numeric spellings during preview.
+- Unified stale-schema read, work-session, and write errors, reported allowed ranges on `history` and query `limit`/`offset` errors, added `record a new agent run with a new runId` guidance to `agent_run_schema_mismatch`, and narrowed `kernel_apply_idempotency_mismatch` diagnostics to core structural categories without echoing stored values.
+
+### Changed
+- `ErrorDetail.path?: string` is now optional in `arrusted/errors` so structured error details without a field path match the runtime shape (previously typed as required `path: string`).
+- Creating new local `pg_dump` restore points (and running Neon `NEON_UNDO_MODE=pg_dump` undo) now requires PostgreSQL client tools (`psql`, `pg_dump`, `pg_restore`) matching the server's major version, auto-resolved from `PATH` or standard versioned install directories. Existing `0.3.0` archives created by newer `pg_dump` majors remain restorable as long as a compatible newer `pg_restore`/`psql` major is installed.
+
 ## [0.3.0] - 2026-12-23
 
 ### Breaking changes and upgrades

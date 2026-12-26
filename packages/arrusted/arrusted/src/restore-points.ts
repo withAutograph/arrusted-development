@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, readFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, readFileSync } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { Client as PgClient } from "pg";
 import { conflictingLedgers, installedLedger } from "./installed-ledger";
 import { migrationLock } from "./migration-lock";
@@ -12,10 +13,11 @@ import {
   open,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -163,11 +165,328 @@ async function readStderrPrefix(path: string, maxBytes: number): Promise<string>
   }
 }
 
+const serverMajorCache = new Map<string, number>();
+
+export type PostgresClientTool = "pg_dump" | "pg_restore" | "psql";
+
+/** Extracts the integer major version from `pg_dump`/`pg_restore`/`psql --version` output. */
+export function parsePostgresClientMajor(versionOutput: string): number | undefined {
+  const match = /(?:pg_dump|pg_restore|psql)\s+\(PostgreSQL[^)]*\)\s+(\d+)/iu.exec(versionOutput);
+  if (!match) return undefined;
+  const major = Number(match[1]);
+  return Number.isInteger(major) && major > 0 ? major : undefined;
+}
+
+function defaultProbePostgresVersion(
+  binary: string,
+  pathEnv?: string,
+): { ok: boolean; stdout: string; notFound: boolean } {
+  const res = spawnSync(binary, ["--version"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    ...(pathEnv !== undefined
+      ? { env: { NODE_ENV: process.env.NODE_ENV ?? "production", PATH: pathEnv } }
+      : {}),
+  });
+  const notFound = Boolean(res.error && (res.error as NodeJS.ErrnoException).code === "ENOENT");
+  return { ok: res.status === 0 && !res.error, stdout: res.stdout ?? "", notFound };
+}
+
+const KNOWN_POSTGRES_MAJORS = [15, 16, 17, 18, 19, 20] as const;
+
+function defaultDirsForMajors(majors: readonly number[]): string[] {
+  return majors.flatMap((major) => [
+    `/opt/homebrew/opt/postgresql@${major}/bin`,
+    `/usr/local/opt/postgresql@${major}/bin`,
+    `/usr/lib/postgresql/${major}/bin`,
+    `/Library/PostgreSQL/${major}/bin`,
+  ]);
+}
+
+type DiscoveredPostgresClient = { executable: string; major: number | undefined };
+
+function pathDirs(pathEnv?: string): string[] {
+  if (!pathEnv) return [];
+  return pathEnv
+    .split(delimiter)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+}
+
+function scanPostgresClientInventory(
+  program: PostgresClientTool,
+  options?: {
+    pathEnv?: string;
+    candidateDirs?: readonly string[];
+    defaultMajors?: readonly number[];
+    probeVersion?: (bin: string) => { ok: boolean; stdout: string };
+  },
+): DiscoveredPostgresClient[] {
+  const effectivePathEnv = options?.pathEnv ?? process.env.PATH;
+  const probe =
+    options?.probeVersion ?? ((bin: string) => defaultProbePostgresVersion(bin, effectivePathEnv));
+  const seen = new Set<string>();
+  const discovered: DiscoveredPostgresClient[] = [];
+  const recordCandidate = (candidate: string, checkExists: boolean) => {
+    if (seen.has(candidate)) return;
+    seen.add(candidate);
+    if (checkExists && !existsSync(candidate)) return;
+    const check = probe(candidate);
+    if (!check.ok) return;
+    discovered.push({
+      executable: candidate,
+      major: parsePostgresClientMajor(check.stdout),
+    });
+  };
+
+  // When a unit test supplies a mock probeVersion without an explicit pathEnv,
+  // probe bare `program` rather than the host machine's real process.env.PATH.
+  if (options?.probeVersion !== undefined && options?.pathEnv === undefined) {
+    recordCandidate(program, false);
+  } else {
+    for (const dir of pathDirs(effectivePathEnv)) {
+      recordCandidate(join(dir, program), options?.probeVersion === undefined);
+    }
+  }
+
+  const extraDirs = options?.candidateDirs ?? defaultDirsForMajors(options?.defaultMajors ?? []);
+  for (const dir of extraDirs) {
+    recordCandidate(join(dir, program), options?.probeVersion === undefined);
+  }
+  return discovered;
+}
+
+/**
+ * Discovers distinct available client major versions >= `minMajor` across every
+ * `PATH` directory and standard versioned directories, ordered ascending so callers
+ * try the exact match first and then successive newer majors.
+ */
+export function discoverAvailablePostgresClientMajors(
+  program: PostgresClientTool,
+  minMajor: number,
+  options?: {
+    pathEnv?: string;
+    candidateDirs?: readonly string[];
+    probeVersion?: (bin: string) => { ok: boolean; stdout: string };
+  },
+): number[] {
+  const inventory = scanPostgresClientInventory(program, {
+    ...options,
+    defaultMajors: KNOWN_POSTGRES_MAJORS.filter((major) => major >= minMajor),
+  });
+  const majors = new Set<number>();
+  for (const entry of inventory) {
+    if (entry.major !== undefined && entry.major >= minMajor) {
+      majors.add(entry.major);
+    }
+  }
+  if (majors.size === 0) return [minMajor];
+  return [...majors].sort((a, b) => a - b);
+}
+
+/**
+ * Resolves a PostgreSQL client binary (`pg_dump`, `pg_restore`, `psql`) whose major
+ * version matches `serverMajor` when known. Scans every `PATH` directory and standard
+ * versioned directories (macOS Homebrew keg-only, Debian/Ubuntu, and EnterpriseDB
+ * installers). When `allowNewer` is true (for reading/restoring existing archives),
+ * prefers an exact match first and falls back to the closest newer major.
+ */
+export function resolvePostgresClientBinary(
+  program: PostgresClientTool,
+  serverMajor?: number,
+  options?: {
+    pathEnv?: string;
+    candidateDirs?: readonly string[];
+    probeVersion?: (bin: string) => { ok: boolean; stdout: string };
+    allowNewer?: boolean;
+  },
+): string {
+  if (serverMajor === undefined) {
+    const inventory = scanPostgresClientInventory(program, {
+      ...options,
+      defaultMajors: [...KNOWN_POSTGRES_MAJORS].reverse(),
+    });
+    return inventory[0]?.executable ?? program;
+  }
+  const defaultMajors = options?.allowNewer
+    ? [serverMajor, ...KNOWN_POSTGRES_MAJORS.filter((major) => major > serverMajor)]
+    : [serverMajor];
+  const inventory = scanPostgresClientInventory(program, {
+    ...options,
+    defaultMajors,
+  });
+  const exact = inventory.find((entry) => entry.major === serverMajor);
+  if (exact) return exact.executable;
+  if (options?.allowNewer) {
+    let best: DiscoveredPostgresClient | undefined;
+    for (const entry of inventory) {
+      if (entry.major !== undefined && entry.major > serverMajor) {
+        if (!best || entry.major < best.major!) {
+          best = entry;
+        }
+      }
+    }
+    if (best) return best.executable;
+  }
+  return inventory[0]?.executable ?? program;
+}
+
+const SET_CONFIG_MARKER = Buffer.from("SELECT pg_catalog.set_config('search_path', '', false);");
+const PREAMBLE_BOUNDARY_RE = /\r?\n(?:CREATE |ALTER |DROP |COPY |-- Name:)/;
+
+/**
+ * Strips PG 17+ `SET transaction_timeout = 0;` lines from a `pg_restore` `<Init>`
+ * preamble when restoring onto a PostgreSQL <17 server, leaving `COPY` data and
+ * function bodies untouched.
+ */
+export function sanitizeRestorePreamble(sqlPrefix: string, serverMajor?: number): string {
+  if (serverMajor === undefined || serverMajor >= 17) return sqlPrefix;
+  const marker = "SELECT pg_catalog.set_config('search_path', '', false);";
+  const markerIdx = sqlPrefix.indexOf(marker);
+  let headerEnd: number;
+  if (markerIdx !== -1) {
+    headerEnd = markerIdx + marker.length;
+  } else {
+    const boundary = PREAMBLE_BOUNDARY_RE.exec(sqlPrefix);
+    headerEnd = boundary
+      ? boundary.index + (boundary[0].startsWith("\r\n") ? 2 : 1)
+      : sqlPrefix.length;
+  }
+  const header = sqlPrefix.slice(0, headerEnd);
+  const cleaned = header.replace(/^SET transaction_timeout = 0;[ \t]*\r?\n/gm, "");
+  return cleaned === header ? sqlPrefix : cleaned + sqlPrefix.slice(headerEnd);
+}
+
+async function sanitizeRestoreSqlFile(sqlPath: string, serverMajor?: number): Promise<void> {
+  if (serverMajor === undefined || serverMajor >= 17) return;
+  const maxProbeBytes = 4096;
+  const handle = await open(sqlPath, "r");
+  let headerBytes = 0;
+  let rawHeader = "";
+  try {
+    const buffer = Buffer.alloc(maxProbeBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxProbeBytes, 0);
+    if (bytesRead === 0) return;
+    const slice = buffer.subarray(0, bytesRead);
+    const markerIdx = slice.indexOf(SET_CONFIG_MARKER);
+    if (markerIdx !== -1) {
+      headerBytes = markerIdx + SET_CONFIG_MARKER.length;
+      rawHeader = slice.subarray(0, headerBytes).toString("utf8");
+    } else {
+      const text = slice.subarray(0, Math.min(bytesRead, 2048)).toString("utf8");
+      const boundary = PREAMBLE_BOUNDARY_RE.exec(text);
+      rawHeader = boundary
+        ? text.slice(0, boundary.index + (boundary[0].startsWith("\r\n") ? 2 : 1))
+        : text;
+      headerBytes = Buffer.byteLength(rawHeader, "utf8");
+    }
+  } finally {
+    await handle.close();
+  }
+  const cleanedHeader = sanitizeRestorePreamble(rawHeader, serverMajor);
+  if (cleanedHeader === rawHeader) return;
+  const compatPath = `${sqlPath}.compat`;
+  const writer = createWriteStream(compatPath, { flags: "w", mode: 0o600 });
+  try {
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      writer.once("error", rejectWrite);
+      writer.write(Buffer.from(cleanedHeader, "utf8"), (err) => {
+        if (err) rejectWrite(err);
+        else resolveWrite();
+      });
+    });
+    const reader = createReadStream(sqlPath, { start: headerBytes });
+    await pipeline(reader, writer);
+    await sync(compatPath);
+    await rename(compatPath, sqlPath);
+  } catch (error) {
+    writer.destroy();
+    await rm(compatPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function requireServerMajor(databaseUrl: string, operation: string): Promise<number> {
+  const target = restoreTarget(databaseUrl);
+  const cached = serverMajorCache.get(target);
+  if (cached !== undefined) return cached;
+  const client = new PgClient({
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: 5_000,
+  });
+  client.on("error", () => {});
+  let diagnostic = "";
+  try {
+    await client.connect();
+    const res = await client.query<{ server_version_num: string }>("SHOW server_version_num");
+    const versionNum = Number(res.rows[0]?.server_version_num);
+    if (Number.isFinite(versionNum) && versionNum > 0) {
+      const major = Math.floor(versionNum / 10_000);
+      if (major >= 10) {
+        serverMajorCache.set(target, major);
+        return major;
+      }
+    }
+  } catch (error) {
+    diagnostic = classifySubprocessDiagnostic(error instanceof Error ? error.message : "");
+  } finally {
+    await client.end().catch(() => {});
+  }
+  throw new Error(
+    `Could not determine PostgreSQL server major version before ${operation}${diagnostic ? ` (${diagnostic})` : ""}.`,
+  );
+}
+
+function verifyPostgresClientBinary(
+  program: PostgresClientTool,
+  serverMajor: number,
+  operation: string,
+  options?: {
+    pathEnv?: string;
+    allowNewer?: boolean;
+    candidateDirs?: readonly string[];
+  },
+): string {
+  const executable = resolvePostgresClientBinary(program, serverMajor, {
+    pathEnv: options?.pathEnv,
+    allowNewer: options?.allowNewer,
+    candidateDirs: options?.candidateDirs,
+  });
+  const versionCheck = defaultProbePostgresVersion(executable, options?.pathEnv);
+  if (!versionCheck.ok) {
+    if (versionCheck.notFound) {
+      throw new Error(`Could not start ${program}. Check PostgreSQL client installation.`);
+    }
+    throw new Error(
+      `Could not determine ${program} major version during ${operation}; install PostgreSQL ${serverMajor} client tools (for example /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin) and prepend them to PATH.`,
+    );
+  }
+  const resolvedMajor = parsePostgresClientMajor(versionCheck.stdout);
+  if (resolvedMajor === undefined) {
+    throw new Error(
+      `Could not determine ${program} major version during ${operation}; install PostgreSQL ${serverMajor} client tools (for example /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin) and prepend them to PATH.`,
+    );
+  }
+  if (!options?.allowNewer && resolvedMajor !== serverMajor) {
+    throw new Error(
+      `${program} major version (${resolvedMajor}) does not match PostgreSQL server major version (${serverMajor}) during ${operation}; install PostgreSQL ${serverMajor} client tools (for example /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin) and prepend them to PATH so restore points remain restorable.`,
+    );
+  }
+  if (options?.allowNewer && resolvedMajor < serverMajor) {
+    throw new Error(
+      `${program} major version (${resolvedMajor}) is older than required PostgreSQL major version (${serverMajor}) during ${operation}; install PostgreSQL ${serverMajor} client tools (for example /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin) and prepend them to PATH.`,
+    );
+  }
+  return executable;
+}
+
 async function run(
   program: string,
   args: string[],
   databaseUrl?: string,
   operation: string = "database restore",
+  serverMajor?: number,
+  options?: { allowNewer?: boolean; candidateDirs?: readonly string[] },
 ): Promise<void> {
   const env: NodeJS.ProcessEnv = databaseUrl
     ? connection(databaseUrl).env
@@ -176,6 +495,20 @@ async function run(
         PATH: process.env.PATH,
         TMPDIR: process.env.TMPDIR,
       };
+  const isPostgresClient = program === "pg_dump" || program === "pg_restore" || program === "psql";
+  const executable =
+    isPostgresClient && serverMajor !== undefined
+      ? verifyPostgresClientBinary(program, serverMajor, operation, {
+          pathEnv: env.PATH,
+          allowNewer: options?.allowNewer,
+          candidateDirs: options?.candidateDirs,
+        })
+      : isPostgresClient
+        ? resolvePostgresClientBinary(program, undefined, {
+            pathEnv: env.PATH,
+            candidateDirs: options?.candidateDirs,
+          })
+        : program;
   // Redirect stderr to a private temp file rather than a pipe so an abrupt parent
   // kill (e.g. SIGKILL) or large stderr output cannot trigger SIGPIPE in psql/pg_restore.
   const stderrDir = await mkdtemp(join(tmpdir(), "arrusted-pg-stderr-"));
@@ -183,7 +516,7 @@ async function run(
   const stderrHandle = await open(stderrPath, "w", 0o600);
   try {
     const code = await new Promise<number | null>((done, reject) => {
-      const child = spawn(program, args, { env, stdio: ["ignore", "ignore", stderrHandle.fd] });
+      const child = spawn(executable, args, { env, stdio: ["ignore", "ignore", stderrHandle.fd] });
       child.once("error", () =>
         reject(new Error(`Could not start ${program}. Check PostgreSQL client installation.`)),
       );
@@ -192,7 +525,11 @@ async function run(
     if (code === 0) return;
     await stderrHandle.close();
     const diagnostic = classifySubprocessDiagnostic(await readStderrPrefix(stderrPath, 1024));
-    const detail = diagnostic ? ` (${diagnostic})` : "";
+    const versionHint =
+      diagnostic.startsWith("server/client version mismatch") && serverMajor !== undefined
+        ? `; prepend /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin to PATH`
+        : "";
+    const detail = diagnostic ? ` (${diagnostic}${versionHint})` : "";
     throw new Error(`${program} failed (exit ${code}) during ${operation}.${detail}`);
   } finally {
     await stderrHandle.close().catch(() => {});
@@ -729,11 +1066,21 @@ function assertGitIgnoredIfInRepo(
 
 export class PgDumpRestorePoints implements RestorePoints {
   readonly directory: string;
-  constructor(options: { directory?: string } = {}) {
+  private readonly serverMajorOverride?: number;
+  private readonly candidateDirs?: readonly string[];
+  constructor(
+    options: {
+      directory?: string;
+      serverMajor?: number;
+      candidateDirs?: readonly string[];
+    } = {},
+  ) {
     const defaultDir = isMonorepoCheckout
       ? resolve(restorePointsRepoRoot, "app/.local/restore-points")
       : resolve(process.cwd(), ".local/restore-points");
     this.directory = resolve(options.directory ?? defaultDir);
+    this.serverMajorOverride = options.serverMajor;
+    this.candidateDirs = options.candidateDirs;
   }
 
   async create({
@@ -745,11 +1092,23 @@ export class PgDumpRestorePoints implements RestorePoints {
   }): Promise<PgDumpRestorePoint> {
     checkId(id);
     const target = restoreTarget(databaseUrl);
+    const serverMajor =
+      this.serverMajorOverride ?? (await requireServerMajor(databaseUrl, "creating restore point"));
+    const { env } = connection(databaseUrl);
+    for (const tool of ["psql", "pg_dump", "pg_restore"] as const) {
+      verifyPostgresClientBinary(tool, serverMajor, "creating restore point", {
+        pathEnv: env.PATH,
+        allowNewer: false,
+        candidateDirs: this.candidateDirs,
+      });
+    }
     await run(
       "psql",
       ["--no-psqlrc", "--no-password", "--set=ON_ERROR_STOP=1", "--command", publicOnly],
       databaseUrl,
       "creating restore point",
+      serverMajor,
+      { allowNewer: false, candidateDirs: this.candidateDirs },
     );
     const parentLocal = dirname(this.directory);
     const isUnderDotLocal = basename(parentLocal) === ".local";
@@ -812,6 +1171,8 @@ export class PgDumpRestorePoints implements RestorePoints {
         ],
         databaseUrl,
         "creating restore point",
+        serverMajor,
+        { allowNewer: false, candidateDirs: this.candidateDirs },
       );
       await sync(path);
       const sha256 = await digest(path);
@@ -840,13 +1201,40 @@ export class PgDumpRestorePoints implements RestorePoints {
     ) {
       throw new Error("Restore point path or checksum does not match.");
     }
+    const serverMajor =
+      this.serverMajorOverride ?? (await requireServerMajor(databaseUrl, "database restore"));
     const temporary = await mkdtemp(join(dirname(point.path), "restore-"));
     const sql = join(temporary, "objects.sql");
     const schema = join(temporary, "schema.sql");
     const schemaAcl = join(temporary, "schema-acl.sql");
     const list = join(temporary, "archive.list");
     try {
-      await run("pg_restore", ["--list", "--file", list, point.path]);
+      const candidateListMajors = discoverAvailablePostgresClientMajors("pg_restore", serverMajor, {
+        pathEnv: process.env.PATH,
+        candidateDirs: this.candidateDirs,
+      });
+      let listError: unknown;
+      let listed = false;
+      for (const candidateMajor of candidateListMajors) {
+        // Preserve compatibility with 0.3.0 restore points created by a newer pg_dump
+        // major (e.g. pg_dump 17 or 18 against PostgreSQL 16) that older pg_restore cannot read.
+        await rm(list, { force: true });
+        try {
+          await run(
+            "pg_restore",
+            ["--list", "--file", list, point.path],
+            undefined,
+            "database restore",
+            candidateMajor,
+            { allowNewer: false, candidateDirs: this.candidateDirs },
+          );
+          listed = true;
+          break;
+        } catch (err) {
+          listError = err;
+        }
+      }
+      if (!listed) throw listError;
       let entries = (await readFile(list, "utf8")).split("\n");
       const schemaDefinition = (entry: string) => /^\d+; \d+ \d+ SCHEMA - public /.test(entry);
       // pg_dump >=15 synthesizes public's baseline by NAME, even after undo
@@ -854,6 +1242,9 @@ export class PgDumpRestorePoints implements RestorePoints {
       const initialPublic = entries.some((entry) => /^\d+; 2615 2200 SCHEMA - public /.test(entry));
       const dumpVersion = Number(entries.join("\n").match(/Dumped by pg_dump version: (\d+)/)?.[1]);
       if (!Number.isFinite(dumpVersion)) throw new Error("Archive pg_dump version is missing.");
+      const effectiveClientMajor =
+        serverMajor !== undefined ? Math.max(serverMajor, dumpVersion) : dumpVersion;
+      const restoreClientOptions = { allowNewer: true, candidateDirs: this.candidateDirs };
       const defaultAcl = (entry: string) => /^\d+; \d+ \d+ DEFAULT ACL /.test(entry);
       if (entries.some(defaultAcl)) {
         // Match PostgreSQL's has_privs_of_role check for ALTER DEFAULT PRIVILEGES.
@@ -873,6 +1264,9 @@ export class PgDumpRestorePoints implements RestorePoints {
             "SELECT json_object_agg(rolname, json_build_object('usage', pg_has_role(current_user, oid, 'USAGE'), 'member', pg_has_role(current_user, oid, 'MEMBER'))) FROM pg_roles",
           ],
           databaseUrl,
+          "database restore",
+          effectiveClientMajor,
+          restoreClientOptions,
         );
         const roles = JSON.parse(await readFile(rolesFile, "utf8")) as Record<
           string,
@@ -915,14 +1309,15 @@ export class PgDumpRestorePoints implements RestorePoints {
       ] as const) {
         await writeFile(list, selected.join("\n"));
         await writeFile(path, "", { flag: "wx", mode: 0o600 });
-        await run("pg_restore", [
-          "--exit-on-error",
-          "--use-list",
-          list,
-          "--file",
-          path,
-          point.path,
-        ]);
+        await run(
+          "pg_restore",
+          ["--exit-on-error", "--use-list", list, "--file", path, point.path],
+          undefined,
+          "database restore",
+          effectiveClientMajor,
+          restoreClientOptions,
+        );
+        await sanitizeRestoreSqlFile(path, serverMajor);
       }
       // Preflight check for extensions in public so undo gives an actionable error
       // (noPublicExtensions also runs inside the restore transaction to close any TOCTOU gap).
@@ -941,6 +1336,9 @@ export class PgDumpRestorePoints implements RestorePoints {
           publicExtensionsQuery,
         ],
         databaseUrl,
+        "database restore",
+        effectiveClientMajor,
+        restoreClientOptions,
       );
       const publicExtensions = JSON.parse(await readFile(extensionsFile, "utf8")) as string[];
       if (publicExtensions.length > 0) {
@@ -984,6 +1382,9 @@ export class PgDumpRestorePoints implements RestorePoints {
             : []),
         ],
         databaseUrl,
+        "database restore",
+        effectiveClientMajor,
+        restoreClientOptions,
       );
     } finally {
       await rm(temporary, { recursive: true, force: true });
@@ -1026,7 +1427,7 @@ type NeonOptions = {
   mode?: NeonRestoreMode;
   fetch?: typeof fetch;
   dumps?: RestorePoints;
-  hasLibpq?: () => boolean;
+  hasLibpq?: (serverMajor?: number) => boolean;
   verifyExpectedAppliedId?: (input: {
     databaseUrl: string;
     expectedAppliedId: string;
@@ -1039,10 +1440,15 @@ type NeonOptions = {
   pollIntervalMs?: number;
 };
 
-export function hasLocalLibpq(): boolean {
-  for (const bin of ["psql", "pg_dump", "pg_restore"]) {
-    const check = spawnSync(bin, ["--version"], { stdio: "ignore" });
-    if (check.status !== 0) return false;
+export function hasLocalLibpq(serverMajor?: number): boolean {
+  for (const bin of ["psql", "pg_dump", "pg_restore"] as const) {
+    const resolved = resolvePostgresClientBinary(bin, serverMajor);
+    const check = defaultProbePostgresVersion(resolved);
+    if (!check.ok) return false;
+    if (serverMajor !== undefined) {
+      const major = parsePostgresClientMajor(check.stdout);
+      if (major === undefined || major !== serverMajor) return false;
+    }
   }
   return true;
 }
@@ -1139,7 +1545,7 @@ export class NeonRestorePoints implements RestorePoints {
   private readonly request: typeof fetch;
   private readonly dumps: RestorePoints;
   private readonly mode: NeonRestoreMode;
-  private readonly checkLibpq: () => boolean;
+  private readonly checkLibpq: (serverMajor?: number) => boolean;
   private readonly verifyAppliedId: (input: {
     databaseUrl: string;
     expectedAppliedId: string;
@@ -1274,10 +1680,17 @@ export class NeonRestorePoints implements RestorePoints {
       checkedMigrationIdentity(input);
     checkId(point.id);
     const useBranchRestore = this.mode === "branch_restore";
-    if (!useBranchRestore && !this.options.dumps && !this.checkLibpq()) {
-      throw new Error(
-        "Local PostgreSQL client tools (psql, pg_dump, pg_restore) are not installed. Install libpq to preserve live Better Auth tables during undo, or explicitly opt in with NEON_UNDO_MODE=branch_restore to roll back the entire Neon branch via the Neon API (note: branch_restore rolls back all databases, roles, and Better Auth tables—including revoked users/passwords/sessions—while preserving pre-undo state in a pre-undo-* branch).",
-      );
+    if (!useBranchRestore && !this.options.dumps) {
+      const serverMajor = this.options.hasLibpq
+        ? undefined
+        : await requireServerMajor(databaseUrl, "database restore");
+      if (!this.checkLibpq(serverMajor)) {
+        throw new Error(
+          serverMajor !== undefined
+            ? `Local PostgreSQL ${serverMajor} client tools (psql, pg_dump, pg_restore) are required to preserve live Better Auth tables during undo. Install PostgreSQL ${serverMajor} libpq tools (for example /opt/homebrew/opt/postgresql@${serverMajor}/bin or /usr/lib/postgresql/${serverMajor}/bin) and prepend them to PATH, or explicitly opt in with NEON_UNDO_MODE=branch_restore to roll back the entire Neon branch via the Neon API (note: branch_restore rolls back all databases, roles, and Better Auth tables—including revoked users/passwords/sessions—while preserving pre-undo state in a pre-undo-* branch).`
+            : "Local PostgreSQL client tools (psql, pg_dump, pg_restore) are not installed. Install libpq to preserve live Better Auth tables during undo, or explicitly opt in with NEON_UNDO_MODE=branch_restore to roll back the entire Neon branch via the Neon API (note: branch_restore rolls back all databases, roles, and Better Auth tables—including revoked users/passwords/sessions—while preserving pre-undo state in a pre-undo-* branch).",
+        );
+      }
     }
 
     await this.verifyTarget(databaseUrl);

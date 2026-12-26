@@ -10,7 +10,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { userInfo } from "node:os";
 import path from "node:path";
+import { Client as PgClient } from "pg";
 import { ResilientPool } from "../pool";
 import {
   addPerson,
@@ -89,12 +91,106 @@ export function encodeEmailForCredentialFilename(email: string): string {
   return encoded;
 }
 
+function defaultOsUsername(): string {
+  try {
+    return userInfo().username || "";
+  } catch {
+    return "";
+  }
+}
+
+function normalizePostgresHost(rawHost: string): string {
+  return rawHost
+    .split(",")
+    .map((segment) => {
+      const trimmed = segment.trim();
+      if (trimmed.startsWith("/") || trimmed.startsWith("@")) return trimmed;
+      return trimmed.replace(/^\[|\]$/gu, "").toLowerCase();
+    })
+    .join(",");
+}
+
+export function encodeDatabaseForCredentialFilename(databaseUrl: string): string {
+  const trimmed = databaseUrl.trim();
+  const osUser = defaultOsUsername();
+  let host = "";
+  let port = "5432";
+  let rawDb = "postgres";
+  if (/^postgres(?:ql)?:\/\//iu.test(trimmed)) {
+    try {
+      // Uses pg's ConnectionParameters parser without opening a socket, matching
+      // ResilientPool's resolution (including postgresql:///db?host=... and
+      // defaulting omitted database names to the effective connecting user).
+      const client = new PgClient({ connectionString: trimmed });
+      host = normalizePostgresHost(client.host || process.env.PGHOST?.trim() || "localhost");
+      port = String(client.port || process.env.PGPORT?.trim() || "5432");
+      rawDb =
+        client.database ||
+        client.user ||
+        process.env.PGDATABASE?.trim() ||
+        process.env.PGUSER?.trim() ||
+        osUser ||
+        "postgres";
+    } catch {
+      try {
+        const parsed = new URL(trimmed);
+        host = normalizePostgresHost(
+          parsed.hostname ||
+            parsed.searchParams.get("host") ||
+            process.env.PGHOST?.trim() ||
+            "localhost",
+        );
+        port = parsed.port || process.env.PGPORT?.trim() || "5432";
+        const pathDb = decodeURIComponent(parsed.pathname.replace(/^\/+/u, ""));
+        const urlUser = parsed.username ? decodeURIComponent(parsed.username) : "";
+        rawDb =
+          pathDb ||
+          parsed.searchParams.get("dbname") ||
+          urlUser ||
+          process.env.PGDATABASE?.trim() ||
+          process.env.PGUSER?.trim() ||
+          osUser ||
+          "postgres";
+      } catch {
+        host = normalizePostgresHost(process.env.PGHOST?.trim() || "localhost");
+        port = process.env.PGPORT?.trim() || "5432";
+        rawDb =
+          process.env.PGDATABASE?.trim() || process.env.PGUSER?.trim() || osUser || "postgres";
+      }
+    }
+  } else {
+    const readParam = (name: string): string => {
+      const match = new RegExp(`(?:^|\\s)${name}=(?:'([^']*)'|"([^"]*)"|(\\S+))`, "iu").exec(
+        trimmed,
+      );
+      return match?.[1] ?? match?.[2] ?? match?.[3] ?? "";
+    };
+    const effectiveUser = readParam("user") || process.env.PGUSER?.trim() || osUser || "postgres";
+    host = normalizePostgresHost(readParam("host") || process.env.PGHOST?.trim() || "localhost");
+    port = readParam("port") || process.env.PGPORT?.trim() || "5432";
+    rawDb = readParam("dbname") || process.env.PGDATABASE?.trim() || effectiveUser;
+  }
+  const safeDb =
+    rawDb
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9._-]+/gu, "_")
+      .replaceAll(/^[._-]+|[._-]+$/gu, "")
+      .slice(0, 40)
+      .replaceAll(/[._-]+$/gu, "") || "db";
+  const hash8 = createHash("sha256")
+    .update(JSON.stringify([host, port, rawDb]))
+    .digest("hex")
+    .slice(0, 8);
+  return `${safeDb}-${hash8}`;
+}
+
 export function writeGeneratedPasswordFile(
   email: string,
   secret: string,
   authSchema: string = "public",
   cwd: string = process.cwd(),
   kind: "password" | "reset-link" = "password",
+  databaseUrl?: string,
 ): string {
   const resolvedSchema = authSchema.trim() || "public";
   if (!validAuthSchema.test(resolvedSchema)) {
@@ -133,10 +229,10 @@ export function writeGeneratedPasswordFile(
     throw new Error("Credential file kind must be 'password' or 'reset-link'.");
   }
   const safeStem = encodeEmailForCredentialFilename(email);
+  const dbTag = databaseUrl?.trim() ? encodeDatabaseForCredentialFilename(databaseUrl.trim()) : "";
+  const prefix = dbTag ? `${resolvedSchema}--${dbTag}` : resolvedSchema;
   const fileName =
-    kind === "reset-link"
-      ? `${resolvedSchema}--reset-link--${safeStem}.txt`
-      : `${resolvedSchema}--${safeStem}.txt`;
+    kind === "reset-link" ? `${prefix}--reset-link--${safeStem}.txt` : `${prefix}--${safeStem}.txt`;
   const targetPath = path.join(parentDir, fileName);
   assertNotSymbolicLink(targetPath, "credential file");
   const existingTarget = lstatSync(targetPath, { throwIfNoEntry: false });
@@ -204,7 +300,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
     const flag = rest[i]!;
     if (flag === "--password" || flag === "--password-file") {
       throw new Error(
-        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<email>.txt).`,
+        `Unknown option: ${flag} ('people add' and 'people reset-password' always write a generated temporary password to .local/credentials/<auth_schema>--<db>--<email>.txt).`,
       );
     }
     const value = rest[i + 1];
@@ -275,6 +371,9 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedEmail,
             generatedPassword,
             resolvedSchema,
+            process.cwd(),
+            "password",
+            databaseUrl,
           );
         },
       });
@@ -317,6 +416,9 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedEmail,
             generatedPassword,
             resolvedSchema,
+            process.cwd(),
+            "password",
+            databaseUrl,
           );
         },
       });
@@ -343,6 +445,7 @@ export async function runAuthCli(argv: string[] = process.argv.slice(2)): Promis
             resolvedSchema,
             process.cwd(),
             "reset-link",
+            databaseUrl,
           );
         },
       });

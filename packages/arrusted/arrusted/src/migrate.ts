@@ -187,16 +187,23 @@ function normalizeAuthSchema(authSchema?: string): string {
   return resolved;
 }
 
-function normalizeKernelRole(
+export function normalizeKernelRole(
   kernelRole: string | undefined,
   artifact: Artifact,
   hasRuntimeRole: boolean,
 ): string {
-  const resolved = kernelRole ?? "member";
+  const declaredRoles = artifactPolicy(artifact)?.roles;
+  const singleDeclaredRole =
+    kernelRole === undefined &&
+    Array.isArray(declaredRoles) &&
+    declaredRoles.length === 1 &&
+    typeof declaredRoles[0]?.id === "string"
+      ? declaredRoles[0].id
+      : undefined;
+  const resolved = kernelRole ?? singleDeclaredRole ?? "member";
   if (!validIdentifier.test(resolved)) {
     throw new Error("Invalid kernelRole identifier.");
   }
-  const declaredRoles = artifactPolicy(artifact)?.roles;
   if (
     (kernelRole !== undefined || hasRuntimeRole) &&
     Array.isArray(declaredRoles) &&

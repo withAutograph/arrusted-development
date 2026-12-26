@@ -4,20 +4,20 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.3.0 package.
+This guide describes the 0.3.1 package.
 
 You need
 
 - Bun and Node.js. The repository is tested with Node.js 24.
 - Git, unless you pass `--no-git` to `create`.
 - PostgreSQL 16 or newer. The installer checks the server version before applying changes.
-- `pg_dump` on your PATH for local restore points, at least as new as your server. Undo also needs `psql` and `pg_restore`.
+- PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) matching your server's major version for local restore points and undo (resolved automatically from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Once 0.3.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Once 0.3.1 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.3.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.3.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
@@ -383,6 +383,15 @@ permissions but does not see the conversation or ask for confirmation each
 time. See the [scope list](https://github.com/withAutograph/arrusted-development/blob/main/app/README.md#connect-an-agent).
 [Starter Canvas binding](https://github.com/withAutograph/arrusted-development/blob/main/app/app/data/canvas.ts)
 
+To expose your app's own domain saves as typed MCP tools alongside custom pages,
+mount a separate route using `McpServer` and `createMcpHandler` from
+`@modelcontextprotocol/server`, verify the bearer token with
+`identity.grant(token, "work_session")`, and run the shared save through
+`runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: runId, authorize })`
+with `agentRuns.record` / `agentRuns.updateStatus`. Use the packaged Canvas MCP
+route (`/<appId>/api/mcp`) for general table exploration, staging, draft
+review, and CSV imports. See the [worked example](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#expose-an-app-save-as-a-domain-mcp-tool).
+
 ## Subpath Exports
 
 | Subpath | Purpose |
@@ -433,7 +442,7 @@ Starter `app/` ships lean and domain-only. Opt into additional capabilities only
 | **Saved Recurring CSV Mappings** | Add `IMPORT_MAPPING_CUE_MODEL` to `schema/app.cue`, run `arrusted compile && arrusted migrate`, and pass `savedMappings` + `onSaveMapping` to `<DataImporter />`. |
 | **External Syncs & Webhooks** | Add `INTEGRATION_MODELS_CUE_TEMPLATE` (`import_mapping`, `connection`, `sync_log`) to `schema/app.cue`, follow the retry example in the generated app’s `.agents/skills/add-integration/references/retry.md` for jobs or use `importRecords()` for one-off sends, and load the original source into `<DataImporter />` for authorized mapping review (see the `add-integration` skill). |
 | **Enterprise Grid & Advanced Charts** | Install `ag-grid-enterprise` / `ag-charts-enterprise` and call `bootstrapAdvancedGrid()` (`arrusted/ui/grid-advanced`) or `bootstrapAdvancedCharts()` (`arrusted/canvas/charts-advanced`). |
-| **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches. `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=pg_dump` (uses local `libpq` so live Better Auth tables—users, password resets, sessions, OAuth grants—and sibling databases are preserved, failing loudly if `libpq` is missing). To undo without local `libpq`, explicitly opt in with `NEON_UNDO_MODE=branch_restore`, which calls Neon's `POST /branches/{id}/restore` API with `preserve_under_name` (rolling back all databases, roles, and Better Auth tables on the branch while preserving pre-undo state in a `pre-undo-*` branch; refuses branches with multiple databases unless `--force` is passed). |
+| **Neon Branch-Snapshot Undo (No Local `libpq`)** | Set `NEON_API_KEY`, `NEON_PROJECT_ID`, and `NEON_BRANCH_ID`. `arrusted migrate` creates read-only Neon snapshot branches. `arrusted migrate:undo` defaults to `NEON_UNDO_MODE=pg_dump` (uses local `libpq` matching the Neon server's major version so live Better Auth tables—users, password resets, sessions, OAuth grants—and sibling databases are preserved, failing loudly if matching `libpq` is missing). To undo without local `libpq`, explicitly opt in with `NEON_UNDO_MODE=branch_restore`, which calls Neon's `POST /branches/{id}/restore` API with `preserve_under_name` (rolling back all databases, roles, and Better Auth tables on the branch while preserving pre-undo state in a `pre-undo-*` branch; refuses branches with multiple databases unless `--force` is passed). |
 
 ## CLI
 
@@ -614,7 +623,7 @@ continue together and may take longer or time out. The CSV parser allows up
 to 512 KiB and 10,000 data rows. Prepared imports must fit within 768 KiB,
 and generated client writes must fit within a 1 MiB serialized request.
 See [Import principles](https://github.com/withAutograph/arrusted-development/blob/main/docs/import-principles.md#size-and-matching-cost)
-for the measured difference between text and numeric match keys.
+for batching behavior on text and numeric match keys.
 
 ## Seeds, advisory rules and timeouts
 
@@ -726,3 +735,10 @@ Existing accounts, passwords and memberships stay in place, so nobody needs to b
   `kind: "legacy"` still work. New descriptors only need `open`.
 - **Retired `canvas-host` `"protected"` Gateway mode & `policy/*` exports:** Canvas uses app-owned bearer authentication, and `protectedHttpRequest` has been removed from `createPostgresDataContext`. Upgrading an existing database with `arrusted migrate` idempotently drops the retired `kernel_query_visible_sql`, `lookup_migration`, and `kernel_http_*` SQL functions and tables using `RESTRICT` (any consumer-owned view or trigger depending on those retired functions blocks `arrusted migrate` until dropped or rewritten, after which `arrusted migrate` can be rerun). Databases with unmigrated non-`'generic'` rows in `lookup_storage_authority` must finish migrating to generic lookup storage on `0.2.x` before upgrading to `0.3` (the `0.3` installer fails closed if any non-`'generic'` row is present).
 - **Runtime release verification & Next.js tracing:** `nextAppConfig()` excludes migration-only `sql-bundle.sql` and `sql-manifest.json` from Next.js server tracing and scopes `assets/mcp-app.html` to `"/api/**"` and `"/**/api/**"`. `verifyCheckedRelease()` memoizes runtime checks (`requireSqlAssets: false`) in `NODE_ENV === "production"`, always re-reads disk when `requireSqlAssets: true` or outside production, and allows missing SQL assets by default unless `{ requireSqlAssets: true }` is passed.
+
+## Upgrading to 0.3.1
+
+- **Matching-major PostgreSQL client tools for new restore points:** `arrusted migrate` (when creating local `pg_dump` restore points) and `arrusted migrate:undo` in Neon's default `NEON_UNDO_MODE=pg_dump` mode now require `psql`, `pg_dump`, and `pg_restore` matching the PostgreSQL server's major version (preventing newer `pg_restore` releases from emitting server-incompatible settings such as PostgreSQL 17's `SET transaction_timeout = 0;` against PostgreSQL 16). `arrusted` automatically searches `PATH` and standard versioned directories (`/opt/homebrew/opt/postgresql@<major>/bin`, `/usr/local/opt/postgresql@<major>/bin`, `/usr/lib/postgresql/<major>/bin`, `/Library/PostgreSQL/<major>/bin`). If your migration runner only has a newer client major installed, install the matching major (for example `brew install postgresql@16` on macOS or `apt-get install postgresql-client-16` on Debian/Ubuntu).
+- **Existing `0.3.0` restore points & Neon branch undo:** Existing local `0.3.0` restore points created by a newer `pg_dump` major remain restorable with `arrusted migrate:undo --accept-data-loss` as long as that newer `pg_restore`/`psql` major is installed. On Neon (`NEON_API_KEY`, `NEON_PROJECT_ID`, `NEON_BRANCH_ID`), `arrusted migrate` creates branch snapshots without local `libpq`; if matching-major local `libpq` is unavailable during undo, you can install matching tools (to preserve live Better Auth tables via `NEON_UNDO_MODE=pg_dump`) or explicitly opt into `NEON_UNDO_MODE=branch_restore` (which rolls back the entire Neon branch—including all databases, roles, and Better Auth tables—via the Neon API while preserving pre-undo state in a `pre-undo-*` branch).
+- **Database-scoped `.local/credentials/` filenames (`arrusted auth people`):** Generated password and reset-link files now include `<db>-<hash8>` (`<schema>--<db>-<hash8>--<email>.txt`) so managing the same email across multiple databases (such as `<appId>_check`) preserves existing credential files.
+- **`ErrorDetail.path?: string` (`arrusted/errors`):** `ErrorDetail.path` is now optional to match runtime error details that carry no field path.

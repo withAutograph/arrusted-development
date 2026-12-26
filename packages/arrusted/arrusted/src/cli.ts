@@ -26,7 +26,7 @@ function readOwnVersion(): string {
       if (parsed.version) return parsed.version;
     }
   }
-  return "0.3.0";
+  return "0.3.1";
 }
 
 function detectGitProvenance(cwd: string): { sourceCommit: string; sourceDirty: boolean } {
@@ -68,7 +68,7 @@ function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | u
     readFileSync(path.join(compiled.directory, "app-artifact.json"), "utf8"),
   ) as {
     schema: { app_id: string; customer_id: string; version: string };
-    extras: { authorization_policy?: { grants: CompiledGrant[] } };
+    extras: { authorization_policy?: { roles?: { id: string }[]; grants: CompiledGrant[] } };
   };
   const { schema, extras } = artifact;
   if (
@@ -81,6 +81,16 @@ function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | u
   const policy = extras.authorization_policy;
   if (!policy) {
     return "Warning: The manifest has no authorization policy. Tenant isolation still applies. Add an authorization block to enforce model, field, and record permissions within each tenant.";
+  }
+
+  const warnings: string[] = [];
+  if (Array.isArray(policy.roles) && policy.roles.length > 1) {
+    const candidateRole = process.env.APP_KERNEL_ROLE?.trim() || "member";
+    if (!policy.roles.some((r) => r.id === candidateRole)) {
+      warnings.push(
+        `Warning: Declared authorization.roles does not include '${candidateRole}'. Set APP_KERNEL_ROLE to one of [${policy.roles.map((r) => r.id).join(", ")}] before running arrusted migrate.`,
+      );
+    }
   }
 
   // Count possible read coverage across the whole declared policy. Membership
@@ -108,8 +118,12 @@ function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | u
         : [...write].filter((field) => !read.has(field)).sort();
     if (missing.length) uncovered.push(`${model} (${missing.join(", ")})`);
   }
-  if (!uncovered.length) return undefined;
-  return `Warning: No declared read grant covers ${uncovered.sort().join(", ")}. Ordinary writes that require those fields cannot succeed under this policy.`;
+  if (uncovered.length) {
+    warnings.push(
+      `Warning: No declared read grant covers ${uncovered.sort().join(", ")}. Ordinary writes that require those fields cannot succeed under this policy.`,
+    );
+  }
+  return warnings.length ? warnings.join("\n") : undefined;
 }
 
 export async function runCoreCli(argv: string[] = process.argv.slice(2)): Promise<void> {

@@ -278,3 +278,187 @@ arguments with the same `request_key`. The receipt gives the replacement
 `change_set_id` and, when the host supplies it, a Review link. The
 replacement is pending. Delegated approval requires separate permission
 and a separate instruction for that proposal.
+
+## Expose an app save as a domain MCP tool
+
+Use the packaged Canvas MCP route (`/<appId>/api/mcp`) for general table
+exploration, private workspace staging, draft inspection/revision, and
+interactive CSV imports. Mount a **separate** app-owned route (for example
+`app/api/domain-mcp/route.ts`) when you want typed domain tools that reuse the
+same save functions and `zod` input validation as your custom pages.
+
+Install `@modelcontextprotocol/server` and `zod` (`bun add @modelcontextprotocol/server zod`).
+The example below uses the starter app's `@/app/data/auth`, `@/app/data/pool`, and `@/schema`
+modules directly:
+
+```ts
+// app/api/domain-mcp/route.ts
+import path from "node:path";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { agentBearerChallenge } from "arrusted/auth/agent";
+import {
+  createPostgresDataContext,
+  KernelFailure,
+  verifyCheckedRelease,
+} from "arrusted/server";
+import { createOperations } from "@/schema";
+import { appId, getIdentity, requiredEnv } from "@/app/data/auth";
+import { ResilientPool } from "@/app/data/pool";
+
+let pool: ResilientPool | undefined;
+function dataPool() {
+  return (pool ??= new ResilientPool({
+    connectionString: requiredEnv("APP_DATABASE_URL"),
+    max: 10,
+  }));
+}
+function verifyRelease() {
+  verifyCheckedRelease(
+    path.resolve(process.cwd(), ".generated/release"),
+    path.resolve(process.cwd(), "schema/app.cue"),
+  );
+}
+
+const saveNoteInput = z.object({
+  requestKey: z.string().min(16).max(128),
+  effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  title: z.string().min(1),
+  body: z.string().optional(),
+});
+
+function createDomainMcpHandler(
+  scope: { actorId: string; customerId: string },
+  authorize: (capability: string) => Promise<void>,
+) {
+  return createMcpHandler(() => {
+    const server = new McpServer(
+      { name: `${appId}-domain-tools`, version: "1.0.0" },
+      { capabilities: { tools: {} } },
+    );
+
+    server.registerTool(
+      "propose_note",
+      {
+        title: "Propose a note",
+        description:
+          "Save a new note as a draft for human review. Reuse requestKey and effectiveDate on retry to avoid duplicates.",
+        inputSchema: saveNoteInput,
+      },
+      async ({ requestKey, effectiveDate, ...input }) => {
+        // Reuse the caller's requestKey and explicit effectiveDate so a retry across UTC midnight recovers the same run and draft.
+        const runId = requestKey;
+        const ops = createOperations(
+          createPostgresDataContext({
+            pool: dataPool(),
+            appId,
+            customerId: scope.customerId,
+            actorId: scope.actorId,
+            sourceKind: "agent",
+            sourceRef: runId,
+            verifyRelease,
+            authorize,
+          }),
+        );
+        try {
+          await ops.agentRuns.record({ runId, status: "recorded", sourceArtifacts: [] });
+          const draft = await ops.apply({
+            writes: [ops.note.writes.create(input)],
+            mode: "draft",
+            sourceRef: runId,
+            effectiveStart: effectiveDate,
+            idempotencyKey: `domain-note-${requestKey}`,
+          });
+          // Best-effort completion marker: never hide a committed draft receipt on replay,
+          // and leave failed attempts in "recorded" so retrying the same requestKey succeeds.
+          await ops.agentRuns.updateStatus({ runId, status: "completed" }).catch(() => {});
+          return {
+            content: [{ type: "text", text: `Draft #${draft.id} submitted for review.` }],
+          };
+        } catch (error) {
+          if (error instanceof KernelFailure) {
+            return {
+              isError: true,
+              content: [{ type: "text", text: error.message }],
+            };
+          }
+          throw error;
+        }
+      },
+    );
+
+    return server;
+  });
+}
+
+export async function POST(request: Request) {
+  const token = request.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/iu)?.[1];
+  if (!token) {
+    return Response.json(
+      { error: "auth_required" },
+      {
+        status: 401,
+        headers: {
+          "cache-control": "no-store",
+          "www-authenticate": agentBearerChallenge({
+            publicOrigin: requiredEnv("BETTER_AUTH_URL"),
+            appId,
+          }),
+        },
+      },
+    );
+  }
+  let grant: Awaited<ReturnType<ReturnType<typeof getIdentity>["grant"]>>;
+  try {
+    grant = await getIdentity().grant(token, "work_session");
+  } catch (error) {
+    const status =
+      error !== null && typeof error === "object" && "status" in error ? error.status : undefined;
+    if (status === 401 || status === 403) {
+      return Response.json(
+        { error: status === 401 ? "auth_required" : "forbidden" },
+        {
+          status,
+          headers: {
+            "cache-control": "no-store",
+            ...(status === 401
+              ? {
+                  "www-authenticate": agentBearerChallenge({
+                    publicOrigin: requiredEnv("BETTER_AUTH_URL"),
+                    appId,
+                  }),
+                }
+              : {}),
+          },
+        },
+      );
+    }
+    throw error;
+  }
+  if (grant.canSubmitDraft !== true) {
+    return Response.json(
+      { error: "forbidden", message: "This grant does not allow draft submission." },
+      { status: 403, headers: { "cache-control": "no-store" } },
+    );
+  }
+  const ALLOWED_DOMAIN_MCP_CAPABILITIES = new Set([
+    "agentRuns.record",
+    "agentRuns.updateStatus",
+    "note.create",
+  ]);
+  const handler = createDomainMcpHandler(
+    { actorId: grant.actor.actorId, customerId: grant.organizationId },
+    async (capability) => {
+      if (!ALLOWED_DOMAIN_MCP_CAPABILITIES.has(capability)) {
+        throw new Error(`Capability not permitted for domain MCP route: ${capability}`);
+      }
+    },
+  );
+  return handler.fetch(request);
+}
+```
+
+Use the same `saveNoteInput` schema and write builder in your custom page's
+server action so both doors share validation, authorization, and kernel audit
+history. Do not leak raw database errors from tool handlers; return
+`KernelFailure.message` for refused writes.
