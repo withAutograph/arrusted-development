@@ -97,6 +97,11 @@ Read `references/information-composition.md` while composing any page and
 - Pick a structure by behavior: a list with a detail view for reviewing, a
   form for entry, an overview then detail for summarizing. A plain read-only
   table is not a review queue.
+- Keep ordinary actions in context. Let someone correct an item in the
+  inspector while the surrounding list stays visible. Group related details
+  together and tuck secondary history into a disclosure. Use a separate
+  record type when something needs its own identity or lifecycle. A fixed
+  list of labels can usually be a choice field.
 - Where a page is just "see and edit the rows of a table", say that Canvas will
   provide it once the table is real, and do not build it.
 - Every enabled control does something visible on the sample data. If the
@@ -117,6 +122,9 @@ Read `references/information-composition.md` while composing any page and
   Back/Forward, forms (validate, submit, cancel), dialogs, filters. A
   successful compile is not proof that it works. Run `bun run check` for type
   errors. If you could not exercise something, say so.
+- Check a 1280 × 800 window with the detail panel open and a long real-world
+  label. Keep the primary action reachable. If the table crowds the panel,
+  combine related values in a cell or move secondary details into the panel.
 - Show the builder the address, a walkthrough ("open Deals, pick one, log a
   call"), and the two or three assumptions most worth challenging.
 - Anchor follow-up questions to what they can see: "Deals are grouped by
