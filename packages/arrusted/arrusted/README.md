@@ -384,8 +384,9 @@ time. See the [scope list](https://github.com/withAutograph/arrusted-development
 [Starter Canvas binding](https://github.com/withAutograph/arrusted-development/blob/main/app/app/data/canvas.ts)
 
 To expose your app's own domain saves as typed MCP tools alongside custom pages,
-mount a separate route using `McpServer` and `createMcpHandler` from
-`@modelcontextprotocol/server`, verify the bearer token with
+mount a separate route beneath the Canvas MCP resource path (for example
+`app/<appId>/api/mcp/domain/route.ts`) using `McpServer` and `createMcpHandler`
+from `@modelcontextprotocol/server`, verify the bearer token with
 `identity.grant(token, "work_session")`, require `grant.canSubmitDraft === true`,
 recheck the grant inside `authorize` on every data operation, and run the save
 with `mode: "draft"` through

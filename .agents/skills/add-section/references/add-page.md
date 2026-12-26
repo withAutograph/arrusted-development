@@ -74,9 +74,11 @@ the page.
 
 Use the packaged Canvas MCP route (`/<appId>/api/mcp`) for general table
 exploration, staging private workspace edits, draft inspection/revision, and
-interactive CSV imports. Add a **separate** app-owned route (for example
-`app/api/domain-mcp/route.ts`) when your app wants custom typed domain tools
-that share validation and save functions with custom pages.
+interactive CSV imports. Add a **separate** app-owned route beneath the
+Canvas MCP resource path (for example `app/<appId>/api/mcp/domain/route.ts`)
+so `agentBearerChallenge()`'s advertised OAuth resource
+(`<origin>/<appId>/api/mcp`) covers the route when your app wants custom typed
+domain tools that share validation and save functions with custom pages.
 
 Install `@modelcontextprotocol/server` and `zod` (`bun add @modelcontextprotocol/server zod`),
 create a handler with `McpServer` and `createMcpHandler` from

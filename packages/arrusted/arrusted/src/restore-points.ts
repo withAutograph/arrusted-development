@@ -345,7 +345,7 @@ export function sanitizeRestorePreamble(sqlPrefix: string, serverMajor?: number)
   return cleaned === header ? sqlPrefix : cleaned + sqlPrefix.slice(headerEnd);
 }
 
-async function sanitizeRestoreSqlFile(sqlPath: string, serverMajor?: number): Promise<void> {
+export async function sanitizeRestoreSqlFile(sqlPath: string, serverMajor?: number): Promise<void> {
   if (serverMajor === undefined || serverMajor >= 17) return;
   const maxProbeBytes = 4096;
   const handle = await open(sqlPath, "r");
