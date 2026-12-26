@@ -81,10 +81,13 @@ that share validation and save functions with custom pages.
 Install `@modelcontextprotocol/server` and `zod` (`bun add @modelcontextprotocol/server zod`),
 create a handler with `McpServer` and `createMcpHandler` from
 `@modelcontextprotocol/server`, verify the `Authorization: Bearer <token>`
-header via `identity.grant(token, "work_session")`, record an agent run using
+header via `identity.grant(token, "work_session")`, require
+`grant.canSubmitDraft === true`, and recheck that same grant and permission
+inside `authorize` before every data operation. Record an agent run using
 `createPostgresDataContext` from `arrusted/server` with
 `{ pool, appId, customerId: grant.organizationId, actorId: grant.actor.actorId, sourceKind: "agent", sourceRef: runId, verifyRelease, authorize }`,
-call the same shared save function your page uses, treat
+save with `mode: "draft"` (never call a shared save that may publish directly
+without a separate publish-delegation check), treat
 `ops.agentRuns.updateStatus({ runId, status: "completed" })` as best-effort
 after `ops.apply` (leaving failed attempts in `"recorded"` so retries with the
 same `requestKey` recover cleanly), and catch `KernelFailure` to return a

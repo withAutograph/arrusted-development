@@ -386,8 +386,10 @@ time. See the [scope list](https://github.com/withAutograph/arrusted-development
 To expose your app's own domain saves as typed MCP tools alongside custom pages,
 mount a separate route using `McpServer` and `createMcpHandler` from
 `@modelcontextprotocol/server`, verify the bearer token with
-`identity.grant(token, "work_session")`, and run the shared save through
-`runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: runId, authorize })`
+`identity.grant(token, "work_session")`, require `grant.canSubmitDraft === true`,
+recheck the grant inside `authorize` on every data operation, and run the save
+with `mode: "draft"` through
+`createPostgresDataContext({ pool, appId, customerId, actorId, sourceKind: "agent", sourceRef: runId, verifyRelease, authorize })`
 with `agentRuns.record` / `agentRuns.updateStatus`. Use the packaged Canvas MCP
 route (`/<appId>/api/mcp`) for general table exploration, staging, draft
 review, and CSV imports. See the [worked example](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#expose-an-app-save-as-a-domain-mcp-tool).

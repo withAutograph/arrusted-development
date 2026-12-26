@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/postcss";
 import postcss from "postcss";
@@ -13,6 +14,7 @@ import * as authAgent from "../src/auth/agent";
 import { connectionTarget } from "../src/migrate";
 import {
   classifySubprocessDiagnostic,
+  discoverVersionedPostgresDirs,
   parsePostgresClientMajor,
   resolvePostgresClientBinary,
   sanitizeRestorePreamble,
@@ -206,22 +208,25 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       }),
     ).toBe("/opt/homebrew/opt/postgresql@16/bin/pg_dump");
 
-    // Enumerates all PATH directories even when a newer major precedes the exact match.
+    // Probes only the first matching PATH entry (never executes shadowed PATH entries).
+    const probed: string[] = [];
     expect(
       resolvePostgresClientBinary("pg_dump", 16, {
-        pathEnv: `/custom/pg17/bin${path.delimiter}/custom/pg16/bin`,
+        pathEnv: `/custom/pg17/bin${path.delimiter}/custom/shadowed/bin`,
         candidateDirs: [],
         probeVersion: (bin) => {
+          probed.push(bin);
           if (bin === "/custom/pg17/bin/pg_dump") {
             return { ok: true, stdout: "pg_dump (PostgreSQL) 17.5" };
           }
-          if (bin === "/custom/pg16/bin/pg_dump") {
+          if (bin === "/custom/shadowed/bin/pg_dump") {
             return { ok: true, stdout: "pg_dump (PostgreSQL) 16.6" };
           }
           return { ok: false, stdout: "" };
         },
       }),
-    ).toBe("/custom/pg16/bin/pg_dump");
+    ).toBe("/custom/pg17/bin/pg_dump");
+    expect(probed).toEqual(["/custom/pg17/bin/pg_dump"]);
 
     // Falls back to the lowest newer major when exact serverMajor is absent.
     expect(
@@ -291,16 +296,17 @@ describe("arrusted/canvas and arrusted/auth subpath exports", () => {
       }),
     ).toBe("/opt/homebrew/opt/postgresql@18/bin/pg_restore");
 
-    // Default candidate dirs include serverMajor itself (e.g. PG 19).
-    expect(
-      resolvePostgresClientBinary("pg_dump", 19, {
-        pathEnv: "",
-        probeVersion: (bin) =>
-          bin === "/opt/homebrew/opt/postgresql@19/bin/pg_dump"
-            ? { ok: true, stdout: "pg_dump (PostgreSQL) 19.0" }
-            : { ok: false, stdout: "" },
-      }),
-    ).toBe("/opt/homebrew/opt/postgresql@19/bin/pg_dump");
+    // Dynamic trusted directory discovery finds future majors (e.g. PG 19+) without hard-coding.
+    const tmpRoot = mkdtempSync(path.join(tmpdir(), "arrusted-pg-dirs-"));
+    try {
+      mkdirSync(path.join(tmpRoot, "postgresql@16/bin"), { recursive: true });
+      mkdirSync(path.join(tmpRoot, "postgresql@19/bin"), { recursive: true });
+      expect(
+        discoverVersionedPostgresDirs([{ root: tmpRoot, pattern: /^postgresql@(\d+)$/u }]),
+      ).toEqual([path.join(tmpRoot, "postgresql@19/bin"), path.join(tmpRoot, "postgresql@16/bin")]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it("strips SET transaction_timeout = 0 from <Init> preamble on PG <17 without touching COPY data", () => {

@@ -416,7 +416,7 @@ console.log(JSON.stringify({
           MIGRATION_DATABASE_URL: "",
           APP_DATABASE_URL: "postgresql://127.0.0.1:5432/check_db",
           AUTH_DATABASE_URL: "",
-          BETTER_AUTH_SECRET: "0123456789abcdef0123456789abcde ", // gitleaks:allow
+          BETTER_AUTH_SECRET: `${"s".repeat(31)} `,
         },
       },
     );
@@ -427,7 +427,7 @@ console.log(JSON.stringify({
       app: "postgresql://127.0.0.1:5432/check_db",
       auth: "",
       resolvedAuth: "postgresql://127.0.0.1:5432/check_db",
-      rawSecret: "0123456789abcdef0123456789abcde ",
+      rawSecret: `${"s".repeat(31)} `,
       migError: "Configure MIGRATION_DATABASE_URL before starting the app.",
     });
   }, 15_000);

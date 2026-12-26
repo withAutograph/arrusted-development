@@ -1,6 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, readFileSync } from "node:fs";
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Client as PgClient } from "pg";
 import { conflictingLedgers, installedLedger } from "./installed-ledger";
@@ -191,15 +197,39 @@ function defaultProbePostgresVersion(
   return { ok: res.status === 0 && !res.error, stdout: res.stdout ?? "" };
 }
 
-const KNOWN_POSTGRES_MAJORS = [18, 17, 16] as const;
+const VERSIONED_POSTGRES_ROOTS: ReadonlyArray<{ root: string; pattern: RegExp }> = [
+  { root: "/opt/homebrew/opt", pattern: /^postgresql@(\d+)$/u },
+  { root: "/usr/local/opt", pattern: /^postgresql@(\d+)$/u },
+  { root: "/usr/lib/postgresql", pattern: /^(\d+)$/u },
+  { root: "/Library/PostgreSQL", pattern: /^(\d+)$/u },
+];
 
-function defaultDirsForMajors(majors: readonly number[]): string[] {
-  return majors.flatMap((major) => [
-    `/opt/homebrew/opt/postgresql@${major}/bin`,
-    `/usr/local/opt/postgresql@${major}/bin`,
-    `/usr/lib/postgresql/${major}/bin`,
-    `/Library/PostgreSQL/${major}/bin`,
-  ]);
+/**
+ * Enumerates installed trusted versioned PostgreSQL `bin/` directories across
+ * Homebrew keg-only, Debian/Ubuntu, and EnterpriseDB roots (supporting future
+ * majors such as 19+ without hard-coding an upper bound).
+ */
+export function discoverVersionedPostgresDirs(
+  roots: ReadonlyArray<{ root: string; pattern: RegExp }> = VERSIONED_POSTGRES_ROOTS,
+): string[] {
+  const entries: Array<{ major: number; dir: string }> = [];
+  for (const { root, pattern } of roots) {
+    let names: string[];
+    try {
+      names = readdirSync(root);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const match = pattern.exec(name);
+      if (!match) continue;
+      const major = Number(match[1]);
+      if (!Number.isInteger(major) || major < 16) continue;
+      entries.push({ major, dir: join(root, name, "bin") });
+    }
+  }
+  entries.sort((a, b) => b.major - a.major);
+  return entries.map((entry) => entry.dir);
 }
 
 type DiscoveredPostgresClient = { executable: string; major: number | undefined };
@@ -213,11 +243,12 @@ function pathDirs(pathEnv?: string): string[] {
 }
 
 /**
- * Resolves a PostgreSQL client binary (`pg_dump`, `pg_restore`, `psql`). Scans every
- * `PATH` directory and standard versioned directories (macOS Homebrew keg-only,
- * Debian/Ubuntu, and EnterpriseDB installers). When `serverMajor` is known, prefers
- * an exact major match first, then the smallest newer major, and finally the first
- * working binary found.
+ * Resolves a PostgreSQL client binary (`pg_dump`, `pg_restore`, `psql`). Probes only
+ * the first matching executable on `PATH` (standard command lookup semantics, never
+ * executing shadowed `PATH` entries) plus explicitly trusted versioned PostgreSQL
+ * directories (macOS Homebrew keg-only, Debian/Ubuntu, and EnterpriseDB installers).
+ * When `serverMajor` is known, prefers an exact major match first, then the smallest
+ * newer major, and finally the first working binary found.
  */
 export function resolvePostgresClientBinary(
   program: PostgresClientTool,
@@ -232,35 +263,36 @@ export function resolvePostgresClientBinary(
   const effectivePathEnv = options?.pathEnv ?? process.env.PATH;
   const probe =
     options?.probeVersion ?? ((bin: string) => defaultProbePostgresVersion(bin, effectivePathEnv));
+  const checkRealFs = options?.probeVersion === undefined;
   const seen = new Set<string>();
   const inventory: DiscoveredPostgresClient[] = [];
-  const recordCandidate = (candidate: string, checkExists: boolean) => {
-    if (seen.has(candidate)) return;
+  const recordCandidate = (candidate: string, checkExists: boolean): boolean => {
+    if (seen.has(candidate)) return false;
     seen.add(candidate);
-    if (checkExists && !existsSync(candidate)) return;
+    if (checkExists && !existsSync(candidate)) return false;
     const check = probe(candidate);
-    if (!check.ok) return;
+    if (!check.ok) return true;
     inventory.push({
       executable: candidate,
       major: parsePostgresClientMajor(check.stdout),
     });
+    return true;
   };
 
   if (options?.probeVersion !== undefined && options?.pathEnv === undefined) {
     recordCandidate(program, false);
   } else {
     for (const dir of pathDirs(effectivePathEnv)) {
-      recordCandidate(join(dir, program), options?.probeVersion === undefined);
+      if (recordCandidate(join(dir, program), checkRealFs)) {
+        // Match normal command lookup: never execute shadowed PATH entries.
+        break;
+      }
     }
   }
 
-  const defaultMajors =
-    serverMajor !== undefined
-      ? [...new Set([serverMajor, ...KNOWN_POSTGRES_MAJORS])]
-      : KNOWN_POSTGRES_MAJORS;
-  const extraDirs = options?.candidateDirs ?? defaultDirsForMajors(defaultMajors);
+  const extraDirs = options?.candidateDirs ?? discoverVersionedPostgresDirs();
   for (const dir of extraDirs) {
-    recordCandidate(join(dir, program), options?.probeVersion === undefined);
+    recordCandidate(join(dir, program), checkRealFs);
   }
 
   if (options?.preferNewest) {
