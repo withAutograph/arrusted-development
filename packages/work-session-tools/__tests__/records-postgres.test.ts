@@ -555,3 +555,135 @@ test("a readable match with a hidden version is never reclassified as a create",
     ).rejects.toThrow(/Check access/);
   }
 }, 60_000);
+
+test("batches 500 numeric is_unique matchBy updates and enforces SQL guards", async () => {
+  const numericApp = await install(
+    "numeric-batch-import",
+    false,
+    `{id:"worker",label:"Worker",kind:"entity",fields:[
+      {id:"serial",label:"Serial",type:"number",required:true,is_unique:true},
+      {id:"owner",label:"Owner",type:"text",required:true},
+      {id:"score",label:"Score",type:"number"}
+    ]}`,
+  );
+  const context = human(numericApp);
+  let queryCount = 0;
+  const observed: DataContext = {
+    ...context,
+    transaction: (run) =>
+      context.transaction((db) =>
+        run({
+          ...db,
+          call: (operation, request) => {
+            if (operation === "kernel_data_query") queryCount += 1;
+            return db.call(operation, request);
+          },
+        }),
+      ),
+  };
+
+  // Seed 500 worker records (including serial "12.00" to test Postgres numeric equality against "12").
+  const seedRows: RecordImportRow[] = Array.from({ length: 500 }, (_, index) => ({
+    values: {
+      serial: index === 11 ? "12.00" : String(index + 1),
+      owner: `Worker ${index + 1}`,
+      score: "1",
+    },
+  }));
+  await applyRecordImport(numericApp.definition, context, {
+    model: "worker",
+    asOf: "2026-12-01",
+    requestId: randomUUID(),
+    rows: seedRows,
+  });
+
+  // 500-row numeric matchBy preview must use 10 match batches (50) + 5 version pages (100) = 15 queries.
+  queryCount = 0;
+  const updatePreview = await applyRecordImport(
+    numericApp.definition,
+    observed,
+    {
+      model: "worker",
+      asOf: "2026-12-01",
+      requestId: randomUUID(),
+      matchBy: "serial",
+      rows: Array.from({ length: 500 }, (_, index) => ({
+        values: {
+          serial: String(index + 1),
+          score: "2",
+        },
+      })),
+    },
+    { preview: true },
+  );
+  expect(queryCount).toBe(15);
+  expect(updatePreview.input.rows.every((row) => Boolean(row.recordId && row.ifVersion))).toBe(
+    true,
+  );
+  await applyRecordImport(numericApp.definition, context, updatePreview.input, {
+    schemaRevisionId: updatePreview.schemaRevisionId,
+  });
+
+  // SQL guards: reject op: "in" on non-unique number field `score` and reject ["NaN"] / ["Infinity"] on unique `serial`.
+  await expect(
+    context.transaction((db) =>
+      db.call("kernel_data_query", {
+        kind: "list",
+        schema_version: numericApp.definition.schemaVersion,
+        model_id: "worker",
+        as_of: "2026-12-01",
+        where: [{ field: "score", op: "in", value: ["1", "2"] }],
+        select: ["$id"],
+        limit: 10,
+      }),
+    ),
+  ).rejects.toThrow(/unsupported query operator or value/);
+  for (const invalid of ["NaN", "Infinity"]) {
+    await expect(
+      context.transaction((db) =>
+        db.call("kernel_data_query", {
+          kind: "list",
+          schema_version: numericApp.definition.schemaVersion,
+          model_id: "worker",
+          as_of: "2026-12-01",
+          where: [{ field: "serial", op: "in", value: [invalid] }],
+          select: ["$id"],
+          limit: 10,
+        }),
+      ),
+    ).rejects.toThrow(/expected 1 to 100 unique number field values/);
+  }
+
+  // Exotic numeric spelling ("1e2" -> 100) falls back to exact eq, and duplicate resolved recordId fails preview.
+  const exoticPreview = await applyRecordImport(
+    numericApp.definition,
+    context,
+    {
+      model: "worker",
+      asOf: "2026-12-01",
+      requestId: randomUUID(),
+      matchBy: "serial",
+      rows: [{ values: { serial: "1e2", score: "3" } }],
+    },
+    { preview: true },
+  );
+  expect(exoticPreview.input.rows[0]?.recordId).toBe(updatePreview.input.rows[99]?.recordId);
+
+  await expect(
+    applyRecordImport(
+      numericApp.definition,
+      context,
+      {
+        model: "worker",
+        asOf: "2026-12-01",
+        requestId: randomUUID(),
+        matchBy: "serial",
+        rows: [
+          { values: { serial: "1e2", score: "4" } },
+          { values: { serial: "100", score: "5" } },
+        ],
+      },
+      { preview: true },
+    ),
+  ).rejects.toThrow(/duplicate Serial value in this file\./);
+}, 120_000);

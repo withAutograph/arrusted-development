@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { mapImportCsv, readImportCsv } from "../import/csv";
+import { normalizePlainDecimal } from "../import/matches";
 import { applyRecordImport, prepareRecordImport } from "../records";
 import { definition, fakeContext } from "./fixture";
 
@@ -220,7 +221,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     },
   );
 
-  test("keeps non-text unique fields on the row lookup path", async () => {
+  test("batches plain-decimal unique number fields and falls back for exotic spellings", async () => {
     const model = definition.models[0];
     const numericDefinition = {
       ...definition,
@@ -234,25 +235,29 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       ],
     };
     const existingId = "00000000-0000-4000-8000-000000000099";
+    const exoticId = "00000000-0000-4000-8000-000000000098";
     const fake = fakeContext(({ operation, input: callInput }) => {
       if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
       if (operation !== "kernel_data_query") return { id: 42 };
-      const [filter] = callInput.where as { op: string; value: unknown }[];
+      const where = callInput.where as { field: string; op: string; value: unknown }[];
       if ((callInput.select as string[]).includes("$version")) {
-        expect(callInput.where).toEqual([
-          { field: "$id", op: "in", value: [existingId] },
-          { field: "score", op: "eq", value: "12" },
-        ]);
-        return [
-          {
-            record_id: existingId,
-            version_id: version,
-            values: { score: { type: "number", value: "12" } },
-          },
-        ];
+        if (where.length === 1 && where[0]?.field === "$id") {
+          return [
+            {
+              record_id: existingId,
+              version_id: version,
+              values: { score: { type: "number", value: "12.00" } },
+            },
+          ];
+        }
+        return [{ record_id: exoticId, version_id: version }];
       }
-      expect(filter?.op).toBe("eq");
-      return filter?.value === "12" ? [{ record_id: existingId }] : [];
+      if (where[0]?.op === "in") {
+        expect(where).toEqual([{ field: "score", op: "in", value: ["12", "21"] }]);
+        return [{ record_id: existingId, values: { score: { type: "number", value: "12.00" } } }];
+      }
+      expect(where).toEqual([{ field: "score", op: "eq", value: "1e2" }]);
+      return [{ record_id: exoticId }];
     });
     const result = await applyRecordImport(
       numericDefinition,
@@ -260,12 +265,174 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
       {
         ...input,
         matchBy: "score",
-        rows: [{ values: { score: "12" } }, { values: { score: "21", owner: "New" } }],
+        rows: [
+          { values: { score: "+012.0" } },
+          { values: { score: "21", owner: "New" } },
+          { values: { score: "1e2" } },
+        ],
       },
       { preview: true },
     );
-    expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(3);
-    expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined]);
+    expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(4);
+    expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined, exoticId]);
+
+    // Stored exotic numeric spelling triggers readVersionExact fallback.
+    const storedExoticFake = fakeContext(({ operation, input: callInput }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation !== "kernel_data_query") return { id: 42 };
+      const where = callInput.where as { field: string; op: string; value: unknown }[];
+      if ((callInput.select as string[]).includes("$version")) {
+        if (where.length === 1) {
+          return [
+            {
+              record_id: existingId,
+              version_id: version,
+              values: { score: { type: "number", value: "1.2e1" } },
+            },
+          ];
+        }
+        expect(where).toEqual([
+          { field: "$id", op: "in", value: [existingId] },
+          { field: "score", op: "eq", value: "12" },
+        ]);
+        return [{ record_id: existingId, version_id: version }];
+      }
+      if (where[0]?.op === "in") {
+        return [{ record_id: existingId, values: { score: { type: "number", value: "12" } } }];
+      }
+      return [];
+    });
+    const storedExoticResult = await applyRecordImport(
+      numericDefinition,
+      storedExoticFake.context,
+      { ...input, matchBy: "score", rows: [{ values: { score: "12" } }] },
+      { preview: true },
+    );
+    expect(storedExoticResult.input.rows[0]?.ifVersion).toBe(version);
+    expect(
+      storedExoticFake.calls.filter(({ operation }) => operation === "kernel_data_query"),
+    ).toHaveLength(3);
+
+    // Duplicate resolved recordId across exotic ("1e2") and plain ("100") spellings is rejected.
+    const duplicateResolvedFake = fakeContext(({ operation, input: callInput }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation !== "kernel_data_query") return { id: 42 };
+      const where = callInput.where as { field: string; op: string; value: unknown }[];
+      if (where[0]?.op === "in") {
+        return [{ record_id: exoticId, values: { score: { type: "number", value: "100" } } }];
+      }
+      return [{ record_id: exoticId }];
+    });
+    await expect(
+      applyRecordImport(
+        numericDefinition,
+        duplicateResolvedFake.context,
+        {
+          ...input,
+          matchBy: "score",
+          rows: [{ values: { score: "1e2" } }, { values: { score: "100" } }],
+        },
+        { preview: true },
+      ),
+    ).rejects.toThrow(/duplicate Score value in this file\./);
+  });
+
+  test("normalizes plain decimals, rejects duplicate numeric keys, and checks preview 768 KiB limit after enrichment", async () => {
+    expect(normalizePlainDecimal("12")).toBe("12");
+    expect(normalizePlainDecimal("+012.00")).toBe("12");
+    expect(normalizePlainDecimal("-0.0")).toBe("0");
+    expect(normalizePlainDecimal("123456789012345678901234567890.500")).toBe(
+      "123456789012345678901234567890.5",
+    );
+    const longZeros = "0".repeat(100_000);
+    expect(normalizePlainDecimal(`1.${longZeros}1`)).toBe(`1.${longZeros}1`);
+    expect(normalizePlainDecimal(`0${longZeros}1.${longZeros}`)).toBe("1");
+    expect(normalizePlainDecimal("1e2")).toBeNull();
+    expect(normalizePlainDecimal("1_000")).toBeNull();
+    expect(normalizePlainDecimal("NaN")).toBeNull();
+
+    const model = definition.models[0];
+    const numericDefinition = {
+      ...definition,
+      models: [
+        {
+          ...model,
+          fields: model.fields.map((field) =>
+            field.id === "score" ? { ...field, is_unique: true } : field,
+          ),
+        },
+      ],
+    };
+    expect(() =>
+      prepareRecordImport(numericDefinition, {
+        ...input,
+        matchBy: "score",
+        rows: [
+          { values: { score: "12", owner: "Ada" } },
+          { values: { score: "12.0", owner: "Ben" } },
+        ],
+      }),
+    ).toThrow(/duplicate Score value in this file\./);
+
+    // Mixed explicit recordId + matchBy batch rejects duplicate supplied match key,
+    // while allowing explicit updates that omit the match field.
+    expect(() =>
+      prepareRecordImport(numericDefinition, {
+        ...input,
+        matchBy: "score",
+        rows: [
+          {
+            recordId: "11111111-1111-4111-8111-111111111111",
+            values: { score: "12", owner: "Ada" },
+          },
+          { values: { score: "12.0", owner: "Ben" } },
+        ],
+      }),
+    ).toThrow(/duplicate Score value in this file\./);
+    expect(() =>
+      prepareRecordImport(numericDefinition, {
+        ...input,
+        matchBy: "score",
+        rows: [
+          {
+            recordId: "11111111-1111-4111-8111-111111111111",
+            values: { owner: "Ada" },
+          },
+          { values: { score: "12", owner: "Ben" } },
+        ],
+      }),
+    ).not.toThrow();
+
+    // Post-enrichment 768 KiB failure occurs inside preview BEFORE kernel_validate_change_set_dry_run.
+    const count = 400;
+    const pad = "x".repeat(1845);
+    const ids = Array.from(
+      { length: count },
+      (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+    );
+    const nearLimitInput = {
+      model: "Item",
+      asOf: "2026-11-19",
+      requestId: "01234567-0123-4012-8012-012345678902",
+      rows: ids.map((recordId) => ({ recordId, values: { owner: pad } })),
+    };
+    const rawBytes = new TextEncoder().encode(JSON.stringify(nearLimitInput)).length;
+    expect(rawBytes).toBeLessThanOrEqual(768 * 1024);
+    expect(rawBytes + count * 52).toBeGreaterThan(768 * 1024);
+    const fakeLimit = fakeContext(({ operation, input: callInput }) => {
+      if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
+      if (operation === "kernel_data_query") {
+        const requested = (callInput.where as { value: string[] }[])[0]!.value;
+        return requested.map((record_id) => ({ record_id, version_id: version }));
+      }
+      return { id: 99 };
+    });
+    await expect(
+      applyRecordImport(definition, fakeLimit.context, nearLimitInput, { preview: true }),
+    ).rejects.toThrow("Import exceeds 768 KiB.");
+    expect(
+      fakeLimit.calls.some(({ operation }) => operation === "kernel_validate_change_set_dry_run"),
+    ).toBe(false);
   });
 
   test("refuses legacy externalKey, non-unique matchBy, duplicate and empty match values, duplicate destinations and malformed dates", () => {
