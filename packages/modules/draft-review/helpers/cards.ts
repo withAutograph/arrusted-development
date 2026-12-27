@@ -88,6 +88,7 @@ export type CardRow = {
   effective_end?: string | null;
   operation?: "delete" | "restore";
   recordEffectLabel?: string;
+  timeless?: boolean;
   // The change_set id that owns THIS row. For named-bulk cards every row
   // shares the same id (the bulk's id); for unnamed type-group cards each
   // row has its own (one row = one whole change_set).
@@ -266,7 +267,7 @@ export function buildDraftCards(args: {
   const modelsById = new Map(models?.map((model) => [model.id, model]));
   if (primaryModel) modelsById.set(primaryModel.id, primaryModel);
   const rowFor = (record: ReviewRecordDiff, draft: DraftWithDiff["draft"]): CardRow =>
-    buildCardRow(record, draft.id, draft.entry_notes, modelsById.get(record.model_id)?.label);
+    buildCardRow(record, draft.id, draft.entry_notes, modelsById.get(record.model_id));
   const fieldsByModel = new Map(
     Array.from(modelsById, ([id, model]) => [id, new Map(model.fields.map((f) => [f.id, f]))]),
   );
@@ -415,8 +416,9 @@ function buildCardRow(
   record: ReviewRecordDiff,
   change_set_id: number,
   entryNotes?: Readonly<Record<string, string>> | null,
-  modelLabel?: string,
+  model?: Model,
 ): CardRow {
+  const modelLabel = model?.label;
   const m = new Map<string, FieldDiff>();
   for (const f of record.fields) m.set(f.field_id, f);
   // Custom-field diffs share the declared diff shape; one map serves both.
@@ -430,6 +432,7 @@ function buildCardRow(
     model_id: record.model_id,
     record_id: record.record_id,
     version_id: record.version_id,
+    ...(model?.temporal === "timeless" ? { timeless: true } : {}),
     effective_start: record.effective_start,
     effective_end: record.effective_end,
     operation: record.after_tombstones_record

@@ -98,6 +98,7 @@ package schema
 	id:     #NonEmptyString
 	kind:   #ModelKind
 	label:  #NonEmptyString
+	temporal?: "timeless"
 	origin: *"app" | #SchemaElementOrigin
 	management: *"fixed" | #SchemaManagementPolicy
 	lifecycle: *"active" | #SchemaElementLifecycle

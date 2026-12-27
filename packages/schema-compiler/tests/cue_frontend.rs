@@ -646,6 +646,47 @@ fn run_cue_fixture_with_args(label: &str, source: &str, args: &[&str]) -> std::p
     output
 }
 
+#[test]
+fn cue_timeless_model_is_preserved_in_schema_and_data_definition() {
+    let source = r#"package schema
+manifest: #AppManifest & {
+  app_id: "temporal_fixture"
+  version: "cue-v1"
+  models: [
+    {id: "item", kind: "entity", label: "Item", fields: [{id: "name", label: "Name", type: "text"}]},
+    {id: "tag", kind: "entity", label: "Tag", temporal: "timeless", fields: [{id: "name", label: "Name", type: "text"}]},
+  ]
+}
+"#;
+    let output = run_cue_fixture("timeless-model", source);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let normalized: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let compiled: CompiledManifest = serde_json::from_value(normalized.clone()).unwrap();
+    assert_eq!(compiled.schema.models[0].temporal, None);
+    assert_eq!(
+        compiled.schema.models[1].temporal,
+        Some(kernel::ModelTemporal::Timeless)
+    );
+
+    let generated = schema_compiler::data_plane::compile(&compiled).unwrap();
+    for models in [
+        &normalized["schema"]["models"],
+        &generated["manifest"]["models"],
+    ] {
+        assert!(models[0].get("temporal").is_none());
+        assert_eq!(models[1]["temporal"], "timeless");
+    }
+
+    let invalid = source.replace(r#"temporal: "timeless""#, r#"temporal: "dated""#);
+    let output = run_cue_fixture("unknown-temporal-mode", &invalid);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("manifest.models.1.temporal"));
+}
+
 fn unique_together_source(sets: &str) -> String {
     format!(
         r#"package schema

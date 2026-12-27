@@ -3922,6 +3922,13 @@ fn validate_transition(previous: &Schema, next: &Schema) -> Result<(), SqlCompil
         let Some(new_model) = next_models.get(&old_model.id) else {
             continue;
         };
+        if old_model.temporal != new_model.temporal {
+            return Err(SqlCompileError::new(
+                "model_temporal_change_refused",
+                format!("models.{}.temporal", old_model.id),
+                "Changing a model's time semantics would reinterpret existing history. Create a new model and copy the intended records explicitly.",
+            ));
+        }
         if old_model.kind != new_model.kind {
             return Err(SqlCompileError::new(
                 "model_kind_change_refused",

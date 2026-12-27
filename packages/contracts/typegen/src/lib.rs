@@ -12,14 +12,14 @@ use kernel::{
     LookupHydrationReference, LookupLabelSnapshot, LookupListRequest, LookupPageCursor,
     LookupRecordView, LookupReferenceCount, LookupReferenceCountRequest, LookupResolveBatchRequest,
     LookupResolvedRecord, LookupSetAvailabilityRequest, LookupSetAvailabilityResult,
-    ManyRelationDefinition, Model, ModelId, ModelKind, MoneyRatePeriod, MoneyRateValue,
-    PrincipalScopeCapability, RecentActivityEntry, RecentActivityRequest, RecordDiff, RecordId,
-    RecordKey, RecordMetadataLimits, RecordMetadataPatch, RecordOptionsRequest,
-    RecordsByModelRequest, RevertChangeSet, RowVersionWrite, Schema, SchemaElementLifecycle,
-    SchemaElementOrigin, SchemaManagementPolicy, SchemaRevisionId, SchemaVersion, StoredAgentRun,
-    TenantCreateModelInput, TenantSchemaAffectedReference, TenantSchemaOperation,
-    TenantSchemaRevisionDryRunResult, TenantSchemaRevisionRequest, TenantSchemaRevisionResult,
-    TypedLiteral, VersionStage, VisibleRecord,
+    ManyRelationDefinition, Model, ModelId, ModelKind, ModelTemporal, MoneyRatePeriod,
+    MoneyRateValue, PrincipalScopeCapability, RecentActivityEntry, RecentActivityRequest,
+    RecordDiff, RecordId, RecordKey, RecordMetadataLimits, RecordMetadataPatch,
+    RecordOptionsRequest, RecordsByModelRequest, RevertChangeSet, RowVersionWrite, Schema,
+    SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy, SchemaRevisionId,
+    SchemaVersion, StoredAgentRun, TenantCreateModelInput, TenantSchemaAffectedReference,
+    TenantSchemaOperation, TenantSchemaRevisionDryRunResult, TenantSchemaRevisionRequest,
+    TenantSchemaRevisionResult, TypedLiteral, VersionStage, VisibleRecord,
 };
 
 pub fn generated_wire_typescript() -> String {
@@ -346,6 +346,7 @@ fn render_error_envelope(output: &mut String) {
 
 fn render_model_type(output: &mut String, id_type: &str, field_id_type: &str) {
     render_inline_string_union(output, "ModelKind", &["entity", "lookup"]);
+    render_inline_string_union(output, "ModelTemporal", &["timeless"]);
     render_schema_element_metadata_types(output);
     render_object_type(
         output,
@@ -354,6 +355,7 @@ fn render_model_type(output: &mut String, id_type: &str, field_id_type: &str) {
             field("id", id_type),
             field("kind", "ModelKind"),
             field("label", "string"),
+            optional_field("temporal", "ModelTemporal"),
             optional_field("display_field_id", &format!("{field_id_type} | null")),
             optional_field("origin", "SchemaElementOrigin"),
             optional_field("management", "SchemaManagementPolicy"),
@@ -1550,6 +1552,7 @@ fn assert_contract_shapes() {
             id: _,
             kind: _,
             label: _,
+            temporal: _,
             display_field_id: _,
             origin: _,
             management: _,
@@ -1563,6 +1566,11 @@ fn assert_contract_shapes() {
     fn model_kind(value: &ModelKind) {
         match value {
             ModelKind::Entity | ModelKind::Lookup => {}
+        }
+    }
+    fn model_temporal(value: &ModelTemporal) {
+        match value {
+            ModelTemporal::Timeless => {}
         }
     }
     fn schema_element_origin(value: &SchemaElementOrigin) {
@@ -2520,6 +2528,7 @@ fn assert_contract_shapes() {
     let _ = schema as fn(&Schema);
     let _ = model as fn(&Model);
     let _ = model_kind as fn(&ModelKind);
+    let _ = model_temporal as fn(&ModelTemporal);
     let _ = schema_element_origin as fn(&SchemaElementOrigin);
     let _ = schema_management_policy as fn(&SchemaManagementPolicy);
     let _ = schema_element_lifecycle as fn(&SchemaElementLifecycle);

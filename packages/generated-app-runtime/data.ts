@@ -37,6 +37,7 @@ import type {
   FieldDiff,
   FieldHistoryEntry,
   FieldValue,
+  ModelTemporal,
   RecentActivityEntry,
   RecordDiff,
   MoneyRatePeriod,
@@ -67,6 +68,7 @@ export type DataModel = {
   id: string;
   name: string;
   aliases?: readonly string[];
+  temporal?: ModelTemporal;
   /** The field used to name records, or null when no display field was declared. */
   display_field_id?: string | null;
   fields: readonly DataField[];

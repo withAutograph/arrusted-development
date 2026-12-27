@@ -354,6 +354,9 @@ takes precedence over an authored version. Catalog compositions that use
 The manifest compiler supports:
 
 - entity and lookup models with immutable IDs and mutable labels;
+- model-level `temporal: "timeless"`, carried into the normalized schema and
+  generated data definition when declared. Omit `temporal` for the ordinary
+  effective-date behavior;
 - text, number, bool, date, datetime, relation, text-list, aliases, JSON, enum,
   ISO country, ISO currency, and money-rate fields;
 - required, unique, and write-once (`mutable: false`, refused on update/clear with `immutable_field`) fields, composite `unique_together` field sets on

@@ -312,6 +312,9 @@ pub struct Model {
     pub id: ModelId,
     pub kind: ModelKind,
     pub label: String,
+    /// Omission preserves the ordinary effective-date behavior and schema shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporal: Option<ModelTemporal>,
     #[serde(default)]
     pub display_field_id: Option<FieldId>,
     #[serde(default)]
@@ -339,6 +342,7 @@ impl Default for Model {
             id: ModelId::from(""),
             kind: ModelKind::Entity,
             label: String::new(),
+            temporal: None,
             display_field_id: None,
             origin: SchemaElementOrigin::default(),
             management: SchemaManagementPolicy::default(),
@@ -357,6 +361,12 @@ pub enum ModelKind {
     #[default]
     Entity,
     Lookup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTemporal {
+    Timeless,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

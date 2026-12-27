@@ -177,6 +177,7 @@ function projectedSchema(
     models.push({
       id: model.id,
       kind: model.kind === "lookup" ? "lookup" : "entity",
+      ...(model.temporal ? { temporal: model.temporal } : {}),
       label: modelLabel(model),
       fields,
     });

@@ -761,6 +761,17 @@ rule, so a record id is never a label.
 
 ## Logical Schema
 
+A model with no `temporal` declaration uses effective dates. A model declared
+`temporal: "timeless"` uses a single effective day for every version. The
+runtime stores `0001-01-01` as that day regardless of the supplied start date.
+This is a storage marker, not a claimed creation date. Publication order
+distinguishes corrections, and a historical query returns the current published
+value. A timeless source requires a target visible on that first day. Place
+a relationship between a dated and a timeless model on the dated side.
+Creating a related record never moves its start back to satisfy the link.
+Changing an existing model's time semantics requires an explicit migration
+to a new model.
+
 ```text
 Schema {
   app_id

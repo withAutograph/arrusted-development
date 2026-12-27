@@ -638,6 +638,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
             aliases: vec![],
             kind: source.kind,
             label: source.label,
+            temporal: None,
             display_field_id: (source.kind == ManifestModelKind::Lookup)
                 .then(|| "name".to_string()),
             origin: SchemaElementOrigin::App,

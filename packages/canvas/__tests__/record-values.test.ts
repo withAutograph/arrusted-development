@@ -82,6 +82,15 @@ it("shows a renamed field once, including review grids that request all fields",
   expect(gridSchema(definition, (model) => model.fields).models[0]!.fields).toHaveLength(1);
 });
 
+it("preserves timeless model semantics in the grid used for Review", () => {
+  const schema = gridSchema({
+    formatVersion: 1,
+    schemaVersion: "v1",
+    models: [{ ...named, temporal: "timeless" }],
+  });
+  expect(schema.models[0]!.temporal).toBe("timeless");
+});
+
 it("forwards mutable: false on write-once fields in gridSchema", () => {
   const model = {
     ...named,

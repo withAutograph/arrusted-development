@@ -81,6 +81,8 @@ export type AgentWritesPolicy = {
 
 export type ModelKind = "entity" | "lookup";
 
+export type ModelTemporal = "timeless";
+
 export type SchemaElementOrigin = "app" | "tenant";
 
 export type SchemaManagementPolicy = "fixed" | "tenant_managed";
@@ -105,6 +107,7 @@ export type Model = {
   id: ModelId;
   kind: ModelKind;
   label: string;
+  temporal?: ModelTemporal;
   display_field_id?: FieldId | null;
   origin?: SchemaElementOrigin;
   management?: SchemaManagementPolicy;

@@ -278,6 +278,63 @@ fn artifacts_and_rust_runtime_boundary_are_explicit() {
 }
 
 #[test]
+fn lookup_created_with_a_dated_row_can_be_reused_by_an_earlier_row() {
+    let Some(mut fixture) = Fixture::connect_with_activation(false) else {
+        return;
+    };
+    let mut schema = compiled().schema;
+    schema.models[0].temporal = Some(kernel::ModelTemporal::Timeless);
+    activate(&mut fixture.client, &schema);
+    for day in ["2026-08-05", "2024-02-20"] {
+        let request = apply_request(
+            day,
+            "mainline",
+            json!([employee_write(
+                Uuid::new_v4(),
+                "Ada",
+                lookup("Engineering", json!({})),
+                day
+            )]),
+        );
+        let result = fixture.apply(&request);
+        assert_ok(&result);
+        assert_eq!(fixture.apply(&request)["data"]["id"], result["data"]["id"]);
+    }
+    let (records, departments, dates): (i64, i64, i64) = fixture.client.query_one(
+        "select count(*), count(distinct department), count(distinct effective_start) from employee_version",
+        &[],
+    ).map(|row| (row.get(0), row.get(1), row.get(2))).unwrap();
+    assert_eq!((records, departments, dates), (2, 1, 2));
+}
+
+#[test]
+fn timeless_source_cannot_backdate_a_new_dated_lookup() {
+    let Some(mut fixture) = Fixture::connect_with_activation(false) else {
+        return;
+    };
+    let mut schema = compiled().schema;
+    schema.models[1].temporal = Some(kernel::ModelTemporal::Timeless);
+    activate(&mut fixture.client, &schema);
+    let result = fixture.apply(&apply_request(
+        "dated-lookup",
+        "mainline",
+        json!([employee_write(
+            Uuid::new_v4(),
+            "Ada",
+            lookup("Engineering", json!({})),
+            "2026-08-05"
+        )]),
+    ));
+    assert_eq!(result["error"]["code"], "record_target_missing", "{result}");
+    let count: i64 = fixture
+        .client
+        .query_one("select count(*) from lookup_record", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn mainline_alias_reuse_draft_atomicity_and_reserved_markers_work_on_postgres_17() {
     let Some(mut fixture) = Fixture::connect() else {
         return;
