@@ -565,6 +565,8 @@ export type DraftDiffOptions = {
   includeAgentInvolvement?: boolean;
   /** Mark visible declared fields explicitly set or cleared by a pending draft with `proposed: true`. */
   includeProposedFields?: boolean;
+  /** Request first-publication labels when the reader can see the record's history. */
+  includeRecordEffect?: boolean;
 };
 export type DraftDiscardOptions = {
   /** Optional discard reason stored in change_set.discard_reason without overwriting notes. */
@@ -581,6 +583,7 @@ export type DraftCustomFieldDiff = CustomFieldDiff & {
   target_model?: string | null;
 };
 export type DraftRecordDiff = Omit<RecordDiff, "fields" | "custom_fields"> & {
+  record_effect?: "create" | "update";
   fields: DraftFieldDiff[];
   custom_fields: DraftCustomFieldDiff[];
 };
@@ -2033,6 +2036,7 @@ export function createDataClient<const D extends DataDefinition>(
           "includeDecision",
           "includeAgentInvolvement",
           "includeProposedFields",
+          "includeRecordEffect",
         ]);
       const includeAgentInvolvement = options?.includeAgentInvolvement;
       if (includeAgentInvolvement !== undefined && typeof includeAgentInvolvement !== "boolean")
@@ -2043,6 +2047,9 @@ export function createDataClient<const D extends DataDefinition>(
       const includeProposedFields = options?.includeProposedFields;
       if (includeProposedFields !== undefined && typeof includeProposedFields !== "boolean")
         invalid("includeProposedFields must be a boolean");
+      const includeRecordEffect = options?.includeRecordEffect;
+      if (includeRecordEffect !== undefined && typeof includeRecordEffect !== "boolean")
+        invalid("includeRecordEffect must be a boolean");
       await context.authorize("drafts.diff");
       return context.transaction(async (db) => {
         const wire = decodeChangeSetDiff(
@@ -2055,6 +2062,9 @@ export function createDataClient<const D extends DataDefinition>(
             ...(includeProposedFields === undefined
               ? {}
               : { include_proposed_fields: includeProposedFields }),
+            ...(includeRecordEffect === undefined
+              ? {}
+              : { include_record_effect: includeRecordEffect }),
           }),
         );
         return {
