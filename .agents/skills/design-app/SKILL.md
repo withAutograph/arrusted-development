@@ -20,8 +20,8 @@ only by trying a version of it. So the order is always:
 
 There is one Next.js app at the app root (`app/` inside the monorepo). Run commands from the app root (`app/` inside the monorepo).
 
-- `schema/app.cue`: the tables (models). Each table automatically gets a
-  navigation link and a Canvas page at `/tables/<model>`; nothing to add.
+- `schema/app.cue`: the tables (models). Each table appears in the searchable
+  Tables directory and gets a preview and Canvas entry point at `/tables/<model>`.
 - `app/(sections)/`: signed-in pages. A custom section is a folder here (the example is `overview/page.tsx`) plus a
   `<Link>` added by hand in `app/workspace/section-shell.tsx`.
 - `features/<section>/`: the section's code outside the page. The starter

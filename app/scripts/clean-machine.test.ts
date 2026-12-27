@@ -944,6 +944,10 @@ async function verifyFirstRun(
     await page.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
     await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
     const ownerTableUrl = page.url();
+    await page.goto(origin + "/tables/note?date=2026-02-31");
+    await page.getByRole("alert").filter({ hasText: "Invalid date." }).waitFor();
+    await button("View today").click();
+    await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
     await mainNav.getByRole("link", { name: "Explore" }).click();
     await page.getByRole("link", { name: original, exact: true }).click();
     await page.getByRole("heading", { name: original }).waitFor();

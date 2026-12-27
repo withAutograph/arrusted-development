@@ -66,7 +66,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q.trim().slice(0, 200) : "";
   const asOf = calendarDate(params.date);
-  if (!asOf) return <OpenToday />;
+  if (!asOf) return <OpenToday invalid={params.date !== undefined} />;
   const context = await publishedContext();
   const read = exploreReader(schema, context, authorization_policy?.grants);
   const model = schema.models.find((m) => m.id === params.model);

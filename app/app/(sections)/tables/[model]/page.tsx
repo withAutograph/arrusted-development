@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { SchemaAuthorizationGrant } from "arrusted";
 import artifact from "../../../../.generated/release/app-artifact.json";
@@ -16,8 +17,9 @@ async function Table({ params, searchParams }: Props) {
   const { model: modelId } = await params;
   const model = definition.models.find((item) => item.id === modelId);
   if (!model) notFound();
-  const asOf = calendarDate((await searchParams).date);
-  if (!asOf) return <OpenToday />;
+  const { date } = await searchParams;
+  const asOf = calendarDate(date);
+  if (!asOf) return <OpenToday invalid={date !== undefined} />;
   const { authorization_policy } = artifact.extras as {
     authorization_policy?: { grants?: SchemaAuthorizationGrant[] };
   };
@@ -36,7 +38,11 @@ async function Table({ params, searchParams }: Props) {
         <NewSession title={tableLabel(model)} models={[model.id]} asOf={asOf} />
       </div>
       <p>
-        Published as of {asOf}. {more && `Showing ${rows.length} records. `}
+        Published as of {asOf}.{" "}
+        <Link className="underline" href={`/tables/${model.id}`}>
+          Today
+        </Link>{" "}
+        {more && `Showing ${rows.length} records. `}
         {viewer.canDraft
           ? "Open Canvas to browse and edit."
           : "Open Canvas to browse in read-only mode."}

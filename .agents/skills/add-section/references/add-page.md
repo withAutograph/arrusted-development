@@ -54,8 +54,9 @@ Custom pages and Canvas are two doors into the **same app and same data**:
 - Put a frequent edit beside the information needed to make it. A small
   form or detail panel can cover the relevant fields. Link to
   `/tables/<model>` for general editing and bulk work. Keep dated edits
-  on the task page. The starter table and a new Canvas session open at
-  today's date and ignore the date on a link.
+  on the task page. Link to `/tables/<model>?date=YYYY-MM-DD` to carry
+  that date into the table and a new Canvas session. Without a date,
+  the starter uses the person's local day.
 - For a dated view, validate the calendar date in the URL and pass it as
   `asOf` to each read, including related labels and totals. Preserve it on
   drill-down. Filtering today's results in the browser loses old versions.
