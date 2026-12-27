@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe("compileSchema policy warning", () => {
-  it("stays silent when a schema declares authorization", () => {
+  it("passes the missing-policy acknowledgement to the CLI without changing the schema or SQL", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const plainDir = makeTempDir("compile-warn-plain-");
@@ -45,11 +45,25 @@ manifest: #AppManifest & {
 }
 `,
     );
-    compileSchema({
+    const plain = compileSchema({
       schemaPath: plainCue,
       outDir: path.join(plainDir, "out"),
     });
     expect(warn).not.toHaveBeenCalled();
+
+    appendFileSync(plainCue, "\nmanifest: acknowledge_no_authorization: true\n");
+    const acknowledged = compileSchema({
+      schemaPath: plainCue,
+      outDir: path.join(plainDir, "acknowledged"),
+    });
+    expect(plain.acknowledgedNoAuthorization).toBeUndefined();
+    expect(acknowledged.acknowledgedNoAuthorization).toBe(true);
+    expect(acknowledged.version).toBe(plain.version);
+    for (const file of ["app-artifact.json", "sql-manifest.json"]) {
+      expect(readFileSync(path.join(acknowledged.directory, file), "utf8")).toBe(
+        readFileSync(path.join(plain.directory, file), "utf8"),
+      );
+    }
 
     const policyDir = makeTempDir("compile-warn-policy-");
     const policyCue = path.join(policyDir, "app.cue");

@@ -75,6 +75,7 @@ package schema
 	change_types?: [...#ChangeTypeManifest]
 	constraints?: [...#ConstraintManifest]
 	authorization?: #AuthorizationManifest
+	acknowledge_no_authorization?: true
 	agent_writes?:  #AgentWritesPolicy
 	seed_change_sets?: [...#SeedChangeSetManifest]
 })

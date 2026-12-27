@@ -28,7 +28,11 @@ const grant = (
   write_fields: operations.some((op) => op === "create" || op === "update") ? fields : [],
 });
 
-async function successfulCompile(artifact: string | undefined, expectedWarning?: string | RegExp) {
+async function successfulCompile(
+  artifact: string | undefined,
+  expectedWarning?: string | RegExp,
+  acknowledgedNoAuthorization?: true,
+) {
   const directory = mkdtempSync(path.join(tmpdir(), "arrusted-compile-cli-"));
   const info = vi.spyOn(console, "log").mockImplementation(() => {});
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -43,6 +47,7 @@ async function successfulCompile(artifact: string | undefined, expectedWarning?:
       buildHash: "test-build",
       releaseHash: "test-release",
       directory,
+      ...(acknowledgedNoAuthorization ? { acknowledgedNoAuthorization } : {}),
     });
 
     await runCoreCli(["compile", "--out", directory]);
@@ -71,6 +76,18 @@ test("preserves the existing diagnostic when no policy is declared", async () =>
   await successfulCompile(
     JSON.stringify({ schema: identity, extras: {} }),
     /no authorization policy.*Tenant isolation still applies.*Add an authorization block/u,
+  );
+});
+
+test("silences the missing-policy warning when explicitly acknowledged", async () => {
+  await successfulCompile(JSON.stringify({ schema: identity, extras: {} }), undefined, true);
+});
+
+test("the acknowledgement never suppresses declared policy diagnostics", async () => {
+  await successfulCompile(
+    declaredPolicy([grant("item", ["create"], ["name"])]),
+    /No declared read grant covers item/u,
+    true,
   );
 });
 

@@ -80,6 +80,7 @@ function compileAuthorizationWarning(compiled: CompiledSchemaResult): string | u
   }
   const policy = extras.authorization_policy;
   if (!policy) {
+    if (compiled.acknowledgedNoAuthorization === true) return;
     return "Warning: The manifest has no authorization policy. Tenant isolation still applies. Add an authorization block to enforce model, field, and record permissions within each tenant.";
   }
 

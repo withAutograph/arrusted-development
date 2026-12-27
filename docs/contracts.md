@@ -412,6 +412,11 @@ workflow action.
 applying seeds. `setupGeneratedAppLocal` from `arrusted/server` applies them for
 local demo data.
 
+When a manifest omits `authorization`, `arrusted compile` warns by default.
+Setting `acknowledge_no_authorization: true` in the manifest silences that
+warning only. The compiler records this as a diagnostic preference outside
+the kernel schema. A declared policy and its diagnostics always take precedence.
+
 The checked compiler artifact is lossless. It retains the normalized kernel
 schema together with constraints, inverse and multi-value relations, derived
 fields, metadata, and seed templates. Runtime-specific projections may omit

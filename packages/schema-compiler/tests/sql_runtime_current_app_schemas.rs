@@ -674,6 +674,7 @@ fn compile_catalog(catalog: DomainCatalog) -> CompiledManifest {
         change_types: vec![],
         constraints: vec![],
         authorization: None,
+        acknowledge_no_authorization: false,
         agent_writes: None,
         seed_change_sets: vec![],
     })
