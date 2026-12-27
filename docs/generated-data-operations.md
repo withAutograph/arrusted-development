@@ -514,8 +514,12 @@ identifies a durable draft and mainline remains unchanged. Before calling
 `writeNote`, persist the run ID, record UUID, effective date, idempotency key,
 payload, mode and change type. After a lost response or restart, reconnect under
 the same actor and scope and replay the same inputs to recover the original
-receipt. Keep any run-registration metadata and write options identical on
-retry. New writes require a run recorded against the active schema revision.
+receipt. If registering the original run again, keep its registration inputs
+identical. A restarted job can also use a different recorded run for the same
+recording actor, agent identity and schema revision. Keep the writer and
+write inputs unchanged, including the key. Current permissions still apply,
+and the original run keeps credit. New writes require a run recorded against
+the active schema revision.
 Use `agentRuns.updateStatus` to record the terminal job outcome when it is known.
 
 For a separate routine note, use a new request and

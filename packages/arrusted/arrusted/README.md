@@ -606,9 +606,17 @@ const draft = await agentOps.apply({
   mode: "draft",
   notes: "Proposed update",
   effectiveStart: "2026-01-15",
-  idempotencyKey: `draft-${run.run_id}`,
+  idempotencyKey: `invoice-sent-${workItemId}`,
 });
 ```
+
+Use a unique `workItemId` for each intended save, stable across runs.
+If the response is lost, reuse the original key, record IDs, effective
+dates, notes, mode, change type and writes in the same order. Keep those
+inputs with the work item across restarts. A new recorded run for the same
+agent and recording actor can retry the same writer's request on the same
+schema revision. The caller still needs permission. A successful retry
+returns the original receipt and keeps the original run in history.
 
 Use the [draft correction guide](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#correct-one-field-in-a-saved-proposal)
 to edit a saved proposal from the generated client or a connected agent.

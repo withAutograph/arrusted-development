@@ -1945,6 +1945,28 @@ fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
     let published_item = run(&mut client, "kernel_apply_change_set", item_direct.clone());
     assert_ok(&published_item);
 
+    // An agent retry from a later run must pass the same live grant check.
+    for run_id in ["initial", "resumed"] {
+        assert_ok(&run(
+            &mut client,
+            "kernel_record_agent_run",
+            json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"actor_id":"actor_a",
+                   "run_id":run_id,"agent_identity_id":"sync","execution_profile_id":"batch"}),
+        ));
+    }
+    let mut sync = item_direct.clone();
+    sync["writes"][0]["new_record_id"] = json!("00000000-0000-0000-0000-000000000103");
+    sync["idempotency_key"] = json!("sync-item");
+    sync["source_kind"] = json!("agent");
+    sync["source_ref"] = json!("initial");
+    let receipt = run(&mut client, "kernel_apply_change_set", sync.clone());
+    assert_ok(&receipt);
+    sync["source_ref"] = json!("resumed");
+    assert_eq!(
+        run(&mut client, "kernel_apply_change_set", sync.clone()),
+        receipt
+    );
+
     bind(&mut client, "actor_a", "publisher", false);
     assume(&mut client, "actor_a");
     let mut direct_tag = tag;
@@ -1957,6 +1979,7 @@ fn draft_only_grants_gate_all_models_and_use_current_authority_on_replay() {
         published
     );
     denied(run(&mut client, "kernel_apply_change_set", item_direct));
+    denied(run(&mut client, "kernel_apply_change_set", sync));
     denied(run(
         &mut client,
         "kernel_approve_draft_change_set",
