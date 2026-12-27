@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
-import { canvas, definition, starterAccess } from "../../../data/canvas";
+import { canvas, starterAccess } from "../../../data/canvas";
+import { definition } from "../../../data/context";
 import { RecordEntry } from "../../../../features/records/record-entry";
 import { CanvasWorkspace } from "../../../workspace/canvas";
 async function Workspace({ params }: { params: Promise<{ sessionId: string }> }) {

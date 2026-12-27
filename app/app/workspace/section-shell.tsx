@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { appId } from "../data/auth";
-import { currentScope } from "../data/canvas";
+import { currentScope } from "../data/context";
 import { SignOut } from "../auth/sign-out";
 import { SectionLink } from "./section-link";
 type SectionProps = { children: ReactNode; reviewId?: number };

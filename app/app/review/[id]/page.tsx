@@ -1,7 +1,8 @@
 import { Suspense } from "react";
 import { SectionShell } from "../../workspace/section-shell";
 import { notFound } from "next/navigation";
-import { definition, starterAccess } from "../../data/canvas";
+import { starterAccess } from "../../data/canvas";
+import { definition } from "../../data/context";
 import { ProposalWorkspace } from "../../workspace/canvas";
 
 type Props = { params: Promise<{ id: string }> };

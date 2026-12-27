@@ -9,7 +9,7 @@ import {
   type RecordImport,
 } from "arrusted/import/server";
 import type { DataImporterPreviewPayload, DataImporterPreviewResult } from "arrusted/import/ui";
-import { definition, withActionData } from "../../app/data/canvas";
+import { definition, withActionData } from "../../app/data/context";
 
 const refusedImportMessages: Readonly<Record<string, string>> = {
   active_schema_missing: "The record schema is unavailable. Reload before previewing again.",

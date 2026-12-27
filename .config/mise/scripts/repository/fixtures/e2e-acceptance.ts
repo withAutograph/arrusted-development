@@ -155,7 +155,7 @@ manifest: #AppManifest & {
     customSectionPageTsx: `import { Suspense } from "react";
 import Link from "next/link";
 import { createOperations } from "../../../.generated/release/data-operations";
-import { withActionData } from "../../data/canvas";
+import { withActionData } from "../../data/context";
 
 async function PipelineSummary() {
   const asOf = new Date().toISOString().slice(0, 10);
@@ -327,7 +327,7 @@ manifest: #AppManifest & {
     customSectionPageTsx: `import { Suspense } from "react";
 import Link from "next/link";
 import { createOperations } from "../../../.generated/release/data-operations";
-import { withActionData } from "../../data/canvas";
+import { withActionData } from "../../data/context";
 
 async function ProductionSummary() {
   const asOf = new Date().toISOString().slice(0, 10);

@@ -443,6 +443,8 @@ function buildStarterReadme(name: string, appId: string): string {
     "",
     "## Agent workflows",
     "",
+    "The starter uses `createSingleOrganizationAuth` from `arrusted/auth/agent` in `app/data/auth.ts` for browser sign-in and connected-agent grants. For a sign-in-only app, use `createAppAuth` from `arrusted/auth/server`.",
+    "",
     "See `AGENTS.md`, `BRIEF.md`, and `.agents/skills/` (`design-app`, `add-section`, `add-integration`, `deploy`).",
     "",
   ].join("\n");

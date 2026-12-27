@@ -1,10 +1,10 @@
 import { KernelFailure } from "arrusted/server";
 import { expect, test, vi } from "vitest";
 import { fakeContext } from "../../../packages/work-session-tools/__tests__/fixture";
-import { withActionData } from "../../app/data/canvas";
+import { withActionData } from "../../app/data/context";
 import { previewMappedCsvRecords, previewRecords, saveRecords } from "./actions";
 
-vi.mock("../../app/data/canvas", async () => ({
+vi.mock("../../app/data/context", async () => ({
   definition: (await import("../../../packages/work-session-tools/__tests__/fixture")).definition,
   withActionData: vi.fn(),
 }));

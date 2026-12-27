@@ -1,10 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import { readPostgresAppActorBinding } from "arrusted/actor-binding";
-import type { DataDefinition, DataModel } from "arrusted/data";
-import path from "node:path";
+import type { DataDefinition } from "arrusted/data";
 import { ResilientPool } from "./pool";
-import { headers } from "next/headers";
 import { readCanvasMcpAppHtml } from "arrusted/canvas/mcp-app";
 import {
   createCanvasAgentSession,
@@ -14,43 +12,20 @@ import {
   type CanvasDataOptions,
 } from "arrusted/canvas/server";
 import {
-  createPostgresDataContext,
-  verifyCheckedRelease,
-  type PostgresDataContext,
-} from "arrusted/server";
-import {
   agentBearerChallenge,
   agentResourceIdentifier,
   claudeFrameDomain,
 } from "arrusted/auth/agent";
-import { definition } from "../../.generated/release/data-operations";
 import { appId, getIdentity, requiredEnv } from "./auth";
+import {
+  currentScope,
+  dataContext,
+  dataPool,
+  definition,
+  readScope,
+  verifyRelease,
+} from "./context";
 
-export { definition };
-
-export function tableLabel(model: DataModel) {
-  return typeof model.label === "string" ? model.label : model.name;
-}
-
-let pool: ResilientPool | undefined;
-function dataPool() {
-  return (pool ??= new ResilientPool({
-    connectionString: requiredEnv("APP_DATABASE_URL"),
-    max: 10,
-  }));
-}
-function verifyRelease() {
-  verifyCheckedRelease(
-    path.resolve(process.cwd(), ".generated/release"),
-    path.resolve(process.cwd(), "schema/app.cue"),
-  );
-}
-async function readScope() {
-  const requestHeaders = await headers();
-  return getIdentity().session(requestHeaders);
-}
-// Share reads during a single server render. Mutation checks below always read fresh.
-export const currentScope = cache(readScope);
 const currentRoles = cache(canvasRoles);
 
 // Map your schema role IDs to Canvas access here. The kernel still checks each write.
@@ -97,30 +72,11 @@ async function viewer(options?: CanvasDataOptions) {
     throw new Error("authorization_denied: role changed");
   return { scope, roles };
 }
-export function publishedContext() {
-  return context(true);
-}
-async function context(readOnly: boolean, options?: CanvasDataOptions) {
-  const initial = await (readOnly ? currentScope() : readScope());
-  return createPostgresDataContext({
-    pool: dataPool(),
-    appId,
-    ...initial,
+function context(readOnly: boolean, options: CanvasDataOptions) {
+  return dataContext(
     readOnly,
-    sourceKind: "human",
-    verifyRelease,
-    authorize: async () => {
-      const scope = options?.requiredRole ? (await viewer(options)).scope : await readScope();
-      if (scope.actorId !== initial.actorId || scope.customerId !== initial.customerId)
-        throw new Error("authorization_denied: session changed");
-    },
-  });
-}
-export async function withActionData<T>(
-  run: (context: PostgresDataContext) => Promise<T>,
-): Promise<T> {
-  const data = await context(false);
-  return data.requestTransaction(() => run(data));
+    options.requiredRole ? async () => (await viewer(options)).scope : undefined,
+  );
 }
 async function tokenGrant(request: Request, kind: "work_session" | "canvas") {
   const token = request.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/iu)?.[1];
