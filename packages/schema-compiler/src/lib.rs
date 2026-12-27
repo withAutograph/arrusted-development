@@ -56,6 +56,8 @@ pub struct AppManifest {
     pub constraints: Vec<ConstraintManifest>,
     #[serde(default)]
     pub authorization: Option<AuthorizationManifest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledge_no_authorization: bool,
     #[serde(default)]
     pub agent_writes: Option<AgentWritesPolicy>,
     #[serde(default)]
@@ -475,6 +477,8 @@ pub struct CompiledAppArtifact {
     pub schema: Schema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<GeneratedAppClientMetadata>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledge_no_authorization: bool,
     pub extras: NormalizedManifestExtras,
 }
 
@@ -528,6 +532,7 @@ impl From<CompiledManifest> for CompiledAppArtifact {
         Self {
             schema: compiled.schema,
             client: None,
+            acknowledge_no_authorization: false,
             extras: compiled.extras,
         }
     }
@@ -608,10 +613,13 @@ pub fn compile_app_artifact_json(manifest_json: &str) -> Result<CompiledAppArtif
         }
         None => None,
     };
+    let acknowledge_no_authorization =
+        manifest.acknowledge_no_authorization && manifest.authorization.is_none();
     let compiled = compile_manifest(manifest)?;
     let artifact = CompiledAppArtifact {
         schema: compiled.schema,
         client,
+        acknowledge_no_authorization,
         extras: compiled.extras,
     };
     if artifact.client.is_some() {

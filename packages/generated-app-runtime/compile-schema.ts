@@ -107,6 +107,8 @@ export type CompileSchemaOptions = {
 };
 
 export type CompiledSchemaResult = {
+  /** A compile-time choice only. Never part of the installed schema. */
+  acknowledgedNoAuthorization?: true;
   app: string;
   customerId: string;
   version: string;
@@ -571,7 +573,11 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
       manifest: Record<string, unknown>;
       typescript: string;
     };
-    const probeArtifact = JSON.parse(probeArtifactRaw) as AppArtifact;
+    // A version identifies immutable artifact bytes. Keep diagnostic preferences
+    // out of the installed artifact, even when the schema version is explicit.
+    const { acknowledge_no_authorization, ...probeArtifact } = JSON.parse(
+      probeArtifactRaw,
+    ) as AppArtifact & { acknowledge_no_authorization?: boolean };
     const probeSqlManifest = JSON.parse(probeSqlManifestRaw) as SqlManifest;
     const { version: _ignoredVersion, ...versionlessSchema } = probeArtifact.schema;
     const { schemaVersion: _ignoredDataPlaneVersion, ...versionlessDataPlaneManifest } =
@@ -772,6 +778,7 @@ export function compileSchema(options: CompileSchemaOptions): CompiledSchemaResu
     return {
       app,
       customerId: artifact.schema.customer_id,
+      ...(acknowledge_no_authorization === true ? { acknowledgedNoAuthorization: true } : {}),
       version,
       buildHash,
       releaseHash,
