@@ -437,6 +437,18 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
 | `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
 
+### UI value callbacks
+
+Use `onValueChange` with `TextField`, `TextArea`, `Select`, `DateField`,
+`SegmentedControl`, and `PageTabs`. It receives the control's typed value.
+`DateField`, `SegmentedControl`, and `PageTabs` also accept the deprecated
+`onChange` value callback. If both are supplied, only `onValueChange` runs.
+
+`TextField`, `TextArea`, and `Select` accept native React `onChange` handlers,
+including handlers passed through a props spread. When both callbacks are
+supplied, the field sends the React event to `onChange` and the value to
+`onValueChange`.
+
 ## Opt-In Capabilities
 
 Starter `app/` ships lean and domain-only. Opt into additional capabilities only when an app needs them:

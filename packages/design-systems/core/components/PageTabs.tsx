@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { cx, focusRing } from "./utils";
+import type { ValueChangeProps } from "./value-change";
 
 export type PageTabOption = {
   id: string;
@@ -26,7 +27,6 @@ export type PageTabOption = {
 export type PageTabsProps = {
   value: string;
   options: ReadonlyArray<PageTabOption>;
-  onChange: (id: string) => void;
   /*
    * Called when a tab is pointed at or focused, before any decision to activate
    * it. A routing consumer uses this to warm the next route: the strip swaps its
@@ -36,10 +36,11 @@ export type PageTabsProps = {
   onOptionIntent?: (id: string) => void;
   ariaLabel?: string;
   className?: string;
-};
+} & ValueChangeProps<string>;
 
 export function PageTabs(props: PageTabsProps) {
-  const { value, options, onChange, onOptionIntent, ariaLabel = "Page tabs", className } = props;
+  const { value, options, onOptionIntent, ariaLabel = "Page tabs", className } = props;
+  const changeValue = props.onValueChange ?? props.onChange;
   const navRef = useRef<HTMLElement | null>(null);
   const [valueEpochState, setValueEpochState] = useState({
     value,
@@ -114,11 +115,11 @@ export function PageTabs(props: PageTabsProps) {
           toValue: nextId,
           valueEpoch,
         });
-        onChange(nextId);
+        changeValue?.(nextId);
       }
       nextBtn.focus();
     },
-    [navigableIds, displayValue, onChange, value, valueEpoch],
+    [navigableIds, displayValue, changeValue, value, valueEpoch],
   );
 
   const handleKeyDown = useCallback(
@@ -179,7 +180,7 @@ export function PageTabs(props: PageTabsProps) {
                   toValue: opt.id,
                   valueEpoch,
                 });
-                onChange(opt.id);
+                changeValue?.(opt.id);
               }
             }}
             onPointerEnter={() => onOptionIntent?.(opt.id)}

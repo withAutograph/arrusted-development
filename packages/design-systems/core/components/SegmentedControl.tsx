@@ -16,11 +16,12 @@
 // control sits alongside a primary CTA and shouldn't compete for attention.
 //
 // Generic over a string-literal `T` so call sites get exhaustive option
-// values + a typed `onChange`. Use the function-declaration form below
+// values + a typed `onValueChange`. Use the function-declaration form below
 // (not `const = ...`) so JSX `<SegmentedControl<"a"|"b"> ...>` generics work.
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { cx, focusRing } from "./utils";
+import type { ValueChangeProps } from "./value-change";
 
 export type SegmentedControlSize = "sm" | "md" | "lg";
 export type SegmentedControlIntent = "primary" | "neutral";
@@ -40,7 +41,6 @@ export type SegmentedControlOption<T extends string> = {
 export type SegmentedControlProps<T extends string> = {
   name?: string;
   value: T;
-  onChange: (next: T) => void;
   options: ReadonlyArray<SegmentedControlOption<T>>;
   /** Visual size. Defaults to "md". */
   size?: SegmentedControlSize;
@@ -53,7 +53,7 @@ export type SegmentedControlProps<T extends string> = {
   /** Optional aria-label for the radiogroup. */
   ariaLabel?: string;
   className?: string;
-};
+} & ValueChangeProps<T>;
 
 // Padding + text-size per visual size. The control is a single row of
 // segments, so we only key on height-ish tokens; no need for the full
@@ -100,7 +100,8 @@ const SEGMENT_CLASS: Record<
 };
 
 export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>) {
-  const { value, onChange, options, size = "md", intent = "neutral", ariaLabel, className } = props;
+  const { value, options, size = "md", intent = "neutral", ariaLabel, className } = props;
+  const changeValue = props.onValueChange ?? props.onChange;
   const tokens = SEGMENT_CLASS[intent];
   const groupRef = useRef<HTMLDivElement | null>(null);
   const [thumb, setThumb] = useState<{
@@ -188,7 +189,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
             aria-label={option.ariaLabel}
             data-segmented-option={option.value}
             data-active={active ? "true" : "false"}
-            onClick={() => onChange(option.value)}
+            onClick={() => changeValue?.(option.value)}
             className={cx(
               // Inner segment uses --radius-control so the active fill
               // matches the outer pill's curvature.
