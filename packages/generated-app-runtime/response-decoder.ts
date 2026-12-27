@@ -1,7 +1,6 @@
 import type {
   AppliedChangeSet,
   ChangeSetDecision,
-  ChangeSetDiff,
   CustomFieldDiff,
   CustomFieldValue,
   DraftSummary,
@@ -11,14 +10,13 @@ import type {
   FieldValue,
   MoneyRatePeriod,
   RecentActivityEntry,
-  RecordDiff,
   RecordKey,
   SchemaRevisionId,
   StoredAgentRun,
   VersionStage,
 } from "../contracts";
 import { isIso3166Alpha2Code, isIso4217TenderCurrencyCode } from "../engines/reference-data/index";
-import type { DataField, DataModel } from "./data";
+import type { DataField, DataModel, DraftChangeSetDiff, DraftRecordDiff } from "./data";
 
 /** A malformed successful transport response is never a browser form failure. */
 export class DataResponseError extends Error {
@@ -967,7 +965,7 @@ function responseChangeSetDecision(
   };
 }
 
-export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
+export function decodeChangeSetDiff(value: unknown): DraftChangeSetDiff {
   const operation = "kernel_change_set_diff";
   const row = responseObject(operation, "response", value);
   responseKeys(operation, "response", row, [
@@ -1036,7 +1034,7 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       ),
     } as FieldDiff | CustomFieldDiff;
   };
-  const records: RecordDiff[] = row.records.map((entry, index) => {
+  const records = row.records.map((entry, index): DraftRecordDiff => {
     const path = `response.records[${index}]`;
     const rec = responseObject(operation, path, entry);
     responseKeys(operation, path, rec, [
@@ -1051,10 +1049,15 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
       "after_tombstones_record",
       "before_untombstones_record",
       "after_untombstones_record",
+      "record_effect",
       "fields",
       "custom_fields",
     ]);
     const stage = responseString(operation, `${path}.stage`, rec.stage);
+    const effect = rec.record_effect;
+    const classified = effect === "create" || effect === "update";
+    if (responseHas(rec, "record_effect") && !classified)
+      responseFailure(operation, `${path}.record_effect`, "create or update");
     if (stage !== "mainline" && stage !== "draft" && stage !== "discarded" && stage !== "reverted")
       responseFailure(operation, `${path}.stage`, "version stage");
     if (!Array.isArray(rec.fields)) responseFailure(operation, `${path}.fields`, "array");
@@ -1063,6 +1066,7 @@ export function decodeChangeSetDiff(value: unknown): ChangeSetDiff {
     return {
       model_id: responseString(operation, `${path}.model_id`, rec.model_id),
       record_id: responseUuid(operation, `${path}.record_id`, rec.record_id),
+      ...(classified ? { record_effect: effect } : {}),
       version_id: responseUuid(operation, `${path}.version_id`, rec.version_id),
       change_set_id: responseSafeInteger(operation, `${path}.change_set_id`, rec.change_set_id),
       stage: stage as VersionStage,

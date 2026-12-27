@@ -1294,7 +1294,9 @@ record changed, choose whether to keep its proposed changes or drop the
 whole record from the proposal. **Submit for review** links the original
 proposal to its replacement. Approval is a separate action.
 
-Canvas requests `include_record_effect` for Review. The first dated row for
+Canvas requests `include_record_effect` for Review. Custom pages can request
+the same labels with `drafts.diff(id, { includeRecordEffect: true })`.
+The first dated row for
 a record can carry `record_effect: "create" | "update"`. Creation means first
 publication, even after revision. An earlier effective date alone does not
 make an edit a creation. Delete and Restore retain their lifecycle flags.

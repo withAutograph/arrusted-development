@@ -303,11 +303,16 @@ Implement these same-origin routes using `operationsFor` with the current verifi
 | Method and path | Generated operation |
 | --- | --- |
 | `GET /review/api/drafts` | `operations.drafts.list()` |
-| `POST /review/api/diff` | `operations.drafts.diff(id, { includeProposedFields: true })` |
+| `POST /review/api/diff` | `operations.drafts.diff(id, { includeProposedFields: true, includeRecordEffect: true, includeAgentInvolvement: true })` |
 | `POST /review/api/activity` | `operations.drafts.recentActivity({ statuses: ["mainline"], limit: 25, sourceKinds })` |
 | `POST /review/api/draft/approve` | `operations.drafts.approve(id)` |
 | `POST /review/api/draft/discard` | `operations.drafts.discard(id, { reason })` |
 | `POST /review/api/revert` | `operations.drafts.revert(id, { idempotencyKey })` |
+
+For each record, use `record_effect` when present to label a creation or update.
+A backdated update can have no previous value. Leave the label out when the
+database omits it, including when the reviewer lacks full model history access.
+Delete and Restore use their own flags.
 
 For activity, validate the request’s `source_kinds` as an array of non-empty strings and pass it as `sourceKinds`. The default includes starter writes (`human`), sessions, integrations and reversals. Set `publishedSourceKinds` for a narrower feed. Enforce access on the server independently of this display filter.
 

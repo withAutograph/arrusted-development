@@ -1669,7 +1669,7 @@ test("typed activity filters change sets and revert preserves the original recei
   ]);
 });
 
-test("drafts.diff validates options and forwards the explicit decision flag", async () => {
+test("drafts.diff validates options and forwards explicit flags", async () => {
   const legacy = { change_set_id: 1, source_change_set_id: 1, records: [] };
   const decision = {
     outcome: "approved",
@@ -1697,14 +1697,18 @@ test("drafts.diff validates options and forwards the explicit decision flag", as
   });
   expect(await drafts.diff(1, { includeDecision: false })).toEqual(legacy);
   expect(await drafts.diff(1, { includeDecision: true })).toEqual({ ...legacy, decision });
+  expect(await drafts.diff(1, { includeRecordEffect: false })).toEqual(legacy);
+  expect(await drafts.diff(1, { includeRecordEffect: true })).toEqual(legacy);
   expect(call.mock.calls).toEqual([
     ["kernel_change_set_diff", { change_set_id: 1 }],
     ["kernel_change_set_diff", { change_set_id: 1 }],
     ["kernel_change_set_diff", { change_set_id: 1, include_agent_involvement: true }],
     ["kernel_change_set_diff", { change_set_id: 1, include_decision: false }],
     ["kernel_change_set_diff", { change_set_id: 1, include_decision: true }],
+    ["kernel_change_set_diff", { change_set_id: 1, include_record_effect: false }],
+    ["kernel_change_set_diff", { change_set_id: 1, include_record_effect: true }],
   ]);
-  expect(authorize.mock.calls).toEqual(Array.from({ length: 5 }, () => ["drafts.diff"]));
+  expect(authorize.mock.calls).toEqual(Array.from({ length: 7 }, () => ["drafts.diff"]));
   call.mockClear();
   authorize.mockClear();
 
@@ -1715,6 +1719,8 @@ test("drafts.diff validates options and forwards the explicit decision flag", as
     { includeDecision: "true" },
     { includeDecision: null },
     { includeDecision: 1 },
+    { includeRecordEffect: "true" },
+    { includeRecordEffect: null },
     { project: ["title"] },
     { include_decision: true },
   ]) {
@@ -1761,6 +1767,69 @@ test("drafts.diff strictly validates the optional decision in a successful respo
       path: `response.${path}`,
     });
   }
+});
+
+test("drafts.diff omits an unreported record effect and rejects invalid effects", async () => {
+  const record = {
+    model_id: "asset",
+    record_id: randomUUID(),
+    version_id: randomUUID(),
+    change_set_id: 1,
+    stage: "draft",
+    effective_start: asOf,
+    before_tombstones_record: false,
+    after_tombstones_record: false,
+    before_untombstones_record: false,
+    after_untombstones_record: false,
+    fields: [],
+    custom_fields: [],
+  };
+  const response = { change_set_id: 1, source_change_set_id: 1 };
+  const call = vi.fn();
+  const { drafts } = createOperations({
+    scope: { appId: "asset-register", customerId: "local-demo" },
+    authorize: async () => {},
+    transaction: (run) => run({ actorId: "test-reviewer", sourceKind: "human", call }),
+  });
+  call.mockResolvedValueOnce({ ...response, records: [record] });
+  const diff = await drafts.diff(1, { includeRecordEffect: true });
+  expect(diff.records[0]).not.toHaveProperty("record_effect");
+
+  for (const record_effect of [null, true, "delete"]) {
+    call.mockResolvedValueOnce({ ...response, records: [{ ...record, record_effect }] });
+    await expect(drafts.diff(1, { includeRecordEffect: true })).rejects.toMatchObject({
+      name: "DataResponseError",
+      operation: "kernel_change_set_diff",
+      path: "response.records[0].record_effect",
+    });
+  }
+});
+
+test("drafts.diff labels a creation and a backdated update when requested", async () => {
+  const create = operations.asset.writes.create({ title: "Record effect baseline" });
+  const creation = await operations.apply({
+    ...options("record-effect-create"),
+    mode: "draft",
+    writes: [create],
+  });
+  const plain = await operations.drafts.diff(creation.id);
+  expect(plain.records).toHaveLength(1);
+  expect(plain.records[0]).not.toHaveProperty("record_effect");
+  const created = await operations.drafts.diff(creation.id, { includeRecordEffect: true });
+  expect(created.records.map((record) => record.record_effect)).toEqual(["create"]);
+  await operations.drafts.approve(creation.id);
+
+  const update = await operations.apply({
+    ...options("record-effect-backdate"),
+    effectiveStart: "2026-09-01",
+    mode: "draft",
+    writes: [operations.asset.writes.update(create.recordId, { title: "Backdated asset" })],
+  });
+  const updated = await operations.drafts.diff(update.id, { includeRecordEffect: true });
+  expect(updated.records).toMatchObject([
+    { record_id: create.recordId, record_effect: "update", effective_start: "2026-09-01" },
+  ]);
+  expect(updated.records[0]?.fields.find((field) => field.field_id === "title")?.before).toBeNull();
 });
 
 test("drafts.diff returns typed and labeled changes and drafts.replace atomically replaces or rolls back", async () => {
