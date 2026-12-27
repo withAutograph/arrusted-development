@@ -67,6 +67,11 @@ and feed values and validation messages back through `fields` after
 you offer a reset. For one or two inputs, use `FieldFrame`, `TextField` and
 `Button` in a semantic form.
 
+Use `onValueChange` to update state from `TextField`, `TextArea`, `Select`,
+`DateField`, `SegmentedControl`, and `PageTabs`. The text fields and select also
+accept native React `onChange` handlers from form registration props. For dates,
+segments, and tabs, `onChange` is a deprecated alias for the value callback.
+
 ## Summarize a workflow
 
 Start with `PageHeader`, a `KpiCard` for each measure the person needs, and a

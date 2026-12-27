@@ -14,15 +14,15 @@ import { Calendar } from "../icons";
 import { DatePickerCalendar } from "./date-picker";
 import { localDate } from "./date-picker/helpers";
 import { cx } from "./utils";
+import type { ValueChangeProps } from "./value-change";
 
 export type DateFieldProps = {
   name?: string;
   ariaLabel: string;
   value: string;
-  onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
-};
+} & ValueChangeProps<string>;
 
 // Render an ISO `YYYY-MM-DD` as `Mon DD, YYYY` for the trigger display.
 // Inlined here because it's small, internal, and the only consumer is
@@ -37,7 +37,8 @@ function formatDateForDisplay(value: string): string {
 }
 
 export function DateField(props: DateFieldProps) {
-  const { ariaLabel, value, onChange, disabled = false, placeholder = "Pick a date" } = props;
+  const { ariaLabel, value, disabled = false, placeholder = "Pick a date" } = props;
+  const changeValue = props.onValueChange ?? props.onChange;
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -104,7 +105,7 @@ export function DateField(props: DateFieldProps) {
           <DatePickerCalendar
             value={value}
             onSelect={(next) => {
-              onChange(next);
+              changeValue?.(next);
               setOpen(false);
               triggerRef.current?.focus({ preventScroll: true });
             }}

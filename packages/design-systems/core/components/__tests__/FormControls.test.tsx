@@ -1,12 +1,53 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import type { ChangeEvent } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { Select } from "../FormControls";
+import { Select, TextArea, TextField } from "../FormControls";
 
 afterEach(cleanup);
+
+it("delivers both the native event from a spread and the value for native fields", () => {
+  const onValueChange = vi.fn();
+  const onNativeChange = vi.fn();
+  const registration = {
+    name: "category",
+    onChange(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
+      onNativeChange(event.type, event.target, event.currentTarget, event.currentTarget.value);
+    },
+  };
+  render(
+    <>
+      <TextField {...registration} aria-label="Name" onValueChange={onValueChange} />
+      <TextArea {...registration} aria-label="Notes" onValueChange={onValueChange} />
+      <Select
+        {...registration}
+        aria-label="Category"
+        options={[
+          { value: "group-a", label: "Group A" },
+          { value: "group-b", label: "Group B" },
+        ]}
+        onValueChange={onValueChange}
+      />
+    </>,
+  );
+
+  const input = screen.getByRole("textbox", { name: "Name" });
+  const textarea = screen.getByRole("textbox", { name: "Notes" });
+  const select = screen.getByRole("combobox", { name: "Category" });
+  fireEvent.change(input, { target: { value: "Acme" } });
+  fireEvent.change(textarea, { target: { value: "New notes" } });
+  fireEvent.change(select, { target: { value: "group-b" } });
+
+  expect(onNativeChange.mock.calls).toEqual([
+    ["change", input, input, "Acme"],
+    ["change", textarea, textarea, "New notes"],
+    ["change", select, select, "group-b"],
+  ]);
+  expect(onValueChange.mock.calls).toEqual([["Acme"], ["New notes"], ["group-b"]]);
+});
 
 describe("Select", () => {
   it("uses the shared inset caret instead of native browser chrome", () => {

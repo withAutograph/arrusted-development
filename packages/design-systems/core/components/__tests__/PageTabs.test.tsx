@@ -59,6 +59,25 @@ describe("PageTabs", () => {
     expect(onChange).toHaveBeenCalledWith("third");
   });
 
+  it("prefers onValueChange on both mouse and keyboard activation", () => {
+    const onChange = vi.fn();
+    const onValueChange = vi.fn();
+    render(
+      <PageTabs
+        value="first"
+        options={THREE_OPTIONS}
+        onChange={onChange}
+        onValueChange={onValueChange}
+      />,
+    );
+    const second = screen.getByRole("tab", { name: "Second" });
+    fireEvent.click(second);
+    fireEvent.keyDown(second, { key: "ArrowRight" });
+
+    expect(onValueChange.mock.calls).toEqual([["second"], ["third"]]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("does not call onChange when the active option is clicked", () => {
     // Load-bearing: the optimistic-pending reconciliation effect assumes
     // self-clicks are no-ops. If someone removes the `!isActive` guard the
@@ -87,7 +106,7 @@ describe("PageTabs", () => {
         <PageTabs
           value={value}
           options={[...THREE_OPTIONS]}
-          onChange={(next) => {
+          onValueChange={(next) => {
             setValue(next);
             props.onChange?.(next);
           }}

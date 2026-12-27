@@ -1,5 +1,4 @@
 import type {
-  ChangeEvent,
   InputHTMLAttributes,
   ReactNode,
   SelectHTMLAttributes,
@@ -101,7 +100,7 @@ export function FieldFrame(props: FieldFrameProps) {
   );
 }
 
-export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "size"> & {
+export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "size"> & {
   size?: Size;
   trailing?: ReactNode;
   trailingClassName?: string;
@@ -109,7 +108,15 @@ export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "onChan
 };
 
 export function TextField(props: TextFieldProps) {
-  const { size = "md", trailing, trailingClassName, onValueChange, className, ...rest } = props;
+  const {
+    size = "md",
+    trailing,
+    trailingClassName,
+    onValueChange,
+    onChange,
+    className,
+    ...rest
+  } = props;
   const hasTrailing = trailing !== null && trailing !== undefined && trailing !== false;
   const input = (
     <input
@@ -122,7 +129,11 @@ export function TextField(props: TextFieldProps) {
         hasTrailing && "pr-[var(--space-8)]",
         className,
       )}
-      onChange={(event: ChangeEvent<HTMLInputElement>) => onValueChange?.(event.target.value)}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        onChange?.(event);
+        onValueChange?.(value);
+      }}
     />
   );
   if (!hasTrailing) {
@@ -143,12 +154,12 @@ export function TextField(props: TextFieldProps) {
   );
 }
 
-export type TextAreaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange"> & {
+export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & {
   onValueChange?: (value: string) => void;
 };
 
 export function TextArea(props: TextAreaProps) {
-  const { onValueChange, className, rows = 4, ...rest } = props;
+  const { onValueChange, onChange, className, rows = 4, ...rest } = props;
   return (
     <textarea
       {...rest}
@@ -159,16 +170,17 @@ export function TextArea(props: TextAreaProps) {
         "min-h-[calc(var(--size-input-md)*2.4)] px-[var(--space-3)] py-[var(--space-2)] text-[length:var(--text-body)]",
         className,
       )}
-      onChange={(event: ChangeEvent<HTMLTextAreaElement>) => onValueChange?.(event.target.value)}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        onChange?.(event);
+        onValueChange?.(value);
+      }}
     />
   );
 }
 
 export type SelectOption = { value: string; label: ReactNode; disabled?: boolean };
-export type SelectProps = Omit<
-  SelectHTMLAttributes<HTMLSelectElement>,
-  "children" | "onChange" | "size"
-> & {
+export type SelectProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, "children" | "size"> & {
   size?: Size;
   options: SelectOption[];
   onValueChange?: (value: string) => void;
@@ -182,7 +194,7 @@ const selectLineHeightClass: Record<Size, string> = {
 };
 
 export function Select(props: SelectProps) {
-  const { size = "md", options, onValueChange, className, ...rest } = props;
+  const { size = "md", options, onValueChange, onChange, className, ...rest } = props;
   const rootSizingClasses =
     className?.split(/\s+/u).filter((token) => token === "w-auto" || token.startsWith("max-w-")) ??
     [];
@@ -205,7 +217,11 @@ export function Select(props: SelectProps) {
           "appearance-none pr-[var(--space-8)]",
           className,
         )}
-        onChange={(event: ChangeEvent<HTMLSelectElement>) => onValueChange?.(event.target.value)}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          onChange?.(event);
+          onValueChange?.(value);
+        }}
       >
         {options.map((option) => (
           <option key={option.value} value={option.value} disabled={option.disabled}>
