@@ -11,7 +11,7 @@ export function PageHeader(props: {
   const { title, subtitle, actions, className } = props;
   return (
     <header className={cx("flex flex-wrap items-end gap-[var(--space-4)]", className)}>
-      <div className="min-w-[var(--space-0)] flex-1">
+      <div className="min-w-[min(18rem,100%)] flex-1">
         <Typography as="h1" variant="page-title" className="m-0">
           {title}
         </Typography>
@@ -21,7 +21,9 @@ export function PageHeader(props: {
           </Typography>
         ) : null}
       </div>
-      {actions ? <div className="shrink-0">{actions}</div> : null}
+      {actions ? (
+        <div className="flex max-w-full shrink-0 flex-wrap gap-[var(--space-2)]">{actions}</div>
+      ) : null}
     </header>
   );
 }
