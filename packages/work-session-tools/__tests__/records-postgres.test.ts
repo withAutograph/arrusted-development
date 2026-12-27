@@ -738,9 +738,7 @@ test("a mapped mixed-date import resolves historical keys and commits atomically
     if (!result.ok) throw new Error(JSON.stringify(result.transform.issues));
     return result.preview;
   };
-  await expect(previewMapped(currentCode)).rejects.toThrow(
-    /duplicate Code.*separate chronological batches/,
-  );
+  await expect(previewMapped(currentCode)).rejects.toThrow(/duplicate Code.*separate batches/);
   const stale = await previewMapped(newCode);
   expect(stale.input.rows[1]).toMatchObject({ recordId, effectiveStart: historicalDate });
   const save = ({ input, schemaRevisionId }: typeof stale) =>

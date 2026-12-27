@@ -55,24 +55,14 @@ export function missingEffectiveStartColumnIssue(
 export function readRowEffectiveStart(
   sourceRow: Record<string, unknown>,
   effectiveStartColumn: string | undefined,
-): { effectiveStart?: string; invalidRaw?: string } {
-  if (!effectiveStartColumn) return {};
-  if (!Object.hasOwn(sourceRow, effectiveStartColumn)) return {};
-  const rawCell = sourceRow[effectiveStartColumn];
-  if (rawCell === undefined || rawCell === null) return {};
-  if (typeof rawCell !== "string") {
-    let invalidRaw: string;
-    try {
-      invalidRaw = JSON.stringify(rawCell) ?? String(rawCell);
-    } catch {
-      invalidRaw = String(rawCell);
-    }
-    return { invalidRaw };
-  }
-  const rawText = rawCell.trim();
-  if (rawText === "") return {};
-  if (!isValidIsoDate(rawText)) return { invalidRaw: rawText };
-  return { effectiveStart: rawText };
+): { effectiveStart?: string; invalid?: boolean } {
+  if (!effectiveStartColumn || !Object.hasOwn(sourceRow, effectiveStartColumn)) return {};
+  const value = sourceRow[effectiveStartColumn];
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "string") return { invalid: true };
+  const date = value.trim();
+  if (!date) return {};
+  return isValidIsoDate(date) ? { effectiveStart: date } : { invalid: true };
 }
 
 /** Connector-safe validation. Use field names and rules here, never cell values. */
@@ -507,18 +497,17 @@ export function applyImportMapping(input: {
     const sourceRow = input.rows[index]!;
     const rowNumber = index + 1;
     const values: Record<string, unknown> = {};
-    const { effectiveStart: rowEffectiveStart, invalidRaw } = readRowEffectiveStart(
+    const { effectiveStart: rowEffectiveStart, invalid } = readRowEffectiveStart(
       sourceRow,
       input.mapping.effectiveStartColumn,
     );
-    if (invalidRaw !== undefined) {
+    if (invalid) {
       issues.push({
         code: "invalid_effective_start",
         row: rowNumber,
         column: input.mapping.effectiveStartColumn!,
         fieldId: "$effectiveStart",
-        rawValue: invalidRaw,
-        message: `Row ${rowNumber}: "${invalidRaw}" in "${input.mapping.effectiveStartColumn!}" is not a valid effective date (use YYYY-MM-DD).`,
+        message: `Row ${rowNumber}: use YYYY-MM-DD for the effective date in "${input.mapping.effectiveStartColumn!}".`,
       });
     }
     const rowDate = rowEffectiveStart ?? input.asOf;
@@ -554,7 +543,7 @@ export function applyImportMapping(input: {
         }
         finalValue = resolved;
       } else if (field.type === "relation" && field.target_model && !uuidPattern.test(rawText)) {
-        if (invalidRaw !== undefined && input.resolvedRelationsByDate !== undefined) {
+        if (invalid) {
           continue;
         }
         const lookupFieldId = getOwnString(input.mapping.relationLookup, field.id);

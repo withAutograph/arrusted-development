@@ -107,11 +107,7 @@ function assertRecordImportByteLimit(payload: RecordImport) {
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
 }
 
-function duplicateDateHint(previous: string, current: string): string {
-  return previous === current
-    ? ""
-    : " Import multiple dates for the same record in separate chronological batches.";
-}
+const duplicateRecordHint = "Import multiple changes to one record in separate batches.";
 
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
@@ -143,8 +139,8 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         `Field ${String(matchField.label ?? matchField.name)} is not an editable is_unique field and cannot be used for import matching.`,
       );
   }
-  const seenMatchValues = new Map<string, string>();
-  const seenRecordIds = new Map<string, string>();
+  const seenMatchValues = new Set<string>();
+  const seenRecordIds = new Set<string>();
   const normalizedRows: RecordImportRow[] = [];
   const draft: WorkspaceDraft = {
     revision: 0,
@@ -163,12 +159,11 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
           throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
         const lower = row.recordId.toLowerCase();
-        const previous = seenRecordIds.get(lower);
-        if (previous !== undefined)
+        if (seenRecordIds.has(lower))
           throw new WorkSessionToolInputError(
-            `Row ${index + 1}: duplicate recordId in this import.${duplicateDateHint(previous, effectiveStart)}`,
+            `Row ${index + 1}: duplicate recordId in this import. ${duplicateRecordHint}`,
           );
-        seenRecordIds.set(lower, effectiveStart);
+        seenRecordIds.add(lower);
         resolvedRecordId = lower;
       }
       if (
@@ -226,13 +221,12 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         if (Object.hasOwn(values, matchField.id)) {
           const filterVal = matchFilterValue(matchField, values[matchField.id]);
           const key = batchMatchKey(matchField.type, filterVal) ?? JSON.stringify(filterVal);
-          const previous = seenMatchValues.get(key);
-          if (previous !== undefined)
+          if (seenMatchValues.has(key))
             throw new ImportRowError(
               index + 1,
-              `duplicate ${String(matchField.label ?? matchField.name)} value in this file.${duplicateDateHint(previous, effectiveStart)}`,
+              `duplicate ${String(matchField.label ?? matchField.name)} value in this file. ${duplicateRecordHint}`,
             );
-          seenMatchValues.set(key, effectiveStart);
+          seenMatchValues.add(key);
         }
       } else if (resolvedRecordId === undefined) {
         assertRequiredFieldsForCreate(model, values, index + 1);
@@ -394,24 +388,22 @@ export async function applyRecordImport(
     }
     // Catch duplicate resolved record IDs across spellings (e.g. "1e2" vs "100")
     // or explicit recordId + matchBy targeting the same record.
-    const seenResolvedIds = new Map<string, string>();
+    const seenResolvedIds = new Set<string>();
     for (let index = 0; index < writes.length; index++) {
       const write = writes[index]!;
       const key = write.record_key;
       // A matched create retry retains new_record_id for its original receipt.
       const id = (key?.type === "record_id" ? key.value : write.new_record_id)?.toLowerCase();
       if (!id) continue;
-      const date = write.effective_start;
-      const previous = seenResolvedIds.get(id);
-      if (previous !== undefined) {
+      if (seenResolvedIds.has(id)) {
         throw new ImportRowError(
           index + 1,
           `duplicate ${
             matchField ? `${String(matchField.label ?? matchField.name)} value` : "record"
-          } in this file.${duplicateDateHint(previous, date)}`,
+          } in this file. ${duplicateRecordHint}`,
         );
       }
-      seenResolvedIds.set(id, date);
+      seenResolvedIds.add(id);
     }
     // Match first. A narrower $version grant must not hide an update and
     // turn it into a create. Read the key with its version so a rename during

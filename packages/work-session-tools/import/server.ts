@@ -49,6 +49,9 @@ async function resolveRelationValues(
   const queriesByDate = new Map<string, Map<string, Map<string, Set<string>>>>();
   const targetModelIds = new Set<string>();
 
+  const dates = input.rows.map((row) =>
+    readRowEffectiveStart(row, input.mapping.effectiveStartColumn),
+  );
   for (const [column, fieldId] of Object.entries(input.mapping.columns ?? {})) {
     if (typeof fieldId !== "string" || !fieldId) continue;
     const field = fieldsById.get(fieldId);
@@ -60,12 +63,9 @@ async function resolveRelationValues(
         : undefined;
     if (!lookupFieldId) continue;
 
-    for (const row of input.rows) {
-      const { effectiveStart, invalidRaw } = readRowEffectiveStart(
-        row,
-        input.mapping.effectiveStartColumn,
-      );
-      if (invalidRaw !== undefined) continue;
+    for (const [index, row] of input.rows.entries()) {
+      const { effectiveStart, invalid } = dates[index]!;
+      if (invalid) continue;
       if (!Object.hasOwn(row, column)) continue;
       const rawCell = row[column];
       if (rawCell === undefined || rawCell === null) continue;

@@ -53,6 +53,7 @@ export function RecordEntry({
   const reviewFields = fields.filter((field) =>
     review?.input.rows.some((row) => Object.hasOwn(row.values, field.id)),
   );
+  const showRowDates = review?.input.rows.some((row) => row.effectiveStart !== undefined);
   if (!model) return null;
   function resetReview() {
     setReview(null);
@@ -266,8 +267,8 @@ export function RecordEntry({
       {review ? (
         <section aria-label="Import preview">
           <h3>
-            Review {review.input.rows.length} row{review.input.rows.length === 1 ? "" : "s"} ·{" "}
-            {review.input.asOf}
+            Review {review.input.rows.length} row{review.input.rows.length === 1 ? "" : "s"}
+            {showRowDates ? null : ` · ${review.input.asOf}`}
           </h3>
           <p>
             {review.mode === "draft"
@@ -283,6 +284,7 @@ export function RecordEntry({
                 <tr>
                   <th>Row</th>
                   <th>Action</th>
+                  {showRowDates ? <th>Effective date</th> : null}
                   {reviewFields.map((field) => (
                     <th key={field.id}>{String(field.label ?? field.name)}</th>
                   ))}
@@ -293,6 +295,7 @@ export function RecordEntry({
                   <tr key={index}>
                     <td>{index + 1}</td>
                     <td>{row.recordId ? "Update" : "New record"}</td>
+                    {showRowDates ? <td>{row.effectiveStart ?? review.input.asOf}</td> : null}
                     {reviewFields.map((field) => (
                       <td key={field.id}>{previewValue(row.values[field.id])}</td>
                     ))}

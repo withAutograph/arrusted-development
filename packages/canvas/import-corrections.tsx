@@ -2,7 +2,6 @@
 
 import { Button } from "@autograph/components";
 import {
-  readRowEffectiveStart,
   type ImportMapping,
   type ImportMappingIssue,
 } from "@autograph/work-session-tools/import/mapping";
@@ -61,7 +60,6 @@ export function checkRowIssues(
   source: Pick<LoadedCsvSource, "rows" | "rowNumbers">,
   mapping: ImportMapping,
   issues: readonly ImportMappingIssue[],
-  asOf?: string,
 ): ImportCheck {
   const rowIssues = issues.flatMap(
     ({ code, row, column, fieldId, rawValue, effectiveDate }): RowIssue[] => {
@@ -73,17 +71,12 @@ export function checkRowIssues(
       if (!Object.hasOwn(mapping.columns, column) || mapping.columns[column] !== fieldId) return [];
       const value = rawValue.trim();
       if (!Object.hasOwn(sourceRow, column) || sourceRow[column]?.trim() !== value) return [];
-      const resolvedEffectiveDate =
-        effectiveDate ??
-        (mapping.effectiveStartColumn
-          ? (readRowEffectiveStart(sourceRow, mapping.effectiveStartColumn).effectiveStart ?? asOf)
-          : undefined);
       return [
         {
           code,
           column,
           rawValue: value,
-          ...(resolvedEffectiveDate ? { effectiveDate: resolvedEffectiveDate } : {}),
+          ...(effectiveDate ? { effectiveDate } : {}),
           row: originalRow,
         },
       ];

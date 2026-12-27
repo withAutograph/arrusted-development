@@ -345,7 +345,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         },
         { preview: true },
       ),
-    ).rejects.toThrow(/duplicate Score value in this file\. Import multiple dates/);
+    ).rejects.toThrow(/duplicate Score value in this file\..*separate batches/);
   });
 
   test("normalizes plain decimals, rejects duplicate numeric keys, and checks preview 768 KiB limit after enrichment", async () => {

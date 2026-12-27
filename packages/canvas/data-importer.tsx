@@ -123,7 +123,6 @@ type PreviewState = {
   leftOutRows: number[];
   schemaRevisionId: string;
   asOf: string;
-  hasEffectiveStartColumn: boolean;
   rows: DataImporterPreviewRow[];
   frozenInput: unknown;
   resolvedLabels?: Record<string, Record<string, string>>;
@@ -143,6 +142,8 @@ function lookupPreviewLabels(
     const forDate = byDate[effectiveDate];
     return forDate && Object.hasOwn(forDate, fieldId) ? forDate[fieldId] : undefined;
   }
+  // A custom host may only provide labels for the batch date.
+  if (effectiveDate !== previewState.asOf) return undefined;
   const fallback = previewState.resolvedLabels;
   return fallback && Object.hasOwn(fallback, fieldId) ? fallback[fieldId] : undefined;
 }
@@ -264,14 +265,7 @@ function ImportIssueList({ error, issues }: { error: string; issues: ImportMappi
       fieldId !== undefined &&
       rawValue !== undefined
     ) {
-      const key = JSON.stringify([
-        code,
-        fieldId,
-        column,
-        rawValue,
-        effectiveDate ?? null,
-        message.replace(/^Row \d+:\s*/, ""),
-      ]);
+      const key = JSON.stringify([code, fieldId, column, rawValue, effectiveDate ?? null]);
       const rows = relationRows.get(key);
       if (rows) {
         rows.add(row);
@@ -676,7 +670,7 @@ export function DataImporter({
       if (!result.ok) {
         const found = result.issues ?? [];
         const nextIssues = withOriginalRows(found, submitted.rowNumbers);
-        const nextCheck = checkRowIssues(submitted, mapping, found, asOf);
+        const nextCheck = checkRowIssues(submitted, mapping, found);
         setError(withOriginalRow(result.error, submitted.rowNumbers));
         setIssues((current) => (partial ? [...nextIssues, ...current] : nextIssues));
         setCheck((current) =>
@@ -691,7 +685,6 @@ export function DataImporter({
         leftOutRows,
         schemaRevisionId: result.schemaRevisionId,
         asOf,
-        hasEffectiveStartColumn: Boolean(mapping.effectiveStartColumn),
         rows: result.rows,
         frozenInput: result.frozenInput,
         resolvedLabels: result.resolvedLabels,
@@ -783,11 +776,9 @@ export function DataImporter({
     previewState.rows.length === previewState.rowNumbers.length &&
     (previewState.leftOutRows.length > 0 ||
       previewState.rowNumbers.some((rowNumber, index) => rowNumber !== index + 1));
-  const showEffectiveDate = Boolean(
-    previewState &&
-    (previewState.hasEffectiveStartColumn ||
-      previewState.rows.some((row) => row.effectiveStart !== undefined)),
-  );
+  const showEffectiveDate =
+    mapping?.effectiveStartColumn ||
+    previewState?.rows.some((row) => row.effectiveStart !== undefined);
   const createCount = previewState ? previewState.rows.filter((row) => !row.recordId).length : 0;
   const updateCount = previewState
     ? previewState.rows.filter((row) => Boolean(row.recordId)).length

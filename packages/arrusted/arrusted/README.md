@@ -658,9 +658,15 @@ or supply `effectiveStart` on an individual `RecordImportRow`. This dates
 Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
 
 Matching and relationship resolution use each row's date. Import related
-records first if they were unavailable then. Use separate chronological
-imports for multiple changes to the same record. Check the preview before
-saving. Each submission is atomic and never moves another record's start date.
+records first if they were unavailable then. Use separate imports for
+multiple changes to the same record. Loading older versions first can make
+matching easier. Each submission is atomic and never moves another record's
+start date. Lookups run by date, so many distinct dates can slow preview.
+
+Connected agents can use `open_importer` with `effectiveStartColumn`.
+The older `propose_records` and `import_csv` proposal tools use the session
+date. Custom preview actions should forward `resolvedLabelsByDate` to show
+the labels resolved for each historical date.
 
 ## Import size and matching
 

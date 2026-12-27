@@ -116,5 +116,5 @@ A single column may serve both purposes. Direct callers can specify
 Resolve matches, relationship labels, corrections and version guards at the
 row's effective date. Freeze those dates with the reviewed values and targets.
 An unresolved relationship never changes a related record's timeline. Submit
-multiple versions of one record in separate chronological batches. The kernel
+multiple versions of one record in separate batches, preferably oldest first. The kernel
 still derives end dates.

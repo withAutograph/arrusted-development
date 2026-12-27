@@ -948,6 +948,7 @@ describe("DataImporter UI", () => {
           column: "Department",
           fieldId: "department",
           rawValue: "Sales",
+          effectiveDate: "2024-03-15",
           message: 'Row 1: Could not find "Sales" in department.name as of 2024-03-15.',
         },
         {
@@ -956,6 +957,7 @@ describe("DataImporter UI", () => {
           column: "Department",
           fieldId: "department",
           rawValue: "Sales",
+          effectiveDate: "2025-07-01",
           message: 'Row 2: Could not find "Sales" in department.name as of 2025-07-01.',
         },
       ],
