@@ -104,3 +104,17 @@ importing large batches with exotic numeric spellings or many relation lookups.
 
 Follow the [prepared delivery example](../.agents/skills/add-integration/references/retry.md)
 shipped with the starter. See the [executable PostgreSQL example](../packages/work-session-tools/__tests__/background-import-postgres.test.ts).
+
+## Historical events
+
+A source date is a business field until the mapping explicitly names an
+`effectiveStartColumn`. That setting dates each write, including updates.
+Blank dates fall back to `asOf`. A missing mapped column requires remapping.
+A single column may serve both purposes. Direct callers can specify
+`RecordImportRow.effectiveStart` in YYYY-MM-DD format.
+
+Resolve matches, relationship labels, corrections and version guards at the
+row's effective date. Freeze those dates with the reviewed values and targets.
+An unresolved relationship never changes a related record's timeline. Submit
+multiple versions of one record in separate chronological batches. The kernel
+still derives end dates.

@@ -646,6 +646,22 @@ each write); a matching replay of `agentRuns.record` with the previous `runId`
 retains the old revision, while a conflicting payload fails with
 `agent_run_conflict`.
 
+## Historical imports
+
+In the CSV preview, choose **Effective date column** to date each change. The
+same column can also supply an ordinary date field. Leave the selector empty
+when a date is just a fact about the record, such as an original opening date.
+
+For example, set `effectiveStartColumn: "Changed on"` in an `ImportMapping`,
+or supply `effectiveStart` on an individual `RecordImportRow`. This dates
+**both creates and updates**. Blank dates use the import's `asOf` date.
+Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
+
+Matching and relationship resolution use each row's date. Import related
+records first if they were unavailable then. Use separate chronological
+imports for multiple changes to the same record. Check the preview before
+saving. Each submission is atomic and never moves another record's start date.
+
 ## Import size and matching
 
 We recommend 500 source records per submission. Larger imports can

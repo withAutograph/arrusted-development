@@ -1,9 +1,10 @@
 "use client";
 
 import { Button } from "@autograph/components";
-import type {
-  ImportMapping,
-  ImportMappingIssue,
+import {
+  readRowEffectiveStart,
+  type ImportMapping,
+  type ImportMappingIssue,
 } from "@autograph/work-session-tools/import/mapping";
 
 export type LoadedCsvSource = {
@@ -19,6 +20,7 @@ type RowIssue = {
   code: "unresolved_relation" | "ambiguous_relation";
   column: string;
   rawValue: string;
+  effectiveDate?: string;
   /** Original data row number. */
   row: number;
 };
@@ -59,18 +61,34 @@ export function checkRowIssues(
   source: Pick<LoadedCsvSource, "rows" | "rowNumbers">,
   mapping: ImportMapping,
   issues: readonly ImportMappingIssue[],
+  asOf?: string,
 ): ImportCheck {
-  const rowIssues = issues.flatMap(({ code, row, column, fieldId, rawValue }): RowIssue[] => {
-    if (code !== "unresolved_relation" && code !== "ambiguous_relation") return [];
-    if (row === undefined || column === undefined || !fieldId || !rawValue?.trim()) return [];
-    const sourceRow = source.rows[row - 1];
-    const originalRow = source.rowNumbers[row - 1];
-    if (!sourceRow || originalRow === undefined) return [];
-    if (!Object.hasOwn(mapping.columns, column) || mapping.columns[column] !== fieldId) return [];
-    const value = rawValue.trim();
-    if (!Object.hasOwn(sourceRow, column) || sourceRow[column]?.trim() !== value) return [];
-    return [{ code, column, rawValue: value, row: originalRow }];
-  });
+  const rowIssues = issues.flatMap(
+    ({ code, row, column, fieldId, rawValue, effectiveDate }): RowIssue[] => {
+      if (code !== "unresolved_relation" && code !== "ambiguous_relation") return [];
+      if (row === undefined || column === undefined || !fieldId || !rawValue?.trim()) return [];
+      const sourceRow = source.rows[row - 1];
+      const originalRow = source.rowNumbers[row - 1];
+      if (!sourceRow || originalRow === undefined) return [];
+      if (!Object.hasOwn(mapping.columns, column) || mapping.columns[column] !== fieldId) return [];
+      const value = rawValue.trim();
+      if (!Object.hasOwn(sourceRow, column) || sourceRow[column]?.trim() !== value) return [];
+      const resolvedEffectiveDate =
+        effectiveDate ??
+        (mapping.effectiveStartColumn
+          ? (readRowEffectiveStart(sourceRow, mapping.effectiveStartColumn).effectiveStart ?? asOf)
+          : undefined);
+      return [
+        {
+          code,
+          column,
+          rawValue: value,
+          ...(resolvedEffectiveDate ? { effectiveDate: resolvedEffectiveDate } : {}),
+          row: originalRow,
+        },
+      ];
+    },
+  );
   return {
     rowIssues,
     // A missing relationship used as the match key leaves the row identity unknown.
@@ -84,7 +102,7 @@ export function checkRowIssues(
 export function groupRowIssues(rowIssues: readonly RowIssue[]): CorrectionGroup[] {
   const groups = new Map<string, CorrectionGroup>();
   for (const { row, ...issue } of rowIssues) {
-    const key = JSON.stringify([issue.column, issue.rawValue]);
+    const key = JSON.stringify([issue.column, issue.rawValue, issue.effectiveDate ?? null]);
     const group = groups.get(key);
     if (group) group.rows.add(row);
     else groups.set(key, { ...issue, key, rows: new Set([row]) });
@@ -158,15 +176,20 @@ export function ImportCorrections({
         every row listed with it.
       </p>
       <div className="mt-2 flex flex-col gap-2">
-        {groups.map(({ key, code, column, rawValue, rows }) => (
+        {groups.map(({ key, code, column, rawValue, effectiveDate, rows }) => (
           <label className="flex flex-wrap items-center gap-2" key={key}>
             <span className="min-w-0 break-words">
-              {column}: &ldquo;{rawValue}&rdquo; (
+              {column}: &ldquo;{rawValue}&rdquo;
+              {effectiveDate ? ` as of ${effectiveDate}` : ""} (
               {code === "ambiguous_relation" ? "several matches" : "no match"},{" "}
               {rowCount(rows.size)})
             </span>
             <input
-              aria-label={`Correct ${column} value ${rawValue}`}
+              aria-label={
+                effectiveDate
+                  ? `Correct ${column} value ${rawValue} as of ${effectiveDate}`
+                  : `Correct ${column} value ${rawValue}`
+              }
               className="w-56 rounded-[var(--radius-control)] border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 py-1 text-[length:var(--text-caption)] text-[var(--color-text-primary)]"
               disabled={disabled}
               onChange={(event) => onChange(key, event.target.value)}

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { createDataClient, type DataContext } from "@autograph/generated-app-runtime/data";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { mapImportCsv } from "../import/csv";
+import { previewMappedImport } from "../import/server";
 import { applyRecordImport, prepareRecordImport, type RecordImportRow } from "../records";
 import {
   agent,
@@ -20,6 +21,7 @@ beforeAll(async () => {
   app = await install("record-import", false);
 }, 240_000);
 afterAll(stopPostgres, 30_000);
+
 test("member create, CSV preview, apply, dedup/replay, drafts and agent canonical refusal", async () => {
   const context = human(app);
   const data = createDataClient(app.definition, context) as unknown as {
@@ -687,3 +689,80 @@ test("batches 500 numeric is_unique matchBy updates and enforces SQL guards", as
     ),
   ).rejects.toThrow(/duplicate Serial value in this file\./);
 }, 120_000);
+
+test("a mapped mixed-date import resolves historical keys and commits atomically with a frozen retry", async () => {
+  const context = human(app);
+  const historicalDate = "2027-02-01";
+  const asOf = "2027-04-01";
+  const originalCode = randomUUID();
+  const currentCode = randomUUID();
+  const newCode = randomUUID();
+  const seed = {
+    model: "item",
+    asOf: "2027-01-01",
+    requestId: randomUUID(),
+    rows: [{ values: { code: originalCode, owner: "Historical", score: "1" } }],
+  };
+  await applyRecordImport(app.definition, context, seed);
+  const recordId = prepareRecordImport(app.definition, seed).writes[0]!.new_record_id!;
+  const update = async (date: string, values: Record<string, string>) => {
+    const preview = await applyRecordImport(
+      app.definition,
+      context,
+      {
+        ...seed,
+        asOf: date,
+        requestId: randomUUID(),
+        rows: [{ recordId, values }],
+      },
+      { preview: true },
+    );
+    await applyRecordImport(app.definition, context, preview.input);
+  };
+  await update("2027-03-01", { code: currentCode, score: "3" });
+
+  const previewMapped = async (code: string) => {
+    const result = await previewMappedImport(app.definition, context, {
+      mapping: {
+        model: "item",
+        columns: { Code: "code", Owner: "owner", Score: "score" },
+        matchBy: "code",
+        effectiveStartColumn: "Event date",
+      },
+      asOf,
+      rows: [
+        { Code: code, Owner: "New", Score: "4", "Event date": "" },
+        { Code: originalCode, Score: "2", "Event date": historicalDate },
+      ],
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.transform.issues));
+    return result.preview;
+  };
+  await expect(previewMapped(currentCode)).rejects.toThrow(
+    /duplicate Code.*separate chronological batches/,
+  );
+  const stale = await previewMapped(newCode);
+  expect(stale.input.rows[1]).toMatchObject({ recordId, effectiveStart: historicalDate });
+  const save = ({ input, schemaRevisionId }: typeof stale) =>
+    applyRecordImport(app.definition, context, input, { schemaRevisionId });
+
+  await update(historicalDate, { score: "5" });
+  await expect(save(stale)).rejects.toMatchObject({ envelope: { code: "version_conflict" } });
+  const data = createDataClient(app.definition, context) as unknown as {
+    item: { list(input: unknown): Promise<Record<string, unknown>[]> };
+  };
+  const list = (date: string, code: string) =>
+    data.item.list({
+      asOf: date,
+      select: ["score"],
+      where: [{ field: "code", op: "eq", value: code }],
+    });
+  expect(await list(asOf, newCode)).toEqual([]);
+  const fresh = await previewMapped(newCode);
+  const saved = await save(fresh);
+  expect(await save(fresh)).toEqual(saved);
+  expect(await list(historicalDate, originalCode)).toMatchObject([{ score: "2" }]);
+  expect(await list(asOf, currentCode)).toMatchObject([{ score: "3" }]);
+  expect(await list(historicalDate, newCode)).toEqual([]);
+  expect(await list(asOf, newCode)).toMatchObject([{ score: "4" }]);
+});

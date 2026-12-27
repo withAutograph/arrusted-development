@@ -6,7 +6,7 @@ import type {
   DataModel,
 } from "@autograph/generated-app-runtime/data";
 import type { FieldValue, RowVersionWrite } from "../contracts/index";
-import { ImportRowError } from "./import/mapping";
+import { ImportRowError, isValidIsoDate } from "./import/mapping";
 import { batchMatchKey, readExactMatches, readUniqueMatches } from "./import/matches";
 import { createLabelIndex, encodeCell, WorkSessionToolInputError } from "./labels";
 
@@ -38,6 +38,8 @@ export class ImportVersionUnavailable extends WorkSessionToolInputError {}
 
 export type RecordImportRow = {
   values: Record<string, unknown>;
+  /** An explicit effective date (YYYY-MM-DD). An omitted date uses the import's asOf. */
+  effectiveStart?: string;
   recordId?: string;
   /** Required when saving an update. Preview fills this from the effective-date version. */
   ifVersion?: string;
@@ -105,16 +107,19 @@ function assertRecordImportByteLimit(payload: RecordImport) {
     throw new WorkSessionToolInputError("Import exceeds 768 KiB.");
 }
 
+function duplicateDateHint(previous: string, current: string): string {
+  return previous === current
+    ? ""
+    : " Import multiple dates for the same record in separate chronological batches.";
+}
+
 /** Prepare ordinary kernel writes; neither this helper nor an MCP proposal grants write authority. */
 export function prepareRecordImport(definition: DataDefinition, input: RecordImport) {
   if (
     !input ||
     typeof input !== "object" ||
     typeof input.model !== "string" ||
-    typeof input.asOf !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(input.asOf) ||
-    !Number.isFinite(Date.parse(input.asOf)) ||
-    new Date(input.asOf).toISOString().slice(0, 10) !== input.asOf ||
+    !isValidIsoDate(input.asOf) ||
     typeof input.requestId !== "string" ||
     !/^[a-zA-Z0-9-]{16,128}$/.test(input.requestId) ||
     !Array.isArray(input.rows) ||
@@ -138,8 +143,8 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         `Field ${String(matchField.label ?? matchField.name)} is not an editable is_unique field and cannot be used for import matching.`,
       );
   }
-  const seenMatchValues = new Set<string>();
-  const seenRecordIds = new Set<string>();
+  const seenMatchValues = new Map<string, string>();
+  const seenRecordIds = new Map<string, string>();
   const normalizedRows: RecordImportRow[] = [];
   const draft: WorkspaceDraft = {
     revision: 0,
@@ -150,16 +155,20 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         throw new WorkSessionToolInputError(
           `Row ${index + 1}: externalKey has been retired; use matchBy with an is_unique field instead.`,
         );
+      if (row.effectiveStart !== undefined && !isValidIsoDate(row.effectiveStart))
+        throw new ImportRowError(index + 1, "enter an effective date in YYYY-MM-DD format.");
+      const effectiveStart = row.effectiveStart ?? input.asOf;
       let resolvedRecordId: string | undefined;
       if (row.recordId !== undefined) {
         if (typeof row.recordId !== "string" || !uuidPattern.test(row.recordId))
           throw new WorkSessionToolInputError(`Row ${index + 1}: invalid recordId.`);
         const lower = row.recordId.toLowerCase();
-        if (seenRecordIds.has(lower))
+        const previous = seenRecordIds.get(lower);
+        if (previous !== undefined)
           throw new WorkSessionToolInputError(
-            `Row ${index + 1}: duplicate recordId in this import.`,
+            `Row ${index + 1}: duplicate recordId in this import.${duplicateDateHint(previous, effectiveStart)}`,
           );
-        seenRecordIds.add(lower);
+        seenRecordIds.set(lower, effectiveStart);
         resolvedRecordId = lower;
       }
       if (
@@ -174,6 +183,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
       const touched = new Set<string>();
       const normalized: RecordImportRow = {
         values: {},
+        ...(row.effectiveStart === undefined ? {} : { effectiveStart }),
         ...(row.ifVersion === undefined ? {} : { ifVersion: row.ifVersion.toLowerCase() }),
         ...(resolvedRecordId === undefined ? {} : { recordId: resolvedRecordId }),
       };
@@ -216,12 +226,13 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         if (Object.hasOwn(values, matchField.id)) {
           const filterVal = matchFilterValue(matchField, values[matchField.id]);
           const key = batchMatchKey(matchField.type, filterVal) ?? JSON.stringify(filterVal);
-          if (seenMatchValues.has(key))
+          const previous = seenMatchValues.get(key);
+          if (previous !== undefined)
             throw new ImportRowError(
               index + 1,
-              `duplicate ${String(matchField.label ?? matchField.name)} value in this file.`,
+              `duplicate ${String(matchField.label ?? matchField.name)} value in this file.${duplicateDateHint(previous, effectiveStart)}`,
             );
-          seenMatchValues.add(key);
+          seenMatchValues.set(key, effectiveStart);
         }
       } else if (resolvedRecordId === undefined) {
         assertRequiredFieldsForCreate(model, values, index + 1);
@@ -237,7 +248,7 @@ export function prepareRecordImport(definition: DataDefinition, input: RecordImp
         modelId: model.id,
         recordId: `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`,
         operation: "create",
-        effectiveStart: input.asOf,
+        effectiveStart,
         values,
         clearFields,
       };
@@ -307,34 +318,41 @@ export async function applyRecordImport(
     const schemaRevisionId = options.schemaRevisionId ?? String(active.schema_revision_id);
     let writes = preparedWrites;
     const resolvedRows = preparedInput.rows.map((row) => ({ ...row }));
-    const query = {
+    const queryAt = (asOf: string) => ({
       kind: "list",
       schema_version: definition.schemaVersion,
       model_id: model.id,
-      as_of: input.asOf,
-    };
+      as_of: asOf,
+    });
     const canBatchMatch =
       matchField !== undefined &&
       (matchField.type === "text" || matchField.type === "number") &&
       !matchField.aliasOf;
     if (needsMatchLookup && matchField !== undefined) {
-      const batchKeys: string[] = [];
+      const batchKeysByDate = new Map<string, string[]>();
       if (canBatchMatch) {
         for (const write of preparedWrites) {
           if (write.record_key) continue;
           const key = matchFilterValue(matchField, write.values?.[matchField.id]);
-          if (typeof key === "string") batchKeys.push(key);
+          if (typeof key !== "string") continue;
+          const keys = batchKeysByDate.get(write.effective_start);
+          if (keys) keys.push(key);
+          else batchKeysByDate.set(write.effective_start, [key]);
         }
       }
-      const batched = canBatchMatch
-        ? await readUniqueMatches(
+      const matchesByDate = new Map<string, Map<string, string[]>>();
+      for (const [date, keys] of batchKeysByDate) {
+        matchesByDate.set(
+          date,
+          await readUniqueMatches(
             db,
-            query,
+            queryAt(date),
             matchField.id,
-            batchKeys,
+            keys,
             matchField.type as "text" | "number",
-          )
-        : undefined;
+          ),
+        );
+      }
       const resolved = [];
       for (let index = 0; index < preparedWrites.length; index++) {
         const write = preparedWrites[index]!;
@@ -345,8 +363,10 @@ export async function applyRecordImport(
         const filterVal = matchFilterValue(matchField, write.values?.[matchField.id]);
         const canonical = canBatchMatch ? batchMatchKey(matchField.type, filterVal) : null;
         const matches =
-          (canonical !== null ? batched?.get(canonical) : undefined) ??
-          (await readExactMatches(db, query, matchField.id, filterVal));
+          (canonical !== null
+            ? matchesByDate.get(write.effective_start)?.get(canonical)
+            : undefined) ??
+          (await readExactMatches(db, queryAt(write.effective_start), matchField.id, filterVal));
         if (matches.length > 1)
           throw new ImportRowError(
             index + 1,
@@ -374,30 +394,37 @@ export async function applyRecordImport(
     }
     // Catch duplicate resolved record IDs across spellings (e.g. "1e2" vs "100")
     // or explicit recordId + matchBy targeting the same record.
-    const seenResolvedIds = new Set<string>();
-    for (let index = 0; index < resolvedRows.length; index++) {
-      const id = resolvedRows[index]!.recordId?.toLowerCase();
+    const seenResolvedIds = new Map<string, string>();
+    for (let index = 0; index < writes.length; index++) {
+      const write = writes[index]!;
+      const key = write.record_key;
+      // A matched create retry retains new_record_id for its original receipt.
+      const id = (key?.type === "record_id" ? key.value : write.new_record_id)?.toLowerCase();
       if (!id) continue;
-      if (seenResolvedIds.has(id)) {
+      const date = write.effective_start;
+      const previous = seenResolvedIds.get(id);
+      if (previous !== undefined) {
         throw new ImportRowError(
           index + 1,
           `duplicate ${
             matchField ? `${String(matchField.label ?? matchField.name)} value` : "record"
-          } in this file.`,
+          } in this file.${duplicateDateHint(previous, date)}`,
         );
       }
-      seenResolvedIds.add(id);
+      seenResolvedIds.set(id, date);
     }
     // Match first. A narrower $version grant must not hide an update and
     // turn it into a create. Read the key with its version so a rename during
     // preview cannot pair an old key with a new version.
     if (options.preview) {
       const pending = resolvedRows.flatMap((row, index) =>
-        row.recordId && !row.ifVersion ? [{ id: row.recordId, index }] : [],
+        row.recordId && !row.ifVersion
+          ? [{ id: row.recordId, index, date: writes[index]!.effective_start }]
+          : [],
       );
-      const readVersionExact = async (item: { id: string; index: number }, field: DataField) => {
+      const readVersionExact = async (item: (typeof pending)[number], field: DataField) => {
         const versions = (await db.call("kernel_data_query", {
-          ...query,
+          ...queryAt(item.date),
           where: [
             { field: "$id", op: "in", value: [item.id] },
             {
@@ -417,15 +444,16 @@ export async function applyRecordImport(
         resolvedRows[item.index]!.ifVersion = row.version_id;
         writes[item.index]!.expected_version_id = row.version_id;
       };
-      const readVersionPage = async (batch: typeof pending, field?: DataField) => {
+      const readVersionPage = async (date: string, batch: typeof pending, field?: DataField) => {
         const versions = (await db.call("kernel_data_query", {
-          ...query,
+          ...queryAt(date),
           where: [{ field: "$id", op: "in", value: batch.map(({ id }) => id) }],
           select: ["$id", "$version", ...(field ? [field.id] : [])],
           limit: batch.length,
         })) as { record_id: string; version_id?: string; values?: Record<string, FieldValue> }[];
         const byId = new Map(versions.map((row) => [row.record_id, row]));
-        for (const { id, index } of batch) {
+        for (const item of batch) {
+          const { id, index } = item;
           const row = byId.get(id);
           if (!row?.version_id || !uuidPattern.test(row.version_id))
             throw new ImportVersionUnavailable(
@@ -440,7 +468,7 @@ export async function applyRecordImport(
                 ? batchMatchKey(field.type, actualCell.value)
                 : null;
             if (actualKey === null && actualCell?.type === "number") {
-              await readVersionExact({ id, index }, field);
+              await readVersionExact(item, field);
               continue;
             }
             if (actualKey === null || expectedKey === null || actualKey !== expectedKey)
@@ -455,8 +483,15 @@ export async function applyRecordImport(
       // The kernel accepts at most 100 IDs per read. Only reads are paged.
       const readVersions = async (rows: typeof pending, field?: DataField) => {
         const pageSize = 100;
-        for (let start = 0; start < rows.length; start += pageSize)
-          await readVersionPage(rows.slice(start, start + pageSize), field);
+        const rowsByDate = new Map<string, typeof pending>();
+        for (const row of rows) {
+          const group = rowsByDate.get(row.date);
+          if (group) group.push(row);
+          else rowsByDate.set(row.date, [row]);
+        }
+        for (const [date, group] of rowsByDate)
+          for (let start = 0; start < group.length; start += pageSize)
+            await readVersionPage(date, group.slice(start, start + pageSize), field);
       };
       await readVersions(pending.filter(({ index }) => preparedInput.rows[index]!.recordId));
       const matched = pending.filter(({ index }) => !preparedInput.rows[index]!.recordId);

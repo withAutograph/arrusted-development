@@ -236,12 +236,14 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
     };
     const existingId = "00000000-0000-4000-8000-000000000099";
     const exoticId = "00000000-0000-4000-8000-000000000098";
+    const historicalDate = "2026-10-03";
     const fake = fakeContext(({ operation, input: callInput }) => {
       if (operation === "kernel_read_active_schema_revision") return { schema_revision_id: "12" };
       if (operation !== "kernel_data_query") return { id: 42 };
       const where = callInput.where as { field: string; op: string; value: unknown }[];
       if ((callInput.select as string[]).includes("$version")) {
         if (where.length === 1 && where[0]?.field === "$id") {
+          expect(callInput.as_of).toBe(input.asOf);
           return [
             {
               record_id: existingId,
@@ -250,6 +252,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
             },
           ];
         }
+        expect(callInput.as_of).toBe(historicalDate);
         return [{ record_id: exoticId, version_id: version }];
       }
       if (where[0]?.op === "in") {
@@ -257,6 +260,7 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         return [{ record_id: existingId, values: { score: { type: "number", value: "12.00" } } }];
       }
       expect(where).toEqual([{ field: "score", op: "eq", value: "1e2" }]);
+      expect(callInput.as_of).toBe(historicalDate);
       return [{ record_id: exoticId }];
     });
     const result = await applyRecordImport(
@@ -268,13 +272,17 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         rows: [
           { values: { score: "+012.0" } },
           { values: { score: "21", owner: "New" } },
-          { values: { score: "1e2" } },
+          { values: { score: "1e2" }, effectiveStart: historicalDate },
         ],
       },
       { preview: true },
     );
     expect(fake.calls.filter(({ operation }) => operation === "kernel_data_query")).toHaveLength(4);
     expect(result.input.rows.map((row) => row.recordId)).toEqual([existingId, undefined, exoticId]);
+    expect(result.input.rows[2]).toMatchObject({
+      effectiveStart: historicalDate,
+      ifVersion: version,
+    });
 
     // Stored exotic numeric spelling triggers readVersionExact fallback.
     const storedExoticFake = fakeContext(({ operation, input: callInput }) => {
@@ -330,11 +338,14 @@ describe("record entry and mapped CSV use the ordinary write contract", () => {
         {
           ...input,
           matchBy: "score",
-          rows: [{ values: { score: "1e2" } }, { values: { score: "100" } }],
+          rows: [
+            { values: { score: "1e2" }, effectiveStart: historicalDate },
+            { values: { score: "100" } },
+          ],
         },
         { preview: true },
       ),
-    ).rejects.toThrow(/duplicate Score value in this file\./);
+    ).rejects.toThrow(/duplicate Score value in this file\. Import multiple dates/);
   });
 
   test("normalizes plain decimals, rejects duplicate numeric keys, and checks preview 768 KiB limit after enrichment", async () => {
