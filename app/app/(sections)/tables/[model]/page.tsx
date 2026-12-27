@@ -32,7 +32,7 @@ async function Table({ params, searchParams }: Props) {
     authorization_policy?.grants,
   );
   return (
-    <main className="page">
+    <main key={asOf} className="page">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1>{tableLabel(model)}</h1>
         <NewSession title={tableLabel(model)} models={[model.id]} asOf={asOf} />

@@ -158,12 +158,18 @@ test("computed fields use kernel authorization independently of the stored field
       ];
     return [row];
   });
-  const read = exploreReader({ ...definition, models: [extended] }, context, [viewer]);
+  const schema = { ...definition, models: [extended] };
+  const read = exploreReader(schema, context, [viewer]);
   const [record] = await read(extended, asOf, { id: recordId });
   expect(record?.values).toEqual({ id: recordId, owner: "Elm", customSummary: "Elm" });
   expect(calls).toHaveLength(3);
   await read(extended, asOf, { query: "" });
   expect(calls).toHaveLength(4);
+  const preview = await tablePreview(schema, context, extended, asOf, [viewer]);
+  expect(preview.fields.map((field) => field.name)).toEqual(["owner", "customSummary"]);
+  expect(preview.rows[0]?.values).toEqual(record?.values);
+  const denied = await tablePreview(schema, context, extended, asOf, []);
+  expect(denied.rows).toEqual([]);
 });
 
 test("a record visible by ID alone stays available when opened without showing protected fields", async () => {

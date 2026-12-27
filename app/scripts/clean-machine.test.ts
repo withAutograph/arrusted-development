@@ -944,6 +944,15 @@ async function verifyFirstRun(
     await page.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
     await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
     const ownerTableUrl = page.url();
+    await page.goto(origin + "/tables/note?date=2000-01-01");
+    await openNoteEntry(page);
+    expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(
+      "2000-01-01",
+    );
+    await page.getByRole("link", { name: "Today", exact: true }).click();
+    await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
+    await openNoteEntry(page);
+    expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(day);
     await page.goto(origin + "/tables/note?date=2026-02-31");
     await page.getByRole("alert").filter({ hasText: "Invalid date." }).waitFor();
     await button("View today").click();

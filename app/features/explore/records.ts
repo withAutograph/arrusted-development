@@ -31,7 +31,7 @@ function projections(
     if (selected.length || grant.read_fields?.includes("$id"))
       selections.set(JSON.stringify(selected.map((field) => field.id)), selected);
   }
-  if (!detail) return [...selections.values()];
+  if (!detail || !selections.size) return [...selections.values()];
   // Derived IDs cannot appear in read_fields. Let the kernel check each
   // expression's inputs without hiding stored fields when one is restricted.
   const derived = fields.filter((field) => field.storage === "custom" && field.expression != null);
@@ -68,7 +68,7 @@ export function exploreReader(
           throw error;
       }
     }
-    const selections = projections(model, grants, "id" in filter);
+    const selections = projections(model, grants, !("query" in filter));
     if ("preview" in filter) {
       // Different grants may cover different rows. Pick one page, then read
       // every allowed column set for those same IDs within the snapshot.
