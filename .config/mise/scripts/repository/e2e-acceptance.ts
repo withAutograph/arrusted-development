@@ -538,7 +538,7 @@ export function installAcceptanceCustomSection(appDir: string, scenario: Accepta
   const layoutPath = path.join(appDir, "app/workspace/section-shell.tsx");
   const layout = readFileSync(layoutPath, "utf8");
   const { customSectionRoute, customSectionLabel, customSectionPageTsx } = scenario;
-  const link = `<Link href="/${customSectionRoute}">${customSectionLabel}</Link>`;
+  const link = `<SectionLink href="/${customSectionRoute}">${customSectionLabel}</SectionLink>`;
   const updatedLayout = layout.replace(
     /(<nav aria-label="Main">[\s\S]*?)(\n([ \t]*)<\/nav>)/u,
     (_match, nav, closing, indent) => `${nav}\n${indent}  ${link}${closing}`,

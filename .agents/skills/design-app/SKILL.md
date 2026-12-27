@@ -23,7 +23,7 @@ There is one Next.js app at the app root (`app/` inside the monorepo). Run comma
 - `schema/app.cue`: the tables (models). Each table appears in the searchable
   Tables directory and gets a preview and Canvas entry point at `/tables/<model>`.
 - `app/(sections)/`: signed-in pages. A custom section is a folder here (the example is `overview/page.tsx`) plus a
-  `<Link>` added by hand in `app/workspace/section-shell.tsx`.
+  `<SectionLink>` added by hand in `app/workspace/section-shell.tsx`.
 - `features/<section>/`: the section's code outside the page. The starter
   table pages use the schema-driven entry panel and server actions in
   `features/records/`.
