@@ -273,12 +273,16 @@ describe("arrusted/import mapping engine", () => {
 describe("arrusted/import/server previewMappedImport", () => {
   it("resolves non-UUID text relations via targeted eq (limit: 2) queries and reports missing/ambiguous values", async () => {
     const acmeUuid = "11111111-1111-4111-8111-111111111111";
+    const previousAcmeUuid = "44444444-4444-4444-8444-444444444444";
+    const historicalDate = "2025-07-12";
     const authorize = vi.fn(async () => {});
     const dbCall = vi.fn(async (op: string, payload: Record<string, unknown>) => {
       if (op === "kernel_data_query" && payload.model_id === "company") {
         expect(payload.limit).toBe(2);
         const val = (payload.where as { value: string }[])[0]?.value;
-        if (val === "Acme Corp") return [{ record_id: acmeUuid }];
+        if (val === "Acme Corp") {
+          return [{ record_id: payload.as_of === historicalDate ? previousAcmeUuid : acmeUuid }];
+        }
         if (val === "Duplicate Inc") {
           return [
             { record_id: "22222222-2222-4222-8222-222222222222" },
@@ -348,6 +352,65 @@ describe("arrusted/import/server previewMappedImport", () => {
         'no visible record with Name = "Missing Co"',
       );
     }
+
+    const asOf = "2026-12-17";
+    const dateMapping: ImportMapping = {
+      model: "contact",
+      columns: { Name: "full_name", Email: "email", Company: "company" },
+      relationLookup: { company: "name" },
+      effectiveStartColumn: "Effective",
+    };
+    const dateInput = {
+      mapping: dateMapping,
+      asOf,
+      rows: [
+        {
+          Name: "Ada",
+          Email: "ada@acme.io",
+          Company: "Acme Corp",
+          Effective: ` ${historicalDate} `,
+        },
+        { Name: "Grace", Email: "grace@acme.io", Company: "Acme Corp", Effective: "" },
+      ],
+    };
+    const dated = await previewMappedImport(testDefinition, context, dateInput);
+    expect(dated).toMatchObject({
+      ok: true,
+      preview: {
+        input: {
+          rows: [
+            { values: { company: previousAcmeUuid }, effectiveStart: historicalDate },
+            { values: { company: acmeUuid } },
+          ],
+        },
+      },
+      resolvedLabelsByDate: {
+        [historicalDate]: { company: { [previousAcmeUuid]: "Acme Corp" } },
+        [asOf]: { company: { [acmeUuid]: "Acme Corp" } },
+      },
+    });
+    // A date error skips relation resolution. Do not then report the match field as empty.
+    const byCompany = {
+      ...contactModel,
+      fields: contactModel.fields.map((field) =>
+        field.id === "company" ? { ...field, is_unique: true } : field,
+      ),
+    };
+    const invalid = await previewMappedImport(
+      { ...testDefinition, models: [companyModel, byCompany] },
+      context,
+      {
+        ...dateInput,
+        mapping: { ...dateMapping, matchBy: "company" },
+        rows: [{ ...dateInput.rows[0]!, Effective: "2026-02-29" }],
+      },
+    );
+    expect(invalid).toMatchObject({
+      ok: false,
+      transform: {
+        issues: [{ code: "invalid_effective_start", row: 1, fieldId: "$effectiveStart" }],
+      },
+    });
   });
 
   it("rejects a match key shared by a ready row and a row with a missing relation", async () => {
@@ -501,11 +564,12 @@ describe("arrusted/import/server previewMappedImport", () => {
     const imported = await importRecords(testDefinition, context, {
       table: "contact",
       source: "stripe_customers",
-      records: [{ Name: "Ada", Email: "ada@acme.io", IgnoredMeta: "x" }],
+      records: [{ Name: "Ada", Email: "ada@acme.io", IgnoredMeta: "x", Date: "2026-08-11" }],
       mapping: {
         model: "contact",
         columns: { Name: "full_name", Email: "email", IgnoredMeta: "" },
         matchBy: "email",
+        effectiveStartColumn: "Date",
       },
       asOf: "2026-12-17",
       requestId: explicitReqId,
@@ -521,6 +585,23 @@ describe("arrusted/import/server previewMappedImport", () => {
     });
 
     dbCall.mockClear();
+    const invalidDate = await importRecords(testDefinition, context, {
+      table: "contact",
+      source: "stripe_customers",
+      records: [{ Name: "Ada", Email: "ada@acme.io", Date: "private-invalid-date" }],
+      mapping: {
+        model: "contact",
+        columns: { Name: "full_name", Email: "email" },
+        effectiveStartColumn: "Date",
+      },
+    });
+    expect(invalidDate).toMatchObject({
+      status: "needs_mapping",
+      issues: [{ code: "invalid_effective_start", row: 1, column: "Date" }],
+      rowNumbers: [1],
+    });
+    expect(JSON.stringify(invalidDate)).not.toContain("private-invalid-date");
+    expect(dbCall).not.toHaveBeenCalled();
     // A late new column identifies the affected row without disclosing any cells.
     const twelveRows = [
       ...Array.from({ length: 11 }, (_, idx) => ({

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RecordEntry } from "./record-entry";
 import { definition } from "../../../packages/work-session-tools/__tests__/fixture";
@@ -128,6 +128,33 @@ test("CSV column mapping previews mapped fields and optional is_unique matchBy w
   });
   expect(mocks.save).not.toHaveBeenCalled();
 });
+test("pasted proposal preview shows the effective date of each row when a row overrides it", async () => {
+  open();
+  fireEvent.change(screen.getByLabelText("Entry method"), { target: { value: "proposal" } });
+  fireEvent.change(screen.getByLabelText("Proposal JSON from Claude"), {
+    target: {
+      value: JSON.stringify({
+        model: "item",
+        asOf: "2026-10-01",
+        requestId: "01234567-0123-4012-8012-012345678901",
+        rows: [
+          { values: { owner: "Jane" }, effectiveStart: "2026-10-03" },
+          { values: { owner: "Alex" } },
+        ],
+      }),
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+
+  const preview = within(await screen.findByRole("region", { name: "Import preview" }));
+  expect(preview.getByRole("heading").textContent).toBe("Review 2 rows");
+  expect(preview.getByRole("columnheader", { name: "Effective date" })).toBeTruthy();
+  const jane = within(preview.getByRole("row", { name: /Jane/ }));
+  const alex = within(preview.getByRole("row", { name: /Alex/ }));
+  expect(jane.getByRole("cell", { name: "2026-10-03" })).toBeTruthy();
+  expect(alex.getByRole("cell", { name: "2026-10-01" })).toBeTruthy();
+});
+
 test("a rejected retry keeps the Claude proposal locked until the same draft save succeeds", async () => {
   open();
   fireEvent.change(screen.getByLabelText("Entry method"), { target: { value: "proposal" } });
