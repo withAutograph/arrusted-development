@@ -10,9 +10,9 @@ use kernel::{
     ApplyMode, ChangeType, ChangeTypeId, CustomFieldDefinition, CustomFieldDefinitionId,
     CustomFieldType, CustomerId, EntityExtensionCapabilities, EnumOption, EnumOptionId, Field,
     FieldId, FieldType, FieldValue, ManyRelationDefinition, Model, ModelId, ModelKind,
-    MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey, RowVersionWrite, Schema,
-    SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy, SchemaVersion,
-    ValidationError,
+    ModelTemporal, MoneyRatePeriod as KernelMoneyRatePeriod, MoneyRateValue, RecordKey,
+    RowVersionWrite, Schema, SchemaElementLifecycle, SchemaElementOrigin, SchemaManagementPolicy,
+    SchemaVersion, ValidationError,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -125,6 +125,8 @@ pub struct ModelManifest {
     pub aliases: Vec<String>,
     pub kind: ManifestModelKind,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporal: Option<ModelTemporal>,
     #[serde(default)]
     pub display_field_id: Option<String>,
     #[serde(default)]
@@ -3405,6 +3407,7 @@ fn compile_model(model: &ModelManifest) -> Model {
             ManifestModelKind::Lookup => ModelKind::Lookup,
         },
         label: model.label.clone(),
+        temporal: model.temporal,
         display_field_id: model
             .display_field_id
             .as_deref()

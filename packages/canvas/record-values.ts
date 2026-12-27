@@ -141,6 +141,7 @@ export function gridSchema(
     models: definition.models.map((model) => ({
       id: model.id,
       kind: "entity",
+      ...(model.temporal ? { temporal: model.temporal } : {}),
       label: modelLabel(model),
       fields: fields(model)
         .filter((field) => !field.aliasOf)

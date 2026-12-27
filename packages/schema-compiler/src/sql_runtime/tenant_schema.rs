@@ -255,6 +255,8 @@ as $kernel$
         with ordinality as relation_item(value, ordinality)
     ), '[]'::jsonb)
   )
+  || case when model_value->>'temporal' = 'timeless'
+    then jsonb_build_object('temporal', 'timeless') else '{}'::jsonb end
   -- App-declared composite unique sets survive tenant revisions unchanged;
   -- like the compiled schema, an empty list stays absent.
   || case

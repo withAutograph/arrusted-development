@@ -85,6 +85,15 @@ Store a one-off amount as a `number` with a separate `iso_currency` field, as ab
 
 > **Note on `authorization:`:** Single-team workspace access works out of the box without declaring `authorization:`. When you declare an `authorization:` block, DB/API reads, writes, Drafts, Revert, `change_set_diff`, `recent_activity`, Canvas Save/Review, and `agent_run` recording all enforce policy grants. Every write, draft management, approve, and revert operation enforces **`write ⊆ read`** (callers must hold `read` grants on `$id` plus every written or changed field — and on all non-null predecessor fields for `delete` — in addition to CRUD write grants), and `$historyActorId` / `$historyNotes` on `'history'` grants gate change-set and thread metadata. *Upgrading from `0.2`:* ensure every write-capable role includes `$id` and all written fields in `read_fields` (plus all readable fields needed for `delete`) before running `arrusted compile && arrusted migrate`.
 
+By default, records have effective dates. For reference data that should always
+show its current value, add `temporal: "timeless"` to the model when you define it.
+A category entered today can then be linked from an older entry. Renaming it
+changes the label even on past reports. Use a dated model if you need the
+label that was in effect at the time. Drafts, publication history and Revert
+work in both modes. Put a link between dated and timeless records on the
+dated side. A timeless record cannot point to a target that only exists
+from a later date. You cannot change the mode of an existing model in place.
+
 ### 2. Compile and migrate
 
 Choose your sign-in path before the first migration, and give each app its own database. App-managed identity requires that database to be empty. With either path, migration refuses to change the installed `app_id` or `customer_id`. Several frontends can share one database only when they share the same schema and IDs. With Better Auth, each frontend then needs its own `AUTH_SCHEMA` and restricted login.

@@ -1184,6 +1184,17 @@ fn new_required_fields_are_refused_but_existing_fields_can_be_required() {
 }
 
 #[test]
+fn persisted_model_time_semantics_are_immutable() {
+    let dated = compiled_schema();
+    let mut timeless = dated.clone();
+    timeless.schema.models[0].temporal = Some(kernel::ModelTemporal::Timeless);
+    for (before, after) in [(&dated, &timeless), (&timeless, &dated)] {
+        let error = compile_sql_materialization_plan(Some(before), after).unwrap_err();
+        assert_eq!(error.code, "model_temporal_change_refused");
+    }
+}
+
+#[test]
 fn persisted_model_storage_kind_is_immutable() {
     let previous = compiled_schema();
     let mut next = previous.clone();

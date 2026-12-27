@@ -3,6 +3,7 @@ use super::RuntimeSqlFunction;
 pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
     vec![
         function("kernel_apply_identifier(text)", IDENTIFIER_SQL),
+        function("kernel_apply_model_dates(jsonb,jsonb)", MODEL_DATES_SQL),
         function(
             "kernel_apply_normalize_lookup_label(text)",
             super::lookups::LOOKUP_NORMALIZE_LABEL,
@@ -802,6 +803,25 @@ begin
     policy, app, customer, active_schema, target_model_id, target_record_id, as_of
   );
 end;
+$kernel_apply$;
+"#;
+
+// A single effective day reuses the ordinary same-day write, approval and
+// revert ordering. Publication order still records each distinct change.
+const MODEL_DATES_SQL: &str = r#"
+create or replace function kernel_apply_model_dates(writes jsonb, schema_value jsonb)
+returns jsonb language sql immutable security invoker set search_path from current
+as $kernel_apply$
+  with timeless as (
+    select value->>'id' as id from jsonb_array_elements(schema_value->'models')
+    where value->>'temporal' = 'timeless'
+  )
+  select case when exists (select 1 from timeless) then (
+    select jsonb_agg(case when value->>'model_id' in (select id from timeless)
+        then jsonb_set(value, '{effective_start}', '"0001-01-01"'::jsonb)
+        else value end order by ordinal)
+    from jsonb_array_elements(writes) with ordinality item(value, ordinal)
+  ) else writes end
 $kernel_apply$;
 "#;
 
@@ -2537,7 +2557,6 @@ begin
   change_type_id := request->>'change_type_id';
   request_mode := request->>'mode';
   writes := request->'writes';
-  original_writes := writes;
   if request ? 'schema_revision_id' and request->'schema_revision_id' <> 'null'::jsonb then
     begin supplied_revision := (request->>'schema_revision_id')::bigint;
     exception when others then
@@ -2740,6 +2759,12 @@ begin
       and change_set.customer_id = apply_runtime.customer_id
       and change_set.idempotency_key = apply_runtime.idempotency_key;
     if found then
+      -- A policy-less replay can precede the active-schema lookup. Compare
+      -- against the same time semantics under which its receipt was issued.
+      select kernel_apply_model_dates(writes, r.schema) into writes
+        from schema_revision r where r.id = existing.schema_revision_id
+          and r.app_id = apply_runtime.app_id and r.customer_id = apply_runtime.customer_id;
+      request := jsonb_set(request, '{writes}', writes);
       fingerprint_payload := jsonb_build_object(
         'app_id', app_id, 'customer_id', customer_id,
         'schema_revision_id', coalesce(supplied_revision, existing.schema_revision_id),
@@ -2872,8 +2897,12 @@ begin
     where value->>'id' = change_type_id;
   end if;
 
+  -- Expand with the submitted dates first. A timeless source must never
+  -- pass its storage marker to a newly created, ordinarily dated target.
   request := kernel_apply_prepare_lookup_or_create(request,active_schema);
-  writes := request->'writes';
+  original_writes := kernel_apply_model_dates(writes, active_schema);
+  writes := case when request->'writes' = writes then original_writes
+                 else kernel_apply_model_dates(request->'writes', active_schema) end;
 
   validation_issues := kernel_apply_validation_issues(request,active_schema);
   if jsonb_array_length(validation_issues) > 0 then
