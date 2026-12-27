@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { canvas, definition, tableLabel } from "../../data/canvas";
+import { canvas } from "../../data/canvas";
+import { definition, tableLabel } from "../../data/context";
 
 async function Overview() {
   const sessions = await canvas.sessions.list();

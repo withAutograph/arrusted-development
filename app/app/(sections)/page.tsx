@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { canvas, definition, tableLabel } from "../data/canvas";
+import { canvas } from "../data/canvas";
+import { definition, tableLabel } from "../data/context";
 import { NewSession } from "../workspace/new-session";
 import { TableDirectory } from "./table-directory";
 async function Sessions() {

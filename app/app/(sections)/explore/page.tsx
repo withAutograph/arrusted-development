@@ -16,7 +16,7 @@ import {
   linkedRecords,
   recordEvents,
 } from "../../../features/explore/navigation";
-import { definition, publishedContext, tableLabel } from "../../data/canvas";
+import { definition, publishedContext, tableLabel } from "../../data/context";
 
 const schema: DataDefinition = definition;
 const { authorization_policy } = artifact.extras as {
