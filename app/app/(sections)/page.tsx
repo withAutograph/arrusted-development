@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { canvas, definition, tableLabel } from "../data/canvas";
 import { NewSession } from "../workspace/new-session";
+import { TableDirectory } from "./table-directory";
 async function Sessions() {
   const sessions = await canvas.sessions.list();
   return (
@@ -27,13 +28,9 @@ export default function Home() {
       <p>
         Open a table to work with records. Changes stay in a session until you review and save them.
       </p>
-      <div className="table-links">
-        {definition.models.map((model) => (
-          <Link key={model.id} href={`/tables/${model.id}`}>
-            {tableLabel(model)}
-          </Link>
-        ))}
-      </div>
+      <TableDirectory
+        tables={definition.models.map((model) => ({ id: model.id, label: tableLabel(model) }))}
+      />
       <NewSession title="All tables" />
       <h2>Recent sessions</h2>
       <Suspense fallback={<p>Loading sessions…</p>}>

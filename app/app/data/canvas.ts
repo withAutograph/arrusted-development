@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { readPostgresAppActorBinding } from "arrusted/actor-binding";
 import type { DataDefinition, DataModel } from "arrusted/data";
 import path from "node:path";
@@ -44,10 +45,14 @@ function verifyRelease() {
     path.resolve(process.cwd(), "schema/app.cue"),
   );
 }
-async function currentScope() {
+async function readScope() {
   const requestHeaders = await headers();
   return getIdentity().session(requestHeaders);
 }
+// Share reads during a single server render. Mutation checks below always read fresh.
+export const currentScope = cache(readScope);
+const currentRoles = cache(canvasRoles);
+
 // Map your schema role IDs to Canvas access here. The kernel still checks each write.
 const canvasAccessByRole = {
   viewer: "viewer",
@@ -83,8 +88,11 @@ export async function starterAccess() {
   return { canApprove, canDraft: canApprove || roles.includes("member") };
 }
 async function viewer(options?: CanvasDataOptions) {
-  const scope = await currentScope();
-  const roles = await canvasRoles(scope.actorId, scope.customerId);
+  const scope = await (options?.requiredRole ? readScope() : currentScope());
+  const roles = await (options?.requiredRole ? canvasRoles : currentRoles)(
+    scope.actorId,
+    scope.customerId,
+  );
   if (options?.requiredRole && !roles.includes(options.requiredRole))
     throw new Error("authorization_denied: role changed");
   return { scope, roles };
@@ -93,7 +101,7 @@ export function publishedContext() {
   return context(true);
 }
 async function context(readOnly: boolean, options?: CanvasDataOptions) {
-  const initial = await currentScope();
+  const initial = await (readOnly ? currentScope() : readScope());
   return createPostgresDataContext({
     pool: dataPool(),
     appId,
@@ -102,7 +110,7 @@ async function context(readOnly: boolean, options?: CanvasDataOptions) {
     sourceKind: "human",
     verifyRelease,
     authorize: async () => {
-      const scope = options?.requiredRole ? (await viewer(options)).scope : await currentScope();
+      const scope = options?.requiredRole ? (await viewer(options)).scope : await readScope();
       if (scope.actorId !== initial.actorId || scope.customerId !== initial.customerId)
         throw new Error("authorization_denied: session changed");
     },

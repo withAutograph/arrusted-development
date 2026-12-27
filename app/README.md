@@ -64,10 +64,12 @@ Migration creates a missing restricted SQL login from `APP_DATABASE_URL` (use a
 generated password of at least 32 characters), then grants kernel/Auth access.
 No provider deployment has been exercised.
 
-The tables page discovers every model from the compiled definition. Opening a
-table creates a dated Canvas session with that model. The existing Canvas
-supplies grids, draft review and history. Every table page and Canvas session
-also provides record creation and CSV import: map columns, preview, then apply
+Search Tables by name to preview up to eight published rows you can read.
+Tables and Explore open on your browser’s calendar day unless the link
+specifies a date. Use **Open canvas** to start a working session for the
+displayed day. Canvas supplies grids, draft review and history. With draft
+access, you can also create records or import CSV from a table or session.
+Map columns, preview, then apply
 directly or save native drafts. We recommend 500 records per import. Larger imports can take longer or time out. CSV files must fit within 512 KiB. Choose
 an editable `is_unique` field to update existing records on repeated imports; duplicate
 match values within one file are refused. The same kernel write path validates both

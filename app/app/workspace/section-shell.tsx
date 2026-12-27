@@ -1,16 +1,15 @@
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getIdentity } from "../data/auth";
-import { definition, tableLabel } from "../data/canvas";
+import { appId } from "../data/auth";
+import { currentScope } from "../data/canvas";
 import { SignOut } from "../auth/sign-out";
+import { SectionLink } from "./section-link";
 type SectionProps = { children: ReactNode; reviewId?: number };
 
 async function SignedIn({ children, reviewId }: SectionProps) {
   try {
-    const requestHeaders = await headers();
-    await getIdentity().session(requestHeaders);
+    await currentScope();
   } catch (error) {
     if (error && typeof error === "object" && "status" in error && error.status === 401)
       redirect(
@@ -28,15 +27,12 @@ export function SectionShell({ children, reviewId }: SectionProps) {
           <strong>Starter</strong>
         </Link>
         <nav aria-label="Main">
-          <Link href="/">Tables</Link>
-          <Link href="/explore">Explore</Link>
-          {definition.models.map((model) => (
-            <Link key={model.id} href={`/tables/${model.id}`}>
-              {tableLabel(model)}
-            </Link>
-          ))}
-          <Link href="/overview">Overview</Link>
-          <Link href="/settings/mcp">Connect AI</Link>
+          <SectionLink href="/" childPaths={["/tables", `/${appId}`]}>
+            Tables
+          </SectionLink>
+          <SectionLink href="/explore">Explore</SectionLink>
+          <SectionLink href="/overview">Overview</SectionLink>
+          <SectionLink href="/settings/mcp">Connect AI</SectionLink>
         </nav>
         <SignOut />
       </header>

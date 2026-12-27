@@ -44,7 +44,11 @@ export function exploreReader(
   grants?: readonly SchemaAuthorizationGrant[],
 ) {
   const data = createDataClient(definition, context);
-  return async (model: DataModel, asOf: string, filter: { query: string } | { id: string }) => {
+  return async (
+    model: DataModel,
+    asOf: string,
+    filter: { query: string } | { id: string } | { preview: true },
+  ) => {
     const records = new Map<string, RecordView>();
     const query = "query" in filter ? filter.query : "";
     // Unlike generated, model-specific callers, this page discovers the field
@@ -64,7 +68,27 @@ export function exploreReader(
           throw error;
       }
     }
-    search: for (const fields of projections(model, grants, "id" in filter)) {
+    const selections = projections(model, grants, "id" in filter);
+    if ("preview" in filter) {
+      // Different grants may cover different rows. Pick one page, then read
+      // every allowed column set for those same IDs within the snapshot.
+      let ids: string[] | undefined;
+      if (selections.length > 1) {
+        await collect({ asOf, select: ["id"], limit: resultLimit + 1 });
+        ids = [...records.keys()].slice(0, resultLimit);
+        if (!ids.length) return [];
+      }
+      for (const fields of selections) {
+        await collect({
+          asOf,
+          select: ["id", ...fields.map((field) => field.name)],
+          limit: ids?.length ?? resultLimit + 1,
+          ...(ids ? { where: [{ field: "id", op: "in", value: ids }] } : {}),
+        });
+      }
+      return [...records.values()];
+    }
+    search: for (const fields of selections) {
       const searchable = fields.filter(
         (field) =>
           field.storage !== "custom" && ["text", "text_list", "known_aliases"].includes(field.type),
