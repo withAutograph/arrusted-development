@@ -654,7 +654,8 @@ when a date is just a fact about the record, such as an original opening date.
 
 For example, set `effectiveStartColumn: "Changed on"` in an `ImportMapping`,
 or supply `effectiveStart` on an individual `RecordImportRow`. This dates
-**both creates and updates**. Blank dates use the import's `asOf` date.
+**both creates and updates**. To use the import's `asOf` date, leave a mapped
+CSV cell blank or omit `effectiveStart` from a direct row.
 Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
 
 Matching and relationship resolution use each row's date. Import related

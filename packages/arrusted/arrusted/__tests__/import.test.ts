@@ -389,10 +389,22 @@ describe("arrusted/import/server previewMappedImport", () => {
         [asOf]: { company: { [acmeUuid]: "Acme Corp" } },
       },
     });
-    const invalid = await previewMappedImport(testDefinition, context, {
-      ...dateInput,
-      rows: [{ ...dateInput.rows[0]!, Effective: "2026-02-29" }],
-    });
+    // A date error skips relation resolution. Do not then report the match field as empty.
+    const byCompany = {
+      ...contactModel,
+      fields: contactModel.fields.map((field) =>
+        field.id === "company" ? { ...field, is_unique: true } : field,
+      ),
+    };
+    const invalid = await previewMappedImport(
+      { ...testDefinition, models: [companyModel, byCompany] },
+      context,
+      {
+        ...dateInput,
+        mapping: { ...dateMapping, matchBy: "company" },
+        rows: [{ ...dateInput.rows[0]!, Effective: "2026-02-29" }],
+      },
+    );
     expect(invalid).toMatchObject({
       ok: false,
       transform: {

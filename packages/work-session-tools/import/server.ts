@@ -279,7 +279,11 @@ export async function previewMappedImport(
     // Check the full file with the same key encoding as Save, before offering a subset.
     if (
       recordImport.matchBy &&
-      !transform.issues.some((issue) => issue.fieldId === recordImport.matchBy)
+      // An invalid date prevents relation matching and already blocks a ready subset.
+      !transform.issues.some(
+        (issue) =>
+          issue.code === "invalid_effective_start" || issue.fieldId === recordImport.matchBy,
+      )
     ) {
       prepareRecordImport(definition, recordImport);
     }
