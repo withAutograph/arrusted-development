@@ -905,7 +905,10 @@ async function verifyFirstRun(
   try {
     const failures: string[] = [];
     const newPage = async () => {
-      const context = await browser.newContext({ viewport: { width: 1450, height: 940 } });
+      const context = await browser.newContext({
+        viewport: { width: 1450, height: 940 },
+        timezoneId: new Date().getUTCHours() < 12 ? "Etc/GMT+12" : "Pacific/Kiritimati",
+      });
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       page.on("pageerror", (error) => failures.push(error.message));
@@ -926,11 +929,45 @@ async function verifyFirstRun(
 
     const original = "First-run note";
     const updated = "First-run note approved";
-    await openNoteTable(page);
+    const mainNav = page.getByRole("navigation", { name: "Main" });
+    expect(await mainNav.getByRole("link", { name: "Note", exact: true }).count()).toBe(0);
+    const search = page.getByRole("searchbox", { name: "Search tables" });
+    await search.fill("missing");
+    await visibleText("No tables match your search.").waitFor();
+    await search.fill("not");
+    await page.getByRole("link", { name: "Note", exact: true }).click();
     await openNoteEntry(page);
+    const day = await page.evaluate(() => new Intl.DateTimeFormat("sv-SE").format(new Date()));
+    expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(day);
     await previewNote(page, original);
     await button("Apply records").click();
     await page.getByRole("status").filter({ hasText: "1 row saved." }).waitFor();
+    await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
+    const ownerTableUrl = page.url();
+    await page.goto(origin + "/tables/note?date=2000-01-01");
+    await openNoteEntry(page);
+    expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(
+      "2000-01-01",
+    );
+    await page.getByRole("link", { name: "Today", exact: true }).click();
+    await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
+    await openNoteEntry(page);
+    expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(day);
+    await page.goto(origin + "/tables/note?date=2026-02-31");
+    await page.getByRole("alert").filter({ hasText: "Invalid date." }).waitFor();
+    await button("View today").click();
+    await page.getByRole("table", { name: "Published records" }).getByText(original).waitFor();
+    await mainNav.getByRole("link", { name: "Explore" }).click();
+    await page.getByRole("link", { name: original, exact: true }).click();
+    await page.getByRole("heading", { name: original }).waitFor();
+    const date = page.getByLabel("Published as of");
+    expect(await date.inputValue()).toBe(day);
+    await date.fill("2000-01-01");
+    await button("View date").click();
+    await page.getByRole("heading", { name: "Record unavailable" }).waitFor();
+    await page.getByRole("link", { name: "View on " + day }).click();
+    await page.getByRole("heading", { name: original }).waitFor();
+    await page.goto(ownerTableUrl);
     await button("Open canvas").click();
 
     const titleCell = (name: string) => page.getByRole("gridcell", { name, exact: true });

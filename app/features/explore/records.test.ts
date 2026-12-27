@@ -1,9 +1,11 @@
+import { tablePreview } from "./preview";
 import { KernelFailure } from "arrusted/server";
 import { expect, test } from "vitest";
 import {
   definition,
   fakeContext,
   recordId,
+  otherRecordId,
 } from "../../../packages/work-session-tools/__tests__/fixture";
 import { detailGroups, exploreReader, recordName, resultLimit } from "./records";
 
@@ -156,12 +158,18 @@ test("computed fields use kernel authorization independently of the stored field
       ];
     return [row];
   });
-  const read = exploreReader({ ...definition, models: [extended] }, context, [viewer]);
+  const schema = { ...definition, models: [extended] };
+  const read = exploreReader(schema, context, [viewer]);
   const [record] = await read(extended, asOf, { id: recordId });
   expect(record?.values).toEqual({ id: recordId, owner: "Elm", customSummary: "Elm" });
   expect(calls).toHaveLength(3);
   await read(extended, asOf, { query: "" });
   expect(calls).toHaveLength(4);
+  const preview = await tablePreview(schema, context, extended, asOf, [viewer]);
+  expect(preview.fields.map((field) => field.name)).toEqual(["owner", "customSummary"]);
+  expect(preview.rows[0]?.values).toEqual(record?.values);
+  const denied = await tablePreview(schema, context, extended, asOf, []);
+  expect(denied.rows).toEqual([]);
 });
 
 test("a record visible by ID alone stays available when opened without showing protected fields", async () => {
@@ -177,4 +185,63 @@ test("a record visible by ID alone stays available when opened without showing p
   expect(detail).toEqual(found);
   expect(recordName(model, detail!)).toBe("Name unavailable");
   expect(detailGroups(model, detail!)).toEqual([]);
+});
+
+test("a table preview batches linked names at the same date and omits denied fields", async () => {
+  const parent = { type: "relation", value: { type: "record_id", value: recordId } };
+  const { context, calls, transactions } = fakeContext(({ input }) => {
+    if (!input.where)
+      return [recordId, otherRecordId].map((record_id) => ({ record_id, values: {} }));
+    if ((input.select as string[]).length === 2 && (input.select as string[]).includes("owner"))
+      return [row];
+    if ((input.select as string[]).includes("score"))
+      return new KernelFailure({ code: "authorization_denied", message: "restricted" });
+    return [recordId, otherRecordId].map((record_id) => ({ record_id, values: { parent } }));
+  });
+  const preview = await tablePreview(definition, context, model, asOf, [
+    editor,
+    { ...viewer, read_fields: ["$id", "parent"] },
+  ]);
+  expect(preview.fields.map((field) => field.name)).toEqual(["parent"]);
+  expect(preview.rows.map((row) => row.values.parent)).toEqual([["Elm"], ["Elm"]]);
+  expect(transactions()).toBe(1);
+  expect(calls).toHaveLength(4);
+  expect(calls[3]!.input).toMatchObject({
+    as_of: asOf,
+    where: [{ field: "$id", op: "in", value: [recordId] }],
+  });
+});
+
+test("a table preview bounds results and keeps unavailable relation labels private", async () => {
+  const { context } = fakeContext(({ input }) =>
+    input.where
+      ? []
+      : Array.from({ length: resultLimit + 1 }, (_, i) => ({
+          record_id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          values: {
+            ...row.values,
+            related: { type: "relation_list", value: [{ type: "record_id", value: recordId }] },
+          },
+        })),
+  );
+  const preview = await tablePreview(definition, context, model, asOf);
+  expect(preview.more).toBe(true);
+  expect(preview.rows).toHaveLength(resultLimit);
+  expect(preview.rows[0]!.values.related).toEqual(["Linked record unavailable"]);
+});
+
+test("complementary grants read the same preview IDs even when their first pages differ", async () => {
+  const { context } = fakeContext(({ input }) => {
+    if (!input.where)
+      return [recordId, otherRecordId].map((record_id) => ({ record_id, values: {} }));
+    if ((input.select as string[]).includes("score"))
+      return [{ record_id: otherRecordId, values: { score: { type: "number", value: "7" } } }];
+    return [row, { ...row, record_id: otherRecordId }];
+  });
+  const { rows } = await tablePreview(definition, context, model, asOf, [
+    viewer,
+    { ...editor, read_fields: ["$id", "score"] },
+  ]);
+  expect(rows[0]!.values).not.toHaveProperty("score");
+  expect(rows[1]!.values).toMatchObject({ owner: "Elm", score: "7" });
 });

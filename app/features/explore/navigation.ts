@@ -131,6 +131,7 @@ export async function recordEvents(
     return {
       version: event.version_id,
       date: event.effective_start,
+      available: event.stage !== "reverted" && !event.tombstones_record,
       label: event.stage === "reverted" ? action + " (reverted)" : action,
     };
   });

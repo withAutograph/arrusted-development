@@ -2,7 +2,16 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createSession } from "../data/actions";
-export function NewSession({ title, models }: { title: string; models?: string[] }) {
+import { localDay } from "./local-day";
+export function NewSession({
+  title,
+  models,
+  asOf,
+}: {
+  title: string;
+  models?: string[];
+  asOf?: string;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -15,7 +24,7 @@ export function NewSession({ title, models }: { title: string; models?: string[]
       ...(models ? { models } : {}),
       session_id: crypto.randomUUID(),
       request_id: crypto.randomUUID(),
-      as_of: new Date().toISOString().slice(0, 10),
+      as_of: asOf ?? localDay(),
     };
     request.current = input;
     try {

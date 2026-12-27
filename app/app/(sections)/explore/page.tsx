@@ -1,3 +1,5 @@
+import { OpenToday } from "../../workspace/local-day";
+import { displayValue } from "../../../features/explore/display-value";
 import Link from "next/link";
 import type { SchemaAuthorizationGrant } from "arrusted";
 import type { DataDefinition, DataField, DataContext } from "arrusted/data";
@@ -20,24 +22,6 @@ const schema: DataDefinition = definition;
 const { authorization_policy } = artifact.extras as {
   authorization_policy?: { grants?: SchemaAuthorizationGrant[] };
 };
-
-function displayValue(field: DataField, value: unknown) {
-  if (value == null || value === "" || (Array.isArray(value) && !value.length))
-    return <span className="text-[var(--color-text-muted)]">Empty</span>;
-  if (field.type === "enum")
-    return String(field.option_set?.find((option) => option.id === value)?.label ?? value);
-  if (field.type === "money_rate") {
-    const { amount, currency, period } = value as {
-      amount: string;
-      currency: string;
-      period: string;
-    };
-    return [amount, currency, period].join(" ");
-  }
-  if (field.type === "json") return JSON.stringify(value, null, 2);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return Array.isArray(value) ? value.join(", ") : String(value);
-}
 
 async function Value({
   field,
@@ -81,9 +65,8 @@ type Params = Record<string, string | string[] | undefined>;
 export default async function Explore({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q.trim().slice(0, 200) : "";
-  const today = new Date().toISOString().slice(0, 10);
-  const selected = calendarDate(params.date);
-  const asOf = selected ?? today;
+  const asOf = calendarDate(params.date);
+  if (!asOf) return <OpenToday invalid={params.date !== undefined} />;
   const context = await publishedContext();
   const read = exploreReader(schema, context, authorization_policy?.grants);
   const model = schema.models.find((m) => m.id === params.model);
@@ -113,26 +96,26 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           required
           defaultValue={asOf}
           className="rounded border border-[var(--color-border-subtle)] px-2 py-1"
-        />{" "}
-        UTC
+        />
       </label>
       <button className="underline" type="submit">
         View date
       </button>
-      {selected && (
-        <Link className="underline" href={exploreUrl(query, undefined, target)}>
-          Today
-        </Link>
-      )}
-      {params.date !== undefined && !selected && <span>Invalid date. Showing today.</span>}
+      <Link className="underline" href={exploreUrl(query, undefined, target)}>
+        Today
+      </Link>
     </form>
   );
   if (params.model !== undefined || params.id !== undefined) {
-    const [record] = model && target ? await read(model, asOf, { id: target.id }) : [];
+    const record = model && target ? (await read(model, asOf, { id: target.id })).at(0) : undefined;
     const events = model && target ? await recordEvents(schema, context, model, target.id) : null;
+    // History may be limited or span a deletion. Only suggest a verified readable day.
+    const later = !record && events?.findLast((event) => event.available && event.date > asOf);
+    const jump =
+      later && model && target && (await read(model, later.date, { id: target.id })).length > 0;
     return (
       <main className="page">
-        <Link className="underline" href={exploreUrl(query, selected)}>
+        <Link className="underline" href={exploreUrl(query, asOf)}>
           ← Back to results
         </Link>
         {model && record ? (
@@ -171,7 +154,16 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           <>
             <h1>Record unavailable</h1>
             {date}
-            <p>It may not exist on this date or you may not have access.</p>
+            {jump && later ? (
+              <p>
+                No record to show on {asOf}.{" "}
+                <Link className="underline" href={exploreUrl(query, later.date, target)}>
+                  View on {later.date}
+                </Link>
+              </p>
+            ) : (
+              <p>It may not exist on this date or you may not have access.</p>
+            )}
           </>
         )}
         {events && events.length > 0 && (
@@ -212,7 +204,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
       <h1>Explore</h1>
       {date}
       <form role="search" action="/explore" className="flex items-center gap-3">
-        {selected && <input type="hidden" name="date" value={selected} />}
+        <input type="hidden" name="date" value={asOf} />
         <input
           type="search"
           name="q"
@@ -226,7 +218,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           Search
         </button>
         {query && (
-          <Link href={exploreUrl("", selected)} className="underline">
+          <Link href={exploreUrl("", asOf)} className="underline">
             Clear
           </Link>
         )}
@@ -246,7 +238,7 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
                   <Link
                     prefetch={false}
                     className="wrap-anywhere hover:underline"
-                    href={exploreUrl(query, selected, { model: model.id, id: row.id })}
+                    href={exploreUrl(query, asOf, { model: model.id, id: row.id })}
                   >
                     {recordName(model, row)} <span aria-hidden="true">→</span>
                   </Link>

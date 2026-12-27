@@ -139,8 +139,8 @@ describe("deterministic custom sections", () => {
       expect(readFileSync(sectionPath, "utf8")).toBe(scenario.customSectionPageTsx);
       const layout = readFileSync(layoutPath, "utf8");
       const mainNav = layout.match(/<nav aria-label="Main">[\s\S]*?<\/nav>/u)?.[0];
-      expect(mainNav).toContain(`<Link href="/${route}">${label}</Link>`);
-      expect(mainNav).toContain('<Link href="/overview">Overview</Link>');
+      expect(mainNav).toContain(`<SectionLink href="/${route}">${label}</SectionLink>`);
+      expect(mainNav).toContain('<SectionLink href="/overview">Overview</SectionLink>');
     });
   });
 
