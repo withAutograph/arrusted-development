@@ -8,21 +8,32 @@ import type { KernelClient, ModelId, VisibleRecord } from "@contracts";
 
 export type RecordReadsState = {
   records: VisibleRecord[];
+  /** True when rows were omitted. Null until loaded or when a custom route returns only an array. */
+  truncated: boolean | null;
   loading: boolean;
   error: unknown | null;
   loadedAsOf: string | null;
   reload: () => Promise<void>;
 };
 
+type LoadedPage = {
+  client: KernelClient;
+  modelId: ModelId;
+  loadedAsOf: string;
+  records: VisibleRecord[];
+  truncated: boolean | null;
+};
+
+const emptyRecords: VisibleRecord[] = [];
+
 export function useRecordReads(
   client: KernelClient,
   modelId: ModelId,
   asOf: string,
 ): RecordReadsState {
-  const [records, setRecords] = useState<VisibleRecord[]>([]);
+  const [page, setPage] = useState<LoadedPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
-  const [loadedAsOf, setLoadedAsOf] = useState<string | null>(null);
   // Stale-response guard: every load increments the seq; only the latest
   // response writes state.
   const seqRef = useRef(0);
@@ -31,25 +42,26 @@ export function useRecordReads(
     seqRef.current = mySeq;
     const issued = { modelId, asOf };
     if (!issued.modelId) {
-      setRecords([]);
+      setPage(null);
       setLoading(false);
       setError(null);
-      setLoadedAsOf(null);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const url = `/api/records?model_id=${encodeURIComponent(issued.modelId)}&as_of=${encodeURIComponent(issued.asOf)}`;
-      const payload = await client.getJson<VisibleRecord[]>(url);
-      // Defense in depth: seq guard alone catches the common case (a
-      // newer reload superseded this one), but ALSO check that issued
-      // params still match current — handles the edge case where a
-      // caller toggles props back to the original value mid-flight and
-      // the seq has incremented but params look identical.
+      const url = `/api/records?model_id=${encodeURIComponent(issued.modelId)}&as_of=${encodeURIComponent(issued.asOf)}&include_truncation=true`;
+      const payload = await client.getJson<
+        VisibleRecord[] | { records: VisibleRecord[]; truncated: boolean }
+      >(url);
       if (mySeq === seqRef.current) {
-        setRecords(payload);
-        setLoadedAsOf(issued.asOf);
+        setPage({
+          client,
+          modelId: issued.modelId,
+          records: Array.isArray(payload) ? payload : payload.records,
+          truncated: Array.isArray(payload) ? null : payload.truncated,
+          loadedAsOf: issued.asOf,
+        });
       }
     } catch (e) {
       if (mySeq === seqRef.current) {
@@ -64,5 +76,15 @@ export function useRecordReads(
     void reload();
   }, [asOf, modelId, reload]);
 
-  return { records, loading, error, loadedAsOf, reload };
+  // The first render for a new target happens before the reload effect.
+  const current =
+    page?.client === client && page.modelId === modelId && page.loadedAsOf === asOf ? page : null;
+  return {
+    records: current?.records ?? emptyRecords,
+    truncated: current?.truncated ?? null,
+    loadedAsOf: current?.loadedAsOf ?? null,
+    loading,
+    error,
+    reload,
+  };
 }

@@ -1226,6 +1226,13 @@ See [Generated Data Operations](generated-data-operations.md#atomic-source-ident
 
 ## Reads And History
 
+Custom app `recordsGET` rejects missing or invalid calendar dates with HTTP 400.
+Its default response is the visible row array. The optional query parameter
+`include_truncation=true` returns `{ records, truncated }`. Both responses set
+`X-Arrusted-Truncated: true` only when an additional readable row exists.
+`useRecordReads` exposes that flag alongside the corresponding rows and date.
+Until a response supplies this information, completeness is unknown (`null`).
+
 **Decision:** arbitrary SQL workbench execution (`query_visible_sql` and its
 session-scoped `pg_temp` temp-view helpers) has been retired; all reads execute
 through structured `kernel_data_query` and generated read RPCs. Isolation from

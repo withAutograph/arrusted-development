@@ -20,6 +20,7 @@ import type {
   Schema,
   VisibleRecord,
 } from "../../../contracts/index";
+import { isValidIsoDate } from "../../../work-session-tools/import/mapping";
 import {
   createLabelIndex,
   encodeCell,
@@ -466,11 +467,11 @@ export function createAppRoutes(config: AppRoutesConfig) {
         const url = new URL(request.url);
         const modelId = url.searchParams.get("model_id")?.trim() ?? "";
         const asOf = url.searchParams.get("as_of")?.trim() ?? "";
-        if (!modelId || !/^\d{4}-\d{2}-\d{2}$/u.test(asOf)) {
+        if (!modelId || !isValidIsoDate(asOf)) {
           return Response.json(
             {
               code: "contract_validation_failed",
-              message: "Query parameters model_id and as_of (YYYY-MM-DD) are required.",
+              message: "Provide a model_id and a valid calendar date for as_of (YYYY-MM-DD).",
               details: [],
             },
             { status: 400 },
@@ -557,7 +558,11 @@ export function createAppRoutes(config: AppRoutesConfig) {
           return { rows: collected, truncated: hasMore };
         });
         const visible = rows.map((row) => toVisibleRecord(config.definition, model, row, asOf));
-        return Response.json(visible, {
+        const body =
+          url.searchParams.get("include_truncation") === "true"
+            ? { records: visible, truncated }
+            : visible;
+        return Response.json(body, {
           headers: truncated ? { "X-Arrusted-Truncated": "true" } : undefined,
         });
       } catch (error) {

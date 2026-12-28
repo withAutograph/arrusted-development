@@ -1239,6 +1239,7 @@ export default function CrmGridPage() {
     <div className="flex h-screen flex-col gap-3 p-4">
       <div className="flex items-center justify-between">
         <span>User: {session.data?.user?.email ?? "signed-out"}</span>
+        {reads.truncated && <span role="status">Showing only the first {reads.records.length} records.</span>}
         <Button onClick={() => void controller.save()} disabled={!controller.isDirty}>
           Save ({controller.dirtyCount})
         </Button>
