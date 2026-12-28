@@ -33,6 +33,7 @@ import { useApplyChangeSetBatch } from "../hooks/useApplyChangeSetBatch";
 import { useEditBuffer } from "../hooks/useEditBuffer";
 import {
   useEditableRowVersionGrid,
+  useRecordReads,
   type PreparedAtomicGridSave,
   type SaveOutcome,
   type StageBulkUpdateResult,
@@ -3323,5 +3324,33 @@ describe("editable-grid library hooks", () => {
     // targets the close_positions change_type.
     expect(retryPayload.change_type_id).toBe("close_positions");
     expect(retryPayload.writes).toHaveLength(2);
+  });
+});
+
+describe("useRecordReads", () => {
+  it("keeps the truncation flag with its rows across date changes and stale responses", async () => {
+    const client = makeFakeClient();
+    const older = Promise.withResolvers<unknown>();
+    client.getJson
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({ records: [{ id: "latest" }], truncated: true })
+      .mockResolvedValueOnce({ records: [], truncated: false })
+      .mockResolvedValueOnce([{ id: "custom" }]);
+    const { result, rerender } = renderHook((day) => useRecordReads(client, "company", day), {
+      initialProps: "2026-04-01",
+    });
+    expect(client.getJson).toHaveBeenCalledWith(expect.stringContaining("include_truncation=true"));
+    await act(async () => rerender("2026-04-02"));
+    await act(async () => older.resolve({ records: [], truncated: false }));
+    expect(result.current).toMatchObject({
+      loadedAsOf: "2026-04-02",
+      records: [{ id: "latest" }],
+      truncated: true,
+    });
+    await act(async () => result.current.reload());
+    expect(result.current).toMatchObject({ records: [], truncated: false });
+    // A custom handler returning an array supplies no completeness information.
+    await act(async () => result.current.reload());
+    expect(result.current).toMatchObject({ records: [{ id: "custom" }], truncated: null });
   });
 });

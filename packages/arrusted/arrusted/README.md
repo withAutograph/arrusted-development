@@ -370,6 +370,15 @@ The grid needs one set of columns for all rows. It uses fields
 readable on every row. If all read grants have conditions, it uses the
 fields shared across those conditions. The database still checks each row. Use the generated data client for more specific projections.
 
+**Custom grid completeness (unreleased).** `recordsGET` requires a real calendar date in `as_of`. It returns an array
+and sets `X-Arrusted-Truncated: true` when more rows match than fit the
+limit (5,000 by default). Request `include_truncation=true` for
+`{ records, truncated }` instead. The `useRecordReads` hook from `arrusted/ui`
+requests this automatically. Show a notice when `reads.truncated` is true.
+Only compute full totals for the current model once loading has finished,
+there is no error, `reads.loadedAsOf === asOf` and `reads.truncated === false`. A custom handler returning just an array leaves
+the flag `null` because completeness is unknown.
+
 #### Better Auth with connected agents
 
 For sign-in only, create `appAuth` with `createAppAuth` from

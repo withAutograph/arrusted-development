@@ -1020,6 +1020,17 @@ describe("createAppRoutes & gridSchema", () => {
       maxRecords: 5,
     });
 
+    for (const day of ["2026-02-30", "2025-02-29", "0000-01-01", "2026-13-01"]) {
+      const invalid = await routes.recordsGET(
+        new Request(`http://localhost/api/records?model_id=company&as_of=${day}`),
+      );
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({
+        code: "contract_validation_failed",
+        message: expect.stringContaining("as_of"),
+      });
+    }
+
     // Respects maxRecords cap and marks response truncated
     const cappedRes = await routes.recordsGET(
       new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01"),
@@ -1088,6 +1099,18 @@ describe("createAppRoutes & gridSchema", () => {
         session: async () => ({ actorId: "u1", customerId: "cust_1" }),
         maxRecords,
       });
+
+    for (const count of [100, 101]) {
+      const response = await makeBoundaryRoutes(rows101.slice(0, count), 100).recordsGET(
+        new Request(
+          "http://localhost/api/records?model_id=company&as_of=2024-02-29&include_truncation=true",
+        ),
+      );
+      const result = await response.json();
+      expect(result.records).toHaveLength(100);
+      expect(result.truncated).toBe(count > 100);
+      expect(response.headers.has("X-Arrusted-Truncated")).toBe(result.truncated);
+    }
 
     const truncatedAt100 = await makeBoundaryRoutes(rows101, 100).recordsGET(
       new Request("http://127.0.0.1:3000/api/records?model_id=company&as_of=2026-06-01"),
