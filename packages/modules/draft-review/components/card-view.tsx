@@ -849,9 +849,9 @@ function CardTable(
                 </td>
                 <td id={editing ? `${tableId}-date-${idx}` : undefined} style={cellStyle}>
                   <span style={EFFECTIVE_DATE_STYLE}>
-                    {row.timeless ? "All dates" : formatEffectiveDate(row.effective_start)}
+                    {formatEffectiveDate(row.effective_start)}
                   </span>
-                  {!row.timeless && row.effective_end != null && (
+                  {row.effective_end != null && (
                     <div style={EFFECTIVE_DATE_STYLE}>
                       Through {formatEffectiveDate(row.effective_end)}
                     </div>

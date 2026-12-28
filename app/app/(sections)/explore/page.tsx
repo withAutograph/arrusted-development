@@ -170,32 +170,24 @@ export default async function Explore({ searchParams }: { searchParams: Promise<
           <section className="mt-10">
             <h2 className="mb-2 text-lg font-semibold">History</h2>
             <p>
-              {model?.temporal === "timeless"
-                ? "The latest published values apply on every date."
-                : "Choose a date to see the state effective that day."}
+              Choose a date to see the state effective that day.
               {events.length === 50 ? " Showing the latest 50 changes." : ""}
             </p>
             <ol className="divide-y divide-[var(--color-border-subtle)]">
-              {events.map((event) =>
-                model?.temporal === "timeless" ? (
-                  <li key={event.version} className="py-3">
+              {events.map((event) => (
+                <li key={event.version}>
+                  <Link
+                    prefetch={false}
+                    href={exploreUrl(query, event.date, target)}
+                    className="flex flex-wrap gap-x-6 py-3 hover:underline"
+                  >
+                    <time dateTime={event.date} className="font-mono">
+                      {event.date}
+                    </time>
                     {event.label}
-                  </li>
-                ) : (
-                  <li key={event.version}>
-                    <Link
-                      prefetch={false}
-                      href={exploreUrl(query, event.date, target)}
-                      className="flex flex-wrap gap-x-6 py-3 hover:underline"
-                    >
-                      <time dateTime={event.date} className="font-mono">
-                        {event.date}
-                      </time>
-                      {event.label}
-                    </Link>
-                  </li>
-                ),
-              )}
+                  </Link>
+                </li>
+              ))}
             </ol>
           </section>
         )}

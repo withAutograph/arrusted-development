@@ -305,6 +305,15 @@ fn lookup_created_with_a_dated_row_can_be_reused_by_an_earlier_row() {
         &[],
     ).map(|row| (row.get(0), row.get(1), row.get(2))).unwrap();
     assert_eq!((records, departments, dates), (2, 1, 2));
+    let lookup_start: String = fixture
+        .client
+        .query_one(
+            "select effective_start::text from lookup_version where model_id='department'",
+            &[],
+        )
+        .expect("read the reused department version")
+        .get(0);
+    assert_eq!(lookup_start, "1900-01-01");
 }
 
 #[test]

@@ -806,8 +806,9 @@ end;
 $kernel_apply$;
 "#;
 
-// A single effective day reuses the ordinary same-day write, approval and
-// revert ordering. Publication order still records each distinct change.
+// Every version of a newly created subject uses the same new_record_id.
+// Move only the earliest date, regardless of input order. Tied dates stay
+// tied for normal duplicate detection. Anonymous creates are independent.
 const MODEL_DATES_SQL: &str = r#"
 create or replace function kernel_apply_model_dates(writes jsonb, schema_value jsonb)
 returns jsonb language sql immutable security invoker set search_path from current
@@ -818,9 +819,16 @@ as $kernel_apply$
   )
   select case when exists (select 1 from timeless) then (
     select jsonb_agg(case when value->>'model_id' in (select id from timeless)
-        then jsonb_set(value, '{effective_start}', '"0001-01-01"'::jsonb)
+          and value->>'record_key' is null
+          and (value->>'new_record_id' is null or value->>'effective_start' = first_start)
+        then jsonb_set(value, '{effective_start}', '"1900-01-01"'::jsonb)
         else value end order by ordinal)
-    from jsonb_array_elements(writes) with ordinality item(value, ordinal)
+    from (
+      select value, ordinal, min(value->>'effective_start') over (
+        partition by value->>'model_id', lower(value->>'new_record_id')
+      ) as first_start
+      from jsonb_array_elements(writes) with ordinality item(value, ordinal)
+    ) dated
   ) else writes end
 $kernel_apply$;
 "#;
@@ -2898,7 +2906,7 @@ begin
   end if;
 
   -- Expand with the submitted dates first. A timeless source must never
-  -- pass its storage marker to a newly created, ordinarily dated target.
+  -- pass its fixed start date to a newly created, ordinarily dated target.
   request := kernel_apply_prepare_lookup_or_create(request,active_schema);
   original_writes := kernel_apply_model_dates(writes, active_schema);
   writes := case when request->'writes' = writes then original_writes
@@ -2936,6 +2944,9 @@ begin
     exception when others then
       perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
     end;
+    if model->>'temporal' = 'timeless' and effective_start < date '1900-01-01' then
+      perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].effective_start', 'before_model_start', 'This model starts on 1900-01-01. Choose that date or a later one.');
+    end if;
     if effective_start = date '-infinity' or write->>'effective_start' = '-262143-01-01' then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].effective_start', 'effective_start_underflow', 'effective_start is too early to close a prior version range');
     end if;
