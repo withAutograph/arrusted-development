@@ -702,6 +702,8 @@ test("decodes activity and rejects malformed successful history responses", () =
     touched_record_count: 9,
   };
   expect(decodeRecentActivity([activity])).toEqual([activity]);
+  expect(decodeRecentActivity([activity], "18")).toEqual([activity]);
+  responseError(() => decodeRecentActivity([activity], "19"));
   for (const invalid of [
     { ...activity, change_set_id: Number.MAX_SAFE_INTEGER + 1 },
     { ...activity, status: "reverted" },

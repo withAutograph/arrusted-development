@@ -2775,3 +2775,41 @@ test("rebuilt writes.create reports record_key mismatch on retry while explicit 
   });
   expect(secondReused).toEqual(firstReused);
 });
+
+test("recentActivity finds one agent run behind 100 newer changes", async () => {
+  const reviewer = createOperations(
+    runtime.dataContext({
+      actorId: "reviewer",
+      sourceKind: "human",
+      authorize: async () => {},
+    }),
+  );
+  const run = await reviewer.agentRuns.record({ agentIdentityId: "sync-agent" });
+  const agent = createOperations(
+    runtime.dataContext({
+      actorId: "sync-agent",
+      sourceKind: "agent",
+      sourceRef: run.run_id,
+      authorize: async () => {},
+    }),
+  );
+  const first = await agent.employee.create({ name: "Earlier run" }, options(randomUUID()));
+  const later = await reviewer.agentRuns.record({ agentIdentityId: "sync-agent" });
+  for (let i = 0; i < 100; i++) {
+    await agent.employee.create(
+      { name: `Later run ${i}` },
+      { ...options(randomUUID()), sourceRef: later.run_id },
+    );
+  }
+  const filter = { sourceKinds: ["agent"], sourceRef: run.run_id };
+  const recent = await reviewer.drafts.recentActivity({ sourceKinds: ["agent"], limit: 100 });
+  expect(recent).toHaveLength(100);
+  expect(recent.every((entry) => entry.source_ref === later.run_id)).toBe(true);
+  expect(await reviewer.drafts.recentActivity({ ...filter, limit: 1 })).toMatchObject([
+    { change_set_id: first.id, source_ref: run.run_id },
+  ]);
+  expect(await reviewer.drafts.recentActivity({ ...filter, sourceKinds: ["human"] })).toEqual([]);
+  expect(await reviewer.drafts.recentActivity({ ...filter, modelId: "asset" })).toEqual([]);
+  expect(await reviewer.drafts.recentActivity({ ...filter, statuses: ["draft"] })).toEqual([]);
+  await expect(reviewer.drafts.recentActivity({ sourceRef: " " })).rejects.toThrow("sourceRef");
+}, 30_000);

@@ -561,6 +561,8 @@ export type RecentActivityInput<ModelId extends string = string> = {
   limit?: number;
   statuses?: readonly ChangeSetStatus[];
   sourceKinds?: readonly string[];
+  /** Exact source reference. For one agent run, also set sourceKinds to ["agent"]. */
+  sourceRef?: string;
 };
 export type RevertOptions = Pick<WriteOptions, "idempotencyKey" | "notes">;
 export type DraftDiffOptions = {
@@ -1958,8 +1960,10 @@ export function createDataClient<const D extends DataDefinition>(
   };
   const drafts: DraftsClient = {
     recentActivity: async (input = {}) => {
-      keys(object(input), ["modelId", "limit", "statuses", "sourceKinds"]);
-      const { modelId, limit, statuses, sourceKinds } = input;
+      keys(object(input), ["modelId", "limit", "statuses", "sourceKinds", "sourceRef"]);
+      const { modelId, limit, statuses, sourceKinds, sourceRef } = input;
+      if (sourceRef !== undefined && (typeof sourceRef !== "string" || !sourceRef.trim()))
+        invalid("sourceRef must be a non-empty string");
       if (modelId !== undefined && (typeof modelId !== "string" || !modelId.trim()))
         invalid("modelId must be a non-empty string");
       if (limit !== undefined && !Number.isSafeInteger(limit))
@@ -1984,10 +1988,11 @@ export function createDataClient<const D extends DataDefinition>(
         ...(limit === undefined ? {} : { limit }),
         ...(statuses === undefined ? {} : { statuses: [...statuses] }),
         ...(sourceKinds === undefined ? {} : { source_kinds: [...sourceKinds] }),
+        ...(sourceRef === undefined ? {} : { source_ref: sourceRef }),
       };
       await context.authorize("drafts.recentActivity");
       return context.transaction(async (db) =>
-        decodeRecentActivity(await db.call("kernel_recent_activity", request)),
+        decodeRecentActivity(await db.call("kernel_recent_activity", request), sourceRef),
       );
     },
     revert: async (changeSetId, options) => {

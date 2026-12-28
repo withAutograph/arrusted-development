@@ -1256,12 +1256,13 @@ History APIs derive from version rows and change_set metadata:
 
 - `change_set_diff(change_set_id)`
 - `field_history(model_id, record_id, field_id?, as_of?, limit?)`
-- `recent_activity(scope, limit?, model_id?, model_ids?)`
+- `recent_activity(scope, limit?, model_id?, model_ids?, statuses?, source_kinds?, source_ref?)`
 
 `recent_activity` accepts either a single `model_id` or a list of `model_ids`.
 A change that touches any selected model appears once in publication order.
-The filter applies before the limit,
-alongside the existing status, source-kind and history authorization filters.
+An optional non-empty `source_ref` matches exactly. For a single agent run
+pass its run ID with `source_kinds: ["agent"]`. Model, status, source-kind,
+source-reference and history authorization filters apply before the limit.
 A matching entry includes the same metadata and count of touched records
 across all of its models as it does in the unfiltered feed. Revert entries
 match the models of the reverted versions. An undeclared `model_id` returns

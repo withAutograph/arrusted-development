@@ -377,6 +377,7 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
             "actor_id": "human",
             "source_kind": "human",
             "idempotency_key": "activity-human",
+            "source_ref": "audit-scope",
             "notes": "Human private note",
             "mode": "mainline",
             "writes": [{
@@ -412,6 +413,13 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
             .any(|e| e["change_set_id"].as_i64() == Some(human_cs_id)),
         "unauthorized change set leaked into recent_activity: {other_activity}"
     );
+
+    let hidden = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "source_ref": "audit-scope"}),
+    );
+    assert_ok(&hidden);
+    assert_eq!(hidden["data"], json!([]));
 
     let other_scoped_activity = f.call(
         "kernel_recent_activity",
@@ -469,6 +477,22 @@ fn policy_recent_activity_and_diff_filter_unauthorized_and_withhold_metadata() {
     );
     assert_ok(&human_scoped_activity);
     assert_eq!(human_scoped_activity["data"], json!([entry]));
+
+    let authorized = f.call(
+        "kernel_recent_activity",
+        json!({"app_id": APP, "customer_id": CUSTOMER, "source_ref": "audit-scope"}),
+    );
+    assert_ok(&authorized);
+    assert_eq!(authorized["data"], json!([entry]));
+    for invalid in [json!(null), json!(12), json!(" ")] {
+        assert_error(
+            &f.call(
+                "kernel_recent_activity",
+                json!({"app_id": APP, "customer_id": CUSTOMER, "source_ref": invalid}),
+            ),
+            "contract_validation_failed",
+        );
+    }
 }
 
 #[test]
