@@ -533,6 +533,10 @@ fn fresh_seeded_activation_uses_system_authority_without_runtime_actor() {
     };
     for declared_policy in [false, true] {
         let mut input = manifest("Operations", "fresh-system-seed", false);
+        input["models"][0]["temporal"] = json!("timeless");
+        if !declared_policy {
+            input["seed_change_sets"][0]["effective_start"] = json!("1850-01-01");
+        }
         if declared_policy {
             input["authorization"] = json!({"roles":[{"id":"editor"}],"grants":[{
                 "role":"editor","model":"department","operations":["read","create","update"],
@@ -586,6 +590,14 @@ fn fresh_seeded_activation_uses_system_authority_without_runtime_actor() {
         )
         .unwrap();
         assert_eq!(activated["ok"], true, "{activated}");
+        let start: String = client
+            .query_one("select effective_start::text from lookup_version", &[])
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            start, "1900-01-01",
+            "explicit seed IDs still create records"
+        );
         assert_eq!(
             client
                 .query_one("select source_kind from change_set", &[])

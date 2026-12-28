@@ -3,7 +3,7 @@ use super::RuntimeSqlFunction;
 pub(super) fn functions() -> Vec<RuntimeSqlFunction> {
     vec![
         function("kernel_apply_identifier(text)", IDENTIFIER_SQL),
-        function("kernel_apply_model_dates(jsonb,jsonb)", MODEL_DATES_SQL),
+        function("kernel_apply_model_dates(jsonb,jsonb,boolean)", MODEL_DATES_SQL),
         function(
             "kernel_apply_normalize_lookup_label(text)",
             super::lookups::LOOKUP_NORMALIZE_LABEL,
@@ -763,8 +763,6 @@ declare
   target_version_table text;
   target_version_filter text := '';
   target_receipt_exists boolean := false;
-  original_create_matches bigint := 0;
-  created_in_replay boolean := false;
 begin
   if target_record_id is null then
     perform kernel_apply_fail('schema_drift', 'Schema drift detected', 'idempotency_key', 'replay_relation_target_missing', target_model_id);
@@ -790,13 +788,13 @@ begin
   -- Generated creates carry immutable new_record_id values. Only an original
   -- same-receipt create may supply a target without an independently readable
   -- row; external-key record subjects are rejected before persistence.
-  select count(*) into original_create_matches
-  from jsonb_array_elements(coalesce(replay_request->'writes', '[]'::jsonb)) write_value(value)
-  where write_value.value->>'model_id' = target_model_id
-    and coalesce((write_value.value->>'tombstones_record')::boolean, false) is false
-    and write_value.value->>'new_record_id' = target_record_id::text;
-  created_in_replay := target_receipt_exists and original_create_matches = 1;
-  if created_in_replay then
+  -- Multiple dated versions may identify the same new target.
+  if target_receipt_exists and exists (
+    select 1 from jsonb_array_elements(coalesce(replay_request->'writes', '[]'::jsonb)) write_value(value)
+    where write_value.value->>'model_id' = target_model_id
+      and coalesce((write_value.value->>'tombstones_record')::boolean, false) is false
+      and (write_value.value->>'new_record_id')::uuid = target_record_id
+  ) then
     return;
   end if;
   perform kernel_apply_authorize_existing_target(
@@ -810,24 +808,31 @@ $kernel_apply$;
 // Move only the earliest date, regardless of input order. Tied dates stay
 // tied for normal duplicate detection. Anonymous creates are independent.
 const MODEL_DATES_SQL: &str = r#"
-create or replace function kernel_apply_model_dates(writes jsonb, schema_value jsonb)
-returns jsonb language sql immutable security invoker set search_path from current
+create or replace function kernel_apply_model_dates(writes jsonb, schema_value jsonb, installer_seed boolean)
+returns jsonb language sql stable security invoker set search_path from current
 as $kernel_apply$
   with timeless as (
     select value->>'id' as id from jsonb_array_elements(schema_value->'models')
     where value->>'temporal' = 'timeless'
+  ), creations as (
+    -- The installer reserves new seed IDs before writing them by record_key.
+    -- Leave invalid input untouched for normal apply validation.
+    select value, ordinal, case
+      when value->>'model_id' in (select id from timeless)
+        and (installer_seed or value->>'record_key' is null)
+        and pg_input_is_valid(value->>'effective_start', 'date')
+      then (value->>'effective_start')::date end as start_date
+    from jsonb_array_elements(writes) with ordinality item(value, ordinal)
   )
   select case when exists (select 1 from timeless) then (
-    select jsonb_agg(case when value->>'model_id' in (select id from timeless)
-          and value->>'record_key' is null
-          and (value->>'new_record_id' is null or value->>'effective_start' = first_start)
+    select jsonb_agg(case when start_date = first_start and isfinite(start_date)
         then jsonb_set(value, '{effective_start}', '"1900-01-01"'::jsonb)
         else value end order by ordinal)
     from (
-      select value, ordinal, min(value->>'effective_start') over (
-        partition by value->>'model_id', lower(value->>'new_record_id')
+      select value, ordinal, start_date, min(start_date) over (
+        partition by value->>'model_id', coalesce(lower(value->>'new_record_id'), ordinal::text)
       ) as first_start
-      from jsonb_array_elements(writes) with ordinality item(value, ordinal)
+      from creations
     ) dated
   ) else writes end
 $kernel_apply$;
@@ -2769,7 +2774,7 @@ begin
     if found then
       -- A policy-less replay can precede the active-schema lookup. Compare
       -- against the same time semantics under which its receipt was issued.
-      select kernel_apply_model_dates(writes, r.schema) into writes
+      select kernel_apply_model_dates(writes, r.schema, installer_seed) into writes
         from schema_revision r where r.id = existing.schema_revision_id
           and r.app_id = apply_runtime.app_id and r.customer_id = apply_runtime.customer_id;
       request := jsonb_set(request, '{writes}', writes);
@@ -2908,9 +2913,9 @@ begin
   -- Expand with the submitted dates first. A timeless source must never
   -- pass its fixed start date to a newly created, ordinarily dated target.
   request := kernel_apply_prepare_lookup_or_create(request,active_schema);
-  original_writes := kernel_apply_model_dates(writes, active_schema);
+  original_writes := kernel_apply_model_dates(writes, active_schema, installer_seed);
   writes := case when request->'writes' = writes then original_writes
-                 else kernel_apply_model_dates(request->'writes', active_schema) end;
+                 else kernel_apply_model_dates(request->'writes', active_schema, installer_seed) end;
 
   validation_issues := kernel_apply_validation_issues(request,active_schema);
   if jsonb_array_length(validation_issues) > 0 then
@@ -2944,6 +2949,9 @@ begin
     exception when others then
       perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
     end;
+    if model->>'temporal' = 'timeless' and (effective_start is null or not isfinite(effective_start)) then
+      perform kernel_apply_fail('serialization_error', 'Kernel serialization failed');
+    end if;
     if model->>'temporal' = 'timeless' and effective_start < date '1900-01-01' then
       perform kernel_apply_fail('contract_validation_failed', 'Contract validation failed', 'writes[' || write_index || '].effective_start', 'before_model_start', 'This model starts on 1900-01-01. Choose that date or a later one.');
     end if;
