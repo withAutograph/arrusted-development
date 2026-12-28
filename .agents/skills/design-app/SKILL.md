@@ -102,10 +102,10 @@ Read `references/information-composition.md` while composing any page and
   together and tuck secondary history into a disclosure. Use a separate
   record type when something needs its own identity or lifecycle. A fixed
   list of labels can usually be a choice field.
-- For a list beside a 380–400px inspector, start with four or five columns.
-  Pair a primary label and a secondary line in one cell. Lead the inspector
-  with a few key facts, use `Tabs` and `TabPanel` for different tasks, and
-  put a calculation or its sources behind `ExplainedValue` or `Disclosure`.
+- If a list crowds its inspector, try four or five columns with related
+  values on two lines. Keep the facts needed for a decision visible.
+  Use `Tabs` and `TabPanel` only for distinct tasks. A supporting source
+  can go in an `ExplainedValue` or `Disclosure` when space is tight.
 - Where a page is just "see and edit the rows of a table", say that Canvas will
   provide it once the table is real, and do not build it.
 - Every enabled control does something visible on the sample data. If the

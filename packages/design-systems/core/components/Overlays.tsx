@@ -519,7 +519,9 @@ export type BodyPortalPopoverProps = {
 export function BodyPortalPopover(props: BodyPortalPopoverProps) {
   const { anchorRef, open, onClose, ariaLabel, id, focusOnOpen, align = "end", children } = props;
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<{ top: number; left: number; inDialog: boolean } | null>(
+    null,
+  );
 
   useLayoutEffect(() => {
     if (!open) {
@@ -548,8 +550,11 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
           : window.innerHeight - viewportPadding;
       const top = Math.max(viewportPadding, Math.min(rect.bottom + 6, maxTop));
       const left = Math.max(viewportPadding, Math.min(preferredLeft, maxLeft));
+      const inDialog = Boolean(anchor.closest("dialog, [role='dialog'], [role='alertdialog']"));
       setPosition((current) =>
-        current?.top === top && current.left === left ? current : { top, left },
+        current?.top === top && current.left === left && current.inDialog === inDialog
+          ? current
+          : { top, left, inDialog },
       );
     }
     updatePosition();
@@ -618,7 +623,7 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
         position: "fixed",
         top: position?.top ?? 0,
         left: position?.left ?? 0,
-        zIndex: "var(--z-popover)",
+        zIndex: position?.inDialog ? "calc(var(--z-overlay) + 1)" : "var(--z-popover)",
         visibility: position ? "visible" : "hidden",
       }}
       className={cx(

@@ -5,7 +5,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { ExplainedValue, Popover } from "../Overlays";
+import { Disclosure } from "../Disclosure";
+import { TabPanel } from "../Display";
+import { ExplainedValue, Modal, Popover } from "../Overlays";
 import { Sheet } from "../sheet/sheet";
 
 afterEach(cleanup);
@@ -48,6 +50,45 @@ describe("Popover dismissal", () => {
   });
 });
 
+it("keeps modal focus on visible controls when a later panel is inactive", async () => {
+  const user = userEvent.setup();
+  render(
+    <Modal open title="Details" onClose={vi.fn()}>
+      <TabPanel idPrefix="site" tabId="edit" activeTabId="edit">
+        <button type="button">Apply</button>
+      </TabPanel>
+      <TabPanel idPrefix="site" tabId="more" activeTabId="edit">
+        <button type="button">Hidden</button>
+      </TabPanel>
+    </Modal>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  const apply = screen.getByRole("button", { name: "Apply" });
+  close.focus();
+  await user.tab({ shift: true });
+  expect(apply).toHaveFocus();
+  await user.tab();
+  expect(close).toHaveFocus();
+});
+
+it("can reach a trailing closed disclosure without focusing its hidden link", async () => {
+  const user = userEvent.setup();
+  render(
+    <Modal open title="Details" onClose={vi.fn()}>
+      <button type="button">Apply</button>
+      <Disclosure summary="Source">
+        <a href="#more">Evidence</a>
+      </Disclosure>
+    </Modal>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  await user.tab({ shift: true });
+  expect(screen.getByText("Source")).toHaveFocus();
+  await user.tab();
+  expect(close).toHaveFocus();
+});
+
 describe("ExplainedValue", () => {
   it("dismisses the explanation before its sheet and loads once per opening", async () => {
     const user = userEvent.setup();
@@ -64,6 +105,9 @@ describe("ExplainedValue", () => {
     const trigger = screen.getByRole("button", { name: "42" });
     await user.click(trigger);
     expect(await screen.findByText("Source")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Why?" }).style.zIndex).toBe(
+      "calc(var(--z-overlay) + 1)",
+    );
     rerender(view());
     await user.keyboard("{Escape}");
     expect(load).toHaveBeenCalledOnce();

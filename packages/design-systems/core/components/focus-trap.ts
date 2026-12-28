@@ -4,6 +4,7 @@ import { activeModalStack, escapeBelongsToPopup } from "./modal-stack";
 
 const TABBABLE_SELECTOR = [
   "a[href]:not([tabindex='-1'])",
+  "details > summary:first-of-type:not([tabindex='-1'])",
   "button:not([disabled]):not([tabindex='-1'])",
   "input:not([disabled]):not([type='hidden']):not([tabindex='-1'])",
   "select:not([disabled]):not([tabindex='-1'])",
@@ -11,8 +12,22 @@ const TABBABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+function tabbablesIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter((element) => {
+    if (element.closest("[hidden], [inert]")) return false;
+    for (
+      let closed = element.closest("details:not([open])");
+      closed;
+      closed = closed.parentElement?.closest("details:not([open])") ?? null
+    ) {
+      if (!closed.querySelector(":scope > summary")?.contains(element)) return false;
+    }
+    return true;
+  });
+}
+
 export function firstTabbable(root: HTMLElement | null): HTMLElement | null {
-  return root?.querySelector<HTMLElement>(TABBABLE_SELECTOR) ?? null;
+  return root ? (tabbablesIn(root)[0] ?? null) : null;
 }
 
 let activeTrapCount = 0;
@@ -122,7 +137,7 @@ export function useFocusTrap(
         return;
       }
 
-      const tabbables = Array.from(container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR));
+      const tabbables = tabbablesIn(container);
       if (tabbables.length === 0) {
         event.preventDefault();
         container.focus();
