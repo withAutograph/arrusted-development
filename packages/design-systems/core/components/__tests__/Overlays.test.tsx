@@ -3,8 +3,9 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { DateField } from "../DateField";
 import { Disclosure } from "../Disclosure";
 import { TabPanel } from "../Display";
 import { ExplainedValue, Modal, Popover } from "../Overlays";
@@ -48,6 +49,94 @@ describe("Popover dismissal", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["inline", "portaled"])(
+    "dismisses an interactive explanation before its %s parent",
+    async (parent) => {
+      const user = userEvent.setup();
+      const onAction = vi.fn();
+      const explanation = (
+        <ExplainedValue
+          label="Why?"
+          content={
+            <button type="button" onClick={onAction}>
+              Source
+            </button>
+          }
+        >
+          Value
+        </ExplainedValue>
+      );
+      function NestedPopover() {
+        const [open, setOpen] = useState(false);
+        if (parent === "portaled") {
+          return (
+            <ExplainedValue label="Details panel" content={explanation}>
+              Details
+            </ExplainedValue>
+          );
+        }
+        return (
+          <Popover
+            trigger={
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                onClick={() => setOpen(true)}
+              >
+                Details
+              </button>
+            }
+            open={open}
+            onOpenChange={setOpen}
+          >
+            {explanation}
+          </Popover>
+        );
+      }
+      render(<NestedPopover />);
+      const trigger = screen.getByRole("button", { name: "Details" });
+      await user.click(trigger);
+      const value = screen.getByRole("button", { name: "Value" });
+      await user.click(value);
+      await user.click(screen.getByRole("button", { name: "Source" }));
+      expect(onAction).toHaveBeenCalledOnce();
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: "Why?" })).not.toBeInTheDocument();
+      expect(value).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      expect(value).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    },
+  );
+});
+
+it("does not leave Sheet Escape to a date field in an inactive tab", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  const view = (activeTabId: string) => (
+    <Sheet open title="Details" onClose={onClose}>
+      <TabPanel idPrefix="site" tabId="edit" activeTabId={activeTabId}>
+        <DateField ariaLabel="Start date" value="2026-09-01" onChange={vi.fn()} />
+      </TabPanel>
+      <TabPanel idPrefix="site" tabId="history" activeTabId={activeTabId}>
+        <button type="button">History action</button>
+      </TabPanel>
+    </Sheet>
+  );
+  const { rerender } = render(view("edit"));
+  const trigger = screen.getByRole("button", { name: "Start date" });
+  await user.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  rerender(view("history"));
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  screen.getByRole("button", { name: "History action" }).focus();
+
+  await user.keyboard("{Escape}");
+  expect(onClose).toHaveBeenCalledWith("escape");
 });
 
 it("keeps modal focus on visible controls when a later panel is inactive", async () => {

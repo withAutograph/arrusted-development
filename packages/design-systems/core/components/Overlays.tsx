@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 
 import { Close } from "../icons";
 import { firstTabbable, useFocusTrap } from "./focus-trap";
+import { hasOpenPopup } from "./modal-stack";
 import { SkeletonText } from "./Skeleton";
 import { cx, focusRing } from "./utils";
 
@@ -325,22 +326,37 @@ export type PopoverProps = {
   className?: string;
 };
 
+function containsPopupTarget(panel: HTMLElement, target: Node): boolean {
+  if (panel.contains(target)) return true;
+  return Array.from(panel.querySelectorAll("[aria-controls]")).some((control) => {
+    const id = control.getAttribute("aria-controls");
+    return id ? panel.ownerDocument.getElementById(id)?.contains(target) : false;
+  });
+}
+
 export function Popover(props: PopoverProps) {
   const { trigger, children, open, onOpenChange, className } = props;
   const rootRef = useRef<HTMLSpanElement>(null);
+  const panelRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    if (!open || !onOpenChange) return;
+    const root = rootRef.current;
+    const panel = panelRef.current;
+    if (!open || !onOpenChange || !root || !panel) return;
     const handlePointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
-        onOpenChange(false);
-      }
+      const target = event.target;
+      if (!(target instanceof Node) || root.contains(target) || containsPopupTarget(panel, target))
+        return;
+      onOpenChange(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        onOpenChange(false);
+      if (event.key !== "Escape" || event.defaultPrevented || hasOpenPopup(panel)) return;
+      event.preventDefault();
+      if (panel.contains(document.activeElement)) {
+        const focusTarget = firstTabbable(root);
+        if (focusTarget && !panel.contains(focusTarget)) focusTarget.focus({ preventScroll: true });
       }
+      onOpenChange(false);
     };
     document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown);
@@ -355,6 +371,7 @@ export function Popover(props: PopoverProps) {
       {trigger}
       {open ? (
         <span
+          ref={panelRef}
           data-origin="top-left"
           className={cx(
             "ds-popover-enter absolute left-0 top-full z-[var(--z-popover)] mt-[var(--space-2)] min-w-[var(--size-popover-min-width)] rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)] p-[var(--space-2)] shadow-[var(--shadow-raised)]",
@@ -582,23 +599,14 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
     function handlePointerDown(event: PointerEvent) {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (panelRef.current?.contains(target)) return;
-      const controlledPopupContainsTarget = Array.from(
-        panelRef.current?.querySelectorAll<HTMLElement>("[aria-controls]") ?? [],
-      ).some((control) => {
-        const controlledId = control.getAttribute("aria-controls");
-        return controlledId ? document.getElementById(controlledId)?.contains(target) : false;
-      });
-      if (controlledPopupContainsTarget) return;
       if (anchorRef.current?.contains(target)) return;
+      if (panelRef.current && containsPopupTarget(panelRef.current, target)) return;
       onClose();
     }
     function handleKey(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (focusOnOpen) {
-        if (event.defaultPrevented) return;
-        event.preventDefault();
-      }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (panelRef.current && hasOpenPopup(panelRef.current)) return;
+      if (focusOnOpen) event.preventDefault();
       onClose();
     }
     document.addEventListener("pointerdown", handlePointerDown, true);

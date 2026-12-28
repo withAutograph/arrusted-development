@@ -33,5 +33,7 @@ export function escapeBelongsToPopup(container: HTMLElement, target: EventTarget
 }
 
 export function hasOpenPopup(container: HTMLElement): boolean {
-  return container.querySelector(OPEN_POPUP_TRIGGER) !== null;
+  return Array.from(container.querySelectorAll(OPEN_POPUP_TRIGGER)).some(
+    (trigger) => !trigger.closest("[hidden], [inert]"),
+  );
 }
