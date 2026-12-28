@@ -60,6 +60,40 @@ describe("workspace templates", () => {
     expect(onRetry).toHaveBeenCalledOnce();
   });
 
+  it("lets an app route workspace links and add navigation slots", () => {
+    const { rerender } = render(
+      <AppWorkspace
+        title="Open plans"
+        navigationLabel="Planning"
+        navigation={[
+          { id: "open", href: "/plans/open", label: "Open", current: true },
+          { id: "closed", href: "/plans/closed", label: "Closed" },
+        ]}
+        renderLink={(props) => <a {...props} data-router-link="" />}
+        navigationStart={<strong>Plans</strong>}
+        navigationEnd={<button type="button">Account</button>}
+      />,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Planning" });
+    const open = screen.getByRole("link", { name: "Open" });
+    const closed = screen.getByRole("link", { name: "Closed" });
+    expect(open).toHaveAttribute("data-router-link");
+    expect(open).toHaveAttribute("href", "/plans/open");
+    expect(open).toHaveAttribute("aria-current", "page");
+    expect(open).toHaveClass("border-[var(--color-action-primary)]");
+    expect(closed).toHaveAttribute("href", "/plans/closed");
+    expect(closed).not.toHaveAttribute("aria-current");
+    expect(nav).toHaveTextContent("PlansOpenClosedAccount");
+    expect(nav).toContainElement(screen.getByRole("button", { name: "Account" }));
+
+    rerender(<AppWorkspace title="Open plans" navigationEnd={<a href="/account">Account</a>} />);
+    expect(screen.getByRole("navigation")).toContainElement(
+      screen.getByRole("link", { name: "Account" }),
+    );
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
   it("emits controlled review queue selection", () => {
     const onSelectedItemChange = vi.fn();
     render(

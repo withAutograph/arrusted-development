@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 
+import { firstTabbable } from "../focus-trap";
 import { Close } from "../../icons";
-import { isModalOpen } from "../modal-stack";
+import { hasOpenPopup, isModalOpen } from "../modal-stack";
 import { cx, focusRing } from "../utils";
 
 export type SheetProps = {
@@ -23,15 +24,6 @@ export type SheetProps = {
   /** A small muted line above the title, e.g. what kind of thing the title names. */
   eyebrow?: ReactNode;
 };
-
-const TABBABLE_SELECTOR = [
-  "a[href]:not([tabindex='-1'])",
-  "button:not([disabled]):not([tabindex='-1'])",
-  "input:not([disabled]):not([type='hidden']):not([tabindex='-1'])",
-  "select:not([disabled]):not([tabindex='-1'])",
-  "textarea:not([disabled]):not([tabindex='-1'])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
 
 export function Sheet(props: SheetProps) {
   const {
@@ -73,7 +65,7 @@ export function Sheet(props: SheetProps) {
     // focus back on close. Mirrors the Modal/useFocusTrap pattern.
     const previousActiveElement = document.activeElement;
     const body = container.querySelector<HTMLElement>("[data-sheet-body]");
-    const initialTabbable = body?.querySelector<HTMLElement>(TABBABLE_SELECTOR);
+    const initialTabbable = firstTabbable(body);
     // An edge sheet with nothing to fill in opens focused on itself, so its
     // first stop is not a ringed close button (Tab reaches it next).
     const initialFocusTarget =
@@ -84,7 +76,7 @@ export function Sheet(props: SheetProps) {
       if (event.key === "Escape") {
         // A modal above the sheet owns the keyboard, including an Escape
         // that it leaves for one of its own popups.
-        if (isModalOpen()) return;
+        if (event.defaultPrevented || isModalOpen() || hasOpenPopup(container)) return;
         event.preventDefault();
         onCloseRef.current("escape");
       }

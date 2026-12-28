@@ -41,7 +41,7 @@ export function Disclosure(props: DisclosureProps) {
       {...detailsProps}
       open={isControlled ? open : uncontrolledOpen}
       data-caret-motion={caretMotion}
-      className={cx("ds-disclosure", className)}
+      className={cx("ds-disclosure min-w-0", className)}
       onToggle={(event) => {
         const nextOpen = event.currentTarget.open;
         if (!isControlled) {
@@ -57,7 +57,7 @@ export function Disclosure(props: DisclosureProps) {
           onOpenChange?.(!open);
         }}
         className={cx(
-          "flex cursor-pointer list-none items-center gap-[var(--space-2)] [&::-webkit-details-marker]:hidden",
+          "flex min-w-0 cursor-pointer list-none items-center gap-[var(--space-2)] [overflow-wrap:anywhere] [&>*]:min-w-0 [&::-webkit-details-marker]:hidden",
           summaryClassName,
         )}
       >

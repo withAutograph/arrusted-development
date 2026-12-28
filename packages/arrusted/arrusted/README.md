@@ -451,6 +451,46 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | `arrusted/import/server` | Server-side `previewMappedImport`, `importRecords`, `prepareRecordImport`, `applyRecordImport`, and `WorkSessionToolInputError` |
 | `arrusted/import/ui` | Controlled `<DataImporter />` React component (`"use client"`) supporting ad-hoc CSV uploads, preloaded MCP App / drift sources, and opt-in saved mappings |
 
+### Lists with an inspector
+
+Use `DataTable` from `arrusted/ui`. A server page can supply rendered cells
+by row and column ID while the original values still drive sorting and totals.
+
+```tsx
+import { DataTable } from "arrusted/ui";
+
+<DataTable
+  rows={[{ id: "north", site: "North", quantity: 17 }]}
+  columns={[{ id: "site", label: "Site" }, { id: "quantity", label: "Units", format: "number" }]}
+  ariaLabel="Inventory"
+  footer={[{ id: "total", cells: { site: "Total", quantity: { aggregate: "sum" } } }]}
+  cells={{ north: { site: <a href="/sites/north">North</a> } }}
+/>
+```
+
+In a client component, use `onRowSelect` to open an inspector. Rows default
+to their `id` unless you supply `getRowId`. Links and buttons keep their own
+actions. Use `rowClassName` for row styles like opacity. To override cell
+backgrounds, target the cells in your own CSS (for example,
+`.subtotal > :is(th, td) { background: #fef3c7 }`).
+Use `headerSrOnly` to visually hide a
+column label, and `isGroupRow` to exclude your subtotal rows from the footer.
+Sorting still applies to the whole list. For fixed group order, sort in the
+app and add subtotals afterward.
+
+Pair `Tabs` and `TabPanel` with the same `idPrefix` and pass the selected tab
+ID to `activeTabId`. Use `ExplainedValue` for an inline value with supporting
+detail. Give it a descriptive `label` and pass a node or an async loader as
+`content`. The loader runs once per opening. When reusing an inspector
+across records, key the explanation by record ID to reset it. For a controlled `Popover`, supply `onOpenChange` to handle dismissal.
+Set `aria-haspopup` and `aria-expanded` on the trigger so an enclosing sheet
+can leave Escape to the popup. Use inline links inside a focus-trapping
+modal, where tabbing into a body portal is restricted.
+Use `MarkdownDocument` from `arrusted/ui/documents` with `frame="flat"`
+inside a card. In an `AppWorkspace`, use `navigationStart` and `navigationEnd`
+for app-wide controls. To use a router, forward all `renderLink` props to the
+router's link in a client component.
+
 ### UI value callbacks
 
 Use `onValueChange` with `TextField`, `TextArea`, `Select`, `DateField`,

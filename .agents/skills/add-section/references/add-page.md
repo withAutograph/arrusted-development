@@ -132,4 +132,7 @@ for the complete worked example.
 Run `bun run check` and `bun run dev`, click through every enabled control on
 real local data, confirm the counts agree with Canvas, and check an empty
 state (a stage with no deals) and a long company name. Say plainly if anything
-could not be exercised.
+could not be exercised. For a split view, open the inspector at 1280 × 800.
+Check that the list and panel each fit their available width
+(`scrollWidth <= clientWidth`). Navigate away and back on a warm page and
+check for a full reload, a slow response or lost context.

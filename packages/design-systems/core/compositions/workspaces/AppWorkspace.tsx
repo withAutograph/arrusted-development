@@ -16,6 +16,13 @@ export type AppWorkspaceNavigationItem = {
   current?: boolean;
 };
 
+export type AppWorkspaceLinkProps = {
+  href: string;
+  className: string;
+  children: ReactNode;
+  "aria-current"?: "page" | undefined;
+};
+
 export type AppWorkspaceResourceState =
   | { status: "ready" }
   | { status: "loading"; title?: ReactNode; description?: ReactNode }
@@ -35,6 +42,9 @@ export type AppWorkspaceProps = {
   actions?: ReactNode;
   navigation?: readonly AppWorkspaceNavigationItem[];
   navigationLabel?: string;
+  renderLink?: (props: AppWorkspaceLinkProps) => ReactNode;
+  navigationStart?: ReactNode;
+  navigationEnd?: ReactNode;
   resourceState?: AppWorkspaceResourceState;
   children?: ReactNode;
   className?: string;
@@ -49,6 +59,9 @@ export function AppWorkspace(props: AppWorkspaceProps) {
     actions,
     navigation,
     navigationLabel = "Workspace navigation",
+    renderLink,
+    navigationStart,
+    navigationEnd,
     resourceState = { status: "ready" },
     children,
     className,
@@ -62,29 +75,37 @@ export function AppWorkspace(props: AppWorkspaceProps) {
         className,
       )}
     >
-      {navigation?.length ? (
+      {navigation?.length || navigationStart != null || navigationEnd != null ? (
         <nav
           aria-label={navigationLabel}
           className="border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]"
         >
-          <ul className="mx-auto my-0 flex w-full max-w-[1440px] list-none gap-[var(--space-1)] overflow-x-auto px-[var(--space-4)] py-0 sm:px-[var(--space-6)] lg:px-[var(--space-8)]">
-            {navigation.map((item) => (
-              <li key={item.id}>
-                <a
-                  href={item.href}
-                  aria-current={item.current ? "page" : undefined}
-                  className={cx(
-                    "block border-b-2 px-[var(--space-3)] py-[var(--space-3)] text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] no-underline",
-                    item.current
-                      ? "border-[var(--color-action-primary)] text-[var(--color-text-primary)]"
-                      : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
-                  )}
-                >
-                  {item.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div className="mx-auto flex w-full max-w-[1440px] items-center gap-[var(--space-3)] px-[var(--space-4)] sm:px-[var(--space-6)] lg:px-[var(--space-8)]">
+            {navigationStart != null ? <div className="shrink-0">{navigationStart}</div> : null}
+            {navigation?.length ? (
+              <ul className="m-0 flex min-w-0 flex-1 list-none gap-[var(--space-1)] overflow-x-auto p-0">
+                {navigation.map((item) => {
+                  const linkProps: AppWorkspaceLinkProps = {
+                    href: item.href,
+                    "aria-current": item.current ? "page" : undefined,
+                    className: cx(
+                      "block border-b-2 px-[var(--space-3)] py-[var(--space-3)] text-[length:var(--text-control-sm)] font-[var(--font-weight-medium)] no-underline",
+                      item.current
+                        ? "border-[var(--color-action-primary)] text-[var(--color-text-primary)]"
+                        : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]",
+                    ),
+                    children: item.label,
+                  };
+                  return (
+                    <li key={item.id}>
+                      {renderLink ? renderLink(linkProps) : <a {...linkProps} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            {navigationEnd != null ? <div className="ms-auto shrink-0">{navigationEnd}</div> : null}
+          </div>
         </nav>
       ) : null}
 

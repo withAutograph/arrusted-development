@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { activeModalStack, escapeBelongsToPopup } from "./modal-stack";
+import { activeModalStack, escapeBelongsToPopup, isAvailable, focusedPopup } from "./modal-stack";
 
 const TABBABLE_SELECTOR = [
   "a[href]:not([tabindex='-1'])",
+  "details > summary:first-of-type:not([tabindex='-1'])",
   "button:not([disabled]):not([tabindex='-1'])",
   "input:not([disabled]):not([type='hidden']):not([tabindex='-1'])",
   "select:not([disabled]):not([tabindex='-1'])",
@@ -11,8 +12,12 @@ const TABBABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
 
+function tabbablesIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR)).filter(isAvailable);
+}
+
 export function firstTabbable(root: HTMLElement | null): HTMLElement | null {
-  return root?.querySelector<HTMLElement>(TABBABLE_SELECTOR) ?? null;
+  return root ? (tabbablesIn(root)[0] ?? null) : null;
 }
 
 let activeTrapCount = 0;
@@ -122,7 +127,7 @@ export function useFocusTrap(
         return;
       }
 
-      const tabbables = Array.from(container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR));
+      const tabbables = tabbablesIn(container);
       if (tabbables.length === 0) {
         event.preventDefault();
         container.focus();
@@ -133,6 +138,18 @@ export function useFocusTrap(
       const focused = document.activeElement;
       if (!container.contains(focused)) {
         event.preventDefault();
+        // Inside a portaled dialog, visit its controls before wrapping back
+        // to the modal. Unrelated elements outside the modal stay excluded.
+        const popup = focusedPopup(container, focused);
+        if (popup) {
+          const controls = tabbablesIn(popup);
+          const index = controls.findIndex((control) => control === focused);
+          const next = controls[index + (event.shiftKey ? -1 : 1)];
+          if (next) {
+            next.focus();
+            return;
+          }
+        }
         if (event.shiftKey) {
           last.focus();
         } else {
