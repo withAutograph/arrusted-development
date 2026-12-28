@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.1] — Prepared for verification, unpublished
+## [0.4.0] — Prepared for verification, unpublished
+
+### Breaking changes and upgrades from 0.3.0
+- Recompile and migrate on a copy first. Existing models remain dated. Review the [upgrade notes](packages/arrusted/arrusted/README.md#upgrading-from-030-to-040) for form events, table selection and optional error paths. The unpublished 0.3.1 changes are included here.
 
 ### Added
+- Reference models can opt into a fixed first date of 1900-01-01. Edits and deletions retain their own effective dates, so a rename leaves past reports intact.
+- Per-row effective dates in import preview and submission. Matching and related labels use the date on each row.
+- Typed draft diffs can request proposed fields, agent involvement and Create or Update labels.
+- Custom pages can use typed table rows, server-rendered cells, subtotal exclusions, row styling, selectable rows, linked tab panels, inline explanations, flat Markdown and router-aware workspace navigation.
+- Single-team apps can acknowledge intentionally using no authorization policy during compilation.
 - `listAll()` on the generated data client for reading up to 10,000 rows in one active `requestTransaction` or repeatable-read snapshot without silent truncation.
 - `field: null` shorthand on `update` / `writes.update` for clearing optional non-`json` fields (`json` fields retain literal JSON `null` distinct from explicit `clear`).
 - `toFormError(error, { fields })` and draft conflict extraction helpers for browser-safe validation, uniqueness, constraint, version, and authorization errors.
@@ -22,13 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation and skill guides for reserved field IDs, `many_relations` + `lookup` multi-choice patterns, `known_aliases` semantics by model kind, exposing app domain saves as MCP tools, and checking writes against a throwaway database; `cue-patterns.md` examples now compile in CI.
 
 ### Fixed
+- An identical retry of a generated client write by the same agent and actor can recover the original receipt across recorded runs on the same schema revision.
+- Named form controls submit through native forms and FormModal. Header actions wrap to preserve the page title.
 - Inlined `LANGUAGE plpgsql` `kernel_canonical_json` and added nanosecond `statSync` dev caching in `verifyCheckedRelease` to remove multi-model policy read latency spikes.
-- Refused archived table/field public name or label reuse immediately during schema compilation without breaking already-live replacement IDs from `0.3.0`.
+- Refused archived table/field public name or label reuse when compiling a migration against schema history without breaking already-live replacement IDs from `0.3.0`.
 - Enforced the 768 KiB import preview byte limit both upfront and after `recordId`/`ifVersion` enrichment before `kernel_validate_change_set_dry_run`.
 - Caught plain-decimal duplicate `number` `matchBy` values, mixed explicit-`recordId` + `matchBy` duplicate keys, and duplicate resolved `recordId`s across exotic numeric spellings during preview.
 - Unified stale-schema read, work-session, and write errors, reported allowed ranges on `history` and query `limit`/`offset` errors, added `record a new agent run with a new runId` guidance to `agent_run_schema_mismatch`, and narrowed `kernel_apply_idempotency_mismatch` diagnostics to core structural categories without echoing stored values.
 
 ### Changed
+- New apps surface published records and simpler navigation. Packaged guidance keeps routine edits and related writes together in the user's workflow.
+- UI controls support `onValueChange`. A selectable table uses a stable row ID by default and leaves links and controls to handle their own clicks.
 - `ErrorEnvelope["details"][number]` (`ErrorDetail`, with `ErrorEnvelope` exported from `arrusted`) now has optional `path?: string` so structured error details without a field path match the runtime shape (previously typed as required `path: string`).
 
 ## [0.3.0] - 2026-12-23

@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.3.1 package.
+This guide describes the 0.4.0 package.
 
 You need
 
@@ -14,15 +14,15 @@ You need
 - PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) at least as new as your server for local restore points and undo (auto-resolved from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Once 0.3.1 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Once 0.4.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
-bunx arrusted@0.3.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
 
-To add Arrusted to an existing app, install the package. Check the installed version before using the 0.3 examples below.
+To add Arrusted to an existing app, install the package. Check the installed version before using the 0.4 examples below.
 
 ```bash
 bun add arrusted
@@ -711,12 +711,25 @@ when a date is just a fact about the record, such as an original opening date.
 
 For example, set `effectiveStartColumn: "Changed on"` in an `ImportMapping`,
 or supply `effectiveStart` on an individual `RecordImportRow`. This dates
-**both creates and updates**. To use the import's `asOf` date, leave a mapped
+**both creates and updates**. The one exception is a new `timeless` record,
+which always starts on 1900-01-01. To use the import's `asOf` date, leave a mapped
 CSV cell blank or omit `effectiveStart` from a direct row.
 Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
 
-Matching and relationship resolution use each row's date. Import related
-records first if they were unavailable then. Use separate imports for
+Matching and relationship resolution use each row's date.
+For dated targets, establish the relevant history before importing links.
+A match key that only exists later does not identify a record on an earlier
+date. A conflicting new record can pass draft preview and still fail
+uniqueness checks at approval.
+
+Imports can update only a record with a version on the row's date. To add
+an earlier version before the first one, use the generated data client
+outside the importer. Submit a draft with `operations.apply`, the earlier
+`effectiveStart` and a `writes.update` for the known record ID. Supply all
+required opening values. There is no earlier version to use as `ifVersion`.
+Review that draft before importing the rows that depend on it.
+
+Use separate imports for
 multiple changes to the same record. Loading older versions first can make
 matching easier. Each submission is atomic and never moves another record's
 start date. Lookups run by date, so many distinct dates can slow preview.
@@ -740,6 +753,27 @@ for batching behavior on text and numeric match keys.
 - **Seeds.** `arrusted migrate` installs the schema and leaves `seed_change_sets` unapplied. Add starting records through the app, an import or the generated client. `setupGeneratedAppLocal` from `arrusted/server` applies seeds for local demo data.
 - **Advisory rules.** A constraint with `authority: "advisory"` is metadata for your app to read. The database does not evaluate it, and a write that breaks it succeeds. Use `authority: "authoritative"` for a rule that must hold.
 - **Timeouts.** The built-in PostgreSQL context allows 10 seconds per statement and 5 seconds to wait for a lock. A custom data context sets its own limits. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
+
+## Upgrading from 0.3.0 to 0.4.0
+
+1. Back up the database and try the upgrade on a copy. Install `arrusted@0.4.0`
+   in the application, then run the installed `arrusted compile` and
+   `arrusted migrate` before starting the new runtime. Compilation regenerates the
+   operations client. Review open proposals on the copy.
+   Give new models and fields distinct public names and labels. Migration
+   checks for conflicts with archived ones against the database history.
+2. Existing models keep their effective dates. Choose `temporal: "timeless"`
+   only for a new reference model whose first version should start on
+   1900-01-01. Later edits take effect on their own dates.
+   Import dated relationships only when the target exists on the row's date.
+3. Check custom pages. A `DataTable` with `onRowSelect` now uses `row.id`
+   by default and responds to clicks on ordinary cells. Remove redundant row
+   click handlers. Use `onValueChange` for field values and see
+   [UI value callbacks](#ui-value-callbacks) for native event behavior.
+   When displaying an error detail, handle an absent `path`.
+
+New apps get the updated starter. Upgrading the package does not replace
+your routes, layout or local skills.
 
 ## Upgrading to 0.3
 
