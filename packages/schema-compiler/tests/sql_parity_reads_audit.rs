@@ -914,6 +914,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
             limit: Some(10),
             statuses: vec![],
             source_kinds: vec![],
+            source_ref: None,
         },
     )
     .expect("generated SQL recent activity");
@@ -938,6 +939,7 @@ fn recent_activity_filters_and_counts_touched_records_match_generated_sql() {
         limit: None,
         statuses: vec![ChangeSetStatus::Mainline],
         source_kinds: vec!["revert".to_string()],
+        source_ref: None,
     };
     let revert_only: Vec<RecentActivityEntry> = call_generated_sql(
         &mut db.client,
@@ -1016,6 +1018,7 @@ fn recent_activity_matches_models_before_limiting_and_returns_whole_events() {
         limit: Some(25),
         statuses: vec![],
         source_kinds: vec![],
+        source_ref: None,
     };
     let unfiltered: Vec<RecentActivityEntry> = call_generated_sql(
         &mut db.client,

@@ -693,6 +693,23 @@ agent and recording actor can retry the same writer's request on the same
 schema revision. The caller still needs permission. A successful retry
 returns the original receipt and keeps the original run in history.
 
+**Find changes from one run (unreleased).** After updating the package,
+recompile and migrate the app so the database also knows the filter.
+
+```ts
+const changes = await ops.drafts.recentActivity({
+  sourceKinds: ["agent"],
+  sourceRef: run.run_id,
+  limit: 100,
+});
+```
+
+The exact source reference is matched before the limit, so unrelated activity
+cannot displace an older run. A retry that recovers a prior receipt still
+belongs to the original run. This returns the most recent visible change sets
+(default 50, maximum 100), with draft and mainline statuses by default. A full
+page may omit older changes. Use `drafts.diff(change_set_id)` to inspect a change.
+
 Use the [draft correction guide](https://github.com/withAutograph/arrusted-development/blob/main/docs/guides/drafts-and-agent-runs.md#correct-one-field-in-a-saved-proposal)
 to edit a saved proposal from the generated client or a connected agent.
 The replacement returns to Review for its own decision.

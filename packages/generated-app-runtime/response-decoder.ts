@@ -1123,7 +1123,7 @@ export function decodeChangeSetDiff(value: unknown): DraftChangeSetDiff {
   };
 }
 
-export function decodeRecentActivity(value: unknown): RecentActivityEntry[] {
+export function decodeRecentActivity(value: unknown, sourceRef?: string): RecentActivityEntry[] {
   const operation = "kernel_recent_activity";
   if (!Array.isArray(value)) responseFailure(operation, "response", "array");
   return value.map((entry, index) => {
@@ -1141,6 +1141,9 @@ export function decodeRecentActivity(value: unknown): RecentActivityEntry[] {
       "applied_at",
       "touched_record_count",
     ]);
+    // An older installation can ignore the filter. Never attribute another run's changes to this one.
+    if (sourceRef !== undefined && row.source_ref !== sourceRef)
+      responseFailure(operation, `${path}.source_ref`, "the requested source reference");
     const { status } = row;
     if (status !== "draft" && status !== "mainline" && status !== "discarded")
       responseFailure(operation, `${path}.status`, "change set status");

@@ -834,6 +834,7 @@ fn render_recent_activity_types(
             optional_field("limit", limit_type),
             optional_field("statuses", "ChangeSetStatus[]"),
             optional_field("source_kinds", "string[]"),
+            optional_field("source_ref", "string"),
         ],
     );
     render_object_type(
@@ -1918,6 +1919,7 @@ fn assert_contract_shapes() {
             limit: _,
             statuses: _,
             source_kinds: _,
+            source_ref: _,
         } = value;
     }
     fn recent_activity_entry(value: &RecentActivityEntry) {

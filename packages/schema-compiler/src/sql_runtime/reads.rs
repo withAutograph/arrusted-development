@@ -1892,6 +1892,10 @@ begin
   select coalesce(array_agg(source.value order by source.ordinal), array[]::text[])
   into source_kinds
   from jsonb_array_elements_text(coalesce(request->'source_kinds', '[]'::jsonb)) with ordinality source(value, ordinal);
+  if request ? 'source_ref' and
+     (jsonb_typeof(request->'source_ref') <> 'string' or btrim(request->>'source_ref') = '') then
+    raise exception 'contract_validation_failed: source_ref must be a non-empty string';
+  end if;
   schema_json := kernel_read_scope_schema(app_id, customer_id);
   policy_snapshot := kernel_policy_active_snapshot(app_id, customer_id);
   policy_declared := coalesce((policy_snapshot->>'declared')::boolean, false);
@@ -1911,6 +1915,7 @@ begin
       where app_id = $1 and customer_id = $2
         and status = any($3)
         and (cardinality($4) = 0 or source_kind = any($4))
+        and ($6 is null or source_ref = $6)
     ) activity
   $query$;
   -- Match any selected model once, before authorization and the shared limit.
@@ -1939,7 +1944,7 @@ begin
     limit $5
   $query$;
   for activity_row in execute candidates_sql using app_id, customer_id, statuses, source_kinds,
-    case when policy_declared then null else requested_limit end
+    case when policy_declared then null else requested_limit end, request->>'source_ref'
   loop
     if policy_declared then
       access := kernel_policy_change_set_authorize(app_id, customer_id, activity_row.id, 'read', policy_snapshot);

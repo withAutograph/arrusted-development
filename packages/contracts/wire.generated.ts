@@ -504,6 +504,7 @@ export type RecentActivityRequest = {
   limit?: number | null;
   statuses?: ChangeSetStatus[];
   source_kinds?: string[];
+  source_ref?: string;
 };
 
 export type RecentActivityEntry = {

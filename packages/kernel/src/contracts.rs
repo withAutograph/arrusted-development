@@ -1456,6 +1456,8 @@ pub struct RecentActivityRequest {
     pub statuses: Vec<ChangeSetStatus>,
     #[serde(default)]
     pub source_kinds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
 }
 
 impl RecentActivityRequest {

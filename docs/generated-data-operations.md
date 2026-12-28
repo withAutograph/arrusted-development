@@ -71,8 +71,10 @@ const receipt = await operations.drafts.revert(changeSetId, {
 });
 ```
 
-Activity accepts an optional generated `modelId`, a list of `statuses`, and a
-list of `sourceKinds`. The kernel applies these filters before the limit
+Activity accepts an optional generated `modelId`, a list of `statuses`, a
+list of `sourceKinds` and an exact `sourceRef`. For one agent run, pass
+`{ sourceKinds: ["agent"], sourceRef: run.run_id }`.
+The kernel applies these filters before the limit
 (default 50, clamped to 1–100). The default statuses are `mainline` and `draft`.
 Each entry reports the total records touched by the change set, including other
 models when you filter by model. Under declared authorization, activity omits
