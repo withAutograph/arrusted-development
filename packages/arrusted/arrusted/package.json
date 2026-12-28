@@ -24,6 +24,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./calendar": {
+      "source": "./src/calendar.ts",
+      "types": "./dist/calendar.d.ts",
+      "import": "./dist/calendar.js",
+      "default": "./dist/calendar.js"
+    },
     "./data": {
       "source": "./src/data.ts",
       "types": "./dist/data.d.ts",

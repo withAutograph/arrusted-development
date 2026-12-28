@@ -68,6 +68,8 @@ const DAY_PICKER_CLASS_NAMES = {
 } satisfies Partial<ClassNames>;
 
 export type DatePickerCalendarProps = {
+  /** Override the browser day highlighted as today (YYYY-MM-DD). */
+  today?: string;
   /** Currently-selected date as ISO YYYY-MM-DD. Empty string for no selection. */
   value: string;
   /** Fired when the user picks a day. Receives an ISO date or "" for clear. */
@@ -177,6 +179,7 @@ export function DatePickerCalendar(props: DatePickerCalendarProps) {
         />
       ) : (
         <DayPicker
+          today={parseISODate(props.today)}
           mode="single"
           selected={selectedDate}
           month={currentMonth}

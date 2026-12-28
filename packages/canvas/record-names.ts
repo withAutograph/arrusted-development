@@ -17,7 +17,7 @@ import {
 } from "./record-values";
 import type { CanvasThread } from "./threads";
 import type { CanvasSession } from "./use-canvas-session";
-import { localToday } from "./session-start";
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 
 /** A record to name: its model and its key. */
 export type RecordRef = readonly [modelId: string, key: RelationKey];
@@ -134,7 +134,11 @@ export function useRecordNames(
 ) {
   const wanted = JSON.stringify([...new Set(refs.map((ref) => JSON.stringify(ref)))].toSorted());
   const sessionId = session?.session?.id ?? null;
-  const asOf = session?.session?.as_of ?? (session === undefined && !overlay ? localToday() : null);
+  const asOf =
+    session?.session?.as_of ??
+    (session === undefined && !overlay
+      ? todayEffectiveDate(client.definition.defaultTimeZone)
+      : null);
   const scope = useMemo(
     () => ({ client, sessionId, asOf, overlay, snapshot }),
     [client, sessionId, asOf, overlay, snapshot],

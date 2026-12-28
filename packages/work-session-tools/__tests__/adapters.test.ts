@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createWorkSessionChatTools, workSessionToolLabels } from "../chat";
 import { workSessionRequestId, workSessionToolSpecs } from "../core";
 import {
@@ -530,7 +530,7 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
     },
   });
   const handler = createWorkSessionMcpHandler({
-    definition,
+    definition: { ...definition, defaultTimeZone: "America/New_York" },
     conversationId: "mcp-connection",
     contextForTurn: () => h.context,
     canvas: { read, webLink: (id) => `https://apps.test/app/${id}` },
@@ -550,6 +550,8 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
     expect(open?._meta).toMatchObject({ ui: { resourceUri: CANVAS_RESOURCE_URI } });
     const importer = tools.find((tool) => tool.name === "open_importer");
     expect(importer?._meta).toMatchObject({ ui: { resourceUri: CANVAS_RESOURCE_URI } });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-01T02:00:00Z"));
     const preview = await client.callTool({
       name: "open_importer",
       arguments: { model: "item", rows: [{ Owner: "Ada" }] },
@@ -557,16 +559,17 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
     expect(preview.isError).toBeFalsy();
     expect(preview.structuredContent).toMatchObject({
       mode: "import",
+      as_of: "2025-12-31",
       rows: [{ Owner: "Ada" }],
       save_mode: "draft",
     });
     const largeRows = Array.from({ length: 501 }, (_, i) => ({ Owner: String(i) }));
     const large = await client.callTool({
       name: "open_importer",
-      arguments: { model: "item", rows: largeRows },
+      arguments: { model: "item", rows: largeRows, as_of: "2025-08-01" },
     });
     expect(large.isError).toBeFalsy();
-    expect(large.structuredContent).toMatchObject({ rows: largeRows });
+    expect(large.structuredContent).toMatchObject({ rows: largeRows, as_of: "2025-08-01" });
     expect(large.content).toMatchObject([
       { type: "text", text: expect.stringContaining("may take longer") },
     ]);
@@ -619,6 +622,7 @@ test("MCP: the canvas resource and open_canvas, standing alone as text", async (
     expect(startedText).toContain("as of 2026-07-01");
     expect(startedText).toContain(`https://apps.test/app/${String(created.session_id)}`);
   } finally {
+    vi.useRealTimers();
     await client.close();
     await handler.close();
   }

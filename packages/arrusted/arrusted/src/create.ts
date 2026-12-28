@@ -386,6 +386,7 @@ function buildStarterReadme(name: string, appId: string): string {
     "   Copy `.env.example` to `.env.local` and `.env.migrate.example` to `.env.migrate`, then set:",
     "   - `MIGRATION_DATABASE_URL` in `.env.migrate` (direct PostgreSQL owner URL; never put in `.env.local` or Vercel)",
     "   - `APP_DATABASE_URL` and `BETTER_AUTH_SECRET` (32+ chars) in `.env.local`",
+    "   - Optional `APP_TIME_ZONE=America/New_York` for a shared calendar day across browsers and agents. Use the same IANA zone in production. If omitted, browsers use their local day and agents use UTC.",
     "3. Compile the schema, migrate and add yourself as the first approver. Replace the email placeholder below.",
     "   Before granting access, verify who controls any existing account, including a former member's. Local sign-up does not verify email ownership. For a current member, replace `people add` with `people set-role` as shown below. Re-adding a former member keeps the existing password.",
     "   ```sh",

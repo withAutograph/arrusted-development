@@ -32,6 +32,8 @@ import {
 
 const databaseURL = process.env.KERNEL_TEST_DATABASE_URL;
 const firstRunBrowser = process.env.ARRUSTED_FIRST_RUN_BROWSER;
+// The workspace crosses midnight on a different schedule from the UTC server and browser.
+const workspaceZone = new Date().getUTCHours() < 12 ? "Etc/GMT+12" : "Pacific/Kiritimati";
 const detectedHostCliTarget = detectHostCliTarget();
 if (process.env.CI && !databaseURL) {
   throw new Error("KERNEL_TEST_DATABASE_URL is required in CI to exercise clean-machine.test.ts.");
@@ -907,7 +909,7 @@ async function verifyFirstRun(
     const newPage = async () => {
       const context = await browser.newContext({
         viewport: { width: 1450, height: 940 },
-        timezoneId: new Date().getUTCHours() < 12 ? "Etc/GMT+12" : "Pacific/Kiritimati",
+        timezoneId: workspaceZone === "Etc/GMT+12" ? "Pacific/Kiritimati" : "Etc/GMT+12",
       });
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
@@ -937,7 +939,10 @@ async function verifyFirstRun(
     await search.fill("not");
     await page.getByRole("link", { name: "Note", exact: true }).click();
     await openNoteEntry(page);
-    const day = await page.evaluate(() => new Intl.DateTimeFormat("sv-SE").format(new Date()));
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: workspaceZone }).format(new Date());
+    expect(await page.evaluate(() => new Intl.DateTimeFormat("sv-SE").format(new Date()))).not.toBe(
+      day,
+    );
     expect(await page.getByLabel("Effective date", { exact: true }).inputValue()).toBe(day);
     await previewNote(page, original);
     await button("Apply records").click();
@@ -972,6 +977,7 @@ async function verifyFirstRun(
 
     const titleCell = (name: string) => page.getByRole("gridcell", { name, exact: true });
     await titleCell(original).waitFor();
+    await page.locator(`[data-as-of="${day}"]`).waitFor();
     await verifyAgentHandoff(page);
     await titleCell(original).dblclick();
     const editor = page.getByLabel("Title", { exact: true }).filter({ visible: true }).first();
@@ -2340,6 +2346,7 @@ browserSuite(
     const runtimeEnv = {
       NODE_ENV: "production",
       APP_DATABASE_URL: runtimeUrl.toString(),
+      APP_TIME_ZONE: workspaceZone,
       BETTER_AUTH_URL: origin,
       BETTER_AUTH_SECRET: authSecret,
     };

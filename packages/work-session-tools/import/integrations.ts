@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import type { DataContext, DataDefinition } from "@autograph/generated-app-runtime/data";
 import { WorkSessionToolInputError } from "../labels";
 import { applyRecordImport, ImportVersionUnavailable } from "../records";
@@ -20,7 +21,7 @@ export type ImportRecordsInput = {
   records: readonly Record<string, unknown>[];
   /** Saved or proposed `ImportMapping` for `table`. */
   mapping: ImportMapping;
-  /** Effective date (`YYYY-MM-DD`). Defaults to today UTC. */
+  /** Effective date (`YYYY-MM-DD`). Defaults to the workspace day, or UTC if unconfigured. */
   asOf?: string;
   /** Commit mode. Defaults to `"mainline"` for automated syncs. */
   mode?: "mainline" | "draft";
@@ -241,7 +242,7 @@ export async function importRecords(
     throw new WorkSessionToolInputError("Include at least one valid row.");
   }
 
-  const asOf = input.asOf ?? new Date().toISOString().slice(0, 10);
+  const asOf = input.asOf ?? todayEffectiveDate(definition.defaultTimeZone ?? "UTC");
   if (!isValidIsoDate(asOf)) {
     throw new WorkSessionToolInputError("Choose a valid effective date (YYYY-MM-DD).");
   }

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { displayDecoded, displayWire, encodeCell } from "../labels";
 import { newSessionLayout } from "../layout";
 import {
@@ -1182,6 +1182,32 @@ describe("errors", () => {
       ["create", minted],
       ["get", minted],
     ]);
+  });
+
+  test("an agent uses the workspace day unless it supplies an explicit date", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T02:00:00Z"));
+      const local = createWorkSessionToolCore({
+        ...definition,
+        defaultTimeZone: "America/New_York",
+      });
+      const h = fakeContext(({ input }) => ({ revision: 1, session_id: input.session_id }));
+      await local.call("create_session", { title: "Today" }, call(h.context));
+      await local.call(
+        "create_session",
+        { title: "Earlier", as_of: "2020-01-02" },
+        call(h.context, "call-2"),
+      );
+      await core.call("create_session", { title: "Default" }, call(h.context, "call-3"));
+      expect(work(h.calls).map((item) => item.input.as_of)).toEqual([
+        "2025-12-31",
+        "2020-01-02",
+        "2026-01-01",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("keyless create_session keeps the transport-derived identities", async () => {

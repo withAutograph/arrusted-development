@@ -97,6 +97,7 @@ cpSync(builtMcpAppPath, path.join(assetsDir, "mcp-app.html"));
 
 const coreEntries = [
   "src/index.ts",
+  "src/calendar.ts",
   "src/data.ts",
   "src/artifact-helpers.ts",
   "src/actor-binding.ts",

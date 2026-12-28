@@ -1546,7 +1546,13 @@ starting layout). Where the connected MCP tool advertises `request_key`,
 generate and retain a fresh key for each intended session before calling
 `create_session`. If the reply is lost, reuse the key with the same title
 and date arguments under the same verified grant, even after reconnecting.
-An omitted date stays omitted on the retry, including across UTC midnight.
+An omitted date stays omitted on the retry, even after midnight.
+When configured, the starter passes `APP_TIME_ZONE` as
+`DataDefinition.defaultTimeZone`. The IANA zone determines the calendar
+day for undated Tables and Explore visits, new Canvas sessions, the Canvas
+Today button, connected agents and background imports. Without it, browser
+defaults use the local day and server tools use UTC. An explicit date
+always wins. Stored effective dates and audit timestamps are unchanged.
 Reusing the key with different arguments fails. A new grant has its own
 retry scope. A successful keyed retry returns the existing session with
 its current title and date. Keyless replay depends on the same conversation
@@ -2764,9 +2770,10 @@ environment or deployment metadata.
 uses before a session is open; the app binds them to its own server action,
 router and Auth client and keeps its wording in props.
 
-- `NewSessionForm({ create, onCreated, placeholder? })` takes a title and
+- `NewSessionForm({ create, onCreated, placeholder?, timeZone? })` takes a title and
   calls `create({ title, session_id, request_id, as_of })`, with `as_of` the
-  browser's date at the submit. `create` answers
+  calendar day in `timeZone` at submission (the browser's day if omitted).
+  `create` answers
   `{ ok: true, value: { sessionId } }` or
   `{ ok: false, error: { code, message } }` (the host's `createSession`
   result); `onCreated(sessionId)` opens the new session. Only a success or

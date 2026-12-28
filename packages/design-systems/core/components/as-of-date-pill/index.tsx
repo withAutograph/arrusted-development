@@ -3,7 +3,7 @@
  *
  * Click the pill → popover containing a `Today` quick-pick chip and the
  * standalone `DatePickerCalendar` surface. Selecting a day commits and closes;
- * clicking `Today` commits today's local date and closes. ESC and outside
+ * clicking `Today` commits the current calendar date and closes. ESC and outside
  * click dismiss without committing.
  *
  * No Apply/Cancel buttons, no nested input, no native UA date picker — the
@@ -16,7 +16,7 @@ import { useCallback, useRef, useState } from "react";
 
 import { Calendar, ChevronDown } from "../../icons";
 import { DatePickerCalendar } from "../date-picker";
-import { clampISODateString, formatDateForDisplay } from "../date-picker/helpers";
+import { clampISODateString, formatDateForDisplay, toIsoDateString } from "../date-picker/helpers";
 import { BodyPortalPopover } from "../Overlays";
 import { cx, type Size } from "../utils";
 
@@ -36,6 +36,8 @@ const ICON_SIZE_CLASS: Record<Size, string> = {
 
 export type AsOfDatePillProps = {
   value: string;
+  /** Resolve on click so a long-lived page can cross midnight. */
+  today?: () => string;
   onValueChange: (value: string) => void;
   /** Inclusive lower bound (YYYY-MM-DD). */
   minDate?: string;
@@ -46,14 +48,6 @@ export type AsOfDatePillProps = {
   className?: string;
   size?: Size;
 };
-
-function todayLocalIso(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 export function AsOfDatePill(props: AsOfDatePillProps) {
   const { value, onValueChange, minDate, maxDate, label = "As of", className, size = "sm" } = props;
@@ -118,13 +112,22 @@ export function AsOfDatePill(props: AsOfDatePillProps) {
                 "transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-action-primary)]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-action-primary)]/40",
               )}
-              onClick={() => commitDate(clampISODateString(todayLocalIso(), minDate, maxDate))}
+              onClick={() =>
+                commitDate(
+                  clampISODateString(
+                    props.today?.() ?? toIsoDateString(new Date()),
+                    minDate,
+                    maxDate,
+                  ),
+                )
+              }
             >
               Today
             </button>
           </div>
           <div style={{ height: "var(--size-as-of-date-calendar)" }}>
             <DatePickerCalendar
+              today={open ? props.today?.() : undefined}
               value={value}
               onSelect={(next) => {
                 if (!next) return;
