@@ -6,10 +6,10 @@
 
 ---
 
-## Current State (`0.3.0` Published, `0.3.1` In Repository)
+## Current State (`0.3.0` Published, `0.4.0` In Repository)
 
-The repository packages are versioned `0.3.1` and have not been published yet.
-Changes since `0.3.0` are listed under 0.3.1 in the [changelog](../CHANGELOG.md).
+The repository packages are versioned `0.4.0` and have not been published yet.
+Changes since `0.3.0` are listed under 0.4.0 in the [changelog](../CHANGELOG.md).
 See the [quick start](../README.md#quick-start) to create an app with `0.3.0`
 or the [source setup](../README.md#working-from-source) to run from this checkout.
 The completed items below record what each change delivered at the time. Use the
