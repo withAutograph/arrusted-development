@@ -98,13 +98,20 @@ export type DataTableSpec = {
 };
 
 /** A column for the `DataTable` props API. `renderCell` is a trusted slot and never comes from a spec. */
-export type DataTableColumn = DataTableColumnSpec & {
-  renderCell?: (value: DataTableCellValue | undefined, row: DataTableRow) => ReactNode;
+export type DataTableColumn<Row extends object = DataTableRow> = DataTableColumnSpec & {
+  /** Show the column label to assistive technology only. */
+  headerSrOnly?: boolean;
+  renderCell?: (value: DataTableCellValue | undefined, row: Row) => ReactNode;
 };
 
-export type DataTableProps = {
-  columns: readonly DataTableColumn[];
-  rows: readonly DataTableRow[];
+export type DataTableProps<Row extends object = DataTableRow> = {
+  columns: readonly DataTableColumn<Row>[];
+  rows: readonly Row[];
+  /** Cell display overrides keyed by stable row ID and column ID. */
+  cells?: Readonly<Record<string, Readonly<Record<string, ReactNode>>>>;
+  rowClassName?: (row: Row) => string | undefined;
+  /** Exclude a group heading or subtotal row from footer aggregates. */
+  isGroupRow?: (row: Row) => boolean;
   /** Total or label rows under the body. */
   footer?: readonly DataTableFooterRowSpec[];
   /** Visible table name. Give a caption or an ariaLabel. */
@@ -129,10 +136,10 @@ export type DataTableProps = {
   emptyDescription?: ReactNode;
   /** Trusted slot that replaces the default empty state. */
   emptyState?: ReactNode;
-  /** Returns the stable, unique identity for each selectable row. */
-  getRowId?: (row: DataTableRow) => string;
+  /** Returns a stable, unique row ID. Defaults to a nonempty string or number in `row.id`. */
+  getRowId?: (row: Row) => string;
   selectedRowId?: string;
-  onRowSelect?: (rowId: string, row: DataTableRow) => void;
+  onRowSelect?: (rowId: string, row: Row) => void;
   selectionLabel?: string;
   className?: string;
 };
@@ -140,6 +147,12 @@ export type DataTableProps = {
 type Align = "left" | "right" | "center";
 
 const numericFormats = new Set<DataTableFormat>(["number", "currency", "percent"]);
+const interactiveRowTarget = [
+  "a, button, input, select, textarea, label, summary, audio[controls], video[controls]",
+  '[contenteditable]:not([contenteditable="false"]), [tabindex]',
+  '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"]',
+  '[role~="menuitem"], [role~="menuitemcheckbox"], [role~="menuitemradio"], [role~="option"], [role~="tab"]',
+].join(", ");
 
 function columnAlign(column: DataTableColumnSpec): Align {
   if (column.align) return column.align;
@@ -156,8 +169,35 @@ function isEmptyCell(value: DataTableCellValue | undefined): value is null | und
   return value === null || value === undefined || value === "";
 }
 
-function isLinkValue(value: DataTableCellValue | undefined): value is DataTableLink {
-  return typeof value === "object" && value !== null && "href" in value && "label" in value;
+function isLinkValue(value: unknown): value is DataTableLink {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "href" in value &&
+    typeof value.href === "string" &&
+    "label" in value &&
+    typeof value.label === "string"
+  );
+}
+
+function rowProperty(row: object, key: string): unknown {
+  return Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
+}
+
+function rowCellValue(row: object, columnId: string): DataTableCellValue | undefined {
+  const value = rowProperty(row, columnId);
+  return value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    isLinkValue(value)
+    ? value
+    : undefined;
+}
+
+function defaultRowId(row: object): string | undefined {
+  const id = rowProperty(row, "id");
+  return typeof id === "number" || (typeof id === "string" && id !== "") ? String(id) : undefined;
 }
 
 function scalarText(value: string | number | boolean) {
@@ -215,10 +255,10 @@ function formatColumnNumber(
   });
 }
 
-function DataTableCellContent(props: {
+function DataTableCellContent<Row extends object>(props: {
   value: DataTableCellValue | undefined;
-  column: DataTableColumn;
-  row: DataTableRow;
+  column: DataTableColumn<Row>;
+  row: Row;
   locale: string;
   nullLabel?: string;
   compact: boolean;
@@ -306,19 +346,23 @@ function staticSortValue(
   return value;
 }
 
-type KeyedRow = { key: string; row: DataTableRow };
+type KeyedRow<Row extends object> = { key: string; id: string | undefined; row: Row };
 
-function sortDataTableRows(
-  rows: readonly KeyedRow[],
+function sortDataTableRows<Row extends object>(
+  rows: readonly KeyedRow<Row>[],
   column: DataTableColumnSpec | undefined,
   direction: DataTableSort["direction"],
   locale: string,
-): readonly KeyedRow[] {
+): readonly KeyedRow<Row>[] {
   if (!column) return rows;
   const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
   const factor = direction === "ascending" ? 1 : -1;
   return rows
-    .map((entry, index) => ({ entry, index, key: staticSortValue(entry.row[column.id], column) }))
+    .map((entry, index) => ({
+      entry,
+      index,
+      key: staticSortValue(rowCellValue(entry.row, column.id), column),
+    }))
     .sort((a, b) => {
       // Empty values stay at the bottom in both directions.
       if (a.key === null || b.key === null) {
@@ -337,9 +381,11 @@ function sortDataTableRows(
 function aggregateColumn(
   kind: DataTableAggregate,
   column: DataTableColumnSpec,
-  rows: readonly DataTableRow[],
+  rows: readonly object[],
 ): number | null {
-  const present = rows.map((row) => row[column.id]).filter((value) => !isEmptyCell(value));
+  const present = rows
+    .map((row) => rowCellValue(row, column.id))
+    .filter((value) => !isEmptyCell(value));
   if (kind === "count") return present.length;
   const numbers = present.filter((value): value is number => typeof value === "number");
   if (numbers.length === 0) return null;
@@ -358,7 +404,7 @@ function aggregateColumn(
 function FooterContent(props: {
   cell: DataTableFooterCell | undefined;
   column: DataTableColumnSpec;
-  rows: readonly DataTableRow[];
+  rows: readonly object[];
   locale: string;
 }) {
   const { cell, column, rows, locale } = props;
@@ -383,11 +429,14 @@ function FooterContent(props: {
  * selection. Use `OperationalDataTable` when you need filters, search, or
  * saved views.
  */
-export function DataTable(props: DataTableProps) {
+export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   const {
     columns,
     rows,
+    cells,
     footer,
+    rowClassName,
+    isGroupRow,
     caption,
     description,
     ariaLabel,
@@ -410,7 +459,6 @@ export function DataTable(props: DataTableProps) {
   } = props;
 
   const compact = density === "compact";
-  const selectable = Boolean(getRowId && onRowSelect);
   const captionId = useId();
   const descriptionId = useId();
 
@@ -422,6 +470,13 @@ export function DataTable(props: DataTableProps) {
   const keyedInputRows = useMemo(
     () => keyedRows(rows, columns, getRowId),
     [rows, columns, getRowId],
+  );
+  const selectable = Boolean(
+    onRowSelect && (getRowId || keyedInputRows.some(({ id }) => id !== undefined)),
+  );
+  const footerRows = useMemo(
+    () => (footer?.length && isGroupRow ? rows.filter((row) => !isGroupRow(row)) : rows),
+    [footer, isGroupRow, rows],
   );
   const rowsWithKeys = useMemo(
     () => sortDataTableRows(keyedInputRows, sortColumn, sort?.direction ?? "ascending", locale),
@@ -614,10 +669,13 @@ export function DataTable(props: DataTableProps) {
                     {column.sortable ? (
                       <SortButton
                         label={column.label}
+                        headerSrOnly={column.headerSrOnly}
                         align={align}
                         direction={active}
                         onClick={() => changeSort(column.id)}
                       />
+                    ) : column.headerSrOnly ? (
+                      <span className="sr-only">{column.label}</span>
                     ) : (
                       column.label
                     )}
@@ -651,11 +709,14 @@ export function DataTable(props: DataTableProps) {
                 </td>
               </tr>
             ) : (
-              rowsWithKeys.map(({ key, row }, rowIndex) => {
+              rowsWithKeys.map(({ key, id, row }, rowIndex) => {
                 const last = rowIndex === rowsWithKeys.length - 1;
-                const rowId = selectable ? getRowId!(row) : undefined;
-                const isSelected = selectable && selectedRowId === rowId;
-                const firstCell = row[columns[0]?.id ?? ""];
+                const selectRow =
+                  id !== undefined && onRowSelect ? () => onRowSelect(id, row) : undefined;
+                const isSelected = Boolean(selectRow && selectedRowId === id);
+                const suppliedCells =
+                  cells && id !== undefined && Object.hasOwn(cells, id) ? cells[id] : undefined;
+                const firstCell = rowCellValue(row, columns[0]?.id ?? "");
                 const selectionTargetLabel = isLinkValue(firstCell)
                   ? firstCell.label
                   : String(firstCell ?? rowIndex + 1);
@@ -663,7 +724,22 @@ export function DataTable(props: DataTableProps) {
                   <tr
                     key={key}
                     data-selected={isSelected ? "true" : undefined}
-                    className="group/row"
+                    className={cx("group/row", selectRow && "cursor-pointer", rowClassName?.(row))}
+                    onClick={
+                      selectRow &&
+                      ((event) => {
+                        const target = event.target;
+                        if (
+                          event.defaultPrevented ||
+                          !(target instanceof Element) ||
+                          target.closest("tr") !== event.currentTarget
+                        )
+                          return;
+                        const control = target.closest(interactiveRowTarget);
+                        if (control && event.currentTarget.contains(control)) return;
+                        selectRow();
+                      })
+                    }
                   >
                     {selectable ? (
                       <td
@@ -673,40 +749,42 @@ export function DataTable(props: DataTableProps) {
                           cellPad,
                         )}
                       >
-                        <button
-                          type="button"
-                          data-record-selection="true"
-                          aria-pressed={isSelected}
-                          aria-label={`${selectionLabel ?? "Select record"}: ${selectionTargetLabel}`}
-                          className={cx(
-                            "rounded-[var(--radius-control)] text-[var(--color-action-primary-ink)]",
-                            focusRing,
-                          )}
-                          onClick={() => onRowSelect!(rowId!, row)}
-                          onKeyDown={(event) => {
-                            const offset =
-                              event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-                            if (!offset && event.key !== "Home" && event.key !== "End") return;
-                            event.preventDefault();
-                            const buttons = event.currentTarget
-                              .closest("table")
-                              ?.querySelectorAll<HTMLButtonElement>(
-                                "button[data-record-selection]",
+                        {selectRow ? (
+                          <button
+                            type="button"
+                            data-record-selection="true"
+                            aria-pressed={isSelected}
+                            aria-label={`${selectionLabel ?? "Select record"}: ${selectionTargetLabel}`}
+                            className={cx(
+                              "rounded-[var(--radius-control)] text-[var(--color-action-primary-ink)]",
+                              focusRing,
+                            )}
+                            onClick={selectRow}
+                            onKeyDown={(event) => {
+                              const offset =
+                                event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+                              if (!offset && event.key !== "Home" && event.key !== "End") return;
+                              event.preventDefault();
+                              const buttons = Array.from(
+                                event.currentTarget
+                                  .closest("table")
+                                  ?.querySelectorAll<HTMLButtonElement>(
+                                    ":scope > tbody > tr > td > button[data-record-selection]",
+                                  ) ?? [],
                               );
-                            const next =
-                              event.key === "Home"
-                                ? 0
-                                : event.key === "End"
-                                  ? rowsWithKeys.length - 1
-                                  : Math.max(
-                                      0,
-                                      Math.min(rowsWithKeys.length - 1, rowIndex + offset),
-                                    );
-                            buttons?.[next]?.focus();
-                          }}
-                        >
-                          {isSelected ? "Selected" : "Select"}
-                        </button>
+                              const current = buttons.indexOf(event.currentTarget);
+                              const next =
+                                event.key === "Home"
+                                  ? 0
+                                  : event.key === "End"
+                                    ? buttons.length - 1
+                                    : Math.max(0, Math.min(buttons.length - 1, current + offset));
+                              buttons[next]?.focus();
+                            }}
+                          >
+                            {isSelected ? "Selected" : "Select"}
+                          </button>
+                        ) : null}
                       </td>
                     ) : null}
                     {columns.map((column, index) => {
@@ -737,14 +815,18 @@ export function DataTable(props: DataTableProps) {
                             stickyCell(index),
                           )}
                         >
-                          <DataTableCellContent
-                            value={row[column.id]}
-                            column={column}
-                            row={row}
-                            locale={locale}
-                            nullLabel={nullLabel}
-                            compact={compact}
-                          />
+                          {suppliedCells && Object.hasOwn(suppliedCells, column.id) ? (
+                            suppliedCells[column.id]
+                          ) : (
+                            <DataTableCellContent
+                              value={rowCellValue(row, column.id)}
+                              column={column}
+                              row={row}
+                              locale={locale}
+                              nullLabel={nullLabel}
+                              compact={compact}
+                            />
+                          )}
                         </Cell>
                       );
                     })}
@@ -799,7 +881,7 @@ export function DataTable(props: DataTableProps) {
                         <FooterContent
                           cell={footerRow.cells[column.id]}
                           column={column}
-                          rows={rows}
+                          rows={footerRows}
                           locale={locale}
                         />
                       </Cell>
@@ -820,6 +902,7 @@ export function DataTable(props: DataTableProps) {
 
 function SortButton(props: {
   label: string;
+  headerSrOnly?: boolean;
   align: Align;
   direction: DataTableSort["direction"] | undefined;
   onClick: () => void;
@@ -833,7 +916,7 @@ function SortButton(props: {
       data-sort-icon={direction ?? "none"}
       className={cx(
         "size-[var(--size-table-sort-icon)] shrink-0 stroke-2 transition-opacity duration-[var(--duration-fast)]",
-        direction
+        direction || props.headerSrOnly
           ? "text-[var(--color-text-primary)] opacity-100"
           : "text-[var(--color-text-muted)] opacity-0 group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100",
       )}
@@ -850,7 +933,7 @@ function SortButton(props: {
         focusRing,
       )}
     >
-      <span>{label}</span>
+      <span className={props.headerSrOnly ? "sr-only" : undefined}>{label}</span>
       {icon}
     </button>
   );
@@ -902,24 +985,21 @@ export function nextTableSort(
   return null;
 }
 
-function keyedRows(
-  rows: readonly DataTableRow[],
+function keyedRows<Row extends object>(
+  rows: readonly Row[],
   columns: readonly DataTableColumnSpec[],
-  getRowId?: (row: DataTableRow) => string,
-): Array<{ key: string; row: DataTableRow }> {
+  getRowId?: (row: Row) => string,
+): KeyedRow<Row>[] {
   const seen = new Map<string, number>();
   return rows.map((row) => {
-    const baseKey = getRowId
-      ? getRowId(row)
-      : typeof row.id === "string" && row.id.length > 0
-        ? row.id
-        : rowContentKey(row, columns);
+    const id = getRowId ? getRowId(row) : defaultRowId(row);
+    const baseKey = id ?? rowContentKey(row, columns);
     const count = seen.get(baseKey) ?? 0;
     seen.set(baseKey, count + 1);
-    return { key: JSON.stringify([baseKey, count]), row };
+    return { key: JSON.stringify([baseKey, count]), id, row };
   });
 }
 
-function rowContentKey(row: DataTableRow, columns: readonly DataTableColumnSpec[]) {
-  return JSON.stringify(columns.map((column) => [column.id, row[column.id] ?? ""] as const));
+function rowContentKey(row: object, columns: readonly DataTableColumnSpec[]) {
+  return JSON.stringify(columns.map((column) => [column.id, rowCellValue(row, column.id) ?? ""]));
 }

@@ -102,6 +102,10 @@ Read `references/information-composition.md` while composing any page and
   together and tuck secondary history into a disclosure. Use a separate
   record type when something needs its own identity or lifecycle. A fixed
   list of labels can usually be a choice field.
+- For a list beside a 380–400px inspector, start with four or five columns.
+  Pair a primary label and a secondary line in one cell. Lead the inspector
+  with a few key facts, use `Tabs` and `TabPanel` for different tasks, and
+  put a calculation or its sources behind `ExplainedValue` or `Disclosure`.
 - Where a page is just "see and edit the rows of a table", say that Canvas will
   provide it once the table is real, and do not build it.
 - Every enabled control does something visible on the sample data. If the
@@ -125,6 +129,8 @@ Read `references/information-composition.md` while composing any page and
 - Check a 1280 × 800 window with the detail panel open and a long real-world
   label. Keep the primary action reachable. If the table crowds the panel,
   combine related values in a cell or move secondary details into the panel.
+  Check both regions for horizontal overflow and repeat a navigation after
+  the first load to catch slow transitions or lost selection.
 - Show the builder the address, a walkthrough ("open Deals, pick one, log a
   call"), and the two or three assumptions most worth challenging.
 - Anchor follow-up questions to what they can see: "Deals are grouped by

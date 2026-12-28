@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { Avatar, AvatarGroup, avatarInitials, avatarTone } from "../Avatar";
 import { Button, IconButton } from "../Button";
 import { DescriptionList } from "../DescriptionList";
-import { Badge, Tabs } from "../Display";
+import { Badge, TabPanel, Tabs } from "../Display";
 import { EmptyState } from "../EmptyState";
 import { InlineBanner } from "../InlineBanner";
 import { ProgressBar } from "../ProgressBar";
@@ -170,6 +170,29 @@ describe("Badge", () => {
 });
 
 describe("Tabs", () => {
+  it("links tabs to their panels and keeps inactive content hidden", () => {
+    const items = [
+      { id: "site details", label: "Details" },
+      { id: "history", label: "History" },
+    ];
+    const view = (active: string) => (
+      <>
+        <Tabs idPrefix="site" items={items} value={active} onValueChange={() => {}} />
+        {items.map(({ id, label }) => (
+          <TabPanel key={id} idPrefix="site" tabId={id} activeTabId={active}>
+            {label} content
+          </TabPanel>
+        ))}
+      </>
+    );
+    const { rerender } = render(view("site details"));
+    const panel = screen.getByRole("tabpanel", { name: "Details" });
+    expect(screen.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-controls", panel.id);
+    rerender(view("history"));
+    expect(panel).not.toBeVisible();
+    expect(screen.getByRole("tabpanel", { name: "History" })).toBeVisible();
+  });
+
   it("moves the selection with arrow keys and wraps at the ends", () => {
     const onChange = vi.fn();
     render(

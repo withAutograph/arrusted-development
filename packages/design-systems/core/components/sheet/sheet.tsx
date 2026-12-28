@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
 
 import { Close } from "../../icons";
-import { isModalOpen } from "../modal-stack";
+import { hasOpenPopup, isModalOpen } from "../modal-stack";
 import { cx, focusRing } from "../utils";
 
 export type SheetProps = {
@@ -84,7 +84,7 @@ export function Sheet(props: SheetProps) {
       if (event.key === "Escape") {
         // A modal above the sheet owns the keyboard, including an Escape
         // that it leaves for one of its own popups.
-        if (isModalOpen()) return;
+        if (event.defaultPrevented || isModalOpen() || hasOpenPopup(container)) return;
         event.preventDefault();
         onCloseRef.current("escape");
       }

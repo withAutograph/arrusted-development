@@ -8,6 +8,7 @@ import {
   DataTable,
   DataTableComposition,
   OperationalDataTable,
+  type DataTableColumn,
   type DataTableFilter,
   type DataTableSort,
   type DataTableSpec,
@@ -59,6 +60,127 @@ it("keeps selection controlled and supports keyboard navigation without selectin
   expect(second).toHaveFocus();
   expect(second).toHaveAttribute("aria-pressed", "true");
   expect(first).toHaveAttribute("aria-pressed", "false");
+});
+
+it("renders interface rows, typed renderers, row classes, and screen reader column labels", () => {
+  interface Order {
+    id: number;
+    name: string;
+    tags: string[];
+  }
+  const orders: Order[] = [{ id: 0, name: "Item Alpha", tags: ["New", "Priority"] }];
+  const columns: DataTableColumn<Order>[] = [
+    { id: "name", label: "Name" },
+    {
+      id: "tags",
+      label: "Tags",
+      renderCell: (_, order) => order.tags.join(", "),
+    },
+  ];
+  render(
+    <DataTable
+      rows={orders}
+      columns={[...columns, { id: "actions", label: "Actions", headerSrOnly: true }]}
+      rowClassName={(order) => (order.tags.includes("Priority") ? "priority-row" : undefined)}
+    />,
+  );
+  expect(screen.getByRole("row", { name: /Item Alpha/ })).toHaveClass("priority-row");
+  expect(screen.getByRole("cell", { name: "New, Priority" })).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("columnheader", { name: "Actions" })).getByText("Actions"),
+  ).toHaveClass("sr-only");
+});
+
+it("selects by default row ID from ordinary cells and leaves nested controls to their own actions", () => {
+  const rows = [
+    { id: 0, name: "Item Alpha" },
+    { name: "Subtotal" },
+    { id: "b", name: "Item Beta" },
+  ];
+  const onRowSelect = vi.fn();
+  const onAction = vi.fn();
+  const { getByRole } = render(
+    <div tabIndex={0}>
+      <DataTable
+        rows={rows}
+        columns={[
+          { id: "name", label: "Name" },
+          { id: "actions", label: "Actions" },
+        ]}
+        cells={{
+          "0": {
+            actions: (
+              <>
+                <button type="button" onClick={onAction}>
+                  <span>Open</span>
+                </button>
+                <a href="#item">
+                  <span>Details</span>
+                </a>
+                <label>
+                  <span>Include</span>
+                  <input type="checkbox" />
+                </label>
+              </>
+            ),
+          },
+        }}
+        selectedRowId="0"
+        onRowSelect={onRowSelect}
+      />
+    </div>,
+  );
+  const selectFirst = getByRole("button", { name: "Select record: Item Alpha" });
+  expect(selectFirst).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByText("Open"));
+  fireEvent.click(screen.getByText("Details"));
+  fireEvent.click(screen.getByText("Include"));
+  fireEvent.click(screen.getByText("Subtotal"));
+  expect(onAction).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("checkbox")).toBeChecked();
+  expect(onRowSelect).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText("Item Alpha"));
+  fireEvent.click(selectFirst);
+  expect(onRowSelect.mock.calls).toEqual([
+    ["0", rows[0]],
+    ["0", rows[0]],
+  ]);
+  selectFirst.focus();
+  fireEvent.keyDown(selectFirst, { key: "ArrowDown" });
+  expect(getByRole("button", { name: "Select record: Item Beta" })).toHaveFocus();
+});
+
+it("keeps keyed nodes attached through sorting and aggregates the underlying detail values", () => {
+  const rows = [
+    { id: "low", amount: 5 },
+    { id: "high", amount: 9 },
+    { id: "subtotal", amount: 14 },
+  ];
+  render(
+    <DataTable
+      rows={rows}
+      columns={[{ id: "amount", label: "Amount", format: "number", sortable: true }]}
+      cells={{ low: { amount: <strong>Zebra</strong> }, high: { amount: <strong>Apple</strong> } }}
+      isGroupRow={(row) => row.id === "subtotal"}
+      footer={[{ id: "total", cells: { amount: { aggregate: "sum" } } }]}
+    />,
+  );
+  const [, body, footer] = screen.getAllByRole("rowgroup");
+  expect(within(footer!).getByRole("rowheader")).toHaveTextContent("14");
+  const sort = screen.getByRole("button", { name: "Amount" });
+  fireEvent.click(sort);
+  expect(
+    within(body!)
+      .getAllByRole("row")
+      .map((row) => row.textContent),
+  ).toEqual(["Zebra", "Apple", "14"]);
+  fireEvent.click(sort);
+  expect(
+    within(body!)
+      .getAllByRole("row")
+      .map((row) => row.textContent),
+  ).toEqual(["14", "Apple", "Zebra"]);
 });
 
 it("renders an actionable empty-state explanation supplied by the app and a default fallback", () => {

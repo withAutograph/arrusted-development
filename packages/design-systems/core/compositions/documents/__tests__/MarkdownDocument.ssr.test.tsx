@@ -10,6 +10,33 @@ afterEach(() => {
 });
 
 describe("MarkdownDocument static SSR", () => {
+  it("omits the panel frame and spacing in flat mode while retaining formatted content", () => {
+    const defaults = renderToStaticMarkup(<MarkdownDocument value="**Delivered** on Tuesday." />);
+    const flat = renderToStaticMarkup(
+      <MarkdownDocument
+        value="**Delivered** on Tuesday."
+        ariaLabel="Delivery notes"
+        className="notes"
+        frame="flat"
+      />,
+    );
+
+    for (const utility of [
+      "rounded-[var(--radius-panel)]",
+      "border-[var(--color-border-subtle)]",
+      "bg-[var(--color-bg-surface)]",
+      "min-h-[180px]",
+      "px-[var(--space-4)]",
+      "py-[var(--space-3)]",
+    ]) {
+      expect(defaults).toContain(utility);
+      expect(flat).not.toContain(utility);
+    }
+    expect(flat).toContain('class="notes"');
+    expect(flat).toContain('role="document" aria-label="Delivery notes"');
+    expect(flat).toContain("<p><strong>Delivered</strong> on Tuesday.</p>");
+  });
+
   it("renders supported Markdown to semantic HTML without window or document globals", () => {
     vi.stubGlobal("window", undefined);
     vi.stubGlobal("document", undefined);

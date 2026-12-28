@@ -29,5 +29,9 @@ export function escapeBelongsToPopup(container: HTMLElement, target: EventTarget
   if (target instanceof HTMLElement && target.getAttribute("aria-expanded") === "true") {
     return true;
   }
+  return hasOpenPopup(container);
+}
+
+export function hasOpenPopup(container: HTMLElement): boolean {
   return container.querySelector(OPEN_POPUP_TRIGGER) !== null;
 }

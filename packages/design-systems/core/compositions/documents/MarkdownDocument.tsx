@@ -9,11 +9,13 @@ import { isSafeDocumentUrl, normalizeDocumentMarkdown } from "./document-safety"
 import {
   DOCUMENT_MARKDOWN_OPTIONS,
   DOCUMENT_PROSE_CLASS,
+  DOCUMENT_PROSE_CONTENT_CLASS,
   documentExtensions,
 } from "./document-schema";
 
 export type MarkdownDocumentProps = {
   value: string;
+  frame?: "outlined" | "flat";
   ariaLabel?: string;
   className?: string;
 };
@@ -175,19 +177,24 @@ function renderDocumentBlocks(nodes: readonly JSONContent[] | undefined): ReactN
  * schema and link policy as `RichTextEditor`, supporting SSR without a DOM.
  */
 export function MarkdownDocument(props: MarkdownDocumentProps) {
-  const doc = parseDocumentMarkdown(props.value);
+  const { ariaLabel, className, frame = "outlined", value } = props;
+  const doc = parseDocumentMarkdown(value);
   return (
-    <article aria-label={props.ariaLabel}>
+    <article aria-label={ariaLabel}>
       <div
         className={cx(
-          "overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
-          props.className,
+          frame === "outlined" &&
+            "overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-surface)]",
+          className,
         )}
       >
         <div
           role="document"
-          aria-label={props.ariaLabel ?? "Markdown document"}
-          className={cx("ProseMirror", DOCUMENT_PROSE_CLASS)}
+          aria-label={ariaLabel ?? "Markdown document"}
+          className={cx(
+            "ProseMirror",
+            frame === "flat" ? DOCUMENT_PROSE_CONTENT_CLASS : DOCUMENT_PROSE_CLASS,
+          )}
         >
           {renderDocumentBlocks(doc.content)}
         </div>

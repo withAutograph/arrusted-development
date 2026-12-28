@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 
 import { Close } from "../icons";
 import { firstTabbable, useFocusTrap } from "./focus-trap";
+import { SkeletonText } from "./Skeleton";
 import { cx, focusRing } from "./utils";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl" | "full";
@@ -319,13 +320,38 @@ export type PopoverProps = {
   trigger: ReactNode;
   children: ReactNode;
   open?: boolean;
+  /** Enables dismissal requests on Escape and pointerdown outside the popover. */
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 };
 
 export function Popover(props: PopoverProps) {
-  const { trigger, children, open, className } = props;
+  const { trigger, children, open, onOpenChange, className } = props;
+  const rootRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open || !onOpenChange) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        onOpenChange(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        onOpenChange(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, onOpenChange]);
+
   return (
-    <span className="relative inline-flex">
+    <span ref={rootRef} className="relative inline-flex">
       {trigger}
       {open ? (
         <span
@@ -483,12 +509,15 @@ export type BodyPortalPopoverProps = {
   open: boolean;
   onClose: () => void;
   ariaLabel: string;
+  id?: string;
+  /** Moves focus to the panel when it opens. */
+  focusOnOpen?: boolean;
   align?: "start" | "end";
   children: ReactNode;
 };
 
 export function BodyPortalPopover(props: BodyPortalPopoverProps) {
-  const { anchorRef, open, onClose, ariaLabel, align = "end", children } = props;
+  const { anchorRef, open, onClose, ariaLabel, id, focusOnOpen, align = "end", children } = props;
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
 
@@ -538,6 +567,11 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
     };
   }, [open, anchorRef, align]);
 
+  const positioned = position !== null;
+  useLayoutEffect(() => {
+    if (open && positioned && focusOnOpen) panelRef.current?.focus({ preventScroll: true });
+  }, [open, positioned, focusOnOpen]);
+
   useEffect(() => {
     if (!open) return;
     function handlePointerDown(event: PointerEvent) {
@@ -556,6 +590,10 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
     }
     function handleKey(event: globalThis.KeyboardEvent) {
       if (event.key !== "Escape") return;
+      if (focusOnOpen) {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+      }
       onClose();
     }
     document.addEventListener("pointerdown", handlePointerDown, true);
@@ -564,15 +602,17 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKey);
     };
-  }, [open, anchorRef, onClose]);
+  }, [open, anchorRef, focusOnOpen, onClose]);
 
   if (!open) return null;
   if (typeof document === "undefined") return null;
   return createPortal(
     <div
       ref={panelRef}
+      id={id}
       role="dialog"
       aria-label={ariaLabel}
+      tabIndex={focusOnOpen ? -1 : undefined}
       data-origin={align === "end" ? "top-right" : "top-left"}
       style={{
         position: "fixed",
@@ -590,6 +630,97 @@ export function BodyPortalPopover(props: BodyPortalPopoverProps) {
       {children}
     </div>,
     document.body,
+  );
+}
+
+export type ExplainedValueProps = {
+  /** Names the explanation and describes what activating the value does. */
+  label: string;
+  children: ReactNode;
+  /** An async loader runs when the explanation opens. */
+  content: ReactNode | (() => Promise<ReactNode>);
+};
+
+export function ExplainedValue({ label, children, content }: ExplainedValueProps) {
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+    anchorRef.current?.focus({ preventScroll: true });
+  };
+
+  return (
+    <>
+      <button
+        ref={anchorRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-describedby={`${panelId}-description`}
+        className={cx(
+          "inline cursor-pointer border-0 bg-transparent p-0 text-inherit underline decoration-dotted underline-offset-4",
+          focusRing,
+        )}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        {children}
+      </button>
+      <span id={`${panelId}-description`} hidden>
+        {label}
+      </span>
+      <BodyPortalPopover
+        id={panelId}
+        anchorRef={anchorRef}
+        open={open}
+        onClose={close}
+        ariaLabel={label}
+        align="start"
+        focusOnOpen
+      >
+        <div className="max-h-[calc(100dvh-18px)] max-w-[min(var(--size-modal-sm),calc(100dvw-18px))] overflow-auto p-[var(--space-3)] text-[length:var(--text-body)] [overflow-wrap:anywhere]">
+          {typeof content === "function" ? <LazyExplanation load={content} /> : content}
+        </div>
+      </BodyPortalPopover>
+    </>
+  );
+}
+
+type ExplanationResult = { state: "ready"; content: ReactNode } | { state: "error" };
+
+function LazyExplanation({ load }: { load: () => Promise<ReactNode> }) {
+  // This panel remounts on open. Inline loaders can change on every parent render.
+  const [loadOnOpen] = useState(() => load);
+  const [value, setValue] = useState<ExplanationResult>();
+
+  useEffect(() => {
+    let active = true;
+    async function resolve() {
+      try {
+        const content = await loadOnOpen();
+        if (active) setValue({ state: "ready", content });
+      } catch {
+        if (active) setValue({ state: "error" });
+      }
+    }
+    // Let a discarded effect (including Strict Mode's setup check) clean up
+    // before starting a request.
+    queueMicrotask(() => {
+      if (active) void resolve();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadOnOpen]);
+
+  if (value?.state === "ready") return value.content;
+  if (value?.state === "error") return <p role="alert">Could not load the explanation.</p>;
+  return (
+    <div role="status" className="w-[var(--size-popover-min-width)] max-w-full">
+      <span className="sr-only">Loading explanation…</span>
+      <SkeletonText />
+    </div>
   );
 }
 

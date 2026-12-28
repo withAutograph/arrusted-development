@@ -130,6 +130,30 @@ export function tabDomIds(idPrefix: string, tabId: string): { tabId: string; pan
   };
 }
 
+/** Keep each panel mounted so switching tabs preserves unfinished edits. */
+export function TabPanel(props: {
+  idPrefix: string;
+  tabId: string;
+  activeTabId: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const ids = tabDomIds(props.idPrefix, props.tabId);
+  return (
+    <div
+      role="tabpanel"
+      id={ids.panelId}
+      aria-labelledby={ids.tabId}
+      hidden={props.activeTabId !== props.tabId}
+      style={props.activeTabId !== props.tabId ? { display: "none" } : undefined}
+      tabIndex={0}
+      className={props.className}
+    >
+      {props.children}
+    </div>
+  );
+}
+
 /**
  * In-page view switcher. Arrow keys move between tabs and select them, which
  * follows the WAI-ARIA tabs pattern with automatic activation once the
