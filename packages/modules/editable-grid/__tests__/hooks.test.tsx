@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type {
@@ -3328,6 +3328,25 @@ describe("editable-grid library hooks", () => {
 });
 
 describe("useRecordReads", () => {
+  it("never shows the last model's page when the next read is pending or fails", async () => {
+    const client = makeFakeClient();
+    const next = Promise.withResolvers<unknown>();
+    client.getJson
+      .mockResolvedValueOnce({ records: [{ id: "old" }], truncated: false })
+      .mockReturnValueOnce(next.promise);
+    const { result, rerender } = renderHook(
+      (model) => useRecordReads(client, model, "2026-04-01"),
+      { initialProps: "company" },
+    );
+    await waitFor(() => expect(result.current.truncated).toBe(false));
+    rerender("asset");
+    const empty = { records: [], loadedAsOf: null, truncated: null };
+    expect(result.current).toMatchObject({ ...empty, loading: true });
+    const denied = new Error("Access denied");
+    await act(async () => next.reject(denied));
+    expect(result.current).toMatchObject({ ...empty, error: denied, loading: false });
+  });
+
   it("keeps the truncation flag with its rows across date changes and stale responses", async () => {
     const client = makeFakeClient();
     const older = Promise.withResolvers<unknown>();

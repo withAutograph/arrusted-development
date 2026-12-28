@@ -16,16 +16,22 @@ export type RecordReadsState = {
   reload: () => Promise<void>;
 };
 
+type LoadedPage = {
+  client: KernelClient;
+  modelId: ModelId;
+  loadedAsOf: string;
+  records: VisibleRecord[];
+  truncated: boolean | null;
+};
+
+const emptyRecords: VisibleRecord[] = [];
+
 export function useRecordReads(
   client: KernelClient,
   modelId: ModelId,
   asOf: string,
 ): RecordReadsState {
-  const [page, setPage] = useState<Pick<RecordReadsState, "records" | "loadedAsOf" | "truncated">>({
-    records: [],
-    truncated: null,
-    loadedAsOf: null,
-  });
+  const [page, setPage] = useState<LoadedPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   // Stale-response guard: every load increments the seq; only the latest
@@ -36,7 +42,7 @@ export function useRecordReads(
     seqRef.current = mySeq;
     const issued = { modelId, asOf };
     if (!issued.modelId) {
-      setPage({ records: [], truncated: null, loadedAsOf: null });
+      setPage(null);
       setLoading(false);
       setError(null);
       return;
@@ -50,6 +56,8 @@ export function useRecordReads(
       >(url);
       if (mySeq === seqRef.current) {
         setPage({
+          client,
+          modelId: issued.modelId,
           records: Array.isArray(payload) ? payload : payload.records,
           truncated: Array.isArray(payload) ? null : payload.truncated,
           loadedAsOf: issued.asOf,
@@ -68,5 +76,15 @@ export function useRecordReads(
     void reload();
   }, [asOf, modelId, reload]);
 
-  return { ...page, loading, error, reload };
+  // The first render for a new target happens before the reload effect.
+  const current =
+    page?.client === client && page.modelId === modelId && page.loadedAsOf === asOf ? page : null;
+  return {
+    records: current?.records ?? emptyRecords,
+    truncated: current?.truncated ?? null,
+    loadedAsOf: current?.loadedAsOf ?? null,
+    loading,
+    error,
+    reload,
+  };
 }
