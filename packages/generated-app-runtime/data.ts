@@ -146,6 +146,8 @@ type OptionalTextPredecessorCompatibility = {
 };
 
 export type DataDefinition = {
+  /** Runtime workspace setting for effective-date defaults. Never changes stored dates. */
+  defaultTimeZone?: string;
   formatVersion: 1;
   schemaVersion: string;
   models: readonly DataModel[];

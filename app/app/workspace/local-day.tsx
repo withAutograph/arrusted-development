@@ -3,20 +3,15 @@
 import { useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-export function localDay(now = new Date()) {
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-}
+import { todayEffectiveDate } from "arrusted/calendar";
 
-// The server cannot infer a visitor's calendar day. Resolve an undated
-// visit once in the browser, before loading records or enabling edits.
-export function OpenToday({ invalid }: { invalid: boolean }) {
+export function OpenToday({ invalid, timeZone }: { invalid: boolean; timeZone?: string }) {
   const router = useRouter();
   const openToday = useCallback(() => {
     const url = new URL(window.location.href);
-    url.searchParams.set("date", localDay());
+    url.searchParams.set("date", todayEffectiveDate(timeZone));
     router.replace(url.pathname + url.search + url.hash, { scroll: false });
-  }, [router]);
+  }, [router, timeZone]);
   useEffect(() => {
     if (!invalid) openToday();
   }, [invalid, openToday]);

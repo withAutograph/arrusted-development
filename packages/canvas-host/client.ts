@@ -3,6 +3,7 @@
 // a chat) over the app's canvas API with the person's bearer token. Both share
 // one request schema. Browser-safe: types cross from the runtime and the
 // canvas, plus the canvas's React-free thread parser.
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import type {
   DataDefinition,
   WorkSessionClient,
@@ -825,12 +826,6 @@ function canvasClientOver(
       },
     },
   };
-  /** The browser's own calendar date, `YYYY-MM-DD`: a new session's as-of. */
-  const localToday = () => {
-    const now = new Date();
-    const pad = (value: number) => String(value).padStart(2, "0");
-    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  };
   // A create retried with the same title replays the same session and gesture.
   let pendingCreate: {
     title: string;
@@ -863,7 +858,7 @@ function canvasClientOver(
                     title,
                     session_id: newRequestId(),
                     request_id: newRequestId(),
-                    as_of: localToday(),
+                    as_of: todayEffectiveDate(definition.defaultTimeZone),
                   };
             pendingCreate = ids;
             const { title: _title, ...gesture } = ids;

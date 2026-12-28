@@ -8,6 +8,7 @@
 // unsaved changes and Save; Review, Comments and the other controls are in Full
 // screen, where the frame fills the host's height. The person's selection and
 // actions reach the model with `updateModelContext` (never a token or a code).
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import "./styles.css";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -50,14 +51,14 @@ type OpenedView = { kind: "canvas"; sessionId: string } | OpenedImportView;
 let nextImportOpenSeq = 0;
 
 /** The view the agent's `open_canvas` / `create_session` / `open_importer` named. */
-const openedViewOf = (structured: unknown): OpenedView | null => {
+const openedViewOf = (structured: unknown, timeZone?: string): OpenedView | null => {
   if (!structured || typeof structured !== "object") return null;
   const record = structured as Record<string, unknown>;
   if (record.mode === "import" && typeof record.model === "string") {
     const asOf =
       typeof record.as_of === "string" && /^\d{4}-\d{2}-\d{2}$/u.test(record.as_of)
         ? record.as_of
-        : new Date().toISOString().slice(0, 10);
+        : todayEffectiveDate(timeZone ?? "UTC");
     const saveMode = record.save_mode === "mainline" ? "mainline" : "draft";
     const rows = Array.isArray(record.rows) ? (record.rows as Record<string, string>[]) : undefined;
     const headers = Array.isArray(record.headers)
@@ -468,11 +469,11 @@ function FrameImporter(props: {
 }
 
 /** The view to show: the latest `open_canvas` / `create_session` / `open_importer` result. Heard from before `connect`. */
-function createOpenedView(app: App) {
+function createOpenedView(app: App, timeZone?: string) {
   let current: OpenedView | null = null;
   const listeners = new Set<() => void>();
   app.ontoolresult = (result) => {
-    const next = openedViewOf(result.structuredContent);
+    const next = openedViewOf(result.structuredContent, timeZone);
     if (next === null) return;
     if (
       next.kind === "canvas" &&
@@ -593,7 +594,7 @@ async function main() {
     applyHostTheme(change);
     hostContexts.changed();
   };
-  const opened = createOpenedView(app);
+  const opened = createOpenedView(app, config.definition.defaultTimeZone);
   const session = createFrameSession(config);
   const context = createModelContext({
     definition: config.definition,

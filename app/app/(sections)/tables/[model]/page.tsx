@@ -20,7 +20,8 @@ async function Table({ params, searchParams }: Props) {
   if (!model) notFound();
   const { date } = await searchParams;
   const asOf = calendarDate(date);
-  if (!asOf) return <OpenToday invalid={date !== undefined} />;
+  if (!asOf)
+    return <OpenToday timeZone={definition.defaultTimeZone} invalid={date !== undefined} />;
   const { authorization_policy } = artifact.extras as {
     authorization_policy?: { grants?: SchemaAuthorizationGrant[] };
   };

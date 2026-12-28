@@ -2,15 +2,17 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createSession } from "../data/actions";
-import { localDay } from "./local-day";
+import { todayEffectiveDate } from "arrusted/calendar";
 export function NewSession({
   title,
   models,
   asOf,
+  timeZone,
 }: {
   title: string;
   models?: string[];
   asOf?: string;
+  timeZone?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -24,7 +26,7 @@ export function NewSession({
       ...(models ? { models } : {}),
       session_id: crypto.randomUUID(),
       request_id: crypto.randomUUID(),
-      as_of: asOf ?? localDay(),
+      as_of: asOf ?? todayEffectiveDate(timeZone),
     };
     request.current = input;
     try {

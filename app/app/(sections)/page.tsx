@@ -32,7 +32,7 @@ export default function Home() {
       <TableDirectory
         tables={definition.models.map((model) => ({ id: model.id, label: tableLabel(model) }))}
       />
-      <NewSession title="All tables" />
+      <NewSession title="All tables" timeZone={definition.defaultTimeZone} />
       <h2>Recent sessions</h2>
       <Suspense fallback={<p>Loading sessions…</p>}>
         <Sessions />

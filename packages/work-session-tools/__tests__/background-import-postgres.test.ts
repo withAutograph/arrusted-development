@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { createDataClient } from "@autograph/generated-app-runtime/data";
 import { createPostgresDataContext } from "@autograph/generated-app-runtime/postgres";
 import { applyRecordImport, previewMappedImport } from "../import/server";
@@ -89,6 +89,27 @@ test("one-shot background imports retain the registered run and enforce direct-w
         change_type_id: mode === "draft" ? null : "stock",
       },
     ]);
+  }
+}, 240_000);
+
+test("an undated background import stores the workspace day", async () => {
+  const { app, connect } = await backgroundJob("background-calendar");
+  const definition = { ...app.definition, defaultTimeZone: "America/New_York" };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-01-01T02:00:00Z"));
+    const receipt = await importRecords(definition, connect(), {
+      table: "item",
+      source: "inventory",
+      mapping: { model: "item", columns: { Owner: "owner" } },
+      records: [{ Owner: "Ada" }],
+      changeTypeId: "stock",
+    });
+    expect(receipt.status).toBe("imported");
+    const { rows } = await app.owner.query("select effective_start::text as day from item_version");
+    expect(rows).toEqual([{ day: "2025-12-31" }]);
+  } finally {
+    vi.useRealTimers();
   }
 }, 240_000);
 

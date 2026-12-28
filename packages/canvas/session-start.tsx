@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import { useRef, useState, useTransition } from "react";
 
 import { Button, FieldFrame, TextField } from "@autograph/components";
@@ -15,13 +16,6 @@ export type StartSessionInput = {
   as_of: string;
 };
 
-/** The browser's own calendar date, `YYYY-MM-DD`. */
-export function localToday(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 /** A definite answer: the create committed, or the request itself is invalid. */
 const definite = (result: StartSessionResult) =>
   result.ok || result.error.code === "contract_validation_failed";
@@ -36,6 +30,7 @@ export function NewSessionForm({
   create,
   onCreated,
   placeholder,
+  timeZone,
 }: {
   /** Starts the session (the host's `createSession`). */
   create: (input: StartSessionInput) => Promise<StartSessionResult>;
@@ -43,6 +38,7 @@ export function NewSessionForm({
   onCreated: (sessionId: string) => void;
   /** An example title. */
   placeholder?: string;
+  timeZone?: string;
 }) {
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +56,7 @@ export function NewSessionForm({
               key,
               session_id: crypto.randomUUID(),
               request_id: crypto.randomUUID(),
-              as_of: localToday(),
+              as_of: todayEffectiveDate(timeZone),
             };
       retained.current = ids;
       try {

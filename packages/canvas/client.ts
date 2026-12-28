@@ -131,7 +131,7 @@ export type CanvasSessions = {
   list(): Promise<CanvasSessionHeader[]>;
   /**
    * A new session with the app's starting scope and layout, dated the
-   * browser's today; resolves with its id once created.
+   * workspace's calendar day (browser day if unconfigured); resolves with its id once created.
    */
   create(title: string): Promise<{ sessionId: string }>;
   /** Opens a session (navigates to its address). */

@@ -1,6 +1,6 @@
 // The browser client: kernel failures keep their code, every read goes to the
 // read route and every mutation to its action, and events reconnect.
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { DataDefinition } from "@autograph/generated-app-runtime/data";
 import {
   createCanvasClient,
@@ -69,6 +69,36 @@ function transport(
   const urls = { readUrl: "/app/api/read", eventsUrl: "/app/api/events" };
   return { transport: { mutations, ...urls }, calls, fetch, options };
 }
+
+test("session creation uses the workspace day and retains it on an uncertain retry", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-01-01T03:00:00Z"));
+    const createSession = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("lost response"))
+      .mockResolvedValue({ ok: true, value: { sessionId: "s" } });
+    const t = transport({ mutations: { createSession } });
+    const client = createCanvasClient(
+      t.transport,
+      { ...definition, defaultTimeZone: "America/New_York" },
+      {
+        canApprove: true,
+        sessions: { home: "/", href: (id) => id, navigate: () => {} },
+        ...t.options,
+      },
+    );
+    await expect(client.sessions!.create("Notes")).rejects.toThrow();
+    vi.setSystemTime(new Date("2026-01-01T06:00:00Z"));
+    await client.sessions!.create("Notes");
+    expect(createSession.mock.calls[0]?.[0]).toMatchObject({ as_of: "2025-12-31" });
+    expect(createSession.mock.calls[1]).toEqual(createSession.mock.calls[0]);
+    await client.sessions!.create("Next");
+    expect(createSession.mock.calls[2]?.[0]).toMatchObject({ as_of: "2026-01-01" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 /** A kernel thread as `kernel_draft_threads` returns it. */
 const thread = {

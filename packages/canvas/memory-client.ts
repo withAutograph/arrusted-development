@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 // The browser-safe decoder: `/data` pulls node:crypto for server writes.
 import { decodeWorkResult } from "@autograph/generated-app-runtime/work-sessions";
 import type {
@@ -1750,7 +1751,7 @@ export function createMemoryCanvasClient(options: {
           },
         };
   if (drafts !== undefined) client.drafts = drafts;
-  const today = () => new Date().toISOString().slice(0, 10);
+  const today = () => todayEffectiveDate(definition.defaultTimeZone ?? "UTC");
   const opened: string[] = [];
   if (options.sessions !== undefined) {
     const setup = options.sessions;
@@ -1869,7 +1870,7 @@ export function createMemoryCanvasClient(options: {
         notes: draft.notes ?? null,
         created_at: now(),
         applied_at: null,
-        as_of: draft.as_of ?? options.session?.as_of ?? new Date().toISOString().slice(0, 10),
+        as_of: draft.as_of ?? options.session?.as_of ?? today(),
         changes: draft.changes.map((change) => ({
           ...target(change),
           before: structuredClone(

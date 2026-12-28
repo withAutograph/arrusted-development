@@ -4,7 +4,7 @@ Unified runtime, schema compiler CLI, authentication helpers, and UI components 
 
 ## Install
 
-This guide describes the 0.4.0 package.
+Examples use 0.4.0 unless marked unreleased.
 
 You need
 
@@ -14,7 +14,7 @@ You need
 - PostgreSQL client tools (`psql`, `pg_dump`, and `pg_restore`) at least as new as your server for local restore points and undo (auto-resolved from `PATH` or standard versioned directories such as `/opt/homebrew/opt/postgresql@<major>/bin` and `/usr/lib/postgresql/<major>/bin`).
 - An Apple silicon Mac or x64 Linux for the prebuilt `schema-compiler` and `cue` binaries. They install automatically through `@arrusted/cli-darwin-arm64` and `@arrusted/cli-linux-x64`. On another platform, set `ARRUSTED_SCHEMA_COMPILER_BIN` and `ARRUSTED_CUE_BIN` to your own builds.
 
-Once 0.4.0 is on npm, start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
+Start a new app with one command. For a source checkout, see the [repository setup](https://github.com/withAutograph/arrusted-development#readme).
 
 ```bash
 bunx arrusted@0.4.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
@@ -420,6 +420,7 @@ review, and CSV imports. See the [worked example](https://github.com/withAutogra
 | --- | --- |
 | `arrusted` | Core runtime, compiler, migration, and restore-point APIs |
 | `arrusted/server` | Server runtime (`createGeneratedAppRuntime`, `createPostgresDataContext`, `KernelFailure`, `verifyCheckedRelease`, `setupGeneratedAppLocal`, `installGeneratedAppRuntime`) |
+| `arrusted/calendar` | Browser and server helper for the workspace calendar day (unreleased) |
 | `arrusted/data` | Typed data client, including `createDataClient`, `CorrectDraftInput`, `DraftCorrection`, `DraftCorrectionResolution`, and `getDraftCorrectionConflicts` |
 | `arrusted/routes` | Next.js CRUD & `/api/apply` route handlers (`createAppRoutes`, `gridSchema`) |
 | `arrusted/next` | Next.js integration helpers (`nextAppConfig`) |
@@ -753,6 +754,32 @@ for batching behavior on text and numeric match keys.
 - **Seeds.** `arrusted migrate` installs the schema and leaves `seed_change_sets` unapplied. Add starting records through the app, an import or the generated client. `setupGeneratedAppLocal` from `arrusted/server` applies seeds for local demo data.
 - **Advisory rules.** A constraint with `authority: "advisory"` is metadata for your app to read. The database does not evaluate it, and a write that breaks it succeeds. Use `authority: "authoritative"` for a rule that must hold.
 - **Timeouts.** The built-in PostgreSQL context allows 10 seconds per statement and 5 seconds to wait for a lock. A custom data context sets its own limits. If a write times out, retry with the same idempotency key and input. Only choose smaller submissions if they may succeed independently.
+
+## Which day is today? (unreleased)
+
+In new starters, set `APP_TIME_ZONE` on the server to an IANA name such as
+`America/New_York`. Restart the app after changing it. At 8 pm in New York
+on December 31, Tables, Explore, new Canvas sessions and agent imports will
+all use December 31 even when the server is already on January 1 UTC.
+
+Existing apps own their starter files. Pass the same definition to your
+Canvas host, browser client, MCP tools and background imports. For custom
+reads, pass the date explicitly.
+
+```ts
+import { todayEffectiveDate } from "arrusted/calendar";
+
+const definition = { ...compiled, defaultTimeZone: "America/New_York" };
+const asOf = todayEffectiveDate(definition.defaultTimeZone);
+```
+
+Here `compiled` is the generated data definition. Send the zone with the
+definition to browser components and use the helper when opening an
+undated view. For a standalone `NewSessionForm`, pass its `timeZone` prop.
+The helper uses the local calendar if called without a zone. Unconfigured
+starter browsers use their own day and server tools use UTC. An invalid
+zone throws instead of silently shifting a date. Explicit dates, saved
+sessions and audit timestamps are unchanged.
 
 ## Upgrading from 0.3.0 to 0.4.0
 

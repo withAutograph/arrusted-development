@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import {
   useCallback,
   useEffect,
@@ -912,6 +913,7 @@ function CanvasView({
           <span className="inline-flex shrink-0" data-as-of={header.as_of}>
             {canDraft && session.deletions.length === 0 && session.creations.length === 0 ? (
               <AsOfDatePill
+                today={() => todayEffectiveDate(client.definition.defaultTimeZone)}
                 size="sm"
                 value={asOf}
                 onValueChange={(next) => {

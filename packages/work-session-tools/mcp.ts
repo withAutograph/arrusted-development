@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import { randomUUID } from "node:crypto";
 import { createMcpHandler, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import {
@@ -776,7 +777,7 @@ function registerCanvas(
           };
         }
       }
-      const effectiveDate = as_of ?? new Date().toISOString().slice(0, 10);
+      const effectiveDate = as_of ?? todayEffectiveDate(input.definition.defaultTimeZone ?? "UTC");
       const saveMode = save_mode ?? "draft";
       const headerSet = new Set<string>();
       if (rows !== undefined) {

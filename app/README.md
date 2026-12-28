@@ -65,8 +65,10 @@ generated password of at least 32 characters), then grants kernel/Auth access.
 No provider deployment has been exercised.
 
 Search Tables by name to preview up to eight published rows you can read.
-Tables and Explore open on your browser’s calendar day unless the link
-specifies a date. Use **Open canvas** to start a working session for the
+Set `APP_TIME_ZONE=America/New_York` (or another IANA time zone) to give
+Tables, Explore, Canvas and connected agents the same calendar day. Without
+it, the browser uses its local day and agents default to UTC. A date in a
+link or a saved session always takes precedence. Use **Open canvas** to start a working session for the
 displayed day. Canvas supplies grids, draft review and history. With draft
 access, you can also create records or import CSV from a table or session.
 Map columns, preview, then apply

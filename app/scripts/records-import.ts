@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "arrusted/calendar";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -86,7 +87,7 @@ export async function importRecords(input: {
       model: input.table,
       rows,
       ...(input.matchBy ? { matchBy: input.matchBy } : {}),
-      asOf: new Date().toISOString().slice(0, 10),
+      asOf: todayEffectiveDate(process.env.APP_TIME_ZONE?.trim() || "UTC"),
       requestId: randomUUID(),
     };
     if (input.matchBy) {

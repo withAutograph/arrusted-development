@@ -1,3 +1,4 @@
+import { todayEffectiveDate } from "@autograph/generated-app-runtime/calendar";
 import { createHash } from "node:crypto";
 import type { FieldHistoryEntry, FieldValue } from "@contracts";
 import {
@@ -1164,7 +1165,9 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
         const title = text(args, "title").trim();
         if (title === "" || title.length > 200) fail("title must be 1 to 200 characters");
         const requestedAsOf = optionalText(args, "as_of");
-        const asOf = calendarDate(requestedAsOf ?? new Date().toISOString().slice(0, 10));
+        const asOf = calendarDate(
+          requestedAsOf ?? todayEffectiveDate(definition.defaultTimeZone ?? "UTC"),
+        );
         const requestKey = optionalText(args, "request_key");
         let sessionId: string;
         let requestId: string;
@@ -1213,7 +1216,7 @@ export function createWorkSessionToolCore(definition: DataDefinition) {
               "idempotency_conflict: request_key was already used with different arguments",
             );
           // The existing receipt matched the request ID, but the generated
-          // create arguments can drift, for example when the UTC date rolls over.
+          // create arguments can drift, for example when the workspace date rolls over.
           if (code !== "idempotency_conflict") throw error;
         }
         if (requestKey !== undefined || created === undefined) {
