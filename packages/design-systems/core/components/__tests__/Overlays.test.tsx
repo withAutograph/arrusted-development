@@ -179,6 +179,29 @@ it("can reach a trailing closed disclosure without focusing its hidden link", as
 });
 
 describe("ExplainedValue", () => {
+  it("reaches a source link in a modal without letting Tab escape to the page", async () => {
+    const user = userEvent.setup();
+    const close = vi.fn();
+    render(
+      <Modal open title="Details" onClose={close}>
+        <ExplainedValue label="Why?" content={<a href="#source">Source</a>}>
+          42
+        </ExplainedValue>
+      </Modal>,
+    );
+    const trigger = screen.getByRole("button", { name: "42" });
+    await user.click(trigger);
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Source" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("dialog", { name: "Details" })).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("dismisses the explanation before its sheet and loads once per opening", async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();

@@ -32,8 +32,35 @@ export function escapeBelongsToPopup(container: HTMLElement, target: EventTarget
   return hasOpenPopup(container);
 }
 
+export function isAvailable(element: Element): boolean {
+  if (element.closest("[hidden], [inert]")) return false;
+  for (
+    let closed = element.closest("details:not([open])");
+    closed;
+    closed = closed.parentElement?.closest("details:not([open])") ?? null
+  ) {
+    if (!closed.querySelector(":scope > summary")?.contains(element)) return false;
+  }
+  return true;
+}
+
+function controlledDialog(trigger: Element) {
+  if (trigger.getAttribute("aria-haspopup") !== "dialog") return null;
+  const id = trigger.getAttribute("aria-controls");
+  const panel = id ? trigger.ownerDocument.getElementById(id) : null;
+  return panel && isAvailable(panel) ? panel : null;
+}
+
+export function focusedPopup(container: HTMLElement, focused: Element | null) {
+  for (const trigger of container.querySelectorAll(OPEN_POPUP_TRIGGER)) {
+    const panel = controlledDialog(trigger);
+    if (panel?.contains(focused)) return panel;
+  }
+  return null;
+}
+
 export function hasOpenPopup(container: HTMLElement): boolean {
   return Array.from(container.querySelectorAll(OPEN_POPUP_TRIGGER)).some(
-    (trigger) => !trigger.closest("[hidden], [inert]"),
+    (trigger) => isAvailable(trigger) || controlledDialog(trigger) !== null,
   );
 }
