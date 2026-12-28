@@ -40,7 +40,6 @@ const schema: Schema = {
     },
     {
       id: "m_person",
-      temporal: "timeless",
       kind: "entity",
       label: "Person",
       fields: [{ id: "f_role", label: "Role", type: "text", required: false }],
@@ -766,9 +765,7 @@ describe("draft-review canvas options", () => {
         name: /m_project:r-1.*Create Project.*No visible field differences.*Oct 1, 2026/,
       }),
     ).toBeVisible();
-    expect(
-      screen.getByRole("row", { name: /m_person:r-2.*Update Person.*All dates.*Lead/ }),
-    ).toBeVisible();
+    expect(screen.getByRole("row", { name: /m_person:r-2.*Update Person.*Lead/ })).toBeVisible();
     expect(screen.getByRole("row", { name: /m_unknown:r-3.*Update record/ })).toBeVisible();
   });
 

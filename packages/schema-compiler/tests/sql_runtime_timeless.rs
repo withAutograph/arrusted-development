@@ -11,7 +11,7 @@ use support::{generated_sql_backend::GeneratedSqlBackend, parity_scenarios::Pari
 use uuid::Uuid;
 
 #[test]
-fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
+fn timeless_target_starts_at_inception_and_keeps_dated_history() {
     let Some(mut backend) = GeneratedSqlBackend::connect() else {
         return;
     };
@@ -41,21 +41,22 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
     let app = &schema.app_id;
     let customer = &schema.customer_id;
 
-    let apply = |backend: &mut GeneratedSqlBackend, mode: ApplyMode, write: Value| {
+    let apply_batch = |backend: &mut GeneratedSqlBackend, mode: ApplyMode, writes: Value| {
         let request: ApplyChangeSet = serde_json::from_value(json!({
             "app_id": app, "customer_id": customer, "schema_revision_id": revision,
             "idempotency_key": Uuid::new_v4().to_string(),
-            "actor_id": "tester", "source_kind": "fixture", "mode": mode, "writes": [write]
+            "actor_id": "tester", "source_kind": "fixture", "mode": mode, "writes": writes
         }))
         .expect("decode fixture write");
-        let receipt = backend
-            .apply_change_set(&request)
-            .expect("apply fixture write");
+        let receipt = backend.apply_change_set(&request)?;
         let replay = backend
             .apply_change_set(&request)
             .expect("retry fixture write");
         assert_eq!(receipt.id, replay.id);
-        receipt
+        Ok::<_, kernel::KernelError>(receipt)
+    };
+    let apply = |backend: &mut GeneratedSqlBackend, mode: ApplyMode, write: Value| {
+        apply_batch(backend, mode, json!([write]))
     };
     let read = |backend: &mut GeneratedSqlBackend, model: &str, as_of: &str| {
         backend
@@ -68,6 +69,8 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             .expect("read visible records")
     };
 
+    let before_inception = "1899-12-31";
+    let inception = "1900-01-01";
     let earlier = "2024-05-01";
     let later = "2026-05-01";
     let name = FieldId::from("name");
@@ -103,8 +106,21 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             "model_id": "category", "new_record_id": category,
             "effective_start": later, "values": {"name": original}
         }),
-    );
+    )
+    .expect("create category");
+    assert!(read(&mut backend, "category", before_inception).is_empty());
+    assert_eq!(category_name(&mut backend, inception), original);
     assert_eq!(category_name(&mut backend, earlier), original);
+    assert!(apply(
+        &mut backend,
+        ApplyMode::Mainline,
+        json!({
+            "model_id": "category", "record_key": category_key,
+            "effective_start": before_inception, "values": {"name": revised}
+        }),
+    )
+    .is_err());
+    assert_eq!(category_name(&mut backend, inception), original);
 
     let deletion = apply(
         &mut backend,
@@ -113,21 +129,24 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             "model_id": "category", "record_key": category_key,
             "effective_start": later, "tombstones_record": true
         }),
-    );
-    for as_of in [earlier, later] {
-        assert!(read(&mut backend, "category", as_of).is_empty());
-    }
-    undo(&mut backend, deletion.id);
+    )
+    .expect("delete category");
     assert_eq!(category_name(&mut backend, earlier), original);
-
-    apply(
-        &mut backend,
-        ApplyMode::Mainline,
+    assert!(read(&mut backend, "category", later).is_empty());
+    let linked_entry = |effective_start| {
         json!({
-            "model_id": "entry", "new_record_id": entry, "effective_start": earlier,
+            "model_id": "entry", "new_record_id": entry, "effective_start": effective_start,
             "values": {"name": {"type": "text", "value": "Ordered"}, "category": {"type": "relation", "value": category_key}}
-        }),
-    );
+        })
+    };
+    let missing_target = apply(&mut backend, ApplyMode::Mainline, linked_entry(later))
+        .expect_err("reject relation to a deleted category");
+    assert_eq!(missing_target.into_envelope().code, "tombstoned_record");
+    undo(&mut backend, deletion.id);
+    assert_eq!(category_name(&mut backend, later), original);
+
+    apply(&mut backend, ApplyMode::Mainline, linked_entry(earlier))
+        .expect("link older entry to category");
     apply(
         &mut backend,
         ApplyMode::Mainline,
@@ -135,7 +154,8 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             "model_id": "entry", "record_key": RecordKey::RecordId(entry), "effective_start": later,
             "values": {"name": {"type": "text", "value": "Delivered"}}
         }),
-    );
+    )
+    .expect("update dated entry");
     assert!(read(&mut backend, "entry", "2024-04-30").is_empty());
     for (as_of, expected_name) in [(earlier, "Ordered"), (later, "Delivered")] {
         let records = read(&mut backend, "entry", as_of);
@@ -158,16 +178,16 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             "model_id": "category", "record_key": category_key,
             "effective_start": later, "values": {"name": revised}
         }),
-    );
+    )
+    .expect("draft category rename");
     for as_of in [earlier, later] {
         assert_eq!(category_name(&mut backend, as_of), original);
     }
     let approved = backend
         .approve_draft_change_set(app, customer, draft.id)
         .expect("approve timeless edit");
-    for as_of in [earlier, later] {
-        assert_eq!(category_name(&mut backend, as_of), revised);
-    }
+    assert_eq!(category_name(&mut backend, earlier), original);
+    assert_eq!(category_name(&mut backend, later), revised);
 
     let reverted = undo(&mut backend, approved.id);
     for as_of in [earlier, later] {
@@ -179,7 +199,7 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
             customer_id: customer.clone(),
             model_id: ModelId::from("category"),
             record_id: category,
-            field_id: Some(name),
+            field_id: Some(name.clone()),
             as_of: None,
             limit: None,
             stages: vec![],
@@ -187,17 +207,60 @@ fn timeless_target_is_visible_across_dates_through_approval_and_revert() {
         .expect("read timeless field history");
     assert!(
         history.iter().any(|event| {
-            event.change_set_id == created.id && event.value.as_ref() == Some(&original)
+            event.change_set_id == created.id
+                && event.effective_start == inception.parse::<NaiveDate>().unwrap()
+                && event.value.as_ref() == Some(&original)
         }),
         "original value missing from history: {history:#?}"
     );
     assert!(
         history.iter().any(|event| {
             event.change_set_id == approved.id
+                && event.effective_start == later.parse::<NaiveDate>().unwrap()
                 && event.stage == VersionStage::Reverted
                 && event.reverted_by == Some(reverted.id)
                 && event.value.as_ref() == Some(&revised)
         }),
         "reverted value missing from history: {history:#?}"
     );
+
+    for mode in [ApplyMode::Mainline, ApplyMode::Draft] {
+        let multi_date_category = Uuid::new_v4();
+        let write = |effective_start, value: &FieldValue| {
+            json!({
+                "model_id": "category", "new_record_id": multi_date_category,
+                "effective_start": effective_start, "values": {"name": value}
+            })
+        };
+        let rename_date = "2027-05-01";
+        // Drafts require chronological versions. Direct writes also support
+        // reverse order and must still backdate only the earliest version.
+        let writes = match mode {
+            ApplyMode::Mainline => json!([write(rename_date, &revised), write(earlier, &original)]),
+            ApplyMode::Draft => json!([write(earlier, &original), write(rename_date, &revised)]),
+        };
+        let receipt = apply_batch(&mut backend, mode, writes)
+            .expect("create category with two effective dates");
+        if mode == ApplyMode::Draft {
+            backend
+                .approve_draft_change_set(app, customer, receipt.id)
+                .expect("approve multi-date category creation");
+        }
+
+        for (as_of, expected_start, expected_name) in [
+            (inception, inception, &original),
+            ("2027-04-30", inception, &original),
+            (rename_date, rename_date, &revised),
+        ] {
+            let record = read(&mut backend, "category", as_of)
+                .into_iter()
+                .find(|record| record.record_id == multi_date_category)
+                .unwrap_or_else(|| panic!("{mode:?} category missing at {as_of}"));
+            assert_eq!(
+                record.effective_start,
+                expected_start.parse::<NaiveDate>().unwrap()
+            );
+            assert_eq!(&record.values[&name], expected_name);
+        }
+    }
 }

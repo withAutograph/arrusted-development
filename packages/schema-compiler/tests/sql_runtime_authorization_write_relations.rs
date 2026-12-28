@@ -191,8 +191,27 @@ fn policy_write_relations_require_live_target_read_grants_and_preserve_atomicity
           {"model_id":"company","new_record_id":PENDING_TARGET,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending target"}}},
           {"model_id":"child","new_record_id":PENDING_CHILD,"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"name":{"type":"text","value":"pending child"},"company":{"type":"relation","value":{"type":"record_id","value":PENDING_TARGET}}}}
         ]});
+        for invalid in [json!("2026-02-30"), json!("not-a-date"), Value::Null] {
+            let mut request = pending_request.clone();
+            request["writes"][0]["effective_start"] = invalid;
+            let rejected = apply(&mut runtime, request)?;
+            assert_eq!(
+                rejected["error"]["code"], "serialization_error",
+                "{rejected}"
+            );
+        }
         assert_ok(&apply(&mut runtime, pending_request.clone())?);
         assert_ok(&apply(&mut runtime, pending_request)?);
+        // A retry must recognize one new target with two versions in the same receipt.
+        let target = Uuid::new_v4();
+        let linked_draft = json!({"app_id":APP_ID,"customer_id":CUSTOMER_ID,"schema_revision_id":"1","actor_id":"actor_a","source_kind":"fixture","idempotency_key":"linked-draft","mode":"draft","writes":[
+          {"model_id":"company","new_record_id":target,"effective_start":"2026-1-2","values":{"owner":{"type":"text","value":"actor_a"}}},
+          {"model_id":"company","new_record_id":target,"effective_start":"2026-02-02","values":{"name":{"type":"text","value":"renamed"}}},
+          {"model_id":"child","new_record_id":Uuid::new_v4(),"effective_start":"2026-01-02","values":{"owner":{"type":"text","value":"actor_a"},"company":{"type":"relation","value":{"type":"record_id","value":target}}}}
+        ]});
+        let saved = apply(&mut runtime, linked_draft.clone())?;
+        assert_ok(&saved);
+        assert_eq!(apply(&mut runtime, linked_draft)?, saved);
         set_membership(&mut client, &principal, "company_creator", false)?;
 
         let mixed = apply(
@@ -392,7 +411,7 @@ fn policy_manifest() -> Value {
     json!({
       "app_id":APP_ID,"customer_id":CUSTOMER_ID,"version":VERSION,
       "models":[
-        {"id":"company","kind":"entity","label":"Target","fields":[
+        {"id":"company","kind":"entity","temporal":"timeless","label":"Target","fields":[
           {"id":"owner","label":"Owner","type":"text","required":true},
           {"id":"name","label":"Name","type":"text"}
         ]},

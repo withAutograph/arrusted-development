@@ -447,13 +447,9 @@ function RevisionComparison({
                       />
                     </td>
                     <td className="whitespace-nowrap">
-                      {labels.modelById(edit.model_id)?.temporal === "timeless" ? (
-                        "All dates"
-                      ) : (
-                        <time dateTime={edit.effective_start}>
-                          {formatEffectiveDate(edit.effective_start)}
-                        </time>
-                      )}
+                      <time dateTime={edit.effective_start}>
+                        {formatEffectiveDate(edit.effective_start)}
+                      </time>
                     </td>
                     <th scope="row" className="font-[var(--font-weight-medium)]">
                       {column.label}
