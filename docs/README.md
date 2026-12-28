@@ -1,7 +1,7 @@
 # Arrusted docs
 
 Maintaining an app? Start with the [package guide](../packages/arrusted/arrusted/README.md)
-and [0.3 public compatibility contract](public-compatibility.md). For changes
+and [public compatibility contract](public-compatibility.md). For changes
 to Arrusted itself, see the [contributor guide](../AGENTS.md).
 
 See [developer onboarding](guides/developer-onboarding.md) for the two setup paths.
