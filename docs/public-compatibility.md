@@ -1,7 +1,7 @@
-# Arrusted 0.3 public compatibility contract
+# Arrusted 0.4 public compatibility contract
 
 Use this guide to decide what an app can depend on and what to check when
-upgrading. It describes the compatibility boundary for 0.3. For availability
+upgrading. It describes the compatibility boundary for 0.4. For availability
 in a particular build, check the installed package's export map, declarations
 and CLI, the app's compiled schema and the tools advertised by its server.
 A roadmap entry alone makes no API available.
@@ -50,6 +50,12 @@ Keep its use isolated and check the version's notes before adoption.
 Pre-1.0 breaking changes to public imports, persisted state or compiled SQL
 must be called out in the package upgrade notes or stop the upgrade with an
 actionable error. Never silently discard or reinterpret existing records.
+
+## Moving from 0.3
+
+Follow the [0.4 upgrade notes](../packages/arrusted/arrusted/README.md#upgrading-from-030-to-040).
+Rehearse on a database copy and check custom form callbacks, table row
+selection and error details that may omit a field path.
 
 ## Moving from 0.2
 

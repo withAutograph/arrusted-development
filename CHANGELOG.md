@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.0] — Prepared for verification, unpublished
+## [0.4.0] - 2026-12-28
 
 ### Breaking changes and upgrades from 0.3.0
 - Recompile and migrate on a copy first. Existing models remain dated. Review the [upgrade notes](packages/arrusted/arrusted/README.md#upgrading-from-030-to-040) for form events, table selection and optional error paths. The unpublished 0.3.1 changes are included here.
