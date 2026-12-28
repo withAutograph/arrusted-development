@@ -30,10 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation and skill guides for reserved field IDs, `many_relations` + `lookup` multi-choice patterns, `known_aliases` semantics by model kind, exposing app domain saves as MCP tools, and checking writes against a throwaway database; `cue-patterns.md` examples now compile in CI.
 
 ### Fixed
-- An identical retry of a connected agent's Save can recover the original receipt across recorded runs.
+- An identical retry of a generated client write by the same agent and actor can recover the original receipt across recorded runs on the same schema revision.
 - Named form controls submit through native forms and FormModal. Header actions wrap to preserve the page title.
 - Inlined `LANGUAGE plpgsql` `kernel_canonical_json` and added nanosecond `statSync` dev caching in `verifyCheckedRelease` to remove multi-model policy read latency spikes.
-- Refused archived table/field public name or label reuse immediately during schema compilation without breaking already-live replacement IDs from `0.3.0`.
+- Refused archived table/field public name or label reuse when compiling a migration against schema history without breaking already-live replacement IDs from `0.3.0`.
 - Enforced the 768 KiB import preview byte limit both upfront and after `recordId`/`ifVersion` enrichment before `kernel_validate_change_set_dry_run`.
 - Caught plain-decimal duplicate `number` `matchBy` values, mixed explicit-`recordId` + `matchBy` duplicate keys, and duplicate resolved `recordId`s across exotic numeric spellings during preview.
 - Unified stale-schema read, work-session, and write errors, reported allowed ranges on `history` and query `limit`/`offset` errors, added `record a new agent run with a new runId` guidance to `agent_run_schema_mismatch`, and narrowed `kernel_apply_idempotency_mismatch` diagnostics to core structural categories without echoing stored values.

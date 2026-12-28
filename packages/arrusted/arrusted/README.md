@@ -22,7 +22,7 @@ bunx arrusted@0.4.0 create inventory --brief "Track equipment and the sites that
 
 It writes the starter, a brief, and instructions for Claude Code, Codex or Cursor. Open the project in your agent and ask it to follow `BRIEF.md` and `AGENTS.md`. Then follow [the first sign-in steps](#sign-in-as-the-first-approver).
 
-To add Arrusted to an existing app, install the package. Check the installed version before using the 0.3 examples below.
+To add Arrusted to an existing app, install the package. Check the installed version before using the 0.4 examples below.
 
 ```bash
 bun add arrusted
@@ -719,9 +719,17 @@ Use YYYY-MM-DD. Preview flags invalid dates and missing mapped columns.
 Matching and relationship resolution use each row's date.
 For dated targets, establish the relevant history before importing links.
 A match key that only exists later does not identify a record on an earlier
-date. To extend a known record into the past, use its ID and supply all
-required values for the earlier version. A conflicting new record can pass
-draft preview and still fail uniqueness checks at approval. Use separate imports for
+date. A conflicting new record can pass draft preview and still fail
+uniqueness checks at approval.
+
+Imports can update only a record with a version on the row's date. To add
+an earlier version before the first one, use the generated data client
+outside the importer. Submit a draft with `operations.apply`, the earlier
+`effectiveStart` and a `writes.update` for the known record ID. Supply all
+required opening values. There is no earlier version to use as `ifVersion`.
+Review that draft before importing the rows that depend on it.
+
+Use separate imports for
 multiple changes to the same record. Loading older versions first can make
 matching easier. Each submission is atomic and never moves another record's
 start date. Lookups run by date, so many distinct dates can slow preview.
@@ -752,8 +760,8 @@ for batching behavior on text and numeric match keys.
    in the application, then run the installed `arrusted compile` and
    `arrusted migrate` before starting the new runtime. Compilation regenerates the
    operations client. Review open proposals on the copy.
-   Give new models and fields distinct public names and labels. Compilation
-   now catches attempts to reuse archived ones.
+   Give new models and fields distinct public names and labels. Migration
+   checks for conflicts with archived ones against the database history.
 2. Existing models keep their effective dates. Choose `temporal: "timeless"`
    only for a new reference model whose first version should start on
    1900-01-01. Later edits take effect on their own dates.
