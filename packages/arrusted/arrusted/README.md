@@ -375,9 +375,9 @@ and sets `X-Arrusted-Truncated: true` when more rows match than fit the
 limit (5,000 by default). Request `include_truncation=true` for
 `{ records, truncated }` instead. The `useRecordReads` hook from `arrusted/ui`
 requests this automatically. Show a notice when `reads.truncated` is true.
-Only compute full totals for the current model once loading has finished,
-there is no error, `reads.loadedAsOf === asOf` and `reads.truncated === false`. A custom handler returning just an array leaves
-the flag `null` because completeness is unknown.
+Compute full totals only when `!reads.loading && !reads.error && reads.truncated === false`.
+The hook hides the previous rows when the client, model or date changes.
+An array-only handler leaves `truncated` at `null` because completeness is unknown.
 
 #### Better Auth with connected agents
 
@@ -664,6 +664,15 @@ try {
 - **Clearing fields with `null`:** `update` and `writes.update` accept `field: null` as shorthand for `clear: ["field"]` on optional non-`json` fields. `json` fields keep literal JSON `null` distinct from explicit `{ clear: ["field"] }`.
 - **Empty and same-value updates:** `update(id, {}, options)` fails with `empty_values`, which `toFormError` maps to `{ ok: false, code: "invalid_input", message: "Nothing to change", fieldErrors: {} }`. Writing a field's current value still succeeds and records a new version, advancing `$version`.
 
+### Interpreting record history
+
+`ops.<model>.history({ id })` returns snapshots of readable fields, including
+unchanged values. The actor on a version that changed the title may have
+inherited the price. Compare visible values across successive applicable
+versions. If the price is already present at the start of the window or its
+predecessor is withheld, report its origin as unknown. The limit counts
+record versions (default 50, maximum 100), not changes to a particular field.
+
 ## Typed Drafts & Agent Runs
 
 The generated data client supports typed draft staging and review without raw kernel calls on both policy-absent and policy-enabled schemas. Pass `sourceRef` on `runtime.dataContext({ actorId, sourceKind: "agent", sourceRef: run.run_id, authorize })` so every write through that context (`create`, `update`, `delete`, and `apply`) carries the agent run reference automatically (a per-call `sourceRef` in `WriteOptions` overrides it):
@@ -823,7 +832,14 @@ sessions and audit timestamps are unchanged.
    by default and responds to clicks on ordinary cells. Remove redundant row
    click handlers. Use `onValueChange` for field values and see
    [UI value callbacks](#ui-value-callbacks) for native event behavior.
-   When displaying an error detail, handle an absent `path`.
+   When displaying an error detail, handle an absent `path`. For custom Review
+   pages, request `includeRecordEffect` and `includeProposedFields` in
+   `drafts.diff` when you need Create/Update labels and proposed fields.
+4. Test a lost reply. Submit an agent draft and retry the identical request
+   from a new run with the same agent, recording actor, writer, permissions,
+   schema revision and key. Expect the original draft ID and one pending
+   draft for that request, still attributed to the original run. Changing the
+   values or `ifVersion` under that key yields `idempotency_conflict`.
 
 New apps get the updated starter. Upgrading the package does not replace
 your routes, layout or local skills.

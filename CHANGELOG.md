@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Set `APP_TIME_ZONE` to share one calendar day across starter views, Canvas, connected agents and background imports. Existing dates stay unchanged.
+- Custom grids can detect incomplete results with `useRecordReads().truncated`. Changing the table, date or client hides the previous view's rows while the new one loads. Invalid calendar dates now return HTTP 400.
+- Filter `drafts.recentActivity` by `sourceRef` before applying the result limit. Recompile and migrate to install the updated database function.
+
 ## [0.4.0] - 2026-12-28
 
 ### Breaking changes and upgrades from 0.3.0
