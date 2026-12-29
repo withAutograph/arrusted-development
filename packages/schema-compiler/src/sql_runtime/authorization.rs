@@ -545,10 +545,17 @@ $kernel$;
 
 const KERNEL_POLICY_CAPTURE_GRANTS: &str = r#"
 create or replace function kernel_policy_capture_grants(policy jsonb, model_id text, operation text)
-returns jsonb language sql stable parallel safe security invoker set search_path from current
+returns jsonb language plpgsql stable parallel safe security invoker set search_path from current
 as $kernel$
+declare
+ captured jsonb;
+ predicate jsonb;
+ parent_ids jsonb;
+ i integer;
+begin
  select jsonb_build_object('actor_id',nullif(current_setting('kernel.actor_id',true),''),'operation',operation,
   'grants',coalesce(jsonb_agg(grant_value.value),'[]'::jsonb))
+ into captured
  from kernel_actor_membership membership
  join jsonb_array_elements(coalesce(policy->'grants','[]'::jsonb)) grant_value(value)
   on grant_value.value->>'role'=membership.role
@@ -561,8 +568,32 @@ as $kernel$
   -- Only proposal paths opt in on their local copy of the compiled policy.
   -- Never narrow the read portion of a mixed read/write grant.
   and (operation in ('read','history') or policy->>'draft_context' = 'true'
-       or not coalesce((grant_value.value->>'draft_only')::boolean, false))
-$kernel$;
+       or not coalesce((grant_value.value->>'draft_only')::boolean, false));
+ -- Resolve membership once per matching grant, independently of the date or
+ -- draft overlay being queried. Match the actor only after selecting each
+ -- membership's latest published image, so a transfer cannot leave access.
+ for i in 0..jsonb_array_length(captured->'grants')-1 loop
+  predicate:=captured->'grants'->i->'record';
+  if predicate->>'kind'='member_of' then
+   execute format($members$
+    select coalesce(jsonb_agg(distinct live.parent_id), '[]'::jsonb)
+    from (
+      select distinct on (v.record_id) v.%1$I parent_id, v.%2$I member_id, v.tombstones_record
+      from %3$I v join change_set cs on cs.app_id=v.app_id and cs.customer_id=v.customer_id and cs.id=v.change_set_id
+      where v.app_id=$1 and v.customer_id=$2 and v.stage='mainline' and cs.status='mainline'
+        and cs.applied_order is not null and v.effective_start<=$4 and (v.effective_end is null or v.effective_end>=$4)
+      order by v.record_id,v.effective_start desc,v.tombstones_record desc,v.untombstones_record desc,cs.applied_order desc,v.id desc
+    ) live where not live.tombstones_record and live.member_id=$3
+   $members$, kernel_read_physical_identifier(predicate->>'membership_field'),
+    kernel_read_physical_identifier(predicate->>'actor_field'),
+    kernel_read_physical_identifier((predicate->>'membership_model')||'_version'))
+   into parent_ids using current_setting('kernel.app_id'),current_setting('kernel.customer_id'),
+    captured->>'actor_id',(statement_timestamp() at time zone 'UTC')::date;
+   captured:=jsonb_set(captured,array['grants',i::text,'member_ids'],parent_ids);
+  end if;
+ end loop;
+ return captured;
+end $kernel$;
 "#;
 
 const KERNEL_POLICY_GRANTS_FIELDS_ALLOWED: &str = r#"
@@ -595,6 +626,9 @@ begin
   if grant_value->'record'->>'kind'='all' or (
    grant_value->'record'->>'kind'='actor_equals_field'
    and record_values->(grant_value->'record'->>'field')->>'value'=captured->>'actor_id'
+  ) or (
+   grant_value->'record'->>'kind'='member_of'
+   and grant_value->'member_ids' ? (record_values->(grant_value->'record'->>'field')->'value'->>'value')
   ) then matched:=matched||jsonb_build_array(grant_value); end if;
  end loop;
  return kernel_policy_grants_fields_allowed(captured||jsonb_build_object('grants',matched),required_fields);
@@ -618,6 +652,8 @@ begin
    when grant_value->'record'->>'kind'='all' then 'true'
    when grant_value->'record'->>'kind'='actor_equals_field' then
     format('coalesce((%s)->%L->>''value''=%L,false)',values_sql,grant_value->'record'->>'field',captured->>'actor_id')
+   when grant_value->'record'->>'kind'='member_of' then
+    format('coalesce(%L::jsonb ? ((%s)->%L->''value''->>''value''),false)',grant_value->'member_ids',values_sql,grant_value->'record'->>'field')
    else 'false' end;
  end loop;
  if cardinality(matches)=0 then return 'false'; end if;

@@ -720,27 +720,20 @@ begin
             and d.session_id=($13->>'session_id')::uuid and d.model_id=$3 and d.record_id=$10::uuid
         ) and exists (
           select 1
-          from kernel_actor_membership membership
-          join jsonb_array_elements(coalesce($8->'grants','[]'::jsonb)) grant_value(value)
-            on grant_value.value->>'role'=membership.role
-          where membership.principal_name=session_user::name and membership.active
-            and membership.app_id=$1 and membership.customer_id=$2
-            and membership.actor_id=nullif(current_setting('kernel.actor_id',true),'')
-            and grant_value.value->>'model'=$3 and grant_value.value->'operations' ? 'read'
-            and coalesce(grant_value.value->'read_relations','[]'::jsonb) ? $11
-            and (grant_value.value->'record'->>'kind'='all' or (
-              grant_value.value->'record'->>'kind'='actor_equals_field'
-              and source_image.values->'values'->(grant_value.value->'record'->>'field')->>'value'
-                = nullif(current_setting('kernel.actor_id',true),'')
-              and source_image.canonical_values->(grant_value.value->'record'->>'field')->>'value'
-                = nullif(current_setting('kernel.actor_id',true),'')
-            ))
+          from jsonb_array_elements($8->'grants') grant_value(value)
+          cross join lateral (select jsonb_build_object(
+            'actor_id',$8->>'actor_id','operation','read','grants',jsonb_build_array(grant_value.value)
+          ) as single_grant) g
+          where coalesce(grant_value.value->'read_relations','[]'::jsonb) ? $11
+            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.values->'values')
+            and kernel_policy_grants_record_allowed(g.single_grant,'[]'::jsonb,source_image.canonical_values)
         )
       )
     $navigation$;
     execute source_navigation_sql
       using request->>'app_id',request->>'customer_id',relation_source->>'model_id',schema_json,request_date,
-        null::integer,null::integer,authorization_policy,authorization_fields,source_record_id::text,relation_source->>'relation_id',request,work_state
+        null::integer,null::integer,kernel_policy_capture_grants(authorization_policy,relation_source->>'model_id','read'),
+        authorization_fields,source_record_id::text,relation_source->>'relation_id',request,work_state
       into source_navigation_allowed;
     if not coalesce(source_navigation_allowed,false) then
       raise exception 'authorization_denied: source record or relation navigation is not authorized';
@@ -757,7 +750,7 @@ begin
   end if;
   select coalesce(array_agg(distinct grant_value.value#>>'{record,field}'),'{}'::text[]) into predicate_fields
   from jsonb_array_elements(coalesce(authorization_grants->'grants','[]'::jsonb)) grant_value(value)
-  where grant_value.value#>>'{record,kind}' = 'actor_equals_field';
+  where grant_value.value#>>'{record,kind}' in ('actor_equals_field','member_of');
   -- A projected request (aggregate, select or private scan) builds each row
   -- from the fields it reads, the record-predicate fields of its grants and
   -- its relation navigation field, instead of every field of the model.
@@ -767,7 +760,7 @@ begin
       select jsonb_array_elements_text(authorization_fields) field_id
       union select grant_value.value#>>'{record,field}'
       from jsonb_array_elements(coalesce(authorization_grants->'grants','[]'::jsonb)) grant_value(value)
-      where grant_value.value#>>'{record,kind}' = 'actor_equals_field'
+      where grant_value.value#>>'{record,kind}' in ('actor_equals_field','member_of')
       union select relation_through where relation_through is not null
     ) projected
     where projected.field_id not like '$%';
