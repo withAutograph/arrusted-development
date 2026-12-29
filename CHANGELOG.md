@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.2] — Prepared for verification, unpublished
+## [0.4.2] — 2026-12-29
 
 ### Upgrading from 0.4.1
 - Apps using Grid or Charts now supply compatible peer dependencies. [Pin them before upgrading](packages/arrusted/arrusted/README.md#upgrading-from-041-to-042), then compile and migrate on a database copy.

@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Before `1.0`, security fixes are applied to the latest published `arrusted` package (and `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`. The latest published version is `0.4.1`.
+Before `1.0`, security fixes are applied to the latest published `arrusted` package (and `@arrusted/cli-darwin-arm64`, `@arrusted/cli-linux-x64`) and `main`. The latest published version is `0.4.2`.
 
 ## Reporting a Vulnerability
 
