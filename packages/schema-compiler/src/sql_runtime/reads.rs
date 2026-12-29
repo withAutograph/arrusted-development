@@ -1873,7 +1873,10 @@ begin
         prior := prior - 1;
       end loop;
       origin_index := image_origins[prior];
-      previous_value := coalesce(origins[origin_index]->'value', 'null'::jsonb);
+      -- A missing relation list reads as []. An untouched record (including
+      -- one created before this relation existed) did not establish a value.
+      previous_value := coalesce(origins[origin_index]->'value', case when requested_kind = 'many_relation'
+        then '{"type":"relation_list","value":[]}'::jsonb else 'null'::jsonb end);
       if entry->'value' <> previous_value then
         entry := entry || jsonb_build_object('previous_value', previous_value, 'applied_order', history_row.causal_order);
         origins := array_append(origins, entry);

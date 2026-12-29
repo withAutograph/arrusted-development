@@ -1413,8 +1413,9 @@ still apply separately to each event.
 Each entry in `changes` carries the usual history attributes plus
 `previous_value` and `applied_order`. Compare the stored value with its
 predecessor at the time of publication, considering reversals at that time.
-A later backfill cannot turn an unrelated edit into a change. A clear has
-`value: null`. Deleting the record does not clear each field. Reverted value
+A later backfill cannot turn an unrelated edit into a change. A scalar clear
+has `value: null`. A relation list starts empty. Only clearing a previously
+populated list counts as a change to `[]`. Deleting the record does not clear each field. Reverted value
 changes retain their stage and reversal reference.
 
 The result lists the newest effective dates first, then the highest publication

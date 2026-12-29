@@ -714,7 +714,7 @@ snapshot can deny the entire request. Keep the value visible if the reader
 can read it and show “History unavailable” in the explanation.
 
 `changes` contains actual changes, latest effective date first, with
-`previous_value`, `value` and `applied_order`. A clear has a null value.
+`previous_value`, `value` and `applied_order`. A clear has a null value for a scalar or an empty list for a relation list.
 Mark reverted entries and show “Older changes omitted” when `incomplete`
 is true. The limit counts changes (default 50, maximum 100).
 

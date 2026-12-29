@@ -2928,3 +2928,23 @@ test("field history changes reject an empty date before querying", async () => {
     "expected calendar date",
   );
 });
+
+test("field history changes do not credit a missing relation list to the record creator", async () => {
+  const product = operations.asset.writes.create({ title: "Sample" });
+  const group = operations.category.writes.create({ name: "Unassigned" });
+  await operations.apply({ ...options("unassigned"), writes: [product, group] });
+  const id = group.recordId;
+  const read = () => operations.category.fieldHistory({ id, field: "relatedAssets", asOf });
+  expect(await read()).toEqual({ origin: null, changes: [], incomplete: false });
+  const assigned = await operations.category.update(
+    id,
+    { relatedAssets: [{ type: "record_id", value: product.recordId }] },
+    options("assign"),
+  );
+  const cleared = await operations.category.update(id, { relatedAssets: null }, options("unlink"));
+  const empty = { type: "relation_list", value: [] };
+  const result = await read();
+  expect(result.changes.map((change) => change.change_set_id)).toEqual([cleared.id, assigned.id]);
+  expect(result.changes[1]?.previous_value).toEqual(empty);
+  expect(result.origin).toMatchObject({ value: empty, previous_value: result.changes[1]?.value });
+});
