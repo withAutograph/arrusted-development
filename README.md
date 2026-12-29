@@ -15,10 +15,10 @@ You need [Bun](https://bun.sh), Node.js, Git and a PostgreSQL 16+ server with
 `pg_dump` on your PATH. This repository is tested with Node.js 24. Prebuilt
 compiler binaries cover Apple silicon Macs and x64 Linux.
 
-Create an app with [Arrusted 0.4.0](https://www.npmjs.com/package/arrusted/v/0.4.0).
+Create an app with [Arrusted 0.4.1](https://www.npmjs.com/package/arrusted/v/0.4.1).
 
 ```sh
-bunx arrusted@0.4.0 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
+bunx arrusted@0.4.1 create inventory --brief "Track equipment and the sites that use it" --agent codex --deploy no
 ```
 
 Open the `inventory` folder in your coding agent. Ask it to follow `BRIEF.md`
